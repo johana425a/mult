@@ -1,15 +1,19 @@
 {
   "product": "DeepSteam",
-  "version": "2026.10.17-r11.3-review",
-  "edition": "public-english-source",
+  "version": "2026.10.19-r11.6-settings",
+  "edition": "windows-standalone-zh-candidate",
   "source_repository": "https://github.com/johana425a/mult",
-  "source_base_commit": "90282a2f9f237efec1d97e8838e829eb9d1062f3",
+  "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
   "earlier_recovery_checkout": "6112d57ccddfb9d4912cfdb6b5bbe9c929095869",
-  "publication_date": "2026-10-17",
+  "publication_date": null,
+  "candidate_date": "2026-10-30",
+  "release_status": "candidate_not_accepted",
   "execution_core": "official-harness",
-  "paired_installed_version": "2026.10.17-r11.3-review-local",
-  "paired_openmaic_build": "dryxwUSkkn1IOtHk46iU8",
-  "default_language": "en",
+  "paired_installed_version": null,
+  "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
+  "default_language": "zh",
+  "source_default_language": "en",
+  "installer_language": "zh-CN",
   "paired_local_language": "zh",
   "timezone_policy": "runtime_local",
   "upstream": {
@@ -36,5 +40,9 @@
   "full_clean_installer_rebuild_verified": false,
   "source_provenance": "docs/source-provenance.md",
   "validation": "docs/validation.md",
-  "known_issues": "docs/project-status.md"
+  "known_issues": "docs/project-status.md",
+  "packaging_note": "docs/release-r11.6-settings.md",
+  "repackaged_patch": "r11.6.8-settings",
+  "new_functional_tests_requested": false,
+  "full_release_acceptance_completed": false
 }
