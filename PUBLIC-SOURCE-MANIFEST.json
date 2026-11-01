@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 11973,
+  "file_count": 11974,
   "files": [
     {
       "path": ".gitattributes",
@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 5564,
-      "sha256": "9208b03e709a4bec6391bb28714da34d13c1d56b49c2c0882cbf45c3e2e2b5bd",
-      "git_blob_sha": "0c011326daf000bb2380f36ba0bf89727e56541a"
+      "bytes": 7215,
+      "sha256": "efef97321732efa7425f3915f0cbac91d8a0269e84b67cb612fa6517549b88f8",
+      "git_blob_sha": "712556c3057f339396ae9bb8c231bb454584221d"
     },
     {
       "path": "README.md",
@@ -1060,9 +1060,9 @@
     },
     {
       "path": "integration/harness_turn.py",
-      "bytes": 35911,
-      "sha256": "e6c0be7cb3f113adedf53faff8a75719da94179a95cff6ae64230c95e0eb1d5f",
-      "git_blob_sha": "6153a6eef104000dd9dac522f8e12653403ad3c8"
+      "bytes": 38119,
+      "sha256": "56e6103c2ecbd62366da6506443179c17a5466da67eed90a675f1d256d092286",
+      "git_blob_sha": "11363d791828c9aeaaeaae3051ec64fd34721c8d"
     },
     {
       "path": "integration/learning_defaults.py",
@@ -5575,6 +5575,12 @@
       "bytes": 2621,
       "sha256": "6229cca5792522fc19b07967547367a16b2e1012573566c46e7ed49e6e92ea4c",
       "git_blob_sha": "de629bc0fbfe97bf603cfde02e3fa560ff260b05"
+    },
+    {
+      "path": "tests/r11/test_harness_turn_fallback.py",
+      "bytes": 1524,
+      "sha256": "f94baa66be3355e6c546ab85e679ed2593a169ba0d2b83978175097640a1dc11",
+      "git_blob_sha": "b30f5bfd336154cc15c3ea06adc197d7991d24b6"
     },
     {
       "path": "tests/r11/test_learning_record_archive.py",

@@ -19,6 +19,40 @@ _record_locks = {}
 _health = (0.0, False)
 
 
+def _mastery_grade_fallback(payload, language):
+    """A short visible reply when the model ends a graded turn with no text.
+
+    The mastery card already shows the verdict and explanation, so this only
+    has to say what happened and where the learner goes next. Returning None
+    when there is no grade payload keeps non-mastery turns unchanged.
+    """
+    if not isinstance(payload, dict):
+        return None
+    result = payload.get('result') if isinstance(payload.get('result'), dict) else {}
+    next_item = payload.get('next') if isinstance(payload.get('next'), dict) else {}
+    correct = bool(result.get('is_correct'))
+    mastered = bool(payload.get('mastered'))
+    next_name = str(next_item.get('knowledge_point_name') or '').strip()
+    if str(language or '').lower().startswith('zh'):
+        if correct and mastered:
+            text = '这道题答对了，当前目标已通过。'
+        elif correct:
+            text = '这道题答对了，继续巩固这个目标。'
+        else:
+            text = '这道题还没答对，答题卡上已显示正确答案和解析。'
+        text += f' 接下来继续「{next_name}」。' if next_name else ' 继续按当前的复习计划推进。'
+        return text
+    if correct and mastered:
+        text = 'Correct — this objective is now complete.'
+    elif correct:
+        text = 'Correct — keep consolidating this objective.'
+    else:
+        text = 'Not correct yet; the card shows the correct answer and explanation.'
+    text += f' Next: {next_name}.' if next_name else ' Continue with the current review plan.'
+    return text
+
+
+
 def _source_snapshot(context, owner):
     """Freeze authoritative source versions, not the current viewport or prompt."""
     from integration.execution_workspace_binding import owner_workspace_binding
@@ -318,6 +352,12 @@ async def _invoke(entry, name, args, call_id):
     dispatch = await pipeline._dispatch_tool_calls(tool_calls=[{'id': call_id, 'name': name,
         'arguments': json.dumps(args, ensure_ascii=False)}], context=context, stream=stream,
         iteration_index=len(entry['calls']), stage='executing')
+    # Keep the structured grade result so an empty final model response can
+    # still produce a short visible sentence instead of a blank turn.
+    for value in (dispatch.tool_metadata_by_id or {}).values():
+        if isinstance(value, dict) and isinstance(value.get('mastery_grade'), dict):
+            entry['last_mastery_grade'] = value['mastery_grade']
+            break
     if dispatch.pause:
         await pipeline._await_user_reply_and_resolve(context=context, stream=stream, dispatch=dispatch)
     # A successfully posted assessment card is this turn's final artefact.
@@ -550,7 +590,11 @@ async def run_pipeline(pipeline, context, stream):
                 return LoopOutcome(final_text=error.get('message', ''), completed=False)
             if 'terminal_override' in entry or not pipeline._capability_finish_instruction(context, task.get('result', '')):
                 break
-        final = task.get('result', '') if task else ''
+        final = (task.get('result', '') if task else '') or ''
+        if not final.strip():
+            fallback = _mastery_grade_fallback(entry.get('last_mastery_grade'), getattr(context, 'language', 'en'))
+            if fallback:
+                final = fallback
         if 'terminal_override' not in entry and pipeline._capability_finish_instruction(context, final):
             raise RuntimeError('CAPABILITY_FINISH_REJECTED: Required teaching or reading steps have not completed.')
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
