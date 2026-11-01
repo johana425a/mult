@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from integration.harness_turn import _mastery_grade_fallback
+from integration.harness_turn import _mastery_grade_fallback, _unstreamed_suffix
 
 
 class MasteryGradeFallbackTests(unittest.TestCase):
@@ -40,6 +40,20 @@ class MasteryGradeFallbackTests(unittest.TestCase):
     def test_payload_without_next_still_returns_text(self):
         text = _mastery_grade_fallback(self.payload(next_name=""), "zh")
         self.assertIn("继续", text)
+
+    def test_unstreamed_suffix_returns_only_missing_tail(self):
+        streamed = "第一段完整文字。\n\n第二段写到一半"
+        final = streamed + "，这里是补上的结尾。"
+        self.assertEqual(_unstreamed_suffix(final, streamed), "，这里是补上的结尾。")
+
+    def test_unstreamed_suffix_empty_when_already_complete(self):
+        text = "已经完整显示的文字。"
+        self.assertEqual(_unstreamed_suffix(text, text), "")
+        self.assertEqual(_unstreamed_suffix(text, ""), "")
+        self.assertEqual(_unstreamed_suffix("", text), "")
+
+    def test_unstreamed_suffix_does_not_guess_when_prefix_differs(self):
+        self.assertEqual(_unstreamed_suffix("完全不同的最终文本", "旧文本"), "")
 
 
 if __name__ == "__main__":

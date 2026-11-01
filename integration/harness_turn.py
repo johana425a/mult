@@ -19,6 +19,19 @@ _record_locks = {}
 _health = (0.0, False)
 
 
+def _unstreamed_suffix(final, streamed):
+    """Return the tail that the final task result has but the UI stream missed.
+
+    A completion can be observed in the same poll that settles the task, so the
+    final assistant text is present in ``task.result`` but its last streamed
+    delta was never delivered to ``on_event``. Emitting only the missing suffix
+    preserves the already-rendered text and avoids duplicating the response.
+    """
+    if not final or not streamed or len(final) <= len(streamed):
+        return ''
+    return final[len(streamed):] if final.startswith(streamed) else ''
+
+
 def _mastery_grade_fallback(payload, language):
     """A short visible reply when the model ends a graded turn with no text.
 
@@ -480,6 +493,7 @@ async def run_pipeline(pipeline, context, stream):
                 metadata={'call_id': stream_id, 'call_kind': 'agent_loop_round',
                     'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
             visible[stream_id] = text
+            entry['last_stream_id'] = stream_id
 
     async def on_live(response):
         await emit_text(response['id'], response.get('text', ''))
@@ -600,6 +614,14 @@ async def run_pipeline(pipeline, context, stream):
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
+        last_stream_id = entry.get('last_stream_id')
+        streamed = visible.get(last_stream_id, '') if last_stream_id else ''
+        suffix = _unstreamed_suffix(final, streamed)
+        if suffix:
+            await stream.content(suffix, source=pipeline.event_source, stage='responding',
+                metadata={'call_id': last_stream_id, 'call_kind': 'agent_loop_round',
+                    'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
+            visible[last_stream_id] = final
         if buffer_answer or not visible:
             await stream.content(final, source=pipeline.event_source, stage='responding',
                 metadata={'call_id': 'harness-final-' + task['id'], 'call_kind': 'llm_final_response',
