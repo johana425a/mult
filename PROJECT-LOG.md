@@ -101,3 +101,30 @@ machine-specific paths out of this file.
   `962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955`.
 - All three parts report `state=uploaded` with the expected sizes.
 
+## 2026-11-01 — Empty mastery-grade replies now get visible text
+
+- Symptom: some mastery turns showed an empty “completed” block after the
+  learner answered. The question card and grading were correct, but no
+  assistant text appeared.
+- Diagnosis: the Harness task completed with `result: ""`. The raw assistant
+  message contained only a `reasoning` block and no `text` block;
+  `stopReason` was `stop`. The adapter correctly persisted an empty final
+  answer. Empty `mastery_grade` replies need a fallback.
+  By contrast, `mastery_quiz` turns can intentionally carry no text because the
+  question is rendered on its own card.
+- Change: `integration/harness_turn.py` now keeps the structured
+  `mastery_grade` payload. If the model finishes a graded turn with no visible
+  text, it emits a short deterministic fallback: whether the answer was
+  correct, whether the objective was mastered, and the next objective when
+  available. No extra model call and no repeated grading.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 5 focused tests pass; the fallback renders a grade payload. The installed DeepSteam runtime was restarted with
+  the patch.
+- Scope: this fixes blank `mastery_grade` replies. Empty `mastery_quiz` turns
+  remain valid card-only turns and may still render as blank completed blocks
+  until the frontend hides them.
+- Publication status: the source change is committed locally; GitHub push and
+  installer/Release re-upload are pending.
+
+
