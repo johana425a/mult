@@ -127,4 +127,29 @@ machine-specific paths out of this file.
 - Publication status: the source change is committed locally; GitHub push and
   installer/Release re-upload are pending.
 
+## 2026-11-01 — Completed answers no longer lose their final tail
+
+- Symptom: an answer stopped mid-sentence, even though the turn was marked completed and the rest of the
+  question existed in the stored task result.
+- Diagnosis: the Harness task result contained the complete
+  answer, but the streamed assistant content ended early.
+  The final `assistant/message` arrived while the task settled, so
+  `task.result` had the tail but the UI stream never received its last
+  145-character delta. This is a completion/polling race, not model
+  truncation and not a database limit.
+- Change: track the last visible stream and, after a completed task, emit only
+  the suffix that exists in `task.result` but not in the streamed text. The
+  helper refuses to guess when the prefix differs, so it cannot duplicate or
+  replace already rendered content.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 8 focused tests pass, including a case where
+  the helper returns exactly the missing suffix. The installed
+  DeepSteam runtime was restarted with the patch.
+- Scope: fixes tails missing from streamed chat messages. It does not change
+  how final answers are generated.
+- Publication status: local source commit only; GitHub push and
+  installer/Release re-upload are pending.
+
+
 
