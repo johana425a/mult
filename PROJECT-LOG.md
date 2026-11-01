@@ -151,5 +151,23 @@ machine-specific paths out of this file.
 - Publication status: local source commit only; GitHub push and
   installer/Release re-upload are pending.
 
+## 2026-11-01 — Local installer package rebuilt with the chat fixes
+
+- Replaced `integration/harness_turn.py` in the single-file installer payload and
+  regenerated `installer/payload-manifest.json`.
+- Installer self-test: PASS, 184913 files.
+- Full payload CRC: 184913/184913 passed.
+- Entry policy gate: PASS.
+- New installer: `4 060 991 339` bytes, SHA256
+  `1c70427dd80300c83c7e5e70d9bb09527223f02ba72b7fe1faa6e3737ab5c27f`,
+  payload `d0908a33…`.
+- New outer ZIP: `DeepSteam-r11.6.8-settings-x64.zip`, `4 099 707 963`
+  bytes, SHA256
+  `ca85531c493394741bdafce084d53d839f16a1abe78498b8222cb9b0b67934ed`.
+- `PACKAGE-STATUS.json` records `repair_6`; `SHA256SUMS.txt` regenerated.
+- The published GitHub Release still carries the previous installer assets;
+  re-upload is pending.
+
+
 
 
