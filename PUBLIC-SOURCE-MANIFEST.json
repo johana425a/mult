@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 11974,
+  "file_count": 11975,
   "files": [
     {
       "path": ".gitattributes",
@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 9493,
-      "sha256": "10312339bad5131df4f6f083a6401f4bc2e7d0693845b6e7ef4037459e3e6b02",
-      "git_blob_sha": "541b6a0597a69691209dbf44eb0aa8bfd4e61efe"
+      "bytes": 11596,
+      "sha256": "6c39363005ff5317ccc75d4faff3fdcd97c532fafd58c11dc410db5a2ab849d3",
+      "git_blob_sha": "4b6789037a2c4263ba028ea263a4e3a7cd00646e"
     },
     {
       "path": "README.md",
@@ -5587,6 +5587,12 @@
       "bytes": 9189,
       "sha256": "496d8f6eedd7560af4af769183ff4fec7fc4b8e5e833d840ac909bf432c1ac46",
       "git_blob_sha": "75c4cdde6ce3ac2324de305756508fc735a2db78"
+    },
+    {
+      "path": "tests/r11/test_mastery_workspace_discovery_prompt.py",
+      "bytes": 907,
+      "sha256": "c67a2633cf4ce95e9b331bf8e0d2bc696ebb1acd036df4e8ce02ce77e43bed92",
+      "git_blob_sha": "5da3256078c96d74c07f37de4b7e95c8c64bb2ac"
     },
     {
       "path": "tests/r11/test_native_compact_draft.mjs",
@@ -45328,15 +45334,15 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/en/mastery_loop.yaml",
-      "bytes": 23114,
-      "sha256": "3a4291589101a8ec480d4499815f49ec4d504e70e6f46f731fb36efd6360b407",
-      "git_blob_sha": "b0733598e5937d65eb6a9ae3f6a2fdb16e31b10f"
+      "bytes": 23786,
+      "sha256": "df63cb5b2e9a6c96e46319aa831c893b71320d1f5e8403f91ace6310286815a8",
+      "git_blob_sha": "76ef1c495e19e8316cdb23d61d98178f51a4627f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/zh/mastery_loop.yaml",
-      "bytes": 23114,
-      "sha256": "3a4291589101a8ec480d4499815f49ec4d504e70e6f46f731fb36efd6360b407",
-      "git_blob_sha": "b0733598e5937d65eb6a9ae3f6a2fdb16e31b10f"
+      "bytes": 23786,
+      "sha256": "df63cb5b2e9a6c96e46319aa831c893b71320d1f5e8403f91ace6310286815a8",
+      "git_blob_sha": "76ef1c495e19e8316cdb23d61d98178f51a4627f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/tools.py",
