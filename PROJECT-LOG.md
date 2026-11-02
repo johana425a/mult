@@ -235,6 +235,23 @@ machine-specific paths out of this file.
 - `PACKAGE-STATUS.json` records `repair_8`; `SHA256SUMS.txt` regenerated.
 - GitHub publication and Release asset replacement remain pending.
 
+### Final packaging correction
+
+- The first `repair_8` package still had the old 13512-byte `navigation.py`
+  inside the installer even though the installed runtime was new. `repair_9`
+  replaces both packaged copies with the 14317-byte version and regenerates the
+  manifest.
+- Final installer: `4 091 322 776` bytes, SHA256
+  `e2619fafe73c77b9ea172fc206f4118ff3a2f7379bc77e6c8343a8ab4de56304`,
+  payload `1f89f145…`.
+- Final outer ZIP: `4 130 041 353` bytes, SHA256
+  `da29693edc28539189efe6bc1312351a840d7ab010d82d6c1270566c60f9b866`.
+- Final checks: installer self-test PASS (184913 files), payload CRC
+  184913/184913, entry policy PASS; both packaged `navigation.py` rows and all
+  1433 frontend files match the extracted manifest.
+- `PACKAGE-STATUS.json` records `repair_9`; `SHA256SUMS.txt` regenerated.
+
+
 
 
 
