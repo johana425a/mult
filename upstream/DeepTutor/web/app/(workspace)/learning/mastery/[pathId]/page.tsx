@@ -254,6 +254,22 @@ export default function MasteryTopicPage() {
   };
 
   const startReview = (objectiveId: string, knowledgePointName: string) => {
+    // "Start this review" used to open a brand-new conversation every time,
+    // even when the learner already had an active review thread. Reuse the
+    // most recent review conversation; only create one when none exists.
+    const reviewSession = sessions.find(
+      (session) =>
+        !session.archived &&
+        session.mastery_session_mode === "review" &&
+        session.message_count > 0,
+    );
+    if (reviewSession) {
+      setSelectedId(objectiveId);
+      router.push(
+        existingMasterySessionRoute(pathId, reviewSession.session_id),
+      );
+      return;
+    }
     setPendingPrompt(
       masteryOpeningMessage("review", t as Translate, {
         dueTitles: [knowledgePointName],

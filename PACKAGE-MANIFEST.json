@@ -8,7 +8,7 @@
   "scope": "source_tests_notices_and_sanitized_records",
   "file_manifest": "PUBLIC-SOURCE-MANIFEST.json",
   "source_files_hashed": 11975,
-  "source_manifest_sha256": "13d68a496183f36c289fe25cccd16804c873391f0cb2e34436a24cb321003a36",
+  "source_manifest_sha256": "541844b019e9d6a8aee439c0ed9bdd76707d47b26e576868fa18f4830263e8c3",
   "runtime_binaries_included": false,
   "model_weights_included": false,
   "user_data_included": false,

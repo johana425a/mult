@@ -281,21 +281,39 @@ async def topic_sessions(
         session_id = str(session.get("session_id") or session.get("id") or "")
         preferences = session.get("preferences") or {}
         last_message = str(session.get("last_message") or "").strip()
+        title = str(session.get("title") or "")
+        message_count = int(session.get("message_count") or 0)
+        active_turn_id = str(session.get("active_turn_id") or "")
+        archived = bool(preferences.get("archived"))
+        has_pending_question = bool(
+            pending_session_id and pending_session_id == session_id
+        )
+        # A draft created by "New conversation" has no useful thread yet. Keep
+        # it out of the history list until it holds a real exchange or a
+        # question the learner still has to answer; otherwise every abandoned
+        # click adds a permanent one-message row.
+        if (
+            not archived
+            and not has_pending_question
+            and not active_turn_id
+            and message_count <= 1
+            and title.strip().casefold() in {"new conversation", "新对话"}
+        ):
+            continue
         rows.append(
             {
                 "session_id": session_id,
-                "title": session.get("title") or "",
+                "title": title,
                 "created_at": session.get("created_at") or 0,
                 "updated_at": session.get("updated_at") or 0,
                 "status": session.get("status") or "idle",
-                "active_turn_id": session.get("active_turn_id") or "",
-                "message_count": int(session.get("message_count") or 0),
+                "active_turn_id": active_turn_id,
+                "message_count": message_count,
                 "last_message": last_message[:240],
                 "pinned": bool(preferences.get("pinned")),
-                "archived": bool(preferences.get("archived")),
-                "has_pending_question": bool(
-                    pending_session_id and pending_session_id == session_id
-                ),
+                "archived": archived,
+                "has_pending_question": has_pending_question,
+                "mastery_session_mode": str(preferences.get("mastery_session_mode") or ""),
             }
         )
     rows.sort(key=lambda row: row["updated_at"], reverse=True)

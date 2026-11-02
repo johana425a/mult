@@ -578,6 +578,7 @@ export interface TopicSession {
   pinned: boolean;
   archived: boolean;
   has_pending_question: boolean;
+  mastery_session_mode?: string;
 }
 
 async function masteryJson<T>(

@@ -210,6 +210,42 @@ machine-specific paths out of this file.
 - The installed app was restarted with the new playbook. GitHub publication
   and Release asset replacement remain pending.
 
+## 2026-11-02 — Review sessions are reused; empty drafts are hidden
+
+- Symptom: one mastery topic showed 8 conversations, four of them
+  near-identical “我们来复习一下我已经学过的内容…” threads, plus a
+  one-message “New conversation” draft.
+- Diagnosis: `startReview` set the opening prompt and navigated to
+  `masterySessionRoute(pathId, "review")`, a route with no session id.
+  `useMasteryStudySession` therefore called `newSession(...)` on every click.
+  The sessions list shows every conversation bound to the path, including
+  abandoned drafts, and titles are derived from the identical opening line.
+- Change:
+  - Frontend `startReview` now reuses the most recent non-archived review
+    session (`mastery_session_mode === "review"`, `message_count > 0`) and only
+    creates a new review conversation when none exists.
+  - `topic_sessions` now exposes `mastery_session_mode` and hides one-message
+    `New conversation` / `新对话` drafts when they have no pending question and
+    no active turn. The draft still exists; it is only omitted from history.
+  - `TopicSession` typing includes `mastery_session_mode`.
+- Files: mastery `page.tsx`, `lib/learning-api.ts`,
+  `deeptutor/learning/navigation.py` (both runtime copies and source).
+- Frontend build: Next 16.2.3, build id `f1LvkMtQlu4ltJ2YYn4HB`,
+  1433 non-node_modules files, 515 replaced / 3 removed; `server.js` is 8016
+  bytes with the reviewed image-cache policy present.
+- Verification: frontend typecheck/build passed (47 static pages); all 1433
+  built files match the regenerated payload manifest; installer self-test PASS
+  (184913 files); full payload CRC 184913/184913; entry policy PASS; backend
+  HTTP 200 and frontend HTTP 307 after restart.
+- New installer: `4 081 581 585` bytes, SHA256
+  `afa791e8955e0474a5d1a6ece531e15c8bd62885c0590df9df35b7306d63919d`,
+  payload `7ecce364…`.
+- New outer ZIP: `4 120 299 705` bytes, SHA256
+  `a689b0b9e0daf07b09cb15575fb7f5cbd2d912b2df5ff99a24eb188e64973c51`.
+- `PACKAGE-STATUS.json` records `repair_8`; `SHA256SUMS.txt` regenerated.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 
