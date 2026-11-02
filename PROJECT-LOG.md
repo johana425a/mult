@@ -168,6 +168,41 @@ machine-specific paths out of this file.
 - The published GitHub Release still carries the previous installer assets;
   re-upload is pending.
 
+## 2026-11-02 — Mastery tutor discovers workspace materials when none are selected
+
+- Symptom: a mastery path taught from general knowledge even though the
+  workspace contained relevant reference files. The learner expected the tutor to read those materials.
+- Diagnosis: the path's `mastery_topic_sources` had one `goal` row and **zero
+  file sources**; `source_index` and the `[Topic Materials]` manifest were
+  empty. The workspace tools (`workspace_list`, `workspace_search`,
+  `workspace_read`, `workspace_document_read`) were mounted, but the mastery
+  playbook only described explicitly selected topic materials and never told
+  the tutor to search the workspace when the manifest was empty. The UI copy
+  promising automatic discovery was therefore ahead of the prompt behavior.
+- Change: add a mastery playbook rule in both languages:
+  - When `[Topic Materials]` is absent/empty, call `workspace_list` /
+    `workspace_search` for the current objective;
+  - read relevant files with `workspace_document_read` or `workspace_read`;
+  - name what was read and ground the lesson in it;
+  - if nothing relevant exists, say so and only then fall back to general
+    knowledge;
+  - never ask the learner to upload a file already in the workspace.
+- Files: `runtime/deeptutor-packages/.../mastery/prompts/{en,zh}/mastery_loop.yaml`,
+  the matching site-packages copies,
+  `tests/r11/test_mastery_workspace_discovery_prompt.py`.
+- Verification: prompt regression test passes for both en/zh; installer
+  self-test PASS (184913 files); full payload CRC 184913/184913; entry policy
+  PASS.
+- New installer: `4 070 761 304` bytes, SHA256
+  `0b41d33ce0096bbc3879e5190964995986360b7e8c7afee35bdd7bea93125cff`,
+  payload `7290adce…`.
+- New outer ZIP: `4 109 478 747` bytes, SHA256
+  `a55b05cccc546ed2435897e33efacfcd4085b750bba7ed13845ba29e584e5966`.
+- `PACKAGE-STATUS.json` records `repair_7`; `SHA256SUMS.txt` regenerated.
+- The installed app was restarted with the new playbook. GitHub publication
+  and Release asset replacement remain pending.
+
+
 
 
 
