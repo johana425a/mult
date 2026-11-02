@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 11086,
-      "sha256": "24d66135ad65f701e78aa44a96725d7045ae1f57ee01fea49522949ea610dd0e",
-      "git_blob_sha": "b1d19e02a82f6a0788a7cdd5b6b51c94e615d2cf"
+      "bytes": 13120,
+      "sha256": "e9c2198ee9997e1fbdbc1fbb458293fd1d9681b6e7c9fdc1568b8c218ad0d5c5",
+      "git_blob_sha": "ed6e1c958438f5547d53342b57390c69f38d8976"
     },
     {
       "path": "README.md",
@@ -45946,9 +45946,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/navigation.py",
-      "bytes": 13512,
-      "sha256": "e386e712647fafb41f35a959eef36af9d69958ead0a6fb5c24bc9de34210f5b6",
-      "git_blob_sha": "e526798f1ff1207a5b91ce15c27ef725bfd5c9b7"
+      "bytes": 14317,
+      "sha256": "22409043608d1e658e3564d02a4a41f88a92833d62d5f74d04a875e0809d7862",
+      "git_blob_sha": "72dfbf7c23ce882b64f416a996a6b905d275afe4"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/objective_relations.py",
@@ -51970,9 +51970,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/app/(workspace)/learning/mastery/[pathId]/page.tsx",
-      "bytes": 27316,
-      "sha256": "02588fe4779c323ea2b54df5a67f853336e6dc8e2204992999375cdb3387c451",
-      "git_blob_sha": "5b4336758ea466abb11d0c81c8236afe84840ce6"
+      "bytes": 27905,
+      "sha256": "42c5727700480fd2ff92fbbe95c6a814bed6be06d0808748b87512ed5d53ea1e",
+      "git_blob_sha": "14c145fa9bc05e396200d107be3dab8e191577d0"
     },
     {
       "path": "upstream/DeepTutor/web/app/(workspace)/learning/mastery/[pathId]/sessions/[sessionId]/page.tsx",
@@ -56074,9 +56074,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/learning-api.ts",
-      "bytes": 21560,
-      "sha256": "22a599ffecb1eec94fd8cf63ba7dd9cd81883f0f9f0d9cc83124b5a9c30b0c80",
-      "git_blob_sha": "ffba583df2ba7c0f5f75523827c845a10c0dbda9"
+      "bytes": 21593,
+      "sha256": "320ab273685810dc16d873b58fd79f1c8d259e364ced4784fcd414f0bee9d3e3",
+      "git_blob_sha": "9e9bf89b35ebb6434914babf72813ccc82769f3b"
     },
     {
       "path": "upstream/DeepTutor/web/lib/learning-dashboard.ts",
