@@ -282,6 +282,20 @@ machine-specific paths out of this file.
   subsequent card-answer turns; a one-time backfill can be added separately.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-03 — Repository ignore rules hardened
+
+- Added three patterns to `.gitignore`: `*.db`, `**/.deeptutor/`, and
+  `*.log`. These close the remaining gaps around standalone SQLite databases,
+  mastery runtime state, and stray log files.
+- Re-ran the tracked-file audit after the change: 11,978 tracked files, zero
+  matches for root `runtime/`, `data/`, `logs/`, `cache/`, `.env`,
+  `node_modules`, `.next`, `.dsh`, `harness-state`, SQLite/DB files,
+  `credentials.json`/`auth.json`/`deepsteam-storage.json`, cookies,
+  `control-token`, `.pyc`, `.pfx`, `.p12`, `.deeptutor`, or `*.log`.
+- The new rules were verified with `git check-ignore` for root and nested
+  `*.db`, `*.log`, and `.deeptutor/` paths.
+- No tracked file was removed or rewritten; this is prevention only.
+
 
 
 
