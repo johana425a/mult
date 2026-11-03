@@ -39,3 +39,6 @@
 *.db-shm
 *.pfx
 *.p12
+*.db
+**/.deeptutor/
+*.log
