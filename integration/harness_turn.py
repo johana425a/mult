@@ -468,6 +468,14 @@ async def run_pipeline(pipeline, context, stream):
     snapshot = _source_snapshot(context, owner)
     entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'owner': owner, 'source_snapshot': snapshot,
         'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {}}
+    # A card answer is graded by the executor before the tutor's first token.
+    # That ruling never passes through _dispatch_tool_calls, so seed it here;
+    # otherwise an empty final response leaves the card's grade as the whole
+    # turn and the learner sees no sentence at all.
+    card_grade = context.metadata.get('mastery_card_grade')
+    if isinstance(card_grade, dict) and card_grade:
+        nested = card_grade.get('mastery_grade')
+        entry['last_mastery_grade'] = nested if isinstance(nested, dict) else card_grade
     _contexts[ref] = entry
     interaction = {'surface': surface, 'context_ref': ref, 'source_snapshot': snapshot, 'tools': [s['function'] for s in schemas],
         'binding_identity':{'owner':owner,'workspace':context.runtime.workspace.workspace_id,'conversation':context.session_id,
