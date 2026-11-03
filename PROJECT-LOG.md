@@ -261,6 +261,40 @@ machine-specific paths out of this file.
   1433 frontend files match the extracted manifest.
 - `PACKAGE-STATUS.json` records `repair_9`; `SHA256SUMS.txt` regenerated.
 
+## 2026-11-03 — Card-answer turns no longer persist an empty assistant message
+
+- Symptom: after answering a mastery question card, the UI showed only the
+  raw “Mastery Grade” tool result (and sometimes the next quiz card) with no
+  assistant sentence. Several completed turns had `messages.content = ''`
+  (observed ids 228, 234, 238, 240, 248).
+- Diagnosis: a card answer is graded by the executor **before** the tutor's
+  first token (`_grade_submitted_card_answer`). That ruling is emitted as a
+  `mastery_grade` tool result and stored in
+  `context.metadata['mastery_card_grade']`, but it never passes through
+  `_dispatch_tool_calls`. The empty-final fallback therefore had no
+  `last_mastery_grade` to read; the final `content` event was empty and the
+  turn persisted as blank.
+- Change: seed `entry['last_mastery_grade']` from
+  `context.metadata['mastery_card_grade']` when the turn opens with a
+  pre-graded card answer, accepting either the direct payload or a nested
+  `{'mastery_grade': payload}`. The existing fallback then writes a short
+  visible sentence instead of leaving only the tool result.
+- Files: `integration/harness_turn.py`; packaged installer entry plus manifest.
+- Verification: the real turn `turn_1793712455790_a03b55e712` grade payload
+  produces a 43-character visible sentence. Installer self-test PASS
+  (184913 files); payload CRC 184913/184913; entry policy PASS; installed
+  manifest entry matches.
+- New installer: `4 101 066 254` bytes, SHA256
+  `872f104bd0f39eaeb3a3d18354709af42893784f2538104c1dc4efaabfc03f48`,
+  payload `58f4def5…`.
+- New outer ZIP: `4 139 785 404` bytes, SHA256
+  `b62e1c00ab42314ffdb1157b048cac990aad88c181a835e3d1d94af7ee7dea27`.
+- `PACKAGE-STATUS.json` records `repair_10`; `SHA256SUMS.txt` regenerated.
+- Existing blank historical messages are not rewritten. The fix applies to
+  subsequent card-answer turns; a one-time backfill can be added separately.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 
