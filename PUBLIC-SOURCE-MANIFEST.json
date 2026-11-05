@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 17350,
-      "sha256": "cb32ebf8c1ec756eab73d5d147af808d2e7246716739ea791c4356bad35f09f6",
-      "git_blob_sha": "f2ef39c2a466cb12418d502ce418756ccdee11e6"
+      "bytes": 19610,
+      "sha256": "c6d549d2f9e55687a606c0ea77a1d21548ad75428e73c87def83a6603ecfe629",
+      "git_blob_sha": "d9502a78017eb6bc84d5d98c20cd22f0ef1e9fa0"
     },
     {
       "path": "README.md",
@@ -1060,9 +1060,9 @@
     },
     {
       "path": "integration/harness_turn.py",
-      "bytes": 39830,
-      "sha256": "4d216121371c58639597429f04abc9eb61d6ef59e7317f34f6ca4942eaa814f7",
-      "git_blob_sha": "81f70b043dbc7976ce23e28e7e93a679dcca503e"
+      "bytes": 42838,
+      "sha256": "68def9e6dab216b72772fdc4ce39a4b1607df2507d438f12c5d2e6171d9bdcd8",
+      "git_blob_sha": "c7a8456aa38b4d2ea2b863fe9be5ea1b3b14df8c"
     },
     {
       "path": "integration/learning_defaults.py",
@@ -5578,9 +5578,9 @@
     },
     {
       "path": "tests/r11/test_harness_turn_fallback.py",
-      "bytes": 2297,
-      "sha256": "ec2daec93c51c9b9900a7eda7c24890110d79c596a681dbb8f50e64911ed6840",
-      "git_blob_sha": "4c9c175f2a6e35572253415153f75c048b7f5fe6"
+      "bytes": 3605,
+      "sha256": "961c7e10c5707376f8629476e1857b083980b7470baec2d5c33536b1710b5603",
+      "git_blob_sha": "ab7a8597efb77c4255842028ba34e62c24ef40e0"
     },
     {
       "path": "tests/r11/test_learning_record_archive.py",

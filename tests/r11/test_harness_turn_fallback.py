@@ -8,7 +8,12 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from integration.harness_turn import _mastery_grade_fallback, _unstreamed_suffix
+from integration.harness_turn import (
+    _continuation_prompt,
+    _mastery_grade_fallback,
+    _needs_visible_finish,
+    _unstreamed_suffix,
+)
 
 
 class MasteryGradeFallbackTests(unittest.TestCase):
@@ -54,6 +59,40 @@ class MasteryGradeFallbackTests(unittest.TestCase):
 
     def test_unstreamed_suffix_does_not_guess_when_prefix_differs(self):
         self.assertEqual(_unstreamed_suffix("完全不同的最终文本", "旧文本"), "")
+
+    def test_read_then_empty_assistant_needs_visible_finish(self):
+        self.assertTrue(_needs_visible_finish({
+            "tool_result_pending": True,
+            "last_tool_name": "read",
+            "assistant_after_tool": True,
+            "last_assistant_empty": True,
+        }))
+
+    def test_read_without_assistant_message_needs_visible_finish(self):
+        self.assertTrue(_needs_visible_finish({
+            "tool_result_pending": True,
+            "last_tool_name": "read",
+            "assistant_after_tool": False,
+        }))
+
+    def test_read_then_text_is_complete(self):
+        self.assertFalse(_needs_visible_finish({
+            "tool_result_pending": True,
+            "last_tool_name": "read",
+            "assistant_after_tool": True,
+            "last_assistant_empty": False,
+        }))
+
+    def test_terminal_quiz_is_not_retried(self):
+        self.assertFalse(_needs_visible_finish({
+            "tool_result_pending": True,
+            "last_tool_name": "mastery_quiz",
+            "assistant_after_tool": False,
+        }))
+
+    def test_continuation_prompt_is_localized(self):
+        self.assertIn("直接", _continuation_prompt("zh"))
+        self.assertIn("answer", _continuation_prompt("en").lower())
 
 
 if __name__ == "__main__":

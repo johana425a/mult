@@ -32,6 +32,43 @@ def _unstreamed_suffix(final, streamed):
     return final[len(streamed):] if final.startswith(streamed) else ''
 
 
+_READ_LIKE_TOOLS = frozenset({
+    'read', 'grep', 'glob', 'workspace_read', 'workspace_search',
+    'workspace_list', 'workspace_document_read', 'workspace_document_prepare',
+})
+
+
+def _needs_visible_finish(entry):
+    """True when a read-only tool ended the turn without visible text.
+
+    The model occasionally emits a short lead-in, reads a source, then stops
+    with a reasoning-only assistant message. The task result still contains the
+    lead-in, so the empty-final fallback cannot see it. Detect that exact shape
+    and let the caller ask for one visible continuation.
+    """
+    if not entry.get('tool_result_pending'):
+        return False
+    if entry.get('last_tool_name') not in _READ_LIKE_TOOLS:
+        return False
+    return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
+
+
+def _continuation_prompt(language):
+    if str(language or '').lower().startswith('zh'):
+        return ('你刚才已经读取了资料，但还没有把答案写出来。请现在直接、完整地回答'
+                '学习者的问题；不要再只输出推理或开场白。')
+    return ('You have already read the source but have not written the answer. '
+            'Now answer the learner’s question fully; do not output only reasoning '
+            'or a preamble.')
+
+
+def _incomplete_finish_note(language):
+    if str(language or '').lower().startswith('zh'):
+        return '（本轮模型读取了资料，但回答生成中断。请再发一次问题，我会直接讲解。）'
+    return ('(The model read the source, but answer generation was interrupted. '
+            'Please ask again and I will answer directly.)')
+
+
 def _mastery_grade_fallback(payload, language):
     """A short visible reply when the model ends a graded turn with no text.
 
@@ -467,7 +504,9 @@ async def run_pipeline(pipeline, context, stream):
     ref = uuid.uuid4().hex
     snapshot = _source_snapshot(context, owner)
     entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'owner': owner, 'source_snapshot': snapshot,
-        'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {}}
+        'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {},
+        'tool_result_pending': False, 'assistant_after_tool': False,
+        'last_assistant_empty': False, 'last_tool_name': ''}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
     # otherwise an empty final response leaves the card's grade as the whole
@@ -548,10 +587,18 @@ async def run_pipeline(pipeline, context, stream):
         if typ == 'tool/call' and event.get('tool_name') != 'invoke_surface_tool':
             await stream.tool_call(event.get('tool_name', 'Harness'), event.get('arguments') or {}, source=pipeline.event_source, stage='executing')
         elif typ == 'tool/result' and event.get('tool_name') != 'invoke_surface_tool':
+            entry['tool_result_pending'] = True
+            entry['assistant_after_tool'] = False
+            entry['last_assistant_empty'] = False
+            entry['last_tool_name'] = str(event.get('tool_name') or '')
             await stream.emit(StreamEvent(type=StreamEventType.TOOL_RESULT, source=pipeline.event_source,
                 stage='executing', content=str(event.get('text') or event.get('result') or ''), metadata={'harness_event': event}))
         elif typ == 'assistant/message':
-            await emit_text(event.get('stream_id') or str(event.get('seq')), event.get('text', ''))
+            text = event.get('text') or ''
+            if entry.get('tool_result_pending'):
+                entry['assistant_after_tool'] = True
+                entry['last_assistant_empty'] = not bool(text.strip())
+            await emit_text(event.get('stream_id') or str(event.get('seq')), text)
         elif typ == 'deliverables/presented':
             from deeptutor.services.workspace import get_content_workspace_service
             service = get_content_workspace_service()
@@ -593,7 +640,17 @@ async def run_pipeline(pipeline, context, stream):
         selection = selection_for_config(pipeline.llm_config)
         task = None
         for correction in range(2):
-            text = (current_messages[-1].get('content') or context.user_message) if correction == 0 else pipeline._capability_finish_instruction(context, task.get('result', ''))
+            if correction == 0:
+                text = current_messages[-1].get('content') or context.user_message
+            else:
+                text = pipeline._capability_finish_instruction(context, task.get('result', ''))
+                if not text and _needs_visible_finish(entry):
+                    text = _continuation_prompt(getattr(context, 'language', 'en'))
+                if text:
+                    entry['tool_result_pending'] = False
+                    entry['assistant_after_tool'] = False
+                    entry['last_assistant_empty'] = False
+                    entry['last_tool_name'] = ''
             if not text:
                 break
             task = await ExecutionClient().execute(text=text, workspace_id=context.runtime.workspace.workspace_id,
@@ -610,7 +667,8 @@ async def run_pipeline(pipeline, context, stream):
                         'turn_terminal': True, 'status': 'cancelled' if task['status'] == 'cancelled' else 'failed',
                         'error_code': error.get('code', 'HARNESS_FAILED'), 'retryable': bool(error.get('retryable', False))}))
                 return LoopOutcome(final_text=error.get('message', ''), completed=False)
-            if 'terminal_override' in entry or not pipeline._capability_finish_instruction(context, task.get('result', '')):
+            finish_instruction = pipeline._capability_finish_instruction(context, task.get('result', ''))
+            if 'terminal_override' in entry or (not finish_instruction and not _needs_visible_finish(entry)):
                 break
         final = (task.get('result', '') if task else '') or ''
         if not final.strip():
@@ -622,6 +680,9 @@ async def run_pipeline(pipeline, context, stream):
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
+        if _needs_visible_finish(entry) and 'terminal_override' not in entry:
+            note = _incomplete_finish_note(getattr(context, 'language', 'en'))
+            final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note
         last_stream_id = entry.get('last_stream_id')
         streamed = visible.get(last_stream_id, '') if last_stream_id else ''
         suffix = _unstreamed_suffix(final, streamed)
