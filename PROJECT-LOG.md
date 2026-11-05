@@ -296,6 +296,39 @@ machine-specific paths out of this file.
   `*.db`, `*.log`, and `.deeptutor/` paths.
 - No tracked file was removed or rewritten; this is prevention only.
 
+## 2026-11-05 — Read-then-silent turns get one visible continuation
+
+- Symptom: the tutor announced a lookup but stopped after reading the material.
+- Diagnosis: the turn called `read` on a reference file. The next
+  assistant message contained only reasoning, no text and no tool
+  call; the task completed with the lead-in as its result. Because
+  the result was not empty, the empty-final fallback did not fire. This is the
+  same reasoning-only final-message failure seen in blank grade turns, but now
+  hidden behind a non-empty preamble.
+- Change: track the last tool result and whether an assistant message after it
+  produced visible text. If a read-like tool (`read`, `grep`, `glob`,
+  `workspace_read/search/list`, `workspace_document_read/prepare`) is followed
+  by no text or a reasoning-only message, run one continuation asking for the
+  full answer. Reset the watchdog state for that retry. If the retry also fails,
+  append an explicit interruption note instead of leaving the lead-in alone.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 13/13 focused tests pass, including read+empty, read+no message,
+  read+text, terminal quiz, and localized continuation prompts. Installer
+  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
+  installed manifest entry matches.
+- New installer: `4 110 810 761` bytes, SHA256
+  `35307872460a0b7c65212e068465a9dbdbbcc73fbe51f0c9354ec2a662372633`,
+  payload `11b8ff06…`.
+- New outer ZIP: `4 149 530 672` bytes, SHA256
+  `b0229579e92075556a468209d6a6bcaef0fc42458437c8bbd86d90e7523a6b3c`.
+- `PACKAGE-STATUS.json` records `repair_11`; `SHA256SUMS.txt` regenerated.
+- Limitations: one continuation attempt; the synthetic follow-up prompt exists
+  in the Harness session but is not shown as a DeepTutor user message. Existing
+  already-truncated history is not rewritten.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 
