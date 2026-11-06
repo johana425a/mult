@@ -343,6 +343,37 @@ machine-specific paths out of this file.
   already-truncated history is not rewritten.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-06 — Empty answer turns get one continuation
+
+- Symptom: a 214-character mastery answer received an assistant message with
+  **zero content** and a completed turn, with no tool card and no visible
+  response at all.
+- Diagnosis: `turn_1793956528686_2f29811cf5` / message `272` contained only
+  session/progress/empty-content/result/done events. There was no
+  `mastery_grade` payload and no read-like tool, so both the grade fallback and
+  the read watchdog were inapplicable. The model returned an empty final
+  response.
+- Change: after a completed task with an empty result, no grade payload and no
+  terminal override, run one continuation asking for a visible answer (and for
+  grading first when the learner's message is an answer). If the retry also
+  produces nothing, append an explicit “no visible answer” note instead of
+  persisting a blank assistant message.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 14/14 focused tests pass (including localized empty-final
+  prompt/note); installer self-test PASS (184913 files); payload CRC
+  184913/184913; entry policy PASS; installed manifest entry matches.
+- New installer: `4 120 555 598` bytes, SHA256
+  `307ec069a1284dd451c86cc95f399ca32030b0328fb79e630e97156bf529321f`,
+  payload `e5546175…`.
+- New outer ZIP: `4 159 276 034` bytes, SHA256
+  `c62ad7ca30271bbb6e27bd2e764e19113a5dba9e79ed33a1398bbebabc3e1025`.
+- `PACKAGE-STATUS.json` records `repair_12`; `SHA256SUMS.txt` regenerated.
+- Limitations: one continuation attempt; existing blank message `272` is not
+  rewritten. The synthetic follow-up lives in the Harness session, not the
+  DeepTutor transcript.
+- GitHub publication and Release asset replacement remain pending.
+
 
 
 
