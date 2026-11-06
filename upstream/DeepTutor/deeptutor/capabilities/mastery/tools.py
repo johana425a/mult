@@ -1102,9 +1102,15 @@ class MasteryQuizTool(BaseTool):
             return ToolResult(content=str(exc), success=False)
         pending = interaction.question
         public_question = public_pending_question(pending)
+        # ``kp`` is the objective this call asked for. When an older question
+        # is still open, the engine re-presents that older question; labelling
+        # the card with ``kp.name`` would pair the new lesson title with the
+        # old question body. The card must describe the question it contains.
+        pending_kp, _, _ = find_knowledge_point(progress, pending.knowledge_point_id)
+        card_objective_name = pending_kp.name if pending_kp is not None else kp.name
         card = build_question_card(
             pending,
-            objective_name=kp.name,
+            objective_name=card_objective_name,
             attempt=attempt_number(progress, pending.knowledge_point_id),
         )
         # The card is now the learner's to answer, which is the same commit the
@@ -1146,11 +1152,14 @@ class MasteryQuizTool(BaseTool):
             # its extra call did nothing, and kept making it.
             notice = (
                 "No new question was posed: the learner already has an open "
-                "question on their card, and this call re-presented that same "
-                "one. Its parameters were ignored. The turn ends here — their "
-                "answer arrives as the next message. Posing a question ends the "
-                "turn, so do not call any further tools after mastery_quiz in "
-                "the same round; nothing you plan after it will run."
+                f"question on 「{card_objective_name}」, and this call re-presented "
+                "that same one. Its parameters were ignored. Do not claim the "
+                "learner is starting a different objective or lesson. Tell them "
+                "the open question is still waiting; they can answer it, or use "
+                "mastery_skip_question if they want to move on. The turn ends "
+                "here — their answer arrives as the next message. Posing a "
+                "question ends the turn, so do not call any further tools after "
+                "mastery_quiz in the same round; nothing you plan after it will run."
             )
         if echoed_options:
             # Said plainly so the next question is written correctly, rather
