@@ -10,6 +10,8 @@ if str(ROOT) not in sys.path:
 
 from integration.harness_turn import (
     _continuation_prompt,
+    _empty_final_note,
+    _empty_final_prompt,
     _mastery_grade_fallback,
     _needs_visible_finish,
     _unstreamed_suffix,
@@ -93,6 +95,12 @@ class MasteryGradeFallbackTests(unittest.TestCase):
     def test_continuation_prompt_is_localized(self):
         self.assertIn("直接", _continuation_prompt("zh"))
         self.assertIn("answer", _continuation_prompt("en").lower())
+
+    def test_empty_final_prompt_and_note_are_localized(self):
+        self.assertIn("可见回答", _empty_final_prompt("zh"))
+        self.assertIn("visible answer", _empty_final_prompt("en").lower())
+        self.assertIn("中断", _empty_final_note("zh"))
+        self.assertIn("no visible answer", _empty_final_note("en").lower())
 
 
 if __name__ == "__main__":

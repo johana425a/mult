@@ -69,6 +69,21 @@ def _incomplete_finish_note(language):
             'Please ask again and I will answer directly.)')
 
 
+def _empty_final_prompt(language):
+    if str(language or '').lower().startswith('zh'):
+        return ('你刚才没有输出任何可见回答。请现在直接回答学习者上一条消息；'
+                '如果那是对题目的作答，先调用合适的评分工具，再继续教学。')
+    return ('You produced no visible answer. Now answer the learner’s previous message '
+            'directly; if it answers a question, grade it first and then continue teaching.')
+
+
+def _empty_final_note(language):
+    if str(language or '').lower().startswith('zh'):
+        return '（本轮没有生成可见回答，回答生成中断。请再发一次，我会直接回答。）'
+    return ('(No visible answer was generated this turn. Please send again and I will '
+            'answer directly.)')
+
+
 def _mastery_grade_fallback(payload, language):
     """A short visible reply when the model ends a graded turn with no text.
 
@@ -646,6 +661,9 @@ async def run_pipeline(pipeline, context, stream):
                 text = pipeline._capability_finish_instruction(context, task.get('result', ''))
                 if not text and _needs_visible_finish(entry):
                     text = _continuation_prompt(getattr(context, 'language', 'en'))
+                if (not text and not (task.get('result') or '').strip()
+                        and not entry.get('last_mastery_grade')):
+                    text = _empty_final_prompt(getattr(context, 'language', 'en'))
                 if text:
                     entry['tool_result_pending'] = False
                     entry['assistant_after_tool'] = False
@@ -680,8 +698,10 @@ async def run_pipeline(pipeline, context, stream):
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
-        if _needs_visible_finish(entry) and 'terminal_override' not in entry:
-            note = _incomplete_finish_note(getattr(context, 'language', 'en'))
+        read_incomplete = _needs_visible_finish(entry)
+        if (read_incomplete or not final.strip()) and 'terminal_override' not in entry:
+            note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
+                getattr(context, 'language', 'en'))
             final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note
         last_stream_id = entry.get('last_stream_id')
         streamed = visible.get(last_stream_id, '') if last_stream_id else ''
