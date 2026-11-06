@@ -359,6 +359,41 @@ machine-specific paths out of this file.
   DeepTutor transcript.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-06 — Open questions keep their own card label
+
+- Symptom: a review card used the new lesson title for an older question. The learner had never answered that older question.
+- Diagnosis: the earlier question was still `awaiting_input`. The new
+  `mastery_quiz` call requested a different topic, but `register_question`
+  returned the pending interaction (`status: already_pending`) and
+  ignored the new parameters. `build_question_card` then used the **new**
+  request's `kp.name` for the title while the body came from the **old**
+  pending question, producing the mismatch. The model also announced the new
+  lesson instead of surfacing the unanswered card.
+- Change:
+  - Build the card title from the pending question's own knowledge point when
+    the engine re-presents an open question.
+  - The `already_pending` result now names that objective and explicitly says
+    not to claim a new lesson.
+  - The mastery playbook now requires checking
+    `mastery_status.pending_interaction` before announcing a new objective or
+    calling `mastery_quiz`; answer or skip the open question first.
+- Files: `capabilities/mastery/tools.py`,
+  `capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml` (both runtime
+  copies and source).
+- Verification: Python compile PASS; prompt YAML parse PASS; installer
+  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
+  installed manifest entries match.
+- New installer: `4 130 392 428` bytes, SHA256
+  `66254946ce2b9cfbdb70715d5c97faf898202b4e744a2f05433f7f12ecce4114`,
+  payload `f79f0acd…`.
+- New outer ZIP: `4 169 113 632` bytes, SHA256
+  `65b9710367bfa2d45693b9143dbab4f17b423c2c9fc1ffa0171d173d7b4f6fa2`.
+- `PACKAGE-STATUS.json` records `repair_13`; `SHA256SUMS.txt` regenerated.
+- The existing question remains open by design until answered or
+  skipped; the fix makes the next presentation correctly labelled and
+  instructs the tutor not to claim a different lesson.
+- GitHub publication and Release asset replacement remain pending.
+
 
 
 
