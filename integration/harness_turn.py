@@ -37,6 +37,30 @@ _READ_LIKE_TOOLS = frozenset({
     'workspace_list', 'workspace_document_read', 'workspace_document_prepare',
 })
 
+_COMPACTION_MARKERS = (
+    'Primary Request and Intent',
+    'Key Technical Concepts',
+    'Files and Code',
+    'Errors and Fixes',
+    'Pending Jobs',
+    'Current Work',
+    'Next Step',
+    'Critical Context',
+)
+
+
+def _is_compaction_summary(text):
+    """True for the Harness context-compaction checkpoint, never user content.
+
+    Compaction summaries are internal working state. Streaming one as an
+    assistant reply exposes the agent's own notes and overwrites the teaching
+    turn, so the adapter filters them before they reach the transcript.
+    """
+    value = str(text or '')
+    if 'Primary Request and Intent' not in value[:800]:
+        return False
+    return sum(marker in value for marker in _COMPACTION_MARKERS) >= 4
+
 
 def _needs_visible_finish(entry):
     """True when a read-only tool ended the turn without visible text.
@@ -521,7 +545,7 @@ async def run_pipeline(pipeline, context, stream):
     entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'owner': owner, 'source_snapshot': snapshot,
         'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {},
         'tool_result_pending': False, 'assistant_after_tool': False,
-        'last_assistant_empty': False, 'last_tool_name': ''}
+        'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
     # otherwise an empty final response leaves the card's grade as the whole
@@ -548,6 +572,9 @@ async def run_pipeline(pipeline, context, stream):
 
     async def emit_text(stream_id, text):
         if buffer_answer:
+            return
+        if _is_compaction_summary(text):
+            entry['compaction_seen'] = True
             return
         previous = visible.get(stream_id, '')
         if text.startswith(previous) and len(text) > len(previous):
@@ -597,6 +624,11 @@ async def run_pipeline(pipeline, context, stream):
     async def on_event(event):
         events.append(event)
         typ = event.get('type', '')
+        if typ.startswith('compaction/'):
+            # Compaction is internal bookkeeping; only the live summary used to
+            # leak through as visible content.
+            entry['compaction_seen'] = True
+            return
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
         if typ == 'tool/call' and event.get('tool_name') != 'invoke_surface_tool':
@@ -689,6 +721,9 @@ async def run_pipeline(pipeline, context, stream):
             if 'terminal_override' in entry or (not finish_instruction and not _needs_visible_finish(entry)):
                 break
         final = (task.get('result', '') if task else '') or ''
+        if _is_compaction_summary(final):
+            entry['compaction_seen'] = True
+            final = ''
         if not final.strip():
             fallback = _mastery_grade_fallback(entry.get('last_mastery_grade'), getattr(context, 'language', 'en'))
             if fallback:
@@ -699,7 +734,7 @@ async def run_pipeline(pipeline, context, stream):
         if override is not None:
             final = override
         read_incomplete = _needs_visible_finish(entry)
-        if (read_incomplete or not final.strip()) and 'terminal_override' not in entry:
+        if (read_incomplete or not final.strip()) and 'terminal_override' not in entry and not entry.get('compaction_seen'):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))
             final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note

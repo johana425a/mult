@@ -12,6 +12,7 @@ from integration.harness_turn import (
     _continuation_prompt,
     _empty_final_note,
     _empty_final_prompt,
+    _is_compaction_summary,
     _mastery_grade_fallback,
     _needs_visible_finish,
     _unstreamed_suffix,
@@ -101,6 +102,25 @@ class MasteryGradeFallbackTests(unittest.TestCase):
         self.assertIn("visible answer", _empty_final_prompt("en").lower())
         self.assertIn("中断", _empty_final_note("zh"))
         self.assertIn("no visible answer", _empty_final_note("en").lower())
+
+    def test_compaction_summary_is_filtered(self):
+        summary = (
+            "## Primary Request and Intent\n"
+            "- Learner is preparing for a practice exam.\n\n"
+            "## Key Technical Concepts\n- mastery quiz\n\n"
+            "## Files and Code\n- textbook.md\n\n"
+            "## Errors and Fixes\n- none\n\n"
+            "## Pending Jobs\n- none\n\n"
+            "## Current Work\n- review\n\n"
+            "## Next Step\n- pose a question\n\n"
+            "## Critical Context\n- profile"
+        )
+        self.assertTrue(_is_compaction_summary(summary))
+
+    def test_normal_teaching_text_is_not_compaction(self):
+        text = "这道题的关键在于竞争性抑制的动力学特征。"
+        self.assertFalse(_is_compaction_summary(text))
+        self.assertFalse(_is_compaction_summary("Primary Request and Intent 只是普通引用"))
 
 
 if __name__ == "__main__":
