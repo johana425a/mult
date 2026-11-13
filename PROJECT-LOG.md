@@ -412,6 +412,37 @@ machine-specific paths out of this file.
   instructs the tutor not to claim a different lesson.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-14 — Context compaction stays out of the transcript
+
+- Symptom: after a mastery quiz card, the chat displayed a 5984-character
+  internal checkpoint (“Primary Request and Intent”, “Key Technical Concepts”,
+  “Files and Code”, “Next Step”, …) as if it were the tutor's answer.
+- Diagnosis: Harness auto-compacted the long session and emitted
+  `compaction/start`, `compaction/summary` and `compaction/end`
+  (`compactionId 6cad43ec…`, turn 37). The adapter streamed the summary text as
+  normal assistant content and persisted it as message `454`; the task's final
+  result was empty.
+- Change: `integration/harness_turn.py` now marks compaction events, drops
+  summary-shaped text in `emit_text`, clears a summary final result, and
+  suppresses the empty-answer note for a compaction-only turn. Compaction
+  remains available to Harness internally.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 16/16 focused tests pass, including compaction-summary
+  detection and normal teaching text; installer self-test PASS (184913 files);
+  payload CRC 184913/184913; entry policy PASS; installed manifest entry
+  matches.
+- New installer: `4 140 137 703` bytes, SHA256
+  `b636f13de80cf58e703685e53c3bd6b08a533619264ee000c1cf9649502359ad`,
+  payload `642c5c1e…`.
+- New outer ZIP: `4 178 859 521` bytes, SHA256
+  `9aad3b81eed42a48dbd7dcf2967f9c05b5c6dd59e0a4314afe3c704d2b63fea6`.
+- `PACKAGE-STATUS.json` records `repair_14`; `SHA256SUMS.txt` regenerated.
+- The already-persisted summary message `454` is not rewritten; subsequent
+  compaction turns stay silent.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 
