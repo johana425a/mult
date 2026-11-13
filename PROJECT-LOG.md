@@ -422,6 +422,44 @@ machine-specific paths out of this file.
   compaction turns stay silent.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-14 — Mastery planning stays out of visible text
+
+- Symptom: before a mastery quiz, the tutor wrote its own planning as the
+  visible answer instead of asking the question.
+- Diagnosis: this was not hidden reasoning. The Harness response
+  contained a **text block** with planning notes, followed by the
+  `mastery_quiz` call. The model put its scratchpad in the visible channel.
+- Change:
+  - Add a mastery-only planning sanitizer in `integration/harness_turn.py`.
+  - Match fixed line-start markers: `due_reviews`, `Next: m...`,
+    `Ask a discriminating card`, `Good item:`, `Ask: ... Correct`, `Pose.`,
+    `Mastery ... need ...`, `One more`.
+  - Buffer by line so planning does not flash before removal.
+  - `Pose.` strips only the label and keeps trailing teaching; the other
+    markers remove the planning line.
+  - If only planning remains: with a quiz card show `先复习这一项。`; without a
+    card show `我们继续。`.
+  - Add the visible-text rule to the mastery playbook and the `mastery_quiz`
+    tool description.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`,
+  `capabilities/mastery/tools.py`,
+  `capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml` (runtime copies and
+  source).
+- Verification: 21/21 focused tests pass; Python compile PASS; prompt YAML
+  parse PASS; installer self-test PASS (184913 files); payload CRC
+  184913/184913; entry policy PASS; installed manifest entries match.
+- New installer: `4 149 991 066` bytes, SHA256
+  `6db506eee459d0a4f858d95918c41ef9174f0ef702c01ab0b73c18e9c3494333`,
+  payload `530a6c2e…`.
+- New outer ZIP: `4 188 713 689` bytes, SHA256
+  `cb2c213080eeff06c17c6d5a96a9da65ff5eaea4a41b278249662af92382ae30`.
+- `PACKAGE-STATUS.json` records `repair_15`; `SHA256SUMS.txt` regenerated.
+- The marker table is intentionally narrow; a new phrasing can still leak.
+  Existing message is not rewritten.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 

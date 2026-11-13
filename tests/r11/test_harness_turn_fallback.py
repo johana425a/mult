@@ -15,6 +15,10 @@ from integration.harness_turn import (
     _is_compaction_summary,
     _mastery_grade_fallback,
     _needs_visible_finish,
+    _planning_continue,
+    _planning_lead_in,
+    _sanitize_planning_line,
+    _sanitize_planning_text,
     _unstreamed_suffix,
 )
 
@@ -121,6 +125,42 @@ class MasteryGradeFallbackTests(unittest.TestCase):
         text = "这道题的关键在于竞争性抑制的动力学特征。"
         self.assertFalse(_is_compaction_summary(text))
         self.assertFalse(_is_compaction_summary("Primary Request and Intent 只是普通引用"))
+
+    def test_planning_lines_are_removed(self):
+        for line in (
+            "due_reviews 3. Next: m1_kp5 (别构调节)\n",
+            "Next: m1_kp5\n",
+            "Ask a discriminating card.\n",
+            "Good item: 酶原激活的本质 -> 特定肽键断裂\n",
+            "Ask: 「关于酶原激活，下列哪项正确？」 A ... Correct A.\n",
+            "Mastery 0.8, need 0.9. One more.\n",
+        ):
+            clean, hit = _sanitize_planning_line(line)
+            self.assertTrue(hit, line)
+            self.assertEqual(clean, "", line)
+
+    def test_pose_keeps_trailing_teaching(self):
+        clean, hit = _sanitize_planning_line("Pose. 第三项也复习到位：α螺旋的氢键在主链内。\n")
+        self.assertTrue(hit)
+        self.assertEqual(clean, "第三项也复习到位：α螺旋的氢键在主链内。\n")
+
+    def test_normal_mastery_text_is_not_planning(self):
+        line = "第三项也复习到位：α螺旋的氢键在主链内。\n"
+        clean, hit = _sanitize_planning_line(line)
+        self.assertFalse(hit)
+        self.assertEqual(clean, line)
+
+    def test_only_planning_text_becomes_empty(self):
+        text = "due_reviews 3. Next: m1_kp5\nAsk: 「...」 Correct A.\nPose.\n"
+        clean, hit = _sanitize_planning_text(text)
+        self.assertTrue(hit)
+        self.assertEqual(clean, "")
+
+    def test_planning_lead_ins_are_localized(self):
+        self.assertEqual(_planning_lead_in("zh"), "先复习这一项。")
+        self.assertEqual(_planning_continue("zh"), "我们继续。")
+        self.assertIn("review", _planning_lead_in("en").lower())
+        self.assertIn("continue", _planning_continue("en").lower())
 
 
 if __name__ == "__main__":
