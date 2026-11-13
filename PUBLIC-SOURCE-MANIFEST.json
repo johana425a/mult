@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 25302,
-      "sha256": "362970405b8d9f747973ff639ae3b3b21075f7488d0979792a7b2bbfd5b58712",
-      "git_blob_sha": "101c4b50039316d099aa2e6254f3c19e33c73c82"
+      "bytes": 27401,
+      "sha256": "30d7cf455eac90f90e95048f7b3ad24bb02d5858a0b286b474ed4139a462e165",
+      "git_blob_sha": "68bf07427d35e578f51fe0993235ed37eac3ab84"
     },
     {
       "path": "README.md",
@@ -1060,9 +1060,9 @@
     },
     {
       "path": "integration/harness_turn.py",
-      "bytes": 45248,
-      "sha256": "db88e7d88e8653ee950d85ce1c49c4c57afff7bae49573b306f2bcfa1f394d24",
-      "git_blob_sha": "ae4b25e129b7426e4e10493443801e8125ce71f1"
+      "bytes": 49329,
+      "sha256": "3cd7841464243f2f4ae6335cd85d799f7b5fa127206f20250baeed69e86f2c38",
+      "git_blob_sha": "93189486edf6efb578f8725e99ca7a5eafba6309"
     },
     {
       "path": "integration/learning_defaults.py",
@@ -5578,9 +5578,9 @@
     },
     {
       "path": "tests/r11/test_harness_turn_fallback.py",
-      "bytes": 4890,
-      "sha256": "523ff3620c273012e64e43886d7300e40fc0e7cbaab44ad6b64cf4e0eab7fccb",
-      "git_blob_sha": "7a0f9df28765bc378b7cc13d6e4a558575c4f21f"
+      "bytes": 6689,
+      "sha256": "3bc609f7aa79c92dbff086a3f397516d8e914eb4c34dfd397180c2ff5b55d3b0",
+      "git_blob_sha": "703cce8ca715405dc19e10995a544b68b03244e6"
     },
     {
       "path": "tests/r11/test_learning_record_archive.py",
@@ -45334,21 +45334,21 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/en/mastery_loop.yaml",
-      "bytes": 24192,
-      "sha256": "6b34bb9e62b79d1ff72210d9be67867148f31905c359c7fbf9a7962e897215c6",
-      "git_blob_sha": "36dfed2262062804a4ea55706fc659cb80760123"
+      "bytes": 24531,
+      "sha256": "58291a94b073a280ad34581983eb86bc2317b8f4c969f2769fe7a775cedf62f2",
+      "git_blob_sha": "8508ef3a6915da58ed37804f3b7b98d8368a35a6"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts/zh/mastery_loop.yaml",
-      "bytes": 24192,
-      "sha256": "6b34bb9e62b79d1ff72210d9be67867148f31905c359c7fbf9a7962e897215c6",
-      "git_blob_sha": "36dfed2262062804a4ea55706fc659cb80760123"
+      "bytes": 24531,
+      "sha256": "58291a94b073a280ad34581983eb86bc2317b8f4c969f2769fe7a775cedf62f2",
+      "git_blob_sha": "8508ef3a6915da58ed37804f3b7b98d8368a35a6"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/tools.py",
-      "bytes": 125451,
-      "sha256": "b19217fbce5c23ed55b66741eea23aedcc36fbb471c392befb2845cf1dc156ad",
-      "git_blob_sha": "49ae30adfd4f6644cd143fc14bbe11f64ce13fb3"
+      "bytes": 125645,
+      "sha256": "357282d62f1cbb8c015470715c13dbab7af33afa1cf838803beccd467926e2a1",
+      "git_blob_sha": "0eb24d58fdff07a9cb03270d17a74799fdf1289f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/obsidian/__init__.py",

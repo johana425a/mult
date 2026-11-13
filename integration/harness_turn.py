@@ -9,6 +9,7 @@ import contextvars
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -60,6 +61,59 @@ def _is_compaction_summary(text):
     if 'Primary Request and Intent' not in value[:800]:
         return False
     return sum(marker in value for marker in _COMPACTION_MARKERS) >= 4
+
+
+_PLANNING_FULL_LINE = re.compile(
+    r'^(?:due_reviews\b|Next:\s*m|Ask a discriminating card\b|Good item:|'
+    r'Mastery\b.*\bneed\b|One more\b)',
+    re.IGNORECASE,
+)
+_PLANNING_ASK = re.compile(r'^Ask:\s*[「"\']', re.IGNORECASE)
+_PLANNING_POSE = re.compile(r'^Pose\.\s*', re.IGNORECASE)
+
+
+def _sanitize_planning_line(line):
+    """Return (clean_line, hit) for one learner-visible line.
+
+    ``Pose.`` is a one-word label before real teaching, so only the label is
+    stripped. The other markers introduce planning notes and their remainder
+    is not learner-facing, so the whole line is removed.
+    """
+    body = line[:-1] if line.endswith('\n') else line
+    newline = '\n' if line.endswith('\n') else ''
+    stripped = body.lstrip()
+    if not stripped:
+        return line, False
+    if _PLANNING_POSE.match(stripped):
+        rest = _PLANNING_POSE.sub('', stripped, count=1).strip()
+        return ((rest + newline) if rest else ''), True
+    if _PLANNING_ASK.match(stripped) and re.search(r'\bCorrect\b', stripped, re.IGNORECASE):
+        return '', True
+    if _PLANNING_FULL_LINE.match(stripped):
+        return '', True
+    return line, False
+
+
+def _sanitize_planning_text(text):
+    out = []
+    hit = False
+    for line in str(text or '').splitlines(keepends=True):
+        clean, removed = _sanitize_planning_line(line)
+        hit = hit or removed
+        out.append(clean)
+    return ''.join(out), hit
+
+
+def _planning_lead_in(language):
+    if str(language or '').lower().startswith('zh'):
+        return '先复习这一项。'
+    return "Let's review this one."
+
+
+def _planning_continue(language):
+    if str(language or '').lower().startswith('zh'):
+        return '我们继续。'
+    return "Let's continue."
 
 
 def _needs_visible_finish(entry):
@@ -444,9 +498,12 @@ async def _invoke(entry, name, args, call_id):
     # Keep the structured grade result so an empty final model response can
     # still produce a short visible sentence instead of a blank turn.
     for value in (dispatch.tool_metadata_by_id or {}).values():
-        if isinstance(value, dict) and isinstance(value.get('mastery_grade'), dict):
+        if not isinstance(value, dict):
+            continue
+        if isinstance(value.get('mastery_grade'), dict):
             entry['last_mastery_grade'] = value['mastery_grade']
-            break
+        if isinstance(value.get('mastery_quiz'), dict):
+            entry['mastery_quiz_posted'] = True
     if dispatch.pause:
         await pipeline._await_user_reply_and_resolve(context=context, stream=stream, dispatch=dispatch)
     # A successfully posted assessment card is this turn's final artefact.
@@ -545,7 +602,8 @@ async def run_pipeline(pipeline, context, stream):
     entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'owner': owner, 'source_snapshot': snapshot,
         'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {},
         'tool_result_pending': False, 'assistant_after_tool': False,
-        'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False}
+        'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False,
+        'planning_seen': False, 'mastery_quiz_posted': False}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
     # otherwise an empty final response leaves the card's grade as the whole
@@ -565,24 +623,68 @@ async def run_pipeline(pipeline, context, stream):
     started = time.monotonic()
     events = []
     visible = {}
+    planning_mode = bool(context.metadata.get('mastery_mode'))
+    planning_raw = {}
+    planning_buffers = {}
+    planning_seen = False
     # A finish guard is not a request to hide normal teaching. Mastery streams
     # its explanation before posting a question; only private protocol surfaces
     # explicitly declare buffers_visible_output.
     buffer_answer = pipeline._capability_buffers_visible_output(context)
 
+    async def emit_clean(stream_id, delta):
+        if not delta:
+            return
+        if not visible.get(stream_id) and not delta.strip():
+            return
+        await stream.content(delta, source=pipeline.event_source, stage='responding',
+            metadata={'call_id': stream_id, 'call_kind': 'agent_loop_round',
+                'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
+        visible[stream_id] = visible.get(stream_id, '') + delta
+        entry['last_stream_id'] = stream_id
+
     async def emit_text(stream_id, text):
+        nonlocal planning_seen
         if buffer_answer:
             return
         if _is_compaction_summary(text):
             entry['compaction_seen'] = True
             return
+        if planning_mode:
+            previous_raw = planning_raw.get(stream_id, '')
+            if not text.startswith(previous_raw):
+                return
+            chunk = text[len(previous_raw):]
+            planning_raw[stream_id] = text
+            buffer = planning_buffers.get(stream_id, '') + chunk
+            parts = buffer.split('\n')
+            complete, planning_buffers[stream_id] = parts[:-1], parts[-1]
+            cleaned = []
+            for line in complete:
+                clean, hit = _sanitize_planning_line(line + '\n')
+                planning_seen = planning_seen or hit
+                cleaned.append(clean)
+            if planning_seen:
+                entry['planning_seen'] = True
+            await emit_clean(stream_id, ''.join(cleaned))
+            return
         previous = visible.get(stream_id, '')
         if text.startswith(previous) and len(text) > len(previous):
-            await stream.content(text[len(previous):], source=pipeline.event_source, stage='responding',
-                metadata={'call_id': stream_id, 'call_kind': 'agent_loop_round',
-                    'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
-            visible[stream_id] = text
-            entry['last_stream_id'] = stream_id
+            await emit_clean(stream_id, text[len(previous):])
+
+    async def flush_planning():
+        nonlocal planning_seen
+        if not planning_mode:
+            return
+        for stream_id, buffer in list(planning_buffers.items()):
+            if not buffer:
+                continue
+            clean, hit = _sanitize_planning_line(buffer)
+            planning_seen = planning_seen or hit
+            if planning_seen:
+                entry['planning_seen'] = True
+            await emit_clean(stream_id, clean)
+            planning_buffers[stream_id] = ''
 
     async def on_live(response):
         await emit_text(response['id'], response.get('text', ''))
@@ -720,7 +822,12 @@ async def run_pipeline(pipeline, context, stream):
             finish_instruction = pipeline._capability_finish_instruction(context, task.get('result', ''))
             if 'terminal_override' in entry or (not finish_instruction and not _needs_visible_finish(entry)):
                 break
+        await flush_planning()
         final = (task.get('result', '') if task else '') or ''
+        if planning_mode:
+            final, planning_hit = _sanitize_planning_text(final)
+            if planning_hit:
+                entry['planning_seen'] = True
         if _is_compaction_summary(final):
             entry['compaction_seen'] = True
             final = ''
@@ -733,6 +840,10 @@ async def run_pipeline(pipeline, context, stream):
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
+        if (planning_mode and not final.strip() and not visible
+                and entry.get('planning_seen')):
+            final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
+                getattr(context, 'language', 'en'))
         read_incomplete = _needs_visible_finish(entry)
         if (read_incomplete or not final.strip()) and 'terminal_override' not in entry and not entry.get('compaction_seen'):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(

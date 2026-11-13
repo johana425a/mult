@@ -898,7 +898,9 @@ class MasteryQuizTool(BaseTool):
                 "call it last and plan nothing after it. Their answer arrives as "
                 "the next message and you grade it on the next turn with "
                 "mastery_grade. For CONCEPT / DESIGN objectives use "
-                "mastery_assess instead."
+                "mastery_assess instead. Visible assistant text must be "
+                "learner-facing: keep objective selection, expected-answer "
+                "judgment, and Pose/Next/Ask notes in reasoning, not in the answer."
             ),
             parameters=[
                 ToolParameter(
