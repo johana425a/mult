@@ -63,6 +63,25 @@ def _is_compaction_summary(text):
     return sum(marker in value for marker in _COMPACTION_MARKERS) >= 4
 
 
+def _strip_compaction_prefix(text, summary):
+    """Remove an echoed compaction summary from the front of visible text.
+
+    Harness injects the summary as a user message. The model sometimes echoes
+    it verbatim and then continues teaching. Return None while the stream is
+    still only the summary prefix, otherwise return the remainder.
+    """
+    value = str(text or '')
+    source = str(summary or '')
+    if not source:
+        return value
+    left, right = value.lstrip(), source.lstrip()
+    if right.startswith(left):
+        return None
+    if left.startswith(right):
+        return left[len(right):].lstrip('\n')
+    return value
+
+
 _PLANNING_FULL_LINE = re.compile(
     r'^(?:due_reviews\b|Next:\s*m|Ask a discriminating card\b|Good item:|'
     r'Mastery\b.*\bneed\b|One more\b)',
@@ -603,7 +622,7 @@ async def run_pipeline(pipeline, context, stream):
         'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {},
         'tool_result_pending': False, 'assistant_after_tool': False,
         'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False,
-        'planning_seen': False, 'mastery_quiz_posted': False}
+        'compaction_summary_text': '', 'planning_seen': False, 'mastery_quiz_posted': False}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
     # otherwise an empty final response leaves the card's grade as the whole
@@ -647,6 +666,10 @@ async def run_pipeline(pipeline, context, stream):
         nonlocal planning_seen
         if buffer_answer:
             return
+        if entry.get('compaction_summary_text'):
+            text = _strip_compaction_prefix(text, entry['compaction_summary_text'])
+            if text is None:
+                return
         if _is_compaction_summary(text):
             entry['compaction_seen'] = True
             return
@@ -727,9 +750,17 @@ async def run_pipeline(pipeline, context, stream):
         events.append(event)
         typ = event.get('type', '')
         if typ.startswith('compaction/'):
-            # Compaction is internal bookkeeping; only the live summary used to
-            # leak through as visible content.
+            # Compaction is internal bookkeeping; its summary is injected into
+            # the next round as a user message and is sometimes echoed back.
             entry['compaction_seen'] = True
+            if typ == 'compaction/summary':
+                summary = event.get('summary') or event.get('text') or event.get('content') or ''
+                if isinstance(summary, list):
+                    summary = ''.join(
+                        str(item.get('text') or '') if isinstance(item, dict) else str(item)
+                        for item in summary
+                    )
+                entry['compaction_summary_text'] = str(summary)
             return
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
@@ -824,6 +855,8 @@ async def run_pipeline(pipeline, context, stream):
                 break
         await flush_planning()
         final = (task.get('result', '') if task else '') or ''
+        if entry.get('compaction_summary_text'):
+            final = _strip_compaction_prefix(final, entry['compaction_summary_text']) or ''
         if planning_mode:
             final, planning_hit = _sanitize_planning_text(final)
             if planning_hit:

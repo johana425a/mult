@@ -480,6 +480,41 @@ machine-specific paths out of this file.
   Existing message `476` is not rewritten.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-14 — Echoed compaction summaries keep their teaching
+
+- Symptom: a 4098-character reply began with the full `Primary Request and
+  Intent` checkpoint and then continued into real DNA teaching. This was the
+  second compaction-summary appearance after `repair_14`.
+- Diagnosis: Harness injected the compaction summary as a **user message**
+  (session rows `compaction/start`, `compaction/summary`, `user/message`,
+  `compaction/end`). The model echoed that summary at the front of its visible
+  text and then taught. The per-chunk detector saw only a 30-character
+  `## Primary Request and Intent` fragment, not enough markers to classify it.
+- Change:
+  - Capture the summary text from `compaction/summary`.
+  - Strip that exact summary from the front of assistant text, including
+    cumulative stream chunks.
+  - Hold the stream while it is only a partial summary prefix; preserve the
+    teaching remainder.
+  - Apply the same strip to the final task result.
+- Files: `integration/harness_turn.py`,
+  `tests/r11/test_harness_turn_fallback.py`.
+- Verification: 24/24 focused tests pass, including echoed summary, partial
+  prefix, normal text, planning markers, compaction fallback. Installer
+  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
+  installed manifest entry matches.
+- New installer: `4 159 737 995` bytes, SHA256
+  `adbec2ecfd72601acb7347a13c920783412c83bba5ff922b459ce6c6dcfc5def`,
+  payload `4af0bb5c…`.
+- New outer ZIP: `4 198 461 212` bytes, SHA256
+  `f2b4a02e83de967a0c9b92f1f66e6405ccb470f61d3cf65d00f912b5c16295b8`.
+- `PACKAGE-STATUS.json` records `repair_16`; `SHA256SUMS.txt` regenerated.
+- Exact-prefix stripping assumes the model echoes the injected summary; a
+  paraphrase falls back to the earlier heading filter. Existing message `550`
+  is not rewritten.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 

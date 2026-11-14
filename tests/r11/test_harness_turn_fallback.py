@@ -19,6 +19,7 @@ from integration.harness_turn import (
     _planning_lead_in,
     _sanitize_planning_line,
     _sanitize_planning_text,
+    _strip_compaction_prefix,
     _unstreamed_suffix,
 )
 
@@ -161,6 +162,24 @@ class MasteryGradeFallbackTests(unittest.TestCase):
         self.assertEqual(_planning_continue("zh"), "我们继续。")
         self.assertIn("review", _planning_lead_in("en").lower())
         self.assertIn("continue", _planning_continue("en").lower())
+
+    def test_echoed_compaction_summary_is_stripped(self):
+        summary = "## Primary Request and Intent\n- study path\n\n## Key Technical Concepts\n- mastery"
+        combined = summary + "\n\n好，继续核酸。这一节是 DNA 的高级结构。"
+        self.assertEqual(
+            _strip_compaction_prefix(combined, summary),
+            "好，继续核酸。这一节是 DNA 的高级结构。",
+        )
+
+    def test_partial_summary_prefix_is_held(self):
+        summary = "## Primary Request and Intent\n- study path\n\n## Key Technical Concepts\n- mastery"
+        self.assertIsNone(_strip_compaction_prefix("## Primary Request", summary))
+
+    def test_normal_text_is_not_trimmed_by_compaction_helper(self):
+        self.assertEqual(
+            _strip_compaction_prefix("正常教学文本。", "## Primary Request and Intent"),
+            "正常教学文本。",
+        )
 
 
 if __name__ == "__main__":
