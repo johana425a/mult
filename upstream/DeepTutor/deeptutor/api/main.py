@@ -1,7 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
+import json
 import logging
+import os
 import sys
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -797,6 +800,32 @@ app.include_router(unified_ws.router, tags=["unified-ws"])
 # Quiz AI-judge WebSocket — same caveat as unified_ws above; auth is checked
 # inside the handler so the WS upgrade isn't rejected by an HTTP-style dep.
 app.include_router(quiz_judge.router, prefix="/ws", tags=["quiz-judge"])
+
+
+@app.get("/api/app/version")
+async def app_version():
+    """Return the DeepSteam package version and the upstream engine version."""
+    candidates = []
+    if os.environ.get("DEEPSTEAM_ROOT"):
+        candidates.append(Path(os.environ["DEEPSTEAM_ROOT"]) / "RELEASE-IDENTITY.json")
+    candidates.extend([
+        Path.cwd() / "RELEASE-IDENTITY.json",
+        Path(__file__).resolve().parents[4] / "RELEASE-IDENTITY.json",
+    ])
+    identity = {}
+    for path in candidates:
+        try:
+            if path.is_file():
+                identity = json.loads(path.read_text(encoding="utf-8"))
+                break
+        except (OSError, ValueError):
+            continue
+    upstream = identity.get("upstream") if isinstance(identity.get("upstream"), dict) else {}
+    engine = upstream.get("DeepTutor") if isinstance(upstream.get("DeepTutor"), dict) else {}
+    return {
+        "deepsteam_version": str(identity.get("version") or ""),
+        "engine_version": str(engine.get("version") or "").lstrip("v"),
+    }
 
 
 @app.get("/")

@@ -100,6 +100,24 @@ async function readStatus(response: Response): Promise<AppUpdateStatus> {
   }
 }
 
+export interface DeepSteamVersion {
+  deepsteam_version: string;
+  engine_version: string;
+}
+
+export async function fetchDeepSteamVersion(
+  signal?: AbortSignal,
+): Promise<DeepSteamVersion> {
+  const response = await apiFetch(apiUrl("/api/app/version"), {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error("Unable to read DeepSteam version");
+  }
+  return (await response.json()) as DeepSteamVersion;
+}
+
 export async function fetchAppUpdateStatus(
   signal?: AbortSignal,
 ): Promise<AppUpdateStatus> {
