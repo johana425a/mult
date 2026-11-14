@@ -48,7 +48,7 @@ This publication incorporates the Harness migration and the subsequent October 1
 
 ## Shared execution
 
-All five interactive entry points use Harness for model/tool turns. Surface adapters retain teaching operations, route actual context and source references, freeze the selected model, map native sessions, and expose progress, questions, cancellation, completion, and structured failures. Ordinary file tasks no longer require a DeepTutor agent to delegate to a second general-purpose agent loop.
+All five interactive entry points use Harness for model/tool turns. Surface adapters retain teaching operations, route actual context and source references, freeze the selected model, map native sessions, and expose progress, questions, cancellation, completion, and structured failures. Ordinary file tasks no longer require a DeepSteam agent to delegate to a second general-purpose agent loop.
 
 Document skills resolve the bundled Python/Node environment. Execution failures preserve useful diagnostics. Generated files must exist, be nonempty, and parse before becoming attachments; links survive recorded session recovery. MD, Word, PDF, XLSX, and PPTX were exercised with the actual configured model. Plugin and staged-repair lifecycle checks used deterministic decisions with real tools and files.
 

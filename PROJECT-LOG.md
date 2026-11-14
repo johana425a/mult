@@ -493,6 +493,41 @@ machine-specific paths out of this file.
   is not rewritten.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-14 — DeepSteam r11.6.9 versioning and branding
+
+- Release line: `2026.11.14-r11.6.9-settings`; GitHub tag will be
+  `r11.6.9-settings` when publication resumes.
+- Added `scripts/release_version.py`:
+  - `RELEASE-IDENTITY.json` is canonical;
+  - `--set` syncs `LOCAL-BUILD-INFO.json`, `PACKAGE-STATUS.json`,
+    `DISTRIBUTION-INFO.json` and the installed copies;
+  - `--check` fails on any mismatch; `--next` computes the next patch.
+- Branding:
+  - user-facing locale values rebranded from DeepTutor to DeepSteam;
+  - About page now shows `DeepSteam version` and `DeepSteam engine version`
+    separately;
+  - added `GET /api/app/version` returning
+    `{"deepsteam_version":"2026.11.14-r11.6.9-settings","engine_version":"1.6.14"}`;
+  - README/RELEASE product references rebranded, while upstream hrefs,
+    LICENSE, copyright and source provenance are preserved.
+- Build: Next 16.2.3, 47 static pages; frontend payload 1433 files,
+  518 replaced / 6 removed; image-cache policy present.
+- Verification: version script PASS (6 files); self-test PASS (184913 files);
+  payload CRC 184913/184913; entry policy PASS; `/api/app/version` returns the
+  expected pair.
+- New installer: `4 200 299 946` bytes, SHA256
+  `4d28a29ec85a48ebc923d3bd5d035d18cea52c63d0eb2b80f45461a970686023`,
+  payload `2cc723e4…`.
+- New outer ZIP: `4 239 023 916` bytes, SHA256
+  `1fb25b9169c9b546dd855898d678685147317114c003388d5476a68843fb29af`.
+- `PACKAGE-STATUS.json` records `repair_17`; previous installer retained at
+  `previous/DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe`.
+- Limitation: the compiled C# installer wrapper still prints the old
+  `2026.10.19` label in its self-test banner; payload manifest, filename,
+  package status and runtime About endpoint are r11.6.9.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 

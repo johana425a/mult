@@ -28,9 +28,11 @@ import {
   checkAppUpdate,
   fetchAppUpdateJob,
   fetchAppUpdateStatus,
+  fetchDeepSteamVersion,
   requestAppUpdate,
   updateJobIsActive,
   type AppUpdateStatus,
+  type DeepSteamVersion,
   type InstallMode,
   type UpdateJob,
   type UpdateJobStatus,
@@ -56,6 +58,7 @@ function jobTone(status: UpdateJobStatus) {
 export default function AboutSettingsPage() {
   const { t, i18n } = useTranslation();
   const [status, setStatus] = useState<AppUpdateStatus | null>(null);
+  const [deepsteam, setDeepsteam] = useState<DeepSteamVersion | null>(null);
   const [job, setJob] = useState<UpdateJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -68,8 +71,12 @@ export default function AboutSettingsPage() {
 
   const load = useCallback(async () => {
     try {
-      const next = await fetchAppUpdateStatus();
+      const [next, version] = await Promise.all([
+        fetchAppUpdateStatus(),
+        fetchDeepSteamVersion().catch(() => null),
+      ]);
       setStatus(next);
+      setDeepsteam(version);
       setLiveChecks({ enabled: next.check_enabled });
       setJob(next.job);
       setError(next.check_error || "");
@@ -112,7 +119,7 @@ export default function AboutSettingsPage() {
       }
       if (cancelled) return;
       if (Date.now() >= deadline) {
-        setError(t("DeepTutor did not reconnect before the update timeout."));
+        setError(t("DeepSteam did not reconnect before the update timeout."));
         return;
       }
       timer = setTimeout(poll, POLL_INTERVAL_MS);
@@ -164,10 +171,11 @@ export default function AboutSettingsPage() {
     }
   }, [t]);
 
-  const currentVersion =
+  const engineVersion =
     normalizeVersionTag(status?.current_version) ??
     normalizeVersionTag(process.env.NEXT_PUBLIC_APP_VERSION) ??
     "—";
+  const deepsteamVersion = normalizeVersionTag(deepsteam?.deepsteam_version) ?? "—";
   const latestVersion = normalizeVersionTag(status?.release?.version);
   const checkedAt = useMemo(() => {
     if (!status?.checked_at) return "";
@@ -195,8 +203,8 @@ export default function AboutSettingsPage() {
       <SettingsPageHeader
         title={i18n.language === "zh" ? "Open source and components" : "Open source and components"}
         description={i18n.language === "zh"
-          ? `${PRODUCT_NAME} uses the DeepTutor learning engine. Versions, release notes and update actions below refer to that upstream component.`
-          : `${PRODUCT_NAME} uses the DeepTutor learning engine. Versions, release notes and update actions below refer to that upstream component.`}
+          ? `${PRODUCT_NAME} 版本与上游引擎信息。`
+          : `${PRODUCT_NAME} version and upstream engine information.`}
       />
 
       <section className="relative mb-10 overflow-hidden border-y border-[var(--border)]/60 py-7">
@@ -208,10 +216,10 @@ export default function AboutSettingsPage() {
           <div>
             <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--muted-foreground)]">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {i18n.language === "zh" ? "DeepTutor learning engine version" : "DeepTutor learning engine version"}
+              {i18n.language === "zh" ? "DeepSteam 版本" : "DeepSteam version"}
             </div>
             <div className="font-serif text-[38px] font-semibold leading-none tracking-[-0.035em] text-[var(--foreground)]">
-              {currentVersion}
+              {deepsteamVersion}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -262,13 +270,17 @@ export default function AboutSettingsPage() {
 
       <SettingSection title={t("Software")}>
         <SettingRow
-          title={t("Current version")}
-          control={<CodeValue value={currentVersion} />}
+          title={i18n.language === "zh" ? "DeepSteam 版本" : "DeepSteam version"}
+          control={<CodeValue value={deepsteamVersion} />}
+        />
+        <SettingRow
+          title={i18n.language === "zh" ? "DeepSteam 引擎版本" : "DeepSteam engine version"}
+          control={<CodeValue value={engineVersion} />}
         />
         <SettingRow
           title={t("Installation")}
           description={t(
-            status?.installation.reason || "How DeepTutor is installed here.",
+            status?.installation.reason || "How DeepSteam is installed here.",
           )}
           control={
             <span className="text-[12.5px] text-[var(--foreground)]">
@@ -279,7 +291,7 @@ export default function AboutSettingsPage() {
         <SettingRow
           title={t("Release channel")}
           description={t(
-            "Only stable, published DeepTutor releases are considered.",
+            "Only stable, published DeepSteam releases are considered.",
           )}
           control={
             <span className="text-[12.5px] text-[var(--foreground)]">
@@ -292,7 +304,7 @@ export default function AboutSettingsPage() {
       <SettingSection
         title={t("Updates")}
         description={t(
-          "Version checks are cached for 24 hours. DeepTutor never installs an update without confirmation.",
+          "Version checks are cached for 24 hours. DeepSteam never installs an update without confirmation.",
         )}
       >
         <SettingRow
@@ -409,7 +421,7 @@ export default function AboutSettingsPage() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title={t("Update and restart DeepTutor?")}
+        title={t("Update and restart DeepSteam?")}
         confirmLabel={t("Update and restart")}
         busy={requesting}
         busyLabel={t("Preparing update…")}
@@ -417,7 +429,7 @@ export default function AboutSettingsPage() {
         onCancel={() => setConfirmOpen(false)}
       >
         {t(
-          "DeepTutor will briefly stop, install {{version}}, and reopen with the same settings. Active conversations must finish first.",
+          "DeepSteam will briefly stop, install {{version}}, and reopen with the same settings. Active conversations must finish first.",
           { version: latestVersion ?? "" },
         )}
       </ConfirmDialog>

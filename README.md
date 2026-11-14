@@ -1,6 +1,6 @@
 # DeepSteam
 
-DeepSteam brings document reading, personalized learning, video study, workspace tools, and interactive classrooms into one desktop application. Chat, personalized learning, immersive reading, the OpenMAIC workbench, and classroom dialogue now submit interactive turns to **one Harness execution core**. DeepTutor and OpenMAIC continue to provide their interfaces and teaching services.
+DeepSteam brings document reading, personalized learning, video study, workspace tools, and interactive classrooms into one desktop application. Chat, personalized learning, immersive reading, the OpenMAIC workbench, and classroom dialogue now submit interactive turns to **one Harness execution core**. DeepSteam and OpenMAIC continue to provide their interfaces and teaching services.
 
 **Current source snapshot: `2026.10.19-r11.6-settings` (package `r11.6.8`).** It includes the settings and installer repairs, the October 28 archived-workspace deletion fixes, and the October 30 review-closure fix. Existing Git history and upstream licenses are preserved. See [PROJECT-LOG.md](PROJECT-LOG.md) for the dated change record.
 

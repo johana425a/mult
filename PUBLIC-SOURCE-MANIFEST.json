@@ -1,7 +1,7 @@
 {
   "product": "DeepSteam",
   "edition": "public-english-source",
-  "version": "2026.10.19-r11.6-settings",
+  "version": "2026.11.14-r11.6.9-settings",
   "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
   "default_interface_language": "en",
   "paired_binary_default_interface_language": "zh",
@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 11975,
+  "file_count": 11976,
   "files": [
     {
       "path": ".gitattributes",
@@ -58,27 +58,27 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 27828,
-      "sha256": "5e87d22c37ea377d0cee092202e383af5e11d72be8b4bc014f9aa8921296a9f5",
-      "git_blob_sha": "ce5a2d92a58ef9be94a6d1220e68d67e222416e1"
+      "bytes": 29672,
+      "sha256": "775697ea713bffc1eedc7387fab1fb24baae8667b4c2b83e45bf7782a1115de5",
+      "git_blob_sha": "d2884a23d5cc722806677619047ebeed6eaffeab"
     },
     {
       "path": "README.md",
       "bytes": 6599,
-      "sha256": "2195df62827791cb613686d99c2bc78a498dd18ce097030e4e677a57504d0662",
-      "git_blob_sha": "be8bc1f92bec9e0cf6b206b53eeeaa7a3b360e4a"
+      "sha256": "214d31bf8a6bedd1256c7e2c5e75b3c1e1c26082d95c023acc7c3fe69d39497b",
+      "git_blob_sha": "7b82571df3e1b6aecad5146f275557a912dc4cab"
     },
     {
       "path": "RELEASE-IDENTITY.json",
-      "bytes": 1723,
-      "sha256": "24a0c0ccd17184c71a7d5d9c77020ec71f28a46dc5e882769acf385597494601",
-      "git_blob_sha": "0a620cb52b5da52fc189081ca0b4dae0980e2bc3"
+      "bytes": 1725,
+      "sha256": "1954bdf1fc9a6885701d08a3bb4272bf62573a640bed7446a32c4f67136b151f",
+      "git_blob_sha": "f271cf78bb7cd9722efb498d20513927ef20fc3f"
     },
     {
       "path": "RELEASE.md",
       "bytes": 6036,
-      "sha256": "5968bda8587111ff3bd241faede231b913ff81eb601888dd98f5f7e254998b8c",
-      "git_blob_sha": "ae7b9021a23ea2832b802d1d28bbca7ace76ffe1"
+      "sha256": "26bca29f786e62f2f64ceda83f5fe9ece624829a59e75c02fe335a90cf5d5ea9",
+      "git_blob_sha": "84f2e278a15b9a89aab217c470f8d93a4417a3f3"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -5401,6 +5401,12 @@
       "bytes": 19578,
       "sha256": "ded62b9b99582b680e9570c99c6ac3901423006c4bf82d7378830eb98d6b1347",
       "git_blob_sha": "f17a45f170f7c126f4329de0053e878e229d3f43"
+    },
+    {
+      "path": "scripts/release_version.py",
+      "bytes": 4970,
+      "sha256": "eff1942d3923d6cbf4c443dc7b8db1c299fcde3c296d1c8156d34d9e6c6dab54",
+      "git_blob_sha": "570aeb4c29e65277643d9312bb1c45eb25c40c12"
     },
     {
       "path": "scripts/render_runtime.py",
@@ -44290,9 +44296,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/main.py",
-      "bytes": 30055,
-      "sha256": "77f19ef9a992c7045fa52ffb7e74de09c316f0b1beee1a33a14a4a8ef666f37b",
-      "git_blob_sha": "0e6c7049f242384f32497bcaedec540de87ada11"
+      "bytes": 31122,
+      "sha256": "5005b504c95b3448113c4550ad874ae8c910fb99ea321989fe11caca19f9df39",
+      "git_blob_sha": "5348a945a2980e322bc44885308a3f9ea578ea08"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/api/routers/__init__.py",
@@ -55144,9 +55150,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/features/settings/sections/AboutSettingsSection.tsx",
-      "bytes": 15920,
-      "sha256": "d5aa10ca8d6de8a05a3e353211b1b2d3521457254695ecdc4065ea082ebdc5cc",
-      "git_blob_sha": "e73f3eceede446946fe4d292e3aed83e2fdc5887"
+      "bytes": 16290,
+      "sha256": "5a5d6ef00ed5b729ad42bb21c18e50f319567da34bc0185e279c83da169ebe8d",
+      "git_blob_sha": "e13493eb5528ee2d3258d6c3022a0220c4136154"
     },
     {
       "path": "upstream/DeepTutor/web/features/settings/sections/AppearanceSettingsSection.tsx",
@@ -55636,9 +55642,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/app-update.ts",
-      "bytes": 4256,
-      "sha256": "7e5d12aad58614c968bf2a553caf25917a83e9df9f40b5b29a3dddb0953a9123",
-      "git_blob_sha": "8c90cf99bf2d542ca550413f9b6cbca988981083"
+      "bytes": 4695,
+      "sha256": "ed8cb1ed2ef5b3c9a551c4bcd52eebac623cb70f2ece8bf8593597e1746cca6c",
+      "git_blob_sha": "b52f14114360dc069502ab0fcbe273725775edcf"
     },
     {
       "path": "upstream/DeepTutor/web/lib/ask-user-state.ts",
@@ -56927,8 +56933,8 @@
     {
       "path": "upstream/DeepTutor/web/locales/en/app.json",
       "bytes": 408958,
-      "sha256": "68d864c51b9b9024d4c7f1c8fccb363e8a1933fa05d09c2cc08180da81a71e08",
-      "git_blob_sha": "f304496fb81fe453c665db358d0c590a43d386ab"
+      "sha256": "fa96bca484afe8787a52864077909cd0c99049b92014d6f21a0c69737d9e798b",
+      "git_blob_sha": "a6375c9e44bae940eb552398784e511f40c6bf86"
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/common.json",
@@ -56945,8 +56951,8 @@
     {
       "path": "upstream/DeepTutor/web/locales/zh/app.json",
       "bytes": 403194,
-      "sha256": "0d49fc5e177586932bbdbdd6d78824e017cb75f0807a583467bec0adbfce7df2",
-      "git_blob_sha": "746059b8ea53d50044e9f801d2d88784eaa41b95"
+      "sha256": "ebb99e33bf1f9eb3692526ba72e81c79056470786625f7041ef67cc040f1efeb",
+      "git_blob_sha": "6afc86858f49e2d060a10d4ad6f84b02184c954f"
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/common.json",
