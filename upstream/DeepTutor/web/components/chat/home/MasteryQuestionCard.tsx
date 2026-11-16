@@ -201,17 +201,18 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const leadInText = question.leadIn || (question.leadInVersion === 1 ? fallbackLeadIn : "");
 
   return (
-    <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+    <>
       {question.teachingText ? (
-        <div className="mb-3 text-[14px] leading-relaxed text-[var(--foreground)]">
+        <div className="mt-4 mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
           <MarkdownRenderer content={question.teachingText} />
         </div>
       ) : null}
       {question.sourceFooter ? (
-        <div className="mb-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+        <div className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={question.sourceFooter} />
         </div>
       ) : null}
+      <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -366,7 +367,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           {t("Answer submitted — your tutor is checking it.")}
         </div>
       ) : null}
-    </div>
+      </div>
+    </>
   );
 });
 

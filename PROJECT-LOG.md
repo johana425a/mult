@@ -636,3 +636,26 @@ machine-specific paths out of this file.
   old cards have no teaching body; compiled wrapper self-test banner retains the
   legacy label.
 - GitHub publication and Release asset replacement remain pending.
+
+## 2026-11-17 — Teaching body leaves the quiz card frame (r11.6.13)
+
+- Symptom: r11.6.12 rendered `teaching_text` inside the mastery card container, so
+  the card's left rule and indent wrapped the whole lesson.
+- Change:
+  - Render `teaching_text` as normal full-width assistant prose above the card.
+  - Keep `source_footer` with the teaching body, outside the card.
+  - Leave `lead_in`, objective title, prompt, options and answer box unchanged.
+  - Render no empty wrapper when `teaching_text` is absent; old cards stay card-only.
+  - Normal paragraph spacing between the lesson and the card.
+- Verification: frontend build PASS (47 pages); version script PASS;
+  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS;
+  About endpoint returns r11.6.13.
+- New installer: `4 271 930 371` bytes, SHA256
+  `465fdd3b250c94f8edc422ce3495e1bcc0556da569c4d5ebcd3ff9b866476e83`.
+- New outer ZIP: `4 310 656 477` bytes, SHA256
+  `2bc9dfcf8a5b70da7dfc0f6ed527afe1db310a2175bcddb480125a9977e31e63`.
+- `PACKAGE-STATUS.json` records `repair_21`; previous r11.6.12 installer is in
+  `previous/`.
+- Limitation: visual confirmation is manual; compiled wrapper self-test banner
+  retains the legacy label.
+- GitHub publication and Release asset replacement remain pending.

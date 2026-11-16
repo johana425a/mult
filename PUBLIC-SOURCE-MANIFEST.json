@@ -1,7 +1,7 @@
 {
   "product": "DeepSteam",
   "edition": "public-english-source",
-  "version": "2026.11.17-r11.6.12-settings",
+  "version": "2026.11.17-r11.6.13-settings",
   "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
   "default_interface_language": "en",
   "paired_binary_default_interface_language": "zh",
@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 35502,
-      "sha256": "96512ab1530a5fa39345d4eb36ac4949ab261e90449979bf62b80c765f809e7f",
-      "git_blob_sha": "9e186064799d3fbd8a9d029d9e8ee554f7b43a88"
+      "bytes": 36783,
+      "sha256": "0c4108d89d5439565e3d3bd2aa6923bbfb6deb3286edad8699e51965b8bed455",
+      "git_blob_sha": "d43cddac3b0c9058137cf8da9e6d2a927787a8bb"
     },
     {
       "path": "README.md",
@@ -71,8 +71,8 @@
     {
       "path": "RELEASE-IDENTITY.json",
       "bytes": 1727,
-      "sha256": "6cd4f6daa3b661137355214b18a39d91790e2b467d1db5213b55f5798d2c62a0",
-      "git_blob_sha": "96f769b5999f0d012ad3b99c773c9933f15d3729"
+      "sha256": "b4ed347831a1224eb052f56e00490cc7134c0f0f0e867fdece952e6041b6cd87",
+      "git_blob_sha": "b938b177ccac28144c8389e5feb645137396ff69"
     },
     {
       "path": "RELEASE.md",
@@ -52480,9 +52480,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/MasteryQuestionCard.tsx",
-      "bytes": 16258,
-      "sha256": "5d8c0df463727981509dc92d7d839c44fd4d6c312d573e4ecc4014fc60c3b5b9",
-      "git_blob_sha": "e5894a6381aea9ef319d3cfdf64265b3c7d7af73"
+      "bytes": 16283,
+      "sha256": "076667fc6a74ef9a2d1f93cf62b7eb6a32f13592e41f5ea687990bbdcf7b5020",
+      "git_blob_sha": "ec65ae64902fdf46fb32b81b7fc129ff09e5efb7"
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/ModelSelector.tsx",
