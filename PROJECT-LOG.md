@@ -599,3 +599,34 @@ machine-specific paths out of this file.
 
 
 
+
+## 2026-11-17 — Workspace source grounding before mastery teaching (r11.6.11)
+
+- Symptom: the tutor taught chapter 12 physical chemistry from memory, then admitted
+  after the learner challenged it that it had not opened the chapter. The path had
+  no selected materials and the mastery loop left reading to the model.
+- Change:
+  - Before every mastery turn, retrieve the current objective from the workspace:
+    Markdown/TXT plus PDF/Office/EPUB/HTML through the shared document extractor.
+  - Split by headings or bounded chunks; rank by objective/module terms and file
+    names; inject up to 8 located excerpts (about 10k chars) as a
+    `[Workspace Source]` system block.
+  - Cache parsed chunks by file path + mtime + size; never reload unchanged files.
+  - The adapter appends one source footer at the end; no inline citations. Missing
+    matches are labelled as general knowledge; unreadable files are named.
+  - The prompt treats source text as OCR: correct obvious typos, flag uncertain
+    numbers/formulas/terms, and never write a source block itself.
+- Files: `integration/harness_turn.py`, `learning/source_grounding.py`,
+  mastery prompts, `tests/r11/test_lead_in...` (existing suite).
+- Verification: source query for chapter 12 returned 8 located excerpts; version
+  check PASS; installer self-test PASS (184913 files); CRC 184913/184913; policy PASS;
+  About endpoint returns r11.6.11.
+- New installer: `4 230 856 590` bytes, SHA256
+  `e81f5c7f9ecae3cc63bd036dbb07c7baf589a4ca8d716eded8d1cfbf76954471`.
+- New outer ZIP: `4 269 581 826` bytes, SHA256
+  `db0e084a8d0d01a6318747fd3a811915ba690455b6615535c16480e180eb02db`.
+- `PACKAGE-STATUS.json` records `repair_19`; previous r11.6.10 installer is in
+  `previous/`.
+- Limitation: keyword retrieval, not embeddings; first parse of huge PDFs can be slow;
+  the compiled wrapper self-test banner still prints the legacy label.
+- GitHub publication and Release asset replacement remain pending.
