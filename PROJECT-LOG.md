@@ -630,3 +630,32 @@ machine-specific paths out of this file.
 - Limitation: keyword retrieval, not embeddings; first parse of huge PDFs can be slow;
   the compiled wrapper self-test banner still prints the legacy label.
 - GitHub publication and Release asset replacement remain pending.
+
+## 2026-11-17 — Structured teaching restores the automatic quiz cadence (r11.6.12)
+
+- Symptom: after r11.6.10, a quiz turn discarded all free prose, so the previous
+  "teach then automatically quiz" flow became "teach-only, wait for the learner to
+  ask for a question" or "card-only".
+- Change:
+  - mastery_quiz accepts optional 	eaching_text (Markdown, <=20,000 chars).
+  - Card order is `teaching_text -> source footer -> lead_in -> card`.
+  - 	eaching_text containing planning markers is rejected; free assistant prose
+    is still discarded on quiz turns, so planning cannot leak.
+  - The adapter injects the retrieved source footer into the card metadata.
+  - Playbook and tool description require the structured teaching + lead_in call.
+  - Old cards without 	eaching_text remain unchanged.
+- Files: `integration/harness_turn.py`, mastery tools/loop/models/question_card,
+  frontend card/parser, prompts, tests.
+- Verification: teaching_text validation PASS; frontend build PASS (47 pages);
+  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS; About
+  endpoint returns r11.6.12.
+- New installer: `4 251 646 617` bytes, SHA256
+  `cd5263e0ebf0d79828fae277bf04714d869d08c1371e1aaef5231b157978cd4b`.
+- New outer ZIP: `4 290 372 342` bytes, SHA256
+  `8042457ea51a108901855f9a86c2c2f2e4c52244b0f06d3420cadf6a637ed36c`.
+- `PACKAGE-STATUS.json` records `repair_20`; previous r11.6.11 installer is
+  in `previous/`.
+- Limitation: a model that omits teaching_text still produces a card-only turn;
+  old cards have no teaching body; compiled wrapper self-test banner retains the
+  legacy label.
+- GitHub publication and Release asset replacement remain pending.

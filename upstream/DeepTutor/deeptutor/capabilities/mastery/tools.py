@@ -239,6 +239,22 @@ def _normalize_lead_in(raw_value: Any) -> tuple[str, str | None]:
     return text, None
 
 
+def _normalize_teaching_text(raw_value: Any) -> tuple[str, str | None]:
+    text = str(raw_value or "").strip()
+    if not text:
+        return "", None
+    if len(text) > 20000:
+        return "", "mastery_quiz.teaching_text must be at most 20,000 characters."
+    forbidden = (
+        r"\bdue_reviews\b", r"^\s*Next:\s*m", r"^\s*Ask:\s", r"^\s*Good item:",
+        r"^\s*Pose\.", r"\bCorrect\s+[A-D]\b", r"Mastery\b.*\bneed\b",
+    )
+    for pattern in forbidden:
+        if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
+            return "", "mastery_quiz.teaching_text contains planning notes; put planning in reasoning."
+    return text, None
+
+
 def _normalize_quiz_contract(
     raw_question_type: Any,
     raw_options: Any,
@@ -958,6 +974,17 @@ class MasteryQuizTool(BaseTool):
                     required=False,
                 ),
                 ToolParameter(
+                    name="teaching_text",
+                    type="string",
+                    description=(
+                        "Optional learner-facing teaching for this quiz turn. Markdown is allowed "
+                        "(headings, lists, tables, formulas), up to 20,000 characters. Put the "
+                        "actual lesson here; do not include planning notes such as due_reviews, "
+                        "Next:, Ask:, Correct, or Pose. Do not write any free assistant prose."
+                    ),
+                    required=False,
+                ),
+                ToolParameter(
                     name="expected_answer",
                     type="string",
                     description="The correct answer, used only server-side for grading.",
@@ -1059,6 +1086,9 @@ class MasteryQuizTool(BaseTool):
         lead_in, lead_in_error = _normalize_lead_in(kwargs.get("lead_in"))
         if lead_in_error:
             return ToolResult(content=lead_in_error, success=False)
+        teaching_text, teaching_error = _normalize_teaching_text(kwargs.get("teaching_text"))
+        if teaching_error:
+            return ToolResult(content=teaching_error, success=False)
 
         question, echoed_options = strip_echoed_options(
             question, {option["label"]: option["body"] for option in options}
@@ -1119,6 +1149,8 @@ class MasteryQuizTool(BaseTool):
             explanation=str(kwargs.get("explanation") or "").strip()[:2000],
             difficulty=_normalize_difficulty(kwargs.get("difficulty")),
             lead_in=lead_in,
+            teaching_text=teaching_text,
+            source_footer=str(kwargs.get("_mastery_source_footer") or "").strip(),
             visual_context=visual_context,
             accepted_answers=accepted_answers,
         )
@@ -1146,6 +1178,8 @@ class MasteryQuizTool(BaseTool):
             objective_name=card_objective_name,
             attempt=attempt_number(progress, pending.knowledge_point_id),
             lead_in=str(getattr(pending, "lead_in", "") or ""),
+            teaching_text=str(getattr(pending, "teaching_text", "") or ""),
+            source_footer=str(getattr(pending, "source_footer", "") or ""),
         )
         # The card is now the learner's to answer, which is the same commit the
         # old pause hook made before parking the turn.

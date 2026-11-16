@@ -22,6 +22,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import type {
@@ -201,6 +202,16 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
   return (
     <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      {question.teachingText ? (
+        <div className="mb-3 text-[14px] leading-relaxed text-[var(--foreground)]">
+          <MarkdownRenderer content={question.teachingText} />
+        </div>
+      ) : null}
+      {question.sourceFooter ? (
+        <div className="mb-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+          <InlineMarkdown content={question.sourceFooter} />
+        </div>
+      ) : null}
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
