@@ -1,11 +1,11 @@
 {
   "product": "DeepSteam",
-  "version": "2026.11.17-r11.6.12-settings",
+  "version": "2026.11.17-r11.6.13-settings",
   "edition": "public-english-source",
   "source_repository": "https://github.com/johana425a/mult",
   "source_base_commit": "1e3e6cacb037100a53262e9521c2b87f76ca2b4b",
   "source_manifest": "PUBLIC-SOURCE-MANIFEST.json",
-  "source_manifest_sha256": "ba560feceb4e473058f4672cbe1a150cbc491f1406e13e6b74179a7b8cefc213",
+  "source_manifest_sha256": "22e7f876b87da6caa0ea4473b784f794bfe769f4854c9053a0b52c890e46b312",
   "paired_installed_version": null,
   "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
   "default_interface_language": "en",
