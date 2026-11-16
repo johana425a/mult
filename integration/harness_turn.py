@@ -679,17 +679,7 @@ async def run_pipeline(pipeline, context, stream):
                 return
             chunk = text[len(previous_raw):]
             planning_raw[stream_id] = text
-            buffer = planning_buffers.get(stream_id, '') + chunk
-            parts = buffer.split('\n')
-            complete, planning_buffers[stream_id] = parts[:-1], parts[-1]
-            cleaned = []
-            for line in complete:
-                clean, hit = _sanitize_planning_line(line + '\n')
-                planning_seen = planning_seen or hit
-                cleaned.append(clean)
-            if planning_seen:
-                entry['planning_seen'] = True
-            await emit_clean(stream_id, ''.join(cleaned))
+            planning_buffers[stream_id] = planning_buffers.get(stream_id, '') + chunk
             return
         previous = visible.get(stream_id, '')
         if text.startswith(previous) and len(text) > len(previous):
@@ -699,15 +689,21 @@ async def run_pipeline(pipeline, context, stream):
         nonlocal planning_seen
         if not planning_mode:
             return
-        for stream_id, buffer in list(planning_buffers.items()):
-            if not buffer:
-                continue
-            clean, hit = _sanitize_planning_line(buffer)
-            planning_seen = planning_seen or hit
-            if planning_seen:
-                entry['planning_seen'] = True
-            await emit_clean(stream_id, clean)
-            planning_buffers[stream_id] = ''
+        if entry.get('mastery_quiz_posted'):
+            # A quiz card replaces all free prose for this turn. Planning is
+            # never allowed to reach the transcript.
+            planning_buffers.clear()
+            entry['mastery_text_discarded'] = True
+            return
+        raw = ''.join(planning_buffers.values())
+        planning_buffers.clear()
+        if not raw:
+            return
+        clean, hit = _sanitize_planning_text(raw)
+        planning_seen = planning_seen or hit
+        if planning_seen:
+            entry['planning_seen'] = True
+        await emit_clean(entry.get('last_stream_id') or 'mastery-buffered', clean)
 
     async def on_live(response):
         await emit_text(response['id'], response.get('text', ''))
@@ -861,6 +857,8 @@ async def run_pipeline(pipeline, context, stream):
             final, planning_hit = _sanitize_planning_text(final)
             if planning_hit:
                 entry['planning_seen'] = True
+        if entry.get('mastery_quiz_posted'):
+            final = ''
         if _is_compaction_summary(final):
             entry['compaction_seen'] = True
             final = ''
@@ -874,11 +872,12 @@ async def run_pipeline(pipeline, context, stream):
         if override is not None:
             final = override
         if (planning_mode and not final.strip() and not visible
-                and entry.get('planning_seen')):
+                and entry.get('planning_seen') and not entry.get('mastery_quiz_posted')):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
                 getattr(context, 'language', 'en'))
         read_incomplete = _needs_visible_finish(entry)
-        if (read_incomplete or not final.strip()) and 'terminal_override' not in entry and not entry.get('compaction_seen'):
+        if ((read_incomplete or not final.strip()) and 'terminal_override' not in entry
+                and not entry.get('compaction_seen') and not entry.get('mastery_quiz_posted')):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))
             final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note

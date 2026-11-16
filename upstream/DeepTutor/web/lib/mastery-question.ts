@@ -44,6 +44,8 @@ export interface MasteryQuestion {
   attempt: number;
   options: MasteryQuestionOption[];
   allowFreeText: boolean;
+  leadIn: string;
+  leadInVersion: number;
   visual?: { task: string; answerCues: string; keyStatus: string; hintsUsed: number; pixelsInspected?: boolean; sources: { imageUrl: string; url: string; sourcePath: string; page: number | null }[] };
 }
 
@@ -98,6 +100,8 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
     attempt: Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 1,
     options,
     allowFreeText: raw.allow_free_text !== false,
+    leadIn: text(raw.lead_in).trim().slice(0, 500),
+    leadInVersion: Number(raw.lead_in_version) === 1 ? 1 : 0,
     ...(visual ? { visual: { task: text(visual.task), answerCues: text(visual.answer_cues), keyStatus: text(visual.key_status), hintsUsed: Number(visual.hints_used) || 0, pixelsInspected: visual.pixels_inspected === true, sources: visualSources } } : {}),
   };
 }

@@ -119,7 +119,7 @@ playbook: |-
 
   **Design each question once.** Settle the stem, the options and the correct label, then pose it. Do not keep revising a question you had already settled — if one distractor turns out to be arguable, replace that distractor, not the whole question. A question that discriminates adequately and is actually posed teaches more than a perfect one you are still rewriting, and the threshold is reached across many questions rather than by any single one.
 
-  **Visible text is for the learner only.** Planning — choosing the next objective, judging the expected answer, deciding whether to pose — belongs in reasoning, never in `text`. Before `mastery_quiz`, write at most one learner-facing lead-in; do not include `due_reviews`, `Next:`, `Ask:`, `Correct:`, or `Pose` notes in the answer.
+  **Teaching and quizzing are separate turns.** If this turn calls `mastery_quiz`, do not write any prose before or after the call; put the only learner-facing sentence in `lead_in` (at most 500 characters, inline, no headings/lists/code). To explain something, teach it in a previous turn and pose the quiz next. Planning — choosing the next objective, judging the expected answer, deciding whether to pose — belongs in reasoning, never in visible text.
 
   **Anything you intend to grade goes through `mastery_quiz`** — never as 1./2./3. in the body, and never through `ask_user`, which here is only for genuine clarification (such as "which chapter would you like to start from").
 

@@ -527,6 +527,43 @@ machine-specific paths out of this file.
   package status and runtime About endpoint are r11.6.9.
 - GitHub publication and Release asset replacement remain pending.
 
+## 2026-11-17 — Mastery quiz lead-in is card-owned (r11.6.10)
+
+- Symptom: a quiz turn still exposed planning prose before the card and a
+  lead-in after it. The wording did not match the fixed marker table, so the sanitizer missed it.
+- Change:
+  - `mastery_quiz` accepts an optional `lead_in`: at most 500 characters,
+    inline prose only; invalid values reject the call and ask the model to fix it.
+  - `lead_in` is stored on `PendingQuestion` and the question card; an
+    `already_pending` call keeps the original card and lead-in.
+  - New cards carry `lead_in_version: 1`; missing lead-in falls back to
+    `先复习这一项。` / “Let's review this one.”, while old cards stay silent.
+  - Entire mastery turns buffer assistant text. If a quiz card is posted, the
+    buffer is discarded; the card alone carries `lead_in`. If the quiz call
+    fails, the buffer and the error are shown.
+  - The playbook and tool description require teaching and quizzing to be
+    separate turns, with no free prose in a quiz turn.
+- Files: `integration/harness_turn.py`, `capabilities/mastery/tools.py`,
+  `learning/models.py`, `learning/question_card.py`,
+  `components/chat/home/MasteryQuestionCard.tsx`,
+  `lib/mastery-question.ts`, prompt copies and `tests/r11/test_mastery_lead_in.py`.
+- Verification: lead-in validation tests 3/3; version script PASS (6 files);
+  frontend build PASS (47 pages); installer self-test PASS (184913 files);
+  payload CRC 184913/184913; entry policy PASS; About endpoint returns
+  `{"deepsteam_version":"2026.11.17-r11.6.10-settings","engine_version":"1.6.14"}`.
+- New installer: `4 221 063 084` bytes, SHA256
+  `0c36b0b57d7df09362f838aa6cf1e29952e44f383b45980dc3e890d29ef5a0b3`,
+  payload `178b4922…`.
+- New outer ZIP: `4 259 787 650` bytes, SHA256
+  `2dde2bf6efd1023706d0a320328747036a302af7641f78cbd9d7768cab4e8914`.
+- `PACKAGE-STATUS.json` records `repair_18`; previous r11.6.9 installer is in
+  `previous/`.
+- Limitation: whole-turn buffering delays mastery teaching text to turn end;
+  old cards without `lead_in_version` remain silent; the compiled wrapper
+  self-test banner still uses the legacy label.
+- GitHub publication and Release asset replacement remain pending.
+
+
 
 
 

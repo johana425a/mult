@@ -59,6 +59,7 @@ def build_question_card(
     *,
     objective_name: str = "",
     attempt: int = 1,
+    lead_in: str = "",
 ) -> dict[str, Any]:
     """The pause payload for one posed mastery question.
 
@@ -78,6 +79,8 @@ def build_question_card(
         },
         "difficulty": str(pending.difficulty or ""),
         "attempt": max(1, int(attempt)),
+        "lead_in": str(lead_in or ""),
+        "lead_in_version": 1,
         "options": [{"label": option.label, "body": option.body} for option in public.options],
         # Every mastery question takes a typed answer: a learner who can only
         # tap a letter cannot say "I don't know" or show their work.

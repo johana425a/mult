@@ -223,6 +223,22 @@ def _read_choice_options(raw_options: Any) -> list[dict[str, str]]:
     return [{"label": label, "body": body} for label, body in parse_options(texts).items()]
 
 
+def _normalize_lead_in(raw_value: Any) -> tuple[str, str | None]:
+    """Validate the one learner-facing sentence that introduces a quiz card."""
+    text = str(raw_value or "").strip()
+    if not text:
+        return "", None
+    if len(text) > 500:
+        return "", "mastery_quiz.lead_in must be at most 500 characters."
+    if "\n" in text or "\r" in text:
+        return "", "mastery_quiz.lead_in must be a single inline sentence, without line breaks."
+    if text.startswith(("#", "-", "*", "+", ">", "```")):
+        return "", "mastery_quiz.lead_in must be inline prose: no headings, lists, quotes or code blocks."
+    if re.match(r"^\d+[.)]\s", text):
+        return "", "mastery_quiz.lead_in must be inline prose, not a numbered list."
+    return text, None
+
+
 def _normalize_quiz_contract(
     raw_question_type: Any,
     raw_options: Any,
@@ -931,6 +947,17 @@ class MasteryQuizTool(BaseTool):
                     ),
                 ),
                 ToolParameter(
+                    name="lead_in",
+                    type="string",
+                    description=(
+                        "The only learner-facing sentence that introduces this question. "
+                        "At most 500 characters, inline prose only: no newlines, headings, "
+                        "lists, quotes or code blocks. Put planning and answer-key notes in "
+                        "reasoning, never here; do not add any other assistant prose in this turn."
+                    ),
+                    required=False,
+                ),
+                ToolParameter(
                     name="expected_answer",
                     type="string",
                     description="The correct answer, used only server-side for grading.",
@@ -1029,6 +1056,9 @@ class MasteryQuizTool(BaseTool):
             )
         except ValueError as exc:
             return ToolResult(content=str(exc), success=False)
+        lead_in, lead_in_error = _normalize_lead_in(kwargs.get("lead_in"))
+        if lead_in_error:
+            return ToolResult(content=lead_in_error, success=False)
 
         question, echoed_options = strip_echoed_options(
             question, {option["label"]: option["body"] for option in options}
@@ -1088,6 +1118,7 @@ class MasteryQuizTool(BaseTool):
             options=options,
             explanation=str(kwargs.get("explanation") or "").strip()[:2000],
             difficulty=_normalize_difficulty(kwargs.get("difficulty")),
+            lead_in=lead_in,
             visual_context=visual_context,
             accepted_answers=accepted_answers,
         )
@@ -1114,6 +1145,7 @@ class MasteryQuizTool(BaseTool):
             pending,
             objective_name=card_objective_name,
             attempt=attempt_number(progress, pending.knowledge_point_id),
+            lead_in=str(getattr(pending, "lead_in", "") or ""),
         )
         # The card is now the learner's to answer, which is the same commit the
         # old pause hook made before parking the turn.
