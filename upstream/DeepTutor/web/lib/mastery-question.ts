@@ -46,6 +46,8 @@ export interface MasteryQuestion {
   allowFreeText: boolean;
   leadIn: string;
   leadInVersion: number;
+  teachingText: string;
+  sourceFooter: string;
   visual?: { task: string; answerCues: string; keyStatus: string; hintsUsed: number; pixelsInspected?: boolean; sources: { imageUrl: string; url: string; sourcePath: string; page: number | null }[] };
 }
 
@@ -102,6 +104,8 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
     allowFreeText: raw.allow_free_text !== false,
     leadIn: text(raw.lead_in).trim().slice(0, 500),
     leadInVersion: Number(raw.lead_in_version) === 1 ? 1 : 0,
+    teachingText: text(raw.teaching_text),
+    sourceFooter: text(raw.source_footer),
     ...(visual ? { visual: { task: text(visual.task), answerCues: text(visual.answer_cues), keyStatus: text(visual.key_status), hintsUsed: Number(visual.hints_used) || 0, pixelsInspected: visual.pixels_inspected === true, sources: visualSources } } : {}),
   };
 }

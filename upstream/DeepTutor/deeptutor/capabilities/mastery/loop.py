@@ -224,6 +224,7 @@ class MasteryLoopCapability:
                 state["quiz_requested"] = True
                 state["quiz_awaiting_grade"] = True
                 updated["_end_turn_on_card"] = _card_end_marker(context)
+                updated["_mastery_source_footer"] = str(context.metadata.get("mastery_source_footer") or "")
             elif tool_name == "mastery_grade":
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
