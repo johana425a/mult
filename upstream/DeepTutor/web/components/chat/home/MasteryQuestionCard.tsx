@@ -120,7 +120,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   onSkip?: (questionId: string) => void | boolean | Promise<void | boolean>;
   onChallenge?: (questionId: string) => void | boolean | Promise<void | boolean>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [picked, setPicked] = useState<string>("");
   const [skipping, setSkipping] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
@@ -194,8 +194,18 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     return !freeSelected && option.label === picked ? "picked" : "idle";
   };
 
+  const fallbackLeadIn = i18n.language?.toLowerCase().startsWith("zh")
+    ? "先复习这一项。"
+    : "Let's review this one.";
+  const leadInText = question.leadIn || (question.leadInVersion === 1 ? fallbackLeadIn : "");
+
   return (
     <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      {leadInText ? (
+        <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+          <InlineMarkdown content={leadInText} />
+        </div>
+      ) : null}
       {meta.length > 0 ? (
         <div className="text-[11px] leading-5 text-[var(--muted-foreground)]">
           {meta.join(" · ")}
