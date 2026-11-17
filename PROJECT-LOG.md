@@ -684,3 +684,17 @@ machine-specific paths out of this file.
   slow; historical pending records are updated in memory for display only;
   compiled wrapper self-test banner retains the legacy label.
 - GitHub publication and Release asset replacement remain pending.
+
+## 2026-11-17 — OCR term warnings and 4GB installer recovery (r11.6.15)
+
+- Added per-subject glossary storage, known OCR confusions plus edit-distance-1
+  near-term detection, and a warning block above mastery cards with
+  use-correct/keep/ignore actions and a persistence endpoint.
+- Installer recovery: the 4.31GB r11.6.15 image was rejected by Windows even
+  after an x64 wrapper rebuild. Rebuilt the payload ZIP from the verified
+  r11.6.14 payload, removed source maps, the TypeScript compiler and cytoscape
+  demos, updated the manifest rows, and attached it to the 64-bit wrapper.
+- Final installer: 3,822,341,755 bytes; entries 161,943; self-test PASS,
+  CRC 161,943/161,943, entry policy PASS. About endpoint reports r11.6.15.
+- Limitation: compiled wrapper self-test banner still prints its legacy
+  version string; visual confirmation remains manual.

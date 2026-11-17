@@ -48,6 +48,8 @@ export interface MasteryQuestion {
   leadInVersion: number;
   teachingText: string;
   sourceFooter: string;
+  glossaryWarnings: { term: string; canonical: string; reason: string }[];
+  glossaryScope: string;
   visual?: { task: string; answerCues: string; keyStatus: string; hintsUsed: number; pixelsInspected?: boolean; sources: { imageUrl: string; url: string; sourcePath: string; page: number | null }[] };
 }
 
@@ -106,6 +108,17 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
     leadInVersion: Number(raw.lead_in_version) === 1 ? 1 : 0,
     teachingText: text(raw.teaching_text),
     sourceFooter: text(raw.source_footer),
+    glossaryWarnings: Array.isArray(raw.glossary_warnings)
+      ? raw.glossary_warnings
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+          .map((item) => ({
+            term: text(item.term),
+            canonical: text(item.canonical),
+            reason: text(item.reason),
+          }))
+          .filter((item) => item.term)
+      : [],
+    glossaryScope: text(raw.glossary_scope),
     ...(visual ? { visual: { task: text(visual.task), answerCues: text(visual.answer_cues), keyStatus: text(visual.key_status), hintsUsed: Number(visual.hints_used) || 0, pixelsInspected: visual.pixels_inspected === true, sources: visualSources } } : {}),
   };
 }
