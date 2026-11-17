@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,82 @@ _TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".text"}
 _DOC_SUFFIXES = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".epub", ".html", ".htm"}
 _SKIP_PARTS = {".git", "node_modules", ".deeptutor", "outputs", "logs", "cache", ".next", "__pycache__"}
 _SOURCE_CACHE: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
+
+_GLOBAL_OCR_CONFUSIONS = {
+    "鞣能同多糖": "糖胺聚糖",
+    "糖胺同多糖": "糖胺聚糖",
+    "糖鞍聚糖": "糖胺聚糖",
+}
+
+
+def _edit_distance_one(a: str, b: str) -> bool:
+    if a == b:
+        return False
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    i = j = 0
+    skipped = False
+    while i < len(short) and j < len(long):
+        if short[i] == long[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True
+            j += 1
+    return True
+
+
+def glossary_warnings(workspace_root: str | Path, texts: list[str]) -> tuple[list[dict[str, str]], str]:
+    """Return suspected OCR terms for the learner to confirm."""
+    root = Path(workspace_root)
+    terms: list[dict[str, Any]] = []
+    paths = [root / ".deeptutor" / "glossary.json"]
+    try:
+        from deeptutor.services.path_service import get_path_service
+        paths.append(get_path_service().user_data_dir / "glossary" / f"{root.name}.json")
+    except Exception:
+        pass
+    for path in paths:
+        try:
+            if path.is_file():
+                value = json.loads(path.read_text("utf-8"))
+                terms.extend(value.get("terms") or [] if isinstance(value, dict) else [])
+        except (OSError, ValueError, TypeError):
+            continue
+    warnings: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in texts:
+        text = str(raw or "")
+        for wrong, right in _GLOBAL_OCR_CONFUSIONS.items():
+            if wrong in text and wrong not in seen:
+                seen.add(wrong)
+                warnings.append({"term": wrong, "canonical": right, "reason": "known OCR confusion"})
+        for entry in terms:
+            if not isinstance(entry, dict):
+                continue
+            canonical = str(entry.get("canonical") or "").strip()
+            if not canonical:
+                continue
+            variants = [str(v) for v in (entry.get("variants") or []) if str(v).strip()]
+            ignored = {str(v) for v in (entry.get("ignored") or [])}
+            for variant in variants:
+                if variant in text and variant not in seen and variant not in ignored:
+                    seen.add(variant)
+                    warnings.append({"term": variant, "canonical": canonical, "reason": "accepted variant"})
+            if canonical in text or len(canonical) < 3:
+                continue
+            for needle in {part for part in re.findall(r"[\u4e00-\u9fff]{3,}", text) if part != canonical}:
+                if needle in seen or needle in ignored:
+                    continue
+                if _edit_distance_one(needle, canonical):
+                    seen.add(needle)
+                    warnings.append({"term": needle, "canonical": canonical, "reason": "near canonical term"})
+    return warnings, root.name
 
 
 def _source_terms(query: str) -> list[str]:
@@ -167,6 +244,8 @@ def build_question_card(
     lead_in: str = "",
     teaching_text: str = "",
     source_footer: str = "",
+    glossary_warnings: list[dict[str, str]] | None = None,
+    glossary_scope: str = "",
 ) -> dict[str, Any]:
     """The pause payload for one posed mastery question.
 
@@ -190,6 +269,8 @@ def build_question_card(
         "lead_in_version": 1,
         "teaching_text": str(teaching_text or ""),
         "source_footer": str(source_footer or ""),
+        "glossary_warnings": list(glossary_warnings or []),
+        "glossary_scope": str(glossary_scope or ""),
         "options": [{"label": option.label, "body": option.body} for option in public.options],
         # Every mastery question takes a typed answer: a learner who can only
         # tap a letter cannot say "I don't know" or show their work.

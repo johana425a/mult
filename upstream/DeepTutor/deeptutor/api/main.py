@@ -419,6 +419,60 @@ from deeptutor.services.competition_profile import CompetitionProfileMiddleware
 app.add_middleware(CompetitionProfileMiddleware)
 
 
+@app.post("/api/app/glossary/confirm")
+async def confirm_glossary_term(request: Request):
+    """Persist one confirmed OCR term for a subject workspace."""
+    import re as _re
+    import uuid as _uuid
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "invalid_payload"}, status_code=400)
+    action = str(payload.get("action") or "")
+    term = str(payload.get("term") or "").strip()
+    canonical = str(payload.get("canonical") or "").strip()
+    scope = _re.sub(r"[^A-Za-z0-9_.\-\u4e00-\u9fff]+", "_", str(payload.get("scope") or "default"))[:80]
+    if action not in {"use", "keep", "ignore"} or not term:
+        return JSONResponse({"error": "invalid_action"}, status_code=400)
+    root = get_path_service().user_data_dir / "glossary"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{scope or 'default'}.json"
+    try:
+        data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    entries = data.setdefault("terms", [])
+    if not isinstance(entries, list):
+        entries = data["terms"] = []
+    entry = next((row for row in entries if isinstance(row, dict) and row.get("canonical") == (canonical or term)), None)
+    if entry is None:
+        entry = {"canonical": canonical or term, "variants": [], "ignored": []}
+        entries.append(entry)
+    if action == "use":
+        if term != entry["canonical"]:
+            entry.setdefault("variants", [])
+            if term not in entry["variants"]:
+                entry["variants"].append(term)
+    elif action == "keep":
+        entry.setdefault("variants", [])
+        if term not in entry["variants"]:
+            entry["variants"].append(term)
+    else:
+        entry.setdefault("ignored", [])
+        if term not in entry["ignored"]:
+            entry["ignored"].append(term)
+    data["schema_version"] = 1
+    temporary = path.with_name(path.name + "." + _uuid.uuid4().hex + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    temporary.replace(path)
+    return {"ok": True, "scope": scope, "action": action}
+
+
 @app.middleware("http")
 async def json_error_boundary(request: Request, call_next):
     """Catch-all so 500s always return JSON, never Starlette's plain-text body.

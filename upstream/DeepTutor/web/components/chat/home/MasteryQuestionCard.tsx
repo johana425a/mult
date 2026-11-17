@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import type {
@@ -125,6 +126,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const [picked, setPicked] = useState<string>("");
   const [skipping, setSkipping] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [glossaryHidden, setGlossaryHidden] = useState(false);
+  const [glossarySaving, setGlossarySaving] = useState(false);
   const [freeText, setFreeText] = useState("");
   const [freeSelected, setFreeSelected] = useState(false);
   const { sending, failed: sendFailed, submit } = useCardSubmission(onSubmit);
@@ -151,6 +154,28 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       if (accepted === false) setSkipping(false);
     });
   }, [locked, onSkip, question.questionId]);
+
+  const handleGlossary = useCallback(
+    async (action: "use" | "keep" | "ignore", term: string, canonical: string) => {
+      setGlossarySaving(true);
+      try {
+        await apiFetch("/api/app/glossary/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scope: question.glossaryScope,
+            term,
+            canonical,
+            action,
+          }),
+        });
+        setGlossaryHidden(true);
+      } finally {
+        setGlossarySaving(false);
+      }
+    },
+    [question.glossaryScope],
+  );
 
   const handleSubmit = useCallback(() => {
     if (locked || !answer || sourceUnavailable) return;
@@ -210,6 +235,45 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       {question.sourceFooter ? (
         <div className="mb-3 whitespace-pre-line text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
           {question.sourceFooter}
+        </div>
+      ) : null}
+      {!glossaryHidden && question.glossaryWarnings.length > 0 ? (
+        <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-[var(--foreground)]">
+          <div className="font-medium">{t("Suspected OCR term")}</div>
+          {question.glossaryWarnings.map((warning) => (
+            <div key={warning.term} className="mt-1 flex flex-wrap items-center gap-2">
+              <span>
+                <span className="font-mono">{warning.term}</span>
+                {warning.canonical ? <span> → {warning.canonical}</span> : null}
+              </span>
+              {warning.canonical ? (
+                <button
+                  type="button"
+                  disabled={glossarySaving}
+                  onClick={() => void handleGlossary("use", warning.term, warning.canonical)}
+                  className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px]"
+                >
+                  {t("Use {{term}}", { term: warning.canonical })}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={glossarySaving}
+                onClick={() => void handleGlossary("keep", warning.term, warning.canonical)}
+                className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px]"
+              >
+                {t("Keep original")}
+              </button>
+              <button
+                type="button"
+                disabled={glossarySaving}
+                onClick={() => void handleGlossary("ignore", warning.term, warning.canonical)}
+                className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px]"
+              >
+                {t("Ignore")}
+              </button>
+            </div>
+          ))}
         </div>
       ) : null}
       <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>

@@ -1091,9 +1091,16 @@ class MasteryQuizTool(BaseTool):
             return ToolResult(content=teaching_error, success=False)
         source_footer = ""
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
+        glossary_warnings: list[dict[str, str]] = []
+        glossary_scope = ""
         if teaching_text and workspace_root:
             from deeptutor.learning.question_card import teaching_sources
             _, source_footer = teaching_sources(workspace_root, teaching_text)
+        if workspace_root:
+            from deeptutor.learning.question_card import glossary_warnings as find_glossary_warnings
+            glossary_warnings, glossary_scope = find_glossary_warnings(
+                workspace_root, [teaching_text, question, *[str(o.get("body") or "") for o in options]],
+            )
 
         question, echoed_options = strip_echoed_options(
             question, {option["label"]: option["body"] for option in options}
@@ -1190,6 +1197,8 @@ class MasteryQuizTool(BaseTool):
             lead_in=str(getattr(pending, "lead_in", "") or ""),
             teaching_text=str(getattr(pending, "teaching_text", "") or ""),
             source_footer=str(getattr(pending, "source_footer", "") or ""),
+            glossary_warnings=glossary_warnings,
+            glossary_scope=glossary_scope,
         )
         # The card is now the learner's to answer, which is the same commit the
         # old pause hook made before parking the turn.
