@@ -1089,6 +1089,11 @@ class MasteryQuizTool(BaseTool):
         teaching_text, teaching_error = _normalize_teaching_text(kwargs.get("teaching_text"))
         if teaching_error:
             return ToolResult(content=teaching_error, success=False)
+        source_footer = ""
+        workspace_root = str(kwargs.get("_workspace_root") or "").strip()
+        if teaching_text and workspace_root:
+            from deeptutor.learning.question_card import teaching_sources
+            _, source_footer = teaching_sources(workspace_root, teaching_text)
 
         question, echoed_options = strip_echoed_options(
             question, {option["label"]: option["body"] for option in options}
@@ -1150,7 +1155,7 @@ class MasteryQuizTool(BaseTool):
             difficulty=_normalize_difficulty(kwargs.get("difficulty")),
             lead_in=lead_in,
             teaching_text=teaching_text,
-            source_footer=str(kwargs.get("_mastery_source_footer") or "").strip(),
+            source_footer=source_footer,
             visual_context=visual_context,
             accepted_answers=accepted_answers,
         )
@@ -1166,6 +1171,11 @@ class MasteryQuizTool(BaseTool):
         except MasteryInteractionError as exc:
             return ToolResult(content=str(exc), success=False)
         pending = interaction.question
+        if teaching_text:
+            # An already-pending question keeps its identity and lead_in, but the
+            # lesson displayed with it must describe this turn's teaching.
+            pending.teaching_text = teaching_text
+            pending.source_footer = source_footer
         public_question = public_pending_question(pending)
         # ``kp`` is the objective this call asked for. When an older question
         # is still open, the engine re-presents that older question; labelling
