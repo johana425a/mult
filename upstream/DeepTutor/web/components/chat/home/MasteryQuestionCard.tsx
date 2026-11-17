@@ -208,8 +208,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
       {question.sourceFooter ? (
-        <div className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <InlineMarkdown content={question.sourceFooter} />
+        <div className="mb-3 whitespace-pre-line text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+          {question.sourceFooter}
         </div>
       ) : null}
       <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>

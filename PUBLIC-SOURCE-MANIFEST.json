@@ -1,7 +1,7 @@
 {
   "product": "DeepSteam",
   "edition": "public-english-source",
-  "version": "2026.11.17-r11.6.13-settings",
+  "version": "2026.11.17-r11.6.14-settings",
   "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
   "default_interface_language": "en",
   "paired_binary_default_interface_language": "zh",
@@ -58,9 +58,9 @@
     },
     {
       "path": "PROJECT-LOG.md",
-      "bytes": 36783,
-      "sha256": "0c4108d89d5439565e3d3bd2aa6923bbfb6deb3286edad8699e51965b8bed455",
-      "git_blob_sha": "d43cddac3b0c9058137cf8da9e6d2a927787a8bb"
+      "bytes": 38331,
+      "sha256": "bc1b071c41b7d9f748e4d9a1ab50bc9a7e59ce1281d827d1663993c6b2d08f82",
+      "git_blob_sha": "8aa2a4edb6c184e3985b10d94aaf7a20d974e524"
     },
     {
       "path": "README.md",
@@ -71,8 +71,8 @@
     {
       "path": "RELEASE-IDENTITY.json",
       "bytes": 1727,
-      "sha256": "b4ed347831a1224eb052f56e00490cc7134c0f0f0e867fdece952e6041b6cd87",
-      "git_blob_sha": "b938b177ccac28144c8389e5feb645137396ff69"
+      "sha256": "dfab686fa0c641ed7ce5872f6c8dc7d4343ee93f33f31912f19cde233fb60bca",
+      "git_blob_sha": "57d780ffa3901b2bf911835a3e68267bc94e38ab"
     },
     {
       "path": "RELEASE.md",
@@ -45328,9 +45328,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/loop.py",
-      "bytes": 28269,
-      "sha256": "56202f07ff7c4807c39238edd36bc3b1329cf216b761437b0a5020234eaf40ac",
-      "git_blob_sha": "ac5b838ecc52886c2b7ec7e2bc285c2584229cee"
+      "bytes": 28390,
+      "sha256": "99969d95601bc40c5f91f77e60b5a0a8138614ca944e5be5c3f147890b8c854b",
+      "git_blob_sha": "2009b597306ce912352cfb2e1b8a4e1e1cce3589"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/mode.py",
@@ -45358,9 +45358,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/tools.py",
-      "bytes": 129009,
-      "sha256": "0c7019f757e5fbd0d23fdf9e1856f6f5472078dd2a47876b7326f9a06e41c2c5",
-      "git_blob_sha": "a2b4613e046b25a59b6bd49097f7c2024757317f"
+      "bytes": 129549,
+      "sha256": "818919802d871ec775cb3271725440951842ec04f2afbd44bde017df5ecaac86",
+      "git_blob_sha": "3f68739084db092888d22d5da424f29eaf6966f8"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/obsidian/__init__.py",
@@ -46000,9 +46000,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/question_card.py",
-      "bytes": 5346,
-      "sha256": "542f29de65582eae2f5a5de10f8abffdb479b6d2b0d20aa8ce138b8dc55ee37f",
-      "git_blob_sha": "8468a398fc52354cd885fc77b9eff64c0aecbc92"
+      "bytes": 10268,
+      "sha256": "41e2f6cf672d12ece5dcc9db4072977c599ba40c33cd02da6cb65b6604d4eb53",
+      "git_blob_sha": "dcb02eb426f449eb818fad42e7218e8bdfb31c55"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/scheduler.py",
@@ -52480,9 +52480,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/MasteryQuestionCard.tsx",
-      "bytes": 16283,
-      "sha256": "076667fc6a74ef9a2d1f93cf62b7eb6a32f13592e41f5ea687990bbdcf7b5020",
-      "git_blob_sha": "ec65ae64902fdf46fb32b81b7fc129ff09e5efb7"
+      "bytes": 16276,
+      "sha256": "196cbb7565851a805fea434772e5358735541eddd3448d7eeb16ac189a5710a8",
+      "git_blob_sha": "4470aed28dee6991aa14575b036c31a7112ea5b5"
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/ModelSelector.tsx",

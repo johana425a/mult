@@ -659,3 +659,28 @@ machine-specific paths out of this file.
 - Limitation: visual confirmation is manual; compiled wrapper self-test banner
   retains the legacy label.
 - GitHub publication and Release asset replacement remain pending.
+
+## 2026-11-17 — Source footer follows the lesson, not the scheduled objective (r11.6.14)
+
+- Symptom: a lesson cited unrelated chapters. The footer stayed fixed across
+  lessons and appeared on a single line.
+- Change:
+  - Build the source footer from `teaching_text` itself, not the pre-read current
+    objective. Re-scan workspace sources with the lesson's terms, require at least
+    two distinct keyword hits plus lesson overlap, cap at eight excerpts/10k chars,
+    and otherwise say no matching source was found.
+  - If an existing pending card receives a new `teaching_text`, replace its
+    teaching/source fields while preserving the question and `lead_in`.
+  - Render the footer as a whitespace-preserving multi-line block.
+- Verification: the footer returned excerpts from the relevant chapter; frontend build PASS (47 pages); version check PASS;
+  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS.
+- New installer: `4 292 603 975` bytes, SHA256
+  `458af545a8a94d4e1a9770acd1c0c6cb71e48c1e7975b4ff09194b4f63df3225`.
+- New outer ZIP: `4 331 330 658` bytes, SHA256
+  `c2034090bf5c4f65ee435904d52d4ce23e3c96efab27d20aa9adf146c2c54b23`.
+- `PACKAGE-STATUS.json` records `repair_22`; previous r11.6.13 installer is in
+  `previous/`.
+- Limitation: keyword matching, not embeddings; first scan of large PDFs can be
+  slow; historical pending records are updated in memory for display only;
+  compiled wrapper self-test banner retains the legacy label.
+- GitHub publication and Release asset replacement remain pending.
