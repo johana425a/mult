@@ -229,6 +229,16 @@ class MasteryLoopCapability:
             elif tool_name == "mastery_grade":
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
+            elif tool_name == "mastery_explain":
+                # An explanation card ends the turn like a quiz card, but it
+                # registers nothing: there is no answer key to grade and no
+                # question to keep open. Saying so in the state stops the quiz
+                # guards in ``finish_instruction`` from waiting for a card that
+                # was never going to be a quiz, and from mistaking this card's
+                # ask for an unposed question.
+                state["quiz_requested"] = False
+                state["quiz_awaiting_grade"] = False
+                updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
@@ -508,7 +518,7 @@ class MasteryLoopCapability:
 
 
 def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:
-    """Return the callback ``mastery_quiz`` calls once the card is posed."""
+    """Return the callback a card-posing tool calls once its card is posted."""
 
     def mark() -> None:
         context.extension("mastery")["card_posted"] = True

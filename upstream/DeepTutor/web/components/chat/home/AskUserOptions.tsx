@@ -12,6 +12,7 @@ import {
   readPosedQuestion,
   type MasteryQuestion,
 } from "@/lib/mastery-question";
+import { readExplainCard } from "@/lib/mastery-explain";
 import {
   collectRetractedCallIds,
   shouldAppendEventContent,
@@ -290,6 +291,24 @@ export type MessageSegment =
       key: string;
     }
   /**
+   * A mastery explanation: "explain this back". Its own segment for the same
+   * reason the question above has one — it is a card the learner answers, not
+   * a trace row — but it is *not* graded work: the reply is the next ordinary
+   * message, so the card has no options, no verdict and no engine commit.
+   * `lib/mastery-explain` owns the shape; this layout only places it.
+   */
+  | {
+      kind: "mastery_explain";
+      data: {
+        prompt: string;
+        focus: string[];
+        sourceFooter?: string;
+        knowledgePointId?: string;
+      };
+      toolCallId: string | null;
+      key: string;
+    }
+  /**
    * One run of work — tool calls, their results, the reasoning around them —
    * rendered exactly where it happened, between the text that introduced it
    * and the text that followed. This is what makes the message read like a
@@ -334,6 +353,10 @@ export function extractMessageSegments(
   // matching card to resolved mode without a second pass.
   const byToolCall = new Map<string, number>();
   const seenAskUserCards = new Set<string>();
+  // Explanation cards, keyed by the knowledge point they belong to (or their
+  // prompt when the tutor named no point). A resumed round can re-emit the
+  // same tool result; the learner should see one card, not a stack of them.
+  const seenExplainCards = new Set<string>();
   // Preview cards, by the call they preview, so each successive draft
   // updates its own card in place and the dispatched result later replaces
   // that same segment — the card never unmounts and never duplicates.
@@ -447,6 +470,33 @@ export function extractMessageSegments(
     }
     const meta = (event.metadata ?? {}) as Record<string, unknown>;
     if (event.type === "tool_result") {
+      // An explanation card. Read before the question below because the two
+      // are different things on the same surface and neither may borrow the
+      // other's layout: this one is a prompt to write against, not a graded
+      // question with options.
+      const explain = readExplainCard(event);
+      if (explain) {
+        const explainKey = `explain:${explain.knowledgePointId ?? explain.prompt}`;
+        if (seenExplainCards.has(explainKey)) continue;
+        seenExplainCards.add(explainKey);
+        // Same bookkeeping as a card below: close the text and trace runs so
+        // whatever the tutor writes next starts fresh underneath the card.
+        pendingTextIdx = null;
+        pendingTraceIdx = null;
+        const explainIdx = segments.length;
+        segments.push({
+          kind: "mastery_explain",
+          data: explain,
+          toolCallId:
+            (event as { tool_call_id?: string }).tool_call_id ??
+            (typeof meta.tool_call_id === "string" ? meta.tool_call_id : null),
+          key: `x${seq++}`,
+        });
+        if (typeof meta.assistant_content_offset === "number") {
+          answerOffsets.set(explainIdx, meta.assistant_content_offset);
+        }
+        continue;
+      }
       const posed = readPosedQuestion(event);
       if (posed) {
         const cardKey = `mastery:${posed.questionId}`;
@@ -773,6 +823,7 @@ function producesCard(event: StreamEvent): boolean {
     return Boolean(meta.ask_user_resolved) || readAskUserDraft(event) !== null;
   }
   if (event.type !== "tool_result") return false;
+  if (readExplainCard(event)) return true;
   if (readPosedQuestion(event)) return true;
   const toolMetadata = meta.tool_metadata;
   const askUser =

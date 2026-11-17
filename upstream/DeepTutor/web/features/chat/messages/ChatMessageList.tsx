@@ -84,6 +84,7 @@ import {
   type MessageSegment,
 } from "@/components/chat/home/AskUserOptions";
 import { MasteryQuestionCard } from "@/components/chat/home/MasteryQuestionCard";
+import { MasteryExplainCard } from "@/components/chat/home/MasteryExplainCard";
 import {
   collectMasteryGrades,
   collectMasterySkips,
@@ -383,7 +384,9 @@ type MessageBlock =
  * not commentary awaiting a later answer. Keep that text outside the fold as
  * well as the card. Earlier exploration and any intervening tool rows still
  * fold normally. Answered clarifications belong to the same process as the
- * work before and after them; only pending cards stand outside the fold.
+ * work before and after them; only pending cards stand outside the fold. An
+ * explanation card is pending by nature — the learner answers it by writing,
+ * and there is nothing to fold until they have — so it stands outside too.
  */
 function buildMessageBlocks(
   segments: MessageSegment[],
@@ -411,7 +414,8 @@ function buildMessageBlocks(
   segments.slice(0, answerStart).forEach((segment, index) => {
     if (
       (segment.kind === "ask_user" && !segment.data.resolved) ||
-      segment.kind === "mastery_question"
+      segment.kind === "mastery_question" ||
+      segment.kind === "mastery_explain"
     ) {
       flush();
       blocks.push({ kind: "card", key: segment.key, segment });
@@ -836,6 +840,52 @@ export const AssistantMessage = memo(function AssistantMessage({
   onChallengeMasteryQuestion,
     ],
   );
+  // Explanation cards this browser has already answered, by segment key.
+  //
+  // The card owns the "sent" look too, but only while it stays mounted: the
+  // list re-lays a message out whenever its events grow, and a card that was
+  // remounted would reopen and offer to send the same explanation again. The
+  // mark lives here, one level up, so a re-layout of the same message keeps
+  // the same answer settled. It is browser state, not history: nothing on the
+  // wire says an explanation was sent, which is exactly right for a reply that
+  // is only an ordinary message.
+  const [submittedExplains, setSubmittedExplains] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  // An explanation is sent as the learner's next message — there is no verdict
+  // to wait for. ``onAnswerMasteryQuestion`` is the callback both mastery
+  // surfaces already use for "a card is answered by starting the next turn",
+  // and it is the only one on this component that starts a turn with the
+  // learner's own text, so it is the one that sends it. Its payload needs a
+  // card id to be accepted at all, and the knowledge point is the only id an
+  // explanation carries; naming it keeps the request valid while nothing is
+  // registered under it to answer, because an explanation is not a graded
+  // attempt. (A dedicated metadata-free send callback would say this more
+  // plainly — see the note in ``MasteryExplainCard``.)
+  const submitExplain = useCallback(
+    async (
+      segmentKey: string,
+      questionId: string,
+      text: string,
+    ): Promise<void> => {
+      const answer = text.trim();
+      if (!answer) throw new Error("An empty explanation has nothing to send");
+      if (!questionId)
+        throw new Error("This card names no knowledge point to answer");
+      const accepted = onAnswerMasteryQuestion
+        ? await onAnswerMasteryQuestion({ questionId, text: answer })
+        : false;
+      if (accepted === false)
+        throw new Error("The explanation could not be sent");
+      setSubmittedExplains((previous) => {
+        if (previous.has(segmentKey)) return previous;
+        const next = new Set(previous);
+        next.add(segmentKey);
+        return next;
+      });
+    },
+    [onAnswerMasteryQuestion],
+  );
   // Set by ``request_credential`` when a configuration step needs a secret the
   // assistant must not handle itself.
   const setupCredential = useMemo(
@@ -897,11 +947,16 @@ export const AssistantMessage = memo(function AssistantMessage({
         : [],
     [useInlineSegments, msg.events, msg.content, isStreaming],
   );
-  // Either card kind: a clarifying ask_user, or a posed mastery question.
+  // Either card kind: a clarifying ask_user, a posed mastery question, or a
+  // mastery explanation. All three are rendered per segment, so the pinned
+  // card fallbacks below must stand down.
   const hasInlineCards =
     useInlineSegments &&
     messageSegments.some(
-      (seg) => seg.kind === "ask_user" || seg.kind === "mastery_question",
+      (seg) =>
+        seg.kind === "ask_user" ||
+        seg.kind === "mastery_question" ||
+        seg.kind === "mastery_explain",
     );
   // Lay the body out from the segments whenever there is more to place than
   // one run of prose. A message with nothing but text gets the plain body
@@ -1140,6 +1195,29 @@ export const AssistantMessage = memo(function AssistantMessage({
             block.segment.kind === "mastery_question" ? (
               <div key={block.key}>
                 {renderMasteryCard(block.segment.question)}
+              </div>
+            ) : block.segment.kind === "mastery_explain" ? (
+              // A plain block, not a card: the learner answers it in their own
+              // words, and the answer leaves as the next message.
+              <div key={block.key}>
+                <MasteryExplainCard
+                  prompt={block.segment.data.prompt}
+                  focus={block.segment.data.focus}
+                  sourceFooter={block.segment.data.sourceFooter}
+                  submitted={submittedExplains.has(block.key)}
+                  onSubmit={(text) =>
+                    submitExplain(
+                      block.key,
+                      // Re-read the discriminant here: the narrowing from the
+                      // branch above does not survive into this closure.
+                      block.segment.kind === "mastery_explain"
+                        ? (block.segment.data.knowledgePointId ?? "")
+                        : "",
+                      text,
+                    )
+                  }
+                  disabled={isStreaming}
+                />
               </div>
             ) : block.segment.kind === "ask_user" ? (
               <AskUserOptions

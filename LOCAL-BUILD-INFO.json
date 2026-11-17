@@ -1,6 +1,6 @@
 {
   "product": "DeepSteam",
-  "version": "2026.11.17-r11.6.15-settings",
+  "version": "2026.11.17-r11.6.16-settings",
   "edition": "public-english-source",
   "source_repository": "https://github.com/johana425a/mult",
   "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
@@ -12,7 +12,7 @@
   "timezone_policy": "runtime_local",
   "execution_core": "official-harness",
   "full_clean_installer_rebuild_verified": false,
-  "publication_scope": "DeepSteam r11.6.15-settings local installer build",
+  "publication_scope": "DeepSteam r11.6.16-settings local installer build",
   "documentation": [
     "docs/architecture.md",
     "docs/validation.md",
