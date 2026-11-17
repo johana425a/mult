@@ -705,3 +705,9 @@ machine-specific paths out of this file.
 - Card submit sends the answer as a normal user message; the next turn uses mastery_assess.
 - Installer rebuilt at 3,849,426,656 bytes; self-test PASS, CRC 161,943/161,943, policy PASS; About reports r11.6.16.
 - Limitation: explanation card source footer is supported by the card but the tool does not yet emit source_footer; self-test banner remains legacy.
+
+## 2026-11-18 - Hide explanation scoring points until submit (r11.6.17)
+
+- MasteryExplainCard hides the focus rubric until the learner submits; afterward it appears as "Scoring points".
+- Installer r11.6.17: 3,868,109,954 bytes; 161,943 entries; self-test PASS, CRC 161,943/161,943, policy PASS; About reports r11.6.17.
+- Limitation: mastery_explain still does not emit source_footer; the compiled wrapper self-test banner remains legacy.
