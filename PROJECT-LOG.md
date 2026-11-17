@@ -723,3 +723,10 @@ machine-specific paths out of this file.
   CRC 161,943/161,943, entry policy PASS. About endpoint reports r11.6.15.
 - Limitation: compiled wrapper self-test banner still prints its legacy
   version string; visual confirmation remains manual.
+
+## 2026-11-17 — Structured mastery explanation cards (r11.6.16)
+
+- Added mastery_explain with prompt/focus validation, registered it in builtin specs, added MasteryExplainCard and segment handling, and suppressed free assistant prose on every mastery turn.
+- Card submit sends the answer as a normal user message; the next turn uses mastery_assess.
+- Installer rebuilt at 3,849,426,656 bytes; self-test PASS, CRC 161,943/161,943, policy PASS; About reports r11.6.16.
+- Limitation: explanation card source footer is supported by the card but the tool does not yet emit source_footer; self-test banner remains legacy.

@@ -150,6 +150,20 @@ def _needs_visible_finish(entry):
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
 
 
+def _structured_card_posted(entry):
+    """True when a mastery turn produced a structured card instead of prose.
+
+    Both card kinds are the whole visible artefact of their turn. The free text
+    the model streamed around the call is protocol scaffolding — planning,
+    answer keys, the question written out a second time — and never
+    learner-facing copy, so it is discarded rather than published. Keying this
+    on the card payloads instead of one tool name is what lets a new card kind
+    be suppressed by posting it, without editing the flush and final paths
+    again.
+    """
+    return bool(entry.get('mastery_quiz_posted') or entry.get('mastery_explain_posted'))
+
+
 def _continuation_prompt(language):
     if str(language or '').lower().startswith('zh'):
         return ('你刚才已经读取了资料，但还没有把答案写出来。请现在直接、完整地回答'
@@ -523,6 +537,8 @@ async def _invoke(entry, name, args, call_id):
             entry['last_mastery_grade'] = value['mastery_grade']
         if isinstance(value.get('mastery_quiz'), dict):
             entry['mastery_quiz_posted'] = True
+        if isinstance(value.get('mastery_explain'), dict):
+            entry['mastery_explain_posted'] = True
     if dispatch.pause:
         await pipeline._await_user_reply_and_resolve(context=context, stream=stream, dispatch=dispatch)
     # A successfully posted assessment card is this turn's final artefact.
@@ -622,7 +638,8 @@ async def run_pipeline(pipeline, context, stream):
         'surface': surface, 'names': set(names), 'deferred': deferred, 'vars': contextvars.copy_context(), 'calls': {},
         'tool_result_pending': False, 'assistant_after_tool': False,
         'last_assistant_empty': False, 'last_tool_name': '', 'compaction_seen': False,
-        'compaction_summary_text': '', 'planning_seen': False, 'mastery_quiz_posted': False}
+        'compaction_summary_text': '', 'planning_seen': False, 'mastery_quiz_posted': False,
+        'mastery_explain_posted': False}
     # A card answer is graded by the executor before the tutor's first token.
     # That ruling never passes through _dispatch_tool_calls, so seed it here;
     # otherwise an empty final response leaves the card's grade as the whole
@@ -689,9 +706,9 @@ async def run_pipeline(pipeline, context, stream):
         nonlocal planning_seen
         if not planning_mode:
             return
-        if entry.get('mastery_quiz_posted'):
-            # A quiz card replaces all free prose for this turn. Planning is
-            # never allowed to reach the transcript.
+        if _structured_card_posted(entry):
+            # A structured card replaces all free prose for this turn. Planning
+            # is never allowed to reach the transcript.
             planning_buffers.clear()
             entry['mastery_text_discarded'] = True
             return
@@ -857,12 +874,16 @@ async def run_pipeline(pipeline, context, stream):
             final, planning_hit = _sanitize_planning_text(final)
             if planning_hit:
                 entry['planning_seen'] = True
-        if entry.get('mastery_quiz_posted'):
+        card_posted = _structured_card_posted(entry)
+        if card_posted:
             final = ''
         if _is_compaction_summary(final):
             entry['compaction_seen'] = True
             final = ''
-        if not final.strip():
+        if not final.strip() and not entry.get('mastery_explain_posted'):
+            # The grade fallback speaks for a graded turn whose card already
+            # shows the verdict. An explanation card carries no grade of its
+            # own, and nothing may be written underneath it, so it is exempt.
             fallback = _mastery_grade_fallback(entry.get('last_mastery_grade'), getattr(context, 'language', 'en'))
             if fallback:
                 final = fallback
@@ -872,12 +893,12 @@ async def run_pipeline(pipeline, context, stream):
         if override is not None:
             final = override
         if (planning_mode and not final.strip() and not visible
-                and entry.get('planning_seen') and not entry.get('mastery_quiz_posted')):
+                and entry.get('planning_seen') and not card_posted):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
                 getattr(context, 'language', 'en'))
         read_incomplete = _needs_visible_finish(entry)
         if ((read_incomplete or not final.strip()) and 'terminal_override' not in entry
-                and not entry.get('compaction_seen') and not entry.get('mastery_quiz_posted')):
+                and not entry.get('compaction_seen') and not card_posted):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))
             final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note

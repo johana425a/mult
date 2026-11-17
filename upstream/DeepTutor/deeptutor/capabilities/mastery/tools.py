@@ -95,6 +95,7 @@ if TYPE_CHECKING:
 MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_status",
     "mastery_quiz",
+    "mastery_explain",
     "mastery_note_explained",
     "mastery_grade",
     "mastery_skip_question",
@@ -253,6 +254,62 @@ def _normalize_teaching_text(raw_value: Any) -> tuple[str, str | None]:
         if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
             return "", "mastery_quiz.teaching_text contains planning notes; put planning in reasoning."
     return text, None
+
+
+def _normalize_explain_prompt(raw_value: Any) -> tuple[str, str | None]:
+    """Validate the question an explanation card puts in front of the learner.
+
+    The card shows this text inline, so the prompt carries the ask alone. A
+    line break, or a planning note the tutor meant for its own reasoning, would
+    be published as part of the question — the same leak ``teaching_text``
+    refuses one tool over.
+    """
+    text = str(raw_value or "").strip()
+    if not text:
+        return "", "mastery_explain needs a prompt."
+    if len(text) > 2000:
+        return "", "mastery_explain.prompt must be at most 2,000 characters."
+    if "\n" in text or "\r" in text:
+        return "", "mastery_explain.prompt must be one paragraph, without line breaks."
+    forbidden = (
+        r"\bdue_reviews\b",
+        r"\bNext:\s",
+        r"\bAsk:\s",
+        r"\bPose\.",
+        r"\bCorrect\s+[A-D]\b",
+    )
+    for pattern in forbidden:
+        if re.search(pattern, text, re.IGNORECASE):
+            return "", "mastery_explain.prompt contains planning notes; put planning in reasoning."
+    return text, None
+
+
+def _normalize_explain_focus(raw_value: Any) -> tuple[list[str], str | None]:
+    """Validate the points a complete answer should cover.
+
+    Optional, and bounded: at most eight points of at most 300 characters. A
+    bare string is read as one point rather than refused — the card is better
+    with the tutor's own emphasis than without it.
+    """
+    if raw_value is None:
+        return [], None
+    if isinstance(raw_value, str):
+        raw_value = [raw_value]
+    if not isinstance(raw_value, (list, tuple)):
+        return [], "mastery_explain.focus must be an array of strings."
+    if len(raw_value) > 8:
+        return [], "mastery_explain.focus accepts at most 8 points."
+    focus: list[str] = []
+    for item in raw_value:
+        if not isinstance(item, str):
+            return [], "mastery_explain.focus must contain only strings."
+        point = item.strip()
+        if not point:
+            continue
+        if len(point) > 300:
+            return [], "mastery_explain.focus points must be at most 300 characters each."
+        focus.append(point)
+    return focus, None
 
 
 def _normalize_quiz_contract(
@@ -1275,6 +1332,120 @@ class MasteryQuizTool(BaseTool):
         return ToolResult(
             content=notice,
             metadata={"mastery_quiz": payload, QUESTION_CARD_KEY: card},
+        )
+
+
+class MasteryExplainTool(BaseTool):
+    """Put a structured explanation question in front of the learner.
+
+    The qualitative gate needs the learner's own words, but asking for them as
+    free prose is exactly what a chat turn gets wrong: the question lands in the
+    reply, the turn carries on, and the answer is judged against whatever the
+    model remembered writing. This tool makes the ask a card of its own — the
+    question in ``prompt``, what a complete answer covers in ``focus`` — and
+    ends the turn there.
+
+    Nothing is registered and nothing is graded. Unlike :class:`MasteryQuizTool`
+    this creates no ``PendingQuestion`` and leaves no answer key behind: an
+    explanation has no deterministic answer to grade, so the model reads the
+    reply next turn and records its judgement with ``mastery_assess``.
+    """
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="mastery_explain",
+            description=(
+                "Pose an explanation question for a CONCEPT or DESIGN objective "
+                "and put it on the learner's card as a structured block. Pass "
+                "the question in 'prompt' and the points a complete answer must "
+                "cover in 'focus'. Do not write the question as free assistant "
+                "prose, and do not use ask_user for it. THE TURN ENDS HERE: call "
+                "it last and plan nothing after it. Their answer arrives as the "
+                "next message; read it, then record your judgement with "
+                "mastery_assess. Nothing is registered or graded by this call — "
+                "it only displays the question."
+            ),
+            parameters=[
+                ToolParameter(
+                    name="knowledge_point_id",
+                    type="string",
+                    description="Objective id from mastery_status (verbatim).",
+                ),
+                ToolParameter(
+                    name="prompt",
+                    type="string",
+                    description=(
+                        "The explanation question shown to the learner: one "
+                        "paragraph of at most 2,000 characters, inline prose only. "
+                        "No line breaks, and no planning notes such as "
+                        "due_reviews, Next:, Ask:, Pose., or Correct A-D. Put "
+                        "planning in reasoning, never here."
+                    ),
+                ),
+                ToolParameter(
+                    name="focus",
+                    type="array",
+                    description=(
+                        "Optional points a complete answer should cover, at most "
+                        "eight, each at most 300 characters. The learner sees them "
+                        "as the card's focus list."
+                    ),
+                    required=False,
+                    items={"type": "string"},
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        refusal = _wrong_mode_result("mastery_explain", kwargs)
+        if refusal is not None:
+            return refusal
+        path_id = _resolve_path_id(kwargs)
+        if not path_id:
+            return _no_path_result()
+        kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+        if not kp_id:
+            return ToolResult(
+                content="mastery_explain needs a knowledge_point_id.", success=False
+            )
+        prompt, prompt_error = _normalize_explain_prompt(kwargs.get("prompt"))
+        if prompt_error:
+            return ToolResult(content=prompt_error, success=False)
+        focus, focus_error = _normalize_explain_focus(kwargs.get("focus"))
+        if focus_error:
+            return ToolResult(content=focus_error, success=False)
+
+        service = _new_service()
+        progress = _load_path(service, path_id)
+        if progress is None:
+            return _no_built_path_result("mastery_explain")
+        scope = _review_scope_refusal(kwargs, progress, kp_id)
+        if scope is not None:
+            return scope
+        kp, _module_id, _ = find_knowledge_point(progress, kp_id)
+        if kp is None:
+            return ToolResult(
+                content=f"Unknown objective {kp_id!r}; call mastery_status for valid ids.",
+                success=False,
+            )
+        end_turn = kwargs.get("_end_turn_on_card")
+        if callable(end_turn):
+            # The card is this turn's artefact, so the turn ends on it — the
+            # same contract as mastery_quiz, and for the same reason: the
+            # learner's answer is the next message, not a parked turn.
+            end_turn()
+        payload = {
+            "knowledge_point_id": kp_id,
+            "prompt": prompt,
+            "focus": focus,
+            "kind": "explain",
+        }
+        return ToolResult(
+            content=(
+                "解释题已显示给学习者；本轮结束，等学习者回答后再调用 "
+                "mastery_assess。"
+            ),
+            metadata={"mastery_explain": payload},
         )
 
 
@@ -2946,6 +3117,7 @@ MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryStatusTool,
     MasteryNoteExplainedTool,
     MasteryQuizTool,
+    MasteryExplainTool,
     MasteryGradeTool,
     MasterySkipQuestionTool,
     MasteryRepairQuestionTool,
@@ -2967,6 +3139,7 @@ __all__ = [
     "MasteryAssessTool",
     "MasteryBuildTool",
     "MasteryDeferObjectiveTool",
+    "MasteryExplainTool",
     "MasteryGradeTool",
     "MasteryLeaveTool",
     "MasteryPathsTool",
