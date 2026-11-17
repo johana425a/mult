@@ -104,26 +104,27 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         <InlineMarkdown content={prompt} />
       </div>
 
-      {points.length > 0 ? (
-        // No label: the prompt just said what to explain, and a second heading
-        // ("cover these points") would be the card explaining itself. The
-        // markers are dashes, not a numbered or checked list — nothing here is
-        // a step to tick off.
-        <ul className="mt-2 flex flex-col gap-1">
-          {points.map((point, index) => (
-            <li
-              key={`${index}-${point}`}
-              className="flex gap-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]"
-            >
-              <span aria-hidden="true" className="select-none">
-                –
-              </span>
-              <span className="min-w-0 flex-1">
-                <InlineMarkdown content={point} />
-              </span>
-            </li>
-          ))}
-        </ul>
+      {done && points.length > 0 ? (
+        <div className="mt-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+            {t("Scoring points")}
+          </div>
+          <ul className="mt-1 flex flex-col gap-1">
+            {points.map((point, index) => (
+              <li
+                key={`${index}-${point}`}
+                className="flex gap-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]"
+              >
+                <span aria-hidden="true" className="select-none">
+                  –
+                </span>
+                <span className="min-w-0 flex-1">
+                  <InlineMarkdown content={point} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       {sourceFooter ? (
