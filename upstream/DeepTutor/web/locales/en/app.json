@@ -5552,5 +5552,6 @@
   "The MinerU cloud API is disabled. Switch to Local; documents stay on this computer.": "The MinerU cloud API is disabled. Switch to Local; documents stay on this computer.",
   "Parsing runs on this computer: fast small models first, and the installed MinerU2.5 VLM (llama.cpp, CPU) only for pages with tables or formulas. No API key or upload.": "Parsing runs on this computer: fast small models first, and the installed MinerU2.5 VLM (llama.cpp, CPU) only for pages with tables or formulas. No API key or upload.",
   "The player did not respond. Reopen this material to retry.": "The player did not respond. Reopen this material to retry.",
-  "The video could not be loaded. Reopen this material to retry.": "The video could not be loaded. Reopen this material to retry."
+  "The video could not be loaded. Reopen this material to retry.": "The video could not be loaded. Reopen this material to retry.",
+  "Scoring points": "Scoring points"
 }

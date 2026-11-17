@@ -5560,5 +5560,6 @@
   "Answers are saved, but the learning record needs to be retried.": "答案已保存，请重试保存学习记录。",
   "Retry recording": "重试记录",
   "The player did not respond. Reopen this material to retry.": "播放器没有响应，请重新打开这份资料重试。",
-  "The video could not be loaded. Reopen this material to retry.": "视频加载失败，请重新打开这份资料重试。"
+  "The video could not be loaded. Reopen this material to retry.": "视频加载失败，请重新打开这份资料重试。",
+  "Scoring points": "评分要点"
 }
