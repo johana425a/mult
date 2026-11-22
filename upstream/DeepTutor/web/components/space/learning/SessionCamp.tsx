@@ -3,6 +3,7 @@
 import { masterySessionRoute, masterySessionsRoute } from "@/lib/learning-routes";
 
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Loader2, MessageCircle, Plus, Radio } from "lucide-react";
 
@@ -28,12 +29,30 @@ export function SessionCamp({
 }) {
   const { t } = useTranslation();
   const router = useRouter();
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const openStudy = (sessionId?: string) =>
     router.push(
       sessionId
         ? masterySessionRoute(pathId, sessionId)
         : masterySessionsRoute(pathId),
     );
+
+  const groups = Array.from(
+    sessions.reduce((map, session) => {
+      const key = session.group_id || session.objective_id || session.title || session.session_id;
+      const rows = map.get(key) ?? [];
+      rows.push(session);
+      map.set(key, rows);
+      return map;
+    }, new Map<string, TopicSession[]>()),
+  );
+  const displayTitle = (session: TopicSession) => {
+    const raw = (session.title || "").trim();
+    if (!raw || /^(new conversation|新对话)$/i.test(raw)) {
+      return session.objective_id ? t("Untitled session") : t("Historical session");
+    }
+    return raw;
+  };
 
   return (
     // The one panel that grows without limit: a goal worked over months has
@@ -93,47 +112,89 @@ export function SessionCamp({
             </button>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {sessions.map((session) => {
-              const running =
-                session.status === "running" || Boolean(session.active_turn_id);
+          <div className="space-y-4">
+            {groups.map(([key, rows]) => {
+              const head = rows[0];
+              const kind =
+                head.kind === "review"
+                  ? t("Review")
+                  : head.kind === "study"
+                    ? t("Study")
+                    : "";
+              const expanded = expandedGroups.has(key);
+              const visible = expanded ? rows : rows.slice(0, 3);
               return (
-                <button
-                  key={session.session_id}
-                  type="button"
-                  onClick={() => openStudy(session.session_id)}
-                  className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-[var(--accent)]/70"
-                >
-                  <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      running
-                        ? "bg-[var(--primary)]/10 text-[var(--primary)]"
-                        : "bg-[var(--muted)] text-[var(--muted-foreground)]"
-                    }`}
-                  >
-                    {running ? (
-                      <Radio className="h-4 w-4 animate-pulse" />
-                    ) : (
-                      <MessageCircle className="h-4 w-4" />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-[var(--foreground)]">
-                      {session.title || t("Untitled session")}
+                <section key={key} className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                    <span className="truncate">
+                      {displayTitle(head)}
+                      {kind ? ` · ${kind}` : ""}
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-[var(--muted-foreground)]">
-                      {running
-                        ? t("Tutor is responding")
-                        : `${session.message_count} ${t("messages")} · ${formatRelative(session.updated_at, zh)}`}
-                    </span>
-                    {session.last_message && (
-                      <span className="mt-1 block truncate text-[11px] text-[var(--muted-foreground)]/75">
-                        {session.last_message}
-                      </span>
-                    )}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--muted-foreground)] transition-transform group-hover:translate-x-0.5" />
-                </button>
+                    <span className="shrink-0">{rows.length}</span>
+                  </div>
+                  {visible.map((session) => {
+                    const running =
+                      session.status === "running" || Boolean(session.active_turn_id);
+                    return (
+                      <button
+                        key={session.session_id}
+                        type="button"
+                        onClick={() => openStudy(session.session_id)}
+                        className="group flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-[var(--accent)]/70"
+                      >
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                            running
+                              ? "bg-[var(--primary)]/10 text-[var(--primary)]"
+                              : "bg-[var(--muted)] text-[var(--muted-foreground)]"
+                          }`}
+                        >
+                          {running ? (
+                            <Radio className="h-4 w-4 animate-pulse" />
+                          ) : (
+                            <MessageCircle className="h-4 w-4" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-[var(--foreground)]">
+                            {displayTitle(session)}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-[var(--muted-foreground)]">
+                            {running
+                              ? t("Tutor is responding")
+                              : `${session.message_count} ${t("messages")} · ${formatRelative(session.updated_at, zh)}`}
+                          </span>
+                          {session.last_message && (
+                            <span className="mt-1 block truncate text-[11px] text-[var(--muted-foreground)]/75">
+                              {session.last_message}
+                            </span>
+                          )}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--muted-foreground)] transition-transform group-hover:translate-x-0.5" />
+                      </button>
+                    );
+                  })}
+                  {rows.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((current) => {
+                          const next = new Set(current);
+                          if (expanded) next.delete(key);
+                          else next.add(key);
+                          return next;
+                        })
+                      }
+                      className="px-1 text-[11px] text-[var(--muted-foreground)] underline underline-offset-2 hover:text-[var(--foreground)]"
+                    >
+                      {expanded
+                        ? zh
+                          ? "收起"
+                          : t("Show recent")
+                        : `${zh ? "显示全部" : t("Show all")} (${rows.length})`}
+                    </button>
+                  )}
+                </section>
               );
             })}
             <button

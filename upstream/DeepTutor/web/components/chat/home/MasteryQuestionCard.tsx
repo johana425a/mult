@@ -132,6 +132,56 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const [freeSelected, setFreeSelected] = useState(false);
   const { sending, failed: sendFailed, submit } = useCardSubmission(onSubmit);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const gradeRef = useRef<HTMLDivElement>(null);
+  const focusStartedRef = useRef(false);
+  const gradeStorageKey = `mastery:last-graded:${typeof window === "undefined" ? "" : window.location.pathname}`;
+
+  useEffect(() => {
+    if (!grade || !answered) return;
+    try {
+      sessionStorage.setItem(gradeStorageKey, question.questionId);
+    } catch {}
+  }, [answered, grade, gradeStorageKey, question.questionId]);
+
+  useEffect(() => {
+    if (!grade || focusStartedRef.current) return;
+    focusStartedRef.current = true;
+    if (cardRef.current) cardRef.current.dataset.mqFocus = "running";
+    const focus = () => {
+      const target = cardRef.current;
+      if (!target) return;
+      const lastGraded = (() => {
+        try {
+          return sessionStorage.getItem(gradeStorageKey) || "";
+        } catch {
+          return "";
+        }
+      })();
+      if (lastGraded && lastGraded !== question.questionId) return;
+      const container = target.closest(
+        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
+      ) as HTMLElement | null;
+      if (!container) return;
+      const offset =
+        target.getBoundingClientRect().top -
+        container.getBoundingClientRect().top;
+      container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
+    };
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event("mastery-answer-focus"));
+      focus();
+      if (cardRef.current) cardRef.current.dataset.mqFocus = "done";
+    }, 400);
+    const late = window.setTimeout(() => {
+      window.dispatchEvent(new Event("mastery-answer-focus"));
+      focus();
+    }, 1200);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(late);
+    };
+  }, [grade]);
 
   useEffect(() => {
     if (freeSelected) textareaRef.current?.focus();
@@ -227,15 +277,20 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
   return (
     <>
-      {question.teachingText ? (
+      {question.teachingText && !grade ? (
         <div className="mt-4 mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
           <MarkdownRenderer content={question.teachingText} />
         </div>
       ) : null}
       {question.sourceFooter ? (
-        <div className="mb-3 whitespace-pre-line text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          {question.sourceFooter}
-        </div>
+        <details className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+          <summary className="cursor-pointer select-none">
+            {t("Source notes ({{count}})", {
+              count: question.sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
+            })}
+          </summary>
+          <div className="mt-1 whitespace-pre-line">{question.sourceFooter}</div>
+        </details>
       ) : null}
       {!glossaryHidden && question.glossaryWarnings.length > 0 ? (
         <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-[var(--foreground)]">
@@ -276,7 +331,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           ))}
         </div>
       ) : null}
-      <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      <div ref={cardRef} data-mastery-question-id={question.questionId} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -288,7 +343,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
 
-      <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
+      <div className={"mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)] " + (grade ? "hidden" : "")}>
         <InlineMarkdown content={question.prompt} />
       </div>
       {question.visual && <div className="mt-3 space-y-2 text-xs text-[var(--muted-foreground)]">
@@ -304,7 +359,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       </div>}
 
       {hasChoices ? (
-        <div className="mt-2.5 flex flex-col gap-0.5">
+        <div className={"mt-2.5 flex flex-col gap-0.5 " + (grade ? "hidden" : "")}>
           {question.options.map((option, idx) => (
             <OptionRow
               key={`${option.label}-${idx}`}
@@ -351,7 +406,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
       {/* The ruling, as prose under a hairline — not another coloured panel. */}
       {grade ? (
-        <div className="mt-3 border-t border-[var(--border)] pt-2.5">
+        <div ref={gradeRef} className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
           <div className="text-[12.5px] leading-relaxed">
             <span
               className={
@@ -370,9 +425,24 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
               </span>
             ) : null}
           </div>
+          {!grade.isCorrect && !question.teachingText ? (
+            <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+              {t("Knowledge explanation")}
+            </div>
+          ) : null}
           {grade.explanation ? (
             <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
               <InlineMarkdown content={grade.explanation} />
+            </div>
+          ) : null}
+          {!grade.isCorrect && question.teachingText ? (
+            <div className="mt-3 border-t border-[var(--border)] pt-3">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                {t("Knowledge explanation")}
+              </div>
+              <div className="mt-1 text-[13px] leading-relaxed text-[var(--foreground)]">
+                <MarkdownRenderer content={question.teachingText} />
+              </div>
             </div>
           ) : null}
           {onChallenge && <button type="button" className="mt-2 text-xs underline" onClick={() => onChallenge(question.questionId)}>{t("Review or challenge this assessment")}</button>}

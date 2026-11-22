@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
 import type { TopicReview } from "@/lib/learning-api";
+import { startMasteryReview } from "@/lib/mastery-review-start";
 
 import { formatRelative } from "./format";
 
@@ -20,6 +21,9 @@ export function ReviewTrail({
   zh,
   onSelect,
   onStartReview,
+  pathId,
+  sessionsLoading = false,
+  busy = false,
 }: {
   reviews: TopicReview[];
   desiredRetention: number;
@@ -29,6 +33,9 @@ export function ReviewTrail({
   zh: boolean;
   onSelect: (objectiveId: string) => void;
   onStartReview: (objectiveId: string, name: string) => void;
+  pathId?: string;
+  sessionsLoading?: boolean;
+  busy?: boolean;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -41,6 +48,14 @@ export function ReviewTrail({
         : left.due_at - right.due_at),
   );
   const visible = expanded ? ordered : ordered.slice(0, 5);
+  const beginReview = async (objectiveId: string, name: string) => {
+    if (busy) return;
+    if (!pathId) {
+      onStartReview(objectiveId, name);
+      return;
+    }
+    await startMasteryReview({ pathId, objectiveId, objectiveName: name });
+  };
   const retentionTargets = RETENTION_TARGETS.includes(desiredRetention)
     ? RETENTION_TARGETS
     : [...RETENTION_TARGETS, desiredRetention].sort((a, b) => a - b);
@@ -131,8 +146,9 @@ export function ReviewTrail({
               <button
                 type="button"
                 aria-label={t("Start review for {{name}}", { name: review.knowledge_point_name })}
-                onClick={() => onStartReview(review.knowledge_point_id, review.knowledge_point_name)}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40"
+                onClick={() => void beginReview(review.knowledge_point_id, review.knowledge_point_name)}
+                disabled={sessionsLoading || busy}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Play className="h-3 w-3" />
               </button>

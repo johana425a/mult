@@ -119,6 +119,7 @@ BUILTIN_TOOL_SPECS: tuple[BuiltinToolSpec, ...] = (
             ("mastery_status", "MasteryStatusTool"),
             ("mastery_quiz", "MasteryQuizTool"),
             ("mastery_explain", "MasteryExplainTool"),
+            ("mastery_reteach", "MasteryReteachTool"),
             ("mastery_note_explained", "MasteryNoteExplainedTool"),
             ("mastery_grade", "MasteryGradeTool"),
             ("mastery_skip_question", "MasterySkipQuestionTool"),

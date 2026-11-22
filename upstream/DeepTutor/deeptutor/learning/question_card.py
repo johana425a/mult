@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -74,11 +75,12 @@ def _edit_distance_one(a: str, b: str) -> bool:
 def glossary_warnings(workspace_root: str | Path, texts: list[str]) -> tuple[list[dict[str, str]], str]:
     """Return suspected OCR terms for the learner to confirm."""
     root = Path(workspace_root)
+    scope = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
     terms: list[dict[str, Any]] = []
     paths = [root / ".deeptutor" / "glossary.json"]
     try:
         from deeptutor.services.path_service import get_path_service
-        paths.append(get_path_service().user_data_dir / "glossary" / f"{root.name}.json")
+        paths.append(get_path_service().user_data_dir / "glossary" / f"{scope}.json")
     except Exception:
         pass
     for path in paths:
@@ -116,7 +118,7 @@ def glossary_warnings(workspace_root: str | Path, texts: list[str]) -> tuple[lis
                 if _edit_distance_one(needle, canonical):
                     seen.add(needle)
                     warnings.append({"term": needle, "canonical": canonical, "reason": "near canonical term"})
-    return warnings, root.name
+    return warnings, scope
 
 
 def _source_terms(query: str) -> list[str]:
@@ -190,12 +192,16 @@ def teaching_sources(workspace_root: str | Path, teaching_text: str, *, max_char
         for index, row in enumerate(_source_rows(path)):
             haystack = (row["source"] + "\n" + row["text"]).lower()
             hit_terms = {term for term in terms if term in haystack}
-            if len(hit_terms) < 2:
+            title = (row["text"].splitlines() or [""])[0].lower()
+            structural_hit = any(term in path.name.lower() or term in title for term in terms)
+            if len(hit_terms) < 3 or (not structural_hit and len(hit_terms) < 4):
                 continue
             score = sum(min(8, haystack.count(term)) * max(1, len(term)) for term in hit_terms)
             if score > 0:
-                candidates.append({**row, "score": score, "index": index})
-    candidates.sort(key=lambda item: item["score"], reverse=True)
+                candidates.append({**row, "score": score, "coverage": len(hit_terms), "index": index})
+    # Prefer the chunk that covers more distinct query terms; a long generic
+    # section that repeats one word must not outrank the exact recipe section.
+    candidates.sort(key=lambda item: (item["coverage"], item["score"]), reverse=True)
     selected: list[dict[str, str]] = []
     used: set[tuple[str, int]] = set()
     chars = 0
@@ -211,6 +217,7 @@ def teaching_sources(workspace_root: str | Path, teaching_text: str, *, max_char
     lines = ["---", "教材依据："]
     for ref in selected:
         lines.append(f"- {ref['path']} · {ref['locator']}")
+    lines.append("（以上为检索命中；未列出的行号或教材外程序属于模型补充，需另行核对。）")
     lines.append("（教材为本地 OCR/文档文本，明显错字已按学科知识纠正。）")
     return selected, "\n".join(lines)
 

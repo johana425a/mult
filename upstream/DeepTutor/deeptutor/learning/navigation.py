@@ -22,6 +22,7 @@ answer is never mistaken for a complete one.
 from __future__ import annotations
 
 import asyncio
+import time
 import re
 from typing import Any
 
@@ -277,6 +278,7 @@ async def topic_sessions(
 
     summaries = await get_session_store().get_session_summaries(session_ids)
     rows: list[dict[str, Any]] = []
+    now = time.time()
     for session in summaries:
         session_id = str(session.get("session_id") or session.get("id") or "")
         preferences = session.get("preferences") or {}
@@ -306,14 +308,29 @@ async def topic_sessions(
                 "title": title,
                 "created_at": session.get("created_at") or 0,
                 "updated_at": session.get("updated_at") or 0,
-                "status": session.get("status") or "idle",
-                "active_turn_id": active_turn_id,
+                "status": (
+                    "idle"
+                    if str(session.get("status") or "") == "running"
+                    and now - float(session.get("updated_at") or 0) > 600
+                    else session.get("status") or "idle"
+                ),
+                "active_turn_id": (
+                    ""
+                    if str(session.get("status") or "") == "running"
+                    and now - float(session.get("updated_at") or 0) > 600
+                    else active_turn_id
+                ),
                 "message_count": message_count,
                 "last_message": last_message[:240],
                 "pinned": bool(preferences.get("pinned")),
                 "archived": archived,
                 "has_pending_question": has_pending_question,
                 "mastery_session_mode": str(preferences.get("mastery_session_mode") or ""),
+                "goal_id": str(preferences.get("mastery_goal_id") or path_id),
+                "kind": str(preferences.get("mastery_kind") or preferences.get("mastery_session_mode") or ""),
+                "objective_id": str(preferences.get("mastery_objective_id") or ""),
+                "group_id": str(preferences.get("mastery_group_id") or path_id),
+                "created_reason": str(preferences.get("mastery_created_reason") or ""),
             }
         )
     rows.sort(key=lambda row: row["updated_at"], reverse=True)

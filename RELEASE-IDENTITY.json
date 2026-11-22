@@ -1,12 +1,12 @@
 {
   "product": "DeepSteam",
-  "version": "2026.11.17-r11.6.17-settings",
+  "version": "2026.11.22-r11.6.99-settings",
   "edition": "windows-standalone-zh-candidate",
   "source_repository": "https://github.com/johana425a/mult",
   "source_base_commit": "1e3e6cacb037100a53262e9521c2b87f76ca2b4b",
   "earlier_recovery_checkout": "05c1fbdfe9456837554c990f5244bcaf03fc6fc3",
   "publication_date": null,
-  "candidate_date": "2026-11-17",
+  "candidate_date": "2026-11-22",
   "release_status": "candidate_not_accepted",
   "execution_core": "official-harness",
   "paired_installed_version": null,
@@ -42,7 +42,7 @@
   "validation": "docs/validation.md",
   "known_issues": "docs/project-status.md",
   "packaging_note": "docs/release-r11.6-settings.md",
-  "repackaged_patch": "r11.6.17-settings",
+  "repackaged_patch": "r11.6.99-settings",
   "new_functional_tests_requested": false,
   "full_release_acceptance_completed": false
 }

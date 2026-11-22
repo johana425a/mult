@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ProgressRing } from '@/components/space/learning/ProgressRing'
 import { formatRelativeTime } from '@/lib/relative-time'
@@ -54,7 +54,7 @@ export function LearningCard({
   href,
   onClick,
   ...content
-}: LearningCardContentProps & { href: string; onClick?: () => void }) {
+}: LearningCardContentProps & { href: string; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   return (
     <Link
       href={href}

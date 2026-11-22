@@ -4762,6 +4762,15 @@
   "{{valid}} of {{total}} rows are valid": "{{total}} 行中有 {{valid}} 行通过校验",
   "Nothing has been imported. Fix these rows and select the file again.": "尚未导入任何题目。请修正以下行后重新选择文件。",
   "Correct answer": "正确答案",
+  "Point-by-point": "逐点对照",
+  "Error pattern": "易错点",
+  "Variant question": "变式题",
+  "Only this point": "只补这个错点",
+  "I understand, continue": "我看懂了，继续",
+  "correct": "正确",
+  "partial": "部分正确",
+  "wrong": "错误",
+  "Point-by-point ({{count}})": "逐点对照（{{count}} 处）",
   "Existing questions are kept. Identical imports are skipped and their tags are combined.": "已有题目会保留。重复题目会跳过，并合并标签。",
   "Confirm import": "确认导入",
   "Imported {{created}} questions; skipped {{duplicates}} duplicates.": "已导入 {{created}} 道题，跳过 {{duplicates}} 道重复题目。",
@@ -5561,5 +5570,7 @@
   "Retry recording": "重试记录",
   "The player did not respond. Reopen this material to retry.": "播放器没有响应，请重新打开这份资料重试。",
   "The video could not be loaded. Reopen this material to retry.": "视频加载失败，请重新打开这份资料重试。",
-  "Scoring points": "评分要点"
+  "Scoring points": "评分要点",
+  "Source notes ({{count}})": "教材依据（{{count}} 处）",
+  "Knowledge explanation": "知识讲解"
 }

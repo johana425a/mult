@@ -283,10 +283,27 @@ def next_objective(
             reason="A posed question is awaiting the learner's answer; grade it with mastery_grade.",
             pending_prompt=pending.prompt,
             pending_question=public_pending_question(pending),
-            session_id=str(pending_session_id or ""),
+            session_id=str(pending.session_id or pending_session_id or ""),
         )
 
     deferred_ids = set(progress.deferred_objectives)
+    focus_id = str(progress.focus_objective_id or "").strip()
+    if focus_id and focus_id not in deferred_ids:
+        focus_kp, focus_module_id, focus_module_name = find_knowledge_point(progress, focus_id)
+        if focus_kp is not None and not is_mastered(progress, focus_kp):
+            return NextStep(
+                action="learn",
+                module_id=focus_module_id,
+                module_name=focus_module_name,
+                knowledge_point_id=focus_kp.id,
+                knowledge_point_name=focus_kp.name,
+                knowledge_point_type=focus_kp.type.value,
+                status=objective_status(progress, focus_kp),
+                gate=gate_kind(focus_kp),
+                mastery=display_mastery(progress, focus_kp),
+                threshold=gate_threshold(focus_kp.type),
+                reason="Just answered wrong here; finish this objective before switching to reviews.",
+            )
     due = [
         task
         for task in due_reviews(progress, now=now)

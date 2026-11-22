@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
@@ -19,6 +20,7 @@ export function useMasteryOpening({
   sessionMode,
   isStreaming,
   submit,
+  sessionKey,
 }: {
   pathId: string;
   topicReady: boolean;
@@ -28,21 +30,29 @@ export function useMasteryOpening({
   sessionMode: MasteryMode;
   isStreaming: boolean;
   submit: (content: string) => boolean;
+  sessionKey?: string;
 }) {
   const { t } = useTranslation();
+  const searchParams = useSearchParams();
+  const routeObjective = (searchParams.get("objective_name") || "").trim();
   const openingSentRef = useRef("");
+  const openingKey = sessionKey || pathId;
   useEffect(() => {
     if (!topicReady || hasMessages || sessionLoading || sessionError)
       return;
-    if (isStreaming || openingSentRef.current === pathId) return;
-    const opening =
-      consumePendingPrompt(MASTERY_OPENING_SCOPE).trim() ||
-      masteryOpeningMessage(sessionMode, t);
+    if (isStreaming || openingSentRef.current === openingKey) return;
+    const pending = consumePendingPrompt(MASTERY_OPENING_SCOPE).trim();
+    const routeOpening =
+      sessionMode === "review" && routeObjective
+        ? `考我「${routeObjective}」，先出一道选择题。`
+        : "";
+    const opening = pending || routeOpening || masteryOpeningMessage(sessionMode, t);
     // Study mode has no automatic opening. Latch only after submitting.
-    if (opening && submit(opening)) openingSentRef.current = pathId;
+    if (opening && submit(opening)) openingSentRef.current = openingKey;
   }, [
     hasMessages,
     pathId,
+    openingKey,
     sessionError,
     sessionLoading,
     sessionMode,
@@ -50,5 +60,6 @@ export function useMasteryOpening({
     submit,
     t,
     topicReady,
+    routeObjective,
   ]);
 }

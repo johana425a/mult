@@ -413,6 +413,42 @@ class LearningService:
         *,
         review: bool = False,
     ) -> None:
+        if attempt.is_correct and progress.focus_objective_id == attempt.knowledge_point_id:
+            from deeptutor.learning.policy import find_knowledge_point, gate_threshold
+
+            kp, _, _ = find_knowledge_point(progress, attempt.knowledge_point_id)
+            if kp is not None:
+                # A correct remediation attempt on the objective the learner
+                # just failed clears the failed-focus loop. Qualitative gates
+                # reopen at 1.0; quantitative gates reach their own threshold.
+                if attempt.knowledge_point_id in progress.qualitative_mastery:
+                    progress.qualitative_mastery[attempt.knowledge_point_id] = True
+                    progress.mastery_levels[attempt.knowledge_point_id] = 1.0
+                else:
+                    from deeptutor.learning.policy import QUALITATIVE_TYPES
+
+                    if kp.type in QUALITATIVE_TYPES:
+                        progress.qualitative_mastery[attempt.knowledge_point_id] = True
+                        progress.mastery_levels[attempt.knowledge_point_id] = 1.0
+                    else:
+                        progress.mastery_levels[attempt.knowledge_point_id] = max(
+                            progress.mastery_levels.get(attempt.knowledge_point_id, 0.0),
+                            gate_threshold(kp.type),
+                        )
+                progress.focus_objective_id = ""
+                progress.focus_reason = ""
+        if not attempt.is_correct:
+            progress.focus_objective_id = attempt.knowledge_point_id
+            progress.focus_reason = "wrong_answer"
+            # A wrong retrieval is negative evidence even for a qualitative
+            # objective that passed earlier. Leaving the qualitative flag true
+            # made a failed micro-drill report mastery=1.0 / mastered=true.
+            if attempt.knowledge_point_id in progress.qualitative_mastery:
+                progress.qualitative_mastery[attempt.knowledge_point_id] = False
+                progress.mastery_levels[attempt.knowledge_point_id] = min(
+                    progress.mastery_levels.get(attempt.knowledge_point_id, 0.0),
+                    0.4,
+                )
         if not attempt.is_correct and attempt.error_type is not None:
             # Find existing error record for this question + knowledge point.
             existing = None
@@ -476,6 +512,12 @@ class LearningService:
 
         progress.quiz_attempts.append(attempt)
         progress.updated_at = time.time()
+
+        for knowledge_point_id, passed in progress.qualitative_mastery.items():
+            if passed:
+                # display_mastery shows 1.0 for a qualitative pass; keep the
+                # stored level in step so the UI and state file agree.
+                progress.mastery_levels[knowledge_point_id] = 1.0
 
     def calculate_mastery(self, progress: LearningProgress, kp_id: str) -> float:
         """Mastery 0..1 for *kp_id* from its attempt history (policy in mastery.py)."""
@@ -549,6 +591,11 @@ class LearningService:
         is_correct = bool(expected_answer) and grade_answer(
             user_answer, expected_answer, question_type
         )
+        remediation_focus = (
+            is_correct
+            and progress.focus_objective_id == knowledge_point_id
+            and progress.focus_reason == "wrong_answer"
+        )
         # Capture the active retry before recording this answer graduates it.
         # Past retries on this or another question must not weaken later reviews.
         retrying = any(
@@ -594,6 +641,20 @@ class LearningService:
             self.update_mastery(
                 progress, knowledge_point_id, self.calculate_mastery(progress, knowledge_point_id)
             )
+            if remediation_focus:
+                from deeptutor.learning.policy import QUALITATIVE_TYPES, gate_threshold
+
+                kp_type = progress.knowledge_types.get(knowledge_point_id)
+                if kp_type in QUALITATIVE_TYPES:
+                    progress.qualitative_mastery[knowledge_point_id] = True
+                    progress.mastery_levels[knowledge_point_id] = 1.0
+                elif kp_type is not None:
+                    progress.mastery_levels[knowledge_point_id] = max(
+                        progress.mastery_levels.get(knowledge_point_id, 0.0),
+                        gate_threshold(kp_type),
+                    )
+                progress.focus_objective_id = ""
+                progress.focus_reason = ""
             kp_type = progress.knowledge_types.get(knowledge_point_id)
             if kp_type is not None and scheduler is not None:
                 state = progress.repetition_states.get(
@@ -1342,6 +1403,28 @@ class LearningService:
 
         return self._store.mutate(book_id, record, create=True)
 
+    def clear_focus(self, book_id: str) -> LearningProgress:
+        """Clear the pinned objective so the next turn can advance."""
+
+        def clear(tx):
+            tx.progress.focus_objective_id = ""
+            tx.progress.focus_reason = ""
+            tx.touch()
+
+        result = self._store.mutate(book_id, clear)
+        return result[0] if isinstance(result, tuple) else result
+
+    def set_review_focus(self, book_id: str, objective_id: str) -> LearningProgress:
+        """Pin the next question to the review item the learner clicked."""
+
+        def set_focus(tx):
+            tx.progress.focus_objective_id = objective_id
+            tx.progress.focus_reason = "review_selected"
+            tx.touch()
+
+        result = self._store.mutate(book_id, set_focus)
+        return result[0] if isinstance(result, tuple) else result
+
     def abandon_active_question(self, book_id: str) -> tuple[LearningProgress, bool]:
         """Drop the outstanding question so the path can move on.
 
@@ -1759,6 +1842,11 @@ class LearningService:
                 knowledge_point_id=target_id,
                 note=str(note or "").strip()[:500],
             )
+            # Deferring any objective is a "move on" action. The previous
+            # failed target must not stay pinned as next_objective, or the
+            # learner sees new material while the engine keeps asking m4.
+            tx.progress.focus_objective_id = ""
+            tx.progress.focus_reason = ""
             tx.touch()
             tx.emit(
                 "objective.deferred",
@@ -1884,6 +1972,13 @@ class LearningService:
                 return False
         progress.qualitative_mastery[kp_id] = bool(passed)
         progress.deferred_objectives.pop(kp_id, None)
+        if passed:
+            if progress.focus_objective_id == kp_id:
+                progress.focus_objective_id = ""
+                progress.focus_reason = ""
+        else:
+            progress.focus_objective_id = kp_id
+            progress.focus_reason = "wrong_answer"
         current = progress.mastery_levels.get(kp_id, 0.0)
         progress.mastery_levels[kp_id] = max(current, 1.0) if passed else min(current, 0.4)
         if passed:

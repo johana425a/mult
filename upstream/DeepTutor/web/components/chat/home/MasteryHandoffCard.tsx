@@ -12,6 +12,7 @@ import {
   type MasteryHandoffPayload,
 } from "@/lib/mastery-handoff";
 import { setPendingPrompt } from "@/lib/pending-prompt";
+import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
 
 /**
  * The card chat uses to hand the learner into a mastery study session.
@@ -114,7 +115,7 @@ const MasteryHandoff = memo(function MasteryHandoff({
     const opening = draft.trim();
     // Scoped to the mastery surface and consumed once, so an offer the
     // learner declined never resurfaces in whichever screen they open next.
-    if (opening) setPendingPrompt(opening, "mastery_path");
+    if (opening) setPendingPrompt(opening, MASTERY_OPENING_SCOPE);
     router.push(masteryHandoffHref(data));
   };
 
