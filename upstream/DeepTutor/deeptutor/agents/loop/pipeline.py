@@ -102,6 +102,29 @@ LOOP_OPTIONAL_TOOLS = default_optional_tools(excluded=LOOP_EXCLUDED_TOOLS)
 
 KB_SEED_MAX_KBS = 3
 KB_SEED_CHARS_PER_KB = 4000
+# Mastery turns do not need generation/visual tool schemas. Keeping the
+# tutoring and workspace surface while dropping the rest cuts the tool
+# manifest without removing any action a learner uses in a mastery session.
+_MASTERY_TOOL_SURFACE = {
+    "rag",
+    "read_source",
+    "ask_user",
+    "web_search",
+    "paper_search",
+    "reason",
+    "read_memory",
+    "write_memory",
+    "list_notebook",
+    "write_note",
+    "question_bank",
+    "read_skill",
+    "load_tools",
+    "exec",
+    "kb_files",
+    "knowledge_frontier",
+    "research_audit",
+    "research_lit",
+}
 # Exploring-loop budget: max LLM rounds in one turn's loop. A round without
 # tool calls ends the loop early — that is the normal exit.
 DEFAULT_MAX_ROUNDS = 8
@@ -837,6 +860,14 @@ class AgenticLoopPipeline:
             suppressed=_PARTNER_SUPPRESSED_TOOLS if is_partner else (),
         )
         composed = drop_unconfigured_generation_tools(composed)
+        if context.metadata.get("mastery_mode"):
+            composed = [
+                name
+                for name in composed
+                if name.startswith("mastery_")
+                or name.startswith("workspace_")
+                or name in _MASTERY_TOOL_SURFACE
+            ]
         lookup_get = getattr(self.tool_lookup, "get", None)
         if callable(lookup_get) and lookup_get("workspace_export") is not None:
             composed.append("workspace_export")
