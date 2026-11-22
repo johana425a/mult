@@ -11,3 +11,20 @@
 - Distinguish deterministic fixtures from actual model inference and user learning outcomes.
 - Use Windows PowerShell 5.1-compatible commands for Windows scripts. Check exact target paths before deletion and keep uninstall ownership checks.
 - Contributors share this workspace. Respect assigned file ownership and do not revert another contributor's changes.
+
+## Working agreement for this thread
+
+Run every change through this loop, in order.
+
+1. **Read the decision records first.** Before touching code, read `docs/adr-*.md`. If the change contradicts an ADR, say which ADR and get a new decision before editing.
+2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes.
+3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
+4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
+5. **Hand verification to 错误测试.** Every fix and every test request goes to the `错误测试` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report.
+
+## Guardrails
+
+- **No archive, no big change.** If the working tree has uncommitted changes from the previous feature, stop and archive or discard them before starting a new feature.
+- **One owner per behavior.** A behavior has one module; do not add a second caller, prompt key, or scroll writer beside it.
+- **Evidence over narration.** A fix is "done" only when the running bundle and the `错误测试` report agree. Source alone is not evidence.
+- **Test workspace stays disposable.** Never modify a real learning workspace to make a test pass; copy it or use the designated test workspace.
