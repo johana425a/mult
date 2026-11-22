@@ -360,11 +360,22 @@ async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
         return empty
 
     hint = _sanitize(raw, language)
+    status = "generated" if hint else "fallback"
+    if not hint:
+        # Keep the composer's hint useful even when the task model writes a
+        # statement instead of a question. The fallback is derived from the
+        # objective name, not from hidden answer material.
+        waypoint = material.waypoint.strip()[:80]
+        hint = (
+            f"「{waypoint}」里最容易混的点是什么？"
+            if zh
+            else f'What is the easiest point to confuse in "{waypoint}"?'
+        )
     return AskHint(
         hint=hint,
         knowledge_point_id=material.anchor.split(":", 1)[0],
         generated_at=time.time(),
-        status="generated" if hint else "sanitized_empty",
+        status=status,
     )
 
 
