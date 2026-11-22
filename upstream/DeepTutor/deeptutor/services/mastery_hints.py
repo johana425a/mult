@@ -61,6 +61,9 @@ _MAX_MESSAGE_CHARS = 700
 # handful over its life. The cap is a leak guard, not a tuning knob.
 _CACHE_LIMIT = 256
 _CACHE_TTL_SECONDS = 30 * 60
+# Bump when the hint system prompt or material rendering changes; old entries
+# must not be served under a different instruction.
+_PROMPT_VERSION = "2026-11-22"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +73,14 @@ class AskHint:
     hint: str
     knowledge_point_id: str
     generated_at: float
+    status: str = "generated"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "hint": self.hint,
             "knowledge_point_id": self.knowledge_point_id,
             "generated_at": self.generated_at,
+            "hint_status": self.status,
         }
 
 
@@ -88,8 +93,8 @@ _cache = _hint_cache.values
 _inflight = _hint_cache.inflight
 
 
-def _cache_key(path_id: str, kp_id: str, anchor: str) -> str:
-    return f"{path_id}\0{kp_id}\0{anchor}"
+def _cache_key(path_id: str, anchor: str, revision: int) -> str:
+    return f"{path_id}\0{anchor}\0{revision}\0{_PROMPT_VERSION}"
 
 
 # ── Material ─────────────────────────────────────────────────────────────
@@ -105,6 +110,7 @@ class _Material:
     waypoint: str
     waypoint_type: str
     status: str
+    revision: int
     transcript: list[tuple[str, str]]
     anchor: str
 
@@ -112,8 +118,8 @@ class _Material:
         return bool(self.waypoint)
 
 
-def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, str]:
-    """``(path_name, goal, module, waypoint, kp_type, status, kp_id)``.
+def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, int, str]:
+    """``(path_name, goal, module, waypoint, kp_type, status, revision, kp_id)``.
 
     Reads the same policy the tutor and the outline read, so the hint is about
     the waypoint the screen says the learner is on rather than a second guess
@@ -125,7 +131,7 @@ def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, str]:
     store = LearningStore()
     progress = store.load(path_id)
     if progress is None:
-        return ("", "", "", "", "", "", "")
+        return ("", "", "", "", "", "", 0, "")
     step = learning_policy.next_objective(progress)
     kp, _module_id, module_name = learning_policy.find_knowledge_point(
         progress, step.knowledge_point_id
@@ -144,6 +150,7 @@ def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, str]:
         step.knowledge_point_name or (kp.name if kp else ""),
         step.knowledge_point_type,
         step.status or "",
+        int(progress.version),
         step.knowledge_point_id,
     )
 
@@ -181,7 +188,7 @@ async def _load_transcript(session_id: str) -> tuple[list[tuple[str, str]], str]
 
 async def _collect(path_id: str, session_id: str) -> _Material:
     position = await asyncio.to_thread(_load_position, path_id)
-    path_name, goal, module_name, waypoint, kp_type, status, kp_id = position
+    path_name, goal, module_name, waypoint, kp_type, status, revision, kp_id = position
     transcript, anchor = await _load_transcript(session_id)
     return _Material(
         path_name=path_name,
@@ -190,6 +197,7 @@ async def _collect(path_id: str, session_id: str) -> _Material:
         waypoint=waypoint,
         waypoint_type=kp_type,
         status=status,
+        revision=revision,
         transcript=transcript,
         anchor=f"{kp_id}:{anchor}",
     )
@@ -307,7 +315,12 @@ def _sanitize(raw: str, language: str) -> str:
 
 async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
     material = await _collect(path_id, session_id)
-    empty = AskHint(hint="", knowledge_point_id=key_hint, generated_at=time.time())
+    empty = AskHint(
+        hint="",
+        knowledge_point_id=key_hint,
+        generated_at=time.time(),
+        status="empty_material",
+    )
     if not material:
         return empty
 
@@ -339,15 +352,19 @@ async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
             )
     except asyncio.TimeoutError:
         logger.debug("ask-hint LLM call timed out")
+        empty.status = "timeout"
         return empty
     except Exception:
         logger.debug("ask-hint LLM call failed", exc_info=True)
+        empty.status = "model_unavailable"
         return empty
 
+    hint = _sanitize(raw, language)
     return AskHint(
-        hint=_sanitize(raw, language),
+        hint=hint,
         knowledge_point_id=material.anchor.split(":", 1)[0],
         generated_at=time.time(),
+        status="generated" if hint else "sanitized_empty",
     )
 
 
@@ -362,9 +379,12 @@ async def get_ask_hint(path_id: str, session_id: str = "") -> dict[str, Any]:
     """
     material = await _collect(path_id, session_id)
     if not material:
-        return AskHint(hint="", knowledge_point_id="", generated_at=time.time()).to_dict()
+        return AskHint(
+            hint="", knowledge_point_id="", generated_at=time.time(), status="empty_material"
+        ).to_dict()
 
-    key = _cache_key(path_id, material.anchor, session_id)
+    key = _cache_key(path_id, material.anchor, material.revision)
+    was_cached = key in _cache
     try:
         value = await _hint_cache.get_or_create(
             key,
@@ -373,8 +393,12 @@ async def get_ask_hint(path_id: str, session_id: str = "") -> dict[str, Any]:
         )
     except Exception:
         logger.debug("ask-hint generation failed", exc_info=True)
-        return AskHint(hint="", knowledge_point_id="", generated_at=time.time()).to_dict()
-    return value.to_dict()
+        return AskHint(
+            hint="", knowledge_point_id="", generated_at=time.time(), status="generation_failed"
+        ).to_dict()
+    payload = value.to_dict()
+    payload["cache_hit"] = was_cached
+    return payload
 
 
 __all__ = ["AskHint", "get_ask_hint"]
