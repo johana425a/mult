@@ -967,6 +967,13 @@ async def mastery_topic_websocket(ws: WebSocket) -> None:
         reset_current_user(user_token)
 
 
+@router.get("/token-ab-stats")
+async def token_ab_stats():
+    from deeptutor.learning.token_ab import stats
+
+    return stats()
+
+
 @router.get("/progress")
 async def list_all_progress():
     service = get_learning_service()

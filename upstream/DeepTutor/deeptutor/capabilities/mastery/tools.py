@@ -992,20 +992,43 @@ class MasteryStatusTool(BaseTool):
                 },
                 meta_key="mastery_status",
             )
+        from deeptutor.learning.token_ab import cohort_for, record_status
+
+        cohort = cohort_for(str(kwargs.get("_session_id") or path_id))
         payload = {
             "status": "active",
             "path_revision": progress.version,
             **identity,
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_objective(progress).to_dict(),
-            "map": _compact_status_map(map_summary(progress)),
+            "map": (
+                map_summary(progress)
+                if cohort == "control"
+                else _compact_status_map(map_summary(progress))
+            ),
             **_profile_status(progress),
+            "optimization_cohort": cohort,
         }
-        compact_stages, compact_visuals = _compact_status_extras(progress)
-        if compact_stages:
-            payload["learning_stages"] = compact_stages
-        if compact_visuals:
-            payload["visual_requirements"] = compact_visuals
+        if cohort == "control":
+            payload["learning_stages"] = {
+                kp.id: learning_stage(progress, kp.id)
+                for module in progress.modules
+                for kp in module.knowledge_points
+            }
+            payload["visual_requirements"] = {
+                kp.id: {
+                    "required": kp.required_visual_tasks,
+                    "demonstrated": visual_achievements(progress, kp.id),
+                }
+                for module in progress.modules
+                for kp in module.knowledge_points
+            }
+        else:
+            compact_stages, compact_visuals = _compact_status_extras(progress)
+            if compact_stages:
+                payload["learning_stages"] = compact_stages
+            if compact_visuals:
+                payload["visual_requirements"] = compact_visuals
         interaction = service.store.get_active_interaction(path_id)
         if interaction is not None:
             pending_interaction = {
@@ -1034,7 +1057,9 @@ class MasteryStatusTool(BaseTool):
                     "call ends the turn."
                 )
             payload["pending_interaction"] = pending_interaction
-        return _json_result(payload, meta_key="mastery_status")
+        result = _json_result(payload, meta_key="mastery_status")
+        record_status(cohort, result.content)
+        return result
 
 
 class MasteryNoteExplainedTool(BaseTool):
