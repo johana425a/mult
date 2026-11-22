@@ -170,9 +170,26 @@ async def remember_mode_on_session(session_id: str, mode: str) -> None:
         )
 
 
+async def remember_review_handoff(session_id: str, pending: bool) -> None:
+    """Persist that review handed the learner to study before any explanation."""
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_review_handoff": bool(pending)}
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist review handoff on session %s", session_id, exc_info=True
+        )
+
+
 __all__ = [
     "PathBindingError",
     "leave_active_path",
     "rebind_active_path",
     "remember_mode_on_session",
+    "remember_review_handoff",
 ]

@@ -166,6 +166,7 @@ class TurnRequest(BaseModel):
     #: read as the ordinary study session every mastery conversation was
     #: before kinds existed.
     mastery_session_mode: str | None = None
+    mastery_review_handoff: bool = False
     mastery_path_lease_managed: bool = False
     mastery_answer: MasteryCardAnswer | None = None
     mastery_skip: MasteryCardSkip | None = None

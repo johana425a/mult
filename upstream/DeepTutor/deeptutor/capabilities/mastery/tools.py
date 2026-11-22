@@ -1331,6 +1331,41 @@ class MasteryQuizTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_quiz")
+        loop_state = kwargs.get("_mastery_loop_state")
+        review_handoff = bool(kwargs.get("_mastery_review_handoff")) or (
+            isinstance(loop_state, dict) and loop_state.get("review_handoff_pending")
+        )
+        if not review_handoff:
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                try:
+                    from deeptutor.services.session import get_session_store
+
+                    session = await get_session_store().get_session(session_id)
+                    review_handoff = bool(
+                        (session or {}).get("preferences", {}).get("mastery_review_handoff")
+                    )
+                except Exception:
+                    review_handoff = False
+        logger.info(
+            "mastery-quiz handoff check session=%s mode=%s pref=%s kwarg=%s decision=%s",
+            _resolve_session_id(kwargs),
+            kwargs.get("_mastery_session_mode"),
+            review_handoff,
+            kwargs.get("_mastery_review_handoff"),
+            "refuse" if review_handoff else "allow",
+        )
+        if review_handoff and not (
+            isinstance(loop_state, dict) and loop_state.get("review_handoff_explained")
+        ):
+            return ToolResult(
+                content=(
+                    "Review just ended and this is the first study card. Explain "
+                    "the objective with mastery_explain first; do not quiz the "
+                    "learner on material they have not seen in this handoff."
+                ),
+                success=False,
+            )
         if progress.pending_question is not None or service.store.get_active_interaction(path_id) is not None:
             # A new quiz is a deliberate move to the next question. Drop the
             # stale card here instead of forcing the model to spend a round on
@@ -1714,6 +1749,14 @@ class MasteryExplainTool(BaseTool):
                     payload["source_footer"] = source_footer
             except Exception:
                 pass
+        loop_state = kwargs.get("_mastery_loop_state")
+        if isinstance(loop_state, dict):
+            loop_state["review_handoff_explained"] = True
+        session_id = _resolve_session_id(kwargs)
+        if session_id:
+            from deeptutor.capabilities.mastery.binding import remember_review_handoff
+
+            await remember_review_handoff(session_id, False)
         return ToolResult(
             content=(
                 "解释题已显示给学习者；本轮结束，等学习者回答后再调用 "
@@ -2733,6 +2776,25 @@ class MasteryModeTool(BaseTool):
             )
 
         current = _mode_of(kwargs)
+        loop_state = kwargs.get("_mastery_loop_state")
+        if (
+            isinstance(loop_state, dict)
+            and current == "review"
+            and requested == "study"
+        ):
+            # Review just handed the learner to study. The first study card
+            # must teach; otherwise a refused review quiz silently turns into
+            # an exam on an untaught objective. Drop the old review card so
+            # the learner is not left with "A question is still waiting".
+            if service.store.get_active_interaction(path_id) is not None:
+                service.abandon_active_question(path_id)
+            loop_state["review_handoff_pending"] = True
+            loop_state["review_handoff_explained"] = False
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                from deeptutor.capabilities.mastery.binding import remember_review_handoff
+
+                await remember_review_handoff(session_id, True)
         service = _new_service()
         progress = _load_path(service, path_id)
         has_outline = progress is not None and any(

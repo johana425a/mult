@@ -518,7 +518,7 @@ class TurnRequestPreparer:
         # told it was studying while the learner watched the outline mode
         # highlighted above the transcript, and never switched because it
         # believed it already had.
-        raw_mastery_mode = payload.get("mastery_session_mode") or preferences.get(
+        raw_mastery_mode = preferences.get("mastery_session_mode") or payload.get(
             "mastery_session_mode"
         )
         # ``enforced_mode`` rather than ``normalize_mode``: a conversation that
@@ -530,6 +530,9 @@ class TurnRequestPreparer:
             "mastery_path_id": mastery_path_id,
             "mastery_path_lease_managed": mastery_lease_managed,
             "mastery_session_mode": mastery_session_mode,
+            "mastery_review_handoff": bool(
+                preferences.get("mastery_review_handoff")
+            ),
         }
         # Persona is a session-level preference (mirrors llm_selection): an
         # explicit ``persona`` key in the payload — including an empty string,
