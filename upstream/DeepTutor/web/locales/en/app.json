@@ -4762,6 +4762,15 @@
   "{{valid}} of {{total}} rows are valid": "{{valid}} of {{total}} rows are valid",
   "Nothing has been imported. Fix these rows and select the file again.": "Nothing has been imported. Fix these rows and select the file again.",
   "Correct answer": "Correct answer",
+  "Point-by-point": "Point-by-point",
+  "Error pattern": "Error pattern",
+  "Variant question": "Variant question",
+  "Only this point": "Only this point",
+  "I understand, continue": "I understand, continue",
+  "correct": "correct",
+  "partial": "partial",
+  "wrong": "wrong",
+  "Point-by-point ({{count}})": "Point-by-point ({{count}})",
   "Existing questions are kept. Identical imports are skipped and their tags are combined.": "Existing questions are kept. Identical imports are skipped and their tags are combined.",
   "Confirm import": "Confirm import",
   "Imported {{created}} questions; skipped {{duplicates}} duplicates.": "Imported {{created}} questions; skipped {{duplicates}} duplicates.",
@@ -5553,5 +5562,7 @@
   "Parsing runs on this computer: fast small models first, and the installed MinerU2.5 VLM (llama.cpp, CPU) only for pages with tables or formulas. No API key or upload.": "Parsing runs on this computer: fast small models first, and the installed MinerU2.5 VLM (llama.cpp, CPU) only for pages with tables or formulas. No API key or upload.",
   "The player did not respond. Reopen this material to retry.": "The player did not respond. Reopen this material to retry.",
   "The video could not be loaded. Reopen this material to retry.": "The video could not be loaded. Reopen this material to retry.",
-  "Scoring points": "Scoring points"
+  "Scoring points": "Scoring points",
+  "Source notes ({{count}})": "Source notes ({{count}})",
+  "Knowledge explanation": "Knowledge explanation"
 }

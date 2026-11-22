@@ -23,6 +23,7 @@ silently takes a tool away. A loop that wants a narrower surface overrides
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -510,7 +511,44 @@ class AgenticLoopPipeline:
         if history is not None:
             from copy import deepcopy
 
-            messages.extend(deepcopy(history))
+            history_copy = deepcopy(history)
+            cleaned_history: list[dict[str, Any]] = []
+            removed_call_ids: set[str] = set()
+            for message in history_copy:
+                if not isinstance(message, dict):
+                    cleaned_history.append(message)
+                    continue
+                role = message.get("role")
+                if role == "tool":
+                    call_id = str(message.get("tool_call_id") or "")
+                    if call_id and call_id in removed_call_ids:
+                        continue
+                    cleaned_history.append(message)
+                    continue
+                if role == "assistant":
+                    calls = message.get("tool_calls")
+                    if isinstance(calls, list):
+                        kept = []
+                        for call in calls:
+                            function = call.get("function") if isinstance(call, dict) else None
+                            name = function.get("name") if isinstance(function, dict) else ""
+                            if name == "mastery_explain":
+                                call_id = call.get("id") if isinstance(call, dict) else None
+                                if call_id:
+                                    removed_call_ids.add(str(call_id))
+                                continue
+                            kept.append(call)
+                        if kept:
+                            message["tool_calls"] = kept
+                            cleaned_history.append(message)
+                        elif str(message.get("content") or "").strip():
+                            message.pop("tool_calls", None)
+                            cleaned_history.append(message)
+                        continue
+                    if not str(message.get("content") or "").strip():
+                        continue
+                cleaned_history.append(message)
+            messages.extend(cleaned_history)
         for item in context.conversation_history if history is None else []:
             role = item.get("role")
             content = item.get("content")

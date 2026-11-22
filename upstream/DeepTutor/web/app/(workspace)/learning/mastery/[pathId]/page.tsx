@@ -50,12 +50,15 @@ import {
   redoProgress,
   renameProgress,
   setMasteryObjectiveOverride,
+  setReviewFocus,
+  skipPendingQuestion,
   updateMasteryReviewSettings,
   type MasteryTopic,
   type BoardResult,
   type TopicSession,
 } from "@/lib/learning-api";
 import { setPendingPrompt } from "@/lib/pending-prompt";
+import { startMasteryReview, startMasteryStudy } from "@/lib/mastery-review-start";
 import { NEXT_CTA_LABELS, NEXT_LABELS } from "@/components/space/learning/next-step-copy";
 
 export default function MasteryTopicPage() {
@@ -245,39 +248,20 @@ export default function MasteryTopicPage() {
     }
   };
 
-  const startBoardTutoring = (knowledgePointName: string) => {
-    setPendingPrompt(
-      `Please tutor me on: ${knowledgePointName}. Start with a quick check of what I already know, then guide me step by step.`,
-      "mastery_path",
-    );
-    router.push(masterySessionsRoute(pathId));
+  const startBoardTutoring = async (knowledgePointName: string) => {
+    await startMasteryStudy({
+      pathId,
+      objectiveName: knowledgePointName,
+    });
   };
 
-  const startReview = (objectiveId: string, knowledgePointName: string) => {
-    // "Start this review" used to open a brand-new conversation every time,
-    // even when the learner already had an active review thread. Reuse the
-    // most recent review conversation; only create one when none exists.
-    const reviewSession = sessions.find(
-      (session) =>
-        !session.archived &&
-        session.mastery_session_mode === "review" &&
-        session.message_count > 0,
-    );
-    if (reviewSession) {
-      setSelectedId(objectiveId);
-      router.push(
-        existingMasterySessionRoute(pathId, reviewSession.session_id),
-      );
-      return;
-    }
-    setPendingPrompt(
-      masteryOpeningMessage("review", t as Translate, {
-        dueTitles: [knowledgePointName],
-      }),
-      MASTERY_OPENING_SCOPE,
-    );
+  const startReview = async (objectiveId: string, knowledgePointName: string) => {
     setSelectedId(objectiveId);
-    router.push(masterySessionRoute(pathId, "review"));
+    await startMasteryReview({
+      pathId,
+      objectiveId,
+      objectiveName: knowledgePointName,
+    });
   };
 
   if (loading && !topic) {
@@ -408,6 +392,26 @@ export default function MasteryTopicPage() {
                 ))}
               </div>
             )}
+            {topic.score_projection && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
+                <span className="rounded-full bg-[var(--muted)] px-2.5 py-1">
+                  {topic.score_projection.target_score <= 0
+                    ? zh
+                      ? "仅维护 / 免修"
+                      : "Maintenance only"
+                    : `${zh ? "预测得分" : "Projected"} ${topic.score_projection.predicted_score} / ${topic.score_projection.target_score}`}
+                </span>
+                <span className="rounded-full bg-[var(--muted)] px-2.5 py-1">
+                  {zh ? "覆盖率" : "Coverage"}{" "}
+                  {Math.round(topic.score_projection.coverage * 100)}%
+                </span>
+                {topic.score_projection.target_reached && (
+                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-700">
+                    {zh ? "已达目标，转维护" : "Target reached; maintenance"}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <span className="text-[13px] tabular-nums text-[var(--muted-foreground)]">
@@ -463,27 +467,23 @@ export default function MasteryTopicPage() {
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           ) : (
-            <Link
+            <button
+              type="button"
               onClick={() => {
                 if (topic.next.action === "review") {
-                  setPendingPrompt(
-                    masteryOpeningMessage("review", t as Translate, {
-                      dueTitles: topic.next.knowledge_point_name
-                        ? [topic.next.knowledge_point_name]
-                        : [],
-                    }),
-                    MASTERY_OPENING_SCOPE,
+                  void startReview(
+                    topic.next.knowledge_point_id,
+                    topic.next.knowledge_point_name,
                   );
+                  return;
                 }
+                router.push(
+                  continuationSessionId
+                    ? existingMasterySessionRoute(pathId, continuationSessionId)
+                    : masterySessionsRoute(pathId),
+                );
               }}
-              href={
-                continuationSessionId
-                  ? existingMasterySessionRoute(pathId, continuationSessionId)
-                  : topic.next.action === "review"
-                    ? masterySessionRoute(pathId, "review")
-                    : masterySessionsRoute(pathId)
-              }
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {nextCta
                 ? zh
@@ -493,7 +493,7 @@ export default function MasteryTopicPage() {
                   ? t("Continue learning")
                   : t("Begin first waypoint")}
               <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            </button>
           )}
         </section>
 
@@ -632,6 +632,8 @@ export default function MasteryTopicPage() {
                     });
                 }}
                 onStartReview={startReview}
+                pathId={pathId}
+                sessionsLoading={sessionsLoading}
               />
             </div>
           )}

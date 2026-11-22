@@ -304,6 +304,17 @@ export type MessageSegment =
         focus: string[];
         sourceFooter?: string;
         knowledgePointId?: string;
+        kind?: string;
+        rubric?: string;
+        feedback?: {
+          verdict: string;
+          summary: string;
+          correctAnswer?: string;
+          reasoningSteps?: string[];
+          rubric?: { point: string; status: string; correction?: string }[];
+          errorPattern?: string;
+          variantQuestion?: string;
+        };
       };
       toolCallId: string | null;
       key: string;

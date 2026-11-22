@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
@@ -106,6 +107,26 @@ def _looks_like_plain_choice_quiz(text: str) -> bool:
         else:
             prompt_lines.append(line)
     return len(labels) >= 3 and any(_PLAIN_QUIZ_PROMPT_RE.search(line) for line in prompt_lines)
+
+
+_INLINE_CITATION = re.compile(
+    r"(教材依据|参考资料?|依据)\s*[:：]?.*行\s*\d+"
+    r"|行\s*\d+\s*[-–—]\s*\d+",
+    re.IGNORECASE,
+)
+
+
+def _strip_inline_citations(text: str) -> str:
+    """Keep the card footer authoritative; drop model-written line numbers."""
+    lines = str(text or "").splitlines()
+    kept = [line for line in lines if not _INLINE_CITATION.search(line)]
+    if len(kept) == len(lines):
+        return text
+    kept.append(
+        "（引用以卡片底部“教材依据”为准；正文中未核实的行号已移除，"
+        "教材未覆盖的内容属于模型补充。）"
+    )
+    return "\n".join(kept).strip()
 
 
 def _turn_has_graded(context: UnifiedContext) -> bool:
@@ -220,6 +241,11 @@ class MasteryLoopCapability:
             return updated
         if tool_name in MASTERY_TOOL_NAMES:
             updated = dict(kwargs)
+            updated["_mastery_loop_state"] = state
+            updated["_mastery_card_grade"] = context.metadata.get("mastery_card_grade")
+            updated["_mastery_card_skip"] = context.metadata.get("mastery_card_skip")
+            if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
+                updated["_mastery_card_already"] = True
             if tool_name == "mastery_quiz":
                 state["quiz_requested"] = True
                 state["quiz_awaiting_grade"] = True
@@ -229,6 +255,17 @@ class MasteryLoopCapability:
             elif tool_name == "mastery_grade":
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
+                updated["_mastery_loop_state"] = state
+            elif tool_name == "mastery_assess":
+                state["quiz_awaiting_grade"] = False
+                state["quiz_graded"] = True
+                updated["_end_turn_on_card"] = _card_end_marker(context)
+                updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
+            elif tool_name == "mastery_reteach":
+                state["quiz_requested"] = False
+                state["quiz_awaiting_grade"] = False
+                updated["_end_turn_on_card"] = _card_end_marker(context)
+                updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_explain":
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
@@ -238,6 +275,11 @@ class MasteryLoopCapability:
                 # ask for an unposed question.
                 state["quiz_requested"] = False
                 state["quiz_awaiting_grade"] = False
+                if state.get("explain_requested"):
+                    updated["_mastery_explain_already"] = True
+                else:
+                    state["explain_requested"] = True
+                updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
             updated["_attached_kb_names"] = list(context.knowledge_bases)
@@ -305,6 +347,35 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.get("quiz_awaiting_grade") and not _turn_has_graded(context):
+            return (
+                "A question is still open on the card. Do not ask the learner "
+                "which path to take and do not end on a plan. If they answered, "
+                "call mastery_grade; otherwise call mastery_skip_question to "
+                "drop it, then continue with the next mastery step."
+            )
+        if (
+            context.metadata.get("mastery_session_mode") == "review"
+            and not state.get("card_posted")
+            and not state.get("quiz_awaiting_grade")
+            and not _turn_has_graded(context)
+        ):
+            return (
+                "This is a review turn. Do not teach a framework and wait for "
+                "the learner to agree; pose a review question now with "
+                "mastery_quiz. The turn ends on that card."
+            )
+        card_grade = context.metadata.get("mastery_card_grade")
+        mastered_now = bool(
+            state.get("grade_mastered")
+            or (isinstance(card_grade, dict) and card_grade.get("mastered"))
+        )
+        if mastered_now and not state.get("card_posted"):
+            return (
+                "This objective is now mastered. Do not end on feedback prose. "
+                "Call mastery_status, then immediately pose the next objective's "
+                "question with mastery_quiz so the learner has a card to answer."
+            )
         if state.get("quiz_requested") and not state.get("card_posted"):
             return (
                 "This turn selected mastery_quiz, but no question card was successfully "
@@ -375,6 +446,9 @@ class MasteryLoopCapability:
         """
         if not self.is_active(context):
             return None
+        cleaned = _strip_inline_citations(final_text)
+        if cleaned != final_text:
+            return cleaned
         state = context.extension("mastery")
         if not state.get("card_posted"):
             return None
@@ -522,6 +596,7 @@ def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:
 
     def mark() -> None:
         context.extension("mastery")["card_posted"] = True
+        context.extension("mastery")["card_tool_used"] = True
 
     return mark
 

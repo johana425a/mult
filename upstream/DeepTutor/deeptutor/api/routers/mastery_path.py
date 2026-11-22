@@ -220,6 +220,15 @@ class ReviewSettingsRequest(BaseModel):
     desired_retention: float = Field(..., ge=0.7, le=0.99, allow_inf_nan=False)
 
 
+class ScoreTargetRequest(BaseModel):
+    """Exam goal used for the stop rule; it never lowers the mastery gate."""
+
+    target_score: float = Field(..., ge=0.0, le=150.0, allow_inf_nan=False)
+    score_buffer: float = Field(default=10.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    exam_weights: dict[str, float] = Field(default_factory=dict)
+    required_depth: dict[str, str] = Field(default_factory=dict)
+
+
 class ChapterImport(BaseModel):
     title: str
     knowledge_points: list[str] = []
@@ -335,6 +344,21 @@ def _review_queue(progress, *, now: float | None = None) -> list[dict]:
     moment = time.time() if now is None else now
     scheduler = SpacedRepetitionScheduler()
     names = {kp.id: kp.name for module in progress.modules for kp in module.knowledge_points}
+    projection = progress.score_projection()
+    def keep(task) -> bool:
+        failure = bool(
+            task.state.consecutive_wrong
+            or any(
+                error.knowledge_point_id == task.knowledge_point_id
+                and error.status in ("active", "retrying")
+                for error in progress.error_records
+            )
+        )
+        if projection["required_depth"].get(task.knowledge_point_id) == "awareness":
+            return failure
+        if not projection["target_reached"]:
+            return True
+        return failure
     return [
         {
             "id": task.id,
@@ -364,6 +388,7 @@ def _review_queue(progress, *, now: float | None = None) -> list[dict]:
         for task in sorted(
             progress.review_queue, key=lambda item: review_sort_key(item, now=moment)
         )
+        if keep(task)
     ]
 
 
@@ -415,6 +440,7 @@ def _topic_payload_from_snapshot(
             pending_session_id=active_interaction.session_id if active_interaction else "",
         ).to_dict(),
         "map": learning_policy.map_summary(projected, now=moment),
+        "score_projection": projected.score_projection(),
         "reviews": _review_queue(projected, now=moment),
         "review_settings": {
             "desired_retention": progress.desired_retention,
@@ -738,6 +764,13 @@ class SetSessionModeRequest(BaseModel):
     mode: str = Field(..., max_length=32)
 
 
+class SetSessionContextRequest(BaseModel):
+    objective_id: str = Field(default="", max_length=200)
+    objective_name: str = Field(default="", max_length=500)
+    kind: str = Field(default="study", max_length=32)
+    created_reason: str = Field(default="opening", max_length=64)
+
+
 @router.put("/topics/{path_id}/sessions/{session_id}/mode")
 async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRequest):
     """Change what a conversation is doing, from the learner's own buttons.
@@ -773,6 +806,37 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
         raise HTTPException(status_code=404, detail="Session not found")
     await session_store.update_session_preferences(session_id, {"mastery_session_mode": requested})
     return {"session_id": session_id, "mode": normalize_mode(requested)}
+
+
+@router.put("/topics/{path_id}/sessions/{session_id}/context")
+async def set_session_context(path_id: str, session_id: str, body: SetSessionContextRequest):
+    """Attach the goal/objective/kind that made this conversation.
+
+    Stored in session preferences so old databases need no schema migration.
+    The title is only upgraded while it is still the generic default.
+    """
+    _validate_book_id(path_id)
+    from deeptutor.services.session import get_session_store
+
+    session_store = get_session_store()
+    session = await session_store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    objective_id = body.objective_id.strip()
+    objective_name = body.objective_name.strip()
+    kind = body.kind.strip().lower() or "study"
+    preferences = {
+        "mastery_goal_id": path_id,
+        "mastery_kind": kind,
+        "mastery_objective_id": objective_id,
+        "mastery_group_id": f"{path_id}:{objective_id}" if objective_id else path_id,
+        "mastery_created_reason": body.created_reason.strip() or "opening",
+    }
+    await session_store.update_session_preferences(session_id, preferences)
+    current_title = str(session.get("title") or "").strip()
+    if objective_name and current_title.casefold() in {"new conversation", "新对话", ""}:
+        await session_store.update_session_title(session_id, objective_name[:100])
+    return {"session_id": session_id, **preferences, "title": objective_name or current_title}
 
 
 @router.get("/topics/{path_id}/ask-hint")
@@ -917,11 +981,41 @@ async def get_progress(book_id: str):
     if progress is None:
         raise HTTPException(status_code=404, detail="Mastery progress not found")
     payload = progress.model_dump(mode="json")
+    payload["score_projection"] = progress.score_projection()
     if progress.pending_question is not None:
         from deeptutor.learning.pending import public_pending_question
 
         payload["pending_question"] = public_pending_question(progress.pending_question).to_dict()
     return payload
+
+
+@router.put("/progress/{book_id}/score-target")
+async def update_score_target(book_id: str, body: ScoreTargetRequest):
+    """Set the exam goal and optional per-objective weights/depths."""
+    _validate_book_id(book_id)
+    if not await asyncio.to_thread(LearningStore().exists, book_id):
+        raise HTTPException(status_code=404, detail="Mastery progress not found")
+    async with _exclusive_path_mutation(book_id):
+        store = LearningStore()
+
+        def update(tx):
+            tx.progress.target_score = body.target_score
+            tx.progress.score_buffer = body.score_buffer
+            tx.progress.exam_weights = {
+                str(key): max(0.0001, float(value))
+                for key, value in body.exam_weights.items()
+            }
+            tx.progress.required_depth = {
+                str(key): str(value)
+                for key, value in body.required_depth.items()
+            }
+            tx.touch()
+
+        await asyncio.to_thread(store.mutate, book_id, update)
+    progress = await asyncio.to_thread(LearningStore().load, book_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="Mastery progress not found")
+    return progress.score_projection()
 
 
 @router.get("/progress/{book_id}/map")
@@ -940,6 +1034,7 @@ async def get_progress_map(book_id: str):
         "path_revision": progress.version,
         "next": learning_policy.next_objective(progress, now=moment).to_dict(),
         "map": learning_policy.map_summary(progress, now=moment),
+        "score_projection": progress.score_projection(),
     }
 
 
@@ -1158,6 +1253,34 @@ async def skip_pending_question(book_id: str):
             LearningService(store).abandon_active_question, book_id
         )
     return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
+
+
+@router.post("/progress/{book_id}/clear-focus")
+async def clear_focus(book_id: str):
+    """Clear the pinned objective so "continue" can advance."""
+    _validate_book_id(book_id)
+    store = LearningStore()
+    if not await asyncio.to_thread(store.exists, book_id):
+        raise HTTPException(status_code=404, detail="Progress not found")
+    async with _exclusive_path_mutation(book_id):
+        progress = await asyncio.to_thread(
+            LearningService(store).clear_focus, book_id
+        )
+    return {"status": "ok", "path_revision": progress.version}
+
+
+@router.post("/progress/{book_id}/review-focus")
+async def set_review_focus(book_id: str, objective_id: str):
+    """Pin the next review question to the clicked objective."""
+    _validate_book_id(book_id)
+    store = LearningStore()
+    if not await asyncio.to_thread(store.exists, book_id):
+        raise HTTPException(status_code=404, detail="Progress not found")
+    async with _exclusive_path_mutation(book_id):
+        progress = await asyncio.to_thread(
+            LearningService(store).set_review_focus, book_id, objective_id
+        )
+    return {"status": "ok", "path_revision": progress.version}
 
 
 @router.post("/progress/{book_id}/redo")

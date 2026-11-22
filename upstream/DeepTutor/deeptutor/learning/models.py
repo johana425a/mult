@@ -4,7 +4,7 @@ from enum import Enum
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
     "memory-based": "memory",
@@ -259,6 +259,7 @@ class PendingQuestion(BaseModel):
 
     question_id: str
     knowledge_point_id: str
+    session_id: str = ""
     module_id: str = ""
     prompt: str = ""
     question_type: str = "short"
@@ -574,6 +575,14 @@ class LearningProgress(BaseModel):
     # One target per learning path; older aggregates load at the baseline 0.9.
     # It is copied into each repetition state when that state is created.
     desired_retention: float = Field(default=0.9, ge=0.7, le=0.99, allow_inf_nan=False)
+    # Learner-facing score goal. The gate still decides whether one objective
+    # is mastered; this projection decides when a review sitting has done
+    # enough for the exam target instead of interrogating all objectives.
+    target_score: float = Field(default=100.0, ge=0.0, le=150.0, allow_inf_nan=False)
+    score_max: float = Field(default=150.0, gt=0.0, allow_inf_nan=False)
+    score_buffer: float = Field(default=10.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    exam_weights: dict[str, float] = Field(default_factory=dict)
+    required_depth: dict[str, str] = Field(default_factory=dict)
     repetition_states: dict[str, RepetitionState] = Field(default_factory=dict)
     review_queue: list[ReviewTask] = Field(default_factory=list)
     # A learner may explicitly claim prior mastery.  Policy exposes this as a
@@ -583,6 +592,11 @@ class LearningProgress(BaseModel):
     # Temporarily skipped objectives. These never count as mastered; routing
     # just prefers any other eligible waypoint until only deferred ones remain.
     deferred_objectives: dict[str, DeferredObjective] = Field(default_factory=dict)
+    # The objective the learner just failed. Policy keeps it in front of due
+    # reviews until the learner masters or explicitly defers it, so a wrong
+    # answer cannot silently move the session to another module.
+    focus_objective_id: str = ""
+    focus_reason: str = ""
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # A single outstanding question; grading reads its expected answer so the
     # model never has to recall it across turns.
@@ -594,6 +608,66 @@ class LearningProgress(BaseModel):
     version: int = 0
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+
+    @model_validator(mode="after")
+    def _sync_qualitative_display_mastery(self):
+        # display_mastery reports 1.0 for a qualitative pass. Older state files
+        # can hold 0.5/0.46 from quiz statistics, so reconcile on every load
+        # instead of only after the next attempt.
+        for knowledge_point_id, passed in self.qualitative_mastery.items():
+            if passed:
+                self.mastery_levels[knowledge_point_id] = 1.0
+        return self
+
+    def score_projection(self) -> dict[str, Any]:
+        """Map current mastery onto the exam scale and decide whether to stop.
+
+        Weights are advisory; an empty map means every objective counts once.
+        The existing per-type gate is untouched, so this does not weaken a
+        mastery requirement — it only tells the review planner when the
+        learner has enough coverage for the requested score.
+        """
+        from deeptutor.learning.policy import display_mastery
+
+        points = [
+            kp
+            for module in self.modules
+            for kp in module.knowledge_points
+        ]
+        total_weight = sum(max(0.0001, float(self.exam_weights.get(kp.id, 1.0))) for kp in points)
+        earned = sum(
+            max(0.0001, float(self.exam_weights.get(kp.id, 1.0)))
+            * float(display_mastery(self, kp))
+            for kp in points
+        )
+        average = earned / total_weight if total_weight else 0.0
+        predicted = round(average * self.score_max, 1)
+        stop_at = min(self.score_max, self.target_score + self.score_buffer)
+        used_weights = [max(0.0001, float(self.exam_weights.get(kp.id, 1.0))) for kp in points]
+        mean_weight = sum(used_weights) / len(used_weights) if used_weights else 1.0
+        depths = {
+            kp.id: (
+                self.required_depth.get(kp.id)
+                or (
+                    "mastery"
+                    if float(self.exam_weights.get(kp.id, 1.0)) >= mean_weight * 1.25
+                    else "awareness"
+                    if float(self.exam_weights.get(kp.id, 1.0)) <= mean_weight * 0.75
+                    else "standard"
+                )
+            )
+            for kp in points
+        }
+        return {
+            "predicted_score": predicted,
+            "target_score": round(float(self.target_score), 1),
+            "score_max": round(float(self.score_max), 1),
+            "score_buffer": round(float(self.score_buffer), 1),
+            "stop_at": round(stop_at, 1),
+            "target_reached": predicted >= stop_at,
+            "coverage": round(average, 4),
+            "required_depth": depths,
+        }
 
 
 __all__ = [

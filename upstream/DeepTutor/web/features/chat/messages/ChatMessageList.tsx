@@ -711,6 +711,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   onAnswerMasteryQuestion?: (answer: {
     questionId: string;
     text: string;
+    mode?: "explain";
   }) => void | boolean | Promise<void | boolean>;
   /** Drop a question the learner does not want to answer. Same turn-starting
    *  shape as answering it, because the engine holds one open question per
@@ -873,7 +874,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       if (!questionId)
         throw new Error("This card names no knowledge point to answer");
       const accepted = onAnswerMasteryQuestion
-        ? await onAnswerMasteryQuestion({ questionId, text: answer })
+        ? await onAnswerMasteryQuestion({ questionId, text: answer, mode: "explain" })
         : false;
       if (accepted === false)
         throw new Error("The explanation could not be sent");
@@ -1204,6 +1205,9 @@ export const AssistantMessage = memo(function AssistantMessage({
                   prompt={block.segment.data.prompt}
                   focus={block.segment.data.focus}
                   sourceFooter={block.segment.data.sourceFooter}
+                  readOnly={block.segment.data.kind === "reteach"}
+                  rubric={block.segment.data.rubric}
+                  feedback={block.segment.data.feedback}
                   submitted={submittedExplains.has(block.key)}
                   onSubmit={(text) =>
                     submitExplain(
@@ -2060,6 +2064,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onAnswerMasteryQuestion?: (answer: {
     questionId: string;
     text: string;
+    mode?: "explain";
   }) => void | boolean | Promise<void | boolean>;
   /** Drop a question instead of answering it; also starts a turn. */
   onSkipMasteryQuestion?: (

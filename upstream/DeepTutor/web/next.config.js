@@ -140,6 +140,32 @@ const nextConfig = {
   // Transpile mermaid and related packages for proper ESM handling
   transpilePackages: ["mermaid"],
 
+  // HTML must never outlive the build that produced it. The desktop app is
+  // replaced in place, so a cached document can reference a chunk filename the
+  // new build deleted — the first navigation then 500s until the app restarts.
+  // Hashed /_next/static assets keep their normal immutable caching.
+  async headers() {
+    return [
+      "/",
+      "/chat/:path*",
+      "/learning/:path*",
+      "/settings/:path*",
+      "/space/:path*",
+      "/courses/:path*",
+      "/knowledge-bases/:path*",
+      "/notebooks/:path*",
+      "/partners/:path*",
+    ].map((source) => ({
+      source,
+      headers: [
+        {
+          key: "Cache-Control",
+          value: "no-store, must-revalidate",
+        },
+      ],
+    }));
+  },
+
   // Compatibility lives here; every rendered link uses learning-routes.ts.
   async redirects() {
     return [

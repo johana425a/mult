@@ -20,6 +20,24 @@ import { toolResultPayload } from "@/lib/tool-event";
 /** Tool-metadata key the explanation card travels under. */
 export const MASTERY_EXPLAIN_KEY = "mastery_explain";
 
+export interface LearningFeedback {
+  verdict: string;
+  summary: string;
+  correctAnswer?: string;
+  reasoningSteps?: string[];
+  rubric?: { point: string; status: string; correction?: string }[];
+  errorPattern?: string;
+  variantQuestion?: string;
+  nextActions?: string[];
+  recommended?: string;
+  drill?: {
+    point?: string;
+    question?: string;
+    options?: string[];
+    answer?: string;
+  } | null;
+}
+
 export interface MasteryExplainData {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
@@ -33,6 +51,12 @@ export interface MasteryExplainData {
    * explanation is not a graded attempt that the engine commits.
    */
   knowledgePointId?: string;
+  /** Per-point rubric lines: point | status | correction. */
+  rubric?: string;
+  /** Structured feedback; preferred over prompt/points for reteach cards. */
+  feedback?: LearningFeedback;
+  /** "reteach" renders as read-only knowledge explanation. */
+  kind?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -81,10 +105,53 @@ export function readExplainCard(
   if (!prompt) return null;
   const sourceFooter = text(raw.source_footer).trim();
   const knowledgePointId = text(raw.knowledge_point_id).trim();
+  const kind = text(raw.kind).trim();
+  const rubric = text(raw.points).trim();
+  const feedbackRaw = asRecord(raw.feedback);
+  const feedback = feedbackRaw
+    ? {
+        verdict: text(feedbackRaw.verdict).trim(),
+        summary: text(feedbackRaw.summary).trim(),
+        correctAnswer: text(feedbackRaw.correctAnswer).trim() || undefined,
+        reasoningSteps: Array.isArray(feedbackRaw.reasoningSteps)
+          ? feedbackRaw.reasoningSteps.map((item) => text(item).trim()).filter(Boolean)
+          : undefined,
+        rubric: Array.isArray(feedbackRaw.rubric)
+          ? feedbackRaw.rubric
+              .map((item) => asRecord(item))
+              .filter((item): item is Record<string, unknown> => item !== null)
+              .map((item) => ({
+                point: text(item.point).trim(),
+                status: text(item.status).trim(),
+                correction: text(item.correction).trim() || undefined,
+              }))
+              .filter((item) => item.point)
+          : undefined,
+        errorPattern: text(feedbackRaw.errorPattern).trim() || undefined,
+        variantQuestion: text(feedbackRaw.variantQuestion).trim() || undefined,
+        nextActions: Array.isArray(feedbackRaw.nextActions)
+          ? feedbackRaw.nextActions.map((item) => text(item).trim()).filter(Boolean)
+          : undefined,
+        recommended: text(feedbackRaw.recommended).trim() || undefined,
+        drill: asRecord(feedbackRaw.drill)
+          ? {
+              point: text(asRecord(feedbackRaw.drill)?.point).trim() || undefined,
+              question: text(asRecord(feedbackRaw.drill)?.question).trim() || undefined,
+              options: Array.isArray(asRecord(feedbackRaw.drill)?.options)
+                ? (asRecord(feedbackRaw.drill)?.options as unknown[]).map((item) => text(item).trim()).filter(Boolean)
+                : undefined,
+              answer: text(asRecord(feedbackRaw.drill)?.answer).trim() || undefined,
+            }
+          : undefined,
+      }
+    : undefined;
   return {
     prompt,
     focus: parseFocus(raw.focus),
     ...(sourceFooter ? { sourceFooter } : {}),
     ...(knowledgePointId ? { knowledgePointId } : {}),
+    ...(rubric ? { rubric } : {}),
+    ...(feedback ? { feedback } : {}),
+    ...(kind ? { kind } : {}),
   };
 }

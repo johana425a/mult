@@ -17,10 +17,23 @@
  * show, only "submitted".
  */
 
-import { memo, useCallback, useId, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import type { LearningFeedback } from "@/lib/mastery-explain";
+
+const STATUS_LABELS: Record<string, string> = {
+  correct: "正确",
+  partial: "部分正确",
+  wrong: "错误",
+};
+
+function statusLabel(status: string, t: (key: string, options?: Record<string, unknown>) => string): string {
+  const key = status.trim().toLowerCase();
+  return t(key, { defaultValue: STATUS_LABELS[key] ?? status });
+}
 
 export interface MasteryExplainCardProps {
   /** What the learner is being asked to explain, in markdown. */
@@ -39,6 +52,12 @@ export interface MasteryExplainCardProps {
   onSubmit: (text: string) => void | Promise<void>;
   /** No turn can start right now (one is already streaming). */
   disabled?: boolean;
+  /** Read-only knowledge explanation (no answer input). */
+  readOnly?: boolean;
+  /** Per-point rubric lines: point | status | correction. */
+  rubric?: string;
+  /** Structured feedback, rendered field by field. */
+  feedback?: LearningFeedback;
 }
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
@@ -48,6 +67,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   submitted = false,
   onSubmit,
   disabled = false,
+  readOnly = false,
+  rubric = "",
+  feedback,
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -55,6 +77,49 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const textareaId = useId();
+  const explanationRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const focusStartedRef = useRef(false);
+
+  useEffect(() => {
+    if (!feedback || !prompt || focusStartedRef.current) return;
+    focusStartedRef.current = true;
+    const focus = () => {
+      if (document.querySelector('[data-mastery-grade-kind="question"]')) return;
+      const cards = Array.from(
+        document.querySelectorAll('[data-mastery-grade-card="true"]'),
+      );
+      if (cards[cards.length - 1] !== cardRef.current) return;
+      const summary = summaryRef.current;
+      if (!summary) return;
+      const container = summary.closest(
+        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
+      ) as HTMLElement | null;
+      if (!container) return;
+      const offset =
+        summary.getBoundingClientRect().top -
+        container.getBoundingClientRect().top;
+      if (offset < -4 || offset > 24) {
+        container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
+      }
+    };
+    // The transcript auto-pins to the bottom on every streaming delta. A
+    // single delayed scroll loses that race; keep re-focusing the summary
+    // until it is actually at the top (or the user has moved it).
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event("mastery-answer-focus"));
+      focus();
+    }, 400);
+    const late = window.setTimeout(() => {
+      window.dispatchEvent(new Event("mastery-answer-focus"));
+      focus();
+    }, 1200);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(late);
+    };
+  }, [feedback, prompt]);
 
   // Either the host already knows this card was answered, or this browser sent
   // it just now. Both mean the same thing on screen.
@@ -87,6 +152,27 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       );
   }, [answer, locked, onSubmit]);
 
+  const handleQuickAction = useCallback(
+    (prompt: string) => {
+      if (sending || disabled) return;
+      setSending(true);
+      setFailed(false);
+      void Promise.resolve()
+        .then(() => onSubmit(prompt))
+        .then(
+          () => {
+            setSent(true);
+            setSending(false);
+          },
+          () => {
+            setSending(false);
+            setFailed(true);
+          },
+        );
+    },
+    [disabled, onSubmit, sending],
+  );
+
   const status = done
     ? t("Submitted")
     : sending
@@ -96,13 +182,139 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         : t("Write your answer to continue.");
 
   return (
-    <div className="my-4 w-full">
+    <div ref={cardRef} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
-        {/* The ask is one inline paragraph by contract (the tool refuses line
-            breaks), so it renders as phrasing content in the same face the
-            quiz card uses for its stem. */}
-        <InlineMarkdown content={prompt} />
+        {/* A normal ask is one inline paragraph. A read-only reteach block is
+            full Markdown (headings, steps, tables), so it needs the block
+            renderer or every newline collapses into one run-on paragraph. */}
+        {feedback ? (
+          <div className="flex flex-col gap-3 pb-16">
+            <div ref={summaryRef} className="flex scroll-mt-24 flex-col gap-3">
+              {feedback.summary ? <MarkdownRenderer content={feedback.summary} /> : null}
+              {feedback.correctAnswer ? (
+                <div className="rounded-md border border-[var(--border)] px-3 py-2">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                    {t("Correct answer")}
+                  </div>
+                  <MarkdownRenderer content={feedback.correctAnswer} />
+                </div>
+              ) : null}
+            </div>
+            {prompt ? (
+              <div ref={explanationRef} className="scroll-mt-24 rounded-md border border-[var(--border)] bg-[var(--muted)]/30 p-3">
+                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("Explanation")}
+                </div>
+                <MarkdownRenderer content={prompt} />
+              </div>
+            ) : null}
+            {feedback.verdict === "wrong" ? (
+              <div className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                {t("This objective is back in learning; finish it before moving on.", {
+                  defaultValue: "该目标已退回学习中，先补这一项。",
+                })}
+              </div>
+            ) : null}
+            {feedback.reasoningSteps?.length ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("Reasoning steps")}
+                </div>
+                <ol className="mt-1 list-decimal pl-5">
+                  {feedback.reasoningSteps.map((step, index) => (
+                    <li key={`${index}-${step}`}><MarkdownRenderer content={step} /></li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+            {feedback.rubric?.length ? (
+              <details className="mt-1">
+                <summary className="cursor-pointer select-none text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("Point-by-point ({{count}})", { count: feedback.rubric.length })}
+                </summary>
+                <ul className="mt-1 flex flex-col gap-1">
+                  {feedback.rubric.map((row, index) => (
+                    <li key={`${index}-${row.point}`} className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                      <span className="font-medium text-[var(--foreground)]">{row.point}</span>
+                      {` — ${statusLabel(row.status, t)}`}
+                      {row.correction ? `: ${row.correction}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {feedback.errorPattern ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("Error pattern")}
+                </div>
+                <MarkdownRenderer content={feedback.errorPattern} />
+              </div>
+            ) : null}
+            {feedback.variantQuestion ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("Variant question")}
+                </div>
+                <MarkdownRenderer content={feedback.variantQuestion} />
+              </div>
+            ) : null}
+            {feedback.nextActions?.length && !submitted ? (
+              <div className="mt-1 flex flex-wrap gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2">
+                {feedback.nextActions.map((action) => {
+                  const label =
+                    action === "micro_drill"
+                      ? t("Only this point")
+                      : action === "variant"
+                        ? t("Variant question")
+                        : t("I understand, continue");
+                  const prompt =
+                    action === "micro_drill"
+                      ? "只补这个错点，请出一道 10 秒单选微练习。"
+                      : action === "variant"
+                        ? "给我一道同考点变式题。"
+                        : "我看懂了。请先跳过当前未答题，然后进入下一个目标，并直接出一道选择题；不要先讲解，也不要再出 explain 卡。";
+                  return (
+                    <button
+                      key={action}
+                      type="button"
+                      onClick={() => handleQuickAction(prompt)}
+                      disabled={sending}
+                      className="rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] transition-colors hover:bg-[var(--muted)] disabled:opacity-40"
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : readOnly ? (
+          <MarkdownRenderer content={prompt} />
+        ) : (
+          <InlineMarkdown content={prompt} />
+        )}
       </div>
+
+      {readOnly && !feedback && rubric.trim() ? (
+        <div className="mt-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+            {t("Point-by-point")}
+          </div>
+          <ul className="mt-1 flex flex-col gap-1">
+            {rubric
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, index) => (
+                <li key={`${index}-${line}`} className="flex gap-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                  <span aria-hidden="true" className="select-none">–</span>
+                  <span className="min-w-0 flex-1"><InlineMarkdown content={line} /></span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ) : null}
 
       {done && points.length > 0 ? (
         <div className="mt-3">
@@ -128,15 +340,18 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       ) : null}
 
       {sourceFooter ? (
-        // Provenance, in the reader's own line breaks: "p. 12 · Textbook" on
-        // one line and the retrieval note on the next are two facts, not one
-        // sentence. Small and quiet so it annotates the ask instead of
-        // competing with it.
-        <div className="mt-2 whitespace-pre-line text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          {sourceFooter}
-        </div>
+        <details className="mt-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
+          <summary className="cursor-pointer select-none">
+            {t("Source notes ({{count}})", {
+              count: sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
+            })}
+          </summary>
+          <div className="mt-1 whitespace-pre-line">{sourceFooter}</div>
+        </details>
       ) : null}
 
+      {!readOnly ? (
+        <>
       <label htmlFor={textareaId} className="sr-only">
         {t("Your answer")}
       </label>
@@ -173,6 +388,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           </button>
         )}
       </div>
+        </>
+      ) : null}
     </div>
   );
 });

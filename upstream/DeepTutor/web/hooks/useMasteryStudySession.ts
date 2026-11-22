@@ -176,7 +176,10 @@ export function useMasteryStudySession(
     const controller = new AbortController();
     sessionLoadRef.current = controller;
 
-    void fetchMasteryTopicSessions(pathId, { cache: "no-store" })
+    const workspaceId =
+      new URLSearchParams(window.location.search).get("dt_workspace") ||
+      undefined;
+    void fetchMasteryTopicSessions(pathId, { cache: "no-store" }, workspaceId)
       .then((topicSessions) => {
         if (controller.signal.aborted) return;
         if (
@@ -240,6 +243,9 @@ export function useMasteryStudySession(
     if (
       routeSessionId ||
       !newSessionId ||
+      !draftBinding ||
+      draftBinding.routeKey !== currentRouteKey ||
+      state.sessionKey !== draftBinding.draftKey ||
       !isMasteryDraftSessionReady({
         guard: draftRouteGuardRef.current,
         routeKey: currentRouteKey,
@@ -258,11 +264,13 @@ export function useMasteryStudySession(
   }, [
     currentRouteKey,
     courseId,
+    draftBinding,
     pathId,
     routeSessionId,
     router,
     state.masteryPathId,
     state.sessionId,
+    state.sessionKey,
   ]);
 
   const sessionError =

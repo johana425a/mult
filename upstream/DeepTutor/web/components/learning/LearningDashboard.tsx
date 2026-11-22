@@ -9,10 +9,8 @@ import { scopedUrl } from '@/lib/workspace-scope'
 import { bookRoute } from '@/lib/learning-routes'
 import {
   masterySessionRoute,
-  masteryOpeningMessage,
-  MASTERY_OPENING_SCOPE,
 } from '@/lib/mastery-mode'
-import { setPendingPrompt } from '@/lib/pending-prompt'
+import { startMasteryReview } from '@/lib/mastery-review-start'
 import {
   learningTodos,
   recentLearningActivity,
@@ -122,17 +120,19 @@ export function LearningDashboard() {
                     subtitle={t('{{count}} reviews due', {
                       count: topic.reviews.filter(review => review.due).length,
                     })}
-                    onClick={() =>
-                      setPendingPrompt(
-                        masteryOpeningMessage('review', t, {
-                          dueTitles: topic.reviews
-                            .filter(review => review.due)
-                            .slice(0, 5)
-                            .map(review => review.knowledge_point_name),
-                        }),
-                        MASTERY_OPENING_SCOPE
-                      )
-                    }
+                    onClick={(event) => {
+                      event.preventDefault()
+                      const due =
+                        topic.reviews.find((review) => review.due) ??
+                        topic.reviews[0]
+                      if (!due) return
+                      void startMasteryReview({
+                        pathId: topic.path_id,
+                        objectiveId: due.knowledge_point_id,
+                        objectiveName: due.knowledge_point_name,
+                        workspaceId: topic.content_workspace_id,
+                      })
+                    }}
                   />
                 ))}
                 {todos.books.map(book => (

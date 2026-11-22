@@ -20,6 +20,7 @@ import {
   PanelRight,
   Sparkles,
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -42,17 +43,20 @@ import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContin
 import {
   fetchMasteryAskHint,
   setMasterySessionMode as setMasterySessionMode_api,
+  setMasterySessionContext,
+  skipPendingQuestion,
   type MasteryTopic,
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
-import { consumePendingPrompt } from "@/lib/pending-prompt";
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
 import {
   masterySessionRoute,
+  MASTERY_OPENING_SCOPE,
   type MasteryMode,
 } from "@/lib/mastery-mode";
+import { setPendingPrompt } from "@/lib/pending-prompt";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 
 import { ActivityHeader } from "@/components/activity";
@@ -173,6 +177,7 @@ export function MasteryStudy({
   requestedMode?: MasteryMode;
 }) {
   const { t } = useTranslation();
+  const searchParams = useSearchParams();
   const {
     state,
     sendMessage,
@@ -237,11 +242,33 @@ export function MasteryStudy({
     messageCount: state.messages.length,
     lastMessageContent: lastMessage?.content,
     lastEventCount: lastMessage?.events?.length,
+    autoFollow: false,
   });
   const chatOutline = useMemo(
     () => buildChatOutline(state.messages, state.selectedBranches),
     [state.messages, state.selectedBranches],
   );
+
+  useEffect(() => {
+    if (!hasMessages || state.isStreaming) return;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const timer = window.setTimeout(() => {
+      const nodes = container.querySelectorAll(
+        '[data-chat-message-role="assistant"]',
+      );
+      const last = nodes[nodes.length - 1] as HTMLElement | undefined;
+      if (!last) return;
+      const top =
+        last.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop -
+        12;
+      container.scrollTop = Math.max(0, top);
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [hasMessages, messagesContainerRef, state.isStreaming, state.messages.length, state.sessionId]);
+
   // The study composer lists KB sources by label, but the stored request
   // snapshot keeps the qualified ref — resolve it so sent-message reference
   // chips read the same way.
@@ -300,11 +327,12 @@ export function MasteryStudy({
   // pin even if a previous turn's browsing had released it.
   useEffect(() => {
     if (!state.isStreaming) return;
+    if ((window as unknown as { __dshMasteryScrollLock?: boolean }).__dshMasteryScrollLock) return;
     shouldAutoScrollRef.current = true;
     const container = messagesContainerRef.current;
     if (container) container.scrollTop = container.scrollHeight;
   }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [skippingPending, setSkippingPending] = useState(false);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -332,21 +360,8 @@ export function MasteryStudy({
   }, []);
 
   // A Course Study hand-off may have written the opening line before sending
-  // the learner here. Consumed once, so a refresh does not retype it — but
-  // held until the composer exists: on the first render this screen is still
-  // waiting on the topic and has nothing to type into.
-  useEffect(() => {
-    const pending = consumePendingPrompt("mastery_path");
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (pending) setPendingPrompt(pending);
-  }, []);
-
-  useEffect(() => {
-    if (!pendingPrompt || !prefillInputRef.current) return;
-    prefillInputRef.current(pendingPrompt);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPendingPrompt(null);
-  }, [pendingPrompt, topic, sessionError, sessionLoading]);
+  // the learner here. `useMasteryOpening` is the single consumer and sender;
+  // consuming it here as well sent the same review prompt twice.
 
   // A question worth asking here, written by the task model. Fetched when the
   // turn settles rather than as it streams: what is worth asking next depends
@@ -431,10 +446,15 @@ export function MasteryStudy({
   // backend, and returning ``false`` here reopens the card instead of showing
   // the learner that refusal.
   const answerMasteryQuestion = useCallback(
-    (answer: { questionId: string; text: string }) => {
+    (answer: { questionId: string; text: string; mode?: "explain" }) => {
       const text = answer.text.trim();
       if (!text || state.isStreaming || sessionLoading || sessionError) {
         return false;
+      }
+      if (answer.mode === "explain") {
+        sendMessage(text);
+        shouldAutoScrollRef.current = true;
+        return true;
       }
       sendMessage(text, undefined, undefined, undefined, undefined, {
         masteryAnswer: { question_id: answer.questionId, text },
@@ -479,16 +499,58 @@ export function MasteryStudy({
     ],
   );
 
+  const skipPendingFromApi = useCallback(async () => {
+    if (skippingPending) return;
+    setSkippingPending(true);
+    try {
+      await skipPendingQuestion(pathId);
+      window.location.reload();
+    } finally {
+      setSkippingPending(false);
+    }
+  }, [pathId, skippingPending]);
+
   const startFromPrompt = useCallback(
-    (prompt: string) => {
+    async (prompt: string) => {
       if (workspaceActionNeedsConfiguration(state.activeCapability)) {
         prefillInputRef.current?.(prompt);
         return;
       }
+      if (!state.sessionId) {
+        // A starter on the empty /sessions route has no conversation yet.
+        // Drop the old path-level question first, otherwise the new opening
+        // competes with a card the previous sitting left open.
+        await Promise.race([
+          skipPendingQuestion(pathId).catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+        setPendingPrompt(prompt, MASTERY_OPENING_SCOPE);
+        const destination = new URL(
+          masterySessionsRoute(pathId),
+          window.location.origin,
+        );
+        destination.searchParams.set("draft", String(Date.now()));
+        window.location.assign(destination.toString());
+        return;
+      }
       submit(prompt);
     },
-    [state.activeCapability, submit],
+    [state.activeCapability, state.sessionId, pathId, submit],
   );
+
+  useEffect(() => {
+    if (!state.sessionId || !topic) return;
+    const waypoint = currentWaypoint(topic, t("this waypoint"), t);
+    const routeObjectiveId = searchParams.get("objective_id") || "";
+    const routeObjectiveName = searchParams.get("objective_name") || "";
+    const routeKind = searchParams.get("mode") === "review" ? "review" : sessionMode;
+    void setMasterySessionContext(pathId, state.sessionId, {
+      objective_id: routeObjectiveId || waypoint.id,
+      objective_name: routeObjectiveName || waypoint.name,
+      kind: routeKind,
+      created_reason: searchParams.get("created_reason") || "opening",
+    }).catch(() => undefined);
+  }, [pathId, searchParams, sessionMode, state.sessionId, t, topic]);
 
   useMasteryOpening({
     pathId,
@@ -499,6 +561,7 @@ export function MasteryStudy({
     sessionMode,
     isStreaming: state.isStreaming,
     submit,
+    sessionKey: state.sessionId || routeSessionId || "draft",
   });
 
   // The learner pressing one of the three modes above the transcript. The same
@@ -686,7 +749,7 @@ export function MasteryStudy({
                   handleMessagesScroll();
                 }
               }}
-              className="h-full overflow-y-auto [scrollbar-gutter:stable]"
+              className="h-full overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             >
               <div
                 data-chat-column="true"
@@ -750,7 +813,20 @@ export function MasteryStudy({
                           <button
                             key={starter.key}
                             type="button"
-                            onClick={() => startFromPrompt(label)}
+                            onClick={() =>
+                              startFromPrompt(
+                                starter.key ===
+                                  "Start with a quick check of what I already know"
+                                  ? "先出一道选择题，不要先讲解；答完再根据结果决定讲什么。"
+                                  : starter.key ===
+                                      "Give me a challenging question right away"
+                                    ? "直接给我一道有难度的选择题，不要先讲解。"
+                                    : starter.key ===
+                                        "Teach me from intuition and one concrete example"
+                                      ? "先用一个直觉解释和一个具体例子讲清这个知识点，然后立即用 mastery_explain 出一道问答题，让我用自己的话回答。不要只讲解而不出卡。"
+                                      : label,
+                              )
+                            }
                             disabled={state.isStreaming || sessionLoading}
                             className="group rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 text-left transition hover:-translate-y-0.5 hover:border-[var(--primary)]/35 disabled:opacity-50"
                           >
@@ -843,6 +919,19 @@ export function MasteryStudy({
             />
           </div>
 
+          {topic.next.action === "answer_pending" && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]">
+              <span>{t("A question is still waiting for your answer.")}</span>
+              <button
+                type="button"
+                onClick={() => void skipPendingFromApi()}
+                disabled={skippingPending}
+                className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
+              >
+                {t("Skip this question")}
+              </button>
+            </div>
+          )}
           {!sessionError && (
             <div
               ref={composerBoxRef}

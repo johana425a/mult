@@ -365,11 +365,41 @@ export async function redoProgress(bookId: string) {
   return res.json();
 }
 
-/** Drop an outstanding question, keeping every mastery level already earned. */
-export async function skipPendingQuestion(bookId: string) {
+/** Clear the pinned mastery objective before advancing. */
+export async function clearMasteryFocus(bookId: string) {
   const res = await apiFetch(
     apiUrl(
-      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/skip-question`,
+      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/clear-focus`,
+    ),
+    { method: "POST" },
+  );
+  if (!res.ok) throw new Error(`Failed to clear focus: ${res.status}`);
+  return res.json();
+}
+
+/** Pin the next review question to the clicked objective. */
+export async function setReviewFocus(bookId: string, objectiveId: string, workspaceId?: string) {
+  const scope = workspaceId
+    ? `&dt_workspace=${encodeURIComponent(workspaceId)}`
+    : "";
+  const res = await apiFetch(
+    apiUrl(
+      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/review-focus?objective_id=${encodeURIComponent(objectiveId)}${scope}`,
+    ),
+    { method: "POST" },
+  );
+  if (!res.ok) throw new Error(`Failed to set review focus: ${res.status}`);
+  return res.json();
+}
+
+/** Drop an outstanding question, keeping every mastery level already earned. */
+export async function skipPendingQuestion(bookId: string, workspaceId?: string) {
+  const scope = workspaceId
+    ? `?dt_workspace=${encodeURIComponent(workspaceId)}`
+    : "";
+  const res = await apiFetch(
+    apiUrl(
+      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/skip-question${scope}`,
     ),
     { method: "POST" },
   );
@@ -488,6 +518,17 @@ export interface MasteryReviewSettings {
   scope: "path";
 }
 
+export interface ScoreProjection {
+  predicted_score: number;
+  target_score: number;
+  score_max: number;
+  score_buffer: number;
+  stop_at: number;
+  target_reached: boolean;
+  coverage: number;
+  required_depth: Record<string, "mastery" | "standard" | "awareness" | string>;
+}
+
 export interface MasteryTopic extends LearningOrigin {
   path_id: string;
   name: string;
@@ -496,6 +537,7 @@ export interface MasteryTopic extends LearningOrigin {
   path_revision: number;
   next: NextStep;
   map: MasteryMap;
+  score_projection?: ScoreProjection;
   reviews: TopicReview[];
   review_settings?: MasteryReviewSettings;
   /** Null until the tutor has asked the learner about themselves. */
@@ -579,6 +621,11 @@ export interface TopicSession {
   archived: boolean;
   has_pending_question: boolean;
   mastery_session_mode?: string;
+  goal_id?: string;
+  kind?: string;
+  objective_id?: string;
+  group_id?: string;
+  created_reason?: string;
 }
 
 async function masteryJson<T>(
@@ -682,6 +729,28 @@ export function updateMasteryReviewSettings(
   );
 }
 
+/** Attach the goal/objective/kind used to start this conversation. */
+export async function setMasterySessionContext(
+  pathId: string,
+  sessionId: string,
+  context: {
+    objective_id: string;
+    objective_name: string;
+    kind: string;
+    created_reason?: string;
+  },
+): Promise<{ session_id: string; title?: string }> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sessions/${encodeURIComponent(sessionId)}/context`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(context),
+    },
+    "tag mastery session",
+  );
+}
+
 /** Change what a conversation is doing, from the learner's own mode buttons. */
 export async function setMasterySessionMode(
   pathId: string,
@@ -763,12 +832,16 @@ export function setMasteryObjectiveOverride(
 export async function fetchMasteryTopicSessions(
   pathId: string,
   init?: RequestInit,
+  workspaceId?: string,
 ): Promise<TopicSession[]> {
+  const scope = workspaceId
+    ? `?dt_workspace=${encodeURIComponent(workspaceId)}`
+    : "";
   const result = await masteryJson<{
     path_id: string;
     sessions: TopicSession[];
   }>(
-    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sessions`,
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sessions${scope}`,
     init,
     "load topic sessions",
   );
