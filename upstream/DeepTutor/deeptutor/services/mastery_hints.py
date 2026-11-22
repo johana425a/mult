@@ -64,6 +64,7 @@ _CACHE_TTL_SECONDS = 30 * 60
 # Bump when the hint system prompt or material rendering changes; old entries
 # must not be served under a different instruction.
 _PROMPT_VERSION = "2026-11-22"
+_CACHE_KEY_VERSION = "v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +95,7 @@ _inflight = _hint_cache.inflight
 
 
 def _cache_key(path_id: str, anchor: str, revision: int) -> str:
-    return f"{path_id}\0{anchor}\0{revision}\0{_PROMPT_VERSION}"
+    return f"{_CACHE_KEY_VERSION}\0{path_id}\0{anchor}\0{revision}\0{_PROMPT_VERSION}"
 
 
 # ── Material ─────────────────────────────────────────────────────────────

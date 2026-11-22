@@ -40,5 +40,6 @@
 *.pfx
 *.p12
 *.db
+fixtures/workspaces/
 **/.deeptutor/
 *.log
