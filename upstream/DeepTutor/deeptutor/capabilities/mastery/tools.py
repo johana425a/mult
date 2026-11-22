@@ -681,6 +681,60 @@ def _load_path(service: LearningService, path_id: str) -> LearningProgress | Non
     return service.store.load(path_id)
 
 
+def _compact_status_map(map_payload: dict[str, Any]) -> dict[str, Any]:
+    """Drop map fields the tutor never reads, keeping IDs and status."""
+    modules = []
+    for module in map_payload.get("modules", []):
+        points = []
+        for point in module.get("knowledge_points", []):
+            row = {
+                "id": point.get("id", ""),
+                "name": point.get("name", ""),
+                "type": point.get("type", ""),
+                "status": point.get("status", ""),
+                "mastery": point.get("mastery", 0),
+            }
+            prerequisites = point.get("prerequisite_ids") or []
+            if prerequisites:
+                row["prerequisite_ids"] = prerequisites
+            if point.get("deferred"):
+                row["deferred"] = True
+            points.append(row)
+        modules.append(
+            {
+                "id": module.get("id", ""),
+                "name": module.get("name", ""),
+                "mastered": module.get("mastered", 0),
+                "total": module.get("total", 0),
+                "knowledge_points": points,
+            }
+        )
+    return {
+        "counts": map_payload.get("counts", {}),
+        "due_reviews": map_payload.get("due_reviews", 0),
+        "complete": map_payload.get("complete", False),
+        "modules": modules,
+    }
+
+
+def _compact_status_extras(progress: LearningProgress) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Keep only non-default learning stages and non-empty visual requirements."""
+    stages = {
+        kp.id: learning_stage(progress, kp.id)
+        for module in progress.modules
+        for kp in module.knowledge_points
+    }
+    stages = {key: value for key, value in stages.items() if value not in ("", "not_started", "new", "not_yet_covered")}
+    visuals = {}
+    for module in progress.modules:
+        for kp in module.knowledge_points:
+            required = kp.required_visual_tasks
+            demonstrated = visual_achievements(progress, kp.id)
+            if required or demonstrated:
+                visuals[kp.id] = {"required": required, "demonstrated": demonstrated}
+    return stages, visuals
+
+
 def _profile_status(progress: LearningProgress | None) -> dict[str, Any]:
     """The learner profile, and whether intake still has to happen.
 
@@ -942,33 +996,16 @@ class MasteryStatusTool(BaseTool):
             "status": "active",
             "path_revision": progress.version,
             **identity,
-            # What this conversation is for. Reported so the tutor reasons from
-            # the same fact its tool surface was narrowed by, rather than
-            # inferring the sitting's purpose from what happens to be mounted.
-            # What this conversation is doing right now. Reported so the tutor
-            # reasons from the same fact its tool calls are checked against.
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_objective(progress).to_dict(),
-            "map": map_summary(progress),
+            "map": _compact_status_map(map_summary(progress)),
             **_profile_status(progress),
-            "learning_stages": {
-                kp.id: learning_stage(progress, kp.id)
-                for module in progress.modules
-                for kp in module.knowledge_points
-            }
-            if progress
-            else {},
-            "visual_requirements": {
-                kp.id: {
-                    "required": kp.required_visual_tasks,
-                    "demonstrated": visual_achievements(progress, kp.id),
-                }
-                for module in progress.modules
-                for kp in module.knowledge_points
-            }
-            if progress
-            else {},
         }
+        compact_stages, compact_visuals = _compact_status_extras(progress)
+        if compact_stages:
+            payload["learning_stages"] = compact_stages
+        if compact_visuals:
+            payload["visual_requirements"] = compact_visuals
         interaction = service.store.get_active_interaction(path_id)
         if interaction is not None:
             pending_interaction = {
