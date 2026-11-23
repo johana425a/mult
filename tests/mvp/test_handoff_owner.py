@@ -95,6 +95,9 @@ def main() -> int:
     assert RegisteredPracticeTool is MasteryPracticeTool
     assert "mastery_practice" in CARD_TOOL_NAMES
     assert "mastery_practice" in BUILTIN_TOOL_SPEC_BY_NAME
+    assert "mastery_micro_drill" in BUILTIN_TOOL_SPEC_BY_NAME
+    assert "mastery_micro_drill_result" in BUILTIN_TOOL_SPEC_BY_NAME
+    assert "mastery_micro_drill" in CARD_TOOL_NAMES
     print("HANDOFF OWNER PASS")
     return 0
 

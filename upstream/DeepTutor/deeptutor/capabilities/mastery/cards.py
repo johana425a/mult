@@ -10,6 +10,7 @@ CARD_TOOL_NAMES: frozenset[str] = frozenset({
     "mastery_quiz",
     "mastery_explain",
     "mastery_practice",
+    "mastery_micro_drill",
     "mastery_reteach",
     "mastery_assess",
 })

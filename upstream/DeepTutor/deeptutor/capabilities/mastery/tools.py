@@ -100,6 +100,8 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_quiz",
     "mastery_explain",
     "mastery_practice",
+    "mastery_micro_drill",
+    "mastery_micro_drill_result",
     "mastery_reteach",
     "mastery_note_explained",
     "mastery_grade",
@@ -1695,6 +1697,121 @@ class MasteryQuizTool(BaseTool):
         )
 
 
+class MasteryMicroDrillTool(BaseTool):
+    """Serve one queued error point as a server-graded practice card."""
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="mastery_micro_drill",
+            description=(
+                "Serve the next uncovered micro-drill point. Provide one choice "
+                "question and its correct option label; the server stores the key "
+                "and never changes mastery. Do not answer with prose."
+            ),
+            parameters=[
+                ToolParameter("knowledge_point_id", "string", "Objective id.", required=False),
+                ToolParameter("point_id", "string", "Queue point id; omit for the first uncovered.", required=False),
+                ToolParameter("question", "string", "One practice question."),
+                ToolParameter("options", "string", "Options one per line, A-D."),
+                ToolParameter("expected_answer", "string", "Correct option label A-D."),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        path_id = _resolve_path_id(kwargs)
+        if not path_id:
+            return _no_path_result()
+        service = _new_service()
+        progress = _load_path(service, path_id)
+        if progress is None:
+            return _no_built_path_result("mastery_micro_drill")
+        queue = list(getattr(progress, "micro_drill_queue", []) or [])
+        point_id = str(kwargs.get("point_id") or "").strip()
+        item = next(
+            (row for row in queue if not row.get("covered") and (not point_id or row.get("point_id") == point_id)),
+            None,
+        )
+        if item is None:
+            return ToolResult(content="All queued error points are covered.", success=True)
+        question, error = _normalize_explain_prompt(kwargs.get("question"))
+        if error:
+            return ToolResult(content=error, success=False)
+        expected = str(kwargs.get("expected_answer") or "").strip().upper()[:2]
+        if not expected:
+            return ToolResult(content="expected_answer is required.", success=False)
+        options = [line.strip() for line in str(kwargs.get("options") or "").splitlines() if line.strip()]
+
+        def store(tx):
+            for row in tx.progress.micro_drill_queue:
+                if row.get("point_id") == item.get("point_id"):
+                    row["question"] = question
+                    row["options"] = options
+                    row["expected_answer"] = expected
+            tx.touch()
+
+        await asyncio.to_thread(service.store.mutate, path_id, store)
+        total = len(queue)
+        covered = sum(1 for row in queue if row.get("covered"))
+        return ToolResult(
+            content=f"练习卡已显示（错点 {covered + 1}/{total}）。",
+            metadata={
+                "mastery_explain": {
+                    "prompt": question,
+                    "kind": "practice",
+                    "point_id": item.get("point_id"),
+                    "progress": f"{covered + 1}/{total}",
+                }
+            },
+        )
+
+
+class MasteryMicroDrillResultTool(BaseTool):
+    """Grade a micro-drill answer on the server and mark the point covered."""
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="mastery_micro_drill_result",
+            description=(
+                "Record the learner's micro-drill answer. The server compares it "
+                "with the stored key, marks the point covered, and never changes mastery."
+            ),
+            parameters=[
+                ToolParameter("point_id", "string", "Queue point id."),
+                ToolParameter("answer", "string", "Learner's option label."),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        path_id = _resolve_path_id(kwargs)
+        point_id = str(kwargs.get("point_id") or "").strip()
+        answer = str(kwargs.get("answer") or "").strip().upper()[:2]
+        if not path_id or not point_id or not answer:
+            return ToolResult(content="point_id and answer are required.", success=False)
+        service = _new_service()
+        progress = _load_path(service, path_id)
+        if progress is None:
+            return _no_built_path_result("mastery_micro_drill_result")
+        item = next((row for row in (progress.micro_drill_queue or []) if row.get("point_id") == point_id), None)
+        if item is None:
+            return ToolResult(content="Unknown micro-drill point.", success=False)
+        correct = answer == str(item.get("expected_answer") or "").upper()
+
+        def store(tx):
+            for row in tx.progress.micro_drill_queue:
+                if row.get("point_id") == point_id:
+                    row["covered"] = True
+                    row["correct"] = correct
+                    row["answer"] = answer
+            tx.touch()
+
+        await asyncio.to_thread(service.store.mutate, path_id, store)
+        remaining = sum(1 for row in (progress.micro_drill_queue or []) if not row.get("covered"))
+        return ToolResult(
+            content=("Correct." if correct else "Not yet correct.") + f" Remaining: {max(0, remaining - 1)}",
+            metadata={"mastery_micro_drill": {"point_id": point_id, "correct": correct}},
+        )
+
+
 class MasteryPracticeTool(BaseTool):
     """Pose a non-graded practice question. Never mutates mastery state."""
 
@@ -2460,6 +2577,25 @@ class MasteryAssessTool(BaseTool):
                         "status": cells[1],
                         "correction": cells[2] if len(cells) > 2 else "",
                     })
+            queue = [
+                {
+                    "point_id": hashlib.sha256(row["point"].encode("utf-8")).hexdigest()[:12],
+                    "point": row["point"],
+                    "priority": index,
+                    "covered": False,
+                }
+                for index, row in enumerate(rubric_rows)
+                if str(row.get("status") or "").lower() in {"wrong", "partial", "missing"}
+            ]
+            if queue:
+                def remember_queue(tx):
+                    tx.progress.micro_drill_queue = queue
+                    tx.touch()
+
+                try:
+                    await asyncio.to_thread(service.store.mutate, path_id, remember_queue)
+                except Exception:
+                    logger.debug("micro drill queue write failed", exc_info=True)
             metadata["mastery_explain"] = {
                 "knowledge_point_id": kp_id,
                 "prompt": remediation,
@@ -3832,6 +3968,8 @@ MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryQuizTool,
     MasteryExplainTool,
     MasteryPracticeTool,
+    MasteryMicroDrillTool,
+    MasteryMicroDrillResultTool,
     MasteryReteachTool,
     MasteryGradeTool,
     MasterySkipQuestionTool,
@@ -3862,6 +4000,8 @@ __all__ = [
     "MasteryModeTool",
     "MasteryNoteExplainedTool",
     "MasteryPracticeTool",
+    "MasteryMicroDrillTool",
+    "MasteryMicroDrillResultTool",
     "MasteryProfileTool",
     "MasteryQuizTool",
     "MasteryRepairQuestionTool",

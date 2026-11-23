@@ -266,8 +266,8 @@ class MasteryLoopCapability:
                 state["quiz_awaiting_grade"] = False
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
-            elif tool_name in {"mastery_explain", "mastery_practice"}:
-                if tool_name == "mastery_practice":
+            elif tool_name in {"mastery_explain", "mastery_practice", "mastery_micro_drill"}:
+                if tool_name in {"mastery_practice", "mastery_micro_drill"}:
                     state["practice_posted"] = True
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
