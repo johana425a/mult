@@ -1081,6 +1081,13 @@ class TurnExecutor:
                     {"model_turn": context.runtime.model_turn} if context.runtime.model_turn else {}
                 ),
             } or None
+            usage_summary = (
+                (pending_done_event.metadata or {}).get("usage_summary")
+                if pending_done_event is not None
+                else None
+            )
+            if usage_summary and assistant_provider_metadata is not None:
+                assistant_provider_metadata["usage_summary"] = usage_summary
 
             # A mastery turn may have changed which path it is on
             # (``mastery_switch`` / ``mastery_leave``). The conversation's
