@@ -285,6 +285,7 @@ class MasteryLoopCapability:
                 else:
                     state["explain_requested"] = True
                 state["explain_posted_turn"] = getattr(context.runtime, "turn_id", "")
+                state["explain_called_turn"] = getattr(context.runtime, "turn_id", "")
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
@@ -355,6 +356,14 @@ class MasteryLoopCapability:
             return None
         state = context.extension("mastery")
         turn_id = getattr(context.runtime, "turn_id", "")
+        if (
+            re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
+            and state.get("explain_called_turn") != turn_id
+        ):
+            return (
+                "This is an explanation request. Call mastery_explain with the ask "
+                "and scoring points; do not pose a quiz in its place."
+            )
         if (
             state.get("explain_posted_turn")
             and state.get("explain_posted_turn") != turn_id
