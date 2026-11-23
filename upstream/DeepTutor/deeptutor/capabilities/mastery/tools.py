@@ -1377,6 +1377,7 @@ class MasteryQuizTool(BaseTool):
         if progress is not None and kp_id:
             probe = progress.model_copy(deep=True)
             probe.pending_question = None
+            probe.review_queue = []
             next_kp = next_objective(probe)
             target, _, _ = find_knowledge_point(progress, kp_id)
             mode = str(kwargs.get("_mastery_session_mode") or "").strip().lower()

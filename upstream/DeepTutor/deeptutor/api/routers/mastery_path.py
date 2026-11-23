@@ -833,6 +833,7 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
         if progress is not None:
             probe = progress.model_copy(deep=True)
             probe.pending_question = None
+            probe.review_queue = []
             next_kp = learning_policy.next_objective(probe)
             target, _, _ = learning_policy.find_knowledge_point(progress, objective_id)
             if (
