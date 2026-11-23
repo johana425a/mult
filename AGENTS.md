@@ -21,6 +21,11 @@ Run every change through this loop, in order.
 3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
 4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
 5. **Hand verification to error-test.** Every fix and every test request goes to the `error-test` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report. Follow `docs/error-test-protocol.md` for the four evidence layers, fixture labels, and report format; classify findings with `docs/failure-taxonomy.md`.
+   - User-journey findings: run the Playwright spec first, then assert API/DB state.
+   - Report only `PASS` / `FAIL` / `NOT RUN` / `BLOCKED`; a skipped, mocked, fixture-only, or partial path is never `PASS`.
+   - Confirm the running bundle and actual payload, not just source.
+   - Diagnostic work and acceptance work are separate runs; do not edit business code during acceptance.
+   - Retry the same failing path at most once, then stop and report `BLOCKED`.
 
 ## Guardrails
 
