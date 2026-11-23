@@ -182,7 +182,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         : t("Write your answer to continue.");
 
   return (
-    <div ref={cardRef} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+    <div ref={cardRef} data-mastery-explain-card="true" data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         {/* A normal ask is one inline paragraph. A read-only reteach block is
             full Markdown (headings, steps, tables), so it needs the block

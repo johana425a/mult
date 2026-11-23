@@ -1112,6 +1112,19 @@ class MasteryNoteExplainedTool(BaseTool):
         refusal = _wrong_mode_result("mastery_note_explained", kwargs)
         if refusal is not None:
             return refusal
+        loop_state = kwargs.get("_mastery_loop_state")
+        handoff = bool(kwargs.get("_mastery_review_handoff")) or (
+            isinstance(loop_state, dict) and loop_state.get("review_handoff_pending")
+        )
+        if handoff:
+            return ToolResult(
+                content=(
+                    "Review just handed the learner to study. Use mastery_explain "
+                    "for this first teaching card so the explanation is visible; "
+                    "mastery_note_explained only records prose."
+                ),
+                success=False,
+            )
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
@@ -1140,6 +1153,14 @@ class MasteryNoteExplainedTool(BaseTool):
             await asyncio.to_thread(service.store.mutate, path_id, note)
         except (ValueError, FileNotFoundError) as exc:
             return ToolResult(content=str(exc), success=False)
+        session_id = _resolve_session_id(kwargs)
+        if session_id:
+            from deeptutor.capabilities.mastery.binding import remember_review_handoff
+
+            await remember_review_handoff(session_id, False)
+        loop_state = kwargs.get("_mastery_loop_state")
+        if isinstance(loop_state, dict):
+            loop_state["review_handoff_explained"] = True
         return _json_result(
             {"knowledge_point_id": kp_id, "stage": "explained", "mastery_credit": False},
             meta_key="mastery_note_explained",
