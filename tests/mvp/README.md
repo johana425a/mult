@@ -43,6 +43,24 @@ mastery_skip_question ran
 pending_question=None
 ```
 
+## Check persisted state
+
+```powershell
+python tests\mvp\check_persisted_state.py `
+  --workspace "D:\path\to\test-workspace" `
+  --session "unified_..." --delay 1
+```
+
+Exit code 0 means these are unchanged across the reload window:
+
+```text
+pending
+focus
+revision
+mode
+mastered count
+```
+
 Uses only the standard library. Override the backend with:
 
 ```text
