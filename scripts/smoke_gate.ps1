@@ -27,7 +27,7 @@ $changed = @(
     'upstream\DeepTutor\deeptutor\api\routers\mastery_path.py'
 )
 
-Write-Host '1/3 py_compile'
+Write-Host '1/4 py_compile'
 $files = @()
 foreach ($rel in $changed) {
     $path = Join-Path $repo $rel
@@ -37,11 +37,27 @@ if ($files.Count -eq 0) { throw 'no backend files found' }
 & $python -m py_compile @files
 if ($LASTEXITCODE -ne 0) { throw 'py_compile failed' }
 
-Write-Host '2/3 source/mirror gate'
+Write-Host '2/4 source/mirror gate'
 & $python (Join-Path $app 'scripts\verify_frontend_sync.py') --source-only
 if ($LASTEXITCODE -ne 0) { throw 'frontend source gate failed' }
 
-Write-Host '3/3 optional frontend checks'
+Write-Host '3/4 API smoke'
+$api = 'http://127.0.0.1:8011'
+$apiUp = $false
+try {
+    $null = Invoke-WebRequest -Uri "$api/api/app/version" -UseBasicParsing -TimeoutSec 5
+    $apiUp = $true
+} catch {
+    $apiUp = $false
+}
+if ($apiUp) {
+    & $python (Join-Path $repo 'tests\mvp\test_smoke.py')
+    if ($LASTEXITCODE -ne 0) { throw 'MVP API smoke failed' }
+} else {
+    Write-Host '   skipped (backend not running)'
+}
+
+Write-Host '4/4 optional frontend checks'
 if ($WithFrontend) {
     if (-not (Test-Path (Join-Path $web 'node_modules\vitest\vitest.mjs'))) {
         throw 'vitest not installed in _ui/src/web'
