@@ -807,17 +807,17 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
         raise HTTPException(status_code=404, detail="Session not found")
     preferences = session.get("preferences") or {}
     previous = str(preferences.get("mastery_session_mode") or "")
-    if previous == "review" and requested == "study":
+    transition = previous == "review" and requested == "study"
+    if transition:
         from deeptutor.learning.service import LearningService
 
         await asyncio.to_thread(LearningService(store).abandon_active_question, path_id)
     await session_store.update_session_preferences(
-        session_id,
-        {
-            "mastery_session_mode": requested,
-            "mastery_review_handoff": previous == "review" and requested == "study",
-        },
+        session_id, {"mastery_session_mode": requested}
     )
+    from deeptutor.capabilities.mastery.binding import remember_review_handoff
+
+    await remember_review_handoff(session_id, transition)
     return {"session_id": session_id, "mode": normalize_mode(requested)}
 
 

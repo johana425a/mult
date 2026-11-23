@@ -186,10 +186,28 @@ async def remember_review_handoff(session_id: str, pending: bool) -> None:
         )
 
 
+async def review_handoff_pending(session_id: str) -> bool:
+    """Read the durable handoff flag. The only read path for tutoring tools."""
+    if not session_id:
+        return False
+    try:
+        from deeptutor.services.session import get_session_store
+
+        session = await get_session_store().get_session(session_id)
+        preferences = (session or {}).get("preferences") or {}
+        return bool(preferences.get("mastery_review_handoff"))
+    except Exception:
+        logger.warning(
+            "Failed to read review handoff on session %s", session_id, exc_info=True
+        )
+        return False
+
+
 __all__ = [
     "PathBindingError",
     "leave_active_path",
     "rebind_active_path",
     "remember_mode_on_session",
     "remember_review_handoff",
+    "review_handoff_pending",
 ]

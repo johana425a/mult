@@ -1364,12 +1364,9 @@ class MasteryQuizTool(BaseTool):
             session_id = _resolve_session_id(kwargs)
             if session_id:
                 try:
-                    from deeptutor.services.session import get_session_store
+                    from deeptutor.capabilities.mastery.binding import review_handoff_pending
 
-                    session = await get_session_store().get_session(session_id)
-                    review_handoff = bool(
-                        (session or {}).get("preferences", {}).get("mastery_review_handoff")
-                    )
+                    review_handoff = await review_handoff_pending(session_id)
                 except Exception:
                     review_handoff = False
         logger.info(
