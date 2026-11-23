@@ -1382,13 +1382,13 @@ class MasteryQuizTool(BaseTool):
                 mode != "review"
                 and target is not None
                 and next_kp is not None
-                and target.id != next_kp.id
+                and target.id != next_kp.knowledge_point_id
                 and not is_mastered(progress, target)
             ):
                 return ToolResult(
                     content=(
                         f"Objective {target.name!r} is not next; the path gate requires "
-                        f"{next_kp.name!r} first. Call mastery_status and work that objective."
+                        f"{next_kp.knowledge_point_name!r} first. Call mastery_status and work that objective."
                     ),
                     success=False,
                 )

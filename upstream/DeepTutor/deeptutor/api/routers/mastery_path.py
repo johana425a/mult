@@ -836,11 +836,11 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
             if (
                 target is not None
                 and next_kp is not None
-                and target.id != next_kp.id
+                and target.id != next_kp.knowledge_point_id
                 and not learning_policy.is_mastered(progress, target)
             ):
-                objective_id = next_kp.id
-                objective_name = next_kp.name
+                objective_id = next_kp.knowledge_point_id
+                objective_name = next_kp.knowledge_point_name
     preferences = {
         "mastery_goal_id": path_id,
         "mastery_kind": kind,
