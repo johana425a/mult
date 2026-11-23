@@ -266,7 +266,9 @@ class MasteryLoopCapability:
                 state["quiz_awaiting_grade"] = False
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
-            elif tool_name == "mastery_explain":
+            elif tool_name in {"mastery_explain", "mastery_practice"}:
+                if tool_name == "mastery_practice":
+                    state["practice_posted"] = True
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
                 # question to keep open. Saying so in the state stops the quiz
@@ -348,6 +350,15 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if (
+            re.search(r"(变式|再练|同考点|practice)", str(context.user_message or ""), re.I)
+            and not state.get("practice_posted")
+            and not state.get("card_posted")
+        ):
+            return (
+                "This is a practice request. Call mastery_practice with one question "
+                "on the current objective; do not answer with a prose question."
+            )
         if state.get("quiz_awaiting_grade") and not _turn_has_graded(context):
             return (
                 "A question is still open on the card. Do not ask the learner "
