@@ -1651,7 +1651,8 @@ class MasteryExplainTool(BaseTool):
                 ToolParameter(
                     name="knowledge_point_id",
                     type="string",
-                    description="Objective id from mastery_status (verbatim).",
+                    description="Objective id from mastery_status (verbatim). Omit to use the next objective.",
+                    required=False,
                 ),
                 ToolParameter(
                     name="prompt",

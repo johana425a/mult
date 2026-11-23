@@ -19,13 +19,16 @@ test("review to study explains before quizzing", async ({ page }) => {
 
   const study = page.getByTestId("mastery-mode-study");
   if (await study.count()) {
-    if (await study.isDisabled()) {
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await page.waitForTimeout(5_000);
+    const alreadyStudy = (await study.getAttribute("aria-pressed")) === "true";
+    if (!alreadyStudy) {
+      if (await study.isDisabled()) {
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(5_000);
+      }
+      await expect(study).toBeEnabled({ timeout: 120_000 });
+      await study.click({ force: true });
+      await page.waitForTimeout(2_000);
     }
-    await expect(study).toBeEnabled({ timeout: 120_000 });
-    await study.click({ force: true });
-    await page.waitForTimeout(2_000);
   }
 
   const box = page.locator("textarea").first();
