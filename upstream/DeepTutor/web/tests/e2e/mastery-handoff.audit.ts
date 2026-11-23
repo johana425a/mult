@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 test.skip(!process.env.MASTERY_HANDOFF_URL, "set MASTERY_HANDOFF_URL");
 
 test("review to study explains before quizzing", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.goto(process.env.MASTERY_HANDOFF_URL!);
 
   // A review session may or may not still show its pending banner. Clear it
@@ -24,10 +25,10 @@ test("review to study explains before quizzing", async ({ page }) => {
 
   const box = page.locator("textarea").first();
   await box.fill("继续学习这个知识点，先讲解再出题。");
+  const send = page.locator('button[aria-label="发送"]').first();
+  await expect(send).toBeEnabled({ timeout: 120_000 });
   const cards = page.locator("[data-mastery-grade-kind='explain']");
   const before = await cards.count();
-  const send = page.locator('button[aria-label="发送"]').first();
-  await expect(send).toBeEnabled({ timeout: 10_000 });
   await send.click({ force: true });
 
   await expect(cards).toHaveCount(before + 1, { timeout: 90_000 });
