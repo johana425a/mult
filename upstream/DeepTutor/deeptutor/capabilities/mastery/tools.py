@@ -1823,8 +1823,13 @@ class MasteryMicroDrillResultTool(BaseTool):
 
         await asyncio.to_thread(service.store.mutate, path_id, store)
         remaining = sum(1 for row in (progress.micro_drill_queue or []) if not row.get("covered"))
+        remaining_after = max(0, remaining - 1)
+        if remaining_after == 0:
+            summary = " All queued points are covered. Review the ones still marked incorrect."
+        else:
+            summary = f" Remaining: {remaining_after}"
         return ToolResult(
-            content=("Correct." if correct else "Not yet correct.") + f" Remaining: {max(0, remaining - 1)}",
+            content=("Correct." if correct else "Not yet correct.") + summary,
             metadata={"mastery_micro_drill": {"point_id": point_id, "correct": correct}},
         )
 

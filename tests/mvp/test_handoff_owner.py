@@ -139,6 +139,12 @@ def main() -> int:
     assert result.success and progress.micro_drill_queue[0]["covered"] is True, (result.content, progress.micro_drill_queue)
     assert progress.micro_drill_queue[0]["correct"] is False
     assert progress.micro_drill_queue[1]["covered"] is False
+    final = asyncio.run(
+        MasteryMicroDrillResultTool().execute(
+            _mastery_path_id="p1", point_id=queue[1]["point_id"], answer="B"
+        )
+    )
+    assert "All queued points are covered" in final.content
     print("HANDOFF OWNER PASS")
     return 0
 
