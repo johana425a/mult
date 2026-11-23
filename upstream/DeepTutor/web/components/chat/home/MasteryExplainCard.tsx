@@ -206,6 +206,15 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             {t("Micro drill progress", { defaultValue: "错点补救" })} {progress}
           </div>
         ) : null}
+        {progress && pointId && submitted ? (
+          <button
+            type="button"
+            onClick={() => onSubmit("请用 mastery_micro_drill 继续下一个错点。")}
+            className="mb-2 rounded-md border border-[var(--border)] px-2.5 py-1 font-sans text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+          >
+            {t("Next error point", { defaultValue: "继续下一个错点" })}
+          </button>
+        ) : null}
         {/* A normal ask is one inline paragraph. A read-only reteach block is
             full Markdown (headings, steps, tables), so it needs the block
             renderer or every newline collapses into one run-on paragraph. */}
