@@ -203,8 +203,33 @@ async def review_handoff_pending(session_id: str) -> bool:
         return False
 
 
+async def change_mode(
+    session_id: str,
+    path_id: str,
+    requested: str,
+    store: object,
+) -> bool:
+    """Apply a mode change once. Returns True for review -> study.
+
+    The API button and the ``mastery_mode`` tool both call this; neither writes
+    the mode or handoff preference directly.
+    """
+    from deeptutor.learning.service import LearningService
+    from deeptutor.services.session import get_session_store
+
+    session = await get_session_store().get_session(session_id) if session_id else None
+    previous = str(((session or {}).get("preferences") or {}).get("mastery_session_mode") or "")
+    transition = previous == "review" and requested == "study"
+    if transition and path_id:
+        await asyncio.to_thread(LearningService(store).abandon_active_question, path_id)
+    await remember_mode_on_session(session_id, requested)
+    await remember_review_handoff(session_id, transition)
+    return transition
+
+
 __all__ = [
     "PathBindingError",
+    "change_mode",
     "leave_active_path",
     "rebind_active_path",
     "remember_mode_on_session",

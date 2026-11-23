@@ -2806,24 +2806,6 @@ class MasteryModeTool(BaseTool):
         current = _mode_of(kwargs)
         service = _new_service()
         loop_state = kwargs.get("_mastery_loop_state")
-        if (
-            isinstance(loop_state, dict)
-            and current == "review"
-            and requested == "study"
-        ):
-            # Review just handed the learner to study. The first study card
-            # must teach; otherwise a refused review quiz silently turns into
-            # an exam on an untaught objective. Drop the old review card so
-            # the learner is not left with "A question is still waiting".
-            if service.store.get_active_interaction(path_id) is not None:
-                service.abandon_active_question(path_id)
-            loop_state["review_handoff_pending"] = True
-            loop_state["review_handoff_explained"] = False
-            session_id = _resolve_session_id(kwargs)
-            if session_id:
-                from deeptutor.capabilities.mastery.binding import remember_review_handoff
-
-                await remember_review_handoff(session_id, True)
         progress = _load_path(service, path_id)
         has_outline = progress is not None and any(
             module.knowledge_points for module in progress.modules
@@ -2835,12 +2817,16 @@ class MasteryModeTool(BaseTool):
         bind = kwargs.get("_bind_active_mode")
         if callable(bind):
             bind(requested)
-        # Two places, like a path switch: the live turn so the rest of it can
-        # use the new mode's tools, and the conversation so the next turn (and
-        # a reload) resumes in it.
-        from deeptutor.capabilities.mastery.binding import remember_mode_on_session
+        from deeptutor.capabilities.mastery.binding import change_mode
 
-        await remember_mode_on_session(_resolve_session_id(kwargs), requested)
+        transition = await change_mode(
+            _resolve_session_id(kwargs), path_id, requested, service.store
+        )
+        if isinstance(loop_state, dict) and transition:
+            # Review just handed the learner to study. The first study card
+            # must teach; the durable flag lives in session preferences.
+            loop_state["review_handoff_pending"] = True
+            loop_state["review_handoff_explained"] = False
         return _json_result(
             {
                 "status": "unchanged" if requested == current else "switched",
