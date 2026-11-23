@@ -9,15 +9,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "upstream" / "DeepTutor"))
 
 from deeptutor.capabilities.mastery.binding import (  # noqa: E402
+    change_mode,
     remember_review_handoff,
     review_handoff_pending,
 )
 import deeptutor.services.session as session_service  # noqa: E402
+import deeptutor.learning.service as learning_service  # noqa: E402
 
 
 class FakeStore:
     def __init__(self) -> None:
         self.preferences: dict = {}
+        self.abandoned: list[str] = []
 
     async def update_session_preferences(self, session_id: str, values: dict) -> bool:
         self.preferences.update(values)
@@ -26,15 +29,36 @@ class FakeStore:
     async def get_session(self, session_id: str) -> dict:
         return {"preferences": dict(self.preferences)}
 
+    def abandon_active_question(self, path_id: str) -> None:
+        self.abandoned.append(path_id)
+
+
+class FakeLearningService:
+    def __init__(self, store: FakeStore) -> None:
+        self.store = store
+
+    def abandon_active_question(self, path_id: str) -> None:
+        self.store.abandon_active_question(path_id)
+
 
 def main() -> int:
     store = FakeStore()
     session_service.get_session_store = lambda: store  # type: ignore[assignment]
+    learning_service.LearningService = FakeLearningService  # type: ignore[assignment]
 
     asyncio.run(remember_review_handoff("s1", True))
     assert asyncio.run(review_handoff_pending("s1")) is True
     asyncio.run(remember_review_handoff("s1", False))
     assert asyncio.run(review_handoff_pending("s1")) is False
+
+    store.preferences["mastery_session_mode"] = "review"
+    transition = asyncio.run(change_mode("s1", "path1", "study", store))
+    assert transition is True
+    assert store.abandoned == ["path1"]
+    assert store.preferences["mastery_session_mode"] == "study"
+    assert asyncio.run(review_handoff_pending("s1")) is True
+
+    assert asyncio.run(change_mode("s1", "path1", "study", store)) is False
     print("HANDOFF OWNER PASS")
     return 0
 
