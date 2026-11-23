@@ -505,7 +505,7 @@ class AgenticLoopPipeline:
             allow_user_override=not bool(context.metadata.get("reply_language_fixed")),
         )
 
-    def _trim_model_history(self, history: list[dict[str, Any]], max_chars: int = 60000 * 3) -> list[dict[str, Any]]:
+    def _trim_model_history(self, history: list[dict[str, Any]], max_chars: int = 30000 * 3) -> list[dict[str, Any]]:
         """Drop old card/tool payloads before they reach the provider."""
         kept: list[dict[str, Any]] = []
         used = 0
