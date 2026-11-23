@@ -681,8 +681,8 @@ def _load_path(service: LearningService, path_id: str) -> LearningProgress | Non
     return service.store.load(path_id)
 
 
-def _compact_status_map(map_payload: dict[str, Any]) -> dict[str, Any]:
-    """Drop map fields the tutor never reads, keeping IDs and status."""
+def _compact_status_map(map_payload: dict[str, Any], focus_kp_id: str) -> dict[str, Any]:
+    """Module totals plus only the current module's objectives."""
     modules = []
     for module in map_payload.get("modules", []):
         points = []
@@ -700,15 +700,18 @@ def _compact_status_map(map_payload: dict[str, Any]) -> dict[str, Any]:
             if point.get("deferred"):
                 row["deferred"] = True
             points.append(row)
-        modules.append(
-            {
-                "id": module.get("id", ""),
-                "name": module.get("name", ""),
-                "mastered": module.get("mastered", 0),
-                "total": module.get("total", 0),
-                "knowledge_points": points,
-            }
-        )
+        summary = {
+            "id": module.get("id", ""),
+            "name": module.get("name", ""),
+            "mastered": module.get("mastered", 0),
+            "total": module.get("total", 0),
+        }
+        if any(
+            point["id"] == focus_kp_id or point["id"].endswith(f"_{focus_kp_id}")
+            for point in points
+        ):
+            summary["knowledge_points"] = points
+        modules.append(summary)
     return {
         "counts": map_payload.get("counts", {}),
         "due_reviews": map_payload.get("due_reviews", 0),
@@ -717,17 +720,35 @@ def _compact_status_map(map_payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compact_status_extras(progress: LearningProgress) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
-    """Keep only non-default learning stages and non-empty visual requirements."""
+def _compact_status_extras(
+    progress: LearningProgress, focus_kp_id: str
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Keep only non-default stages and non-empty visuals for one module."""
     stages = {
         kp.id: learning_stage(progress, kp.id)
         for module in progress.modules
         for kp in module.knowledge_points
     }
-    stages = {key: value for key, value in stages.items() if value not in ("", "not_started", "new", "not_yet_covered")}
+    focus_full = next(
+        (
+            key
+            for key in stages
+            if key == focus_kp_id or key.endswith(f"_{focus_kp_id}")
+        ),
+        focus_kp_id,
+    )
+    module_prefix = focus_full.rsplit("_kp", 1)[0] if "_kp" in focus_full else ""
+    stages = {
+        key: value
+        for key, value in stages.items()
+        if value not in ("", "not_started", "new", "not_yet_covered")
+        and (not module_prefix or key.startswith(f"{module_prefix}_kp"))
+    }
     visuals = {}
     for module in progress.modules:
         for kp in module.knowledge_points:
+            if module_prefix and not kp.id.startswith(f"{module_prefix}_kp"):
+                continue
             required = kp.required_visual_tasks
             demonstrated = visual_achievements(progress, kp.id)
             if required or demonstrated:
@@ -995,16 +1016,18 @@ class MasteryStatusTool(BaseTool):
         from deeptutor.learning.token_ab import cohort_for, record_status
 
         cohort = cohort_for(str(kwargs.get("_session_id") or path_id))
+        next_item = next_objective(progress)
+        map_payload = map_summary(progress)
         payload = {
             "status": "active",
             "path_revision": progress.version,
             **identity,
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
-            "next": next_objective(progress).to_dict(),
+            "next": next_item.to_dict(),
             "map": (
-                map_summary(progress)
+                map_payload
                 if cohort == "control"
-                else _compact_status_map(map_summary(progress))
+                else _compact_status_map(map_payload, next_item.knowledge_point_id)
             ),
             **_profile_status(progress),
             "optimization_cohort": cohort,
@@ -1024,7 +1047,9 @@ class MasteryStatusTool(BaseTool):
                 for kp in module.knowledge_points
             }
         else:
-            compact_stages, compact_visuals = _compact_status_extras(progress)
+            compact_stages, compact_visuals = _compact_status_extras(
+                progress, next_item.knowledge_point_id
+            )
             if compact_stages:
                 payload["learning_stages"] = compact_stages
             if compact_visuals:
