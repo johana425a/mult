@@ -350,6 +350,11 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.get("review_handoff_pending") and not state.get("review_handoff_explained"):
+            return (
+                "Review has handed the learner to study. Call mastery_explain now; "
+                "do not retry mastery_quiz until the explanation card is posted."
+            )
         if (
             re.search(r"(变式|再练|同考点|practice)", str(context.user_message or ""), re.I)
             and not state.get("practice_posted")
