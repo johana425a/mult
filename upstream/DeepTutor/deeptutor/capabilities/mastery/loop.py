@@ -269,6 +269,8 @@ class MasteryLoopCapability:
             elif tool_name in {"mastery_explain", "mastery_practice", "mastery_micro_drill"}:
                 if tool_name in {"mastery_practice", "mastery_micro_drill"}:
                     state["practice_posted"] = True
+                if tool_name == "mastery_micro_drill":
+                    state["micro_drill_posted"] = True
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
                 # question to keep open. Saying so in the state stops the quiz
@@ -354,6 +356,14 @@ class MasteryLoopCapability:
             return (
                 "Review has handed the learner to study. Call mastery_explain now; "
                 "do not retry mastery_quiz until the explanation card is posted."
+            )
+        if (
+            re.search(r"(只补|错点|微练习)", str(context.user_message or ""), re.I)
+            and not state.get("micro_drill_posted")
+        ):
+            return (
+                "This is a queued micro-drill request. Call mastery_micro_drill; "
+                "mastery_practice is not a substitute."
             )
         if (
             re.search(r"(变式|再练|同考点|practice|微练习|错点)", str(context.user_message or ""), re.I)
