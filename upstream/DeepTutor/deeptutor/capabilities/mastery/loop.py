@@ -259,6 +259,7 @@ class MasteryLoopCapability:
             elif tool_name == "mastery_assess":
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
+                state["assessed_turn"] = getattr(context.runtime, "turn_id", "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_reteach":
@@ -283,6 +284,7 @@ class MasteryLoopCapability:
                     updated["_mastery_explain_already"] = True
                 else:
                     state["explain_requested"] = True
+                state["explain_posted_turn"] = getattr(context.runtime, "turn_id", "")
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
@@ -352,6 +354,16 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        turn_id = getattr(context.runtime, "turn_id", "")
+        if (
+            state.get("explain_posted_turn")
+            and state.get("explain_posted_turn") != turn_id
+            and state.get("assessed_turn") != turn_id
+        ):
+            return (
+                "The learner has answered the explanation card. Call mastery_assess "
+                "to grade that answer; do not pose a quiz in its place."
+            )
         if state.get("review_handoff_pending") and not state.get("review_handoff_explained"):
             return (
                 "Review has handed the learner to study. Call mastery_explain now; "
