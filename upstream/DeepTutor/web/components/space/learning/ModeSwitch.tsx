@@ -58,6 +58,7 @@ export function ModeSwitch({
           >
             <button
               type="button"
+              data-testid={`mastery-mode-${candidate}`}
               onClick={() => !active && onSelect(candidate)}
               disabled={disabled || active}
               aria-pressed={active}
