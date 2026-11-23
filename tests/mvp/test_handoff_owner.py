@@ -17,6 +17,8 @@ import deeptutor.services.session as session_service  # noqa: E402
 import deeptutor.learning.service as learning_service  # noqa: E402
 from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryExplainTool,
+    MasteryMicroDrillResultTool,
+    MasteryMicroDrillTool,
     MasteryNoteExplainedTool,
     MasteryPracticeTool,
     MasteryQuizTool,
@@ -102,6 +104,41 @@ def main() -> int:
     queue = _micro_drill_queue("定义|wrong|x\n构造|partial|y\n结论|correct|")
     assert [row["point"] for row in queue] == ["定义", "构造"]
     assert queue[0]["point_id"] != queue[1]["point_id"]
+
+    import deeptutor.capabilities.mastery.tools as mastery_tools
+    from types import SimpleNamespace
+
+    progress = LearningProgress.model_construct(
+        path_id="p1", micro_drill_queue=[dict(row) for row in queue]
+    )
+
+    class QueueStore:
+        def load(self, path_id):
+            return progress if path_id == "p1" else None
+
+        def mutate(self, path_id, fn):
+            tx = SimpleNamespace(progress=progress, touch=lambda: None)
+            fn(tx)
+            return progress
+
+    class QueueService:
+        store = QueueStore()
+
+    mastery_tools._new_service = lambda: QueueService()  # type: ignore[assignment]
+    drill = asyncio.run(
+        MasteryMicroDrillTool().execute(
+            _mastery_path_id="p1", question="哪个是定义？", expected_answer="B"
+        )
+    )
+    assert drill.success and drill.metadata["mastery_explain"]["progress"] == "1/2"
+    result = asyncio.run(
+        MasteryMicroDrillResultTool().execute(
+            _mastery_path_id="p1", point_id=queue[0]["point_id"], answer="A"
+        )
+    )
+    assert result.success and progress.micro_drill_queue[0]["covered"] is True, (result.content, progress.micro_drill_queue)
+    assert progress.micro_drill_queue[0]["correct"] is False
+    assert progress.micro_drill_queue[1]["covered"] is False
     print("HANDOFF OWNER PASS")
     return 0
 
