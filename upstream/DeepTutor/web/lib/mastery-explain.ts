@@ -59,6 +59,8 @@ export interface MasteryExplainData {
   kind?: string;
   /** Micro-drill queue progress, e.g. "2/5". */
   progress?: string;
+  /** Queue point id for a micro-drill result. */
+  pointId?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -109,6 +111,7 @@ export function readExplainCard(
   const knowledgePointId = text(raw.knowledge_point_id).trim();
   const kind = text(raw.kind).trim();
   const progress = text(raw.progress).trim();
+  const pointId = text(raw.point_id).trim();
   const rubric = text(raw.points).trim();
   const feedbackRaw = asRecord(raw.feedback);
   const feedback = feedbackRaw
@@ -157,5 +160,6 @@ export function readExplainCard(
     ...(feedback ? { feedback } : {}),
     ...(kind ? { kind } : {}),
     ...(progress ? { progress } : {}),
+    ...(pointId ? { pointId } : {}),
   };
 }

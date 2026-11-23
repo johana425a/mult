@@ -1780,6 +1780,7 @@ class MasteryMicroDrillTool(BaseTool):
                 "mastery_explain": {
                     "prompt": question,
                     "kind": "practice",
+                    "knowledge_point_id": str(kwargs.get("knowledge_point_id") or ""),
                     "point_id": item.get("point_id"),
                     "progress": f"{covered + 1}/{total}",
                 }
