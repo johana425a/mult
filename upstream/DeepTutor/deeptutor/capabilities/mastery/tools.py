@@ -1764,6 +1764,7 @@ class MasteryMicroDrillTool(BaseTool):
         options = [line.strip() for line in str(kwargs.get("options") or "").splitlines() if line.strip()]
 
         def store(tx):
+            tx.progress.pending_question = None
             for row in tx.progress.micro_drill_queue:
                 if row.get("point_id") == item.get("point_id"):
                     row["question"] = question
