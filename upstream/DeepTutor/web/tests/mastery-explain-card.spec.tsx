@@ -19,6 +19,7 @@ describe("MasteryExplainCard structured feedback", () => {
       <MasteryExplainCard
         prompt="fallback"
         focus={[]}
+        progress="2/5"
         readOnly
         feedback={{
           verdict: "wrong",
@@ -31,6 +32,9 @@ describe("MasteryExplainCard structured feedback", () => {
         onSubmit={() => undefined}
       />,
     );
+    expect(
+      screen.getByText((_, node) => node?.textContent === "Micro drill progress 2/5"),
+    ).toBeTruthy();
     expect(screen.getByText("EMB 用乳糖")).toBeTruthy();
     expect(screen.getByText("碳源")).toBeTruthy();
     expect(screen.getByText("Generate variant question")).toBeTruthy();

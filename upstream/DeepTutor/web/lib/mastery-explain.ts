@@ -57,6 +57,8 @@ export interface MasteryExplainData {
   feedback?: LearningFeedback;
   /** "reteach" renders as read-only knowledge explanation. */
   kind?: string;
+  /** Micro-drill queue progress, e.g. "2/5". */
+  progress?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -106,6 +108,7 @@ export function readExplainCard(
   const sourceFooter = text(raw.source_footer).trim();
   const knowledgePointId = text(raw.knowledge_point_id).trim();
   const kind = text(raw.kind).trim();
+  const progress = text(raw.progress).trim();
   const rubric = text(raw.points).trim();
   const feedbackRaw = asRecord(raw.feedback);
   const feedback = feedbackRaw
@@ -153,5 +156,6 @@ export function readExplainCard(
     ...(rubric ? { rubric } : {}),
     ...(feedback ? { feedback } : {}),
     ...(kind ? { kind } : {}),
+    ...(progress ? { progress } : {}),
   };
 }
