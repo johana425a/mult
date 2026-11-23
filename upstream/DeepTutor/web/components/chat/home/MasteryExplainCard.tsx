@@ -58,6 +58,8 @@ export interface MasteryExplainCardProps {
   rubric?: string;
   /** Structured feedback, rendered field by field. */
   feedback?: LearningFeedback;
+  /** Micro-drill queue progress, e.g. "2/5". */
+  progress?: string;
 }
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
@@ -70,6 +72,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   readOnly = false,
   rubric = "",
   feedback,
+  progress = "",
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -191,6 +194,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
+        {progress ? (
+          <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+            {t("Micro drill progress", { defaultValue: "错点补救" })} {progress}
+          </div>
+        ) : null}
         {/* A normal ask is one inline paragraph. A read-only reteach block is
             full Markdown (headings, steps, tables), so it needs the block
             renderer or every newline collapses into one run-on paragraph. */}

@@ -1208,6 +1208,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   readOnly={block.segment.data.kind === "reteach"}
                   rubric={block.segment.data.rubric}
                   feedback={block.segment.data.feedback}
+                  progress={block.segment.data.progress}
                   submitted={submittedExplains.has(block.key)}
                   onSubmit={(text) =>
                     submitExplain(
