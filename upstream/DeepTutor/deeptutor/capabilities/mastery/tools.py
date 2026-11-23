@@ -1749,6 +1749,11 @@ class MasteryMicroDrillTool(BaseTool):
             None,
         )
         if item is None:
+            if not queue:
+                return ToolResult(
+                    content="No micro-drill queue for this path; assess a wrong answer first.",
+                    success=False,
+                )
             return ToolResult(content="All queued error points are covered.", success=True)
         question, error = _normalize_explain_prompt(kwargs.get("question"))
         if error:
