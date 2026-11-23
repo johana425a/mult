@@ -9,6 +9,7 @@ from __future__ import annotations
 CARD_TOOL_NAMES: frozenset[str] = frozenset({
     "mastery_quiz",
     "mastery_explain",
+    "mastery_practice",
     "mastery_reteach",
     "mastery_assess",
 })

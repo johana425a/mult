@@ -23,6 +23,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     _source_revision,
 )
 from deeptutor.learning.models import LearningProgress  # noqa: E402
+from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES  # noqa: E402
 from deeptutor.tools.mastery_tool import MasteryPracticeTool as RegisteredPracticeTool  # noqa: E402
 
 
@@ -90,6 +91,7 @@ def main() -> int:
     practice = asyncio.run(MasteryPracticeTool().execute(prompt="练习？"))
     assert practice.success and practice.metadata["mastery_explain"]["kind"] == "practice"
     assert RegisteredPracticeTool is MasteryPracticeTool
+    assert "mastery_practice" in CARD_TOOL_NAMES
     print("HANDOFF OWNER PASS")
     return 0
 
