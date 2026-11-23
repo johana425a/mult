@@ -1375,10 +1375,7 @@ class MasteryQuizTool(BaseTool):
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
         progress = _load_path(_new_service(), path_id)
         if progress is not None and kp_id:
-            probe = progress.model_copy(deep=True)
-            probe.pending_question = None
-            probe.review_queue = []
-            next_kp = next_objective(probe)
+            next_kp = _learning_next(progress)
             target, _, _ = find_knowledge_point(progress, kp_id)
             mode = str(kwargs.get("_mastery_session_mode") or "").strip().lower()
             if (
@@ -1717,6 +1714,14 @@ class MasteryQuizTool(BaseTool):
             content=notice,
             metadata={"mastery_quiz": payload, QUESTION_CARD_KEY: card},
         )
+
+
+def _learning_next(progress: LearningProgress) -> Any:
+    """Path next for study: ignore a stale pending card and due reviews."""
+    probe = progress.model_copy(deep=True)
+    probe.pending_question = None
+    probe.review_queue = []
+    return next_objective(probe)
 
 
 def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
