@@ -60,6 +60,8 @@ export interface MasteryExplainCardProps {
   feedback?: LearningFeedback;
   /** Micro-drill queue progress, e.g. "2/5". */
   progress?: string;
+  /** Queue point id for a micro-drill result. */
+  pointId?: string;
 }
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
@@ -73,6 +75,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   rubric = "",
   feedback,
   progress = "",
+  pointId = "",
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -148,19 +151,23 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     // `Promise.resolve().then(() => onSubmit(...))` rather than passing the
     // call's result: a synchronous throw from the host would otherwise escape
     // the chain and leave the card stuck on "sending".
+    const payload = pointId
+      ? `请调用 mastery_micro_drill_result，point_id=${pointId}，answer=${answer}。不要重新出题。`
+      : answer;
     void Promise.resolve()
-      .then(() => onSubmit(answer))
+      .then(() => onSubmit(payload))
       .then(
         () => {
           setSent(true);
           setSending(false);
         },
-        () => {
+        (error) => {
+          console.error("mastery submit failed", error);
           setSending(false);
           setFailed(true);
         },
       );
-  }, [answer, locked, onSubmit]);
+  }, [answer, locked, onSubmit, pointId]);
 
   const handleQuickAction = useCallback(
     (prompt: string) => {

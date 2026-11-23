@@ -1209,6 +1209,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   rubric={block.segment.data.rubric}
                   feedback={block.segment.data.feedback}
                   progress={block.segment.data.progress}
+                  pointId={block.segment.data.pointId}
                   submitted={submittedExplains.has(block.key)}
                   onSubmit={(text) =>
                     submitExplain(
