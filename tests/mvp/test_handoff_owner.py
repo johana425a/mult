@@ -18,6 +18,7 @@ import deeptutor.learning.service as learning_service  # noqa: E402
 from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryExplainTool,
     MasteryNoteExplainedTool,
+    MasteryQuizTool,
 )
 from deeptutor.learning.models import LearningProgress  # noqa: E402
 
@@ -79,6 +80,8 @@ def main() -> int:
     explain_param = MasteryExplainTool().get_definition().parameters[0]
     assert explain_param.required is False
     assert "teaching_cache" in LearningProgress.model_fields
+    quiz_params = {p.name: p for p in MasteryQuizTool().get_definition().parameters}
+    assert "cached lesson" in quiz_params["teaching_text"].description
     print("HANDOFF OWNER PASS")
     return 0
 

@@ -1379,9 +1379,13 @@ class MasteryQuizTool(BaseTool):
                     "revision": int(tx.progress.version),
                     "text": cached_text,
                 }
+                tx.touch()
 
             try:
                 await asyncio.to_thread(service.store.mutate, path_id, remember)
+                progress = _load_path(service, path_id)
+                if progress is None:
+                    return _no_built_path_result("mastery_quiz")
             except Exception:
                 logger.debug("teaching cache write failed", exc_info=True)
         source_footer = ""
