@@ -920,10 +920,14 @@ export function MasteryStudy({
           </div>
 
           {topic.next.action === "answer_pending" && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]">
+            <div
+              data-testid="mastery-pending-banner"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
+            >
               <span>{t("A question is still waiting for your answer.")}</span>
               <button
                 type="button"
+                data-testid="mastery-skip-pending"
                 onClick={() => void skipPendingFromApi()}
                 disabled={skippingPending}
                 className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
