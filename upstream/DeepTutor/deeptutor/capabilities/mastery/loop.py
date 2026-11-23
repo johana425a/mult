@@ -292,6 +292,9 @@ class MasteryLoopCapability:
             updated["_mastery_explain_intent"] = bool(
                 re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
             )
+            updated["_mastery_micro_result_intent"] = bool(
+                re.search(r"mastery_micro_drill_result", str(context.user_message or ""), re.I)
+            )
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
                 context.extension("source_visual_evidence").get("image_hashes", [])
