@@ -828,6 +828,19 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
     objective_id = body.objective_id.strip()
     objective_name = body.objective_name.strip()
     kind = body.kind.strip().lower() or "study"
+    if kind == "study" and objective_id:
+        progress = LearningStore().load(path_id)
+        if progress is not None:
+            next_kp = learning_policy.next_objective(progress)
+            target, _, _ = learning_policy.find_knowledge_point(progress, objective_id)
+            if (
+                target is not None
+                and next_kp is not None
+                and target.id != next_kp.id
+                and not learning_policy.is_mastered(progress, target)
+            ):
+                objective_id = next_kp.id
+                objective_name = next_kp.name
     preferences = {
         "mastery_goal_id": path_id,
         "mastery_kind": kind,
