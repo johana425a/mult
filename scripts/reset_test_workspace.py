@@ -49,27 +49,34 @@ def _clear_mastery(db: Path) -> tuple[int, Path]:
     backup = _backup(db)
     connection = sqlite3.connect(db)
     try:
-        row = connection.execute(
-            "SELECT rowid, state_json FROM mastery_paths ORDER BY rowid LIMIT 1"
-        ).fetchone()
-        if row is None:
-            return 0, backup
-        state = json.loads(row[1])
-        state["pending_question"] = None
-        state["focus_objective_id"] = ""
-        state["focus_reason"] = ""
-        connection.execute(
-            "UPDATE mastery_paths SET state_json=? WHERE rowid=?",
-            (json.dumps(state, ensure_ascii=False, separators=(",", ":")), row[0]),
-        )
+        rows = connection.execute(
+            "SELECT rowid, state_json FROM mastery_paths ORDER BY rowid"
+        ).fetchall()
+        for rowid, raw in rows:
+            state = json.loads(raw)
+            state["pending_question"] = None
+            state["focus_objective_id"] = ""
+            state["focus_reason"] = ""
+            connection.execute(
+                "UPDATE mastery_paths SET state_json=? WHERE rowid=?",
+                (json.dumps(state, ensure_ascii=False, separators=(",", ":")), rowid),
+            )
         try:
             connection.execute("DELETE FROM mastery_interactions")
         except sqlite3.OperationalError:
             pass
         connection.commit()
-        return 1, backup
-    finally:
+        remaining = connection.execute("SELECT COUNT(*) FROM mastery_paths").fetchone()[0]
+        if remaining != len(rows):
+            raise RuntimeError("mastery paths disappeared during reset")
+        return len(rows), backup
+    except Exception:
         connection.close()
+        shutil.copy2(backup, db)
+        raise
+    finally:
+        if connection:
+            connection.close()
 
 
 def main() -> int:
