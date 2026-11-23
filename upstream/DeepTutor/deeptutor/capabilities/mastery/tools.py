@@ -681,7 +681,31 @@ def _load_path(service: LearningService, path_id: str) -> LearningProgress | Non
     return service.store.load(path_id)
 
 
-def _teaching_cache_key(progress: LearningProgress, kp_id: str) -> str:
+def _source_revision(service: Any, path_id: str, progress: LearningProgress, kp_id: str) -> str:
+    """Hash the topic sources that ground this objective."""
+    try:
+        topic = service.store.get_topic(path_id, progress=progress)
+        kp, _, _ = find_knowledge_point(progress, kp_id)
+        source_ids = set(getattr(kp, "topic_source_ids", []) or []) if kp else set()
+        rows = [
+            {
+                "id": source.id,
+                "label": source.label,
+                "excerpt": source.excerpt,
+            }
+            for source in getattr(topic, "sources", [])
+            if not source_ids or source.id in source_ids
+        ]
+        raw = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    except Exception:
+        logger.debug("source revision unavailable", exc_info=True)
+        return ""
+
+
+def _teaching_cache_key(
+    progress: LearningProgress, kp_id: str, source_revision: str = ""
+) -> str:
     """Stable cache key: objective definition, not mutable progress state."""
     kp, module_id, _ = find_knowledge_point(progress, kp_id)
     if kp is None:
@@ -693,6 +717,7 @@ def _teaching_cache_key(progress: LearningProgress, kp_id: str) -> str:
         "type": getattr(getattr(kp, "type", None), "value", getattr(kp, "type", "")),
         "prerequisites": list(getattr(kp, "prerequisite_ids", []) or []),
         "sources": list(getattr(kp, "topic_source_ids", []) or []),
+        "source_revision": source_revision,
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
@@ -1378,7 +1403,8 @@ class MasteryQuizTool(BaseTool):
             return _no_built_path_result("mastery_quiz")
         cache = getattr(progress, "teaching_cache", None) or {}
         cached = cache.get(kp_id) if isinstance(cache, dict) else None
-        source_key = _teaching_cache_key(progress, kp_id)
+        source_revision = _source_revision(service, path_id, progress, kp_id)
+        source_key = _teaching_cache_key(progress, kp_id, source_revision)
         if (
             not teaching_text
             and isinstance(cached, dict)

@@ -19,6 +19,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryExplainTool,
     MasteryNoteExplainedTool,
     MasteryQuizTool,
+    _source_revision,
 )
 from deeptutor.learning.models import LearningProgress  # noqa: E402
 
@@ -83,6 +84,7 @@ def main() -> int:
     assert LearningProgress.model_fields["teaching_cache"].default_factory is dict
     quiz_params = {p.name: p for p in MasteryQuizTool().get_definition().parameters}
     assert "cached lesson" in quiz_params["teaching_text"].description
+    assert callable(_source_revision)
     print("HANDOFF OWNER PASS")
     return 0
 
