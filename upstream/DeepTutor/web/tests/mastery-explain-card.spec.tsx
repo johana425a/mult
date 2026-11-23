@@ -33,6 +33,7 @@ describe("MasteryExplainCard structured feedback", () => {
     );
     expect(screen.getByText("EMB 用乳糖")).toBeTruthy();
     expect(screen.getByText("碳源")).toBeTruthy();
+    expect(screen.getByText("Generate variant question")).toBeTruthy();
     fireEvent.click(screen.getByText("Show variant question"));
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
   });
