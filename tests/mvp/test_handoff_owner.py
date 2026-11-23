@@ -15,6 +15,7 @@ from deeptutor.capabilities.mastery.binding import (  # noqa: E402
 )
 import deeptutor.services.session as session_service  # noqa: E402
 import deeptutor.learning.service as learning_service  # noqa: E402
+from deeptutor.capabilities.mastery.tools import MasteryNoteExplainedTool  # noqa: E402
 
 
 class FakeStore:
@@ -59,6 +60,17 @@ def main() -> int:
     assert asyncio.run(review_handoff_pending("s1")) is True
 
     assert asyncio.run(change_mode("s1", "path1", "study", store)) is False
+
+    note = asyncio.run(
+        MasteryNoteExplainedTool().execute(
+            _mastery_review_handoff=True,
+            _mastery_path_id="path1",
+            _mastery_session_mode="study",
+            knowledge_point_id="kp1",
+            summary="x",
+        )
+    )
+    assert note.success is False
     print("HANDOFF OWNER PASS")
     return 0
 

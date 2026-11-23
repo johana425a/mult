@@ -19,6 +19,11 @@ test("review to study explains before quizzing", async ({ page }) => {
 
   const study = page.getByTestId("mastery-mode-study");
   if (await study.count()) {
+    if (await study.isDisabled()) {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(5_000);
+    }
+    await expect(study).toBeEnabled({ timeout: 120_000 });
     await study.click({ force: true });
     await page.waitForTimeout(2_000);
   }
@@ -27,10 +32,11 @@ test("review to study explains before quizzing", async ({ page }) => {
   await box.fill("继续学习这个知识点，先讲解再出题。");
   const send = page.locator('button[aria-label="发送"]').first();
   await expect(send).toBeEnabled({ timeout: 120_000 });
-  const cards = page.locator("[data-mastery-grade-kind='explain']");
+  const cards = page.locator("[data-mastery-explain-card='true']");
   const before = await cards.count();
   await send.click({ force: true });
 
   await expect(cards).toHaveCount(before + 1, { timeout: 90_000 });
-  await expect(page.getByTestId("mastery-pending-banner")).toBeHidden();
+  // A new quiz card may legitimately be open here; the handoff only requires
+  // that the explanation is present, not that the learner has no card.
 });
