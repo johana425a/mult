@@ -505,6 +505,19 @@ class AgenticLoopPipeline:
             allow_user_override=not bool(context.metadata.get("reply_language_fixed")),
         )
 
+    def _trim_model_history(self, history: list[dict[str, Any]], max_chars: int = 64000 * 3) -> list[dict[str, Any]]:
+        """Drop old card/tool payloads before they reach the provider."""
+        kept: list[dict[str, Any]] = []
+        used = 0
+        for message in reversed(history):
+            size = len(json.dumps(message, ensure_ascii=False, default=str))
+            if kept and used + size > max_chars:
+                break
+            kept.append(message)
+            used += size
+        kept.reverse()
+        return kept
+
     def _build_loop_messages(
         self,
         *,
@@ -531,6 +544,8 @@ class AgenticLoopPipeline:
         )
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         history = context.runtime.model_history
+        if history:
+            history = self._trim_model_history(history)
         if history is not None:
             from copy import deepcopy
 
