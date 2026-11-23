@@ -15,7 +15,10 @@ from deeptutor.capabilities.mastery.binding import (  # noqa: E402
 )
 import deeptutor.services.session as session_service  # noqa: E402
 import deeptutor.learning.service as learning_service  # noqa: E402
-from deeptutor.capabilities.mastery.tools import MasteryNoteExplainedTool  # noqa: E402
+from deeptutor.capabilities.mastery.tools import (  # noqa: E402
+    MasteryExplainTool,
+    MasteryNoteExplainedTool,
+)
 
 
 class FakeStore:
@@ -71,6 +74,9 @@ def main() -> int:
         )
     )
     assert note.success is False
+
+    explain_param = MasteryExplainTool().get_definition().parameters[0]
+    assert explain_param.required is False
     print("HANDOFF OWNER PASS")
     return 0
 
