@@ -2801,6 +2801,7 @@ class MasteryModeTool(BaseTool):
             )
 
         current = _mode_of(kwargs)
+        service = _new_service()
         loop_state = kwargs.get("_mastery_loop_state")
         if (
             isinstance(loop_state, dict)
@@ -2820,7 +2821,6 @@ class MasteryModeTool(BaseTool):
                 from deeptutor.capabilities.mastery.binding import remember_review_handoff
 
                 await remember_review_handoff(session_id, True)
-        service = _new_service()
         progress = _load_path(service, path_id)
         has_outline = progress is not None and any(
             module.knowledge_points for module in progress.modules
