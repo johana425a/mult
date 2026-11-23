@@ -305,6 +305,7 @@ export type MessageSegment =
         sourceFooter?: string;
         knowledgePointId?: string;
         kind?: string;
+        progress?: string;
         rubric?: string;
         feedback?: {
           verdict: string;
