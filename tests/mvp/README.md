@@ -8,6 +8,26 @@ Scope: user journeys + state consistency, not "is the explanation good".
 python tests\mvp\test_smoke.py
 ```
 
+## Check review→study
+
+```powershell
+python tests\mvp\check_handoff.py `
+  --workspace "D:\path\to\test-workspace" `
+  --session "unified_..."
+```
+
+Exit code 0 means:
+
+```text
+mode=study
+review handoff cleared
+first knowledge tool=explain
+no quiz before explain
+pending=None
+```
+
+The checker is read-only; it never changes a session or mastery path.
+
 Uses only the standard library. Override the backend with:
 
 ```text
