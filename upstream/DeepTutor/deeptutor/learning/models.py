@@ -598,6 +598,8 @@ class LearningProgress(BaseModel):
     focus_objective_id: str = ""
     focus_reason: str = ""
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Reusable teaching text keyed by objective; revision invalidates it.
+    teaching_cache: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # A single outstanding question; grading reads its expected answer so the
     # model never has to recall it across turns.
     pending_question: PendingQuestion | None = None

@@ -1233,7 +1233,9 @@ class MasteryQuizTool(BaseTool):
                         "Optional learner-facing teaching for this quiz turn. Markdown is allowed "
                         "(headings, lists, tables, formulas), up to 20,000 characters. Put the "
                         "actual lesson here; do not include planning notes such as due_reviews, "
-                        "Next:, Ask:, Correct, or Pose. Do not write any free assistant prose."
+                        "Next:, Ask:, Correct, or Pose. Do not write any free assistant prose. "
+                        "If this objective was already taught at the same revision, omit this "
+                        "field and the engine reuses the cached lesson."
                     ),
                     required=False,
                 ),
@@ -1353,6 +1355,35 @@ class MasteryQuizTool(BaseTool):
         teaching_text, teaching_error = _normalize_teaching_text(kwargs.get("teaching_text"))
         if teaching_error:
             return ToolResult(content=teaching_error, success=False)
+        service = _new_service()
+        progress = _load_path(service, path_id)
+        if progress is None:
+            return _no_built_path_result("mastery_quiz")
+        cache = getattr(progress, "teaching_cache", None) or {}
+        cached = cache.get(kp_id) if isinstance(cache, dict) else None
+        if (
+            not teaching_text
+            and isinstance(cached, dict)
+            and int(cached.get("revision", -1)) == int(progress.version)
+        ):
+            teaching_text = str(cached.get("text") or "")
+        if teaching_text:
+            cached_text = teaching_text
+
+            def remember(tx):
+                store_cache = getattr(tx.progress, "teaching_cache", None)
+                if not isinstance(store_cache, dict):
+                    store_cache = {}
+                    tx.progress.teaching_cache = store_cache
+                store_cache[kp_id] = {
+                    "revision": int(tx.progress.version),
+                    "text": cached_text,
+                }
+
+            try:
+                await asyncio.to_thread(service.store.mutate, path_id, remember)
+            except Exception:
+                logger.debug("teaching cache write failed", exc_info=True)
         source_footer = ""
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         glossary_warnings: list[dict[str, str]] = []
@@ -1373,10 +1404,6 @@ class MasteryQuizTool(BaseTool):
         if q_type == "choice":
             options, expected = _shuffle_choice_options(options, expected, random.Random())
 
-        service = _new_service()
-        progress = _load_path(service, path_id)
-        if progress is None:
-            return _no_built_path_result("mastery_quiz")
         loop_state = kwargs.get("_mastery_loop_state")
         review_handoff = bool(kwargs.get("_mastery_review_handoff")) or (
             isinstance(loop_state, dict) and loop_state.get("review_handoff_pending")
