@@ -105,6 +105,39 @@ Prefer:
 
 This separates "not rendered" from "rendered but scrolled away".
 
+## 6b. Browser journey with Playwright
+
+Use the existing browser suite when the finding is a real user journey, not a
+pure state check.
+
+Working directory:
+
+```text
+.\upstream\DeepTutor\web
+```
+
+Run one journey:
+
+```powershell
+$env:MASTERY_HANDOFF_URL = "http://127.0.0.1:3000/learning/mastery/..."
+node node_modules\@playwright\test\cli.js test `
+  --project=ui-audit `
+  tests/e2e/mastery-handoff.audit.ts
+```
+
+Rules:
+
+```text
+a skipped test means "not run", never "passed"
+capture trace and screenshot on failure
+assert the same state in API/DB after the click
+if the selector is missing, report it; do not fall back to text matching
+```
+
+The brief given to `error-test` must name the URL, the spec file, the expected
+tool sequence, and the artifact directory.
+
+
 ## 7. Write the report
 
 Directory:
