@@ -27,7 +27,7 @@ $changed = @(
     'upstream\DeepTutor\deeptutor\api\routers\mastery_path.py'
 )
 
-Write-Host '1/4 py_compile'
+Write-Host '1/5 py_compile'
 $files = @()
 foreach ($rel in $changed) {
     $path = Join-Path $repo $rel
@@ -37,11 +37,15 @@ if ($files.Count -eq 0) { throw 'no backend files found' }
 & $python -m py_compile @files
 if ($LASTEXITCODE -ne 0) { throw 'py_compile failed' }
 
-Write-Host '2/4 source/mirror gate'
+Write-Host '2/5 change guard'
+& $python (Join-Path $repo 'scripts\change_guard.py') --staged
+if ($LASTEXITCODE -ne 0) { throw 'change guard failed: add an ADR or allow-multi reason' }
+
+Write-Host '3/5 source/mirror gate'
 & $python (Join-Path $app 'scripts\verify_frontend_sync.py') --source-only
 if ($LASTEXITCODE -ne 0) { throw 'frontend source gate failed' }
 
-Write-Host '3/4 API smoke'
+Write-Host '4/5 API smoke'
 $api = 'http://127.0.0.1:8011'
 $apiUp = $false
 try {
@@ -57,7 +61,7 @@ if ($apiUp) {
     Write-Host '   skipped (backend not running)'
 }
 
-Write-Host '4/4 optional frontend checks'
+Write-Host '5/5 optional frontend checks'
 if ($WithFrontend) {
     if (-not (Test-Path (Join-Path $web 'node_modules\vitest\vitest.mjs'))) {
         throw 'vitest not installed in _ui/src/web'
