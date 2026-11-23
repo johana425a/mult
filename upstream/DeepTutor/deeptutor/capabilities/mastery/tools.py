@@ -1775,6 +1775,11 @@ class MasteryMicroDrillTool(BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
+        if kwargs.get("_mastery_micro_result_intent"):
+            return ToolResult(
+                content="The learner submitted an answer. Call mastery_micro_drill_result; do not re-pose.",
+                success=False,
+            )
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
@@ -1849,12 +1854,17 @@ class MasteryMicroDrillResultTool(BaseTool):
         path_id = _resolve_path_id(kwargs)
         point_id = str(kwargs.get("point_id") or "").strip()
         answer = str(kwargs.get("answer") or "").strip().upper()[:2]
-        if not path_id or not point_id or not answer:
-            return ToolResult(content="point_id and answer are required.", success=False)
+        if not path_id or not answer:
+            return ToolResult(content="path_id and answer are required.", success=False)
         service = _new_service()
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_micro_drill_result")
+        if not point_id:
+            item = next((row for row in (progress.micro_drill_queue or []) if not row.get("covered")), None)
+            if item is None:
+                return ToolResult(content="No uncovered micro-drill point.", success=False)
+            point_id = str(item.get("point_id") or "")
         item = next((row for row in (progress.micro_drill_queue or []) if row.get("point_id") == point_id), None)
         if item is None:
             return ToolResult(content="Unknown micro-drill point.", success=False)
