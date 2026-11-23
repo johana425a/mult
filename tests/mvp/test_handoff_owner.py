@@ -20,6 +20,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryNoteExplainedTool,
     MasteryPracticeTool,
     MasteryQuizTool,
+    _micro_drill_queue,
     _source_revision,
 )
 from deeptutor.learning.models import LearningProgress  # noqa: E402
@@ -98,6 +99,9 @@ def main() -> int:
     assert "mastery_micro_drill" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill_result" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill" in CARD_TOOL_NAMES
+    queue = _micro_drill_queue("定义|wrong|x\n构造|partial|y\n结论|correct|")
+    assert [row["point"] for row in queue] == ["定义", "构造"]
+    assert queue[0]["point_id"] != queue[1]["point_id"]
     print("HANDOFF OWNER PASS")
     return 0
 

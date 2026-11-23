@@ -1697,6 +1697,23 @@ class MasteryQuizTool(BaseTool):
         )
 
 
+def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
+    """Build stable queue rows from rubric lines: point|status|correction."""
+    rows = []
+    for line in points.splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) >= 2 and cells[1].lower() in {"wrong", "partial", "missing"}:
+            rows.append(
+                {
+                    "point_id": hashlib.sha256(cells[0].encode("utf-8")).hexdigest()[:12],
+                    "point": cells[0],
+                    "priority": len(rows),
+                    "covered": False,
+                }
+            )
+    return rows
+
+
 class MasteryMicroDrillTool(BaseTool):
     """Serve one queued error point as a server-graded practice card."""
 
@@ -2577,16 +2594,7 @@ class MasteryAssessTool(BaseTool):
                         "status": cells[1],
                         "correction": cells[2] if len(cells) > 2 else "",
                     })
-            queue = [
-                {
-                    "point_id": hashlib.sha256(row["point"].encode("utf-8")).hexdigest()[:12],
-                    "point": row["point"],
-                    "priority": index,
-                    "covered": False,
-                }
-                for index, row in enumerate(rubric_rows)
-                if str(row.get("status") or "").lower() in {"wrong", "partial", "missing"}
-            ]
+            queue = _micro_drill_queue(points)
             if queue:
                 def remember_queue(tx):
                     tx.progress.micro_drill_queue = queue
