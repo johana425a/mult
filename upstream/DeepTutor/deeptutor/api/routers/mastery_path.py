@@ -1414,6 +1414,31 @@ async def generate_from_notebook(book_id: str, body: GenerateFromNotebookRequest
     }
 
 
+@router.post("/topics/{path_id}/micro-drill/result")
+async def submit_micro_drill_result(path_id: str, body: dict):
+    """Grade one micro-drill answer without entering the chat turn loop."""
+    _validate_book_id(path_id)
+    from deeptutor.capabilities.mastery.tools import MasteryMicroDrillResultTool
+
+    answer = str(body.get("answer") or "").strip()
+    point_id = str(body.get("point_id") or "").strip()
+    kp_id = str(body.get("knowledge_point_id") or "").strip()
+    result = await MasteryMicroDrillResultTool().execute(
+        _mastery_path_id=path_id,
+        knowledge_point_id=kp_id,
+        point_id=point_id,
+        answer=answer,
+    )
+    progress = await asyncio.to_thread(LearningStore().load, path_id)
+    queue = list(getattr(progress, "micro_drill_queue", []) or [])
+    return {
+        "success": result.success,
+        "content": result.content,
+        "covered": sum(1 for row in queue if row.get("covered")),
+        "total": len(queue),
+    }
+
+
 @router.post("/progress/{book_id}/generate-from-reading")
 async def generate_from_reading(book_id: str, body: GenerateFromReadingRequest):
     """Create a mastery curriculum from a private reading workspace."""

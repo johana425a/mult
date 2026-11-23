@@ -148,14 +148,28 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     if (locked || !answer) return;
     setSending(true);
     setFailed(false);
-    // `Promise.resolve().then(() => onSubmit(...))` rather than passing the
-    // call's result: a synchronous throw from the host would otherwise escape
-    // the chain and leave the card stuck on "sending".
-    const payload = progress
-      ? `请调用 mastery_micro_drill_result${pointId ? `，point_id=${pointId}` : ""}，answer=${answer}。不要重新出题。`
-      : answer;
+    const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
+    const submitDirect = async () => {
+      if (!progress || !pathId) {
+        const payload = progress
+          ? `请调用 mastery_micro_drill_result${pointId ? `，point_id=${pointId}` : ""}，answer=${answer}。不要重新出题。`
+          : answer;
+        await onSubmit(payload);
+        return;
+      }
+      const response = await fetch(
+        `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/result`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer }),
+        },
+      );
+      if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
+      await onSubmit("请用 mastery_micro_drill 继续下一个错点。");
+    };
     void Promise.resolve()
-      .then(() => onSubmit(payload))
+      .then(submitDirect)
       .then(
         () => {
           setSent(true);
@@ -167,7 +181,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           setFailed(true);
         },
       );
-  }, [answer, locked, onSubmit, pointId]);
+  }, [answer, locked, onSubmit, pointId, progress]);
 
   const handleQuickAction = useCallback(
     (prompt: string) => {
