@@ -309,7 +309,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                         : t("I understand, continue");
                   const prompt =
                     action === "micro_drill"
-                      ? "只补最关键的 1 个错点，请出一道 10 秒单选微练习。"
+                      ? "请用 mastery_micro_drill 补最关键的 1 个错点，出一道 10 秒单选微练习。"
                       : action === "variant"
                         ? "请用 mastery_practice 出一道同考点变式题，不要评分。"
                         : "我看懂了。请先跳过当前未答题，然后进入下一个目标，并直接出一道选择题；不要先讲解，也不要再出 explain 卡。";
