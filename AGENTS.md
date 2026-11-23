@@ -16,7 +16,7 @@
 
 Run every change through this loop, in order.
 
-1. **Read the decision records first.** Before touching code, read `docs/adr-*.md`. If the change contradicts an ADR, say which ADR and get a new decision before editing.
+1. **Read the decision records first.** Before touching code, read `docs/adr-*.md`. If the change contradicts an ADR, say which ADR and get a new decision before editing. When resuming a new session, also read `docs/project-memory.md` for durable preferences, commands, and decisions.
 2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes.
 3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
 4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
