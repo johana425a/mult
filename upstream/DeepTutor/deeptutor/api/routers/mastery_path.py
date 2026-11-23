@@ -831,7 +831,9 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
     if kind == "study" and objective_id:
         progress = LearningStore().load(path_id)
         if progress is not None:
-            next_kp = learning_policy.next_objective(progress)
+            probe = progress.model_copy(deep=True)
+            probe.pending_question = None
+            next_kp = learning_policy.next_objective(probe)
             target, _, _ = learning_policy.find_knowledge_point(progress, objective_id)
             if (
                 target is not None
