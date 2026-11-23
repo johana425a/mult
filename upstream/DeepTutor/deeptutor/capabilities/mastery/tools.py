@@ -1835,6 +1835,9 @@ class MasteryMicroDrillResultTool(BaseTool):
             summary = " All queued points are covered. Review the ones still marked incorrect."
         else:
             summary = f" Remaining: {remaining_after}"
+        end_turn = kwargs.get("_end_turn_on_card")
+        if callable(end_turn):
+            end_turn()
         return ToolResult(
             content=("Correct." if correct else "Not yet correct.") + summary,
             metadata={"mastery_micro_drill": {"point_id": point_id, "correct": correct}},
