@@ -206,7 +206,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             {t("Micro drill progress", { defaultValue: "错点补救" })} {progress}
           </div>
         ) : null}
-        {progress && pointId && submitted ? (
+        {progress && pointId && (submitted || progress.split("/")[0] === progress.split("/")[1]) ? (
           <button
             type="button"
             onClick={() => onSubmit("请用 mastery_micro_drill 继续下一个错点。")}
