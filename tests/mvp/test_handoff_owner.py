@@ -25,6 +25,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
 from deeptutor.learning.models import LearningProgress  # noqa: E402
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES  # noqa: E402
 from deeptutor.tools.mastery_tool import MasteryPracticeTool as RegisteredPracticeTool  # noqa: E402
+from deeptutor.tools.builtin_specs import BUILTIN_TOOL_SPEC_BY_NAME  # noqa: E402
 
 
 class FakeStore:
@@ -92,6 +93,7 @@ def main() -> int:
     assert practice.success and practice.metadata["mastery_explain"]["kind"] == "practice"
     assert RegisteredPracticeTool is MasteryPracticeTool
     assert "mastery_practice" in CARD_TOOL_NAMES
+    assert "mastery_practice" in BUILTIN_TOOL_SPEC_BY_NAME
     print("HANDOFF OWNER PASS")
     return 0
 
