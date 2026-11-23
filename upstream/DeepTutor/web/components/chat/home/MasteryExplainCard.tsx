@@ -157,8 +157,10 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         await onSubmit(payload);
         return;
       }
+      const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
+      const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
       const response = await fetch(
-        `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/result`,
+        `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/result${scope}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
