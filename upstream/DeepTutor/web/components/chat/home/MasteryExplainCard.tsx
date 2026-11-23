@@ -83,6 +83,18 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [showVariant, setShowVariant] = useState(false);
+  const [queueStatus, setQueueStatus] = useState<{ covered: number; total: number; complete: boolean } | null>(null);
+  useEffect(() => {
+    if (!progress) return;
+    const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
+    if (!pathId) return;
+    const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
+    const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
+    void fetch(`/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/status${scope}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => { if (data) setQueueStatus(data); })
+      .catch(() => undefined);
+  }, [progress]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
   const summaryDuplicatesAnswer =
@@ -228,9 +240,13 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
-        {progress ? (
+        {queueStatus?.complete ? (
           <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            {t("Micro drill progress", { defaultValue: "错点补救" })} {progress}
+            {t("All error points covered", { defaultValue: "全部错点已覆盖" })}
+          </div>
+        ) : progress ? (
+          <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+            {t("Micro drill progress", { defaultValue: "错点补救" })} {queueStatus ? `${queueStatus.covered}/${queueStatus.total}` : progress}
           </div>
         ) : null}
         {progress && (submitted || progress.split("/")[0] === progress.split("/")[1]) ? (

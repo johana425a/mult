@@ -1414,6 +1414,19 @@ async def generate_from_notebook(book_id: str, body: GenerateFromNotebookRequest
     }
 
 
+@router.get("/topics/{path_id}/micro-drill/status")
+async def micro_drill_status(path_id: str):
+    """Return the live micro-drill queue counts for this path."""
+    _validate_book_id(path_id)
+    progress = await asyncio.to_thread(LearningStore().load, path_id)
+    queue = list(getattr(progress, "micro_drill_queue", []) or [])
+    return {
+        "covered": sum(1 for row in queue if row.get("covered")),
+        "total": len(queue),
+        "complete": bool(queue) and all(row.get("covered") for row in queue),
+    }
+
+
 @router.post("/topics/{path_id}/micro-drill/result")
 async def submit_micro_drill_result(path_id: str, body: dict):
     """Grade one micro-drill answer without entering the chat turn loop."""
