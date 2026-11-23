@@ -77,10 +77,12 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [showVariant, setShowVariant] = useState(false);
+  const summaryText = feedback?.summary ?? "";
+  const answerText = feedback?.correctAnswer ?? "";
   const summaryDuplicatesAnswer =
-    Boolean(feedback?.summary && feedback?.correctAnswer) &&
-    feedback.summary.replace(/\s+/g, " ").trim() ===
-      feedback.correctAnswer.replace(/\s+/g, " ").trim();
+    Boolean(summaryText && answerText) &&
+    summaryText.replace(/\s+/g, " ").trim() ===
+      answerText.replace(/\s+/g, " ").trim();
   const textareaId = useId();
   const explanationRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
