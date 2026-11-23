@@ -289,6 +289,9 @@ class MasteryLoopCapability:
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
+            updated["_mastery_explain_intent"] = bool(
+                re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
+            )
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
                 context.extension("source_visual_evidence").get("image_hashes", [])

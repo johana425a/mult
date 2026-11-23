@@ -1369,6 +1369,11 @@ class MasteryQuizTool(BaseTool):
         already = _card_already_result(kwargs)
         if already is not None:
             return already
+        if kwargs.get("_mastery_explain_intent"):
+            return ToolResult(
+                content="This is an explanation request. Call mastery_explain; do not pose a quiz.",
+                success=False,
+            )
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
