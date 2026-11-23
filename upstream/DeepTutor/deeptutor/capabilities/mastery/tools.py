@@ -681,6 +681,23 @@ def _load_path(service: LearningService, path_id: str) -> LearningProgress | Non
     return service.store.load(path_id)
 
 
+def _teaching_cache_key(progress: LearningProgress, kp_id: str) -> str:
+    """Stable cache key: objective definition, not mutable progress state."""
+    kp, module_id, _ = find_knowledge_point(progress, kp_id)
+    if kp is None:
+        return ""
+    payload = {
+        "module": module_id,
+        "id": kp.id,
+        "name": kp.name,
+        "type": getattr(getattr(kp, "type", None), "value", getattr(kp, "type", "")),
+        "prerequisites": list(getattr(kp, "prerequisite_ids", []) or []),
+        "sources": list(getattr(kp, "topic_source_ids", []) or []),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
 def _compact_status_map(map_payload: dict[str, Any], focus_kp_id: str) -> dict[str, Any]:
     """Module totals plus only the current module's objectives."""
     modules = []
@@ -1361,14 +1378,17 @@ class MasteryQuizTool(BaseTool):
             return _no_built_path_result("mastery_quiz")
         cache = getattr(progress, "teaching_cache", None) or {}
         cached = cache.get(kp_id) if isinstance(cache, dict) else None
+        source_key = _teaching_cache_key(progress, kp_id)
         if (
             not teaching_text
             and isinstance(cached, dict)
-            and int(cached.get("revision", -1)) == int(progress.version)
+            and source_key
+            and str(cached.get("source_key") or "") == source_key
         ):
             teaching_text = str(cached.get("text") or "")
         if teaching_text:
             cached_text = teaching_text
+            cache_key = source_key
 
             def remember(tx):
                 store_cache = getattr(tx.progress, "teaching_cache", None)
@@ -1376,7 +1396,7 @@ class MasteryQuizTool(BaseTool):
                     store_cache = {}
                     tx.progress.teaching_cache = store_cache
                 store_cache[kp_id] = {
-                    "revision": int(tx.progress.version),
+                    "source_key": cache_key,
                     "text": cached_text,
                 }
                 tx.touch()
