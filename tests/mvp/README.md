@@ -28,6 +28,21 @@ pending=None
 
 The checker is read-only; it never changes a session or mastery path.
 
+## Check a skipped question
+
+```powershell
+python tests\mvp\check_pending.py `
+  --workspace "D:\path\to\test-workspace" `
+  --session "unified_..."
+```
+
+Exit code 0 means:
+
+```text
+mastery_skip_question ran
+pending_question=None
+```
+
 Uses only the standard library. Override the backend with:
 
 ```text
