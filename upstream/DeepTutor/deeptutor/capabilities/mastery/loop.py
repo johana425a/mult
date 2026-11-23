@@ -356,7 +356,7 @@ class MasteryLoopCapability:
                 "do not retry mastery_quiz until the explanation card is posted."
             )
         if (
-            re.search(r"(变式|再练|同考点|practice)", str(context.user_message or ""), re.I)
+            re.search(r"(变式|再练|同考点|practice|微练习|错点)", str(context.user_message or ""), re.I)
             and not state.get("practice_posted")
             and not state.get("card_posted")
         ):
