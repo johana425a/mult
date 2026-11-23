@@ -1374,24 +1374,13 @@ class MasteryQuizTool(BaseTool):
             return _no_path_result()
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
         progress = _load_path(_new_service(), path_id)
-        if progress is not None and kp_id:
-            next_kp = _learning_next(progress)
-            target, _, _ = find_knowledge_point(progress, kp_id)
-            mode = str(kwargs.get("_mastery_session_mode") or "").strip().lower()
-            if (
-                mode != "review"
-                and target is not None
-                and next_kp is not None
-                and target.id != next_kp.knowledge_point_id
-                and not is_mastered(progress, target)
-            ):
-                return ToolResult(
-                    content=(
-                        f"Objective {target.name!r} is not next; the path gate requires "
-                        f"{next_kp.knowledge_point_name!r} first. Call mastery_status and work that objective."
-                    ),
-                    success=False,
-                )
+        gate_error = _next_gate_error(
+            progress,
+            kp_id,
+            str(kwargs.get("_mastery_session_mode") or "").strip().lower(),
+        ) if progress is not None else None
+        if gate_error:
+            return ToolResult(content=gate_error, success=False)
         if _remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id):
             return ToolResult(
                 content="This objective has an untaught wrong attempt; deliver mastery_reteach before posing another question.",
@@ -1722,6 +1711,25 @@ def _learning_next(progress: LearningProgress) -> Any:
     probe.pending_question = None
     probe.review_queue = []
     return next_objective(probe)
+
+
+def _next_gate_error(progress: LearningProgress, kp_id: str, mode: str = "") -> str | None:
+    """Return a refusal when a study target is behind the learning sequence."""
+    if mode == "review" or not kp_id:
+        return None
+    next_kp = _learning_next(progress)
+    target, _, _ = find_knowledge_point(progress, kp_id)
+    if (
+        target is not None
+        and next_kp is not None
+        and target.id != next_kp.knowledge_point_id
+        and not is_mastered(progress, target)
+    ):
+        return (
+            f"Objective {target.name!r} is not next; the path gate requires "
+            f"{next_kp.knowledge_point_name!r} first. Call mastery_status and work that objective."
+        )
+    return None
 
 
 def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
