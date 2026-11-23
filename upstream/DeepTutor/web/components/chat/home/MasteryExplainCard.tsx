@@ -76,6 +76,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [showVariant, setShowVariant] = useState(false);
+  const summaryDuplicatesAnswer =
+    Boolean(feedback?.summary && feedback?.correctAnswer) &&
+    feedback.summary.replace(/\s+/g, " ").trim() ===
+      feedback.correctAnswer.replace(/\s+/g, " ").trim();
   const textareaId = useId();
   const explanationRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -190,7 +195,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         {feedback ? (
           <div className="flex flex-col gap-3 pb-16">
             <div ref={summaryRef} className="flex scroll-mt-24 flex-col gap-3">
-              {feedback.summary ? <MarkdownRenderer content={feedback.summary} /> : null}
+              {feedback.summary && !summaryDuplicatesAnswer ? <MarkdownRenderer content={feedback.summary} /> : null}
               {feedback.correctAnswer ? (
                 <div className="rounded-md border border-[var(--border)] px-3 py-2">
                   <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -253,10 +258,22 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             ) : null}
             {feedback.variantQuestion ? (
               <div>
-                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Variant question")}
-                </div>
-                <MarkdownRenderer content={feedback.variantQuestion} />
+                {showVariant ? (
+                  <>
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                      {t("Variant question")}
+                    </div>
+                    <MarkdownRenderer content={feedback.variantQuestion} />
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowVariant(true)}
+                    className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+                  >
+                    {t("Show variant question", { defaultValue: "查看变式题" })}
+                  </button>
+                )}
               </div>
             ) : null}
             {feedback.nextActions?.length && !submitted ? (
