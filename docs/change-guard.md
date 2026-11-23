@@ -34,8 +34,10 @@ first. The ADR does not need to be long; it needs to name the single owner.
 
 ## Mechanical guard
 
-`scripts/change_guard.py` fails a staged change when it touches more than three
-source files and no ADR was added or changed.
+`scripts/change_guard.py` enforces two things for staged changes:
+
+1. source files changed, but no test file changed → FAIL;
+2. more than three source files and no ADR → FAIL.
 
 ```powershell
 python scripts\change_guard.py --staged
@@ -44,6 +46,7 @@ python scripts\change_guard.py --staged
 Override only with a written reason:
 
 ```powershell
+python scripts\change_guard.py --staged --allow-no-test "copy-only change"
 python scripts\change_guard.py --staged --allow-multi "mechanical rename, no behavior change"
 ```
 

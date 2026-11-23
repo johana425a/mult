@@ -39,6 +39,7 @@ def main() -> int:
     group.add_argument("--staged", action="store_true")
     group.add_argument("--base")
     parser.add_argument("--allow-multi", default="")
+    parser.add_argument("--allow-no-test", default="")
     args = parser.parse_args()
 
     files = changed_files(args.staged, args.base or "HEAD")
@@ -48,10 +49,19 @@ def main() -> int:
         if path.startswith(SOURCE_PREFIXES)
         and not any(marker in path for marker in TEST_MARKERS)
     ]
+    tests = [path for path in files if any(marker in path for marker in TEST_MARKERS)]
     adrs = [path for path in files if path.startswith("docs/adr-") and path.endswith(".md")]
 
+    if source and not tests and not args.allow_no_test.strip():
+        print("change guard FAIL")
+        print(f"source files changed: {len(source)}, tests changed: 0")
+        for path in source:
+            print(f"  {path}")
+        print("Add a contract test, or pass --allow-no-test with a reason.")
+        return 1
+
     if len(source) <= 3 or adrs or args.allow_multi.strip():
-        print(f"change guard PASS ({len(source)} source files)")
+        print(f"change guard PASS ({len(source)} source files, {len(tests)} tests)")
         return 0
 
     print("change guard FAIL")
