@@ -1373,6 +1373,25 @@ class MasteryQuizTool(BaseTool):
         if not path_id:
             return _no_path_result()
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+        progress = _load_path(_new_service(), path_id)
+        if progress is not None and kp_id:
+            next_kp = next_objective(progress)
+            target, _, _ = find_knowledge_point(progress, kp_id)
+            mode = str(kwargs.get("_mastery_session_mode") or "").strip().lower()
+            if (
+                mode != "review"
+                and target is not None
+                and next_kp is not None
+                and target.id != next_kp.id
+                and not is_mastered(progress, target)
+            ):
+                return ToolResult(
+                    content=(
+                        f"Objective {target.name!r} is not next; the path gate requires "
+                        f"{next_kp.name!r} first. Call mastery_status and work that objective."
+                    ),
+                    success=False,
+                )
         if _remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id):
             return ToolResult(
                 content="This objective has an untaught wrong attempt; deliver mastery_reteach before posing another question.",
