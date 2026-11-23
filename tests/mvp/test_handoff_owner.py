@@ -23,9 +23,11 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryPracticeTool,
     MasteryQuizTool,
     _micro_drill_queue,
+    _learning_next,
     _source_revision,
 )
 from deeptutor.learning.models import LearningProgress  # noqa: E402
+from deeptutor.learning.models import KnowledgePoint, LearningModule, KnowledgeType  # noqa: E402
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES  # noqa: E402
 from deeptutor.tools.mastery_tool import MasteryPracticeTool as RegisteredPracticeTool  # noqa: E402
 from deeptutor.tools.builtin_specs import BUILTIN_TOOL_SPEC_BY_NAME  # noqa: E402
@@ -101,6 +103,18 @@ def main() -> int:
     assert "mastery_micro_drill" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill_result" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill" in CARD_TOOL_NAMES
+    kp1 = KnowledgePoint.model_construct(id="kp1", name="reviewed", type=KnowledgeType.CONCEPT, module_id="m1")
+    kp2 = KnowledgePoint.model_construct(id="kp2", name="sugar methods", type=KnowledgeType.CONCEPT, module_id="m1")
+    module = LearningModule.model_construct(id="m1", name="M", order=0, knowledge_points=[kp1, kp2])
+    progress = LearningProgress.model_construct(
+        book_id="p1",
+        modules=[module],
+        mastery_levels={"kp1": 1.0, "kp2": 0.5},
+        qualitative_mastery={"kp1": True},
+        review_queue=[{"knowledge_point_id": "kp1"}],
+        pending_question={"knowledge_point_id": "kp3"},
+    )
+    assert _learning_next(progress).knowledge_point_id == "kp2"
     queue = _micro_drill_queue("定义|wrong|x\n构造|partial|y\n结论|correct|")
     assert [row["point"] for row in queue] == ["定义", "构造"]
     assert queue[0]["point_id"] != queue[1]["point_id"]
