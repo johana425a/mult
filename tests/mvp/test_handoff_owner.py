@@ -27,6 +27,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     _next_gate_error,
     _source_revision,
 )
+from deeptutor.services.session.context_builder import ContextBuilder  # noqa: E402
 from deeptutor.learning.models import LearningProgress  # noqa: E402
 from deeptutor.learning.models import KnowledgePoint, LearningModule, KnowledgeType  # noqa: E402
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES  # noqa: E402
@@ -104,6 +105,11 @@ def main() -> int:
     assert "mastery_micro_drill" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill_result" in BUILTIN_TOOL_SPEC_BY_NAME
     assert "mastery_micro_drill" in CARD_TOOL_NAMES
+    from types import SimpleNamespace
+    budget = ContextBuilder(None)._history_budget(  # type: ignore[arg-type]
+        SimpleNamespace(context_window=1_048_576, model="deepseek-flash", max_tokens=None)
+    )
+    assert budget <= 65_536
     kp1 = KnowledgePoint.model_construct(id="kp1", name="reviewed", type=KnowledgeType.CONCEPT, module_id="m1")
     kp2 = KnowledgePoint.model_construct(id="kp2", name="sugar methods", type=KnowledgeType.CONCEPT, module_id="m1")
     kp3 = KnowledgePoint.model_construct(id="kp3", name="triglycerides", type=KnowledgeType.CONCEPT, module_id="m1")
