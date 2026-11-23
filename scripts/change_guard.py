@@ -17,7 +17,7 @@ SOURCE_PREFIXES = (
     "upstream/DeepTutor/deeptutor/",
     "upstream/DeepTutor/web/",
 )
-TEST_MARKERS = ("/tests/", "/test/", ".spec.", ".test.")
+TEST_MARKERS = ("/tests/", "tests/", "/test/", ".spec.", ".test.")
 
 
 def _git(*args: str) -> list[str]:
