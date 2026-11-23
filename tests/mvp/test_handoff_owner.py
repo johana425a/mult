@@ -19,6 +19,7 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryExplainTool,
     MasteryNoteExplainedTool,
 )
+from deeptutor.learning.models import LearningProgress  # noqa: E402
 
 
 class FakeStore:
@@ -77,6 +78,7 @@ def main() -> int:
 
     explain_param = MasteryExplainTool().get_definition().parameters[0]
     assert explain_param.required is False
+    assert "teaching_cache" in LearningProgress.model_fields
     print("HANDOFF OWNER PASS")
     return 0
 
