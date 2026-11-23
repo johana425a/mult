@@ -99,6 +99,7 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_status",
     "mastery_quiz",
     "mastery_explain",
+    "mastery_practice",
     "mastery_reteach",
     "mastery_note_explained",
     "mastery_grade",
@@ -1691,6 +1692,55 @@ class MasteryQuizTool(BaseTool):
         return ToolResult(
             content=notice,
             metadata={"mastery_quiz": payload, QUESTION_CARD_KEY: card},
+        )
+
+
+class MasteryPracticeTool(BaseTool):
+    """Pose a non-graded practice question. Never mutates mastery state."""
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="mastery_practice",
+            description=(
+                "Pose one same-objective practice question. Use this for 变式题/再练一道/"
+                "同考点练习. It renders a question card and never grades, changes mastery, "
+                "focus, pending, or the review queue. Do not answer with prose."
+            ),
+            parameters=[
+                ToolParameter(
+                    name="knowledge_point_id",
+                    type="string",
+                    description="Objective id; omit to use the current focus.",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="prompt",
+                    type="string",
+                    description="The practice question shown on the card.",
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        prompt, error = _normalize_explain_prompt(kwargs.get("prompt"))
+        if error:
+            return ToolResult(content=error, success=False)
+        path_id = _resolve_path_id(kwargs)
+        kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+        if path_id and not kp_id:
+            progress = _load_path(_new_service(), path_id)
+            if progress is not None:
+                kp_id = str(getattr(next_objective(progress), "id", "") or "")
+        return ToolResult(
+            content="练习卡已显示；这是练习，不计入掌握度。",
+            metadata={
+                "mastery_explain": {
+                    "prompt": prompt,
+                    "kind": "practice",
+                    "knowledge_point_id": kp_id,
+                    "points": "",
+                }
+            },
         )
 
 
@@ -3781,6 +3831,7 @@ MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryNoteExplainedTool,
     MasteryQuizTool,
     MasteryExplainTool,
+    MasteryPracticeTool,
     MasteryReteachTool,
     MasteryGradeTool,
     MasterySkipQuestionTool,
@@ -3810,6 +3861,7 @@ __all__ = [
     "MasteryPathsTool",
     "MasteryModeTool",
     "MasteryNoteExplainedTool",
+    "MasteryPracticeTool",
     "MasteryProfileTool",
     "MasteryQuizTool",
     "MasteryRepairQuestionTool",

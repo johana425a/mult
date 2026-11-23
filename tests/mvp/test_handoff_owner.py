@@ -18,6 +18,7 @@ import deeptutor.learning.service as learning_service  # noqa: E402
 from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryExplainTool,
     MasteryNoteExplainedTool,
+    MasteryPracticeTool,
     MasteryQuizTool,
     _source_revision,
 )
@@ -85,6 +86,8 @@ def main() -> int:
     quiz_params = {p.name: p for p in MasteryQuizTool().get_definition().parameters}
     assert "cached lesson" in quiz_params["teaching_text"].description
     assert callable(_source_revision)
+    practice = asyncio.run(MasteryPracticeTool().execute(prompt="练习？"))
+    assert practice.success and practice.metadata["mastery_explain"]["kind"] == "practice"
     print("HANDOFF OWNER PASS")
     return 0
 
