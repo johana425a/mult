@@ -85,6 +85,7 @@ def main() -> int:
     explain_param = MasteryExplainTool().get_definition().parameters[0]
     assert explain_param.required is False
     assert "teaching_cache" in LearningProgress.model_fields
+    assert "micro_drill_queue" in LearningProgress.model_fields
     assert LearningProgress.model_fields["teaching_cache"].default_factory is dict
     quiz_params = {p.name: p for p in MasteryQuizTool().get_definition().parameters}
     assert "cached lesson" in quiz_params["teaching_text"].description

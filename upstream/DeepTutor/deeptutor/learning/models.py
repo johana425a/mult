@@ -600,6 +600,8 @@ class LearningProgress(BaseModel):
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Reusable teaching text keyed by objective; revision invalidates it.
     teaching_cache: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Practice-only queue for uncovered micro-drill points.
+    micro_drill_queue: list[dict[str, Any]] = Field(default_factory=list)
     # A single outstanding question; grading reads its expected answer so the
     # model never has to recall it across turns.
     pending_question: PendingQuestion | None = None
