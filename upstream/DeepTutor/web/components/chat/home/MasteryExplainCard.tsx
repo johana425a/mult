@@ -151,8 +151,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     // `Promise.resolve().then(() => onSubmit(...))` rather than passing the
     // call's result: a synchronous throw from the host would otherwise escape
     // the chain and leave the card stuck on "sending".
-    const payload = pointId
-      ? `请调用 mastery_micro_drill_result，point_id=${pointId}，answer=${answer}。不要重新出题。`
+    const payload = progress
+      ? `请调用 mastery_micro_drill_result${pointId ? `，point_id=${pointId}` : ""}，answer=${answer}。不要重新出题。`
       : answer;
     void Promise.resolve()
       .then(() => onSubmit(payload))
