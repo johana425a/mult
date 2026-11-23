@@ -1383,6 +1383,12 @@ class MasteryQuizTool(BaseTool):
         if review_handoff and not (
             isinstance(loop_state, dict) and loop_state.get("review_handoff_explained")
         ):
+            if isinstance(loop_state, dict):
+                # The quiz never ran; leaving quiz_requested set made the
+                # finish guard demand a card that the handoff had just refused,
+                # which produced a long retry loop and CAPABILITY_FINISH_REJECTED.
+                loop_state["quiz_requested"] = False
+                loop_state["quiz_awaiting_grade"] = False
             return ToolResult(
                 content=(
                     "Review just ended and this is the first study card. Explain "
