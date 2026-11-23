@@ -1860,6 +1860,10 @@ class MasteryMicroDrillResultTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_micro_drill_result")
+        if point_id:
+            current = next((row for row in (progress.micro_drill_queue or []) if row.get("point_id") == point_id), None)
+            if current is None or current.get("covered"):
+                point_id = ""
         if not point_id:
             item = next((row for row in (progress.micro_drill_queue or []) if not row.get("covered")), None)
             if item is None:
