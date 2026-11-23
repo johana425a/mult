@@ -17,7 +17,7 @@
 Run every change through this loop, in order.
 
 1. **Read the decision records first.** Before touching code, read `docs/adr-*.md`. If the change contradicts an ADR, say which ADR and get a new decision before editing. When resuming a new session, also read `docs/project-memory.md` for durable preferences, commands, and decisions.
-2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes.
+2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes. Before changing more than two source modules, follow `docs/change-guard.md` and add an ADR naming the single owner.
 3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
 4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
 5. **Hand verification to 错误测试.** Every fix and every test request goes to the `错误测试` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report. Follow `docs/error-test-protocol.md` for the four evidence layers, fixture labels, and report format; classify findings with `docs/failure-taxonomy.md`.
