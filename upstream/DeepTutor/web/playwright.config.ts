@@ -26,7 +26,7 @@ export default defineConfig({
         "**/e2e/turn-lifecycle.audit.ts",
         "**/e2e/multi-worker-turns.audit.ts",
       ],
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], channel: "msedge" },
     },
     {
       name: "critical-turns",
