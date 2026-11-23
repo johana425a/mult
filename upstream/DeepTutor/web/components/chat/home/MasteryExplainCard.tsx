@@ -190,6 +190,17 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     [disabled, onSubmit, sending],
   );
 
+  const autoContinued = useRef(false);
+  useEffect(() => {
+    if (!sent || !progress || autoContinued.current) return;
+    autoContinued.current = true;
+    const timer = setTimeout(
+      () => handleQuickAction("请用 mastery_micro_drill 继续下一个错点。"),
+      5000,
+    );
+    return () => clearTimeout(timer);
+  }, [sent, progress, handleQuickAction]);
+
   const status = done
     ? t("Submitted")
     : sending
@@ -209,8 +220,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         {progress && (submitted || progress.split("/")[0] === progress.split("/")[1]) ? (
           <button
             type="button"
-            onClick={() => onSubmit("请用 mastery_micro_drill 继续下一个错点。")}
-            className="mb-2 rounded-md border border-[var(--border)] px-2.5 py-1 font-sans text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+            disabled={locked}
+            onClick={() => handleQuickAction("请用 mastery_micro_drill 继续下一个错点。")}
+            className="mb-2 rounded-md border border-[var(--border)] px-2.5 py-1 font-sans text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
           >
             {t("Next error point", { defaultValue: "继续下一个错点" })}
           </button>
