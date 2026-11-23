@@ -34,9 +34,9 @@ TRUNCATION_GUARD_RATIO = 0.95
 # Keep the rolling-summary strategy, but bound its history plan, summary
 # output, and raw-rebuild eligibility threshold. The summary ceiling is also
 # constrained by the active generation limit when that setting is lower.
-MAX_HISTORY_PLAN_TOKENS = 131_072
-MAX_SUMMARY_OUTPUT_TOKENS = 16_384
-MAX_RAW_REBUILD_TOKENS = 131_072
+MAX_HISTORY_PLAN_TOKENS = 65_536
+MAX_SUMMARY_OUTPUT_TOKENS = 8_192
+MAX_RAW_REBUILD_TOKENS = 65_536
 
 
 # Planning allowance per image, not provider-reported usage. Counting encoded
