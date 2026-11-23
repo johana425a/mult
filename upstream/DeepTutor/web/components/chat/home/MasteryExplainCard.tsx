@@ -268,13 +268,25 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                     <MarkdownRenderer content={feedback.variantQuestion} />
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowVariant(true)}
-                    className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
-                  >
-                    {t("Show variant question", { defaultValue: "查看变式题" })}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowVariant(true)}
+                      className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+                    >
+                      {t("Show variant question", { defaultValue: "查看变式题" })}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled || sending}
+                      onClick={() =>
+                        onSubmit("请用 mastery_practice 出一道同考点变式题，不要评分。")
+                      }
+                      className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-40"
+                    >
+                      {t("Generate variant question", { defaultValue: "生成变式题" })}
+                    </button>
+                  </div>
                 )}
               </div>
             ) : null}
