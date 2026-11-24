@@ -1870,7 +1870,7 @@ class MasteryMicroDrillTool(BaseTool):
             options = [
                 f"{letter}. {body.strip()}"
                 for letter, body in re.findall(
-                    r"([A-D])[.)]\s*(.*?)(?=\s*[A-D][.)]\s*|$)",
+                    r"([A-D])(?:[.)、：:]|\s)\s*(.*?)(?=\s*[A-D](?:[.)、：:]|\s)\s*|$)",
                     question,
                     re.S,
                 )
