@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDiagnosticReport } from "../components/common/DiagnosticReporter";
+import { buildDiagnosticReport, groupToolRuns } from "../components/common/DiagnosticReporter";
 
 describe("buildDiagnosticReport", () => {
   it("extracts session and workspace from the URL", () => {
@@ -17,6 +17,14 @@ describe("buildDiagnosticReport", () => {
     expect(report.description).toBe("题卡没有出现");
     expect(report.consoleErrors).toEqual(["one", "two"]);
     expect(report.createdAt).toBe("2026-11-24T12:00:00.000Z");
+  });
+
+  it("keeps tool order and repeats", () => {
+    expect(groupToolRuns(["a", "a", "b", "a"])).toEqual([
+      { name: "a", count: 2 },
+      { name: "b", count: 1 },
+      { name: "a", count: 1 },
+    ]);
   });
 
   it("extracts session from the plain chat route", () => {

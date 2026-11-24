@@ -2,6 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+export interface ToolRun {
+  name: string;
+  count: number;
+}
+
+export function groupToolRuns(tools: string[]): ToolRun[] {
+  const runs: ToolRun[] = [];
+  for (const name of tools) {
+    if (runs.length && runs[runs.length - 1].name === name) {
+      runs[runs.length - 1].count += 1;
+    } else {
+      runs.push({ name, count: 1 });
+    }
+  }
+  return runs;
+}
+
 export interface DiagnosticReport {
   createdAt: string;
   url: string;
@@ -15,6 +32,7 @@ export interface DiagnosticReport {
   turnId?: string;
   turnStatus?: string;
   recentTools?: string[];
+  recentToolRuns?: ToolRun[];
 }
 
 export function buildDiagnosticReport(input: {
@@ -26,6 +44,7 @@ export function buildDiagnosticReport(input: {
   turnId?: string;
   turnStatus?: string;
   recentTools?: string[];
+  recentToolRuns?: ToolRun[];
   now?: Date;
 }): DiagnosticReport {
   const url = input.url ?? "";
@@ -57,6 +76,7 @@ export function buildDiagnosticReport(input: {
     turnId: input.turnId ?? "",
     turnStatus: input.turnStatus ?? "",
     recentTools: input.recentTools ?? [],
+    recentToolRuns: input.recentToolRuns ?? groupToolRuns(input.recentTools ?? []),
   };
 }
 
@@ -69,7 +89,8 @@ export default function DiagnosticReporter() {
     turn_id: string;
     status: string;
     tools: string[];
-  }>({ turn_id: "", status: "", tools: [] });
+    tool_runs: ToolRun[];
+  }>({ turn_id: "", status: "", tools: [], tool_runs: [] });
   const [screenshot, setScreenshot] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
 
@@ -106,6 +127,12 @@ export default function DiagnosticReporter() {
             turn_id: String(data.turn_id ?? ""),
             status: String(data.status ?? ""),
             tools: Array.isArray(data.tools) ? data.tools.map(String) : [],
+            tool_runs: Array.isArray(data.tool_runs)
+              ? data.tool_runs.map((run: { name?: unknown; count?: unknown }) => ({
+                  name: String(run.name ?? ""),
+                  count: Number(run.count ?? 1),
+                }))
+              : [],
           });
         }
       })
@@ -124,6 +151,7 @@ export default function DiagnosticReporter() {
         turnId: diagnostics.turn_id,
         turnStatus: diagnostics.status,
         recentTools: diagnostics.tools,
+        recentToolRuns: diagnostics.tool_runs,
       }),
     [description, diagnostics, errors],
   );
@@ -184,6 +212,10 @@ export default function DiagnosticReporter() {
 
   const upload = useCallback(async () => {
     const sessionId = report.sessionId;
+    if (!report.description) {
+      setUploadStatus("请先写一句发生了什么，再上传");
+      return;
+    }
     if (!sessionId) {
       setUploadStatus("当前不在会话页，无法上传");
       return;
@@ -238,7 +270,13 @@ export default function DiagnosticReporter() {
             <div>session: {report.sessionId || "(未进入会话)"}</div>
             <div>workspace: {report.workspaceId || "(无)"}</div>
             <div>turn: {diagnostics.turn_id || "(无)"} {diagnostics.status}</div>
-            <div>tools: {diagnostics.tools.slice(0, 6).join(" → ") || "(无)"}</div>
+            <div>
+              tools:{" "}
+              {diagnostics.tool_runs
+                .slice(0, 6)
+                .map((run) => (run.count > 1 ? `${run.name} ×${run.count}` : run.name))
+                .join(" → ") || "(无)"}
+            </div>
             <div>errors: {report.consoleErrors.length}</div>
           </div>
           {screenshot ? (
