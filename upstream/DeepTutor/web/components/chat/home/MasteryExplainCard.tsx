@@ -180,7 +180,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ answer }),
+          body: JSON.stringify({ point_id: pointId || undefined, answer }),
         },
       );
       if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
