@@ -1460,7 +1460,10 @@ class MasteryQuizTool(BaseTool):
         if key_error:
             return ToolResult(content=key_error, success=False)
         if q_type == "choice":
-            from deeptutor.learning.question_contract import validate_question
+            from deeptutor.learning.question_contract import (
+                record_rejection,
+                validate_question,
+            )
 
             contract = validate_question(
                 prompt=question,
@@ -1469,6 +1472,12 @@ class MasteryQuizTool(BaseTool):
                 expected=expected,
             )
             if not contract.ok:
+                record_rejection(
+                    str(kwargs.get("_workspace_root") or ""),
+                    question_type="choice",
+                    code=contract.issues[0].code,
+                    message=contract.reason(),
+                )
                 return ToolResult(
                     content=(
                         "Question rejected by the quality contract: "
@@ -1926,7 +1935,10 @@ class MasteryMicroDrillTool(BaseTool):
             option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
             for index, option in enumerate(options[:4])
         ]
-        from deeptutor.learning.question_contract import validate_question
+        from deeptutor.learning.question_contract import (
+            record_rejection,
+            validate_question,
+        )
 
         contract = validate_question(
             prompt=question,
@@ -1935,6 +1947,12 @@ class MasteryMicroDrillTool(BaseTool):
             expected=expected,
         )
         if not contract.ok:
+            record_rejection(
+                str(kwargs.get("_workspace_root") or ""),
+                question_type="choice",
+                code=contract.issues[0].code,
+                message=contract.reason(),
+            )
             return ToolResult(
                 content=(
                     "Question rejected by the quality contract: "
@@ -2227,6 +2245,31 @@ class MasteryExplainTool(BaseTool):
         focus, focus_error = _normalize_explain_focus(kwargs.get("focus"))
         if focus_error:
             return ToolResult(content=focus_error, success=False)
+        card_kind = str(kwargs.get("kind") or "explain").strip().lower()
+        if card_kind not in {"explain", "restate", "chapter_test"}:
+            card_kind = "explain"
+        from deeptutor.learning.question_contract import (
+            infer_question_type,
+            record_rejection,
+            validate_question,
+        )
+
+        contract_type = infer_question_type(prompt)
+        contract = validate_question(prompt=prompt, question_type=contract_type)
+        if not contract.ok:
+            record_rejection(
+                str(kwargs.get("_workspace_root") or ""),
+                question_type=contract_type,
+                code=contract.issues[0].code,
+                message=contract.reason(),
+            )
+            return ToolResult(
+                content=(
+                    "Question rejected by the quality contract: "
+                    f"{contract.reason()} Rewrite it once, then stop."
+                ),
+                success=False,
+            )
 
         service = _new_service()
         progress = _load_path(service, path_id)
@@ -2270,10 +2313,7 @@ class MasteryExplainTool(BaseTool):
             "knowledge_point_id": kp_id,
             "prompt": prompt,
             "focus": focus,
-            "kind": str(kwargs.get("kind") or "explain").strip().lower()
-            if str(kwargs.get("kind") or "explain").strip().lower()
-            in {"explain", "restate", "chapter_test"}
-            else "explain",
+            "kind": card_kind,
         }
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         if workspace_root:
