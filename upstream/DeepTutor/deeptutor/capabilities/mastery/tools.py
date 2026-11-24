@@ -1688,6 +1688,10 @@ class MasteryQuizTool(BaseTool):
         )
         # Diagnostic only. The question itself travels in ``card``, so nothing
         # here restates it.
+        loop_state = kwargs.get("_mastery_loop_state")
+        if isinstance(loop_state, dict):
+            loop_state["quiz_requested"] = True
+            loop_state["quiz_awaiting_grade"] = True
         payload = {
             "status": "registered" if created else "already_pending",
             "path_revision": progress.version,

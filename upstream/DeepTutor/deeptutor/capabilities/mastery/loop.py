@@ -247,8 +247,8 @@ class MasteryLoopCapability:
             if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
                 updated["_mastery_card_already"] = True
             if tool_name == "mastery_quiz":
-                state["quiz_requested"] = True
-                state["quiz_awaiting_grade"] = True
+                # MasteryQuizTool records the open question after registration.
+                # Marking it here would poison the turn when the call is refused.
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_mastery_source_footer"] = str(context.metadata.get("mastery_source_footer") or "")
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
