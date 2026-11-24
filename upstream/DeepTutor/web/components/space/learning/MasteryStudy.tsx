@@ -42,10 +42,12 @@ import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import {
   fetchMasteryAskHint,
+  fetchMasteryTopic,
   setMasterySessionMode as setMasterySessionMode_api,
   setMasterySessionContext,
   skipPendingQuestion,
   type MasteryTopic,
+  type PendingQuestionView,
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
@@ -334,6 +336,19 @@ export function MasteryStudy({
   }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
   const [skippingPending, setSkippingPending] = useState(false);
   const [showPendingFallback, setShowPendingFallback] = useState(false);
+  const [pendingFallback, setPendingFallback] = useState<PendingQuestionView | null>(null);
+  useEffect(() => {
+    if (!topic || topic.next.action !== "answer_pending" || topic.pending_question) return;
+    let alive = true;
+    void fetchMasteryTopic(pathId)
+      .then((fresh) => {
+        if (alive && fresh.pending_question) setPendingFallback(fresh.pending_question);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [pathId, topic?.next.action, topic?.pending_question]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -631,6 +646,7 @@ export function MasteryStudy({
   const waypoint = currentWaypoint(topic, displayName, t);
   const completed = topic.map.counts.mastered;
   const total = topic.map.counts.total;
+  const pendingQuestion = topic.pending_question ?? pendingFallback;
 
   return (
     <main className="mastery-shell flex h-full min-h-0 flex-col overflow-hidden">
@@ -926,7 +942,7 @@ export function MasteryStudy({
               className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
             >
               <span>{t("A question is still waiting for your answer.")}</span>
-              {topic.pending_question ? (
+              {pendingQuestion ? (
                 <button
                   type="button"
                   data-testid="mastery-show-pending"
@@ -936,13 +952,13 @@ export function MasteryStudy({
                   {t("Show the waiting question")}
                 </button>
               ) : null}
-              {showPendingFallback && topic.pending_question ? (
+              {showPendingFallback && pendingQuestion ? (
                 <div
                   data-testid="mastery-pending-fallback"
                   className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--foreground)]"
                 >
-                  <div className="mb-1 text-[13px] font-medium">{topic.pending_question.prompt}</div>
-                  {topic.pending_question.options?.map((option) => (
+                  <div className="mb-1 text-[13px] font-medium">{pendingQuestion.prompt}</div>
+                  {pendingQuestion.options?.map((option) => (
                     <button
                       key={option.label}
                       type="button"
