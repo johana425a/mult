@@ -333,6 +333,7 @@ export function MasteryStudy({
     if (container) container.scrollTop = container.scrollHeight;
   }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
   const [skippingPending, setSkippingPending] = useState(false);
+  const [showPendingFallback, setShowPendingFallback] = useState(false);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -925,6 +926,36 @@ export function MasteryStudy({
               className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
             >
               <span>{t("A question is still waiting for your answer.")}</span>
+              {topic.pending_question ? (
+                <button
+                  type="button"
+                  data-testid="mastery-show-pending"
+                  onClick={() => setShowPendingFallback((value) => !value)}
+                  className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
+                >
+                  {t("Show the waiting question")}
+                </button>
+              ) : null}
+              {showPendingFallback && topic.pending_question ? (
+                <div
+                  data-testid="mastery-pending-fallback"
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--foreground)]"
+                >
+                  <div className="mb-1 text-[13px] font-medium">{topic.pending_question.prompt}</div>
+                  {topic.pending_question.options?.map((option) => (
+                    <button
+                      key={option.label}
+                      type="button"
+                      onClick={() =>
+                        void startFromPrompt(`我的答案是 ${option.label}：${option.body}`)
+                      }
+                      className="mb-1 block w-full rounded-md border border-[var(--border)] px-2 py-1 text-left text-[12px] hover:bg-[var(--accent)]"
+                    >
+                      {option.label}. {option.body}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <button
                 type="button"
                 data-testid="mastery-repose-pending"

@@ -532,6 +532,13 @@ export interface ScoreProjection {
   required_depth: Record<string, "mastery" | "standard" | "awareness" | string>;
 }
 
+export interface PendingQuestionView {
+  question_id: string;
+  prompt: string;
+  question_type: string;
+  options?: Array<{ id?: string; label: string; body: string }>;
+}
+
 export interface MasteryTopic extends LearningOrigin {
   path_id: string;
   name: string;
@@ -539,6 +546,7 @@ export interface MasteryTopic extends LearningOrigin {
   sources: TopicSource[];
   path_revision: number;
   next: NextStep;
+  pending_question?: PendingQuestionView;
   map: MasteryMap;
   score_projection?: ScoreProjection;
   reviews: TopicReview[];
