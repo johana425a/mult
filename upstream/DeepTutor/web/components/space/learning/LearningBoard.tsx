@@ -120,6 +120,32 @@ export function LearningBoard({
                       {Math.round(card.mastery_level * 100)}%
                     </span>
                   </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--muted-foreground)]">
+                    {card.threshold ? (
+                      <span className="tabular-nums">
+                        {t("Gate")}: {Math.round(card.threshold * 100)}%
+                      </span>
+                    ) : null}
+                    {card.gate ? (
+                      <span>
+                        {card.gate === "qualitative"
+                          ? t("Q&A gate", { defaultValue: "问答门槛" })
+                          : t("Quiz gate", { defaultValue: "测验门槛" })}
+                      </span>
+                    ) : null}
+                    {card.current_step ? (
+                      <span>
+                        {t("Step")}:{" "}
+                        {card.current_step === "review_due"
+                          ? t("Review due", { defaultValue: "复习到期" })
+                          : card.current_step === "review"
+                            ? t("Review scheduled", { defaultValue: "待复习" })
+                            : card.current_step === "study"
+                              ? t("Study", { defaultValue: "学习中" })
+                              : t("Not started", { defaultValue: "未开始" })}
+                      </span>
+                    ) : null}
+                  </div>
                   {card.next_review_at && (
                     <div className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
                       <BookOpen className="h-3 w-3" />

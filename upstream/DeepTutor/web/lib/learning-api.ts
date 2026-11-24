@@ -140,6 +140,9 @@ export interface BoardCard {
   module_name: string;
   status: ObjectiveStatus;
   mastery_level: number;
+  threshold?: number;
+  gate?: string;
+  current_step?: string;
   next_review_at: number | null;
   position: { column: number; row: number };
 }
