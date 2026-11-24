@@ -2065,6 +2065,20 @@ class MasteryExplainTool(BaseTool):
         if already is not None:
             return already
         if kwargs.get("_mastery_explain_already"):
+            loop_state = kwargs.get("_mastery_loop_state")
+            existing = (
+                loop_state.get("mastery_explain_payload")
+                if isinstance(loop_state, dict)
+                else None
+            )
+            if isinstance(existing, dict) and existing.get("prompt"):
+                return ToolResult(
+                    content=(
+                        "The explanation card is already on screen; this call did not "
+                        "pose a second one. Do not tell the learner the card failed to send."
+                    ),
+                    metadata={"mastery_explain": existing},
+                )
             return ToolResult(
                 content="An explanation card was already posed this turn; do not call mastery_explain again.",
                 success=False,
@@ -2153,6 +2167,7 @@ class MasteryExplainTool(BaseTool):
         loop_state = kwargs.get("_mastery_loop_state")
         if isinstance(loop_state, dict):
             loop_state["review_handoff_explained"] = True
+            loop_state["mastery_explain_payload"] = payload
         session_id = _resolve_session_id(kwargs)
         if session_id:
             from deeptutor.capabilities.mastery.binding import remember_review_handoff
