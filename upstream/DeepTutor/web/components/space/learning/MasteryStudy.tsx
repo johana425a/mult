@@ -963,7 +963,10 @@ export function MasteryStudy({
                       key={option.label}
                       type="button"
                       onClick={() =>
-                        void startFromPrompt(`我的答案是 ${option.label}：${option.body}`)
+                        void answerMasteryQuestion({
+                          questionId: pendingQuestion.question_id,
+                          text: option.label,
+                        })
                       }
                       className="mb-1 block w-full rounded-md border border-[var(--border)] px-2 py-1 text-left text-[12px] hover:bg-[var(--accent)]"
                     >
