@@ -224,6 +224,11 @@ def record_validation(
             data["last_rejected"] = True
             if code:
                 data["reasons"][code] = int(data["reasons"].get(code, 0)) + 1
+        total = max(1, int(data["total_checked"]))
+        data["rejection_rate"] = round(int(data["rejected"]) / total, 4)
+        data["needs_prompt_review"] = bool(
+            data["total_checked"] >= 10 and data["rejection_rate"] > 0.1
+        )
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
     except Exception:
         return
