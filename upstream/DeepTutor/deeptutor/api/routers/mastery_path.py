@@ -1078,6 +1078,11 @@ async def get_progress_board(book_id: str):
     summary = learning_policy.map_summary(progress, now=moment)
 
     due_by_kp = {task.knowledge_point_id: task.due_at for task in progress.review_queue}
+    kp_by_id = {
+        kp.id: kp
+        for module in progress.modules
+        for kp in module.knowledge_points
+    }
 
     cards: list[dict] = []
     modules: list[dict] = []
@@ -1092,6 +1097,21 @@ async def get_progress_board(book_id: str):
                 "module_name": module["name"],
                 "status": kp["status"],
                 "mastery_level": kp["mastery"],
+                "threshold": learning_policy.gate_threshold(kp_by_id[kp["id"]].type)
+                if kp["id"] in kp_by_id
+                else 0.0,
+                "gate": learning_policy.gate_kind(kp_by_id[kp["id"]])
+                if kp["id"] in kp_by_id
+                else "",
+                "current_step": (
+                    "review_due"
+                    if due_by_kp.get(kp["id"])
+                    else "review"
+                    if kp["status"] == "mastered"
+                    else "study"
+                    if kp["status"] == "learning"
+                    else "learn"
+                ),
                 "next_review_at": due_by_kp.get(kp["id"]),
                 "position": {"column": module["order"], "row": index},
             }
