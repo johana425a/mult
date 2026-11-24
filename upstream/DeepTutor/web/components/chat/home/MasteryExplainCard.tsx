@@ -187,6 +187,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
       const result = await response.json();
       setResultText(String(result.content ?? ""));
+      window.setTimeout(() => {
+        void onSubmit("请用 mastery_micro_drill 继续下一个错点。");
+      }, 12000);
       return;
     };
     void Promise.resolve()
@@ -245,7 +248,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         : t("Write your answer to continue.");
 
   return (
-    <div ref={cardRef} data-mastery-explain-card="true" data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+    <div ref={cardRef} data-mastery-explain-card="true" data-options-count={options.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         {resultText ? (
           <div className="mb-2 font-sans text-[12px] text-[var(--muted-foreground)]">{resultText}</div>
