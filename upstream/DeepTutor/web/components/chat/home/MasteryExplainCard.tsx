@@ -53,6 +53,8 @@ export interface MasteryExplainCardProps {
   /** No turn can start right now (one is already streaming). */
   disabled?: boolean;
   /** Read-only knowledge explanation (no answer input). */
+  /** explain | restate | chapter_test; changes only the card label. */
+  kind?: string;
   readOnly?: boolean;
   /** Per-point rubric lines: point | status | correction. */
   rubric?: string;
@@ -74,6 +76,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   onSubmit,
   disabled = false,
   readOnly = false,
+  kind = "explain",
   rubric = "",
   feedback,
   progress = "",
@@ -249,6 +252,13 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
 
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-options-count={options.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+      {!feedback && kind !== "explain" ? (
+        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+          {kind === "restate"
+            ? t("Restate", { defaultValue: "复述题" })
+            : t("Chapter test", { defaultValue: "小章问答" })}
+        </div>
+      ) : null}
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         {resultText ? (
           <div className="mb-2 font-sans text-[12px] text-[var(--muted-foreground)]">{resultText}</div>

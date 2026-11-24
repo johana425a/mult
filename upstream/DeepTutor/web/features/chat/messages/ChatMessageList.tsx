@@ -1206,6 +1206,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   focus={block.segment.data.focus}
                   sourceFooter={block.segment.data.sourceFooter}
                   readOnly={block.segment.data.kind === "reteach"}
+                  kind={block.segment.data.kind}
                   rubric={block.segment.data.rubric}
                   feedback={block.segment.data.feedback}
                   progress={block.segment.data.progress}
