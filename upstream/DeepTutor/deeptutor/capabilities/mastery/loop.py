@@ -272,6 +272,7 @@ class MasteryLoopCapability:
                     state["practice_posted"] = True
                 if tool_name == "mastery_micro_drill":
                     state["micro_drill_posted"] = True
+                    state["micro_drill_posted_turn"] = getattr(context.runtime, "turn_id", "")
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
                 # question to keep open. Saying so in the state stops the quiz
@@ -384,7 +385,7 @@ class MasteryLoopCapability:
             )
         if (
             re.search(r"(只补|错点|微练习)", str(context.user_message or ""), re.I)
-            and not state.get("micro_drill_posted")
+            and state.get("micro_drill_posted_turn") != turn_id
         ):
             return (
                 "This is a queued micro-drill request. Call mastery_micro_drill; "
