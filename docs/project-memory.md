@@ -49,6 +49,9 @@ python .\scripts\token_usage_report.py --top 10
 - `mastery_status` compact: modules are summaries; only the current module carries KPs.
 - `ask-hint` cache key: path + kp:anchor + progress.version + prompt_version.
 - Review→study hands off with `mastery_review_handoff`; study must explain before quiz.
+- Main journey: `首页 → 个性化学习 → 复习到期/精通之路 → 复习 → 学习 → 讲解 → 选择题 → 判分 → 答错讲解 → micro → 复述 → 小章问答 → 看板`. See `docs/adr-0010-mastery-journey-state-machine.md`.
+- Cards may be marked posted only after the tool succeeds; `loop.py` assembles kwargs and never invents posted state.
+- No fill-in-the-blank type. Long answers use explicit rubrics.
 - A refused quiz clears `quiz_requested` so the finish guard does not loop.
 - Playwright uses system Edge when the bundled Chromium is absent.
 - `AGENTS.md` is the rule layer; `docs/error-test-protocol.md` is the test procedure.
