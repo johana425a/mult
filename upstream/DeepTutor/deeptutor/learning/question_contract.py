@@ -29,7 +29,7 @@ _VAGUE_OPTION_RE = re.compile(r"(以上|上述).*(都|均|全).*(对|正确|错|
 _NAMED_LATIN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-]{1,}")
 _NAMED_CHEM_RE = re.compile(r"(氨基|羧基|羟基|羰基|甲基|磷酸基|巯基|残基|侧链|基团)")
 _NAMED_CJK_RE = re.compile(
-    r"(分子|细胞|蛋白|酶|细菌|病毒|基因|DNA|RNA|培养基|细胞膜|结构|反应|途径|实验|溶液|离子|化合物|葡萄糖|氨基酸|底物|产物|核糖体|ATP|NADH)"
+    r"(分子|细胞|微生物|蛋白|酶|细菌|病毒|基因|DNA|RNA|培养基|细胞膜|结构|反应|途径|实验|溶液|离子|化合物|葡萄糖|氨基酸|底物|产物|核糖体|ATP|NADH)"
 )
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 

@@ -15,6 +15,8 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _handoff_requires_explain  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
 from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
 
@@ -63,6 +65,51 @@ class QuestionContractTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
+
+    def test_handoff_skips_explain_for_mastered_target(self):
+        from unittest.mock import patch
+
+        with patch.object(
+            mastery_tools, "find_knowledge_point", lambda progress, kp_id: (object(), None, None)
+        ), patch.object(mastery_tools, "is_mastered", lambda progress, kp: True):
+            self.assertFalse(
+                _handoff_requires_explain(object(), "kp_1", True)
+            )
+        with patch.object(
+            mastery_tools, "find_knowledge_point", lambda progress, kp_id: (object(), None, None)
+        ), patch.object(mastery_tools, "is_mastered", lambda progress, kp: False):
+            self.assertTrue(
+                _handoff_requires_explain(object(), "kp_1", True)
+            )
+
+    def test_non_next_kp_is_refused(self):
+        refused = _next_kp_refusal(
+            {
+                "_mastery_next_kp_id": "kp_next",
+                "knowledge_point_id": "kp_other",
+            },
+            "mastery_quiz",
+        )
+        self.assertIsNotNone(refused)
+        self.assertFalse(refused.success)
+        self.assertIn("kp_next", refused.content)
+        allowed = _next_kp_refusal(
+            {
+                "_mastery_next_kp_id": "kp_next",
+                "knowledge_point_id": "kp_next",
+            },
+            "mastery_quiz",
+        )
+        self.assertIsNone(allowed)
+        review_allowed = _next_kp_refusal(
+            {
+                "_mastery_next_kp_id": "kp_next",
+                "knowledge_point_id": "kp_other",
+                "_mastery_session_mode": "review",
+            },
+            "mastery_quiz",
+        )
+        self.assertIsNone(review_allowed)
 
     def test_status_assess_blocks_other_cards(self):
         result = _pending_assess_refusal(
