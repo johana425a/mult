@@ -231,7 +231,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     autoContinued.current = true;
     const timer = setTimeout(
       () => handleQuickAction("请用 mastery_micro_drill 继续下一个错点。"),
-      5000,
+      12000,
     );
     return () => clearTimeout(timer);
   }, [sent, progress, handleQuickAction]);
