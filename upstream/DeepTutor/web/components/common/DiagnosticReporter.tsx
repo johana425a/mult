@@ -34,6 +34,8 @@ export interface DiagnosticReport {
   turnStatus?: string;
   recentTools?: string[];
   recentToolRuns?: ToolRun[];
+  questionContractRejections?: Array<Record<string, unknown>>;
+  questionContractMetrics?: Record<string, unknown>;
 }
 
 export function buildDiagnosticReport(input: {
@@ -47,6 +49,7 @@ export function buildDiagnosticReport(input: {
   recentTools?: string[];
   recentToolRuns?: ToolRun[];
   questionContractRejections?: Array<Record<string, unknown>>;
+  questionContractMetrics?: Record<string, unknown>;
   storedSessionId?: string;
   now?: Date;
 }): DiagnosticReport {
@@ -81,6 +84,7 @@ export function buildDiagnosticReport(input: {
     recentTools: input.recentTools ?? [],
     recentToolRuns: input.recentToolRuns ?? groupToolRuns(input.recentTools ?? []),
     questionContractRejections: input.questionContractRejections ?? [],
+    questionContractMetrics: input.questionContractMetrics ?? {},
   };
 }
 
@@ -95,7 +99,8 @@ export default function DiagnosticReporter() {
     tools: string[];
     tool_runs: ToolRun[];
     rejections: Array<Record<string, unknown>>;
-  }>({ turn_id: "", status: "", tools: [], tool_runs: [], rejections: [] });
+    metrics: Record<string, unknown>;
+  }>({ turn_id: "", status: "", tools: [], tool_runs: [], rejections: [], metrics: {} });
   const [screenshot, setScreenshot] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
 
@@ -142,6 +147,11 @@ export default function DiagnosticReporter() {
             rejections: Array.isArray(data.question_contract_rejections)
               ? data.question_contract_rejections
               : [],
+            metrics:
+              data.question_contract_metrics &&
+              typeof data.question_contract_metrics === "object"
+                ? data.question_contract_metrics
+                : {},
           });
         }
       })
@@ -162,6 +172,7 @@ export default function DiagnosticReporter() {
         recentTools: diagnostics.tools,
         recentToolRuns: diagnostics.tool_runs,
         questionContractRejections: diagnostics.rejections,
+        questionContractMetrics: diagnostics.metrics,
         storedSessionId: readStoredActiveSessionId() ?? "",
       }),
     [description, diagnostics, errors],
