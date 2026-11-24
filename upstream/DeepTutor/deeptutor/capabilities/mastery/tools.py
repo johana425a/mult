@@ -424,6 +424,21 @@ def _normalize_quiz_contract(
     return question_type, options, resolved_expected
 
 
+def _remap_option_label_mentions(text: str, mapping: dict[str, str]) -> str:
+    """Rewrite "answer A"/"选项 A" references after options are reordered."""
+    if not text or not mapping:
+        return text
+    pattern = re.compile(
+        r"(答案|选项|选|answer|option)(\s*(?:是|为)?\s*[:：]?\s*)([A-D])(?=[\s.、,，)）]|$)",
+        re.IGNORECASE,
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        return f"{match.group(1)}{match.group(2)}{mapping.get(match.group(3).upper(), match.group(3))}"
+
+    return pattern.sub(replace, text)
+
+
 def _shuffle_choice_options(
     options: list[dict[str, str]], expected: str, rng: random.Random
 ) -> tuple[list[dict[str, str]], str]:
@@ -1489,7 +1504,20 @@ class MasteryQuizTool(BaseTool):
         )
 
         if q_type == "choice":
+            original_options = list(options)
             options, expected = _shuffle_choice_options(options, expected, random.Random())
+            label_map = {
+                old["label"]: next(
+                    new["label"] for new in options if new["body"] == old["body"]
+                )
+                for old in original_options
+            }
+            question = _remap_option_label_mentions(question, label_map)
+            explanation_text = _remap_option_label_mentions(
+                str(kwargs.get("explanation") or ""), label_map
+            )
+        else:
+            explanation_text = str(kwargs.get("explanation") or "")
 
         loop_state = kwargs.get("_mastery_loop_state")
         review_handoff = bool(kwargs.get("_mastery_review_handoff")) or (
@@ -1607,7 +1635,7 @@ class MasteryQuizTool(BaseTool):
             question_type=q_type,
             expected_answer=expected,
             options=options,
-            explanation=str(kwargs.get("explanation") or "").strip()[:2000],
+            explanation=explanation_text.strip()[:2000],
             difficulty=_normalize_difficulty(kwargs.get("difficulty")),
             lead_in=lead_in,
             teaching_text=teaching_text,
