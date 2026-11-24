@@ -467,7 +467,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       {options.length ? (
         <div className="mb-2 flex flex-col gap-1">
           {options.map((option) => {
-            const label = option.trim().split(/\s+/)[0] ?? option;
+            const label = (option.trim().split(/\s+/)[0] ?? option).replace(/[.)]/g, "");
             return (
               <button
                 key={option}
