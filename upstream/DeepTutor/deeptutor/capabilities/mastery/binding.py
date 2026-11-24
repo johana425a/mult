@@ -203,6 +203,23 @@ async def review_handoff_pending(session_id: str) -> bool:
         return False
 
 
+async def remember_pending_assess(session_id: str, kind: str) -> None:
+    """Persist that a long-answer card is waiting for ``mastery_assess``."""
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id,
+            {"mastery_pending_assess_kind": str(kind or "")},
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist pending assess on session %s", session_id, exc_info=True
+        )
+
+
 async def change_mode(
     session_id: str,
     path_id: str,
@@ -233,6 +250,7 @@ __all__ = [
     "leave_active_path",
     "rebind_active_path",
     "remember_mode_on_session",
+    "remember_pending_assess",
     "remember_review_handoff",
     "review_handoff_pending",
 ]
