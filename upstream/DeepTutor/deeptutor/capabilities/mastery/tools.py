@@ -648,6 +648,27 @@ def _remediation_required(workspace_root: str, path_id: str, kp_id: str) -> bool
 MASTERY_CARD_TOOL_NAMES = CARD_TOOL_NAMES
 
 
+def _replayed_explanation_result(kwargs: dict[str, Any]) -> ToolResult:
+    loop_state = kwargs.get("_mastery_loop_state")
+    existing = (
+        loop_state.get("mastery_explain_payload")
+        if isinstance(loop_state, dict)
+        else None
+    )
+    if isinstance(existing, dict) and existing.get("prompt"):
+        return ToolResult(
+            content=(
+                "The explanation card is already on screen; this call did not "
+                "pose a second one. Do not tell the learner the card failed to send."
+            ),
+            metadata={"mastery_explain": existing},
+        )
+    return ToolResult(
+        content="An explanation card was already posed this turn; do not call mastery_explain again.",
+        success=False,
+    )
+
+
 def _card_already_result(kwargs: dict[str, Any]) -> ToolResult | None:
     if not kwargs.get("_mastery_card_already"):
         return None
@@ -2065,24 +2086,7 @@ class MasteryExplainTool(BaseTool):
         if already is not None:
             return already
         if kwargs.get("_mastery_explain_already"):
-            loop_state = kwargs.get("_mastery_loop_state")
-            existing = (
-                loop_state.get("mastery_explain_payload")
-                if isinstance(loop_state, dict)
-                else None
-            )
-            if isinstance(existing, dict) and existing.get("prompt"):
-                return ToolResult(
-                    content=(
-                        "The explanation card is already on screen; this call did not "
-                        "pose a second one. Do not tell the learner the card failed to send."
-                    ),
-                    metadata={"mastery_explain": existing},
-                )
-            return ToolResult(
-                content="An explanation card was already posed this turn; do not call mastery_explain again.",
-                success=False,
-            )
+            return _replayed_explanation_result(kwargs)
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
