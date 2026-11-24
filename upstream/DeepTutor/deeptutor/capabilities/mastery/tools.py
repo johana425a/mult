@@ -3201,6 +3201,18 @@ class MasteryModeTool(BaseTool):
         transition = await change_mode(
             _resolve_session_id(kwargs), path_id, requested, service.store
         )
+        if requested == "study" and progress is not None:
+            next_kp = _learning_next(progress)
+            if next_kp is not None and next_kp.knowledge_point_id:
+                from deeptutor.services.session import get_session_store
+
+                await get_session_store().update_session_preferences(
+                    _resolve_session_id(kwargs),
+                    {
+                        "mastery_objective_id": next_kp.knowledge_point_id,
+                        "mastery_group_id": f"{path_id}:{next_kp.knowledge_point_id}",
+                    },
+                )
         if isinstance(loop_state, dict) and transition:
             # Review just handed the learner to study. The first study card
             # must teach; the durable flag lives in session preferences.
