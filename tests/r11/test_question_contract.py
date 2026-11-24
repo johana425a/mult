@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
 
 
 class QuestionContractTests(unittest.TestCase):
@@ -35,6 +36,32 @@ class QuestionContractTests(unittest.TestCase):
             second = _contract_reject_result(kwargs, contract, question_type="choice")
         self.assertIn("Rewrite it once", first.content)
         self.assertIn("rejected twice", second.content)
+
+    def test_micro_tool_refuses_unnamed_question(self):
+        import asyncio
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        queue = [{"point_id": "p1", "point": "四类非共价相互作用", "covered": False}]
+        progress = SimpleNamespace(micro_drill_queue=queue)
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(mastery_tools, "_new_service", lambda: SimpleNamespace()), \
+                 patch.object(mastery_tools, "_load_path", lambda service, path_id: progress), \
+                 patch.object(mastery_tools, "_resolve_path_id", lambda kwargs: "path_1"):
+                result = asyncio.run(
+                    mastery_tools.MasteryMicroDrillTool().execute(
+                        knowledge_point_id="kp_1",
+                        question="某分子上四个可解离基团的 pKa 为 2.2、4.25、9.7、10.53，净电荷为零的 pH 区间是？",
+                        options=["A. 4.25-9.7", "B. 4.25-10.53", "C. 2.2-4.25", "D. 9.7-10.53"],
+                        expected_answer="A",
+                        _workspace_root=root,
+                        _mastery_loop_state={},
+                    )
+                )
+        self.assertFalse(result.success)
+        self.assertIn("quality contract", result.content)
+        self.assertIn("Rewrite it once", result.content)
 
     def test_infers_long_answer_types(self):
         self.assertEqual(infer_question_type("比较细菌与病毒的结构差异"), "comparison")
