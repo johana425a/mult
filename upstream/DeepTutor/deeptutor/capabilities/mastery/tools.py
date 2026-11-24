@@ -663,6 +663,52 @@ def _remediation_required(workspace_root: str, path_id: str, kp_id: str) -> bool
 MASTERY_CARD_TOOL_NAMES = CARD_TOOL_NAMES
 
 
+def _contract_reject_result(
+    kwargs: dict[str, Any],
+    contract: Any,
+    *,
+    question_type: str,
+) -> ToolResult:
+    from deeptutor.learning.question_contract import (
+        record_rejection,
+        record_validation,
+    )
+
+    workspace = str(kwargs.get("_workspace_root") or "")
+    issue = contract.issues[0]
+    record_rejection(
+        workspace,
+        question_type=question_type,
+        code=issue.code,
+        message=issue.message,
+    )
+    record_validation(
+        workspace,
+        question_type=question_type,
+        ok=False,
+        code=issue.code,
+    )
+    loop_state = kwargs.get("_mastery_loop_state")
+    if isinstance(loop_state, dict) and loop_state.get("question_contract_retry_used"):
+        return ToolResult(
+            content=(
+                "Question rejected twice by the quality contract. Stop posing; "
+                "tell the learner the card could not be generated and ask them "
+                "to retry later."
+            ),
+            success=False,
+        )
+    if isinstance(loop_state, dict):
+        loop_state["question_contract_retry_used"] = True
+    return ToolResult(
+        content=(
+            "Question rejected by the quality contract: "
+            f"{contract.reason()} Rewrite it once, then stop."
+        ),
+        success=False,
+    )
+
+
 def _pending_assess_refusal(kwargs: dict[str, Any]) -> ToolResult | None:
     kind = str(kwargs.get("_mastery_pending_assess_kind") or "")
     if not kind:
@@ -1473,24 +1519,8 @@ class MasteryQuizTool(BaseTool):
                 expected=expected,
             )
             if not contract.ok:
-                record_rejection(
-                    str(kwargs.get("_workspace_root") or ""),
-                    question_type="choice",
-                    code=contract.issues[0].code,
-                    message=contract.reason(),
-                )
-                record_validation(
-                    str(kwargs.get("_workspace_root") or ""),
-                    question_type="choice",
-                    ok=False,
-                    code=contract.issues[0].code,
-                )
-                return ToolResult(
-                    content=(
-                        "Question rejected by the quality contract: "
-                        f"{contract.reason()} Rewrite it once, then stop."
-                    ),
-                    success=False,
+                return _contract_reject_result(
+                    kwargs, contract, question_type="choice"
                 )
             record_validation(
                 str(kwargs.get("_workspace_root") or ""),
@@ -1960,25 +1990,7 @@ class MasteryMicroDrillTool(BaseTool):
             expected=expected,
         )
         if not contract.ok:
-            record_rejection(
-                str(kwargs.get("_workspace_root") or ""),
-                question_type="choice",
-                code=contract.issues[0].code,
-                message=contract.reason(),
-            )
-            record_validation(
-                str(kwargs.get("_workspace_root") or ""),
-                question_type="choice",
-                ok=False,
-                code=contract.issues[0].code,
-            )
-            return ToolResult(
-                content=(
-                    "Question rejected by the quality contract: "
-                    f"{contract.reason()} Rewrite it once, then stop."
-                ),
-                success=False,
-            )
+            return _contract_reject_result(kwargs, contract, question_type="choice")
         record_validation(
             str(kwargs.get("_workspace_root") or ""),
             question_type="choice",
@@ -2282,24 +2294,8 @@ class MasteryExplainTool(BaseTool):
         contract_type = infer_question_type(prompt)
         contract = validate_question(prompt=prompt, question_type=contract_type)
         if not contract.ok:
-            record_rejection(
-                str(kwargs.get("_workspace_root") or ""),
-                question_type=contract_type,
-                code=contract.issues[0].code,
-                message=contract.reason(),
-            )
-            record_validation(
-                str(kwargs.get("_workspace_root") or ""),
-                question_type=contract_type,
-                ok=False,
-                code=contract.issues[0].code,
-            )
-            return ToolResult(
-                content=(
-                    "Question rejected by the quality contract: "
-                    f"{contract.reason()} Rewrite it once, then stop."
-                ),
-                success=False,
+            return _contract_reject_result(
+                kwargs, contract, question_type=contract_type
             )
         record_validation(
             str(kwargs.get("_workspace_root") or ""),
