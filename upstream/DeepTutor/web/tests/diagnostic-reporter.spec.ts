@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { buildDiagnosticReport } from "../components/common/DiagnosticReporter";
+
+describe("buildDiagnosticReport", () => {
+  it("extracts session and workspace from the URL", () => {
+    const report = buildDiagnosticReport({
+      url: "http://127.0.0.1:3792/learning/mastery/topic_x/sessions/unified_123?dt_workspace=ws_9",
+      userAgent: "ua",
+      viewport: "1440x900",
+      description: "  题卡没有出现  ",
+      consoleErrors: ["one", "two"],
+      now: new Date("2026-11-24T12:00:00Z"),
+    });
+    expect(report.sessionId).toBe("unified_123");
+    expect(report.workspaceId).toBe("ws_9");
+    expect(report.path).toBe("/learning/mastery/topic_x/sessions/unified_123");
+    expect(report.description).toBe("题卡没有出现");
+    expect(report.consoleErrors).toEqual(["one", "two"]);
+    expect(report.createdAt).toBe("2026-11-24T12:00:00.000Z");
+  });
+});

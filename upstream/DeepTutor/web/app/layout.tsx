@@ -7,6 +7,7 @@ import "./globals.css";
 import "./deepsteam-theme.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
+import DiagnosticReporter from "@/components/common/DiagnosticReporter";
 import MotionProvider from "@/components/common/MotionProvider";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
 import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
@@ -65,6 +66,7 @@ export default function RootLayout({
             <I18nClientBridge>{children}</I18nClientBridge>
           </MotionProvider>
           <ToastViewport />
+          <DiagnosticReporter />
         </AppShellProvider>
       </body>
     </html>
