@@ -280,12 +280,10 @@ class MasteryLoopCapability:
                 # ask for an unposed question.
                 state["quiz_requested"] = False
                 state["quiz_awaiting_grade"] = False
-                if state.get("explain_requested"):
-                    updated["_mastery_explain_already"] = True
-                else:
-                    state["explain_requested"] = True
-                state["explain_posted_turn"] = getattr(context.runtime, "turn_id", "")
-                state["explain_called_turn"] = getattr(context.runtime, "turn_id", "")
+                # Do not mark the explanation as requested here: this hook runs
+                # before the tool, so a review-mode refusal would still poison
+                # the turn and block the study-mode retry. The tool records the
+                # successful card itself.
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
