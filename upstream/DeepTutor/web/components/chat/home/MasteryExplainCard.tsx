@@ -154,6 +154,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   // it just now. Both mean the same thing on screen.
   const done = submitted || sent;
   const locked = done || sending || disabled;
+  const microLocked = progress ? sending || disabled : locked;
   const answer = text.trim();
   const points = useMemo(
     () => focus.filter((point) => point.trim().length > 0),
@@ -161,7 +162,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   );
 
   const handleSubmit = useCallback(() => {
-    if (locked || !answer) return;
+    if (microLocked || !answer) return;
     setSending(true);
     setFailed(false);
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
@@ -471,7 +472,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
               <button
                 key={option}
                 type="button"
-                disabled={locked}
+                disabled={microLocked}
                 onClick={() => setText(label)}
                 className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
                   text.trim() === label
@@ -491,7 +492,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         onChange={(event) => setText(event.target.value)}
         placeholder={t("Write your answer…")}
         rows={4}
-        disabled={locked}
+        disabled={microLocked}
         className="mt-3 w-full resize-y rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-2 text-[13.5px] leading-relaxed text-[var(--foreground)] outline-none transition-colors placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)] focus:border-[color-mix(in_srgb,var(--foreground)_35%,transparent)] disabled:opacity-60"
       />
 
@@ -511,7 +512,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={locked || !answer}
+            disabled={microLocked || !answer}
             className="shrink-0 rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {t("Submit")}
