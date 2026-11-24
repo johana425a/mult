@@ -466,21 +466,23 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       </label>
       {options.length ? (
         <div className="mb-2 flex flex-col gap-1">
-          {options.map((option) => {
-            const label = (option.trim().split(/\s+/)[0] ?? option).replace(/[.)]/g, "");
+          {options.map((option, index) => {
+            const letter = "ABCD"[index] ?? String(index + 1);
+            const body = option.replace(/^[A-D][.)]\s*/, "");
             return (
               <button
                 key={option}
                 type="button"
                 disabled={microLocked}
-                onClick={() => setText(label)}
+                aria-label={letter}
+                onClick={() => setText(letter)}
                 className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
-                  text.trim() === label
+                  text.trim() === letter
                     ? "border-[var(--primary)] bg-[var(--accent)]"
                     : "border-[var(--border)] hover:bg-[var(--accent)]"
                 } disabled:opacity-40`}
               >
-                {option}
+                {letter}. {body}
               </button>
             );
           })}
