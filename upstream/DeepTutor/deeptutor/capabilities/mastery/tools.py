@@ -1459,6 +1459,23 @@ class MasteryQuizTool(BaseTool):
         key_error = _key_consistency_error(expected, options, str(kwargs.get("explanation") or ""))
         if key_error:
             return ToolResult(content=key_error, success=False)
+        if q_type == "choice":
+            from deeptutor.learning.question_contract import validate_question
+
+            contract = validate_question(
+                prompt=question,
+                question_type="choice",
+                options=options,
+                expected=expected,
+            )
+            if not contract.ok:
+                return ToolResult(
+                    content=(
+                        "Question rejected by the quality contract: "
+                        f"{contract.reason()} Rewrite it once, then stop."
+                    ),
+                    success=False,
+                )
         lead_in, lead_in_error = _normalize_lead_in(kwargs.get("lead_in"))
         if lead_in_error:
             return ToolResult(content=lead_in_error, success=False)
@@ -1909,6 +1926,22 @@ class MasteryMicroDrillTool(BaseTool):
             option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
             for index, option in enumerate(options[:4])
         ]
+        from deeptutor.learning.question_contract import validate_question
+
+        contract = validate_question(
+            prompt=question,
+            question_type="choice",
+            options=options,
+            expected=expected,
+        )
+        if not contract.ok:
+            return ToolResult(
+                content=(
+                    "Question rejected by the quality contract: "
+                    f"{contract.reason()} Rewrite it once, then stop."
+                ),
+                success=False,
+            )
 
         def store(tx):
             tx.progress.pending_question = None
