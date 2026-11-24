@@ -1806,7 +1806,11 @@ class MasteryMicroDrillTool(BaseTool):
         expected = str(kwargs.get("expected_answer") or "").strip().upper()[:2]
         if not expected:
             return ToolResult(content="expected_answer is required.", success=False)
-        options = [line.strip() for line in str(kwargs.get("options") or "").splitlines() if line.strip()]
+        raw_options = kwargs.get("options")
+        if isinstance(raw_options, list):
+            options = [str(line).strip() for line in raw_options if str(line).strip()]
+        else:
+            options = [line.strip() for line in str(raw_options or "").splitlines() if line.strip()]
 
         def store(tx):
             tx.progress.pending_question = None
