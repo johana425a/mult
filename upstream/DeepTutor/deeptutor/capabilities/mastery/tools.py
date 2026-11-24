@@ -1815,9 +1815,12 @@ class MasteryMicroDrillTool(BaseTool):
         letters = "ABCD"
         if not options:
             options = [
-                line.strip()
-                for line in question.splitlines()
-                if re.match(r"^[A-D][.)]", line.strip())
+                f"{letter}. {body.strip()}"
+                for letter, body in re.findall(
+                    r"([A-D])[.)]\s*(.*?)(?=\s*[A-D][.)]\s*|$)",
+                    question,
+                    re.S,
+                )
             ][:4]
         options = [
             option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
