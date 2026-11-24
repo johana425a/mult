@@ -35,7 +35,11 @@ export function buildDiagnosticReport(input: {
   try {
     const parsed = new URL(url);
     path = parsed.pathname;
-    sessionId = parsed.pathname.match(/\/sessions\/([^/?#]+)/)?.[1] ?? "";
+    sessionId =
+      parsed.pathname.match(/\/(?:sessions|chat)\/([^/?#]+)/)?.[1] ??
+      parsed.searchParams.get("session_id") ??
+      parsed.searchParams.get("sessionId") ??
+      "";
     workspaceId = parsed.searchParams.get("dt_workspace") ?? "";
   } catch {
     path = url;
@@ -86,7 +90,11 @@ export default function DiagnosticReporter() {
 
   useEffect(() => {
     if (!open) return;
-    const sessionId = window.location.pathname.match(/\/sessions\/([^/?#]+)/)?.[1] ?? "";
+    const sessionId =
+      window.location.pathname.match(/\/(?:sessions|chat)\/([^/?#]+)/)?.[1] ??
+      new URLSearchParams(window.location.search).get("session_id") ??
+      new URLSearchParams(window.location.search).get("sessionId") ??
+      "";
     if (!sessionId) return;
     const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
     const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";

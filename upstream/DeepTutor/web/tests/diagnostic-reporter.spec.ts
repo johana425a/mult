@@ -18,4 +18,12 @@ describe("buildDiagnosticReport", () => {
     expect(report.consoleErrors).toEqual(["one", "two"]);
     expect(report.createdAt).toBe("2026-11-24T12:00:00.000Z");
   });
+
+  it("extracts session from the plain chat route", () => {
+    const report = buildDiagnosticReport({
+      url: "http://127.0.0.1:3792/chat/unified_456?dt_workspace=ws_7",
+    });
+    expect(report.sessionId).toBe("unified_456");
+    expect(report.workspaceId).toBe("ws_7");
+  });
 });
