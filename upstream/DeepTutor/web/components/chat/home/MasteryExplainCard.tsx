@@ -288,7 +288,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                 </div>
               ) : null}
             </div>
-            {prompt ? (
+            {prompt && !feedback ? (
               <div ref={explanationRef} className="scroll-mt-24 rounded-md border border-[var(--border)] bg-[var(--muted)]/30 p-3">
                 <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
                   {t("Explanation")}
