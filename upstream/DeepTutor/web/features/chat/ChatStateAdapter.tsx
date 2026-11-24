@@ -149,7 +149,7 @@ export interface SendMessageOptions {
   masteryAnswer?: { question_id: string; text: string } | null;
   /** Which mastery question this message drops. Set when the learner used the
    *  card's skip control, so the engine is clear of it before the tutor's
-   *  first ``mastery_status`` — otherwise the next ``mastery_quiz`` simply
+   *  first ``mastery_status`` 鈥?otherwise the next ``mastery_quiz`` simply
    *  re-presents the question they just declined. */
   masterySkip?: { question_id: string } | null;
   /** Run this one turn in another mode (a reading "Quiz me" asks the quiz
@@ -183,7 +183,7 @@ export interface ChatState {
   llmSelection: LLMSelection | null;
   /** Persistent mastery state associated with this conversation. */
   masteryPathId: string | null;
-  /** What this mastery conversation is for — "outline" | "study" | "review".
+  /** What this mastery conversation is for 鈥?"outline" | "study" | "review".
    *  Durable like the path id and decided when the conversation is opened: it
    *  picks the tutor's prompt block and narrows its tool surface, so a session
    *  that changed it mid-way would hand itself tools its kind withholds. */
@@ -197,7 +197,7 @@ export interface ChatState {
    *  to every following message until changed (persisted on the session). */
   personaSelection: string;
   /** Skills and MCP servers this conversation narrowed itself to. Empty means
-   *  inherit — everything the workspace allows — which is what a conversation
+   *  inherit 鈥?everything the workspace allows 鈥?which is what a conversation
    *  that never opened the pickers keeps sending. */
   resourceSelection: ResourceSelection;
   messages: MessageItem[];
@@ -385,7 +385,7 @@ type Action =
   | { type: "SET_CAPABILITY"; cap: string | null }
   | { type: "SET_KB"; kbs: string[] }
   | { type: "SET_LLM_SELECTION"; selection: LLMSelection | null; key?: string }
-  // ``key`` targets a specific conversation — a backend push belongs to the
+  // ``key`` targets a specific conversation 鈥?a backend push belongs to the
   // session that produced it, which may no longer be the selected one. The
   // composer omits it and means "the one on screen".
   | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key?: string }
@@ -852,7 +852,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         state.sessions[action.key] ?? createSessionEntry(action.key);
       const existing = session.messages ?? [];
       // A retry (or the next message) is underway, so the trailing user row
-      // is being submitted again — drop the unsent marker for the attempt
+      // is being submitted again 鈥?drop the unsent marker for the attempt
       // in flight; a failing attempt re-flags it on STREAM_END (#1594).
       const flaggedTail = existing[existing.length - 1];
       const unflagged =
@@ -863,7 +863,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             ]
           : existing;
       // Chain the placeholder assistant onto whatever message currently
-      // sits at the tip — this is normally the user row just added by
+      // sits at the tip 鈥?this is normally the user row just added by
       // ADD_USER_MSG (possibly an optimistic negative id during an edit).
       const tip = unflagged.length > 0 ? unflagged[unflagged.length - 1] : null;
       return {
@@ -913,7 +913,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // If the session entry has been removed (e.g., BIND_SERVER_SESSION
       // just renamed ``draft_X`` to a real id but a stray event still
       // targets the old key), drop the event rather than synthesise an
-      // orphan session with no user message — that would scrub the
+      // orphan session with no user message 鈥?that would scrub the
       // user's just-sent bubble from view.
       if (!state.sessions[action.key]) return state;
       const session = state.sessions[action.key];
@@ -951,7 +951,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       let content = last?.content ?? "";
       if (isRetractionMarker(action.event)) {
         // A capability rejected this round after it had already streamed:
-        // drop its text from the answer — it stays in the trace. Recompute
+        // drop its text from the answer 鈥?it stays in the trace. Recompute
         // from immutable event content, never from display text.
         rawContent = recomputeAnswerContent(events);
         content = repairChineseEmphasis(rawContent, language);
@@ -1008,7 +1008,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // reply that errored, and flag the optimistic user row as unsent
       // instead. The connection error surfaces next to the composer, retry
       // rides on the flagged row's request snapshot. Only this submission's
-      // own optimistic row qualifies — a regenerate or ask_user reply that
+      // own optimistic row qualifies 鈥?a regenerate or ask_user reply that
       // cannot connect falls through to the standard failed handling below,
       // where its user row is a row the server already holds.
       if (action.submissionFailed && ending) {
@@ -1139,8 +1139,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       };
     }
     case "SELECT_SESSION": {
-      // Show a session we already hold in memory. No fetch, no spinner —
-      // the pair to ``REVALIDATE_SESSION``, which refreshes it afterwards.
+      // Show a session we already hold in memory. No fetch, no spinner 鈥?      // the pair to ``REVALIDATE_SESSION``, which refreshes it afterwards.
       if (!state.sessions[action.key]) return state;
       if (state.selectedKey === action.key) return state;
       return { ...state, selectedKey: action.key };
@@ -1294,7 +1293,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // preview it keeps in memory. Done here, from the events the reducer
       // holds, rather than from a snapshot taken in the ``done`` handler: that
       // snapshot lags React's commit, and the last round's content, tool call
-      // and card arrive in the same burst as ``done`` — a stale snapshot
+      // and card arrive in the same burst as ``done`` 鈥?a stale snapshot
       // settled the message on a trace without its card.
       const session = state.sessions[action.key];
       if (!session) return state;
@@ -1319,7 +1318,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
           );
           return {
             ...message,
-            // Measured now, over the full stream, exactly as before — only the
+            // Measured now, over the full stream, exactly as before 鈥?only the
             // events are kept. ``truncated`` describes the preview that was
             // not taken, so leaving it set would send the reader on a fetch
             // for rows already in hand.
@@ -1482,13 +1481,12 @@ const POST_DONE_DISCONNECT_DELAY_MS = 15_000;
  *
  * The title is written *after* the turn finishes (see `title_service`), so the
  * sidebar refresh that `STREAM_END` already triggers necessarily runs before
- * the title exists — it re-reads the list and gets the placeholder that was
+ * the title exists 鈥?it re-reads the list and gets the placeholder that was
  * there all along, which is why a finished conversation could sit on "New
  * conversation" forever.
  *
  * The backend publishes the title as a post-DONE `session_meta` frame and the
- * client holds the socket open for it (above), so that is the primary path —
- * it was broken until the subscription stopped closing itself on DONE
+ * client holds the socket open for it (above), so that is the primary path 鈥? * it was broken until the subscription stopped closing itself on DONE
  * (`TurnApplication.subscribe_turn`). This refetch stays as the belt to that
  * brace: a socket dropped between DONE and the title would otherwise lose it
  * with no second chance, and the cost is one list fetch per turn.
@@ -1502,7 +1500,7 @@ interface ChatContextValue {
   setKBs: (kbs: string[]) => void;
   setLLMSelection: (selection: LLMSelection | null) => void;
   setMasteryPathId: (masteryPathId: string | null) => void;
-  /** What this mastery conversation is doing — see lib/mastery-mode. */
+  /** What this mastery conversation is doing 鈥?see lib/mastery-mode. */
   setMasterySessionMode: (mode: string | null) => void;
   setCourseId: (courseId: string) => void;
   setPersonaSelection: (persona: string) => void;
@@ -1528,9 +1526,9 @@ interface ChatContextValue {
    * and resume the agentic loop on the **same** turn.
    *
    * Resolves with whether the reply actually reached a turn that was
-   * waiting for it. A question card outlives the turn that asked it — a
+   * waiting for it. A question card outlives the turn that asked it 鈥?a
    * backend restart drops the waiter while the card stays on screen, fully
-   * interactive — so "did this land?" has to be answerable by whoever is
+   * interactive 鈥?so "did this land?" has to be answerable by whoever is
    * showing the card, or the learner is left watching a spinner that will
    * never resolve.
    *
@@ -1552,7 +1550,7 @@ interface ChatContextValue {
   resendLastMessage: () => void;
   deleteTurn: (messageId: number) => Promise<void>;
   /** Re-send a user message under a new branch (sibling of the original).
-   *  Uses the composer's current capability / refs — only the text is
+   *  Uses the composer's current capability / refs 鈥?only the text is
    *  taken from ``newContent``. Re-runs the turn from the original's
    *  parent context. */
   editMessage: (messageId: number, newContent: string) => Promise<void>;
@@ -1884,7 +1882,7 @@ export function ChatStateAdapterProvider({
       return messages
         .filter((message) => message.role !== "system")
         // A row with no text, no attachments and no events has nothing to
-        // render — it comes out as an empty bubble. Worse, it still counts as
+        // render 鈥?it comes out as an empty bubble. Worse, it still counts as
         // a message, so a conversation holding only such a row shows neither
         // a transcript nor the surface's own empty state: the reading
         // companion went blank, the chat page lost its opening suggestions.
@@ -1947,7 +1945,7 @@ export function ChatStateAdapterProvider({
       // Reading tools ask the reader to act (scroll to a locator, show a mark
       // they just made) by tagging their result metadata. Re-broadcast it as a
       // DOM event so the reader pane can listen without the chat knowing it
-      // exists — the same pattern the visualize prompt bridge uses.
+      // exists 鈥?the same pattern the visualize prompt bridge uses.
       forwardReaderAction(event);
       if (event.type === "session") {
         const sessionId =
@@ -2015,7 +2013,7 @@ export function ChatStateAdapterProvider({
             masteryPathId: meta.mastery_path_id.trim() || null,
           });
         }
-        // …and it can change what the conversation is doing. The three mode
+        // 鈥nd it can change what the conversation is doing. The three mode
         // buttons above the transcript are the learner's only sign of which
         // tools the tutor may reach for, so a switch the tutor made itself has
         // to move them: "I've switched to outline mode" over a header still
@@ -2070,7 +2068,7 @@ export function ChatStateAdapterProvider({
         // (e.g. the LLM-generated title for the first user/assistant
         // pair) can still reach us. The backend generates the title
         // before its finally block sends the subscriber sentinel, but
-        // the title model can take a couple of seconds — disconnecting
+        // the title model can take a couple of seconds 鈥?disconnecting
         // synchronously on ``done`` would race that publish.
         if (runner) {
           runnersRef.current.delete(effectiveKey);
@@ -2078,7 +2076,7 @@ export function ChatStateAdapterProvider({
             runner.client.disconnect();
           }, POST_DONE_DISCONNECT_DELAY_MS);
         }
-        // Pick up a title written after this point — see
+        // Pick up a title written after this point 鈥?see
         // POST_DONE_TITLE_REFRESH_MS.
         window.setTimeout(() => {
           dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
@@ -2089,7 +2087,7 @@ export function ChatStateAdapterProvider({
         // under) and branch navigation (which keys off real ids) would
         // stay disabled until the user navigates away and back. The
         // backend attaches the persisted ids to the ``done`` event, so
-        // this is an in-place swap — refetching the whole session here
+        // this is an in-place swap 鈥?refetching the whole session here
         // (the previous approach) re-downloaded, re-normalized, and
         // re-rendered the entire transcript after every turn, freezing
         // the tab for seconds on long conversations.
@@ -2121,12 +2119,12 @@ export function ChatStateAdapterProvider({
             });
           }
         } else if (status === "completed") {
-          // Older backend without ids on ``done`` — fall back to a refetch.
+          // Older backend without ids on ``done`` 鈥?fall back to a refetch.
           const finishedSession = stateRef.current.sessions[effectiveKey];
           const sessionId = finishedSession?.sessionId;
           if (sessionId) {
             loadSessionRef.current?.(sessionId).catch(() => {
-              /* non-fatal — local state remains usable */
+              /* non-fatal 鈥?local state remains usable */
             });
           }
         }
@@ -2227,7 +2225,7 @@ export function ChatStateAdapterProvider({
                 errorMessage: i18n.t("Connection lost while generating. Please retry your message."),
               });
               // Surface the disconnect to the user. The WS client already
-              // logs to console — we add a toast so non-debugging users
+              // logs to console 鈥?we add a toast so non-debugging users
               // don't see streaming silently flatline.
               notify(
                 i18n.t(
@@ -2279,7 +2277,7 @@ export function ChatStateAdapterProvider({
             errorMessage: i18n.t(
               "Couldn't reach the server. Please check your connection and retry.",
             ),
-            // The start_turn command never left this tab — mark the turn
+            // The start_turn command never left this tab 鈥?mark the turn
             // as an unsent submission rather than a failed assistant
             // reply (#1594).
             submissionFailed: true,
@@ -2352,7 +2350,7 @@ export function ChatStateAdapterProvider({
         (item) => item.id === messageId && item.role === "assistant",
       );
       if (!message?.trace?.turn_id) return;
-      // Already holding the whole thing — the turn that just finished keeps
+      // Already holding the whole thing 鈥?the turn that just finished keeps
       // its events. Fetching would replace them with an identical list and
       // repaint the trace for nothing.
       if (
@@ -2389,7 +2387,7 @@ export function ChatStateAdapterProvider({
           truncated: false,
           // The turn's span is measured over the whole stream and the trace
           // pages do not carry it, so dropping it here left the duration to be
-          // re-derived from whatever events came back — and a turn that read
+          // re-derived from whatever events came back 鈥?and a turn that read
           // "11s" while collapsed read "12s" the moment it was opened.
           ...(typeof message.trace.started_at === "number"
             ? { started_at: message.trace.started_at }
@@ -2447,7 +2445,7 @@ export function ChatStateAdapterProvider({
         : undefined;
       if (options?.revalidate) {
         // Background refresh of a session already on screen. Drop the whole
-        // snapshot — data *and* the re-subscribe below — once a turn is live
+        // snapshot 鈥?data *and* the re-subscribe below 鈥?once a turn is live
         // locally: this tab is already receiving that turn's events, so
         // re-subscribing from ``after_seq: 0`` would replay them on top of
         // what we have, and the snapshot predates the turn anyway.
@@ -2465,7 +2463,7 @@ export function ChatStateAdapterProvider({
       )
         ? session.preferences.reply_language_override
         : null;
-      // A stored `running` is only believable while it is recent — see
+      // A stored `running` is only believable while it is recent 鈥?see
       // `resolveLoadedRunStatus`. A turn the backend never got to close out
       // (crash, restart) would otherwise open the conversation into a
       // permanent "answering" state: Stop instead of Send, with no stream to
@@ -2569,8 +2567,7 @@ export function ChatStateAdapterProvider({
       const activeTurnId = activeTurn?.turn_id || activeTurn?.id || "";
       if (activeTurnId && loadedStatus === "running") {
         // Reached on a revalidate too, when the turn is live on the server but
-        // not in this tab (started in another tab, or our socket dropped) —
-        // that is exactly the case that still needs a subscribe. A turn we
+        // not in this tab (started in another tab, or our socket dropped) 鈥?        // that is exactly the case that still needs a subscribe. A turn we
         // just judged stale is not one of them: subscribing would open a
         // socket for a turn that will never speak again.
         sendThroughRunner(key, {
@@ -2582,8 +2579,7 @@ export function ChatStateAdapterProvider({
         // A parked turn still owns the conversation's lease, and its ask_user
         // card only lives in the live event stream: nothing about the pause is
         // persisted as a message until the turn settles. Without a
-        // resubscribe, a reload loses the card while the turn keeps waiting —
-        // the user can neither answer nor send, and only a backend restart
+        // resubscribe, a reload loses the card while the turn keeps waiting 鈥?        // the user can neither answer nor send, and only a backend restart
         // recovers the conversation. Send through the client's durable queue
         // rather than ``sendThroughRunner``: its retry gate drops a command
         // for a session that is not streaming, and a parked turn is exactly
@@ -2648,8 +2644,8 @@ export function ChatStateAdapterProvider({
   //
   // React flushes a child's effects before its parent's, so any page under
   // this provider has already picked and configured its session by the time
-  // this runs — a plain NEW_SESSION here would throw that away (it is what
-  // used to silently drop ``/chat?capability=…&mastery_path_id=…``). The
+  // this runs 鈥?a plain NEW_SESSION here would throw that away (it is what
+  // used to silently drop ``/chat?capability=鈥?mastery_path_id=鈥`). The
   // reducer decides on live state; this only supplies the key it may need.
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -2765,7 +2761,7 @@ export function ChatStateAdapterProvider({
         readStoredResponseLanguage();
       // Persona resolution: replay snapshot wins; then an explicit per-call
       // persona (quiz follow-up surface); then the session-level preference.
-      // Always a string — "" means Default / no persona.
+      // Always a string 鈥?"" means Default / no persona.
       const effectivePersona =
         exactReplay ? (replaySnapshot?.persona ?? "") :
         replaySnapshot?.persona ?? persona ?? session.personaSelection ?? "";
@@ -2930,7 +2926,7 @@ export function ChatStateAdapterProvider({
       // visible path so the local chat tree stays connected during
       // streaming. The wire-level ``parent_message_id`` is computed
       // separately further down: only persisted (positive) ids or an
-      // explicit ``null`` (root edit) are sent — optimistic negative ids
+      // explicit ``null`` (root edit) are sent 鈥?optimistic negative ids
       // would be meaningless to the server.
       const visible = buildVisiblePath(
         session.messages,
@@ -3090,7 +3086,7 @@ export function ChatStateAdapterProvider({
         timedMediaId: effectiveTimedMediaId ?? null,
         timedMediaViewport: null,
         // Always sent (possibly ""): an explicit key is the backend's signal
-        // to persist the value into session.preferences — "" clears back to
+        // to persist the value into session.preferences 鈥?"" clears back to
         // Default. Omitting the key would make the backend fall back to the
         // stored preference, so a clear could never propagate.
         persona: effectivePersona,
@@ -3111,6 +3107,24 @@ export function ChatStateAdapterProvider({
   );
 
   const cancelStreamingTurn = useCallback(() => {
+    // Stop must work even when the adapter state no longer carries the active
+    // session (reload, draft handoff, stale key). The URL is the last known
+    // conversation identity, so cancel that session directly.
+    if (typeof window !== "undefined") {
+      const segments = window.location.pathname.split("/").filter(Boolean);
+      const urlSessionId = segments[segments.length - 1] || "";
+      const urlWorkspace =
+        new URLSearchParams(window.location.search).get("dt_workspace") || "";
+      if (urlSessionId && urlSessionId !== "chat") {
+        const qs = urlWorkspace
+          ? `?dt_workspace=${encodeURIComponent(urlWorkspace)}`
+          : "";
+        void fetch(
+          `/api/sessions/${encodeURIComponent(urlSessionId)}/cancel${qs}`,
+          { method: "POST" },
+        ).catch(() => undefined);
+      }
+    }
     const currentState = stateRef.current;
     const key = currentState.selectedKey;
     if (!key) return;
@@ -3118,12 +3132,31 @@ export function ChatStateAdapterProvider({
     if (!session) return;
     const turnId = session.activeTurnId;
     const runner = runnersRef.current.get(key);
+    const fallbackSessionId = session.sessionId || key;
+    if (fallbackSessionId) {
+      // A websocket send can be lost if the client disconnects right after
+      // Stop, and after a reload the turn id may be gone entirely. The HTTP
+      // endpoint cancels every active turn in this session, so the backend
+      // cannot be left running with no subscriber.
+      const workspaceId =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("dt_workspace")
+          : null;
+      const suffix = workspaceId
+        ? `?dt_workspace=${encodeURIComponent(workspaceId)}`
+        : "";
+      void fetch(
+        `/api/sessions/${encodeURIComponent(fallbackSessionId)}/cancel${suffix}`,
+        { method: "POST" },
+      ).catch(() => undefined);
+    }
     if (runner) {
       if (runner.client.connected && turnId) {
         runner.client.send({ type: "cancel_turn", turn_id: turnId });
+      } else {
+        runner.client.disconnect();
+        runnersRef.current.delete(key);
       }
-      runner.client.disconnect();
-      runnersRef.current.delete(key);
     }
     if (session.isStreaming) {
       // Stop is not proof that the server accepted the user row. In
@@ -3286,14 +3319,14 @@ export function ChatStateAdapterProvider({
         const stash = pendingResendRef.current.get(key);
         pendingResendRef.current.delete(key);
         // A submission failure settles the tail itself (pops the
-        // placeholder, flags the user row) — restoring the stash then
+        // placeholder, flags the user row) 鈥?restoring the stash then
         // would resurrect an empty assistant bubble (#1594).
         const tail = stateRef.current.sessions[key]?.messages.at(-1);
         if (!stash || tail?.role === "user") return;
         dispatch({ type: "RESTORE_ASSISTANT", key, message: stash });
       });
     };
-    // A draft has no server session to reconcile against — nothing was
+    // A draft has no server session to reconcile against 鈥?nothing was
     // persisted, so retry directly (#1594).
     if (!session.sessionId) {
       retryUnsavedTail();
@@ -3567,7 +3600,7 @@ export function ChatStateAdapterProvider({
       if (!key) return;
       const session = currentState.sessions[key];
       if (!session) return;
-      // Edits create a new branch via a fresh turn — block while one is
+      // Edits create a new branch via a fresh turn 鈥?block while one is
       // already running so we don't queue against an in-flight stream
       // (matches the delete-turn guard).
       if (session.isStreaming) return;
@@ -3624,7 +3657,7 @@ export function ChatStateAdapterProvider({
         [parentKey]: childId,
       });
       if (Object.keys(nextSelections).length === 0) return;
-      // Fire-and-forget — local state is the source of truth for the UI;
+      // Fire-and-forget 鈥?local state is the source of truth for the UI;
       // the server copy only matters for reload-time hydration.
       updateBranchSelection(sessionId, nextSelections).catch((err) => {
         console.warn("Failed to persist branch selection:", err);
@@ -3756,3 +3789,4 @@ export function useChatStateAdapter() {
     );
   return ctx;
 }
+

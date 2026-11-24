@@ -307,13 +307,11 @@ class TurnLifecycle:
         async with self._lock:
             execution = self._executions.get(turn_id)
         if execution is None or execution.task is None or execution.task.done():
-            if self.coordinator is not None:
-                return False
             turn = await self.store.get_turn(turn_id)
-            if turn is None or turn.get("status") != "running":
-                return False
-            await self.store.update_turn_status(turn_id, "cancelled", "Turn cancelled")
-            return True
+            if turn is not None and turn.get("status") == "running":
+                await self.store.update_turn_status(turn_id, "cancelled", "Turn cancelled")
+                return True
+            return False
         execution.task.cancel()
         # Wait for the task to finish so its finally block (including save)
         # completes before the caller proceeds.
