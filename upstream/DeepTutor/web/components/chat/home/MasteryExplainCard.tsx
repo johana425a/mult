@@ -171,9 +171,10 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
     const submitDirect = async () => {
       if (!progress || !pathId) {
+        const label = kind === "restate" ? "复述回答" : kind === "chapter_test" ? "小章问答回答" : "回答";
         const payload = progress
           ? `请调用 mastery_micro_drill_result${pointId ? `，point_id=${pointId}` : ""}，answer=${answer}。不要重新出题。`
-          : answer;
+          : `请立即用 mastery_assess 评估下面的${label}，不要先处理其他待答题：\n${answer}`;
         await onSubmit(payload);
         return;
       }
