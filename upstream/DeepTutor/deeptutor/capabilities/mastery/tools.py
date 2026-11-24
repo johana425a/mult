@@ -663,6 +663,19 @@ def _remediation_required(workspace_root: str, path_id: str, kp_id: str) -> bool
 MASTERY_CARD_TOOL_NAMES = CARD_TOOL_NAMES
 
 
+def _pending_assess_refusal(kwargs: dict[str, Any]) -> ToolResult | None:
+    kind = str(kwargs.get("_mastery_pending_assess_kind") or "")
+    if not kind:
+        return None
+    return ToolResult(
+        content=(
+            f"The learner answered a {kind} card. Call mastery_assess now; "
+            "do not pose a quiz or micro drill in its place."
+        ),
+        success=False,
+    )
+
+
 def _replayed_explanation_result(kwargs: dict[str, Any]) -> ToolResult:
     loop_state = kwargs.get("_mastery_loop_state")
     existing = (
@@ -1402,6 +1415,9 @@ class MasteryQuizTool(BaseTool):
         refusal = _wrong_mode_result("mastery_quiz", kwargs)
         if refusal is not None:
             return refusal
+        pending_assess = _pending_assess_refusal(kwargs)
+        if pending_assess is not None:
+            return pending_assess
         already = _card_already_result(kwargs)
         if already is not None:
             return already
@@ -1829,6 +1845,9 @@ class MasteryMicroDrillTool(BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
+        pending_assess = _pending_assess_refusal(kwargs)
+        if pending_assess is not None:
+            return pending_assess
         if kwargs.get("_mastery_micro_result_intent"):
             return ToolResult(
                 content="The learner submitted an answer. Call mastery_micro_drill_result; do not re-pose.",
@@ -2229,9 +2248,15 @@ class MasteryExplainTool(BaseTool):
             loop_state["explain_posted_turn"] = _resolve_turn_id(kwargs)
         session_id = _resolve_session_id(kwargs)
         if session_id:
-            from deeptutor.capabilities.mastery.binding import remember_review_handoff
+            from deeptutor.capabilities.mastery.binding import (
+                remember_pending_assess,
+                remember_review_handoff,
+            )
 
             await remember_review_handoff(session_id, False)
+            await remember_pending_assess(
+                session_id, str(payload.get("kind") or "explain")
+            )
         return ToolResult(
             content=(
                 "解释题已显示给学习者；本轮结束，等学习者回答后再调用 "
@@ -2795,6 +2820,11 @@ class MasteryAssessTool(BaseTool):
         end_turn = kwargs.get("_end_turn_on_card")
         if callable(end_turn):
             end_turn()
+        session_id = _resolve_session_id(kwargs)
+        if session_id:
+            from deeptutor.capabilities.mastery.binding import remember_pending_assess
+
+            await remember_pending_assess(session_id, "")
         return ToolResult(content=json.dumps(payload, ensure_ascii=False), metadata=metadata)
 
 

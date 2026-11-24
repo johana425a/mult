@@ -294,6 +294,9 @@ class MasteryLoopCapability:
             updated["_mastery_micro_result_intent"] = bool(
                 re.search(r"mastery_micro_drill_result", str(context.user_message or ""), re.I)
             )
+            updated["_mastery_pending_assess_kind"] = str(
+                context.metadata.get("mastery_pending_assess_kind") or ""
+            )
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
                 context.extension("source_visual_evidence").get("image_hashes", [])
@@ -361,6 +364,15 @@ class MasteryLoopCapability:
             return None
         state = context.extension("mastery")
         turn_id = getattr(context.runtime, "turn_id", "")
+        pending_assess_kind = str(
+            context.metadata.get("mastery_pending_assess_kind") or ""
+        )
+        if pending_assess_kind and state.get("assessed_turn") != turn_id:
+            return (
+                "The learner has answered a long-answer card "
+                f"({pending_assess_kind}). Call mastery_assess now to grade that "
+                "answer; do not pose a quiz or micro drill in its place."
+            )
         if (
             re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
             and state.get("explain_called_turn") != turn_id
@@ -384,7 +396,7 @@ class MasteryLoopCapability:
                 "do not retry mastery_quiz until the explanation card is posted."
             )
         if (
-            re.search(r"(只补|错点|微练习)", str(context.user_message or ""), re.I)
+            re.search(r"(只补|错点|微练习|mastery_micro_drill|micro)", str(context.user_message or ""), re.I)
             and state.get("micro_drill_posted_turn") != turn_id
         ):
             return (
