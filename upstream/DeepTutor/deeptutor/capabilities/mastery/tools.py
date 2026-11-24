@@ -1812,6 +1812,12 @@ class MasteryMicroDrillTool(BaseTool):
         else:
             options = [line.strip() for line in str(raw_options or "").splitlines() if line.strip()]
         letters = "ABCD"
+        if not options:
+            options = [
+                line.strip()
+                for line in question.splitlines()
+                if re.match(r"^[A-D][.)]", line.strip())
+            ][:4]
         options = [
             option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
             for index, option in enumerate(options[:4])
