@@ -243,7 +243,7 @@ export default function DiagnosticReporter() {
         type="button"
         data-diagnostic-ignore
         onClick={() => setOpen((value) => !value)}
-        className="fixed bottom-4 right-4 z-50 rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12px] font-medium text-[var(--foreground)] shadow-lg hover:bg-[var(--accent)]"
+        className="fixed bottom-3 right-3 z-50 rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10px] font-medium leading-none text-[var(--muted-foreground)] shadow-md hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
       >
         报告问题
       </button>
