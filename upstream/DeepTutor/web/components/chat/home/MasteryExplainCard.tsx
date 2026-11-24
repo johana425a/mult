@@ -187,7 +187,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
       const result = await response.json();
       setResultText(String(result.content ?? ""));
-      await onSubmit("请用 mastery_micro_drill 继续下一个错点。");
+      return;
     };
     void Promise.resolve()
       .then(submitDirect)
