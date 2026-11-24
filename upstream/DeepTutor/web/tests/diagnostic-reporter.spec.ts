@@ -27,6 +27,14 @@ describe("buildDiagnosticReport", () => {
     ]);
   });
 
+  it("falls back to the tab's active session", () => {
+    const report = buildDiagnosticReport({
+      url: "http://127.0.0.1:3792/space?dt_workspace=ws_7",
+      storedSessionId: "unified_stored",
+    });
+    expect(report.sessionId).toBe("unified_stored");
+  });
+
   it("extracts session from the plain chat route", () => {
     const report = buildDiagnosticReport({
       url: "http://127.0.0.1:3792/chat/unified_456?dt_workspace=ws_7",
