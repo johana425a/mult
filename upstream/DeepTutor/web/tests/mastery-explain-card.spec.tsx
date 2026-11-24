@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -41,5 +41,37 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("Generate variant question")).toBeTruthy();
     fireEvent.click(screen.getByText("Show variant question"));
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
+  });
+
+  it("sends point_id with a micro drill choice", async () => {
+    window.history.pushState(
+      {},
+      "",
+      "/learning/mastery/topic_test/sessions/unified_test?dt_workspace=ws_test",
+    );
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ content: "Correct. Remaining: 5" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <MasteryExplainCard
+        prompt="Pick one"
+        focus={[]}
+        progress="1/6"
+        pointId="point_1"
+        options={["A. alpha", "B. beta", "C. gamma", "D. delta"]}
+        onSubmit={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "A" }));
+    fireEvent.click(screen.getByText("Submit"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const call = fetchMock.mock.calls.find((entry) =>
+      String(entry[0]).includes("micro-drill/result"),
+    );
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body).toEqual({ point_id: "point_1", answer: "A" });
+    vi.unstubAllGlobals();
   });
 });
