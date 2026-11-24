@@ -1811,6 +1811,11 @@ class MasteryMicroDrillTool(BaseTool):
             options = [str(line).strip() for line in raw_options if str(line).strip()]
         else:
             options = [line.strip() for line in str(raw_options or "").splitlines() if line.strip()]
+        letters = "ABCD"
+        options = [
+            option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
+            for index, option in enumerate(options[:4])
+        ]
 
         def store(tx):
             tx.progress.pending_question = None
