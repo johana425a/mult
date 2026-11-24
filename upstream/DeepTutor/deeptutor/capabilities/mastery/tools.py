@@ -2079,6 +2079,16 @@ class MasteryExplainTool(BaseTool):
                     ),
                     required=False,
                 ),
+                ToolParameter(
+                    name="kind",
+                    type="string",
+                    description=(
+                        "explain (teach and check), restate (learner restates a point), "
+                        "or chapter_test (formal long answer with scoring points)."
+                    ),
+                    required=False,
+                    enum=["explain", "restate", "chapter_test"],
+                ),
             ],
         )
 
@@ -2197,7 +2207,10 @@ class MasteryExplainTool(BaseTool):
             "knowledge_point_id": kp_id,
             "prompt": prompt,
             "focus": focus,
-            "kind": "explain",
+            "kind": str(kwargs.get("kind") or "explain").strip().lower()
+            if str(kwargs.get("kind") or "explain").strip().lower()
+            in {"explain", "restate", "chapter_test"}
+            else "explain",
         }
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         if workspace_root:
