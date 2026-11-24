@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
+
+from deeptutor.learning.question_contract import validate_question  # noqa: E402
+
+
+class QuestionContractTests(unittest.TestCase):
+    def test_rejects_unnamed_molecule(self):
+        result = validate_question(
+            prompt="某分子上四个可解离基团的 pKa 依次为 2.2、4.25、9.7、10.53，净电荷为零的 pH 区间是哪一段？",
+            question_type="choice",
+            options=["A. 4.25-9.7", "B. 4.25-10.53", "C. 2.2-4.25", "D. 9.7-10.53"],
+            expected="A",
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual(result.issues[0].code, "unnamed-object")
+
+    def test_accepts_self_contained_choice(self):
+        result = validate_question(
+            prompt="谷氨酸的 α-羧基、α-氨基和侧链羧基 pKa 分别为 2.19、9.67、4.25，其净电荷为零的 pH 区间是？",
+            question_type="choice",
+            options=[
+                {"label": "A", "body": "2.19-4.25"},
+                {"label": "B", "body": "4.25-9.67"},
+                {"label": "C", "body": "9.67-12"},
+                {"label": "D", "body": "1-2.19"},
+            ],
+            expected="A",
+        )
+        self.assertTrue(result.ok, result.issues)
+
+    def test_rejects_duplicate_and_vague_options(self):
+        result = validate_question(
+            prompt="关于酶促反应，下列说法正确的是？",
+            question_type="choice",
+            options=["A. 酶降低活化能", "B. 酶降低活化能", "C. 以上都对", "D. 酶不参与反应"],
+            expected="E",
+        )
+        codes = {issue.code for issue in result.issues}
+        self.assertIn("choice-duplicate", codes)
+        self.assertIn("choice-vague", codes)
+        self.assertIn("choice-expected-missing", codes)
+
+    def test_rejects_unsupported_type(self):
+        result = validate_question(prompt="请说明细胞膜的结构。", question_type="fill_blank")
+        self.assertFalse(result.ok)
+        self.assertFalse(result.covered)
+        self.assertEqual(result.issues[0].code, "unsupported-type")
+
+    def test_calculation_requires_conditions_and_ask(self):
+        result = validate_question(
+            prompt="请计算该反应的产物量。",
+            question_type="calculation",
+        )
+        codes = {issue.code for issue in result.issues}
+        self.assertIn("calculation-values", codes)
+
+    def test_comparison_names_both_sides(self):
+        result = validate_question(
+            prompt="比较细菌与病毒的结构差异。",
+            question_type="comparison",
+        )
+        self.assertTrue(result.ok, result.issues)
+
+    def test_essay_requires_answerable_length(self):
+        result = validate_question(prompt="请论述。", question_type="essay")
+        codes = {issue.code for issue in result.issues}
+        self.assertIn("essay-short", codes)
+
+
+if __name__ == "__main__":
+    unittest.main()
