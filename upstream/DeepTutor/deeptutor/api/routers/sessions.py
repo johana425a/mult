@@ -61,7 +61,7 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
         tools: list[str] = []
         for row in connection.execute(
             "select metadata_json from turn_events where turn_id=? "
-            "and type in ('tool_call','tool_result') order by seq desc limit 30",
+            "and type in ('tool_call','tool_result') order by seq asc limit 40",
             (turn["id"],),
         ):
             try:
@@ -69,15 +69,20 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
             except ValueError:
                 continue
             name = metadata.get("tool_name") or (metadata.get("tool") or {}).get("name")
-            if name and name not in tools:
+            if name:
                 tools.append(str(name))
-            if len(tools) >= 10:
-                break
+        runs: list[dict[str, Any]] = []
+        for name in tools:
+            if runs and runs[-1]["name"] == name:
+                runs[-1]["count"] += 1
+            else:
+                runs.append({"name": name, "count": 1})
         return {
             "session_id": session_id,
             "turn_id": turn["id"],
             "status": turn["status"],
-            "tools": tools,
+            "tools": tools[:20],
+            "tool_runs": runs[:10],
         }
     finally:
         connection.close()
