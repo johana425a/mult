@@ -118,6 +118,18 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
         connection.close()
 
 
+@router.post("/{session_id}/cancel")
+async def cancel_session_turns(session_id: str):
+    """Cancel every running turn in this conversation (reconnect-safe Stop)."""
+    store = get_session_store()
+    turns = _turn_application_service()
+    cancelled: list[str] = []
+    for turn in await store.list_active_turns(session_id):
+        if await turns.cancel_turn_and_wait(turn["id"]):
+            cancelled.append(turn["id"])
+    return {"session_id": session_id, "cancelled": cancelled}
+
+
 @router.post("/{session_id}/diagnostics")
 async def upload_session_diagnostics(session_id: str, payload: dict) -> dict[str, Any]:
     """Persist an in-app report and optional screenshot under the workspace."""
