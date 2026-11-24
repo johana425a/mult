@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _explain_intent_blocks_quiz  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _handoff_requires_explain  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
@@ -65,6 +66,23 @@ class QuestionContractTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
+
+    def test_memory_objective_is_not_blocked_by_explain_intent(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with patch.object(
+            mastery_tools,
+            "find_knowledge_point",
+            lambda progress, kp_id: (SimpleNamespace(type="memory"), None, None),
+        ):
+            self.assertFalse(_explain_intent_blocks_quiz(object(), "kp_1"))
+        with patch.object(
+            mastery_tools,
+            "find_knowledge_point",
+            lambda progress, kp_id: (SimpleNamespace(type="concept"), None, None),
+        ):
+            self.assertTrue(_explain_intent_blocks_quiz(object(), "kp_1"))
 
     def test_handoff_skips_explain_for_mastered_target(self):
         from unittest.mock import patch
