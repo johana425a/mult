@@ -61,7 +61,7 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
         tools: list[str] = []
         for row in connection.execute(
             "select metadata_json from turn_events where turn_id=? "
-            "and type in ('tool_call','tool_result') order by seq asc limit 40",
+            "and type='tool_call' order by seq asc limit 40",
             (turn["id"],),
         ):
             try:
