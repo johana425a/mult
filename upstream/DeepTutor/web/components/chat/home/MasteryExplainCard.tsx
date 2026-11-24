@@ -259,6 +259,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       ? t("Sending your answers…")
       : failed
         ? t("Not sent")
+      : effectiveOptions.length
+        ? t("Choose an answer to continue.")
         : t("Write your answer to continue.");
 
   return (
@@ -485,9 +487,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
 
       {!readOnly ? (
         <>
-      <label htmlFor={textareaId} className="sr-only">
-        {t("Your answer")}
-      </label>
+      {!effectiveOptions.length ? (
+        <label htmlFor={textareaId} className="sr-only">
+          {t("Your answer")}
+        </label>
+      ) : null}
       {effectiveOptions.length ? (
         <div className="mb-2 flex flex-col gap-1">
           {effectiveOptions.map((option, index) => {
@@ -512,15 +516,21 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           })}
         </div>
       ) : null}
-      <textarea
-        id={textareaId}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder={t("Write your answer…")}
-        rows={4}
-        disabled={microLocked}
-        className="mt-3 w-full resize-y rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-2 text-[13.5px] leading-relaxed text-[var(--foreground)] outline-none transition-colors placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)] focus:border-[color-mix(in_srgb,var(--foreground)_35%,transparent)] disabled:opacity-60"
-      />
+      {effectiveOptions.length ? (
+        <div className="mb-2 text-[11.5px] text-[var(--muted-foreground)]">
+          {text.trim() ? t("Selected: {{answer}}", { answer: text.trim() }) : t("Choose one answer, then submit.")}
+        </div>
+      ) : (
+        <textarea
+          id={textareaId}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder={t("Write your answer…")}
+          rows={4}
+          disabled={microLocked}
+          className="mt-3 w-full resize-y rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-2 text-[13.5px] leading-relaxed text-[var(--foreground)] outline-none transition-colors placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)] focus:border-[color-mix(in_srgb,var(--foreground)_35%,transparent)] disabled:opacity-60"
+        />
+      )}
 
       <div className="mt-2 flex items-center justify-between gap-3">
         <span
