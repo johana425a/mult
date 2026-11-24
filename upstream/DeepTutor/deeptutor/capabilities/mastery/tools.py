@@ -663,6 +663,86 @@ def _remediation_required(workspace_root: str, path_id: str, kp_id: str) -> bool
 MASTERY_CARD_TOOL_NAMES = CARD_TOOL_NAMES
 
 
+async def _semantic_review(
+    workspace_root: str,
+    *,
+    prompt: str,
+    question_type: str,
+) -> str:
+    """One small-model check for a locally suspicious stem. Returns missing info."""
+    if not workspace_root or not prompt:
+        return ""
+    try:
+        from deeptutor.services.llm.client import get_llm_client
+
+        client = get_llm_client()
+        response = await client.complete(
+            prompt=(
+                "题干：\n"
+                f"{prompt[:1500]}\n\n"
+                f"题型：{question_type}\n"
+                "只判断这个题干是否足以独立作答。"
+                '返回一行 JSON：{"sufficient":true/false,"missing":"缺少什么"}'
+            ),
+            system_prompt=(
+                "你是题目质量检查器。只输出 JSON，不解释，不生成题目。"
+            ),
+            max_tokens=120,
+        )
+        text = str(response or "").strip()
+        start = text.find("{")
+        end = text.rfind("}")
+        data = json.loads(text[start : end + 1]) if start >= 0 and end > start else {}
+        missing = str(data.get("missing") or "").strip()
+        sufficient = bool(data.get("sufficient", True))
+        entry = {
+            "at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+            "question_type": question_type,
+            "sufficient": sufficient,
+            "missing": missing[:300],
+        }
+        root = Path(workspace_root) / ".deeptutor" / "data" / "reports"
+        root.mkdir(parents=True, exist_ok=True)
+        log_path = root / "question_semantic_reviews.json"
+        try:
+            entries = json.loads(log_path.read_text("utf-8"))
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        entries.append(entry)
+        log_path.write_text(
+            json.dumps(entries[-20:], ensure_ascii=False, indent=2), "utf-8"
+        )
+        return "" if sufficient else (missing or "题干信息不足")
+    except Exception as error:
+        logger.debug("semantic question review unavailable", exc_info=True)
+        try:
+            root = Path(workspace_root) / ".deeptutor" / "data" / "reports"
+            root.mkdir(parents=True, exist_ok=True)
+            log_path = root / "question_semantic_reviews.json"
+            try:
+                entries = json.loads(log_path.read_text("utf-8"))
+                if not isinstance(entries, list):
+                    entries = []
+            except Exception:
+                entries = []
+            entries.append(
+                {
+                    "at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                    "question_type": question_type,
+                    "status": "unavailable",
+                    "error": str(error)[:200],
+                }
+            )
+            log_path.write_text(
+                json.dumps(entries[-20:], ensure_ascii=False, indent=2), "utf-8"
+            )
+        except Exception:
+            pass
+        return ""
+
+
 def _contract_reject_result(
     kwargs: dict[str, Any],
     contract: Any,
@@ -2302,6 +2382,32 @@ class MasteryExplainTool(BaseTool):
             question_type=contract_type,
             ok=True,
         )
+        if contract.warnings:
+            missing = await _semantic_review(
+                str(kwargs.get("_workspace_root") or ""),
+                prompt=prompt,
+                question_type=contract_type,
+            )
+            if missing:
+                record_rejection(
+                    str(kwargs.get("_workspace_root") or ""),
+                    question_type=contract_type,
+                    code="semantic-insufficient",
+                    message=missing,
+                )
+                record_validation(
+                    str(kwargs.get("_workspace_root") or ""),
+                    question_type=contract_type,
+                    ok=False,
+                    code="semantic-insufficient",
+                )
+                return ToolResult(
+                    content=(
+                        "Question rejected by semantic review: "
+                        f"{missing} Rewrite it once, then stop."
+                    ),
+                    success=False,
+                )
 
         service = _new_service()
         progress = _load_path(service, path_id)
