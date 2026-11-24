@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
 from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
 
 
@@ -62,6 +63,14 @@ class QuestionContractTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
+
+    def test_status_assess_blocks_other_cards(self):
+        result = _pending_assess_refusal(
+            {"_mastery_loop_state": {"status_assess_required": "kp_1"}}
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(result.success)
+        self.assertIn("mastery_assess", result.content)
 
     def test_infers_long_answer_types(self):
         self.assertEqual(infer_question_type("比较细菌与病毒的结构差异"), "comparison")
