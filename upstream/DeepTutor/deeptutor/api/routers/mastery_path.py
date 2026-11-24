@@ -1447,6 +1447,7 @@ async def submit_micro_drill_result(path_id: str, body: dict):
     return {
         "success": result.success,
         "content": result.content,
+        "correct": (result.metadata or {}).get("mastery_micro_drill", {}).get("correct"),
         "covered": sum(1 for row in queue if row.get("covered")),
         "total": len(queue),
     }

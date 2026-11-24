@@ -307,6 +307,7 @@ export type MessageSegment =
         kind?: string;
         progress?: string;
         pointId?: string;
+        options?: string[];
         rubric?: string;
         feedback?: {
           verdict: string;
