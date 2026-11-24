@@ -35,6 +35,15 @@ function statusLabel(status: string, t: (key: string, options?: Record<string, u
   return t(key, { defaultValue: STATUS_LABELS[key] ?? status });
 }
 
+const INLINE_OPTION_RE = /(?:^|\s)([A-D])[、.．)）]\s*([\s\S]*?)(?=\s+[A-D][、.．)）]|\s*$)/g;
+
+function inlineOptions(text: string): string[] {
+  return Array.from(text.matchAll(INLINE_OPTION_RE))
+    .map((match) => `${match[1]}. ${match[2].trim()}`)
+    .filter((line) => line.length > 3)
+    .slice(0, 4);
+}
+
 export interface MasteryExplainCardProps {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
@@ -84,6 +93,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   options = [],
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
+  const effectiveOptions = options.length ? options : inlineOptions(prompt);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
@@ -252,7 +262,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         : t("Write your answer to continue.");
 
   return (
-    <div ref={cardRef} data-mastery-explain-card="true" data-options-count={options.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+    <div ref={cardRef} data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       {!feedback && kind !== "explain" ? (
         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           {kind === "restate"
@@ -478,9 +488,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       <label htmlFor={textareaId} className="sr-only">
         {t("Your answer")}
       </label>
-      {options.length ? (
+      {effectiveOptions.length ? (
         <div className="mb-2 flex flex-col gap-1">
-          {options.map((option, index) => {
+          {effectiveOptions.map((option, index) => {
             const letter = "ABCD"[index] ?? String(index + 1);
             const body = option.replace(/^[A-D][.)]\s*/, "");
             return (
