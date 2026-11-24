@@ -762,6 +762,14 @@ def _handoff_requires_explain(progress: Any, kp_id: str, review_handoff: bool) -
     return not (target_kp is not None and is_mastered(progress, target_kp))
 
 
+def _explain_intent_blocks_quiz(progress: Any, kp_id: str) -> bool:
+    """Memory objectives have no explain card, so an explain request must not block quiz."""
+    if progress is None or not kp_id:
+        return True
+    kp, _, _ = find_knowledge_point(progress, kp_id)
+    return str(getattr(kp, "type", "")).lower() != "memory"
+
+
 def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
     if str(kwargs.get("_mastery_session_mode") or "").strip().lower() == "review":
         return None
@@ -1614,10 +1622,20 @@ class MasteryQuizTool(BaseTool):
         if already is not None:
             return already
         if kwargs.get("_mastery_explain_intent"):
-            return ToolResult(
-                content="This is an explanation request. Call mastery_explain; do not pose a quiz.",
-                success=False,
+            explain_path = _resolve_path_id(kwargs)
+            explain_progress = (
+                _load_path(_new_service(), explain_path) if explain_path else None
             )
+            explain_kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+            if not explain_kp_id and explain_progress is not None:
+                explain_kp_id = str(
+                    getattr(next_objective(explain_progress), "knowledge_point_id", "") or ""
+                )
+            if _explain_intent_blocks_quiz(explain_progress, explain_kp_id):
+                return ToolResult(
+                    content="This is an explanation request. Call mastery_explain; do not pose a quiz.",
+                    success=False,
+                )
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
