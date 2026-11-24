@@ -918,6 +918,24 @@ async def run_pipeline(pipeline, context, stream):
         await stream.progress('', source=pipeline.event_source, stage='responding', metadata={
             'harness_task_id': task['id'], 'harness_session_id': task.get('session_id'),
             'execution_engine': 'harness', 'total_seconds': round(time.monotonic() - started, 3)})
+        usage = (task or {}).get('usage') if isinstance(task, dict) else None
+        if isinstance(usage, dict):
+            summary = {
+                'prompt_tokens': usage.get('inputTokens', 0),
+                'completion_tokens': usage.get('outputTokens', 0),
+                'total_tokens': usage.get('totalTokens', 0),
+            }
+            context.metadata['usage_summary'] = summary
+            try:
+                context.runtime.usage_summary = summary
+            except Exception:
+                pass
+            if pipeline._usage is not None:
+                pipeline._usage.add_from_response({
+                    'prompt_tokens': usage.get('inputTokens', 0),
+                    'completion_tokens': usage.get('outputTokens', 0),
+                    'total_tokens': usage.get('totalTokens', 0),
+                })
         return LoopOutcome(final_text=final, completed=True)
     except asyncio.CancelledError:
         cancelled = True
