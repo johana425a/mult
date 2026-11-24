@@ -77,12 +77,28 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
                 runs[-1]["count"] += 1
             else:
                 runs.append({"name": name, "count": 1})
+        from deeptutor.services.path_service import get_path_service
+
+        rejections: list[dict[str, Any]] = []
+        rejection_path = (
+            get_path_service().workspace_root
+            / "reports"
+            / "question_contract_rejections.json"
+        )
+        if rejection_path.is_file():
+            try:
+                raw = json.loads(rejection_path.read_text("utf-8"))
+                if isinstance(raw, list):
+                    rejections = raw[-10:]
+            except Exception:
+                rejections = []
         return {
             "session_id": session_id,
             "turn_id": turn["id"],
             "status": turn["status"],
             "tools": tools[:20],
             "tool_runs": runs[:10],
+            "question_contract_rejections": rejections,
         }
     finally:
         connection.close()

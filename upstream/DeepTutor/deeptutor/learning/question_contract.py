@@ -7,6 +7,9 @@ optional layer; this module never calls a model.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import datetime as dt
+import json
+from pathlib import Path
 import re
 from typing import Iterable
 
@@ -70,6 +73,20 @@ def _option_bodies(options: Iterable[object]) -> list[str]:
         else:
             bodies.append(re.sub(r"^[A-D][.)、:：]\s*", "", str(option)).strip())
     return bodies
+
+
+def infer_question_type(prompt: str) -> str:
+    """Best-effort type for a long-answer card."""
+    text = str(prompt or "")
+    if re.search(r"(定义|是指|是什么|含义|概念)", text):
+        return "definition"
+    if re.search(r"(比较|区别|异同|差异|对比)", text):
+        return "comparison"
+    if re.search(r"(实验|设计|方案|对照|变量)", text):
+        return "experiment"
+    if re.search(r"(计算|求|多少|应为)", text) and re.search(r"\d", text):
+        return "calculation"
+    return "essay"
 
 
 def validate_question(
@@ -170,3 +187,41 @@ def validate_question(
         issues=issues,
         warnings=warnings,
     )
+
+
+def record_rejection(
+    workspace_root: str,
+    *,
+    question_type: str,
+    code: str,
+    message: str,
+    retried: bool = False,
+) -> None:
+    """Append a rejection to the workspace diagnostics log (no answer key)."""
+    if not workspace_root:
+        return
+    try:
+        root = Path(workspace_root) / ".deeptutor" / "data" / "reports"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "question_contract_rejections.json"
+        try:
+            entries = json.loads(path.read_text("utf-8"))
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        entries.append(
+            {
+                "at": dt.datetime.now().isoformat(timespec="seconds"),
+                "question_type": str(question_type or ""),
+                "code": str(code or ""),
+                "message": str(message or "")[:300],
+                "retried": bool(retried),
+            }
+        )
+        path.write_text(
+            json.dumps(entries[-20:], ensure_ascii=False, indent=2),
+            "utf-8",
+        )
+    except Exception:
+        return

@@ -46,6 +46,7 @@ export function buildDiagnosticReport(input: {
   turnStatus?: string;
   recentTools?: string[];
   recentToolRuns?: ToolRun[];
+  questionContractRejections?: Array<Record<string, unknown>>;
   storedSessionId?: string;
   now?: Date;
 }): DiagnosticReport {
@@ -79,6 +80,7 @@ export function buildDiagnosticReport(input: {
     turnStatus: input.turnStatus ?? "",
     recentTools: input.recentTools ?? [],
     recentToolRuns: input.recentToolRuns ?? groupToolRuns(input.recentTools ?? []),
+    questionContractRejections: input.questionContractRejections ?? [],
   };
 }
 
@@ -92,7 +94,8 @@ export default function DiagnosticReporter() {
     status: string;
     tools: string[];
     tool_runs: ToolRun[];
-  }>({ turn_id: "", status: "", tools: [], tool_runs: [] });
+    rejections: Array<Record<string, unknown>>;
+  }>({ turn_id: "", status: "", tools: [], tool_runs: [], rejections: [] });
   const [screenshot, setScreenshot] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
 
@@ -136,6 +139,9 @@ export default function DiagnosticReporter() {
                   count: Number(run.count ?? 1),
                 }))
               : [],
+            rejections: Array.isArray(data.question_contract_rejections)
+              ? data.question_contract_rejections
+              : [],
           });
         }
       })
@@ -155,6 +161,7 @@ export default function DiagnosticReporter() {
         turnStatus: diagnostics.status,
         recentTools: diagnostics.tools,
         recentToolRuns: diagnostics.tool_runs,
+        questionContractRejections: diagnostics.rejections,
         storedSessionId: readStoredActiveSessionId() ?? "",
       }),
     [description, diagnostics, errors],

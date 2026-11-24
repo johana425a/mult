@@ -8,10 +8,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
 
-from deeptutor.learning.question_contract import validate_question  # noqa: E402
+from deeptutor.learning.question_contract import (  # noqa: E402
+    infer_question_type,
+    validate_question,
+)
 
 
 class QuestionContractTests(unittest.TestCase):
+    def test_infers_long_answer_types(self):
+        self.assertEqual(infer_question_type("比较细菌与病毒的结构差异"), "comparison")
+        self.assertEqual(infer_question_type("请设计一个对照实验验证该假设"), "experiment")
+        self.assertEqual(infer_question_type("计算 2 mol 葡萄糖完全氧化产生的 ATP 数量"), "calculation")
+        self.assertEqual(infer_question_type("酶的定义是什么"), "definition")
+        self.assertEqual(infer_question_type("请论述该调控机制的生理意义"), "essay")
     def test_rejects_unnamed_molecule(self):
         result = validate_question(
             prompt="某分子上四个可解离基团的 pKa 依次为 2.2、4.25、9.7、10.53，净电荷为零的 pH 区间是哪一段？",
