@@ -59,6 +59,8 @@ export interface MasteryExplainData {
   kind?: string;
   /** Micro-drill queue progress, e.g. "2/5". */
   progress?: string;
+  /** Choice options for a micro drill. */
+  options?: string[];
   /** Queue point id for a micro-drill result. */
   pointId?: string;
 }
@@ -111,6 +113,9 @@ export function readExplainCard(
   const knowledgePointId = text(raw.knowledge_point_id).trim();
   const kind = text(raw.kind).trim();
   const progress = text(raw.progress).trim();
+  const options = Array.isArray(raw.options)
+    ? raw.options.map((item) => text(item).trim()).filter(Boolean)
+    : [];
   const pointId = text(raw.point_id).trim();
   const rubric = text(raw.points).trim();
   const feedbackRaw = asRecord(raw.feedback);
@@ -160,6 +165,7 @@ export function readExplainCard(
     ...(feedback ? { feedback } : {}),
     ...(kind ? { kind } : {}),
     ...(progress ? { progress } : {}),
+    ...(options.length ? { options } : {}),
     ...(pointId ? { pointId } : {}),
   };
 }

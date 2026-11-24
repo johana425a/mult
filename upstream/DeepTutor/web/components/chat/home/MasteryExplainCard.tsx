@@ -62,6 +62,8 @@ export interface MasteryExplainCardProps {
   progress?: string;
   /** Queue point id for a micro-drill result. */
   pointId?: string;
+  /** Choice options for a micro drill. */
+  options?: string[];
 }
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
@@ -76,6 +78,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   feedback,
   progress = "",
   pointId = "",
+  options = [],
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -84,6 +87,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [failed, setFailed] = useState(false);
   const [showVariant, setShowVariant] = useState(false);
   const [queueStatus, setQueueStatus] = useState<{ covered: number; total: number; complete: boolean } | null>(null);
+  const [resultText, setResultText] = useState("");
   useEffect(() => {
     if (!progress) return;
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
@@ -180,6 +184,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         },
       );
       if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
+      const result = await response.json();
+      setResultText(String(result.content ?? ""));
       await onSubmit("请用 mastery_micro_drill 继续下一个错点。");
     };
     void Promise.resolve()
@@ -240,6 +246,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
+        {resultText ? (
+          <div className="mb-2 font-sans text-[12px] text-[var(--muted-foreground)]">{resultText}</div>
+        ) : null}
         {queueStatus?.complete ? (
           <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
             {t("All error points covered", { defaultValue: "全部错点已覆盖" })}
@@ -454,6 +463,28 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       <label htmlFor={textareaId} className="sr-only">
         {t("Your answer")}
       </label>
+      {options.length ? (
+        <div className="mb-2 flex flex-col gap-1">
+          {options.map((option) => {
+            const label = option.trim().split(/\s+/)[0] ?? option;
+            return (
+              <button
+                key={option}
+                type="button"
+                disabled={locked}
+                onClick={() => setText(label)}
+                className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
+                  text.trim() === label
+                    ? "border-[var(--primary)] bg-[var(--accent)]"
+                    : "border-[var(--border)] hover:bg-[var(--accent)]"
+                } disabled:opacity-40`}
+              >
+                {option}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <textarea
         id={textareaId}
         value={text}
