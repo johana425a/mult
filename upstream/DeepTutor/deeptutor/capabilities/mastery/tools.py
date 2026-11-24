@@ -2110,11 +2110,19 @@ class MasteryExplainTool(BaseTool):
                 ),
                 success=False,
             )
+        loop_state = kwargs.get("_mastery_loop_state")
+        posted = (
+            loop_state.get("mastery_explain_payload")
+            if isinstance(loop_state, dict)
+            else None
+        )
+        if kwargs.get("_mastery_explain_already") or posted:
+            replayed = _replayed_explanation_result(kwargs)
+            if replayed.success:
+                return replayed
         already = _card_already_result(kwargs)
         if already is not None:
             return already
-        if kwargs.get("_mastery_explain_already"):
-            return _replayed_explanation_result(kwargs)
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
@@ -2200,6 +2208,8 @@ class MasteryExplainTool(BaseTool):
         if isinstance(loop_state, dict):
             loop_state["review_handoff_explained"] = True
             loop_state["mastery_explain_payload"] = payload
+            loop_state["explain_requested"] = True
+            loop_state["explain_posted_turn"] = _resolve_turn_id(kwargs)
         session_id = _resolve_session_id(kwargs)
         if session_id:
             from deeptutor.capabilities.mastery.binding import remember_review_handoff
