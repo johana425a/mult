@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { readStoredActiveSessionId } from "@/context/app-shell-storage";
 
 export interface ToolRun {
   name: string;
@@ -45,6 +46,7 @@ export function buildDiagnosticReport(input: {
   turnStatus?: string;
   recentTools?: string[];
   recentToolRuns?: ToolRun[];
+  storedSessionId?: string;
   now?: Date;
 }): DiagnosticReport {
   const url = input.url ?? "";
@@ -67,7 +69,7 @@ export function buildDiagnosticReport(input: {
     createdAt: (input.now ?? new Date()).toISOString(),
     url,
     path,
-    sessionId,
+    sessionId: sessionId || input.storedSessionId || "",
     workspaceId,
     userAgent: input.userAgent ?? "",
     viewport: input.viewport ?? "",
@@ -115,6 +117,7 @@ export default function DiagnosticReporter() {
       window.location.pathname.match(/\/(?:sessions|chat)\/([^/?#]+)/)?.[1] ??
       new URLSearchParams(window.location.search).get("session_id") ??
       new URLSearchParams(window.location.search).get("sessionId") ??
+      readStoredActiveSessionId() ??
       "";
     if (!sessionId) return;
     const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
@@ -152,6 +155,7 @@ export default function DiagnosticReporter() {
         turnStatus: diagnostics.status,
         recentTools: diagnostics.tools,
         recentToolRuns: diagnostics.tool_runs,
+        storedSessionId: readStoredActiveSessionId() ?? "",
       }),
     [description, diagnostics, errors],
   );
