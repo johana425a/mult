@@ -35,6 +35,7 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(
       screen.getByText((_, node) => node?.textContent === "Micro drill progress 2/5"),
     ).toBeTruthy();
+    expect(screen.queryByText("fallback")).toBeNull();
     expect(screen.getByText("EMB 用乳糖")).toBeTruthy();
     expect(screen.getByText("碳源")).toBeTruthy();
     expect(screen.getByText("Generate variant question")).toBeTruthy();
