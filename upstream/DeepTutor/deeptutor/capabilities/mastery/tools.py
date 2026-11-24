@@ -668,27 +668,38 @@ async def _semantic_review(
     *,
     prompt: str,
     question_type: str,
+    selection: object = None,
 ) -> str:
     """One small-model check for a locally suspicious stem. Returns missing info."""
     if not workspace_root or not prompt:
         return ""
     try:
-        from deeptutor.services.llm.client import get_llm_client
-
-        client = get_llm_client()
-        response = await client.complete(
-            prompt=(
-                "题干：\n"
-                f"{prompt[:1500]}\n\n"
-                f"题型：{question_type}\n"
-                "只判断这个题干是否足以独立作答。"
-                '返回一行 JSON：{"sufficient":true/false,"missing":"缺少什么"}'
-            ),
-            system_prompt=(
-                "你是题目质量检查器。只输出 JSON，不解释，不生成题目。"
-            ),
-            max_tokens=120,
+        from deeptutor.services.llm import complete
+        from deeptutor.services.llm.config import (
+            get_scoped_llm_config,
+            reset_scoped_llm_config,
+            set_scoped_llm_config,
         )
+        from deeptutor.services.model_selection.runtime import resolve_model_selection
+
+        config = get_scoped_llm_config() or resolve_model_selection(selection)[0]
+        token = set_scoped_llm_config(config)
+        try:
+            response = await complete(
+                prompt=(
+                    "题干：\n"
+                    f"{prompt[:1500]}\n\n"
+                    f"题型：{question_type}\n"
+                    "只判断这个题干是否足以独立作答。"
+                    '返回一行 JSON：{"sufficient":true/false,"missing":"缺少什么"}'
+                ),
+                system_prompt=(
+                    "你是题目质量检查器。只输出 JSON，不解释，不生成题目。"
+                ),
+                max_tokens=120,
+            )
+        finally:
+            reset_scoped_llm_config(token)
         text = str(response or "").strip()
         start = text.find("{")
         end = text.rfind("}")
@@ -2387,6 +2398,7 @@ class MasteryExplainTool(BaseTool):
                 str(kwargs.get("_workspace_root") or ""),
                 prompt=prompt,
                 question_type=contract_type,
+                selection=kwargs.get("_mastery_llm_selection"),
             )
             if missing:
                 record_rejection(
