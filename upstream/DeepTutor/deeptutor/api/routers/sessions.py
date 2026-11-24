@@ -5,8 +5,13 @@ Unified session history API.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import re
+import sqlite3
+import time
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -30,6 +35,79 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _LEGACY_TIMED_MEDIA_ID = re.compile(r"^[0-9a-f]{16,64}$")
+
+
+def _chat_history_db() -> Path:
+    from deeptutor.services.path_service import get_path_service
+
+    return get_path_service().get_user_root() / "chat_history.db"
+
+
+@router.get("/{session_id}/diagnostics")
+async def session_diagnostics(session_id: str) -> dict[str, Any]:
+    """Latest turn and recent tool names for an in-app error report."""
+    db = _chat_history_db()
+    if not db.is_file():
+        return {"session_id": session_id, "turn_id": "", "status": "", "tools": []}
+    connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        connection.row_factory = sqlite3.Row
+        turn = connection.execute(
+            "select id,status from turns where session_id=? order by created_at desc limit 1",
+            (session_id,),
+        ).fetchone()
+        if turn is None:
+            return {"session_id": session_id, "turn_id": "", "status": "", "tools": []}
+        tools: list[str] = []
+        for row in connection.execute(
+            "select metadata_json from turn_events where turn_id=? "
+            "and type in ('tool_call','tool_result') order by seq desc limit 30",
+            (turn["id"],),
+        ):
+            try:
+                metadata = json.loads(row["metadata_json"] or "{}")
+            except ValueError:
+                continue
+            name = metadata.get("tool_name") or (metadata.get("tool") or {}).get("name")
+            if name and name not in tools:
+                tools.append(str(name))
+            if len(tools) >= 10:
+                break
+        return {
+            "session_id": session_id,
+            "turn_id": turn["id"],
+            "status": turn["status"],
+            "tools": tools,
+        }
+    finally:
+        connection.close()
+
+
+@router.post("/{session_id}/diagnostics")
+async def upload_session_diagnostics(session_id: str, payload: dict) -> dict[str, Any]:
+    """Persist an in-app report and optional screenshot under the workspace."""
+    from deeptutor.services.path_service import get_path_service
+
+    root = get_path_service().workspace_root / "reports"
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stem = f"{stamp}-{re.sub(r'[^A-Za-z0-9_.-]', '_', session_id)[:80]}"
+    report_path = root / f"{stem}.json"
+    report = {**payload, "session_id": session_id, "uploaded_at": time.time()}
+    screenshot = report.pop("screenshot", "")
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
+    screenshot_path = ""
+    if isinstance(screenshot, str) and screenshot.startswith("data:image/"):
+        header, _, encoded = screenshot.partition(",")
+        suffix = ".png" if "png" in header else ".webp" if "webp" in header else ".jpg"
+        image_path = root / f"{stem}{suffix}"
+        image_path.write_bytes(base64.b64decode(encoded))
+        screenshot_path = str(image_path)
+    return {
+        "report_path": str(report_path),
+        "screenshot_path": screenshot_path,
+    }
+
 
 
 def _turn_application_service():

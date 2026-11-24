@@ -12,6 +12,9 @@ export interface DiagnosticReport {
   viewport: string;
   description: string;
   consoleErrors: string[];
+  turnId?: string;
+  turnStatus?: string;
+  recentTools?: string[];
 }
 
 export function buildDiagnosticReport(input: {
@@ -20,6 +23,9 @@ export function buildDiagnosticReport(input: {
   viewport?: string;
   description?: string;
   consoleErrors?: string[];
+  turnId?: string;
+  turnStatus?: string;
+  recentTools?: string[];
   now?: Date;
 }): DiagnosticReport {
   const url = input.url ?? "";
@@ -44,6 +50,9 @@ export function buildDiagnosticReport(input: {
     viewport: input.viewport ?? "",
     description: (input.description ?? "").trim(),
     consoleErrors: (input.consoleErrors ?? []).slice(-20),
+    turnId: input.turnId ?? "",
+    turnStatus: input.turnStatus ?? "",
+    recentTools: input.recentTools ?? [],
   };
 }
 
@@ -52,6 +61,13 @@ export default function DiagnosticReporter() {
   const [description, setDescription] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<{
+    turn_id: string;
+    status: string;
+    tools: string[];
+  }>({ turn_id: "", status: "", tools: [] });
+  const [screenshot, setScreenshot] = useState("");
+  const [uploadStatus, setUploadStatus] = useState("");
 
   useEffect(() => {
     const record = (message: string) => {
@@ -68,6 +84,26 @@ export default function DiagnosticReporter() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const sessionId = window.location.pathname.match(/\/sessions\/([^/?#]+)/)?.[1] ?? "";
+    if (!sessionId) return;
+    const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
+    const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
+    void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/diagnostics${scope}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data) {
+          setDiagnostics({
+            turn_id: String(data.turn_id ?? ""),
+            status: String(data.status ?? ""),
+            tools: Array.isArray(data.tools) ? data.tools.map(String) : [],
+          });
+        }
+      })
+      .catch(() => undefined);
+  }, [open]);
+
   const report = useMemo(
     () =>
       buildDiagnosticReport({
@@ -77,8 +113,11 @@ export default function DiagnosticReporter() {
           typeof window === "undefined" ? "" : `${window.innerWidth}x${window.innerHeight}`,
         description,
         consoleErrors: errors,
+        turnId: diagnostics.turn_id,
+        turnStatus: diagnostics.status,
+        recentTools: diagnostics.tools,
       }),
-    [description, errors],
+    [description, diagnostics, errors],
   );
 
   const payload = useMemo(() => JSON.stringify(report, null, 2), [report]);
@@ -99,20 +138,123 @@ export default function DiagnosticReporter() {
     URL.revokeObjectURL(url);
   }, [payload]);
 
+  const capture = useCallback(async () => {
+    try {
+      const { default: html2canvas } = await import("html2canvas");
+      const canvas = await html2canvas(document.body, {
+        useCORS: true,
+        allowTaint: true,
+        scale: 0.75,
+        ignoreElements: (element) => element.hasAttribute("data-diagnostic-ignore"),
+        onclone: (cloned) => {
+          for (const sheet of Array.from(cloned.styleSheets)) {
+            try {
+              const rules = sheet.cssRules;
+              for (let index = rules.length - 1; index >= 0; index -= 1) {
+                if (rules[index]?.cssText?.includes("color(")) {
+                  sheet.deleteRule(index);
+                }
+              }
+            } catch {
+              // Cross-origin stylesheets are not readable; skip them.
+            }
+          }
+          const view = cloned.defaultView;
+          if (!view) return;
+          const colorProps = [
+            "color",
+            "background-color",
+            "border-top-color",
+            "border-right-color",
+            "border-bottom-color",
+            "border-left-color",
+            "outline-color",
+            "text-decoration-color",
+            "fill",
+            "stroke",
+            "caret-color",
+          ];
+          for (const element of Array.from(cloned.querySelectorAll<HTMLElement>("*"))) {
+            const computed = view.getComputedStyle(element);
+            for (const prop of colorProps) {
+              if (computed.getPropertyValue(prop).includes("color(")) {
+                element.style.setProperty(prop, "#888888", "important");
+              }
+            }
+          }
+        },
+      });
+      setScreenshot(canvas.toDataURL("image/png"));
+      setUploadStatus("截图已附加");
+    } catch (error) {
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: "browser" },
+          audio: false,
+        });
+        const video = document.createElement("video");
+        video.srcObject = stream;
+        await video.play();
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext("2d")?.drawImage(video, 0, 0);
+        stream.getTracks().forEach((track) => track.stop());
+        setScreenshot(canvas.toDataURL("image/png"));
+        setUploadStatus("截图已附加（窗口共享）");
+      } catch {
+        setUploadStatus(
+          `截图失败：${error instanceof Error ? error.message : "unknown"}；可只上传文字报告`,
+        );
+      }
+    }
+  }, []);
+
+  const upload = useCallback(async () => {
+    const sessionId = report.sessionId;
+    if (!sessionId) {
+      setUploadStatus("当前不在会话页，无法上传");
+      return;
+    }
+    setUploadStatus("上传中…");
+    try {
+      const workspaceId = report.workspaceId;
+      const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
+      const response = await fetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/diagnostics${scope}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...report, screenshot }),
+        },
+      );
+      if (!response.ok) throw new Error(String(response.status));
+      const data = await response.json();
+      setUploadStatus(`已写入 ${data.report_path}`);
+    } catch {
+      setUploadStatus("上传失败，可复制或下载 JSON");
+    }
+  }, [report, screenshot]);
+
   return (
     <>
       <button
         type="button"
+        data-diagnostic-ignore
         onClick={() => setOpen((value) => !value)}
         className="fixed bottom-4 right-4 z-50 rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12px] font-medium text-[var(--foreground)] shadow-lg hover:bg-[var(--accent)]"
       >
         报告问题
       </button>
       {open ? (
-        <div className="fixed bottom-16 right-4 z-50 w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl">
+        <div
+          data-diagnostic-ignore
+          className="fixed bottom-16 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl"
+        >
           <div className="mb-2 text-[13px] font-semibold">报告问题 / Report issue</div>
           <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">
-            自动附带当前页面、session、workspace、时间和浏览器错误。
+            自动附带当前页面、session、workspace、turn、最近工具、时间和浏览器错误。
           </div>
           <textarea
             value={description}
@@ -121,12 +263,17 @@ export default function DiagnosticReporter() {
             placeholder="发生了什么？期望什么？"
             className="mb-2 w-full rounded-md border border-[var(--border)] bg-transparent px-2 py-1 text-[12px]"
           />
-          <div className="mb-2 max-h-24 overflow-auto rounded-md bg-[var(--muted)]/30 p-2 text-[11px] text-[var(--muted-foreground)]">
+          <div className="mb-2 max-h-28 overflow-auto rounded-md bg-[var(--muted)]/30 p-2 text-[11px] text-[var(--muted-foreground)]">
             <div>session: {report.sessionId || "(未进入会话)"}</div>
             <div>workspace: {report.workspaceId || "(无)"}</div>
+            <div>turn: {diagnostics.turn_id || "(无)"} {diagnostics.status}</div>
+            <div>tools: {diagnostics.tools.slice(0, 6).join(" → ") || "(无)"}</div>
             <div>errors: {report.consoleErrors.length}</div>
           </div>
-          <div className="flex gap-2">
+          {screenshot ? (
+            <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">截图已附加</div>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={copy}
@@ -141,7 +288,24 @@ export default function DiagnosticReporter() {
             >
               下载 JSON
             </button>
+            <button
+              type="button"
+              onClick={capture}
+              className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px]"
+            >
+              截图
+            </button>
+            <button
+              type="button"
+              onClick={upload}
+              className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px]"
+            >
+              上传到本地
+            </button>
           </div>
+          {uploadStatus ? (
+            <div className="mt-2 break-all text-[11px] text-[var(--muted-foreground)]">{uploadStatus}</div>
+          ) : null}
         </div>
       ) : null}
     </>
