@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ChatMessageList } from "@/features/chat/messages";
+import { ModuleSummaryCard } from "@/components/space/learning/ModuleSummaryCard";
 import { ChatViewerBridges } from "@/components/chat/home/ChatViewerBridges";
 import { buildSessionActivity } from "@/components/chat/home/SessionActivityPanel";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
@@ -725,6 +726,15 @@ export function MasteryStudy({
           </span>
         </div>
       </header>
+
+      {topic.module_summary?.complete ? (
+        <ModuleSummaryCard
+          summary={topic.module_summary}
+          onContinue={() => sendMessage("继续下一模块")}
+          onReview={() => sendMessage("用 5 分钟回顾本模块错点")}
+          onDone={() => sendMessage("今天到这里")}
+        />
+      ) : null}
 
       <div className="flex min-h-0 flex-1">
         <aside

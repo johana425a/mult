@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
+from deeptutor.learning.module_summary import build_module_summary
 from deeptutor.learning import prompts as learning_prompts
 from deeptutor.learning.models import (
     KnowledgePoint,
@@ -440,6 +441,7 @@ def _topic_payload_from_snapshot(
             pending_session_id=active_interaction.session_id if active_interaction else "",
         ).to_dict(),
         "map": learning_policy.map_summary(projected, now=moment),
+        "module_summary": build_module_summary(projected),
         "score_projection": projected.score_projection(),
         "reviews": _review_queue(projected, now=moment),
         "review_settings": {

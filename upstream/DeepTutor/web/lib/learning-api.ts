@@ -539,6 +539,26 @@ export interface PendingQuestionView {
   options?: Array<{ id?: string; label: string; body: string }>;
 }
 
+export interface ModuleSummary {
+  complete: boolean;
+  blockers: string[];
+  module_id: string;
+  module_name: string;
+  mastered_count: number;
+  total_count: number;
+  checkpoint_passed: boolean;
+  micro_covered: number;
+  micro_total: number;
+  abilities: string[];
+  retained_risks: Array<{ knowledge_point_id: string; name: string; mastery: number }>;
+  next_review_at: number | null;
+  next_module_id: string;
+  next_module_name: string;
+  bridge_text: string;
+  next_objectives: string[];
+  route_complete: boolean;
+}
+
 export interface MasteryTopic extends LearningOrigin {
   path_id: string;
   name: string;
@@ -548,6 +568,7 @@ export interface MasteryTopic extends LearningOrigin {
   next: NextStep;
   pending_question?: PendingQuestionView;
   map: MasteryMap;
+  module_summary?: ModuleSummary;
   score_projection?: ScoreProjection;
   reviews: TopicReview[];
   review_settings?: MasteryReviewSettings;
