@@ -927,6 +927,19 @@ export function MasteryStudy({
               <span>{t("A question is still waiting for your answer.")}</span>
               <button
                 type="button"
+                data-testid="mastery-repose-pending"
+                onClick={() => {
+                  void skipPendingQuestion(pathId)
+                    .catch(() => undefined)
+                    .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
+                }}
+                disabled={skippingPending}
+                className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
+              >
+                {t("Pose the question again")}
+              </button>
+              <button
+                type="button"
                 data-testid="mastery-skip-pending"
                 onClick={() => void skipPendingFromApi()}
                 disabled={skippingPending}
