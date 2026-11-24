@@ -9,12 +9,33 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
 
 from deeptutor.learning.question_contract import (  # noqa: E402
+    ContractIssue,
+    ContractResult,
     infer_question_type,
     validate_question,
 )
+from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
 
 
 class QuestionContractTests(unittest.TestCase):
+    def test_rejection_can_only_retry_once(self):
+        import tempfile
+
+        contract = ContractResult(
+            ok=False,
+            issues=[ContractIssue(code="unnamed-object", message="缺少对象")],
+        )
+        with tempfile.TemporaryDirectory() as root:
+            state = {}
+            kwargs = {
+                "_workspace_root": root,
+                "_mastery_loop_state": state,
+            }
+            first = _contract_reject_result(kwargs, contract, question_type="choice")
+            second = _contract_reject_result(kwargs, contract, question_type="choice")
+        self.assertIn("Rewrite it once", first.content)
+        self.assertIn("rejected twice", second.content)
+
     def test_infers_long_answer_types(self):
         self.assertEqual(infer_question_type("比较细菌与病毒的结构差异"), "comparison")
         self.assertEqual(infer_question_type("请设计一个对照实验验证该假设"), "experiment")
