@@ -140,51 +140,14 @@ export default function DiagnosticReporter() {
 
   const capture = useCallback(async () => {
     try {
-      const { default: html2canvas } = await import("html2canvas");
-      const canvas = await html2canvas(document.body, {
-        useCORS: true,
-        allowTaint: true,
+      setUploadStatus("截图中…");
+      const { domToPng } = await import("modern-screenshot");
+      const dataUrl = await domToPng(document.body, {
         scale: 0.75,
-        ignoreElements: (element) => element.hasAttribute("data-diagnostic-ignore"),
-        onclone: (cloned) => {
-          for (const sheet of Array.from(cloned.styleSheets)) {
-            try {
-              const rules = sheet.cssRules;
-              for (let index = rules.length - 1; index >= 0; index -= 1) {
-                if (rules[index]?.cssText?.includes("color(")) {
-                  sheet.deleteRule(index);
-                }
-              }
-            } catch {
-              // Cross-origin stylesheets are not readable; skip them.
-            }
-          }
-          const view = cloned.defaultView;
-          if (!view) return;
-          const colorProps = [
-            "color",
-            "background-color",
-            "border-top-color",
-            "border-right-color",
-            "border-bottom-color",
-            "border-left-color",
-            "outline-color",
-            "text-decoration-color",
-            "fill",
-            "stroke",
-            "caret-color",
-          ];
-          for (const element of Array.from(cloned.querySelectorAll<HTMLElement>("*"))) {
-            const computed = view.getComputedStyle(element);
-            for (const prop of colorProps) {
-              if (computed.getPropertyValue(prop).includes("color(")) {
-                element.style.setProperty(prop, "#888888", "important");
-              }
-            }
-          }
-        },
+        filter: (node) =>
+          !(node instanceof Element) || !node.hasAttribute("data-diagnostic-ignore"),
       });
-      setScreenshot(canvas.toDataURL("image/png"));
+      setScreenshot(dataUrl);
       setUploadStatus("截图已附加");
     } catch (error) {
       try {
