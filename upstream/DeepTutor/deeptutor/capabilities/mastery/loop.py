@@ -377,6 +377,12 @@ class MasteryLoopCapability:
                 f"({pending_assess_kind}). Call mastery_assess now to grade that "
                 "answer; do not pose a quiz or micro drill in its place."
             )
+        if state.get("status_assess_required") and state.get("assessed_turn") != turn_id:
+            return (
+                "mastery_status says the next action is assess. Call "
+                "mastery_assess for that objective now; do not call explain, "
+                "quiz, or micro drill first."
+            )
         if (
             re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
             and state.get("explain_called_turn") != turn_id

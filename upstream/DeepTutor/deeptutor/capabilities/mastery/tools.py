@@ -802,6 +802,9 @@ def _contract_reject_result(
 
 def _pending_assess_refusal(kwargs: dict[str, Any]) -> ToolResult | None:
     kind = str(kwargs.get("_mastery_pending_assess_kind") or "")
+    loop_state = kwargs.get("_mastery_loop_state")
+    if isinstance(loop_state, dict) and loop_state.get("status_assess_required"):
+        kind = "status"
     if not kind:
         return None
     return ToolResult(
@@ -1248,6 +1251,17 @@ class MasteryStatusTool(BaseTool):
 
         cohort = cohort_for(str(kwargs.get("_session_id") or path_id))
         next_item = next_objective(progress)
+        if str(getattr(next_item, "action", "")) == "assess":
+            loop_state = kwargs.get("_mastery_loop_state")
+            if isinstance(loop_state, dict):
+                loop_state["status_assess_required"] = str(
+                    getattr(next_item, "knowledge_point_id", "") or ""
+                )
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                from deeptutor.capabilities.mastery.binding import remember_pending_assess
+
+                await remember_pending_assess(session_id, "status")
         map_payload = map_summary(progress)
         payload = {
             "status": "active",
@@ -2304,6 +2318,9 @@ class MasteryExplainTool(BaseTool):
         refusal = _wrong_mode_result("mastery_explain", kwargs)
         if refusal is not None:
             return refusal
+        pending_assess = _pending_assess_refusal(kwargs)
+        if pending_assess is not None:
+            return pending_assess
         loop_state = kwargs.get("_mastery_loop_state")
         card_grade = kwargs.get("_mastery_card_grade")
         if (
