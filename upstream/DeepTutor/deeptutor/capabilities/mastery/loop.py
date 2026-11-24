@@ -297,6 +297,10 @@ class MasteryLoopCapability:
             updated["_mastery_pending_assess_kind"] = str(
                 context.metadata.get("mastery_pending_assess_kind") or ""
             )
+            updated["_mastery_llm_selection"] = (
+                context.metadata.get("_resolved_llm_selection")
+                or context.metadata.get("llm_selection")
+            )
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
                 context.extension("source_visual_evidence").get("image_hashes", [])
