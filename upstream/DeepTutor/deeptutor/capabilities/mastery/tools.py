@@ -1732,7 +1732,8 @@ def _next_gate_error(progress: LearningProgress, kp_id: str, mode: str = "") -> 
     ):
         return (
             f"Objective {target.name!r} is not next; the path gate requires "
-            f"{next_kp.knowledge_point_name!r} first. Call mastery_status and work that objective."
+            f"{next_kp.knowledge_point_name!r} (knowledge_point_id="
+            f"{next_kp.knowledge_point_id}) first. Call mastery_status and work that objective."
         )
     return None
 
@@ -3218,6 +3219,14 @@ class MasteryModeTool(BaseTool):
             # must teach; the durable flag lives in session preferences.
             loop_state["review_handoff_pending"] = True
             loop_state["review_handoff_explained"] = False
+        next_payload = None
+        if requested == "study" and progress is not None:
+            next_kp = _learning_next(progress)
+            if next_kp is not None:
+                next_payload = {
+                    "knowledge_point_id": next_kp.knowledge_point_id,
+                    "knowledge_point_name": next_kp.knowledge_point_name,
+                }
         return _json_result(
             {
                 "status": "unchanged" if requested == current else "switched",
@@ -3226,6 +3235,7 @@ class MasteryModeTool(BaseTool):
                 # The framing for the mode just entered: the system prompt
                 # still describes the one this turn opened in.
                 "instructions": _mode_instructions(requested),
+                "next_objective": next_payload,
                 "reason": str(kwargs.get("reason") or "").strip()[:200],
             },
             meta_key="mastery_mode",
