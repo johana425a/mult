@@ -468,12 +468,23 @@ def _topic_payload(store: LearningStore, path_id: str) -> dict:
     active_interaction = (
         store.get_active_interaction(path_id) if progress.pending_question is not None else None
     )
-    return _topic_payload_from_snapshot(
+    payload = _topic_payload_from_snapshot(
         progress,
         topic,
         len(store.list_session_ids(path_id)),
         active_interaction,
     )
+    if (
+        active_interaction is not None
+        and "pending_question" not in payload
+        and payload.get("next", {}).get("action") == "answer_pending"
+    ):
+        from deeptutor.learning.pending import public_pending_question
+
+        payload["pending_question"] = public_pending_question(
+            active_interaction.question
+        ).to_dict()
+    return payload
 
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
