@@ -43,6 +43,17 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
   });
 
+  it("labels restate and chapter-test cards", () => {
+    const { rerender } = render(
+      <MasteryExplainCard prompt="Say it" focus={[]} kind="restate" onSubmit={() => undefined} />,
+    );
+    expect(screen.getByText("Restate")).toBeTruthy();
+    rerender(
+      <MasteryExplainCard prompt="Say it" focus={[]} kind="chapter_test" onSubmit={() => undefined} />,
+    );
+    expect(screen.getByText("Chapter test")).toBeTruthy();
+  });
+
   it("sends point_id with a micro drill choice", async () => {
     window.history.pushState(
       {},
