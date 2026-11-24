@@ -52,6 +52,11 @@ describe("MasteryExplainCard structured feedback", () => {
       <MasteryExplainCard prompt="Say it" focus={[]} kind="chapter_test" onSubmit={() => undefined} />,
     );
     expect(screen.getByText("Chapter test")).toBeTruthy();
+    rerender(
+      <MasteryExplainCard prompt="Say it" focus={[]} kind="practice" onSubmit={() => undefined} />,
+    );
+    expect(screen.queryByText("Chapter test")).toBeNull();
+    expect(screen.queryByText("Restate")).toBeNull();
   });
 
   it("sends point_id with a micro drill choice", async () => {

@@ -1876,6 +1876,17 @@ class MasteryMicroDrillTool(BaseTool):
         question, error = _normalize_explain_prompt(kwargs.get("question"))
         if error:
             return ToolResult(content=error, success=False)
+        if re.search(r"某(分子|蛋白|多肽|物质|化合物)", question) and not re.search(
+            r"(氨基|羧基|残基|侧链|基团|Asp|Glu|His|Lys|Cys|Tyr|Arg)", question, re.I
+        ):
+            return ToolResult(
+                content=(
+                    "The micro-drill question refers to an unnamed molecule or group. "
+                    "Rewrite it so the stem names the molecule/residue/functional groups "
+                    "and gives every value needed to answer; never ask about “某分子” alone."
+                ),
+                success=False,
+            )
         expected = str(kwargs.get("expected_answer") or "").strip().upper()[:2]
         if not expected:
             return ToolResult(content="expected_answer is required.", success=False)

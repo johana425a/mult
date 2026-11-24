@@ -263,7 +263,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
 
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
-      {!feedback && kind !== "explain" ? (
+      {!feedback && (kind === "restate" || kind === "chapter_test") ? (
         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           {kind === "restate"
             ? t("Restate", { defaultValue: "复述题" })
