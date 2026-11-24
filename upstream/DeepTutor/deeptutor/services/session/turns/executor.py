@@ -1081,10 +1081,8 @@ class TurnExecutor:
                     {"model_turn": context.runtime.model_turn} if context.runtime.model_turn else {}
                 ),
             } or None
-            usage_summary = (
-                (pending_done_event.metadata or {}).get("usage_summary")
-                if pending_done_event is not None
-                else None
+            usage_summary = (context.metadata or {}).get("usage_summary") or getattr(
+                context.runtime, "usage_summary", None
             )
             if usage_summary and assistant_provider_metadata is not None:
                 assistant_provider_metadata["usage_summary"] = usage_summary
@@ -1197,6 +1195,11 @@ class TurnExecutor:
             if failure_code:
                 pending_done_event.metadata["error_code"] = failure_code
             pending_done_event.metadata["resolved_model"] = resolved_model
+            usage_summary = (context.metadata or {}).get("usage_summary") or getattr(
+                context.runtime, "usage_summary", None
+            )
+            if isinstance(usage_summary, dict) and usage_summary:
+                pending_done_event.metadata["usage_summary"] = usage_summary
             if retryable:
                 pending_done_event.metadata["retryable"] = True
             # Attach the persisted row ids so the frontend can reconcile its
