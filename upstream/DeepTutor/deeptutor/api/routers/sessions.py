@@ -92,6 +92,19 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
                     rejections = raw[-10:]
             except Exception:
                 rejections = []
+        metrics: dict[str, Any] = {}
+        metrics_path = (
+            get_path_service().workspace_root
+            / "reports"
+            / "question_contract_metrics.json"
+        )
+        if metrics_path.is_file():
+            try:
+                raw_metrics = json.loads(metrics_path.read_text("utf-8"))
+                if isinstance(raw_metrics, dict):
+                    metrics = raw_metrics
+            except Exception:
+                metrics = {}
         return {
             "session_id": session_id,
             "turn_id": turn["id"],
@@ -99,6 +112,7 @@ async def session_diagnostics(session_id: str) -> dict[str, Any]:
             "tools": tools[:20],
             "tool_runs": runs[:10],
             "question_contract_rejections": rejections,
+            "question_contract_metrics": metrics,
         }
     finally:
         connection.close()

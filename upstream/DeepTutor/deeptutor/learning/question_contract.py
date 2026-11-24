@@ -189,6 +189,46 @@ def validate_question(
     )
 
 
+def record_validation(
+    workspace_root: str,
+    *,
+    question_type: str,
+    ok: bool,
+    code: str = "",
+) -> None:
+    """Track checked/rejected counts and whether a rejection was followed by a pass."""
+    if not workspace_root:
+        return
+    try:
+        root = Path(workspace_root) / ".deeptutor" / "data" / "reports"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "question_contract_metrics.json"
+        try:
+            data = json.loads(path.read_text("utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        data.setdefault("total_checked", 0)
+        data.setdefault("rejected", 0)
+        data.setdefault("retry_success", 0)
+        data.setdefault("reasons", {})
+        data.setdefault("last_rejected", False)
+        data["total_checked"] += 1
+        if ok:
+            if data.get("last_rejected"):
+                data["retry_success"] += 1
+            data["last_rejected"] = False
+        else:
+            data["rejected"] += 1
+            data["last_rejected"] = True
+            if code:
+                data["reasons"][code] = int(data["reasons"].get(code, 0)) + 1
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    except Exception:
+        return
+
+
 def record_rejection(
     workspace_root: str,
     *,
@@ -197,7 +237,6 @@ def record_rejection(
     message: str,
     retried: bool = False,
 ) -> None:
-    """Append a rejection to the workspace diagnostics log (no answer key)."""
     if not workspace_root:
         return
     try:

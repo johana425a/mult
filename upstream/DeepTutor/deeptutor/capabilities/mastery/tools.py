@@ -1462,6 +1462,7 @@ class MasteryQuizTool(BaseTool):
         if q_type == "choice":
             from deeptutor.learning.question_contract import (
                 record_rejection,
+                record_validation,
                 validate_question,
             )
 
@@ -1478,6 +1479,12 @@ class MasteryQuizTool(BaseTool):
                     code=contract.issues[0].code,
                     message=contract.reason(),
                 )
+                record_validation(
+                    str(kwargs.get("_workspace_root") or ""),
+                    question_type="choice",
+                    ok=False,
+                    code=contract.issues[0].code,
+                )
                 return ToolResult(
                     content=(
                         "Question rejected by the quality contract: "
@@ -1485,6 +1492,11 @@ class MasteryQuizTool(BaseTool):
                     ),
                     success=False,
                 )
+            record_validation(
+                str(kwargs.get("_workspace_root") or ""),
+                question_type="choice",
+                ok=True,
+            )
         lead_in, lead_in_error = _normalize_lead_in(kwargs.get("lead_in"))
         if lead_in_error:
             return ToolResult(content=lead_in_error, success=False)
@@ -1937,6 +1949,7 @@ class MasteryMicroDrillTool(BaseTool):
         ]
         from deeptutor.learning.question_contract import (
             record_rejection,
+            record_validation,
             validate_question,
         )
 
@@ -1953,6 +1966,12 @@ class MasteryMicroDrillTool(BaseTool):
                 code=contract.issues[0].code,
                 message=contract.reason(),
             )
+            record_validation(
+                str(kwargs.get("_workspace_root") or ""),
+                question_type="choice",
+                ok=False,
+                code=contract.issues[0].code,
+            )
             return ToolResult(
                 content=(
                     "Question rejected by the quality contract: "
@@ -1960,6 +1979,11 @@ class MasteryMicroDrillTool(BaseTool):
                 ),
                 success=False,
             )
+        record_validation(
+            str(kwargs.get("_workspace_root") or ""),
+            question_type="choice",
+            ok=True,
+        )
 
         def store(tx):
             tx.progress.pending_question = None
@@ -2251,6 +2275,7 @@ class MasteryExplainTool(BaseTool):
         from deeptutor.learning.question_contract import (
             infer_question_type,
             record_rejection,
+            record_validation,
             validate_question,
         )
 
@@ -2263,6 +2288,12 @@ class MasteryExplainTool(BaseTool):
                 code=contract.issues[0].code,
                 message=contract.reason(),
             )
+            record_validation(
+                str(kwargs.get("_workspace_root") or ""),
+                question_type=contract_type,
+                ok=False,
+                code=contract.issues[0].code,
+            )
             return ToolResult(
                 content=(
                     "Question rejected by the quality contract: "
@@ -2270,6 +2301,11 @@ class MasteryExplainTool(BaseTool):
                 ),
                 success=False,
             )
+        record_validation(
+            str(kwargs.get("_workspace_root") or ""),
+            question_type=contract_type,
+            ok=True,
+        )
 
         service = _new_service()
         progress = _load_path(service, path_id)
