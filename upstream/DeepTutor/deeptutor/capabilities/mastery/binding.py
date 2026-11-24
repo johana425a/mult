@@ -186,6 +186,24 @@ async def remember_review_handoff(session_id: str, pending: bool) -> None:
         )
 
 
+async def remember_next_kp(session_id: str, knowledge_point_id: str) -> None:
+    """Persist the only objective the next card may target."""
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_next_kp_id": str(knowledge_point_id or "")}
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist next knowledge point on session %s",
+            session_id,
+            exc_info=True,
+        )
+
+
 async def review_handoff_pending(session_id: str) -> bool:
     """Read the durable handoff flag. The only read path for tutoring tools."""
     if not session_id:
@@ -251,6 +269,7 @@ __all__ = [
     "rebind_active_path",
     "remember_mode_on_session",
     "remember_pending_assess",
+    "remember_next_kp",
     "remember_review_handoff",
     "review_handoff_pending",
 ]

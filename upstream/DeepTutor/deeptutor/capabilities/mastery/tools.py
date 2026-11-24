@@ -754,6 +754,34 @@ async def _semantic_review(
         return ""
 
 
+def _handoff_requires_explain(progress: Any, kp_id: str, review_handoff: bool) -> bool:
+    """A review handoff only needs a teaching card for an unmastered target."""
+    if not review_handoff:
+        return False
+    target_kp, _, _ = find_knowledge_point(progress, kp_id)
+    return not (target_kp is not None and is_mastered(progress, target_kp))
+
+
+def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
+    if str(kwargs.get("_mastery_session_mode") or "").strip().lower() == "review":
+        return None
+    required = str(kwargs.get("_mastery_next_kp_id") or "")
+    loop_state = kwargs.get("_mastery_loop_state")
+    if isinstance(loop_state, dict) and loop_state.get("next_kp_required"):
+        required = str(loop_state.get("next_kp_required") or required)
+    kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+    if not required or not kp_id or kp_id == required:
+        return None
+    return ToolResult(
+        content=(
+            f"{tool} targets {kp_id!r}, but mastery_status says the only next "
+            f"objective is {required!r}. Call mastery_status and work that "
+            "objective; do not switch knowledge points."
+        ),
+        success=False,
+    )
+
+
 def _contract_reject_result(
     kwargs: dict[str, Any],
     contract: Any,
@@ -1251,6 +1279,16 @@ class MasteryStatusTool(BaseTool):
 
         cohort = cohort_for(str(kwargs.get("_session_id") or path_id))
         next_item = next_objective(progress)
+        next_kp_id = str(getattr(next_item, "knowledge_point_id", "") or "")
+        if next_kp_id:
+            loop_state = kwargs.get("_mastery_loop_state")
+            if isinstance(loop_state, dict):
+                loop_state["next_kp_required"] = next_kp_id
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                from deeptutor.capabilities.mastery.binding import remember_next_kp
+
+                await remember_next_kp(session_id, next_kp_id)
         if str(getattr(next_item, "action", "")) == "assess":
             loop_state = kwargs.get("_mastery_loop_state")
             if isinstance(loop_state, dict):
@@ -1569,6 +1607,9 @@ class MasteryQuizTool(BaseTool):
         pending_assess = _pending_assess_refusal(kwargs)
         if pending_assess is not None:
             return pending_assess
+        next_refusal = _next_kp_refusal(kwargs, "mastery_quiz")
+        if next_refusal is not None:
+            return next_refusal
         already = _card_already_result(kwargs)
         if already is not None:
             return already
@@ -1729,6 +1770,20 @@ class MasteryQuizTool(BaseTool):
             kwargs.get("_mastery_review_handoff"),
             "refuse" if review_handoff else "allow",
         )
+        if review_handoff and not _handoff_requires_explain(progress, kp_id, True):
+            review_handoff = False
+            if isinstance(loop_state, dict):
+                loop_state["review_handoff_explained"] = True
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                try:
+                    from deeptutor.capabilities.mastery.binding import (
+                        remember_review_handoff,
+                    )
+
+                    await remember_review_handoff(session_id, False)
+                except Exception:
+                    pass
         if review_handoff and not (
             isinstance(loop_state, dict) and loop_state.get("review_handoff_explained")
         ):
@@ -1890,6 +1945,19 @@ class MasteryQuizTool(BaseTool):
         }
         end_turn = kwargs.get("_end_turn_on_card")
         if created:
+            if isinstance(loop_state, dict):
+                loop_state["review_handoff_explained"] = True
+                loop_state["review_handoff_pending"] = False
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                try:
+                    from deeptutor.capabilities.mastery.binding import (
+                        remember_review_handoff,
+                    )
+
+                    await remember_review_handoff(session_id, False)
+                except Exception:
+                    pass
             if callable(end_turn):
                 # Posing a new question ends the turn. A re-present call below
                 # must not end it: the model still needs to say the old card
@@ -2021,6 +2089,9 @@ class MasteryMicroDrillTool(BaseTool):
         pending_assess = _pending_assess_refusal(kwargs)
         if pending_assess is not None:
             return pending_assess
+        next_refusal = _next_kp_refusal(kwargs, "mastery_micro_drill")
+        if next_refusal is not None:
+            return next_refusal
         if kwargs.get("_mastery_micro_result_intent"):
             return ToolResult(
                 content="The learner submitted an answer. Call mastery_micro_drill_result; do not re-pose.",
@@ -2321,6 +2392,9 @@ class MasteryExplainTool(BaseTool):
         pending_assess = _pending_assess_refusal(kwargs)
         if pending_assess is not None:
             return pending_assess
+        next_refusal = _next_kp_refusal(kwargs, "mastery_explain")
+        if next_refusal is not None:
+            return next_refusal
         loop_state = kwargs.get("_mastery_loop_state")
         card_grade = kwargs.get("_mastery_card_grade")
         if (
@@ -2341,6 +2415,19 @@ class MasteryExplainTool(BaseTool):
             or (isinstance(card_grade, dict) and card_grade.get("mastered"))
         )
         if mastered_now:
+            if isinstance(loop_state, dict):
+                loop_state["review_handoff_explained"] = True
+                loop_state["review_handoff_pending"] = False
+            session_id = _resolve_session_id(kwargs)
+            if session_id:
+                try:
+                    from deeptutor.capabilities.mastery.binding import (
+                        remember_review_handoff,
+                    )
+
+                    await remember_review_handoff(session_id, False)
+                except Exception:
+                    pass
             return ToolResult(
                 content=(
                     "This objective is already mastered. Do not pose an "
@@ -3073,9 +3160,16 @@ class MasteryAssessTool(BaseTool):
             end_turn()
         session_id = _resolve_session_id(kwargs)
         if session_id:
-            from deeptutor.capabilities.mastery.binding import remember_pending_assess
+            from deeptutor.capabilities.mastery.binding import (
+                remember_next_kp,
+                remember_pending_assess,
+            )
 
             await remember_pending_assess(session_id, "")
+            await remember_next_kp(session_id, "")
+        loop_state = kwargs.get("_mastery_loop_state")
+        if isinstance(loop_state, dict):
+            loop_state.pop("next_kp_required", None)
         return ToolResult(content=json.dumps(payload, ensure_ascii=False), metadata=metadata)
 
 
