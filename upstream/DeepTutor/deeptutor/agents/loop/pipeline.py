@@ -581,7 +581,13 @@ class AgenticLoopPipeline:
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         history = context.runtime.model_history
         if history:
-            history = self._trim_model_history(history)
+            # A mastery turn already carries its state, objective, pending
+            # question and lesson brief. Old conversational payloads add cost
+            # without adding control information.
+            history = self._trim_model_history(
+                history,
+                max_chars=18000 if context.metadata.get("mastery_mode") else 90000,
+            )
         if history is not None:
             from copy import deepcopy
 
@@ -623,7 +629,10 @@ class AgenticLoopPipeline:
                         continue
                 cleaned_history.append(message)
             messages.extend(cleaned_history)
-        for item in context.conversation_history if history is None else []:
+        conversation = context.conversation_history
+        if history is None and conversation and context.metadata.get("mastery_mode"):
+            conversation = self._trim_model_history(conversation, max_chars=18000)
+        for item in conversation if history is None else []:
             role = item.get("role")
             content = item.get("content")
             if role in {"user", "assistant"} and isinstance(content, (str, list)):
