@@ -296,6 +296,12 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertTrue(wrong.ok)
         self.assertEqual(p.control_state, "wrong_reteach")
 
+    def test_review_ignores_study_restate(self):
+        p = progress("memory")
+        p.control_state = "study_restate"
+        state = build_state(p, mode="review")
+        self.assertNotEqual(state.state_id, "study_restate")
+
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")
         result = apply_transition(p, "ack_continue")
