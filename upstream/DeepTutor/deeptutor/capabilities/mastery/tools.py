@@ -870,8 +870,11 @@ def _card_already_result(kwargs: dict[str, Any]) -> ToolResult | None:
     if not kwargs.get("_mastery_card_already"):
         return None
     return ToolResult(
-        content="Only one mastery card may be produced per turn; finish this card before posing another.",
-        success=False,
+        content=(
+            "A mastery card is already open for this turn; no second card was "
+            "created. Wait for the learner's answer instead of posing again."
+        ),
+        success=True,
     )
 
 
