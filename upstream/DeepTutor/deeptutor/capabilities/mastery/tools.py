@@ -1719,7 +1719,7 @@ class MasteryQuizTool(BaseTool):
         else:
             explanation_text = str(kwargs.get("explanation") or "")
 
-        control = build_control_state(
+        control = kwargs.get("_mastery_policy") or build_control_state(
             progress,
             mode=normalize_mode(kwargs.get("_mastery_session_mode")),
         )
@@ -2044,7 +2044,7 @@ class MasteryMicroDrillTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_micro_drill")
-        control = build_control_state(
+        control = kwargs.get("_mastery_policy") or build_control_state(
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
         if control.pending_action != "micro_drill":
@@ -2255,7 +2255,7 @@ class MasteryPracticeTool(BaseTool):
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
         progress = _load_path(_new_service(), path_id) if path_id else None
         if progress is not None:
-            control = build_control_state(
+            control = kwargs.get("_mastery_policy") or build_control_state(
                 progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
             )
             if "practice" not in control.allowed_actions:
@@ -2516,7 +2516,7 @@ class MasteryExplainTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_explain")
-        control = build_control_state(
+        control = kwargs.get("_mastery_policy") or build_control_state(
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
         requested_kind = str(kwargs.get("kind") or "explain").strip().lower()
@@ -2669,7 +2669,7 @@ class MasteryReteachTool(BaseTool):
         if path_id:
             progress = _load_path(_new_service(), path_id)
             if progress is not None:
-                control = build_control_state(
+                control = kwargs.get("_mastery_policy") or build_control_state(
                     progress,
                     mode=normalize_mode(kwargs.get("_mastery_session_mode")),
                 )
