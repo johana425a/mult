@@ -73,6 +73,15 @@ class MasteryPolicyMatrixTests(unittest.TestCase):
         self.assertEqual([call["name"] for call in allowed], ["mastery_quiz", "read_source"])
         self.assertEqual([call["name"] for call in blocked], ["grep", "exec"])
 
+    def test_every_state_resolves_to_a_policy(self):
+        for state in STATE_ACTIONS:
+            p = progress("memory")
+            p.control_state = state
+            policy = resolve_mastery_policy(p, mode="study")
+            self.assertTrue(policy.allowed_tools, state)
+            self.assertIn("mastery_status", policy.allowed_tools, state)
+            self.assertNotIn("grep", policy.allowed_tools, state)
+
     def test_assess_state_allows_only_assess(self):
         for mode in ("study", "review"):
             p = progress("concept")
