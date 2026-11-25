@@ -2331,6 +2331,18 @@ class MasteryPracticeTool(BaseTool):
         )
 
 
+def _restate_needs_context(prompt: str) -> bool:
+    """A restatement must carry its framework; 'the framework above' is not a prompt."""
+    return bool(
+        re.search(
+            r"(上面|刚才|之前|上述|前面).{0,8}(讲|说|框架|内容|总结)|"
+            r"as (explained|mentioned|described) above",
+            str(prompt or ""),
+            re.I,
+        )
+    )
+
+
 class MasteryExplainTool(BaseTool):
     """Put a structured explanation question in front of the learner.
 
@@ -2496,6 +2508,16 @@ class MasteryExplainTool(BaseTool):
         card_kind = str(kwargs.get("kind") or "explain").strip().lower()
         if card_kind not in {"explain", "restate", "chapter_test"}:
             card_kind = "explain"
+        if card_kind == "restate" and _restate_needs_context(prompt):
+            return ToolResult(
+                content=(
+                    "This restatement refers to teaching that is not on the card. "
+                    "Make the prompt self-contained: include the framework or the "
+                    "points the learner must restate, or teach them first with a "
+                    "separate explanation card."
+                ),
+                success=False,
+            )
         from deeptutor.learning.question_contract import (
             infer_question_type,
             record_rejection,
