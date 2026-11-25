@@ -65,7 +65,10 @@ class LessonBrief:
 
 
 def _terms(text: str) -> list[str]:
-    parts = re.split(r"[，。；、：:（）()\s/]+", str(text or ""))
+    parts = re.split(
+        r"[，。；、：:（）()\s/“”\"'‘’]+|与|及|和",
+        str(text or ""),
+    )
     terms: list[str] = []
     for part in parts:
         part = part.strip()
@@ -86,8 +89,8 @@ def _score(chunk: Chunk, terms: list[str], objective_name: str) -> float:
     heading = " ".join(chunk.heading_path)
     score = 0.0
     for term in terms:
-        score += text.count(term) * 2.0
-        score += heading.count(term) * 4.0
+        score += min(text.count(term), 3) * 2.0
+        score += min(heading.count(term), 2) * 4.0
     if objective_name and objective_name in heading:
         score += 12.0
     if objective_name and objective_name in text:
@@ -196,3 +199,25 @@ def build_lesson_brief(
         missing=missing,
         brief_hash=hashlib.sha256(seed.encode()).hexdigest()[:16],
     )
+
+
+def render_lesson_brief(brief: LessonBrief) -> str:
+    """Render the brief for the tutor prompt; this is the only material it sees."""
+    lines = [
+        "[Lesson brief — the program selected this material for the current objective]",
+        f"objective: {brief.objective_name or brief.objective_id}",
+        f"coverage: {brief.coverage}",
+    ]
+    if brief.missing:
+        lines.append("not found in these excerpts: " + "、".join(brief.missing))
+    for index, excerpt in enumerate(brief.excerpts, start=1):
+        where = f"{excerpt.path}:{excerpt.start_line}-{excerpt.end_line}"
+        if excerpt.chapter:
+            where += f" · {excerpt.chapter}"
+        lines.append(f"\n[excerpt {index}] {where}\n{excerpt.text}")
+    lines.append(
+        "\nUse only these excerpts as textbook evidence. "
+        "If a point is not covered, say it is model-supplemented; "
+        "never invent citations, line numbers, or page numbers."
+    )
+    return "\n".join(lines)
