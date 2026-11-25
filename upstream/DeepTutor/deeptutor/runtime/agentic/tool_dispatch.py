@@ -62,6 +62,19 @@ def _mastery_tool_allowed(name: str) -> bool:
     return name.startswith("mastery_") or name in MASTERY_EXTRA_TOOLS
 
 
+def partition_mastery_calls(
+    tool_calls: list[dict[str, Any]], policy: Any
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split calls into (allowed, blocked) using the turn policy."""
+    allowed_tools = set(getattr(policy, "allowed_tools", ()) or ())
+    allowed: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for call in tool_calls:
+        name = str(call.get("name") or "")
+        (allowed if name in allowed_tools else blocked).append(call)
+    return allowed, blocked
+
+
 KwargAugmenter = Callable[[str, dict[str, Any], UnifiedContext], dict[str, Any]]
 # Tool names whose whole job is to change what the *rest* of the round operates
 # on (a mastery path, a workspace, …). Supplied per turn by the caller, since
@@ -156,14 +169,12 @@ async def dispatch_tool_calls(
     policy = context.metadata.get("mastery_policy")
     if context.metadata.get("mastery_mode") or policy is not None:
         if policy is not None:
-            allowed_tools = set(policy.allowed_tools)
-            is_allowed = lambda name: name in allowed_tools
+            tool_calls, blocked_calls = partition_mastery_calls(tool_calls, policy)
         else:
-            is_allowed = _mastery_tool_allowed
-        blocked_calls = [
-            call for call in tool_calls if not is_allowed(str(call.get("name") or ""))
-        ]
-        tool_calls = [call for call in tool_calls if is_allowed(str(call.get("name") or ""))]
+            blocked_calls = [
+                call for call in tool_calls if not _mastery_tool_allowed(str(call.get("name") or ""))
+            ]
+            tool_calls = [call for call in tool_calls if _mastery_tool_allowed(str(call.get("name") or ""))]
 
     call_limit = (
         MAX_PARALLEL_TOOL_CALLS

@@ -11,6 +11,7 @@ from deeptutor.learning.mastery_policy import (
     resolve_mastery_policy,
     tools_for_actions,
 )
+from deeptutor.runtime.agentic.tool_dispatch import partition_mastery_calls
 from test_control_plane import progress
 
 
@@ -55,6 +56,22 @@ class MasteryPolicyMatrixTests(unittest.TestCase):
         self.assertTrue(policy.allows_tool("mastery_quiz"))
         self.assertFalse(policy.allows_tool("mastery_explain"))
         self.assertFalse(policy.allows_tool("grep"))
+
+    def test_dispatch_blocks_tools_outside_policy(self):
+        p = progress("memory")
+        p.control_state = "review_due"
+        policy = resolve_mastery_policy(p, mode="review")
+        allowed, blocked = partition_mastery_calls(
+            [
+                {"id": "1", "name": "mastery_quiz"},
+                {"id": "2", "name": "grep"},
+                {"id": "3", "name": "exec"},
+                {"id": "4", "name": "read_source"},
+            ],
+            policy,
+        )
+        self.assertEqual([call["name"] for call in allowed], ["mastery_quiz", "read_source"])
+        self.assertEqual([call["name"] for call in blocked], ["grep", "exec"])
 
     def test_policy_serializes_without_secrets(self):
         p = progress("memory")
