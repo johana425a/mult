@@ -1995,6 +1995,23 @@ function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) 
   );
 }
 
+function turnErrorKey(error: string): string {
+  const value = String(error || "");
+  if (value.includes("CAPABILITY_FINISH_REJECTED")) {
+    return "guidedLearning.errors.cardFailed";
+  }
+  if (value.includes("TOOL_BUDGET")) {
+    return "guidedLearning.errors.budget";
+  }
+  if (value.includes("HARNESS_UNAVAILABLE")) {
+    return "guidedLearning.errors.unavailable";
+  }
+  if (value.includes("NO_CARD")) {
+    return "guidedLearning.errors.cardFailed";
+  }
+  return "guidedLearning.errors.generic";
+}
+
 export const ChatMessageList = memo(function ChatMessageList({
   messages,
   isStreaming,
@@ -2329,7 +2346,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
                   <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {orphanedFailure.error || t("The turn was interrupted.")}
+                    {t(turnErrorKey(orphanedFailure.error))}
                   </span>
                   {!isStreaming && rowIndex === messageRows.length - 1 &&
                     canResendLastTurn && orphanedFailure.retryable && onResendLastTurn ? (
