@@ -80,6 +80,15 @@ def resolve_mastery_policy(
 ) -> MasteryTurnPolicy:
     control = build_state(progress, mode=mode)
     actions = tuple(control.allowed_actions or STATE_ACTIONS.get(control.state_id, ()))
+    if (
+        mode == "review"
+        and control.state_id == "assess"
+        and getattr(progress, "pending_question", None) is None
+    ):
+        # A persisted assess state without a learner answer is stale. Review
+        # asked for a question; do not trap the turn on a tool that needs an
+        # answer that does not exist.
+        actions = ("quiz",)
     return MasteryTurnPolicy(
         state_id=control.state_id,
         mode=control.mode,

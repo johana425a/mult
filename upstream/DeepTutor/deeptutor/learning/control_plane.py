@@ -304,6 +304,15 @@ def build_state(
             "diagnostic",
         }
         wrong_mode = mode == "review" and persisted in study_only
+        if (
+            mode == "review"
+            and persisted == "assess"
+            and getattr(progress, "pending_question", None) is None
+        ):
+            # A persisted assess state without a learner answer is stale. The
+            # review turn must go back through review_due instead of demanding
+            # an assessment tool that has nothing to assess.
+            wrong_mode = True
         stale_quiz = persisted == "study_quiz" and progress.pending_question is None
         queue_rows = list(getattr(progress, "micro_drill_queue", []) or [])
         stale_micro = persisted == "micro_drill" and not has_uncovered_micro
