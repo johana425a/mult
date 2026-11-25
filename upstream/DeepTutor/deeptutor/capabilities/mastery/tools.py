@@ -2386,19 +2386,6 @@ class MasteryExplainTool(BaseTool):
             return next_refusal
         loop_state = kwargs.get("_mastery_loop_state")
         card_grade = kwargs.get("_mastery_card_grade")
-        if (
-            kwargs.get("_mastery_session_mode") == "review"
-            and not (isinstance(loop_state, dict) and loop_state.get("grade_graded"))
-            and not (isinstance(card_grade, dict) and card_grade)
-        ):
-            return ToolResult(
-                content=(
-                    "This is a review turn before any answer has been graded. "
-                    "Do not pose an explanation card; pose the review question "
-                    "with mastery_quiz instead."
-                ),
-                success=False,
-            )
         mastered_now = bool(
             (isinstance(loop_state, dict) and loop_state.get("grade_mastered"))
             or (isinstance(card_grade, dict) and card_grade.get("mastered"))
@@ -2899,6 +2886,17 @@ class MasteryGradeTool(BaseTool):
                     is_correct
                     and not interaction.result.get("mastered")
                     and str(interaction.result.get("gate") or "") == "qualitative"
+                    and (
+                        lambda found: bool(found and found[0] and found[0].type in QUALITATIVE_TYPES)
+                    )(
+                        find_knowledge_point(
+                            tx.progress,
+                            str(
+                                getattr(interaction.question, "knowledge_point_id", "")
+                                or ""
+                            ),
+                        )
+                    )
                 ),
             )
             tx.touch()
