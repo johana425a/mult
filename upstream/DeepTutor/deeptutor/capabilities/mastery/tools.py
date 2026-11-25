@@ -827,24 +827,6 @@ def _contract_reject_result(
     )
 
 
-def _pending_assess_refusal(kwargs: dict[str, Any]) -> ToolResult | None:
-    # Long-answer cards are owned by the control state (`assess`); only the
-    # status-requested assess has no persisted control state yet.
-    kind = str(kwargs.get("_mastery_pending_assess_kind") or "")
-    loop_state = kwargs.get("_mastery_loop_state")
-    if isinstance(loop_state, dict) and loop_state.get("status_assess_required"):
-        kind = "status"
-    if kind != "status":
-        return None
-    return ToolResult(
-        content=(
-            f"The learner answered a {kind} card. Call mastery_assess now; "
-            "do not pose a quiz or micro drill in its place."
-        ),
-        success=False,
-    )
-
-
 def _replayed_explanation_result(kwargs: dict[str, Any]) -> ToolResult:
     loop_state = kwargs.get("_mastery_loop_state")
     existing = (
@@ -1055,43 +1037,6 @@ def _profile_status(progress: LearningProgress | None) -> dict[str, Any]:
         },
         "intake_needed": False,
     }
-
-
-def _review_scope_refusal(
-    kwargs: dict[str, Any],
-    progress: LearningProgress | None,
-    kp_id: str,
-) -> ToolResult | None:
-    """In review, refuse a knowledge point the learner has not mastered yet.
-
-    The control plane is the owner of scope: when it says the next action is
-    quiz, that decision already accounts for due-and-mastered, so this legacy
-    guard must not second-guess it.
-    """
-    if progress is not None:
-        control = build_control_state(
-            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
-        )
-        if control.pending_action in {"quiz", "assess"}:
-            return None
-
-    if enforced_mode(kwargs.get("_mastery_session_mode")) != REVIEW:
-        return None
-    if progress is None or not kp_id:
-        return None
-    kp, _module_id, _module_name = find_knowledge_point(progress, kp_id)
-    if kp is None or is_mastered(progress, kp):
-        return None
-    return ToolResult(
-        content=(
-            f"{kp.name!r} is not mastered yet, and this conversation is "
-            "reviewing. Review re-tests what the learner has already proven; "
-            "teaching something new is what 'study' is for. Either pick a "
-            "mastered knowledge point, or call mastery_mode with mode='study' "
-            "and say why you are switching."
-        ),
-        success=False,
-    )
 
 
 def _mode_instructions(mode: str) -> str:
@@ -1795,9 +1740,6 @@ class MasteryQuizTool(BaseTool):
             progress = _load_path(service, path_id)
             if progress is None:
                 return _no_built_path_result("mastery_quiz")
-        scope = _review_scope_refusal(kwargs, progress, kp_id)
-        if scope is not None:
-            return scope
         focus_id = str(getattr(progress, "focus_objective_id", "") or "")
         if (
             focus_id
@@ -2599,9 +2541,6 @@ class MasteryExplainTool(BaseTool):
                 ),
                 success=False,
             )
-        scope = _review_scope_refusal(kwargs, progress, kp_id)
-        if scope is not None:
-            return scope
         kp, _module_id, _ = find_knowledge_point(progress, kp_id)
         if kp is None:
             return ToolResult(
@@ -3239,9 +3178,6 @@ class MasteryAssessTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_assess")
-        scope = _review_scope_refusal(kwargs, progress, kp_id)
-        if scope is not None:
-            return scope
         kp, _, _ = find_knowledge_point(progress, kp_id)
         if kp is None:
             return ToolResult(
@@ -3782,16 +3718,6 @@ class MasteryBuildTool(BaseTool):
         )
 
 
-def _mode_switch_blocked(state_id: str) -> bool:
-    return str(state_id or "") in {
-        "wrong_reteach",
-        "micro_drill",
-        "assess",
-        "study_restate",
-        "chapter_test",
-    }
-
-
 class MasteryModeTool(BaseTool):
     """Move this conversation between designing, learning and reviewing.
 
@@ -3844,20 +3770,6 @@ class MasteryModeTool(BaseTool):
             return _no_path_result()
 
         requested = str(kwargs.get("mode") or "").strip().lower()
-        progress = _load_path(_new_service(), path_id)
-        if progress is not None:
-            control = build_control_state(
-                progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
-            )
-            if _mode_switch_blocked(control.state_id):
-                return ToolResult(
-                    content=(
-                        f"Mode switching is blocked during {control.state_id}. "
-                        f"Do this instead: {control.pending_action}."
-                    ),
-                    success=False,
-                )
-
         if requested not in MODES:
             return ToolResult(
                 content=(
