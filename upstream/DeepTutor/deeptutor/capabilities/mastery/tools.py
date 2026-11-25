@@ -1258,11 +1258,15 @@ class MasteryStatusTool(BaseTool):
             "status": "active",
             "path_revision": progress.version,
             **identity,
-            "control": build_control_state(
-                progress,
-                mode=normalize_mode(kwargs.get("_mastery_session_mode")),
-                summary_ack=bool(kwargs.get("_mastery_summary_ack")),
-            ).to_dict(),
+            "control": (
+                kwargs["_mastery_policy"].to_dict()
+                if kwargs.get("_mastery_policy") is not None
+                else build_control_state(
+                    progress,
+                    mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+                    summary_ack=bool(kwargs.get("_mastery_summary_ack")),
+                ).to_dict()
+            ),
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_item.to_dict(),
             "map": _compact_status_map(
