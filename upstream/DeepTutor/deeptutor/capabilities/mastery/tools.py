@@ -1061,13 +1061,17 @@ def _review_scope_refusal(
 ) -> ToolResult | None:
     """In review, refuse a knowledge point the learner has not mastered yet.
 
-    This is what separates reviewing from studying, now that a due date no
-    longer gates the mode. A due date is a reminder, not a permission — the
-    learner may always ask to go back over something — but *revision* means
-    re-testing what they have already proven. Letting it examine an untouched
-    objective would make it a study session wearing a review label, and the
-    frontier would advance in a sitting the learner opened to consolidate.
+    The control plane is the owner of scope: when it says the next action is
+    quiz, that decision already accounts for due-and-mastered, so this legacy
+    guard must not second-guess it.
     """
+    if progress is not None:
+        control = build_control_state(
+            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+        )
+        if control.pending_action == "quiz":
+            return None
+
     if enforced_mode(kwargs.get("_mastery_session_mode")) != REVIEW:
         return None
     if progress is None or not kp_id:
