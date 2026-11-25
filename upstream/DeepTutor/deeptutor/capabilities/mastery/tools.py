@@ -2727,6 +2727,13 @@ class MasteryReteachTool(BaseTool):
             return ToolResult(content=error, success=False)
         if not text:
             return ToolResult(content="mastery_reteach needs remediation_text.", success=False)
+        from deeptutor.learning.teaching_structure import (
+            teaching_structure_missing,
+            teaching_structure_note,
+        )
+
+        structure_missing = teaching_structure_missing(text)
+        structure_note = teaching_structure_note(structure_missing)
         path_id = _resolve_path_id(kwargs)
         if path_id:
             progress = _load_path(_new_service(), path_id)
@@ -2758,6 +2765,7 @@ class MasteryReteachTool(BaseTool):
             "focus": [],
             "kind": "reteach",
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
+            "structure_missing": structure_missing,
             "feedback": {
                 "verdict": "wrong",
                 "summary": "先看这份讲解，再选择只补这个错点或继续。",
@@ -2783,7 +2791,10 @@ class MasteryReteachTool(BaseTool):
         if callable(end_turn):
             end_turn()
         return ToolResult(
-            content="知识讲解已显示给学习者；本轮可以结束。",
+            content=(
+                "知识讲解已显示给学习者；本轮可以结束。"
+                + (f"\n{structure_note}" if structure_note else "")
+            ),
             metadata={"mastery_explain": payload},
         )
 
