@@ -331,9 +331,27 @@ def transition(state: ControlState, event: str) -> TransitionResult:
     )
 
 
-def apply_quiz_result(progress: LearningProgress, correct: bool) -> TransitionResult:
+def apply_quiz_result(
+    progress: LearningProgress, correct: bool, *, mode: str = "study"
+) -> TransitionResult:
     """Apply a graded choice answer even if pending was cleared before the call."""
     before = str(getattr(progress, "control_state", "") or "")
+    if mode == "review":
+        next_id = "review_due" if correct else "wrong_reteach"
+        progress.control_state = next_id
+        progress.control_revision += 1
+        _trace(progress, "review_answer", before, next_id)
+        return TransitionResult(
+            True,
+            ControlState(
+                next_id,
+                "review",
+                "",
+                "quiz" if correct else "reteach",
+                STATE_ACTIONS[next_id],
+            ),
+            "quiz" if correct else "reteach",
+        )
     current_state = build_state(progress).state_id
     if current_state == "chapter_test":
         pending = progress.pending_question

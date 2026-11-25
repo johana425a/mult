@@ -2929,7 +2929,11 @@ class MasteryGradeTool(BaseTool):
                             "covered": False,
                         }
                     ]
-            apply_control_quiz_result(tx.progress, is_correct)
+            apply_control_quiz_result(
+                tx.progress,
+                is_correct,
+                mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+            )
             tx.touch()
 
         try:
