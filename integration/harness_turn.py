@@ -584,6 +584,22 @@ async def run_pipeline(pipeline, context, stream):
     from deeptutor.services.model_selection.runtime import resolved_model_snapshot
     if not execution_available():
         raise RuntimeError('HARNESS_UNAVAILABLE: The shared execution service is not running. Start the DeepSteam runtime and retry this turn.')
+    path_id = str(context.metadata.get('mastery_path_id') or '')
+    if path_id:
+        # Harness is an execution engine, not a second mastery router. The
+        # policy resolved by the mastery capability must survive into this
+        # path, otherwise the schema falls back to the full chat surface.
+        context.metadata['mastery_mode'] = True
+        if context.metadata.get('mastery_policy') is None:
+            import asyncio
+            from deeptutor.learning.mastery_policy import resolve_mastery_policy
+            from deeptutor.learning.storage import LearningStore
+            progress = await asyncio.to_thread(LearningStore().load, path_id)
+            if progress is not None:
+                context.metadata['mastery_policy'] = resolve_mastery_policy(
+                    progress,
+                    mode=str(context.metadata.get('mastery_session_mode') or 'study'),
+                )
     await pipeline._prepare_deferred_tools(context)
     await pipeline._prepare_kb_manifests(context)
     pipeline._exec_enabled = True

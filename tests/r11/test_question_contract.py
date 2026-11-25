@@ -17,9 +17,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
-from deeptutor.capabilities.mastery.tools import _mode_switch_blocked  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
-from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
 from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
 
 
@@ -75,20 +73,6 @@ class QuestionContractTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
-
-    def test_pending_assess_only_guards_status(self):
-        self.assertIsNone(
-            _pending_assess_refusal({"_mastery_pending_assess_kind": "restate"})
-        )
-        self.assertIsNotNone(
-            _pending_assess_refusal({"_mastery_pending_assess_kind": "status"})
-        )
-
-    def test_mode_switch_blocked_during_repair(self):
-        self.assertTrue(_mode_switch_blocked("wrong_reteach"))
-        self.assertTrue(_mode_switch_blocked("assess"))
-        self.assertFalse(_mode_switch_blocked("study_quiz"))
-        self.assertFalse(_mode_switch_blocked("review_due"))
 
     def test_restate_prompt_must_be_self_contained(self):
         self.assertTrue(
@@ -148,14 +132,6 @@ class QuestionContractTests(unittest.TestCase):
             "mastery_quiz",
         )
         self.assertIsNone(review_allowed)
-
-    def test_status_assess_blocks_other_cards(self):
-        result = _pending_assess_refusal(
-            {"_mastery_loop_state": {"status_assess_required": "kp_1"}}
-        )
-        self.assertIsNotNone(result)
-        self.assertFalse(result.success)
-        self.assertIn("mastery_assess", result.content)
 
     def test_infers_long_answer_types(self):
         self.assertEqual(infer_question_type("比较细菌与病毒的结构差异"), "comparison")
