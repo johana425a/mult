@@ -453,6 +453,13 @@ class MasteryLoopCapability:
             and not state.get("quiz_awaiting_grade")
             and not _turn_has_graded(context)
         ):
+            attempts = int(state.get("review_card_attempts", 0) or 0)
+            if attempts >= 1:
+                # One retry is enough. A second prose-only round is the model
+                # refusing the contract, not a learner waiting on an answer.
+                state["review_forced_finish"] = True
+                return None
+            state["review_card_attempts"] = attempts + 1
             return (
                 "This is a review turn. Do not teach a framework and wait for "
                 "the learner to agree; pose a review question now with "
@@ -539,10 +546,12 @@ class MasteryLoopCapability:
         """
         if not self.is_active(context):
             return None
+        state = context.extension("mastery")
+        if state.get("review_forced_finish"):
+            return "复习题没有成功生成，请重试。"
         cleaned = _strip_inline_citations(final_text)
         if cleaned != final_text:
             return cleaned
-        state = context.extension("mastery")
         if not state.get("card_posted"):
             return None
         if final_text.strip():
