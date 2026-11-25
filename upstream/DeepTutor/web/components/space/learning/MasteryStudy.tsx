@@ -225,6 +225,10 @@ export function MasteryStudy({
   );
   const [viewerOpen, setViewerOpen] = useState(false);
   const [summaryAck, setSummaryAck] = useState(false);
+  const [reviewAck, setReviewAck] = useState(false);
+  useEffect(() => {
+    if (topic?.control?.pending_action !== "ack_review") setReviewAck(false);
+  }, [topic?.control?.pending_action]);
   useEffect(() => {
     const moduleId = topic?.module_summary?.module_id;
     if (!moduleId) {
@@ -821,6 +825,44 @@ export function MasteryStudy({
           </span>
         </div>
       </header>
+
+      {topic.control?.pending_action === "ack_review" && !reviewAck ? (
+        <section className="mx-4 mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
+          <h2 className="text-[15px] font-semibold text-[var(--foreground)]">
+            {t("guidedLearning.reviewComplete.title")}
+          </h2>
+          <p className="mt-2 text-[13px] text-[var(--muted-foreground)]">
+            {t("guidedLearning.reviewComplete.body", {
+              predicted: Math.round(
+                topic.control.summary?.projection?.predicted_score ?? 0,
+              ),
+              target: Math.round(
+                topic.control.summary?.projection?.target_score ?? 100,
+              ),
+              max: Math.round(topic.control.summary?.projection?.score_max ?? 150),
+            })}
+          </p>
+          <div className="mt-4 flex gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-[var(--border)] px-3 py-2 text-[12px] hover:bg-[var(--muted)]"
+              onClick={() => setReviewAck(true)}
+            >
+              {t("guidedLearning.reviewComplete.today")}
+            </button>
+            <button
+              type="button"
+              className="rounded-lg bg-[var(--primary)] px-3 py-2 text-[12px] text-[var(--primary-foreground)]"
+              onClick={() => {
+                setReviewAck(true);
+                setPendingPrompt("再练 3 题");
+              }}
+            >
+              {t("guidedLearning.reviewComplete.practice")}
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {topic.control?.state_id === "module_summary" && !summaryAck ? (
         <ModuleSummaryCard
