@@ -912,10 +912,14 @@ class AgenticLoopPipeline:
         )
         composed = drop_unconfigured_generation_tools(composed)
         if context.metadata.get("mastery_mode"):
-            # A mastery turn is a narrow, program-owned loop. It may ask the
-            # learner, read the cited source, and call mastery tools — nothing
-            # else. General shell/file/web tools belong to chat, not here.
-            composed = mastery_tool_surface(composed, _mastery_state_id(context))
+            # A mastery turn is a narrow, program-owned loop. The policy
+            # resolved by the capability is the only tool authority.
+            policy = context.metadata.get("mastery_policy")
+            if policy is not None:
+                allowed = set(policy.allowed_tools)
+                composed = [name for name in composed if name in allowed]
+            else:
+                composed = mastery_tool_surface(composed, _mastery_state_id(context))
         mastery_turn = bool(context.metadata.get("mastery_mode"))
         lookup_get = getattr(self.tool_lookup, "get", None)
         if not mastery_turn and callable(lookup_get) and lookup_get("workspace_export") is not None:

@@ -86,6 +86,17 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         from deeptutor.services.workspace.knowledge import learning_source_access
 
         path_id = str(context.metadata.get("mastery_path_id") or "")
+        if path_id:
+            from deeptutor.learning.mastery_policy import resolve_mastery_policy
+            from deeptutor.learning.storage import LearningStore as PolicyStore
+
+            context.metadata["mastery_mode"] = True
+            progress = await asyncio.to_thread(PolicyStore().load, path_id)
+            if progress is not None:
+                context.metadata["mastery_policy"] = resolve_mastery_policy(
+                    progress,
+                    mode=str(context.metadata.get("mastery_session_mode") or "study"),
+                )
         topic = await asyncio.to_thread(LearningStore().get_topic, path_id) if path_id else None
         refs = []
         for source in topic.sources if topic else []:
