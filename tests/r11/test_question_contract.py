@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.loop import _looks_like_plain_choice_quiz  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
@@ -73,6 +74,18 @@ class QuestionContractTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
+
+    def test_plain_text_choice_quiz_is_detected_after_grading(self):
+        text = (
+            "单选题（每题只有一个最佳答案）\n"
+            "关于 rRNA、mRNA、tRNA，下列叙述正确的是：\n"
+            "A. 23S rRNA 具有肽基转移酶活性\n"
+            "B. 该反应必须由核糖体蛋白协同\n"
+            "C. 真核 mRNA 为多顺反子\n"
+            "D. tRNA 的二级结构是倒 L 形\n"
+            "请直接回复所选字母。"
+        )
+        self.assertTrue(_looks_like_plain_choice_quiz(text))
 
     def test_restate_prompt_must_be_self_contained(self):
         self.assertTrue(

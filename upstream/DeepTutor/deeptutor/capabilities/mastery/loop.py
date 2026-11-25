@@ -49,7 +49,11 @@ _PLAIN_CHOICE_OPTION_RE = re.compile(
     r"^(?:[-*+]\s*)?(?:\*\*)?([A-D])(?:\*\*)?\s*[.\u3001):\uff1a-]\s*(\S.*)$",
     re.IGNORECASE,
 )
-_PLAIN_QUIZ_PROMPT_RE = re.compile(r"\b(?:which|choose|select|answer)\b", re.IGNORECASE)
+_PLAIN_QUIZ_PROMPT_RE = re.compile(
+    r"\b(?:which|choose|select|answer)\b"
+    r"|(下列|以下|哪一|选择|选出|正确的是|最佳答案|回复所选|作答)",
+    re.IGNORECASE,
+)
 # A reply that announces a question without posing one. Matched against the
 # tail of the reply only, where an announcement lands, so ordinary discussion
 # of "this question" while reviewing an attempt does not trip it.
@@ -514,7 +518,7 @@ class MasteryLoopCapability:
                 "you did not mean to quiz them yet, say what you meant to say "
                 "without announcing a question."
             )
-        if _turn_has_graded(context) or not _looks_like_plain_choice_quiz(final_text):
+        if not _looks_like_plain_choice_quiz(final_text):
             return None
         if state.get("quiz_awaiting_grade"):
             return (
