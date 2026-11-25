@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import hashlib
+from functools import lru_cache
 from pathlib import Path
 import re
 from typing import Any, Iterable
@@ -170,9 +171,26 @@ def _chunk_text(text: str) -> list[str]:
     return chunks
 
 
+def _fingerprint(root_path: Path) -> tuple[tuple[str, int, int], ...]:
+    return tuple(
+        (path.relative_to(root_path).as_posix(), path.stat().st_mtime_ns, path.stat().st_size)
+        for path in sorted(_iter_text_files(root_path), key=_natural_key)
+    )
+
+
+@lru_cache(maxsize=8)
+def _build_cached(root: str, fingerprint: tuple[tuple[str, int, int], ...]) -> CorpusManifest:
+    return _build_corpus_manifest(Path(root))
+
+
 def build_corpus_manifest(root: str | Path) -> CorpusManifest:
-    """Scan ``root`` and build a stable document/chapter/chunk manifest."""
+    """Return a cached manifest; any source edit changes the fingerprint."""
     root_path = Path(root).resolve()
+    return _build_cached(str(root_path), _fingerprint(root_path))
+
+
+def _build_corpus_manifest(root_path: Path) -> CorpusManifest:
+    """Scan ``root`` and build a stable document/chapter/chunk manifest."""
     files = sorted(_iter_text_files(root_path), key=_natural_key)
     documents: list[SourceDocument] = []
     chapters: list[Chapter] = []

@@ -51,6 +51,19 @@ class CorpusIndexTests(unittest.TestCase):
         document = next(d for d in manifest.documents if d.source_id == chunk.source_id)
         self.assertEqual(document.path, "第02章_原核.md")
 
+    def test_manifest_is_cached_and_invalidates_on_edit(self):
+        root = self.make_corpus()
+        first = build_corpus_manifest(root)
+        second = build_corpus_manifest(root)
+        self.assertIs(first, second)
+        (root / "第02章_原核.md").write_text(
+            "# 第二章 原核微生物\n\n新增一段关于放线菌的内容。\n",
+            encoding="utf-8",
+        )
+        third = build_corpus_manifest(root)
+        self.assertIsNot(first, third)
+        self.assertNotEqual(first.corpus_id, third.corpus_id)
+
     def test_ids_are_stable(self):
         root = self.make_corpus()
         first = build_corpus_manifest(root)
