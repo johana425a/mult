@@ -170,6 +170,31 @@ check the blocked-quiz turn now ends gracefully instead of FINISH_REJECTED.
 ```
 
 
+## 9b. Textbook corpus and lesson brief
+
+```text
+P6 corpus: PASS
+- split files become documents/chapters/chunks
+- base64 images stripped; chunks capped at 1200 chars
+- real microbiology workspace: 2 docs, 773 chapters, 1359 chunks
+
+P7 brief: PASS
+- objective -> 3-8 excerpts across files/chapters
+- full/partial/none + missing terms + file/line locations
+- partial expands once (same chapter, neighbours, syllabus)
+
+P8 injection and checks: PASS
+- brief injected in study_explain / wrong_reteach / study_restate
+- none: explicit "NO TEXTBOOK EVIDENCE", model-supplemented
+- reteach structure check: definition/mechanism/example/confusion/exam
+- explain prose marked when sections are missing
+- choice answer must be supported by the brief
+- corpus cache keyed by path + mtime + size
+
+Tests: corpus 4/4, lesson brief 7/7, teaching structure 3/3,
+control plane 31/31.
+```
+
 ## 10. Non-goals
 
 ```text
