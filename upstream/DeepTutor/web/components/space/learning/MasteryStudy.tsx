@@ -778,6 +778,9 @@ export function MasteryStudy({
               {topic.control?.estimated_minutes
                 ? ` · ${topic.control.estimated_minutes} 分钟`
                 : ""}
+              {topic.control?.summary?.due_count
+                ? ` · 剩余 ${topic.control.summary.due_count} 项`
+                : ""}
             </span>
           ) : null}
         </div>

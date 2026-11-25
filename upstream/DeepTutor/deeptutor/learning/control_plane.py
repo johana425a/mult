@@ -316,6 +316,7 @@ def build_state(
                 due[0].knowledge_point_id,
                 "quiz",
                 STATE_ACTIONS["review_due"],
+                summary={"due_count": len(due)},
             )
         blockers.append("no-due-review")
 
