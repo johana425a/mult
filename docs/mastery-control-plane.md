@@ -148,6 +148,11 @@ P4 variant practice is now a formal state.
   control_state=variant_practice with tx.touch()
 - live refusal outside quiz state PASS (study_explain -> explain)
 - control tests 26/26
+P5 narrow mastery turn PASS live.
+- review request produced exactly 1 tool call (mastery_quiz)
+- turn completed, pending card visible
+- previous same flow: 26 calls with exec/glob/read/grep/pwsh
+- state surface + 1 call/round budget active
 ```
 
 - review -> wrong -> wrong_reteach PASS in one spec
