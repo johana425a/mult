@@ -2633,6 +2633,7 @@ class MasteryExplainTool(BaseTool):
             "prompt": prompt,
             "focus": focus,
             "kind": card_kind,
+            "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
         }
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         if workspace_root:
@@ -2756,6 +2757,7 @@ class MasteryReteachTool(BaseTool):
             "prompt": text,
             "focus": [],
             "kind": "reteach",
+            "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
             "feedback": {
                 "verdict": "wrong",
                 "summary": "先看这份讲解，再选择只补这个错点或继续。",

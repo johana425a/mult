@@ -305,6 +305,9 @@ class MasteryLoopCapability:
             updated["_mastery_pending_assess_kind"] = str(
                 context.metadata.get("mastery_pending_assess_kind") or ""
             )
+            updated["_mastery_lesson_coverage"] = str(
+                context.metadata.get("mastery_lesson_coverage") or ""
+            )
             updated["_mastery_llm_selection"] = (
                 context.metadata.get("_resolved_llm_selection")
                 or context.metadata.get("llm_selection")
@@ -634,6 +637,8 @@ class MasteryLoopCapability:
                     if brief.coverage == "partial":
                         brief = expand_lesson_brief(manifest, brief)
                     brief_text = render_lesson_brief(brief)
+                    context.metadata["mastery_lesson_coverage"] = brief.coverage
+                    context.metadata["mastery_lesson_missing"] = list(brief.missing)
                 except Exception:
                     logger.debug("lesson brief build failed", exc_info=True)
         return PromptBlock(

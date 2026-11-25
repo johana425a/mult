@@ -67,6 +67,9 @@ class LessonBriefTests(unittest.TestCase):
         self.assertEqual(brief.coverage, "none")
         self.assertEqual(brief.excerpts, ())
         self.assertTrue(brief.missing)
+        rendered = render_lesson_brief(brief)
+        self.assertIn("NO TEXTBOOK EVIDENCE", rendered)
+        self.assertIn("model-supplemented", rendered)
 
     def test_render_contains_evidence_and_supplement_rule(self):
         brief = build_lesson_brief(
