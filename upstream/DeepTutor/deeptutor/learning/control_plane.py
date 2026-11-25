@@ -241,6 +241,32 @@ def build_state(
     if mode == "review":
         projection = progress.score_projection()
         if projection.get("target_reached"):
+            light = sorted(
+                (
+                    task
+                    for task in (progress.review_queue or [])
+                    if task.state and float(getattr(task, "forgetting_risk", 0.0) or 0.0) >= 0.7
+                ),
+                key=lambda task: -float(getattr(task, "forgetting_risk", 0.0) or 0.0),
+            )[:3]
+            if light:
+                return ControlState(
+                    "review_due",
+                    mode,
+                    light[0].knowledge_point_id,
+                    "quiz",
+                    ("quiz",),
+                    ("target-reached", "light-review"),
+                    {
+                        "review_complete": False,
+                        "light_review": True,
+                        "due_count": len(light),
+                        "projection": projection,
+                    },
+                    objective_name=_objective_name(
+                        progress, light[0].knowledge_point_id
+                    ),
+                )
             return ControlState(
                 "review_due",
                 mode,

@@ -22,8 +22,11 @@ from deeptutor.learning.control_plane import (  # noqa: E402
 )
 from deeptutor.learning.models import (  # noqa: E402
     KnowledgePoint,
+    KnowledgeType,
     LearningModule,
     LearningProgress,
+    RepetitionState,
+    ReviewTask,
 )
 
 
@@ -321,6 +324,25 @@ class ControlPlaneTests(unittest.TestCase):
             state.summary["projection"]["predicted_score"],
             state.summary["projection"]["stop_at"],
         )
+
+    def test_target_reached_keeps_high_risk_light_review(self):
+        p = progress("memory", mastered=True)
+        p.review_queue = [
+            ReviewTask(
+                id="r1",
+                knowledge_point_id="k1",
+                knowledge_type=KnowledgeType.MEMORY,
+                due_at=0,
+                priority=1,
+                state=RepetitionState(next_review_at=0),
+                forgetting_risk=0.9,
+            )
+        ]
+        state = build_state(p, mode="review")
+        self.assertEqual(state.pending_action, "quiz")
+        self.assertTrue(state.summary.get("light_review"))
+        self.assertEqual(state.summary.get("due_count"), 1)
+        self.assertIn("light-review", state.blockers)
 
     def test_review_continues_below_target(self):
         state = build_state(progress("memory", mastered=False), mode="review")
