@@ -287,6 +287,20 @@ def build_state(
             )
 
     if mode == "review":
+        projection = progress.score_projection()
+        if projection.get("target_reached"):
+            return ControlState(
+                "review_due",
+                mode,
+                "",
+                "ack_review",
+                ("ack_review",),
+                ("target-reached",),
+                {
+                    "review_complete": True,
+                    "projection": projection,
+                },
+            )
         levels = getattr(progress, "mastery_levels", {}) or {}
         due = [
             task

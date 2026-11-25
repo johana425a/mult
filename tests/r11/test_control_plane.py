@@ -312,6 +312,20 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(p.control_state, "study_restate")
         self.assertEqual(result.state.pending_action, "restate")
 
+    def test_review_stops_when_target_score_reached(self):
+        state = build_state(progress("memory", mastered=True), mode="review")
+        self.assertEqual(state.pending_action, "ack_review")
+        self.assertIn("target-reached", state.blockers)
+        self.assertTrue(state.summary.get("review_complete"))
+        self.assertGreaterEqual(
+            state.summary["projection"]["predicted_score"],
+            state.summary["projection"]["stop_at"],
+        )
+
+    def test_review_continues_below_target(self):
+        state = build_state(progress("memory", mastered=False), mode="review")
+        self.assertNotEqual(state.pending_action, "ack_review")
+
     def test_review_honors_restate_after_qualitative_quiz(self):
         p = progress("memory")
         p.control_state = "study_restate"
