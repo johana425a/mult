@@ -140,12 +140,18 @@ async def dispatch_tool_calls(
     trace_id_prefix: str = "iter",
     tool_timeout: float | None = None,
     tool_max_retries: int = 0,
+    max_tool_calls: int | None = None,
 ) -> DispatchOutcome:
     """Execute tool calls in parallel and assemble a :class:`DispatchOutcome`."""
     registry = registry or get_tool_registry()
 
-    skipped_calls = tool_calls[MAX_PARALLEL_TOOL_CALLS:]
-    if len(tool_calls) > MAX_PARALLEL_TOOL_CALLS:
+    call_limit = (
+        MAX_PARALLEL_TOOL_CALLS
+        if max_tool_calls is None
+        else max(1, min(MAX_PARALLEL_TOOL_CALLS, int(max_tool_calls)))
+    )
+    skipped_calls = tool_calls[call_limit:]
+    if len(tool_calls) > call_limit:
         if too_many_tool_calls_message:
             await stream.progress(
                 too_many_tool_calls_message,
@@ -153,7 +159,7 @@ async def dispatch_tool_calls(
                 stage=stage,
                 metadata={"trace_kind": "warning"},
             )
-        tool_calls = tool_calls[:MAX_PARALLEL_TOOL_CALLS]
+        tool_calls = tool_calls[:call_limit]
 
     prepared, raw_args = _prepare_tool_args(
         tool_calls,
@@ -344,9 +350,9 @@ async def dispatch_tool_calls(
             "tool_call_id": call["id"],
             "name": call["name"],
             "content": (
-                f"Tool call not executed: this round is limited to {MAX_PARALLEL_TOOL_CALLS} "
+                f"Tool call not executed: this round is limited to {call_limit} "
                 "tool calls. Request this call again in a later round if still needed, "
-                f"with at most {MAX_PARALLEL_TOOL_CALLS} calls per round."
+                f"with at most {call_limit} calls per round."
             ),
         }
         for call in skipped_calls
