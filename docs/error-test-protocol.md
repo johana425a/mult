@@ -9,6 +9,35 @@
 Do not write "passed" for a partial result. A report states exactly which paths ran,
 which did not, and whether any state was constructed.
 
+## 0. Runtime identity
+
+Before touching the UI, prove the running process is using the files that were
+changed.
+
+For every patched Python module, print the loaded path:
+
+```powershell
+python -c "import integration.harness_turn as m; print(m.__file__)"
+python -c "import deeptutor.capabilities.mastery.tools as m; print(m.__file__)"
+```
+
+For frontend work, record both:
+
+```text
+source root: .\upstream\DeepTutor\web
+build output / runtime static directory
+```
+
+Then confirm:
+
+```text
+loaded module path == patched path
+built bundle contains the changed component and locale keys
+```
+
+If either check fails, report `BLOCKED`; do not run the journey and do not claim
+a source-only pass.
+
 ## 1. Confirm the environment
 
 Before acting, record:
@@ -36,7 +65,7 @@ Use the UI first:
 
 Record URL, session/draft, turn ids, user text, and tool order.
 
-## 3. Read four layers
+## 3. Read evidence layers
 
 ### UI
 
@@ -65,6 +94,27 @@ Record URL, session/draft, turn ids, user text, and tool order.
 - bounding rects
 - console and 4xx/5xx
 
+### Turn budget
+
+From `turn_events` for the same turn, record:
+
+```text
+model_calls
+prompt_tokens
+completion_tokens
+total_tokens
+tool_calls
+card_posted (mastery_quiz / mastery_explain)
+```
+
+Rules:
+
+```text
+UI copy, progress, error mapping, or summaries must not add a model call.
+A mastery turn above 60,000 prompt tokens is a performance defect.
+A teaching turn that ends without its card is FAIL.
+```
+
 ## 4. Cover normal and edge paths
 
 At minimum consider:
@@ -82,6 +132,12 @@ revision change
 process restart
 stale running
 double click / repeated submit
+target score reached
+light review after target
+restate then assess
+prose-only A-D question
+raw i18n key / fallback failure text
+history above 300K tokens
 ```
 
 Mark each as run or not run.
@@ -173,6 +229,19 @@ only the disposable test workspace
 no business-code edits during verification
 no deletion of real learning data
 constructed state is labelled as fixture, never as natural behavior
+every fixture mutation recorded and restored before the report
+```
+
+Fixture ledger fields:
+
+```text
+path_id
+session_id
+target_score
+control_state
+focus_objective_id
+session mode
+restored: yes/no
 ```
 
 ## 9. Known limitation

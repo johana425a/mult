@@ -20,10 +20,16 @@ Run every change through this loop, in order.
 2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes. Before changing more than two source modules, follow `docs/change-guard.md` and add an ADR naming the single owner.
 3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
 4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
-5. **Hand verification to error-test.** Every fix and every test request goes to the `error-test` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report. Follow `docs/error-test-protocol.md` for the four evidence layers, fixture labels, and report format; classify findings with `docs/failure-taxonomy.md`.
+5. **Hand verification to error-test.** Every fix and every test request goes to the `error-test` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report. Follow `docs/error-test-protocol.md` for the evidence layers, fixture labels, and report format; classify findings with `docs/failure-taxonomy.md`.
    - User-journey findings: run the Playwright spec first, then assert API/DB state.
    - Report only `PASS` / `FAIL` / `NOT RUN` / `BLOCKED`; a skipped, mocked, fixture-only, or partial path is never `PASS`.
    - Confirm the running bundle and actual payload, not just source.
+   - Verify the loaded module path (`python -c "import module; print(module.__file__)"`) for every patched Python runtime file. If the loaded path differs from the patched source path, report `BLOCKED`.
+   - Verify the frontend source root and built assets. Source changes under `_github_mult/upstream/DeepTutor/web` are not evidence until the build mirror and runtime static assets contain them.
+   - Record `model_calls`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `tool_calls`, and `card_posted` from the turn events for every verified turn.
+   - A question without its card is `FAIL`: prose-only A-D choices, prose-only restatement prompts, or a missing structured card never count as a completed teaching turn.
+   - A raw i18n key, a fallback failure sentence such as "复习题没有成功生成，请重试", or a raw `CAPABILITY_FINISH_REJECTED` shown to the learner is `FAIL`, not a partial pass.
+   - Record every fixture mutation (`target_score`, `control_state`, `focus_objective_id`, session mode) and restore the fixture before reporting.
    - Diagnostic work and acceptance work are separate runs; do not edit business code during acceptance.
    - Retry the same failing path at most once, then stop and report `BLOCKED`.
 
