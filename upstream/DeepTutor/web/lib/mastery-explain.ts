@@ -25,6 +25,9 @@ export interface LearningFeedback {
   summary: string;
   correctAnswer?: string;
   reasoningSteps?: string[];
+  covered?: string[];
+  missing?: string[];
+  nextSuggestion?: string;
   rubric?: { point: string; status: string; correction?: string }[];
   errorPattern?: string;
   variantQuestion?: string;
@@ -138,6 +141,13 @@ export function readExplainCard(
               }))
               .filter((item) => item.point)
           : undefined,
+        covered: Array.isArray(feedbackRaw.covered)
+          ? feedbackRaw.covered.map((item) => text(item).trim()).filter(Boolean)
+          : undefined,
+        missing: Array.isArray(feedbackRaw.missing)
+          ? feedbackRaw.missing.map((item) => text(item).trim()).filter(Boolean)
+          : undefined,
+        nextSuggestion: text(feedbackRaw.nextSuggestion).trim() || undefined,
         errorPattern: text(feedbackRaw.errorPattern).trim() || undefined,
         variantQuestion: text(feedbackRaw.variantQuestion).trim() || undefined,
         nextActions: Array.isArray(feedbackRaw.nextActions)

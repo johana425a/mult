@@ -16,6 +16,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
 from deeptutor.capabilities.mastery.loop import _looks_like_plain_choice_quiz  # noqa: E402
+from deeptutor.capabilities.mastery.tools import split_rubric_points  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
@@ -86,6 +87,17 @@ class QuestionContractTests(unittest.TestCase):
             "请直接回复所选字母。"
         )
         self.assertTrue(_looks_like_plain_choice_quiz(text))
+
+    def test_rubric_points_split_covered_and_missing(self):
+        covered, missing = split_rubric_points(
+            "定义 | correct |\n"
+            "0.34 nm | wrong | 记成 0.34 µm\n"
+            "每圈 10 对 | partial | 写成 10.5"
+        )
+        self.assertEqual(covered, ["定义"])
+        self.assertEqual(len(missing), 2)
+        self.assertIn("0.34 nm", missing[0])
+        self.assertIn("10.5", missing[1])
 
     def test_restate_prompt_must_be_self_contained(self):
         self.assertTrue(

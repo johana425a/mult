@@ -1600,6 +1600,7 @@
   "guidedLearning.errors.budget": "本轮操作过多，已停止。请重试。",
   "guidedLearning.errors.unavailable": "执行服务暂时不可用，请稍后重试。",
   "guidedLearning.errors.generic": "这次没有完成，请重试。",
+  "guidedLearning.missing": "还差这几点",
   "guidedLearning.description": "结合间隔复习的结构化掌握式学习",
   "guidedLearning.noModules": "暂无模块",
   "guidedLearning.startLearning": "开始精通之路",
