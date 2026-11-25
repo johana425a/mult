@@ -311,6 +311,7 @@ class MasteryLoopCapability:
             updated["_mastery_lesson_brief"] = str(
                 context.metadata.get("mastery_lesson_brief") or ""
             )
+            updated["_mastery_policy"] = context.metadata.get("mastery_policy")
             updated["_mastery_llm_selection"] = (
                 context.metadata.get("_resolved_llm_selection")
                 or context.metadata.get("llm_selection")
