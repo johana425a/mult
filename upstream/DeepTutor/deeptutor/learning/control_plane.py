@@ -162,6 +162,13 @@ def _module_complete(progress: LearningProgress) -> bool:
     return all(float(levels.get(kp.id, 0.0) or 0.0) >= threshold for kp in module.knowledge_points)
 
 
+def _mastery_threshold(progress: LearningProgress, kp_id: str) -> float:
+    for module in getattr(progress, "modules", []):
+        if any(kp.id == kp_id for kp in module.knowledge_points):
+            return float(getattr(module, "pass_threshold", 0.7) or 0.7)
+    return 0.7
+
+
 def build_state(
     progress: LearningProgress,
     *,
@@ -262,7 +269,14 @@ def build_state(
             )
 
     if mode == "review":
-        due = [task for task in (progress.review_queue or []) if task.state]
+        levels = getattr(progress, "mastery_levels", {}) or {}
+        due = [
+            task
+            for task in (progress.review_queue or [])
+            if task.state
+            and float(levels.get(task.knowledge_point_id, 0.0) or 0.0)
+            >= _mastery_threshold(progress, task.knowledge_point_id)
+        ]
         if due:
             return ControlState(
                 "review_due",
