@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _mode_switch_blocked  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
@@ -87,6 +88,17 @@ class QuestionContractTests(unittest.TestCase):
         self.assertTrue(_mode_switch_blocked("assess"))
         self.assertFalse(_mode_switch_blocked("study_quiz"))
         self.assertFalse(_mode_switch_blocked("review_due"))
+
+    def test_restate_prompt_must_be_self_contained(self):
+        self.assertTrue(
+            _restate_needs_context("请结合上面讲的框架，用自己的话复述三种机制。")
+        )
+        self.assertFalse(
+            _restate_needs_context(
+                "诱导调节的对象是酶的合成量：诱导物解除阻遏，使酶量增加；"
+                "阻遏则使酶量减少。请复述诱导与阻遏的区别。"
+            )
+        )
 
     def test_non_next_kp_is_refused(self):
         refused = _next_kp_refusal(
