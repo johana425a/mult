@@ -348,6 +348,13 @@ class ControlPlaneTests(unittest.TestCase):
         state = build_state(progress("memory", mastered=False), mode="review")
         self.assertNotEqual(state.pending_action, "ack_review")
 
+    def test_stale_review_assess_without_pending_is_ignored(self):
+        p = progress("concept")
+        p.control_state = "assess"
+        p.pending_question = None
+        state = build_state(p, mode="review")
+        self.assertNotEqual(state.state_id, "assess")
+
     def test_review_honors_restate_after_qualitative_quiz(self):
         p = progress("memory")
         p.control_state = "study_restate"
@@ -418,10 +425,7 @@ class ControlPlaneTests(unittest.TestCase):
         second = cap.finish_instruction(context, "")
         self.assertIsNone(second)
         self.assertTrue(extensions["mastery"]["review_forced_finish"])
-        self.assertEqual(
-            cap.final_text_override(context, "long prose"),
-            "复习题没有成功生成，请重试。",
-        )
+        self.assertIsNone(cap.final_text_override(context, "long prose"))
 
     def test_mastery_dispatch_blocks_general_tools(self):
         self.assertTrue(_mastery_tool_allowed("mastery_quiz"))

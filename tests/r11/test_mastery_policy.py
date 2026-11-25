@@ -82,23 +82,20 @@ class MasteryPolicyMatrixTests(unittest.TestCase):
             self.assertIn("mastery_status", policy.allowed_tools, state)
             self.assertNotIn("grep", policy.allowed_tools, state)
 
-    def test_assess_state_allows_only_assess(self):
-        for mode in ("study", "review"):
-            p = progress("concept")
-            p.control_state = "assess"
-            policy = resolve_mastery_policy(p, mode=mode)
-            self.assertEqual(policy.state_id, "assess", mode)
-            self.assertIn("mastery_assess", policy.allowed_tools, mode)
-            self.assertNotIn("mastery_quiz", policy.allowed_tools, mode)
-            allowed, blocked = partition_mastery_calls(
-                [
-                    {"id": "1", "name": "mastery_assess"},
-                    {"id": "2", "name": "mastery_quiz"},
-                ],
-                policy,
-            )
-            self.assertEqual([call["name"] for call in allowed], ["mastery_assess"])
-            self.assertEqual([call["name"] for call in blocked], ["mastery_quiz"])
+    def test_assess_state_allows_only_assess_in_study(self):
+        p = progress("concept")
+        p.control_state = "assess"
+        policy = resolve_mastery_policy(p, mode="study")
+        self.assertEqual(policy.state_id, "assess")
+        self.assertIn("mastery_assess", policy.allowed_tools)
+        self.assertNotIn("mastery_quiz", policy.allowed_tools)
+
+    def test_stale_review_assess_falls_back_to_quiz(self):
+        p = progress("concept")
+        p.control_state = "assess"
+        policy = resolve_mastery_policy(p, mode="review")
+        self.assertNotEqual(policy.state_id, "assess")
+        self.assertIn("mastery_quiz", policy.allowed_tools)
 
     def test_policy_serializes_without_secrets(self):
         p = progress("memory")

@@ -99,6 +99,16 @@ class QuestionContractTests(unittest.TestCase):
         self.assertIn("0.34 nm", missing[0])
         self.assertIn("10.5", missing[1])
 
+    def test_bulleted_choice_quiz_is_detected(self):
+        text = (
+            "题目：关于 rRNA、mRNA、tRNA，下列叙述正确的是（ ）\n"
+            "• A. tRNA 二级结构呈三叶草形\n"
+            "• B. mRNA 5' 端有帽子\n"
+            "• C. rRNA 含量最少\n"
+            "• D. mRNA 带有反密码子"
+        )
+        self.assertTrue(_looks_like_plain_choice_quiz(text))
+
     def test_restate_prompt_must_be_self_contained(self):
         self.assertTrue(
             _restate_needs_context("请结合上面讲的框架，用自己的话复述三种机制。")

@@ -46,7 +46,7 @@ NATIVE_LOOP_FLAG = "mastery_native_loop"
 # Shapes that betray a question written into the reply as prose instead of
 # posed through ``mastery_quiz`` — see ``finish_instruction``.
 _PLAIN_CHOICE_OPTION_RE = re.compile(
-    r"^(?:[-*+]\s*)?(?:\*\*)?([A-D])(?:\*\*)?\s*[.\u3001):\uff1a-]\s*(\S.*)$",
+    r"^(?:[-*+•]\s*)?(?:\*\*)?([A-D])(?:\*\*)?\s*[.\u3001):\uff1a-]\s*(\S.*)$",
     re.IGNORECASE,
 )
 _PLAIN_QUIZ_PROMPT_RE = re.compile(
@@ -466,6 +466,17 @@ class MasteryLoopCapability:
             and not state.get("quiz_awaiting_grade")
             and not _turn_has_graded(context)
         ):
+            policy = context.metadata.get("mastery_policy")
+            allowed = set(getattr(policy, "allowed_tools", ()) or ())
+            if policy is not None and "mastery_quiz" not in allowed:
+                if "mastery_assess" in allowed:
+                    return (
+                        "This review turn is in an assess state with no learner "
+                        "answer to grade. Call mastery_assess only if an answer "
+                        "exists; otherwise call mastery_status and follow its "
+                        "pending action."
+                    )
+                return None
             attempts = int(state.get("review_card_attempts", 0) or 0)
             if attempts >= 1:
                 # One retry is enough. A second prose-only round is the model
@@ -560,8 +571,6 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
-        if state.get("review_forced_finish"):
-            return "复习题没有成功生成，请重试。"
         cleaned = _strip_inline_citations(final_text)
         control_state = str(context.metadata.get("mastery_control_state") or "")
         if control_state in {"study_explain", "wrong_reteach", "study_restate"} and cleaned.strip():
