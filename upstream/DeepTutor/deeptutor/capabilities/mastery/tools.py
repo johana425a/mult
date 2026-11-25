@@ -2443,7 +2443,8 @@ class MasteryExplainTool(BaseTool):
             (isinstance(loop_state, dict) and loop_state.get("grade_mastered"))
             or (isinstance(card_grade, dict) and card_grade.get("mastered"))
         )
-        if mastered_now:
+        wants_restate = str(kwargs.get("kind") or "").strip().lower() == "restate"
+        if mastered_now and not wants_restate:
             if isinstance(loop_state, dict):
                 loop_state["review_handoff_explained"] = True
                 loop_state["review_handoff_pending"] = False
@@ -2720,6 +2721,23 @@ class MasteryReteachTool(BaseTool):
             return ToolResult(content=error, success=False)
         if not text:
             return ToolResult(content="mastery_reteach needs remediation_text.", success=False)
+        path_id = _resolve_path_id(kwargs)
+        if path_id:
+            progress = _load_path(_new_service(), path_id)
+            if progress is not None:
+                control = build_control_state(
+                    progress,
+                    mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+                )
+                if control.pending_action != "reteach":
+                    return ToolResult(
+                        content=(
+                            f"Reteach is not the current action. Current state: "
+                            f"{control.state_id}. Do this instead: "
+                            f"{control.pending_action}."
+                        ),
+                        success=False,
+                    )
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         source_footer = ""
         if workspace_root:
