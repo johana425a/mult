@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useTranslation } from "react-i18next";
 
@@ -6,11 +6,15 @@ import type { ModuleSummary } from "@/lib/learning-api";
 
 export function ModuleSummaryCard({
   summary,
+  busy = false,
+  error = "",
   onContinue,
   onReview,
   onDone,
 }: {
   summary: ModuleSummary;
+  busy?: boolean;
+  error?: string;
   onContinue: () => void;
   onReview: () => void;
   onDone: () => void;
@@ -29,14 +33,19 @@ export function ModuleSummaryCard({
         </span>
       </div>
       <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-        {t("Micro drills", { defaultValue: "错点补救" })}: {summary.micro_covered}/{summary.micro_total}
+        {t("Micro drills", { defaultValue: "错点补救" })}: {summary.micro_covered}/
+        {summary.micro_total}
         {summary.next_review_at
-          ? ` 路 ${t("Next review", { defaultValue: "下次复习" })}: ${new Date(summary.next_review_at * 1000).toLocaleDateString()}`
+          ? ` · ${t("Next review", { defaultValue: "下次复习" })}: ${new Date(
+              summary.next_review_at * 1000,
+            ).toLocaleDateString()}`
           : ""}
       </p>
       {summary.abilities.length ? (
         <div className="mt-3">
-          <div className="text-[12px] font-medium">{t("You can now", { defaultValue: "你现在能" })}</div>
+          <div className="text-[12px] font-medium">
+            {t("You can now", { defaultValue: "你现在能" })}
+          </div>
           <ul className="mt-1 list-disc pl-5 text-[12.5px] text-[var(--muted-foreground)]">
             {summary.abilities.map((item) => (
               <li key={item}>{item}</li>
@@ -46,7 +55,8 @@ export function ModuleSummaryCard({
       ) : null}
       {risks.length ? (
         <div className="mt-2 text-[12px] text-[var(--muted-foreground)]">
-          {t("Keep an eye on", { defaultValue: "留意" })}: {risks.map((risk) => risk.name).join(" 路 ")}
+          {t("Keep an eye on", { defaultValue: "留意" })}:{" "}
+          {risks.map((risk) => risk.name).join(" · ")}
         </div>
       ) : null}
       {summary.bridge_text ? (
@@ -57,19 +67,34 @@ export function ModuleSummaryCard({
           <p className="mt-1 text-[var(--muted-foreground)]">{summary.bridge_text}</p>
           {summary.next_objectives.length ? (
             <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-              {summary.next_objectives.join(" 路 ")}
+              {summary.next_objectives.join(" · ")}
             </p>
           ) : null}
         </div>
       ) : (
-        <div className="mt-3 text-[12.5px] font-medium">{t("Route complete", { defaultValue: "路线完成" })}</div>
+        <div className="mt-3 text-[12.5px] font-medium">
+          {t("Route complete", { defaultValue: "路线完成" })}
+        </div>
       )}
+      {error ? (
+        <div className="mt-2 text-[11.5px] text-red-500">
+          {t("Module action failed", { defaultValue: "操作失败" })}: {error}
+        </div>
+      ) : null}
+      {busy ? (
+        <div className="mt-2 text-[11.5px] text-[var(--muted-foreground)]">
+          {t("Available after the current answer finishes", {
+            defaultValue: "当前回答结束后可用",
+          })}
+        </div>
+      ) : null}
       <div className="mt-4 flex flex-wrap gap-2">
         {summary.next_module_id ? (
           <button
             type="button"
             onClick={onContinue}
-            className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-white"
+            disabled={busy}
+            className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-40"
           >
             {t("Continue to next module", { defaultValue: "继续下一模块" })}
           </button>
@@ -77,14 +102,16 @@ export function ModuleSummaryCard({
         <button
           type="button"
           onClick={onReview}
-          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px]"
+          disabled={busy}
+          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px] disabled:opacity-40"
         >
           {t("Review this module", { defaultValue: "回顾本模块错点" })}
         </button>
         <button
           type="button"
           onClick={onDone}
-          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px]"
+          disabled={busy}
+          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px] disabled:opacity-40"
         >
           {t("Stop for today", { defaultValue: "今天到这里" })}
         </button>
@@ -92,4 +119,3 @@ export function ModuleSummaryCard({
     </section>
   );
 }
-

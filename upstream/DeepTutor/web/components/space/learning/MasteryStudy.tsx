@@ -46,6 +46,7 @@ import {
   fetchMasteryTopic,
   setMasterySessionMode as setMasterySessionMode_api,
   setMasterySessionContext,
+  moduleSummaryAction,
   skipPendingQuestion,
   type MasteryTopic,
   type PendingQuestionView,
@@ -223,6 +224,65 @@ export function MasteryStudy({
     [],
   );
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [summaryAck, setSummaryAck] = useState(false);
+  useEffect(() => {
+    const moduleId = topic?.module_summary?.module_id;
+    if (!moduleId) {
+      setSummaryAck(false);
+      return;
+    }
+    try {
+      setSummaryAck(
+        window.localStorage.getItem(`mastery-summary-ack:${pathId}:${moduleId}`) === "1",
+      );
+    } catch {
+      setSummaryAck(false);
+    }
+  }, [pathId, topic?.module_summary?.module_id]);
+  const ackSummary = useCallback(() => {
+    const moduleId = topic?.module_summary?.module_id;
+    if (moduleId) {
+      try {
+        window.localStorage.setItem(`mastery-summary-ack:${pathId}:${moduleId}`, "1");
+      } catch {
+        // Best effort only.
+      }
+    }
+    setSummaryAck(true);
+  }, [pathId, topic?.module_summary?.module_id]);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+  const runSummaryAction = useCallback(
+    async (action: "continue" | "review" | "done") => {
+      const moduleId = topic?.module_summary?.module_id || "";
+      if (!moduleId) return;
+      setSummaryBusy(true);
+      setSummaryError("");
+      const workspaceId =
+        typeof window === "undefined"
+          ? ""
+          : new URLSearchParams(window.location.search).get("dt_workspace") || "";
+      try {
+        await moduleSummaryAction(
+          pathId,
+          {
+            action,
+            module_id: moduleId,
+            session_id: state.sessionId || undefined,
+          },
+          workspaceId,
+        );
+        ackSummary();
+      } catch (error) {
+        setSummaryError(
+          error instanceof Error ? error.message : "Module action failed",
+        );
+      } finally {
+        setSummaryBusy(false);
+      }
+    },
+    [ackSummary, pathId, state.sessionId, topic?.module_summary?.module_id],
+  );
   const [showSaveModal, setShowSaveModal] = useState(false);
   const sessionActivity = buildSessionActivity(state.messages);
   /* ── Transcript scrolling ────────────────────────────────────────────
@@ -727,12 +787,14 @@ export function MasteryStudy({
         </div>
       </header>
 
-      {topic.module_summary?.complete ? (
+      {sessionMode === "study" && !summaryAck && topic.module_summary?.complete ? (
         <ModuleSummaryCard
           summary={topic.module_summary}
-          onContinue={() => sendMessage("继续下一模块")}
-          onReview={() => sendMessage("用 5 分钟回顾本模块错点")}
-          onDone={() => sendMessage("今天到这里")}
+          busy={state.isStreaming || summaryBusy}
+          error={summaryError}
+          onContinue={() => runSummaryAction("continue")}
+          onReview={() => runSummaryAction("review")}
+          onDone={() => runSummaryAction("done")}
         />
       ) : null}
 

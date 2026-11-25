@@ -381,6 +381,24 @@ export async function clearMasteryFocus(bookId: string) {
 }
 
 /** Pin the next review question to the clicked objective. */
+export async function moduleSummaryAction(
+  bookId: string,
+  body: { action: "continue" | "review" | "done"; module_id: string; session_id?: string },
+  workspaceId?: string,
+) {
+  const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
+  const res = await apiFetch(
+    `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/module-summary/action${scope}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!res.ok) throw new Error(`Module action failed: ${res.status}`);
+  return res.json();
+}
+
 export async function setReviewFocus(bookId: string, objectiveId: string, workspaceId?: string) {
   const scope = workspaceId
     ? `&dt_workspace=${encodeURIComponent(workspaceId)}`
