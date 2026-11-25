@@ -1320,10 +1320,8 @@ class MasteryStatusTool(BaseTool):
             ).to_dict(),
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_item.to_dict(),
-            "map": (
-                map_payload
-                if cohort == "control"
-                else _compact_status_map(map_payload, next_item.knowledge_point_id)
+            "map": _compact_status_map(
+                map_payload, next_item.knowledge_point_id
             ),
             **_profile_status(progress),
             "optimization_cohort": cohort,
