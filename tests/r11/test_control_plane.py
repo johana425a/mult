@@ -156,6 +156,10 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertTrue(state.to_dict()["has_pending_question"])
         self.assertEqual(state.objective_name, "点一")
         self.assertEqual(state.to_dict()["intent"], "练题")
+        self.assertEqual(
+            state.to_dict()["allowed_tools"],
+            ["mastery_status", "mastery_quiz", "mastery_practice"],
+        )
         self.assertEqual(state.to_dict()["estimated_minutes"], 10)
 
     def test_finish_guard_requires_assess_only_in_assess(self):
