@@ -2173,6 +2173,9 @@ class MasteryMicroDrillTool(BaseTool):
         await asyncio.to_thread(service.store.mutate, path_id, store)
         total = len(queue)
         covered = sum(1 for row in queue if row.get("covered"))
+        end_turn = kwargs.get("_end_turn_on_card")
+        if callable(end_turn):
+            end_turn()
         return ToolResult(
             content=f"练习卡已显示（错点 {covered + 1}/{total}）。",
             metadata={
