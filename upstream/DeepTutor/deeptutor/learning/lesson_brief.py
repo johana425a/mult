@@ -34,6 +34,7 @@ STOP_TERMS = {
 
 @dataclass(frozen=True)
 class LessonExcerpt:
+    chunk_id: str
     source_id: str
     path: str
     chapter: str
@@ -177,6 +178,7 @@ def build_lesson_brief(
     documents = {doc.source_id: doc.path for doc in manifest.documents}
     excerpts = tuple(
         LessonExcerpt(
+            chunk_id=chunk.chunk_id,
             source_id=chunk.source_id,
             path=documents.get(chunk.source_id, ""),
             chapter=chapters.get(chunk.chapter_id, chunk).heading_path[-1]
@@ -197,6 +199,90 @@ def build_lesson_brief(
         coverage=coverage,
         excerpts=excerpts,
         missing=missing,
+        brief_hash=hashlib.sha256(seed.encode()).hexdigest()[:16],
+    )
+
+
+def expand_lesson_brief(
+    manifest: CorpusManifest,
+    brief: LessonBrief,
+    *,
+    max_extra: int = 3,
+    max_chars: int = 3800,
+    coverage_target: str = "full",
+) -> LessonBrief:
+    """One controlled expansion when the first brief is partial.
+
+    Preference order: same chapter -> adjacent chapter in the same file ->
+    exam-syllabus chunks -> any chunk containing a missing term. Model choice
+    is not involved.
+    """
+    if brief.coverage == "none" or brief.coverage == coverage_target:
+        return brief
+    selected = list(brief.excerpts)
+    selected_chapters = {
+        chunk.chapter_id
+        for chunk in manifest.chunks
+        if chunk.chunk_id in {item.chunk_id for item in selected}
+    }
+    selected_sources = {item.source_id for item in selected}
+    missing = list(brief.missing)
+    used = sum(len(item.text) for item in selected)
+    seen = {item.chunk_id for item in selected}
+    additions: list[LessonExcerpt] = []
+
+    def rank(chunk: Chunk) -> tuple[int, int, float]:
+        hits = sum(1 for term in missing if term in chunk.text)
+        same_chapter = 1 if chunk.chapter_id in selected_chapters else 0
+        syllabus = 1 if chunk.heading_path and "考纲" in chunk.heading_path[0] else 0
+        same_source = 1 if chunk.source_id in selected_sources else 0
+        return (hits, same_chapter * 4 + syllabus * 3 + same_source, -chunk.order)
+
+    candidates = sorted(
+        (
+            chunk
+            for chunk in manifest.chunks
+            if chunk.chunk_id not in seen
+            and any(term in chunk.text for term in missing)
+        ),
+        key=rank,
+        reverse=True,
+    )
+    for chunk in candidates:
+        if len(additions) >= max_extra or used + len(chunk.text) > max_chars:
+            break
+        additions.append(
+            LessonExcerpt(
+                chunk_id=chunk.chunk_id,
+                source_id=chunk.source_id,
+                path=next(
+                    (doc.path for doc in manifest.documents if doc.source_id == chunk.source_id),
+                    "",
+                ),
+                chapter=chunk.heading_path[-1] if chunk.heading_path else "",
+                heading_path=chunk.heading_path,
+                start_line=chunk.start_line,
+                end_line=chunk.end_line,
+                text=chunk.text,
+                score=float(sum(1 for term in missing if term in chunk.text)),
+            )
+        )
+        seen.add(chunk.chunk_id)
+        used += len(chunk.text)
+
+    if not additions:
+        return brief
+    all_excerpts = [*selected, *additions]
+    text = "\n".join(item.text for item in all_excerpts)
+    still_missing = tuple(term for term in missing if term not in text)
+    coverage = "full" if not still_missing else "partial"
+    seed = "|".join([brief.objective_id, *[item.chunk_id for item in all_excerpts]])
+    return LessonBrief(
+        objective_id=brief.objective_id,
+        objective_name=brief.objective_name,
+        coverage=coverage,
+        excerpts=tuple(all_excerpts),
+        missing=still_missing,
         brief_hash=hashlib.sha256(seed.encode()).hexdigest()[:16],
     )
 
