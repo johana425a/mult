@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
 
 from deeptutor.capabilities.mastery.loop import _control_requires_assess  # noqa: E402
+from deeptutor.agents.loop.pipeline import mastery_tool_surface  # noqa: E402
 from deeptutor.learning.control_plane import (  # noqa: E402
     STATE_ACTIONS,
     TRANSITIONS,
@@ -301,6 +302,28 @@ class ControlPlaneTests(unittest.TestCase):
         p.control_state = "study_restate"
         state = build_state(p, mode="review")
         self.assertNotEqual(state.state_id, "study_restate")
+
+    def test_mastery_surface_drops_general_tools(self):
+        surface = mastery_tool_surface(
+            [
+                "mastery_status",
+                "mastery_quiz",
+                "read_source",
+                "ask_user",
+                "exec",
+                "write",
+                "pwsh",
+                "glob",
+                "grep",
+                "read",
+                "workspace_list",
+                "web_search",
+            ]
+        )
+        self.assertEqual(
+            surface,
+            ["mastery_status", "mastery_quiz", "read_source", "ask_user"],
+        )
 
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")

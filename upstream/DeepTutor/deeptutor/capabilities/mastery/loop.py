@@ -182,6 +182,7 @@ class MasteryLoopCapability:
     """
 
     name = "mastery"
+    exclusive_tools = True
     owned_tools = (*MASTERY_TOOL_NAMES, "read_source")
     # Declared to the dispatcher so a call that repoints the turn runs first
     # and the rest of the round lands on the new target. Every call in a round
