@@ -335,6 +335,28 @@ class ControlPlaneTests(unittest.TestCase):
         )
         self.assertEqual(restate, ["mastery_status", "mastery_explain"])
 
+    def test_review_second_prose_round_is_forced_to_finish(self):
+        from types import SimpleNamespace
+        from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
+
+        extensions = {}
+        context = SimpleNamespace(
+            metadata={"mastery_mode": True, "mastery_session_mode": "review"},
+            user_message="复习",
+            extension=lambda name: extensions.setdefault(name, {}),
+            runtime=SimpleNamespace(turn_id="t-review"),
+        )
+        cap = MasteryLoopCapability()
+        first = cap.finish_instruction(context, "")
+        self.assertIn("review turn", first)
+        second = cap.finish_instruction(context, "")
+        self.assertIsNone(second)
+        self.assertTrue(extensions["mastery"]["review_forced_finish"])
+        self.assertEqual(
+            cap.final_text_override(context, "long prose"),
+            "复习题没有成功生成，请重试。",
+        )
+
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")
         result = apply_transition(p, "ack_continue")
