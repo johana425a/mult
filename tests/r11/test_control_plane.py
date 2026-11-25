@@ -302,21 +302,22 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertTrue(wrong.ok)
         self.assertEqual(p.control_state, "wrong_reteach")
 
-    def test_review_qualitative_pass_goes_to_assess(self):
+    def test_review_qualitative_pass_goes_to_restate(self):
         p = progress("memory")
         p.control_state = "review_due"
         result = apply_quiz_result(
             p, correct=True, mode="review", needs_assess=True
         )
         self.assertTrue(result.ok)
-        self.assertEqual(p.control_state, "assess")
-        self.assertEqual(result.state.pending_action, "assess")
+        self.assertEqual(p.control_state, "study_restate")
+        self.assertEqual(result.state.pending_action, "restate")
 
-    def test_review_ignores_study_restate(self):
+    def test_review_honors_restate_after_qualitative_quiz(self):
         p = progress("memory")
         p.control_state = "study_restate"
         state = build_state(p, mode="review")
-        self.assertNotEqual(state.state_id, "study_restate")
+        self.assertEqual(state.state_id, "study_restate")
+        self.assertEqual(state.pending_action, "restate")
 
     def test_mastery_surface_drops_general_tools(self):
         surface = mastery_tool_surface(

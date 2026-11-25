@@ -260,7 +260,6 @@ def build_state(
         study_only = {
             "study_explain",
             "study_quiz",
-            "study_restate",
             "chapter_test",
             "diagnostic",
         }
@@ -383,22 +382,27 @@ def apply_quiz_result(
     before = str(getattr(progress, "control_state", "") or "")
     if mode == "review":
         if correct and needs_assess:
-            next_id = "assess"
+            # A qualitative gate needs the learner's own explanation first.
+            # Pose a restate card; assess happens after that answer.
+            next_id = "study_restate"
         else:
             next_id = "review_due" if correct else "wrong_reteach"
         progress.control_state = next_id
         progress.control_revision += 1
         _trace(progress, "review_answer", before, next_id)
+        action = "restate" if next_id == "study_restate" else (
+            "assess" if next_id == "assess" else ("quiz" if correct else "reteach")
+        )
         return TransitionResult(
             True,
             ControlState(
                 next_id,
                 "review",
                 "",
-                "assess" if next_id == "assess" else ("quiz" if correct else "reteach"),
+                action,
                 STATE_ACTIONS[next_id],
             ),
-            "assess" if next_id == "assess" else ("quiz" if correct else "reteach"),
+            action,
         )
     current_state = build_state(progress).state_id
     if current_state == "chapter_test":
