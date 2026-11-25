@@ -285,6 +285,17 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(result.state.state_id, "variant_practice")
         self.assertIn("practice", STATE_ACTIONS["variant_practice"])
 
+    def test_review_answer_stays_in_review(self):
+        p = progress("memory")
+        p.control_state = "review_due"
+        correct = apply_quiz_result(p, correct=True, mode="review")
+        self.assertTrue(correct.ok)
+        self.assertEqual(p.control_state, "review_due")
+        self.assertNotEqual(p.control_state, "study_restate")
+        wrong = apply_quiz_result(p, correct=False, mode="review")
+        self.assertTrue(wrong.ok)
+        self.assertEqual(p.control_state, "wrong_reteach")
+
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")
         result = apply_transition(p, "ack_continue")
