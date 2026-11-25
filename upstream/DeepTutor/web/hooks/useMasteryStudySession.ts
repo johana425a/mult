@@ -58,6 +58,10 @@ export function useMasteryStudySession(
   } = useChatStateAdapter();
 
   const [topic, setTopic] = useState<MasteryTopic | null>(null);
+  const controlMode: "study" | "review" =
+    ((state.masterySessionMode as MasteryMode | null) || requestedMode) === "review"
+      ? "review"
+      : "study";
   const [topicError, setTopicError] = useState<string | null>(null);
   const currentRouteKey = `${pathId}:${routeSessionId || "new"}`;
   const [sessionResolution, setSessionResolution] = useState<{
@@ -78,7 +82,8 @@ export function useMasteryStudySession(
     let active = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the route-owned request state before fetching.
     setTopicError(null);
-    void fetchMasteryTopic(pathId, { cache: "no-store" })
+    const topicMode = controlMode;
+    void fetchMasteryTopic(pathId, { cache: "no-store" }, topicMode)
       .then((result) => {
         if (active) setTopic(result);
       })
@@ -93,7 +98,7 @@ export function useMasteryStudySession(
     return () => {
       active = false;
     };
-  }, [activity.revision, pathId, t]);
+  }, [activity.revision, controlMode, pathId, t]);
 
   // A turn that just ended is the moment the map is most likely to have moved:
   // grading an answer and recording an assessment both happen inside one. The

@@ -77,6 +77,11 @@ _QUOTED_CARD_TEXT_RE = re.compile(
 _CONDITIONAL_DELIVERY_RE = re.compile(r"^\s*(?:if\b|when\b|after\b)", re.IGNORECASE)
 
 
+def _control_requires_assess(control_state: str) -> bool:
+    """The finish guard's only control-plane dependency, kept pure for tests."""
+    return str(control_state or "") == "assess"
+
+
 def _claims_card_delivery(text: str) -> bool:
     """Recognise current delivery claims without treating quoted reports as actions."""
     prose = _QUOTED_CARD_TEXT_RE.sub(" ", text)
@@ -304,6 +309,9 @@ class MasteryLoopCapability:
             updated["_mastery_next_kp_id"] = str(
                 context.metadata.get("mastery_next_kp_id") or ""
             )
+            updated["_mastery_control_state"] = str(
+                context.metadata.get("mastery_control_state") or ""
+            )
             updated["_attached_kb_names"] = list(context.knowledge_bases)
             updated["_inspected_image_hashes"] = list(
                 context.extension("source_visual_evidence").get("image_hashes", [])
@@ -370,10 +378,21 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.get("quiz_blocked"):
+            # The quality contract refused the card twice. There is nothing
+            # left to deliver; end with the model's explanation instead of
+            # demanding a card that cannot be generated.
+            return None
         turn_id = getattr(context.runtime, "turn_id", "")
         pending_assess_kind = str(
             context.metadata.get("mastery_pending_assess_kind") or ""
         )
+        control_state = str(context.metadata.get("mastery_control_state") or "")
+        if _control_requires_assess(control_state) and state.get("assessed_turn") != turn_id:
+            return (
+                "The control plane requires mastery_assess now. Grade the "
+                "learner's answer before posing another card."
+            )
         if pending_assess_kind and state.get("assessed_turn") != turn_id:
             return (
                 "The learner has answered a long-answer card "
@@ -402,11 +421,6 @@ class MasteryLoopCapability:
             return (
                 "The learner has answered the explanation card. Call mastery_assess "
                 "to grade that answer; do not pose a quiz in its place."
-            )
-        if state.get("review_handoff_pending") and not state.get("review_handoff_explained"):
-            return (
-                "Review has handed the learner to study. Call mastery_explain now; "
-                "do not retry mastery_quiz until the explanation card is posted."
             )
         if (
             re.search(r"(只补|错点|微练习|mastery_micro_drill|micro)", str(context.user_message or ""), re.I)

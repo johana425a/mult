@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
+from deeptutor.learning.control_plane import build_state
 from deeptutor.learning.module_summary import build_module_summary
 from deeptutor.learning import prompts as learning_prompts
 from deeptutor.learning.models import (
@@ -425,6 +426,7 @@ def _topic_payload_from_snapshot(
     topic: MasteryTopic,
     session_count: int,
     active_interaction: MasteryInteraction | None,
+    mode: str = "study",
 ) -> dict:
     path_id = progress.book_id
     moment = time.time()
@@ -441,6 +443,7 @@ def _topic_payload_from_snapshot(
             pending_session_id=active_interaction.session_id if active_interaction else "",
         ).to_dict(),
         "map": learning_policy.map_summary(projected, now=moment),
+        "control": build_state(projected, mode=mode).to_dict(),
         "module_summary": build_module_summary(projected),
         "score_projection": projected.score_projection(),
         "reviews": _review_queue(projected, now=moment),
@@ -460,7 +463,7 @@ def _topic_payload_from_snapshot(
     }
 
 
-def _topic_payload(store: LearningStore, path_id: str) -> dict:
+def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> dict:
     progress = store.load(path_id)
     if progress is None:
         raise HTTPException(status_code=404, detail="Mastery topic not found")
@@ -475,6 +478,7 @@ def _topic_payload(store: LearningStore, path_id: str) -> dict:
         topic,
         len(store.list_session_ids(path_id)),
         active_interaction,
+        mode,
     )
     if (
         active_interaction is not None
@@ -638,10 +642,29 @@ async def create_topic(body: ConfirmTopicRequest):
     return payload
 
 
-@router.get("/topics/{path_id}")
-async def get_topic(path_id: str):
+@router.get("/state")
+async def get_mastery_state(
+    path_id: str,
+    mode: str = "study",
+    summary_ack: bool = False,
+):
+    """Read-only control-plane snapshot. No tools, no model, no writes."""
     _validate_book_id(path_id)
-    return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
+    progress = await asyncio.to_thread(LearningStore().load, path_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="Mastery path not found")
+    return build_state(
+        progress,
+        mode="review" if mode == "review" else "study",
+        summary_ack=bool(summary_ack),
+    ).to_dict()
+
+
+@router.get("/topics/{path_id}")
+async def get_topic(path_id: str, mode: str = "study"):
+    _validate_book_id(path_id)
+    mode = "review" if mode == "review" else "study"
+    return await asyncio.to_thread(_topic_payload, LearningStore(), path_id, mode)
 
 
 @router.get("/topics/{path_id}/review-settings")
@@ -1356,6 +1379,7 @@ async def module_summary_action(book_id: str, body: dict):
             tx.progress.current_kp_index = 0
             tx.progress.current_stage = LearningStage.EXPLAIN
             tx.progress.focus_objective_id = ""
+            tx.progress.chapter_test_passed = False
             tx.touch()
         await asyncio.to_thread(store.mutate, book_id, move)
     elif action == "review":

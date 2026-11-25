@@ -537,6 +537,9 @@ class TurnRequestPreparer:
                 preferences.get("mastery_pending_assess_kind") or ""
             ),
             "mastery_next_kp_id": str(preferences.get("mastery_next_kp_id") or ""),
+            "mastery_control_state": str(
+                preferences.get("mastery_control_state") or ""
+            ),
         }
         # Persona is a session-level preference (mirrors llm_selection): an
         # explicit ``persona`` key in the payload — including an empty string,

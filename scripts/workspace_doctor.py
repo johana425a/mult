@@ -114,9 +114,10 @@ def check(workspace: Path) -> dict[str, Any]:
                     _add(report["p1"], "micro-invalid", "micro 队列缺少 point/expected_answer",
                          {"path_id": path_id, "count": len(bad)}, "重建该队列")
                 if all(bool(item.get("covered")) for item in queue):
-                    _add(report["p1"], "micro-exhausted", "micro 队列全部 covered，没有可出题点",
+                    _add(report["manual"], "micro-exhausted",
+                         "micro 队列已全部 covered",
                          {"path_id": path_id, "count": len(queue)},
-                         "从最近错题重建队列，或回到对应知识点重新判定")
+                         "已完成补救；只有需要再次补救时才重建队列")
 
             focus = str(state.get("focus_objective_id") or "")
             if focus:
