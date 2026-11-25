@@ -1674,6 +1674,28 @@ class MasteryQuizTool(BaseTool):
                 return _contract_reject_result(
                     kwargs, contract, question_type="choice"
                 )
+            brief_text = str(kwargs.get("_mastery_lesson_brief") or "")
+            if brief_text:
+                from deeptutor.learning.lesson_brief import answer_supported_by_brief
+
+                body = next(
+                    (
+                        str(option.get("body") or "")
+                        for option in options
+                        if option.get("label") == expected
+                    ),
+                    "",
+                )
+                if body and not answer_supported_by_brief(body, brief_text):
+                    return ToolResult(
+                        content=(
+                            "The keyed answer is not supported by this turn's "
+                            "lesson brief. Pose a question whose correct option "
+                            "is grounded in the provided textbook excerpts, or "
+                            "redo the explanation first."
+                        ),
+                        success=False,
+                    )
             record_validation(
                 str(kwargs.get("_workspace_root") or ""),
                 question_type="choice",

@@ -308,6 +308,9 @@ class MasteryLoopCapability:
             updated["_mastery_lesson_coverage"] = str(
                 context.metadata.get("mastery_lesson_coverage") or ""
             )
+            updated["_mastery_lesson_brief"] = str(
+                context.metadata.get("mastery_lesson_brief") or ""
+            )
             updated["_mastery_llm_selection"] = (
                 context.metadata.get("_resolved_llm_selection")
                 or context.metadata.get("llm_selection")
@@ -639,6 +642,7 @@ class MasteryLoopCapability:
                     brief_text = render_lesson_brief(brief)
                     context.metadata["mastery_lesson_coverage"] = brief.coverage
                     context.metadata["mastery_lesson_missing"] = list(brief.missing)
+                    context.metadata["mastery_lesson_brief"] = brief_text
                 except Exception:
                     logger.debug("lesson brief build failed", exc_info=True)
         return PromptBlock(
