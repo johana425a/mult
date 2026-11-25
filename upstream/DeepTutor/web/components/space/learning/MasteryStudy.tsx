@@ -226,9 +226,28 @@ export function MasteryStudy({
   const [viewerOpen, setViewerOpen] = useState(false);
   const [summaryAck, setSummaryAck] = useState(false);
   const [reviewAck, setReviewAck] = useState(false);
+  const reviewAckKey = `mastery-review-ack:${pathId}:${
+    topic?.control?.summary?.projection?.stop_at ?? "default"
+  }`;
+  const ackReview = useCallback(() => {
+    setReviewAck(true);
+    try {
+      window.localStorage.setItem(reviewAckKey, "1");
+    } catch {
+      // Best effort only.
+    }
+  }, [reviewAckKey]);
   useEffect(() => {
-    if (topic?.control?.pending_action !== "ack_review") setReviewAck(false);
-  }, [topic?.control?.pending_action]);
+    if (topic?.control?.pending_action !== "ack_review") {
+      setReviewAck(false);
+      return;
+    }
+    try {
+      setReviewAck(window.localStorage.getItem(reviewAckKey) === "1");
+    } catch {
+      setReviewAck(false);
+    }
+  }, [topic?.control?.pending_action, reviewAckKey]);
   useEffect(() => {
     const moduleId = topic?.module_summary?.module_id;
     if (!moduleId) {
@@ -849,7 +868,7 @@ export function MasteryStudy({
             <button
               type="button"
               className="rounded-lg border border-[var(--border)] px-3 py-2 text-[12px] hover:bg-[var(--muted)]"
-              onClick={() => setReviewAck(true)}
+              onClick={ackReview}
             >
               {t("guidedLearning.reviewComplete.today")}
             </button>
@@ -857,7 +876,7 @@ export function MasteryStudy({
               type="button"
               className="rounded-lg bg-[var(--primary)] px-3 py-2 text-[12px] text-[var(--primary-foreground)]"
               onClick={() => {
-                setReviewAck(true);
+                ackReview();
                 setPendingPrompt("再练 3 题");
               }}
             >
