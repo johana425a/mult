@@ -231,6 +231,14 @@ def build_state(
     )
     if progress.control_state in STATE_ACTIONS:
         persisted = progress.control_state
+        study_only = {
+            "study_explain",
+            "study_quiz",
+            "study_restate",
+            "chapter_test",
+            "diagnostic",
+        }
+        wrong_mode = mode == "review" and persisted in study_only
         stale_quiz = persisted == "study_quiz" and progress.pending_question is None
         queue_rows = list(getattr(progress, "micro_drill_queue", []) or [])
         stale_micro = persisted == "micro_drill" and not has_uncovered_micro
@@ -239,7 +247,7 @@ def build_state(
             and bool(queue_rows)
             and not has_uncovered_micro
         )
-        if not stale_quiz and not stale_micro and not stale_reteach and not (
+        if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not (
             persisted == "module_summary" and mode != "study"
         ):
             return ControlState(
