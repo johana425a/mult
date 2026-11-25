@@ -296,6 +296,17 @@ def render_lesson_brief(brief: LessonBrief) -> str:
     ]
     if brief.missing:
         lines.append("not found in these excerpts: " + "、".join(brief.missing))
+    if brief.coverage == "none":
+        lines.append(
+            "NO TEXTBOOK EVIDENCE was found for this objective. "
+            "Every substantive point must be labelled model-supplemented; "
+            "do not claim textbook support and do not invent citations."
+        )
+    elif brief.coverage == "partial":
+        lines.append(
+            "This is partial textbook evidence. Anything outside these excerpts "
+            "must be labelled model-supplemented."
+        )
     for index, excerpt in enumerate(brief.excerpts, start=1):
         where = f"{excerpt.path}:{excerpt.start_line}-{excerpt.end_line}"
         if excerpt.chapter:
