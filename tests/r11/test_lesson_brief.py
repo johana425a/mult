@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from deeptutor.learning.corpus_index import build_corpus_manifest
-from deeptutor.learning.lesson_brief import build_lesson_brief
+from deeptutor.learning.lesson_brief import build_lesson_brief, render_lesson_brief
 
 
 class LessonBriefTests(unittest.TestCase):
@@ -61,6 +61,19 @@ class LessonBriefTests(unittest.TestCase):
         self.assertEqual(brief.coverage, "none")
         self.assertEqual(brief.excerpts, ())
         self.assertTrue(brief.missing)
+
+    def test_render_contains_evidence_and_supplement_rule(self):
+        brief = build_lesson_brief(
+            self.manifest,
+            objective_id="kp_gram",
+            objective_name="革兰氏染色",
+            keywords=["革兰氏", "肽聚糖"],
+        )
+        rendered = render_lesson_brief(brief)
+        self.assertIn("[Lesson brief", rendered)
+        self.assertIn("coverage:", rendered)
+        self.assertIn("第02章_原核.md", rendered)
+        self.assertIn("model-supplemented", rendered)
 
     def test_brief_is_deterministic_and_capped(self):
         first = build_lesson_brief(

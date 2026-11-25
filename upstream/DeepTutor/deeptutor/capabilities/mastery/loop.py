@@ -14,6 +14,8 @@ it is only ever a clarifying question.
 
 from __future__ import annotations
 
+import asyncio
+
 from collections.abc import Callable
 import json
 import logging
@@ -593,6 +595,44 @@ class MasteryLoopCapability:
             or json.loads(result.content).get("path_id") != str(binding[0]).strip()
         ):
             return None
+        payload = json.loads(result.content)
+        brief_text = ""
+        control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
+        state_id = str(control.get("state_id") or "")
+        if state_id in {"study_explain", "wrong_reteach", "study_restate", "chapter_test"}:
+            next_item = payload.get("next") if isinstance(payload.get("next"), dict) else {}
+            objective_id = str(
+                control.get("objective_id")
+                or next_item.get("knowledge_point_id")
+                or ""
+            )
+            objective_name = str(
+                control.get("objective_name")
+                or next_item.get("knowledge_point_name")
+                or ""
+            )
+            workspace_root = str(
+                getattr(getattr(context.runtime, "workspace", None), "root", "") or ""
+            )
+            if objective_id and objective_name and workspace_root:
+                try:
+                    from deeptutor.learning.corpus_index import build_corpus_manifest
+                    from deeptutor.learning.lesson_brief import (
+                        build_lesson_brief,
+                        render_lesson_brief,
+                    )
+
+                    manifest = await asyncio.to_thread(
+                        build_corpus_manifest, workspace_root
+                    )
+                    brief = build_lesson_brief(
+                        manifest,
+                        objective_id=objective_id,
+                        objective_name=objective_name,
+                    )
+                    brief_text = render_lesson_brief(brief)
+                except Exception:
+                    logger.debug("lesson brief build failed", exc_info=True)
         return PromptBlock(
             "mastery_status_snapshot",
             "[Current-turn mastery_status snapshot]\n"
@@ -600,7 +640,8 @@ class MasteryLoopCapability:
             "Use this result directly; do not call mastery_status again just to begin. "
             "Refresh with mastery_status after changing the path, mode, outline, or progress "
             "when updated state is needed. Earlier turns' snapshots are historical only.\n"
-            + result.content,
+            + result.content
+            + (f"\n\n{brief_text}" if brief_text else ""),
         )
 
     def pre_loop_seed(self, context: UnifiedContext) -> str:
