@@ -606,6 +606,9 @@ class AgenticLoopPipeline:
                     cleaned_history.append(message)
                     continue
                 if role == "assistant":
+                    text = str(message.get("content") or "")
+                    if "复习题没有成功生成" in text or "The question could not be generated" in text:
+                        continue
                     calls = message.get("tool_calls")
                     if isinstance(calls, list):
                         kept = []
