@@ -574,6 +574,7 @@ export interface ControlSnapshot {
 export interface ModuleSummary {
   complete: boolean;
   blockers: string[];
+  due_count?: number;
   review_complete?: boolean;
   projection?: {
     predicted_score?: number;
