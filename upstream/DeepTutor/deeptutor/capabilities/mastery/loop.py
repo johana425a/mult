@@ -558,6 +558,16 @@ class MasteryLoopCapability:
         if state.get("review_forced_finish"):
             return "复习题没有成功生成，请重试。"
         cleaned = _strip_inline_citations(final_text)
+        control_state = str(context.metadata.get("mastery_control_state") or "")
+        if control_state in {"study_explain", "wrong_reteach", "study_restate"} and cleaned.strip():
+            from deeptutor.learning.teaching_structure import (
+                teaching_structure_missing,
+                teaching_structure_note,
+            )
+
+            note = teaching_structure_note(teaching_structure_missing(cleaned))
+            if note:
+                return cleaned + f"\n\n> {note}"
         if cleaned != final_text:
             return cleaned
         if not state.get("card_posted"):

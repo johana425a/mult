@@ -335,6 +335,24 @@ class ControlPlaneTests(unittest.TestCase):
         )
         self.assertEqual(restate, ["mastery_status", "mastery_explain"])
 
+    def test_explain_prose_missing_sections_is_marked(self):
+        from types import SimpleNamespace
+        from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
+
+        context = SimpleNamespace(
+            metadata={
+                "mastery_mode": True,
+                "mastery_control_state": "study_explain",
+            },
+            user_message="讲解",
+            extension=lambda name: {},
+            runtime=SimpleNamespace(turn_id="t-explain"),
+        )
+        out = MasteryLoopCapability().final_text_override(context, "这是定义。")
+        self.assertIsNotNone(out)
+        self.assertIn("内容不完整", out)
+        self.assertIn("机制", out)
+
     def test_review_second_prose_round_is_forced_to_finish(self):
         from types import SimpleNamespace
         from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
