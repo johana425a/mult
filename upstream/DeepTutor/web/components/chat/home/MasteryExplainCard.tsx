@@ -326,6 +326,20 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                 })}
               </div>
             ) : null}
+            {feedback.missing?.length ? (
+              <div className="rounded-md border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                  {t("guidedLearning.missing", { defaultValue: "还差这几点" })}
+                </div>
+                <ul className="mt-1 list-disc pl-5">
+                  {feedback.missing.map((item, index) => (
+                    <li key={`${index}-${item}`} className="text-[13px] leading-relaxed">
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {feedback.reasoningSteps?.length ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">

@@ -253,6 +253,23 @@ def _normalize_lead_in(raw_value: Any) -> tuple[str, str | None]:
     return text, None
 
 
+def split_rubric_points(points: str) -> tuple[list[str], list[str]]:
+    """Read ``point | correct/partial/wrong | correction`` lines."""
+    covered: list[str] = []
+    missing: list[str] = []
+    for raw in str(points or "").splitlines():
+        parts = [part.strip() for part in raw.split("|")]
+        if len(parts) < 2 or not parts[0]:
+            continue
+        status = parts[1].lower()
+        correction = parts[2] if len(parts) > 2 else ""
+        if status == "correct":
+            covered.append(parts[0])
+        elif status in {"partial", "wrong"}:
+            missing.append(parts[0] + (f"：{correction}" if correction else ""))
+    return covered, missing
+
+
 def _normalize_teaching_text(raw_value: Any) -> tuple[str, str | None]:
     text = str(raw_value or "").strip()
     if not text:
@@ -3155,6 +3172,7 @@ class MasteryAssessTool(BaseTool):
         correct_answer = str(kwargs.get("correct_answer") or "").strip()[:4000]
         reasoning_steps = str(kwargs.get("reasoning_steps") or "").strip()[:4000]
         points = str(kwargs.get("points") or "").strip()[:4000]
+        covered_points, missing_points = split_rubric_points(points)
         error_pattern = str(kwargs.get("error_pattern") or "").strip()[:1000]
         variant_question = str(kwargs.get("variant_question") or "").strip()[:2000]
         drill_point = str(kwargs.get("drill_point") or "").strip()[:300]
@@ -3231,6 +3249,11 @@ class MasteryAssessTool(BaseTool):
             "correct_answer": correct_answer,
             "reasoning_steps": reasoning_steps,
             "points": points,
+            "covered": covered_points,
+            "missing": missing_points,
+            "next_suggestion": (
+                "只补最关键的 1 个错点" if missing_points else "我看懂了，继续"
+            ),
             "error_pattern": error_pattern,
             "variant_question": variant_question,
         }
@@ -3271,6 +3294,13 @@ class MasteryAssessTool(BaseTool):
                     "correctAnswer": correct_answer,
                     "reasoningSteps": [line.strip() for line in reasoning_steps.splitlines() if line.strip()],
                     "rubric": rubric_rows,
+                    "covered": covered_points,
+                    "missing": missing_points,
+                    "nextSuggestion": (
+                        "只补最关键的 1 个错点"
+                        if missing_points
+                        else "我看懂了，继续"
+                    ),
                     "errorPattern": error_pattern,
                     "variantQuestion": variant_question,
                     "nextActions": ["micro_drill", "variant", "continue"],

@@ -1460,6 +1460,7 @@
   "guidedLearning.errors.budget": "This turn used too many steps and stopped. Please retry.",
   "guidedLearning.errors.unavailable": "The execution service is unavailable. Please retry shortly.",
   "guidedLearning.errors.generic": "This turn did not complete. Please retry.",
+  "guidedLearning.missing": "Still missing",
   "guidedLearning.description": "Structured mastery-based learning with spaced repetition",
   "guidedLearning.noModules": "No modules yet",
   "guidedLearning.startLearning": "Start Mastery Path",
