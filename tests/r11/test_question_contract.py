@@ -15,6 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _mode_switch_blocked  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
@@ -99,6 +100,13 @@ class QuestionContractTests(unittest.TestCase):
                 "阻遏则使酶量减少。请复述诱导与阻遏的区别。"
             )
         )
+
+    def test_second_card_is_idempotent(self):
+        result = _card_already_result({"_mastery_card_already": True})
+        self.assertIsNotNone(result)
+        self.assertTrue(result.success)
+        self.assertIn("already open", result.content)
+        self.assertIn("no second card", result.content)
 
     def test_non_next_kp_is_refused(self):
         refused = _next_kp_refusal(
