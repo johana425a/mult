@@ -1273,12 +1273,14 @@ class AgenticLoopPipeline:
         iteration_index: int,
         stage: str = "exploring",
     ) -> DispatchOutcome:
+        mastery_turn = bool(context.metadata.get("mastery_mode"))
+        call_limit = 1 if mastery_turn else MAX_PARALLEL_TOOL_CALLS
         too_many = None
-        if len(tool_calls) > MAX_PARALLEL_TOOL_CALLS:
+        if len(tool_calls) > call_limit:
             too_many = self._t(
                 "notices.too_many_tool_calls",
                 requested=len(tool_calls),
-                limit=MAX_PARALLEL_TOOL_CALLS,
+                limit=call_limit,
             )
         return await dispatch_tool_calls(
             tool_calls=tool_calls,
@@ -1302,6 +1304,7 @@ class AgenticLoopPipeline:
             too_many_tool_calls_message=too_many,
             tool_error_message_factory=tool_error_message_factory(self._t),
             trace_id_prefix=f"{self.event_source}-loop",
+            max_tool_calls=call_limit,
         )
 
     async def _notify_pause_hooks(
