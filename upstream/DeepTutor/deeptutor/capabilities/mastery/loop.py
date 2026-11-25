@@ -619,6 +619,12 @@ class MasteryLoopCapability:
         payload = json.loads(result.content)
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
+        if control.get("has_pending_question"):
+            brief_text = (
+                "[A question is already on the learner's card] "
+                "Do not pose another question. Give feedback on the open card "
+                "or ask the learner to answer it."
+            )
         state_id = str(control.get("state_id") or "")
         if state_id in {"study_explain", "wrong_reteach", "study_restate", "chapter_test"}:
             next_item = payload.get("next") if isinstance(payload.get("next"), dict) else {}
