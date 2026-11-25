@@ -557,10 +557,22 @@ class LearningProgress(BaseModel):
     # without it needs no migration.
     name: str = ""
     diagnostic: DiagnosticResult | None = None
+    #: none | running | done. Old paths default to done so they are never
+    #: forced through a diagnostic they predate.
+    diagnostic_state: str = "done"
+    diagnostic_correct: int = 0
+    diagnostic_total: int = 0
+    #: A module must pass one lightweight chapter test before its summary.
+    #: Old paths default true so they are not retroactively blocked.
+    chapter_test_passed: bool = True
     modules: list[LearningModule] = Field(default_factory=list)
     current_module_id: str = ""
     current_stage: LearningStage = LearningStage.DIAGNOSTIC
     current_kp_index: int = 0
+    # Control-plane projection for the current step. Empty on legacy paths;
+    # the state machine rebuilds it when facts (pending/micro/summary) change.
+    control_state: str = ""
+    control_revision: int = 0
     mastery_levels: dict[str, float] = Field(default_factory=dict)
     # Qualitative gate for CONCEPT / DESIGN knowledge points: True once the
     # tutor judges the learner's explanation sufficient (``mastery_assess``).

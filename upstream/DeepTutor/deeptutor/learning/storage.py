@@ -1117,6 +1117,8 @@ class LearningStore:
                     if not create:
                         raise KeyError(path_id)
                     progress = LearningProgress(book_id=path_id)
+                    progress.diagnostic_state = "running"
+                    progress.chapter_test_passed = False
                     conn.execute(
                         """
                         INSERT INTO mastery_paths (
@@ -1691,6 +1693,8 @@ class LearningStore:
                 ).fetchone()
                 if row is None:
                     progress = LearningProgress(book_id=path_id)
+                    progress.diagnostic_state = "running"
+                    progress.chapter_test_passed = False
                     progress.version = 1
                     progress.updated_at = now
                     conn.execute(

@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
+
+from deeptutor.capabilities.mastery.loop import _control_requires_assess  # noqa: E402
+from deeptutor.learning.control_plane import (  # noqa: E402
+    STATE_ACTIONS,
+    TRANSITIONS,
+    ControlState,
+    apply_quiz_result,
+    apply_transition,
+    build_state,
+    transition,
+)
+from deeptutor.learning.models import (  # noqa: E402
+    KnowledgePoint,
+    LearningModule,
+    LearningProgress,
+)
+
+
+def progress(kp_type: str = "concept", mastered: bool = False) -> LearningProgress:
+    module = LearningModule(
+        id="m1",
+        name="模块一",
+        order=0,
+        knowledge_points=[
+            KnowledgePoint(id="k1", name="点一", type=kp_type, module_id="m1")
+        ],
+    )
+    p = LearningProgress(book_id="b", modules=[module])
+    p.current_module_id = "m1"
+    p.mastery_levels = {"k1": 1.0 if mastered else 0.3}
+    return p
+
+
+class ControlPlaneTests(unittest.TestCase):
+    def test_concept_starts_with_explain(self):
+        state = build_state(progress("concept"))
+        self.assertEqual(state.state_id, "study_explain")
+        self.assertEqual(state.pending_action, "explain")
+
+    def test_memory_never_requires_explain(self):
+        state = build_state(progress("memory"))
+        self.assertEqual(state.state_id, "study_quiz")
+        self.assertNotIn("explain", state.allowed_actions)
+
+    def test_wrong_quiz_enters_reteach_before_retry(self):
+        state = build_state(progress("concept"))
+        posted = transition(state, "explain_posted")
+        self.assertTrue(posted.ok)
+        wrong = transition(posted.state, "quiz_wrong")
+        self.assertTrue(wrong.ok)
+        self.assertEqual(wrong.state.state_id, "wrong_reteach")
+        retry = transition(wrong.state, "quiz_correct")
+        self.assertFalse(retry.ok)
+        self.assertEqual(retry.next_action, "reteach")
+
+    def test_illegal_event_returns_next_action(self):
+        state = build_state(progress("concept"))
+        result = transition(state, "ack_continue")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.code, "illegal-transition")
+        self.assertEqual(result.next_action, "explain")
+
+    def test_every_state_declares_actions(self):
+        for state_id in (
+            "review_due",
+            "study_explain",
+            "study_quiz",
+            "wrong_reteach",
+            "micro_drill",
+            "study_restate",
+            "chapter_test",
+            "assess",
+            "module_summary",
+            "next_module",
+        ):
+            self.assertIn(state_id, STATE_ACTIONS)
+            self.assertTrue(STATE_ACTIONS[state_id])
+
+    def test_persisted_state_is_authoritative(self):
+        p = progress("concept")
+        p.control_state = "study_restate"
+        state = build_state(p)
+        self.assertEqual(state.state_id, "study_restate")
+        self.assertEqual(state.pending_action, "restate")
+
+    def test_apply_transition_persists_and_bumps_revision(self):
+        p = progress("concept")
+        result = apply_transition(p, "explain_posted")
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "study_quiz")
+        self.assertEqual(p.control_revision, 1)
+
+    def test_quiz_correct_persists_restate(self):
+        p = progress("memory")
+        p.control_state = "study_quiz"
+        result = apply_transition(p, "quiz_correct")
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "study_restate")
+        self.assertEqual(build_state(p).pending_action, "restate")
+
+    def test_reteach_then_micro_returns_to_quiz(self):
+        p = progress("concept")
+        p.control_state = "wrong_reteach"
+        self.assertTrue(apply_transition(p, "reteach_posted").ok)
+        self.assertEqual(p.control_state, "micro_drill")
+        self.assertTrue(apply_transition(p, "micro_complete").ok)
+        self.assertEqual(p.control_state, "study_quiz")
+
+    def test_full_journey_transitions(self):
+        from types import SimpleNamespace
+
+        p = progress("concept")
+        self.assertTrue(apply_transition(p, "explain_posted").ok)
+        self.assertEqual(p.control_state, "study_quiz")
+        p.pending_question = SimpleNamespace(knowledge_point_id="k1")
+        self.assertTrue(apply_transition(p, "quiz_wrong").ok)
+        self.assertEqual(p.control_state, "wrong_reteach")
+        p.pending_question = None
+        self.assertTrue(apply_transition(p, "reteach_posted").ok)
+        self.assertEqual(p.control_state, "micro_drill")
+        self.assertTrue(apply_transition(p, "micro_complete").ok)
+        self.assertEqual(p.control_state, "study_quiz")
+        p.pending_question = SimpleNamespace(knowledge_point_id="k1")
+        self.assertTrue(apply_transition(p, "quiz_correct").ok)
+        self.assertEqual(p.control_state, "study_restate")
+        p.pending_question = None
+        self.assertTrue(apply_transition(p, "assess_pass").ok)
+        self.assertEqual(p.control_state, "mastered")
+
+    def test_restate_posted_requires_assess(self):
+        p = progress("concept")
+        p.control_state = "study_restate"
+        self.assertTrue(apply_transition(p, "restate_posted").ok)
+        self.assertEqual(p.control_state, "assess")
+        self.assertEqual(build_state(p).pending_action, "assess")
+        self.assertTrue(apply_transition(p, "assess_pass").ok)
+        self.assertEqual(p.control_state, "mastered")
+
+    def test_snapshot_marks_pending_question(self):
+        from types import SimpleNamespace
+
+        p = progress("memory")
+        p.pending_question = SimpleNamespace(knowledge_point_id="k1")
+        state = build_state(p)
+        self.assertEqual(state.state_id, "study_quiz")
+        self.assertTrue(state.to_dict()["has_pending_question"])
+        self.assertEqual(state.objective_name, "点一")
+        self.assertEqual(state.to_dict()["intent"], "练题")
+        self.assertEqual(state.to_dict()["estimated_minutes"], 10)
+
+    def test_finish_guard_requires_assess_only_in_assess(self):
+        self.assertTrue(_control_requires_assess("assess"))
+        self.assertFalse(_control_requires_assess("study_quiz"))
+        self.assertFalse(_control_requires_assess(""))
+
+    def test_every_state_event_is_legal_or_returns_next_action(self):
+        events = {event for table in TRANSITIONS.values() for event in table}
+        for state_id, actions in STATE_ACTIONS.items():
+            state = ControlState(state_id, "study", "k1", actions[0], actions)
+            for event in events:
+                result = transition(state, event)
+                if result.ok:
+                    self.assertIn(
+                        result.state.state_id,
+                        set(STATE_ACTIONS) | {"mastered"},
+                    )
+                else:
+                    self.assertEqual(result.next_action, state.pending_action)
+
+    def test_review_never_returns_module_summary(self):
+        state = build_state(progress("memory", mastered=True), mode="review")
+        self.assertNotEqual(state.state_id, "module_summary")
+        self.assertNotIn("ack_summary", state.allowed_actions)
+
+    def test_stale_quiz_state_without_pending_is_ignored(self):
+        p = progress("memory")
+        p.control_state = "study_quiz"
+        p.pending_question = None
+        state = build_state(p, mode="review")
+        self.assertFalse(state.has_pending_question)
+
+    def test_quiz_result_works_after_pending_is_cleared(self):
+        p = progress("memory")
+        p.control_state = "study_quiz"
+        p.pending_question = None
+        result = apply_quiz_result(p, correct=False)
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "wrong_reteach")
+
+    def test_stale_micro_state_with_all_points_covered_is_ignored(self):
+        from types import SimpleNamespace
+
+        p = progress("memory")
+        p.control_state = "micro_drill"
+        p.micro_drill_queue = [{"covered": True, "point": "x", "point_id": "x"}]
+        state = build_state(p)
+        self.assertNotEqual(state.state_id, "micro_drill")
+
+    def test_reteach_precedes_uncovered_micro(self):
+        p = progress("memory")
+        p.control_state = "wrong_reteach"
+        p.micro_drill_queue = [{"covered": False, "point": "x", "point_id": "x"}]
+        self.assertEqual(build_state(p).state_id, "wrong_reteach")
+
+    def test_covered_micro_clears_reteach(self):
+        p = progress("memory")
+        p.control_state = "wrong_reteach"
+        p.micro_drill_queue = [{"covered": True, "point": "x", "point_id": "x"}]
+        self.assertNotEqual(build_state(p).state_id, "wrong_reteach")
+
+    def test_diagnostic_runs_three_questions_then_exits(self):
+        p = progress("memory")
+        p.diagnostic_state = "running"
+        p.diagnostic_total = 0
+        p.diagnostic_correct = 0
+        state = build_state(p)
+        self.assertEqual(state.state_id, "diagnostic")
+        self.assertEqual(state.pending_action, "quiz")
+
+        result = apply_quiz_result(p, correct=True)
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "diagnostic")
+        self.assertEqual(p.diagnostic_total, 1)
+        self.assertEqual(p.diagnostic_correct, 1)
+
+        p.diagnostic_total = 2
+        result = apply_quiz_result(p, correct=False)
+        self.assertTrue(result.ok)
+        self.assertEqual(p.diagnostic_state, "done")
+        self.assertNotEqual(p.control_state, "diagnostic")
+
+    def test_chapter_test_flows_to_summary(self):
+        state = ControlState(
+            "chapter_test",
+            "study",
+            "k1",
+            "quiz",
+            STATE_ACTIONS["chapter_test"],
+        )
+        passed = transition(state, "quiz_correct")
+        self.assertTrue(passed.ok)
+        self.assertEqual(passed.state.state_id, "module_summary")
+        failed = transition(state, "quiz_wrong")
+        self.assertTrue(failed.ok)
+        self.assertEqual(failed.state.state_id, "wrong_reteach")
+
+    def test_chapter_test_entry_and_failure(self):
+        from types import SimpleNamespace
+
+        p = progress("memory", mastered=True)
+        p.chapter_test_passed = False
+        self.assertEqual(build_state(p).state_id, "chapter_test")
+        p.pending_question = SimpleNamespace(
+            knowledge_point_id="k1", prompt="q", expected_answer="A"
+        )
+        result = apply_quiz_result(p, correct=False)
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "wrong_reteach")
+        self.assertTrue(any(not row.get("covered") for row in p.micro_drill_queue))
+        p.pending_question = SimpleNamespace(
+            knowledge_point_id="k1", prompt="q", expected_answer="A"
+        )
+        passed = apply_quiz_result(p, correct=True)
+        self.assertTrue(passed.ok)
+        self.assertTrue(p.chapter_test_passed)
+        self.assertEqual(p.micro_drill_queue, [])
+        p.pending_question = None
+        self.assertEqual(build_state(p).state_id, "module_summary")
+
+    def test_practice_has_a_formal_state(self):
+        state = ControlState(
+            "study_quiz", "study", "k1", "quiz", STATE_ACTIONS["study_quiz"]
+        )
+        result = transition(state, "practice")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.state.state_id, "variant_practice")
+        self.assertIn("practice", STATE_ACTIONS["variant_practice"])
+
+    def test_illegal_apply_does_not_persist(self):
+        p = progress("concept")
+        result = apply_transition(p, "ack_continue")
+        self.assertFalse(result.ok)
+        self.assertEqual(p.control_state, "")
+        self.assertEqual(p.control_revision, 0)
+
+    def test_complete_module_shows_summary(self):
+        state = build_state(progress("memory", mastered=True))
+        self.assertEqual(state.state_id, "module_summary")
+        self.assertTrue(state.summary["complete"])
+        self.assertEqual(state.objective_name, "模块一")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,8 +15,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
     validate_question,
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
-from deeptutor.capabilities.mastery.tools import _explain_intent_blocks_quiz  # noqa: E402
-from deeptutor.capabilities.mastery.tools import _handoff_requires_explain  # noqa: E402
+from deeptutor.capabilities.mastery.tools import _mode_switch_blocked  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _next_kp_refusal  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _pending_assess_refusal  # noqa: E402
 from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
@@ -40,6 +39,7 @@ class QuestionContractTests(unittest.TestCase):
             second = _contract_reject_result(kwargs, contract, question_type="choice")
         self.assertIn("Rewrite it once", first.content)
         self.assertIn("rejected twice", second.content)
+        self.assertTrue(kwargs["_mastery_loop_state"].get("quiz_blocked"))
 
     def test_micro_tool_refuses_unnamed_question(self):
         import asyncio
@@ -48,7 +48,14 @@ class QuestionContractTests(unittest.TestCase):
         from unittest.mock import patch
 
         queue = [{"point_id": "p1", "point": "四类非共价相互作用", "covered": False}]
-        progress = SimpleNamespace(micro_drill_queue=queue)
+        progress = SimpleNamespace(
+            modules=[],
+            micro_drill_queue=queue,
+            pending_question=None,
+            control_state="",
+            control_revision=0,
+            review_queue=[],
+        )
         with tempfile.TemporaryDirectory() as root:
             with patch.object(mastery_tools, "_new_service", lambda: SimpleNamespace()), \
                  patch.object(mastery_tools, "_load_path", lambda service, path_id: progress), \
@@ -67,38 +74,19 @@ class QuestionContractTests(unittest.TestCase):
         self.assertIn("quality contract", result.content)
         self.assertIn("Rewrite it once", result.content)
 
-    def test_memory_objective_is_not_blocked_by_explain_intent(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
+    def test_pending_assess_only_guards_status(self):
+        self.assertIsNone(
+            _pending_assess_refusal({"_mastery_pending_assess_kind": "restate"})
+        )
+        self.assertIsNotNone(
+            _pending_assess_refusal({"_mastery_pending_assess_kind": "status"})
+        )
 
-        with patch.object(
-            mastery_tools,
-            "find_knowledge_point",
-            lambda progress, kp_id: (SimpleNamespace(type="memory"), None, None),
-        ):
-            self.assertFalse(_explain_intent_blocks_quiz(object(), "kp_1"))
-        with patch.object(
-            mastery_tools,
-            "find_knowledge_point",
-            lambda progress, kp_id: (SimpleNamespace(type="concept"), None, None),
-        ):
-            self.assertTrue(_explain_intent_blocks_quiz(object(), "kp_1"))
-
-    def test_handoff_skips_explain_for_mastered_target(self):
-        from unittest.mock import patch
-
-        with patch.object(
-            mastery_tools, "find_knowledge_point", lambda progress, kp_id: (object(), None, None)
-        ), patch.object(mastery_tools, "is_mastered", lambda progress, kp: True):
-            self.assertFalse(
-                _handoff_requires_explain(object(), "kp_1", True)
-            )
-        with patch.object(
-            mastery_tools, "find_knowledge_point", lambda progress, kp_id: (object(), None, None)
-        ), patch.object(mastery_tools, "is_mastered", lambda progress, kp: False):
-            self.assertTrue(
-                _handoff_requires_explain(object(), "kp_1", True)
-            )
+    def test_mode_switch_blocked_during_repair(self):
+        self.assertTrue(_mode_switch_blocked("wrong_reteach"))
+        self.assertTrue(_mode_switch_blocked("assess"))
+        self.assertFalse(_mode_switch_blocked("study_quiz"))
+        self.assertFalse(_mode_switch_blocked("review_due"))
 
     def test_non_next_kp_is_refused(self):
         refused = _next_kp_refusal(

@@ -557,6 +557,20 @@ export interface PendingQuestionView {
   options?: Array<{ id?: string; label: string; body: string }>;
 }
 
+export interface ControlSnapshot {
+  state_id: string;
+  mode: string;
+  objective_id: string;
+  pending_action: string;
+  allowed_actions: string[];
+  blockers: string[];
+  summary: ModuleSummary;
+  has_pending_question: boolean;
+  objective_name: string;
+  intent: string;
+  estimated_minutes: number;
+}
+
 export interface ModuleSummary {
   complete: boolean;
   blockers: string[];
@@ -586,6 +600,7 @@ export interface MasteryTopic extends LearningOrigin {
   next: NextStep;
   pending_question?: PendingQuestionView;
   map: MasteryMap;
+  control?: ControlSnapshot;
   module_summary?: ModuleSummary;
   score_projection?: ScoreProjection;
   reviews: TopicReview[];
@@ -756,9 +771,10 @@ export async function fetchMasteryAskHint(
 export function fetchMasteryTopic(
   pathId: string,
   init?: RequestInit,
+  mode: "study" | "review" = "study",
 ): Promise<MasteryTopic> {
   return masteryJson(
-    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}`,
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}?mode=${mode}`,
     init,
     "load topic",
   );

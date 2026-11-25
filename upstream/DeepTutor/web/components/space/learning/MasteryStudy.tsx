@@ -150,10 +150,10 @@ const STARTERS: Record<
  * can no longer both light up.
  */
 function currentWaypoint(topic: MasteryTopic, fallback: string, t: Translate) {
-  if (topic.next.knowledge_point_name) {
+  if (topic.control?.objective_name) {
     return {
-      id: topic.next.knowledge_point_id,
-      name: topic.next.knowledge_point_name,
+      id: topic.control.objective_id,
+      name: topic.control.objective_name,
     };
   }
   for (const region of topic.map.modules) {
@@ -398,18 +398,49 @@ export function MasteryStudy({
   const [skippingPending, setSkippingPending] = useState(false);
   const [showPendingFallback, setShowPendingFallback] = useState(false);
   const [pendingFallback, setPendingFallback] = useState<PendingQuestionView | null>(null);
+  const [pendingAlreadyRendered, setPendingAlreadyRendered] = useState(false);
   useEffect(() => {
-    if (!topic || topic.next.action !== "answer_pending" || topic.pending_question) return;
+    if (!topic) return;
+    if (topic.pending_question) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the open card is the whole state.
+      setPendingFallback(topic.pending_question);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- a waiting card must be visible.
+      setShowPendingFallback(true);
+      return;
+    }
+    if (!topic.control?.has_pending_question) return;
     let alive = true;
     void fetchMasteryTopic(pathId)
       .then((fresh) => {
-        if (alive && fresh.pending_question) setPendingFallback(fresh.pending_question);
+        if (alive && fresh.pending_question) {
+          setPendingFallback(fresh.pending_question);
+          setShowPendingFallback(true);
+        }
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [pathId, topic?.next.action, topic?.pending_question]);
+  }, [pathId, topic?.control?.has_pending_question, topic?.pending_question]);
+  useEffect(() => {
+    const questionId = (topic?.pending_question ?? pendingFallback)?.question_id;
+    if (!questionId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- no pending card.
+      setPendingAlreadyRendered(false);
+      return;
+    }
+    const check = () =>
+      setPendingAlreadyRendered(
+        Boolean(
+          document.querySelector(
+            `[data-mastery-question-id="${questionId}"]`,
+          ),
+        ),
+      );
+    check();
+    const timer = window.setTimeout(check, 400);
+    return () => window.clearTimeout(timer);
+  }, [pendingFallback, state.messages.length, topic?.pending_question]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -736,9 +767,13 @@ export function MasteryStudy({
           >
             /
           </span>
-          {sessionMode === "study" ? (
+          {waypoint.name ? (
             <span className="hidden min-w-0 truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
+              {topic.control?.intent ? `${topic.control.intent} · ` : ""}
               {waypoint.name}
+              {topic.control?.estimated_minutes
+                ? ` · ${topic.control.estimated_minutes} 分钟`
+                : ""}
             </span>
           ) : null}
         </div>
@@ -787,9 +822,9 @@ export function MasteryStudy({
         </div>
       </header>
 
-      {sessionMode === "study" && !summaryAck && topic.module_summary?.complete ? (
+      {topic.control?.state_id === "module_summary" && !summaryAck ? (
         <ModuleSummaryCard
-          summary={topic.module_summary}
+          summary={topic.control.summary}
           busy={state.isStreaming || summaryBusy}
           error={summaryError}
           onContinue={() => runSummaryAction("continue")}
@@ -1008,7 +1043,7 @@ export function MasteryStudy({
             />
           </div>
 
-          {topic.next.action === "answer_pending" && (
+          {topic.control?.has_pending_question && (
             <div
               data-testid="mastery-pending-banner"
               className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
@@ -1024,9 +1059,10 @@ export function MasteryStudy({
                   {t("Show the waiting question")}
                 </button>
               ) : null}
-              {showPendingFallback && pendingQuestion ? (
+              {showPendingFallback && pendingQuestion && !pendingAlreadyRendered ? (
                 <div
                   data-testid="mastery-pending-fallback"
+                  data-mastery-explain-card="true"
                   className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--foreground)]"
                 >
                   <div className="mb-1 text-[13px] font-medium">{pendingQuestion.prompt}</div>

@@ -69,6 +69,12 @@ from deeptutor.learning.objective_relations import (
     normalize_refs,
 )
 from deeptutor.learning.pending import positional_label, public_pending_question
+from deeptutor.learning.control_plane import (
+    _trace as trace_control,
+    apply_quiz_result as apply_control_quiz_result,
+    apply_transition as apply_control_transition,
+    build_state as build_control_state,
+)
 from deeptutor.learning.policy import (
     QUALITATIVE_TYPES,
     display_mastery,
@@ -754,22 +760,6 @@ async def _semantic_review(
         return ""
 
 
-def _handoff_requires_explain(progress: Any, kp_id: str, review_handoff: bool) -> bool:
-    """A review handoff only needs a teaching card for an unmastered target."""
-    if not review_handoff:
-        return False
-    target_kp, _, _ = find_knowledge_point(progress, kp_id)
-    return not (target_kp is not None and is_mastered(progress, target_kp))
-
-
-def _explain_intent_blocks_quiz(progress: Any, kp_id: str) -> bool:
-    """Memory objectives have no explain card, so an explain request must not block quiz."""
-    if progress is None or not kp_id:
-        return True
-    kp, _, _ = find_knowledge_point(progress, kp_id)
-    return str(getattr(kp, "type", "")).lower() != "memory"
-
-
 def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
     if str(kwargs.get("_mastery_session_mode") or "").strip().lower() == "review":
         return None
@@ -817,6 +807,7 @@ def _contract_reject_result(
     )
     loop_state = kwargs.get("_mastery_loop_state")
     if isinstance(loop_state, dict) and loop_state.get("question_contract_retry_used"):
+        loop_state["quiz_blocked"] = True
         return ToolResult(
             content=(
                 "Question rejected twice by the quality contract. Stop posing; "
@@ -837,11 +828,13 @@ def _contract_reject_result(
 
 
 def _pending_assess_refusal(kwargs: dict[str, Any]) -> ToolResult | None:
+    # Long-answer cards are owned by the control state (`assess`); only the
+    # status-requested assess has no persisted control state yet.
     kind = str(kwargs.get("_mastery_pending_assess_kind") or "")
     loop_state = kwargs.get("_mastery_loop_state")
     if isinstance(loop_state, dict) and loop_state.get("status_assess_required"):
         kind = "status"
-    if not kind:
+    if kind != "status":
         return None
     return ToolResult(
         content=(
@@ -1313,6 +1306,11 @@ class MasteryStatusTool(BaseTool):
             "status": "active",
             "path_revision": progress.version,
             **identity,
+            "control": build_control_state(
+                progress,
+                mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+                summary_ack=bool(kwargs.get("_mastery_summary_ack")),
+            ).to_dict(),
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_item.to_dict(),
             "map": (
@@ -1621,21 +1619,6 @@ class MasteryQuizTool(BaseTool):
         already = _card_already_result(kwargs)
         if already is not None:
             return already
-        if kwargs.get("_mastery_explain_intent"):
-            explain_path = _resolve_path_id(kwargs)
-            explain_progress = (
-                _load_path(_new_service(), explain_path) if explain_path else None
-            )
-            explain_kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
-            if not explain_kp_id and explain_progress is not None:
-                explain_kp_id = str(
-                    getattr(next_objective(explain_progress), "knowledge_point_id", "") or ""
-                )
-            if _explain_intent_blocks_quiz(explain_progress, explain_kp_id):
-                return ToolResult(
-                    content="This is an explanation request. Call mastery_explain; do not pose a quiz.",
-                    success=False,
-                )
         path_id = _resolve_path_id(kwargs)
         if not path_id:
             return _no_path_result()
@@ -1767,55 +1750,16 @@ class MasteryQuizTool(BaseTool):
         else:
             explanation_text = str(kwargs.get("explanation") or "")
 
-        loop_state = kwargs.get("_mastery_loop_state")
-        review_handoff = bool(kwargs.get("_mastery_review_handoff")) or (
-            isinstance(loop_state, dict) and loop_state.get("review_handoff_pending")
+        control = build_control_state(
+            progress,
+            mode=normalize_mode(kwargs.get("_mastery_session_mode")),
         )
-        if not review_handoff:
-            session_id = _resolve_session_id(kwargs)
-            if session_id:
-                try:
-                    from deeptutor.capabilities.mastery.binding import review_handoff_pending
-
-                    review_handoff = await review_handoff_pending(session_id)
-                except Exception:
-                    review_handoff = False
-        logger.info(
-            "mastery-quiz handoff check session=%s mode=%s pref=%s kwarg=%s decision=%s",
-            _resolve_session_id(kwargs),
-            kwargs.get("_mastery_session_mode"),
-            review_handoff,
-            kwargs.get("_mastery_review_handoff"),
-            "refuse" if review_handoff else "allow",
-        )
-        if review_handoff and not _handoff_requires_explain(progress, kp_id, True):
-            review_handoff = False
-            if isinstance(loop_state, dict):
-                loop_state["review_handoff_explained"] = True
-            session_id = _resolve_session_id(kwargs)
-            if session_id:
-                try:
-                    from deeptutor.capabilities.mastery.binding import (
-                        remember_review_handoff,
-                    )
-
-                    await remember_review_handoff(session_id, False)
-                except Exception:
-                    pass
-        if review_handoff and not (
-            isinstance(loop_state, dict) and loop_state.get("review_handoff_explained")
-        ):
-            if isinstance(loop_state, dict):
-                # The quiz never ran; leaving quiz_requested set made the
-                # finish guard demand a card that the handoff had just refused,
-                # which produced a long retry loop and CAPABILITY_FINISH_REJECTED.
-                loop_state["quiz_requested"] = False
-                loop_state["quiz_awaiting_grade"] = False
+        if control.pending_action != "quiz":
             return ToolResult(
                 content=(
-                    "Review just ended and this is the first study card. Explain "
-                    "the objective with mastery_explain first; do not quiz the "
-                    "learner on material they have not seen in this handoff."
+                    f"Quiz is not the current action. Current state: "
+                    f"{control.state_id}. Do this instead: "
+                    f"{control.pending_action}."
                 ),
                 success=False,
             )
@@ -1963,6 +1907,21 @@ class MasteryQuizTool(BaseTool):
         }
         end_turn = kwargs.get("_end_turn_on_card")
         if created:
+            def mark_quiz_state(tx):
+                if tx.progress.control_state in {
+                    "wrong_reteach",
+                    "assess",
+                    "study_restate",
+                    "chapter_test",
+                    "module_summary",
+                }:
+                    return
+                tx.progress.control_state = "study_quiz"
+                tx.progress.control_revision += 1
+                trace_control(tx.progress, "quiz_posted", "quiz", "study_quiz")
+                tx.touch()
+
+            await asyncio.to_thread(service.store.mutate, path_id, mark_quiz_state)
             if isinstance(loop_state, dict):
                 loop_state["review_handoff_explained"] = True
                 loop_state["review_handoff_pending"] = False
@@ -2122,6 +2081,17 @@ class MasteryMicroDrillTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_micro_drill")
+        control = build_control_state(
+            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+        )
+        if control.pending_action != "micro_drill":
+            return ToolResult(
+                content=(
+                    f"Micro drill is not the current action. Current state: "
+                    f"{control.state_id}. Do this instead: {control.pending_action}."
+                ),
+                success=False,
+            )
         queue = list(getattr(progress, "micro_drill_queue", []) or [])
         point_id = str(kwargs.get("point_id") or "").strip()
         item = next(
@@ -2264,6 +2234,8 @@ class MasteryMicroDrillResultTool(BaseTool):
                     row["covered"] = True
                     row["correct"] = correct
                     row["answer"] = answer
+            if all(row.get("covered") for row in tx.progress.micro_drill_queue):
+                apply_control_transition(tx.progress, "micro_complete")
             tx.touch()
 
         await asyncio.to_thread(service.store.mutate, path_id, store)
@@ -2315,6 +2287,30 @@ class MasteryPracticeTool(BaseTool):
             return ToolResult(content=error, success=False)
         path_id = _resolve_path_id(kwargs)
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
+        progress = _load_path(_new_service(), path_id) if path_id else None
+        if progress is not None:
+            control = build_control_state(
+                progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+            )
+            if "practice" not in control.allowed_actions:
+                return ToolResult(
+                    content=(
+                        f"Practice is not the current action. Current state: "
+                        f"{control.state_id}. Do this instead: "
+                        f"{control.pending_action}."
+                    ),
+                    success=False,
+                )
+            def mark_variant(tx):
+                tx.progress.control_state = "variant_practice"
+                tx.progress.control_revision += 1
+                tx.touch()
+            try:
+                await asyncio.to_thread(
+                    _new_service().store.mutate, path_id, mark_variant
+                )
+            except Exception:
+                logger.debug("variant state write failed", exc_info=True)
         if path_id and not kp_id:
             progress = _load_path(_new_service(), path_id)
             if progress is not None:
@@ -2547,6 +2543,26 @@ class MasteryExplainTool(BaseTool):
         progress = _load_path(service, path_id)
         if progress is None:
             return _no_built_path_result("mastery_explain")
+        control = build_control_state(
+            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+        )
+        requested_kind = str(kwargs.get("kind") or "explain").strip().lower()
+        if control.state_id == "assess":
+            return ToolResult(
+                content=(
+                    "The control plane requires mastery_assess now. "
+                    "Do not pose another explanation card."
+                ),
+                success=False,
+            )
+        if control.state_id == "study_restate" and requested_kind != "restate":
+            return ToolResult(
+                content=(
+                    "The control plane requires a restate card now. "
+                    "Call mastery_explain with kind='restate'."
+                ),
+                success=False,
+            )
         scope = _review_scope_refusal(kwargs, progress, kp_id)
         if scope is not None:
             return scope
@@ -2610,8 +2626,31 @@ class MasteryExplainTool(BaseTool):
             )
 
             await remember_review_handoff(session_id, False)
-            await remember_pending_assess(
-                session_id, str(payload.get("kind") or "explain")
+            kind = str(payload.get("kind") or "explain")
+            event = {
+                "restate": "restate_posted",
+                "chapter_test": "chapter_posted",
+            }.get(kind)
+            if event and path_id:
+                service = _new_service()
+
+                def mark_card_posted(tx, event=event):
+                    apply_control_transition(tx.progress, event)
+                    tx.touch()
+
+                try:
+                    await asyncio.to_thread(
+                        service.store.mutate, path_id, mark_card_posted
+                    )
+                except Exception:
+                    logger.debug(
+                        "control transition failed after long-answer card",
+                        exc_info=True,
+                    )
+            from deeptutor.services.session import get_session_store
+
+            await get_session_store().update_session_preferences(
+                session_id, {"mastery_control_state": "assess"}
             )
         return ToolResult(
             content=(
@@ -2680,6 +2719,16 @@ class MasteryReteachTool(BaseTool):
         path_id = _resolve_path_id(kwargs)
         if path_id:
             _clear_remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id)
+            service = _new_service()
+
+            def mark_reteach(tx):
+                apply_control_transition(tx.progress, "reteach_posted")
+                tx.touch()
+
+            try:
+                await asyncio.to_thread(service.store.mutate, path_id, mark_reteach)
+            except Exception:
+                logger.debug("control transition failed after reteach", exc_info=True)
         end_turn = kwargs.get("_end_turn_on_card")
         if callable(end_turn):
             end_turn()
@@ -2811,6 +2860,54 @@ class MasteryGradeTool(BaseTool):
             )
         pending = interaction.question
         is_correct = bool(interaction.result.get("is_correct"))
+
+        def apply_grade_control(tx):
+            if not is_correct:
+                question = interaction.question
+                uncovered = [
+                    row
+                    for row in (tx.progress.micro_drill_queue or [])
+                    if not row.get("covered")
+                ]
+                if not uncovered:
+                    options = [
+                        opt.model_dump() if hasattr(opt, "model_dump") else dict(opt)
+                        for opt in (getattr(question, "options", None) or [])
+                    ]
+                    tx.progress.micro_drill_queue = [
+                        {
+                            "point_id": f"{question.knowledge_point_id}:micro",
+                            "point": "错题回顾",
+                            "question": question.prompt,
+                            "options": options,
+                            "expected_answer": str(
+                                getattr(question, "expected_answer", "") or ""
+                            ),
+                            "covered": False,
+                        }
+                    ]
+            apply_control_quiz_result(tx.progress, is_correct)
+            tx.touch()
+
+        try:
+            await asyncio.to_thread(
+                service.store.mutate,
+                path_id,
+                apply_grade_control,
+            )
+        except Exception as exc:
+            logger.debug("control transition failed after grade", exc_info=True)
+            try:
+                import os as _os
+                import tempfile as _tempfile
+                with open(
+                    _os.path.join(_tempfile.gettempdir(), "deeptutor_control_trace.log"),
+                    "a",
+                    encoding="utf-8",
+                ) as _handle:
+                    _handle.write(f"GRADE_ERROR\t{exc!r}\n")
+            except OSError:
+                pass
         # Upsert on every call, including an idempotent replay: if the first
         # best-effort sync timed out, a safe retry repairs the auxiliary
         # question bank without duplicating the mastery attempt.
@@ -3173,6 +3270,19 @@ class MasteryAssessTool(BaseTool):
                     } if drill_question else None,
                 },
             }
+        control_event = "assess_pass" if payload.get("passed") else "assess_fail"
+        def mark_assess(tx):
+            apply_control_transition(tx.progress, control_event)
+            tx.touch()
+
+        try:
+            await asyncio.to_thread(
+                service.store.mutate,
+                path_id,
+                mark_assess,
+            )
+        except Exception:
+            logger.debug("control transition failed after assess", exc_info=True)
         end_turn = kwargs.get("_end_turn_on_card")
         if callable(end_turn):
             end_turn()
@@ -3185,6 +3295,11 @@ class MasteryAssessTool(BaseTool):
 
             await remember_pending_assess(session_id, "")
             await remember_next_kp(session_id, "")
+            from deeptutor.services.session import get_session_store
+
+            await get_session_store().update_session_preferences(
+                session_id, {"mastery_control_state": ""}
+            )
         loop_state = kwargs.get("_mastery_loop_state")
         if isinstance(loop_state, dict):
             loop_state.pop("next_kp_required", None)
@@ -3592,6 +3707,16 @@ class MasteryBuildTool(BaseTool):
         )
 
 
+def _mode_switch_blocked(state_id: str) -> bool:
+    return str(state_id or "") in {
+        "wrong_reteach",
+        "micro_drill",
+        "assess",
+        "study_restate",
+        "chapter_test",
+    }
+
+
 class MasteryModeTool(BaseTool):
     """Move this conversation between designing, learning and reviewing.
 
@@ -3644,6 +3769,20 @@ class MasteryModeTool(BaseTool):
             return _no_path_result()
 
         requested = str(kwargs.get("mode") or "").strip().lower()
+        progress = _load_path(_new_service(), path_id)
+        if progress is not None:
+            control = build_control_state(
+                progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+            )
+            if _mode_switch_blocked(control.state_id):
+                return ToolResult(
+                    content=(
+                        f"Mode switching is blocked during {control.state_id}. "
+                        f"Do this instead: {control.pending_action}."
+                    ),
+                    success=False,
+                )
+
         if requested not in MODES:
             return ToolResult(
                 content=(
