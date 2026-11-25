@@ -308,6 +308,7 @@ class ControlPlaneTests(unittest.TestCase):
             [
                 "mastery_status",
                 "mastery_quiz",
+                "mastery_explain",
                 "read_source",
                 "ask_user",
                 "exec",
@@ -318,12 +319,17 @@ class ControlPlaneTests(unittest.TestCase):
                 "read",
                 "workspace_list",
                 "web_search",
-            ]
+            ],
+            "review_due",
         )
         self.assertEqual(
             surface,
             ["mastery_status", "mastery_quiz", "read_source", "ask_user"],
         )
+        restate = mastery_tool_surface(
+            ["mastery_status", "mastery_quiz", "mastery_explain"], "study_restate"
+        )
+        self.assertEqual(restate, ["mastery_status", "mastery_explain"])
 
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")

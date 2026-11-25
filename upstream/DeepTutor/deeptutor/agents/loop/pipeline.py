@@ -109,14 +109,56 @@ MASTERY_ALLOWED_EXTRA_TOOLS = frozenset(
     {"ask_user", "read_source", "rag", "read_memory", "write_memory"}
 )
 
+MASTERY_STATE_TOOLS: dict[str, frozenset[str]] = {
+    "diagnostic": frozenset({"mastery_quiz"}),
+    "review_due": frozenset({"mastery_quiz"}),
+    "study_explain": frozenset({"mastery_explain"}),
+    "study_quiz": frozenset({"mastery_quiz", "mastery_practice"}),
+    "wrong_reteach": frozenset({"mastery_reteach"}),
+    "micro_drill": frozenset({"mastery_micro_drill"}),
+    "study_restate": frozenset({"mastery_explain"}),
+    "chapter_test": frozenset({"mastery_quiz"}),
+    "assess": frozenset({"mastery_assess"}),
+    "module_summary": frozenset(),
+    "next_module": frozenset(),
+}
 
-def mastery_tool_surface(names: list[str] | tuple[str, ...]) -> list[str]:
-    """Keep only the narrow mastery surface; no shell, files, web or research."""
+
+def mastery_tool_surface(
+    names: list[str] | tuple[str, ...], state_id: str = ""
+) -> list[str]:
+    """Keep only the tools the current mastery state may use.
+
+    An unknown/empty state keeps the mastery tools but never opens general
+    shell, file, web or research tools.
+    """
+    state_tools = MASTERY_STATE_TOOLS.get(str(state_id or ""))
+    allowed = {"mastery_status", *(state_tools or ())}
     return [
         name
         for name in names
-        if name.startswith("mastery_") or name in MASTERY_ALLOWED_EXTRA_TOOLS
+        if (name in allowed and name.startswith("mastery_"))
+        or name in MASTERY_ALLOWED_EXTRA_TOOLS
     ]
+
+
+def _mastery_state_id(context: UnifiedContext) -> str:
+    """Read the one snapshot the surface is derived from; failure means status-only."""
+    path_id = str(context.metadata.get("mastery_path_id") or "")
+    if not path_id:
+        return ""
+    try:
+        from deeptutor.learning.control_plane import build_state
+        from deeptutor.learning.storage import LearningStore
+
+        progress = LearningStore().load(path_id)
+        if progress is None:
+            return ""
+        mode = str(context.metadata.get("mastery_session_mode") or "study")
+        return build_state(progress, mode=mode).state_id
+    except Exception:
+        logger.debug("mastery state snapshot failed; using status-only surface", exc_info=True)
+        return ""
 
 
 # Exploring-loop budget: max LLM rounds in one turn's loop. A round without
@@ -873,7 +915,7 @@ class AgenticLoopPipeline:
             # A mastery turn is a narrow, program-owned loop. It may ask the
             # learner, read the cited source, and call mastery tools — nothing
             # else. General shell/file/web tools belong to chat, not here.
-            composed = mastery_tool_surface(composed)
+            composed = mastery_tool_surface(composed, _mastery_state_id(context))
         mastery_turn = bool(context.metadata.get("mastery_mode"))
         lookup_get = getattr(self.tool_lookup, "get", None)
         if not mastery_turn and callable(lookup_get) and lookup_get("workspace_export") is not None:
