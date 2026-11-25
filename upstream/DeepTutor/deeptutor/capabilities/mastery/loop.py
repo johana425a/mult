@@ -619,6 +619,7 @@ class MasteryLoopCapability:
                     from deeptutor.learning.corpus_index import build_corpus_manifest
                     from deeptutor.learning.lesson_brief import (
                         build_lesson_brief,
+                        expand_lesson_brief,
                         render_lesson_brief,
                     )
 
@@ -630,6 +631,8 @@ class MasteryLoopCapability:
                         objective_id=objective_id,
                         objective_name=objective_name,
                     )
+                    if brief.coverage == "partial":
+                        brief = expand_lesson_brief(manifest, brief)
                     brief_text = render_lesson_brief(brief)
                 except Exception:
                     logger.debug("lesson brief build failed", exc_info=True)

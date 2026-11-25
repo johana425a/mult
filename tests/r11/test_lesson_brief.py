@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 
 from deeptutor.learning.corpus_index import build_corpus_manifest
-from deeptutor.learning.lesson_brief import build_lesson_brief, render_lesson_brief
+from deeptutor.learning.lesson_brief import (
+    LessonBrief,
+    LessonExcerpt,
+    build_lesson_brief,
+    expand_lesson_brief,
+    render_lesson_brief,
+)
 
 
 class LessonBriefTests(unittest.TestCase):
@@ -74,6 +80,34 @@ class LessonBriefTests(unittest.TestCase):
         self.assertIn("coverage:", rendered)
         self.assertIn("第02章_原核.md", rendered)
         self.assertIn("model-supplemented", rendered)
+
+    def test_partial_brief_expands_to_missing_chapter(self):
+        first = next(c for c in self.manifest.chunks if "微生物是一类" in c.text)
+        partial = LessonBrief(
+            objective_id="kp_mix",
+            objective_name="微生物与革兰氏染色",
+            coverage="partial",
+            excerpts=(
+                LessonExcerpt(
+                    chunk_id=first.chunk_id,
+                    source_id=first.source_id,
+                    path="第01章_绪论.md",
+                    chapter=first.heading_path[-1],
+                    heading_path=first.heading_path,
+                    start_line=first.start_line,
+                    end_line=first.end_line,
+                    text=first.text,
+                    score=1.0,
+                ),
+            ),
+            missing=("革兰氏",),
+            brief_hash="seed",
+        )
+        expanded = expand_lesson_brief(self.manifest, partial)
+        self.assertEqual(expanded.coverage, "full")
+        text = "\n".join(item.text for item in expanded.excerpts)
+        self.assertIn("革兰氏", text)
+        self.assertGreater(len(expanded.excerpts), len(partial.excerpts))
 
     def test_brief_is_deterministic_and_capped(self):
         first = build_lesson_brief(
