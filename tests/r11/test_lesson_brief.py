@@ -6,6 +6,7 @@ from deeptutor.learning.corpus_index import build_corpus_manifest
 from deeptutor.learning.lesson_brief import (
     LessonBrief,
     LessonExcerpt,
+    answer_supported_by_brief,
     build_lesson_brief,
     expand_lesson_brief,
     render_lesson_brief,
@@ -111,6 +112,22 @@ class LessonBriefTests(unittest.TestCase):
         text = "\n".join(item.text for item in expanded.excerpts)
         self.assertIn("革兰氏", text)
         self.assertGreater(len(expanded.excerpts), len(partial.excerpts))
+
+    def test_answer_support_uses_brief_terms(self):
+        brief_text = (
+            "革兰氏染色把细菌分为革兰氏阳性与阴性。"
+            "阳性菌细胞壁肽聚糖层厚，阴性菌肽聚糖层薄。"
+        )
+        self.assertTrue(
+            answer_supported_by_brief(
+                "细胞壁肽聚糖层厚度不同，阳性菌厚、阴性菌薄。", brief_text
+            )
+        )
+        self.assertFalse(
+            answer_supported_by_brief(
+                "光合磷酸化产生 ATP 和 NADPH。", brief_text
+            )
+        )
 
     def test_brief_is_deterministic_and_capped(self):
         first = build_lesson_brief(

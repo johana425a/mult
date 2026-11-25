@@ -287,6 +287,15 @@ def expand_lesson_brief(
     )
 
 
+def answer_supported_by_brief(answer: str, brief_text: str) -> bool:
+    """A choice answer is grounded when a third of its terms are in the brief."""
+    terms = [term for term in _terms(answer) if len(term) >= 2]
+    if not terms:
+        return False
+    hits = sum(1 for term in terms if term in brief_text)
+    return hits >= max(1, len(terms) // 3)
+
+
 def render_lesson_brief(brief: LessonBrief) -> str:
     """Render the brief for the tutor prompt; this is the only material it sees."""
     lines = [
