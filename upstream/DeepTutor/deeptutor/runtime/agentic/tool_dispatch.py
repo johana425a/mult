@@ -153,11 +153,17 @@ async def dispatch_tool_calls(
     registry = registry or get_tool_registry()
 
     blocked_calls: list[dict[str, Any]] = []
-    if context.metadata.get("mastery_mode"):
+    policy = context.metadata.get("mastery_policy")
+    if context.metadata.get("mastery_mode") or policy is not None:
+        if policy is not None:
+            allowed_tools = set(policy.allowed_tools)
+            is_allowed = lambda name: name in allowed_tools
+        else:
+            is_allowed = _mastery_tool_allowed
         blocked_calls = [
-            call for call in tool_calls if not _mastery_tool_allowed(str(call.get("name") or ""))
+            call for call in tool_calls if not is_allowed(str(call.get("name") or ""))
         ]
-        tool_calls = [call for call in tool_calls if _mastery_tool_allowed(str(call.get("name") or ""))]
+        tool_calls = [call for call in tool_calls if is_allowed(str(call.get("name") or ""))]
 
     call_limit = (
         MAX_PARALLEL_TOOL_CALLS

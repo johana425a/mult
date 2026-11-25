@@ -1615,9 +1615,6 @@ class MasteryQuizTool(BaseTool):
         refusal = _wrong_mode_result("mastery_quiz", kwargs)
         if refusal is not None:
             return refusal
-        pending_assess = _pending_assess_refusal(kwargs)
-        if pending_assess is not None:
-            return pending_assess
         next_refusal = _next_kp_refusal(kwargs, "mastery_quiz")
         if next_refusal is not None:
             return next_refusal
@@ -2090,9 +2087,6 @@ class MasteryMicroDrillTool(BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        pending_assess = _pending_assess_refusal(kwargs)
-        if pending_assess is not None:
-            return pending_assess
         next_refusal = _next_kp_refusal(kwargs, "mastery_micro_drill")
         if next_refusal is not None:
             return next_refusal
@@ -2445,9 +2439,6 @@ class MasteryExplainTool(BaseTool):
         refusal = _wrong_mode_result("mastery_explain", kwargs)
         if refusal is not None:
             return refusal
-        pending_assess = _pending_assess_refusal(kwargs)
-        if pending_assess is not None:
-            return pending_assess
         next_refusal = _next_kp_refusal(kwargs, "mastery_explain")
         if next_refusal is not None:
             return next_refusal
@@ -2600,14 +2591,6 @@ class MasteryExplainTool(BaseTool):
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
         requested_kind = str(kwargs.get("kind") or "explain").strip().lower()
-        if control.state_id == "assess":
-            return ToolResult(
-                content=(
-                    "The control plane requires mastery_assess now. "
-                    "Do not pose another explanation card."
-                ),
-                success=False,
-            )
         if control.state_id == "study_restate" and requested_kind != "restate":
             return ToolResult(
                 content=(

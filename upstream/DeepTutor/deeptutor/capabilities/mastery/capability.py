@@ -74,6 +74,15 @@ class MasteryPathCapability(TurnCapability):
         )
         context.metadata["mastery_mode"] = True
         context.metadata["mastery_path_id"] = binding.path_id
+        from deeptutor.learning.mastery_policy import resolve_mastery_policy
+        from deeptutor.learning.storage import LearningStore as PolicyStore
+
+        progress = await asyncio.to_thread(PolicyStore().load, binding.path_id)
+        if progress is not None:
+            context.metadata["mastery_policy"] = resolve_mastery_policy(
+                progress,
+                mode=str(context.metadata.get("mastery_session_mode") or "study"),
+            )
         pipeline = MasteryLoopPipeline(language=context.language)
         concrete_stream = cast(StreamBus, stream)
         if context.metadata.get("mastery_path_lease_managed"):
