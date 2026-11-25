@@ -302,6 +302,16 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertTrue(wrong.ok)
         self.assertEqual(p.control_state, "wrong_reteach")
 
+    def test_review_qualitative_pass_goes_to_assess(self):
+        p = progress("memory")
+        p.control_state = "review_due"
+        result = apply_quiz_result(
+            p, correct=True, mode="review", needs_assess=True
+        )
+        self.assertTrue(result.ok)
+        self.assertEqual(p.control_state, "assess")
+        self.assertEqual(result.state.pending_action, "assess")
+
     def test_review_ignores_study_restate(self):
         p = progress("memory")
         p.control_state = "study_restate"

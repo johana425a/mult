@@ -1072,7 +1072,7 @@ def _review_scope_refusal(
         control = build_control_state(
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
-        if control.pending_action == "quiz":
+        if control.pending_action in {"quiz", "assess"}:
             return None
 
     if enforced_mode(kwargs.get("_mastery_session_mode")) != REVIEW:
@@ -2973,6 +2973,11 @@ class MasteryGradeTool(BaseTool):
                 tx.progress,
                 is_correct,
                 mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+                needs_assess=bool(
+                    is_correct
+                    and not interaction.result.get("mastered")
+                    and str(interaction.result.get("gate") or "") == "qualitative"
+                ),
             )
             tx.touch()
 
