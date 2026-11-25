@@ -1328,6 +1328,62 @@ async def clear_focus(book_id: str):
     return {"status": "ok", "path_revision": progress.version}
 
 
+@router.post("/progress/{book_id}/module-summary/action")
+async def module_summary_action(book_id: str, body: dict):
+    """Deterministic close-out actions; never calls a model."""
+    from deeptutor.learning.models import LearningStage
+    from deeptutor.services.session import get_session_store
+
+    action = str(body.get("action") or "").strip()
+    module_id = str(body.get("module_id") or "").strip()
+    session_id = str(body.get("session_id") or "").strip()
+    if action not in {"continue", "review", "done"}:
+        raise HTTPException(status_code=400, detail="Unknown module action")
+    store = LearningStore()
+    progress = await asyncio.to_thread(store.load, book_id)
+    if progress is None or not progress.modules:
+        raise HTTPException(status_code=404, detail="Progress not found")
+    target_id = module_id or progress.current_module_id
+    index = next((i for i, m in enumerate(progress.modules) if m.id == target_id), 0)
+    module = progress.modules[index]
+    next_module = progress.modules[index + 1] if index + 1 < len(progress.modules) else None
+    focus_id = ""
+    if action == "continue":
+        if next_module is None:
+            raise HTTPException(status_code=409, detail="Route already complete")
+        def move(tx):
+            tx.progress.current_module_id = next_module.id
+            tx.progress.current_kp_index = 0
+            tx.progress.current_stage = LearningStage.EXPLAIN
+            tx.progress.focus_objective_id = ""
+            tx.touch()
+        await asyncio.to_thread(store.mutate, book_id, move)
+    elif action == "review":
+        weak = sorted(
+            module.knowledge_points,
+            key=lambda kp: float(progress.mastery_levels.get(kp.id, 0.0)),
+        )
+        if weak:
+            focus_id = weak[0].id
+            def focus(tx):
+                tx.progress.focus_objective_id = focus_id
+                tx.progress.focus_reason = "module-close-review"
+                tx.touch()
+            await asyncio.to_thread(store.mutate, book_id, focus)
+    if session_id:
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_summary_ack": f"{module.id}:{action}"}
+        )
+    return {
+        "status": "ok",
+        "action": action,
+        "module_id": module.id,
+        "next_module_id": next_module.id if next_module else "",
+        "focus_objective_id": focus_id,
+        "path_revision": progress.version,
+    }
+
+
 @router.post("/progress/{book_id}/review-focus")
 async def set_review_focus(book_id: str, objective_id: str):
     """Pin the next review question to the clicked objective."""
