@@ -98,6 +98,17 @@ MINUTES_BY_STATE = {
 }
 
 
+ACTION_TOOLS = {
+    "quiz": "mastery_quiz",
+    "explain": "mastery_explain",
+    "reteach": "mastery_reteach",
+    "micro": "mastery_micro_drill",
+    "micro_drill": "mastery_micro_drill",
+    "assess": "mastery_assess",
+    "practice": "mastery_practice",
+}
+
+
 @dataclass(frozen=True)
 class ControlState:
     state_id: str
@@ -117,6 +128,14 @@ class ControlState:
             "objective_id": self.objective_id,
             "pending_action": self.pending_action,
             "allowed_actions": list(self.allowed_actions),
+            "allowed_tools": [
+                "mastery_status",
+                *[
+                    ACTION_TOOLS[action]
+                    for action in self.allowed_actions
+                    if action in ACTION_TOOLS
+                ],
+            ],
             "blockers": list(self.blockers),
             "summary": self.summary,
             "has_pending_question": self.has_pending_question,
