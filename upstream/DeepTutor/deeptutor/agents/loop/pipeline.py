@@ -105,26 +105,20 @@ KB_SEED_CHARS_PER_KB = 4000
 # Mastery turns do not need generation/visual tool schemas. Keeping the
 # tutoring and workspace surface while dropping the rest cuts the tool
 # manifest without removing any action a learner uses in a mastery session.
-_MASTERY_TOOL_SURFACE = {
-    "rag",
-    "read_source",
-    "ask_user",
-    "web_search",
-    "paper_search",
-    "reason",
-    "read_memory",
-    "write_memory",
-    "list_notebook",
-    "write_note",
-    "question_bank",
-    "read_skill",
-    "load_tools",
-    "exec",
-    "kb_files",
-    "knowledge_frontier",
-    "research_audit",
-    "research_lit",
-}
+MASTERY_ALLOWED_EXTRA_TOOLS = frozenset(
+    {"ask_user", "read_source", "rag", "read_memory", "write_memory"}
+)
+
+
+def mastery_tool_surface(names: list[str] | tuple[str, ...]) -> list[str]:
+    """Keep only the narrow mastery surface; no shell, files, web or research."""
+    return [
+        name
+        for name in names
+        if name.startswith("mastery_") or name in MASTERY_ALLOWED_EXTRA_TOOLS
+    ]
+
+
 # Exploring-loop budget: max LLM rounds in one turn's loop. A round without
 # tool calls ends the loop early — that is the normal exit.
 DEFAULT_MAX_ROUNDS = 8
@@ -876,17 +870,20 @@ class AgenticLoopPipeline:
         )
         composed = drop_unconfigured_generation_tools(composed)
         if context.metadata.get("mastery_mode"):
-            composed = [
-                name
-                for name in composed
-                if name.startswith("mastery_")
-                or name.startswith("workspace_")
-                or name in _MASTERY_TOOL_SURFACE
-            ]
+            # A mastery turn is a narrow, program-owned loop. It may ask the
+            # learner, read the cited source, and call mastery tools — nothing
+            # else. General shell/file/web tools belong to chat, not here.
+            composed = mastery_tool_surface(composed)
+        mastery_turn = bool(context.metadata.get("mastery_mode"))
         lookup_get = getattr(self.tool_lookup, "get", None)
-        if callable(lookup_get) and lookup_get("workspace_export") is not None:
+        if not mastery_turn and callable(lookup_get) and lookup_get("workspace_export") is not None:
             composed.append("workspace_export")
-        if callable(lookup_get) and lookup_get("execute_workspace_task") is not None and context.runtime.workspace is not None:
+        if (
+            not mastery_turn
+            and callable(lookup_get)
+            and lookup_get("execute_workspace_task") is not None
+            and context.runtime.workspace is not None
+        ):
             # Respect explicit per-user/per-partner tool grants. This is a host
             # execution capability, not a way around a restricted tool whitelist.
             allowed = context.allowed_builtin_tools
