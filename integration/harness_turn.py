@@ -510,6 +510,18 @@ async def _save_learning_record(body):
 
 async def _invoke(entry, name, args, call_id):
     pipeline, context, stream = entry['pipeline'], entry['context'], entry['stream']
+    policy = context.metadata.get('mastery_policy')
+    if policy is not None and name not in set(getattr(policy, 'allowed_tools', ()) or ()):
+        return {
+            'content': (
+                f"Tool {name!r} is not allowed in mastery state "
+                f"{getattr(policy, 'state_id', '')}; use mastery_status."
+            ),
+            'sources': [],
+            'model_messages': [],
+            'metadata': {},
+            'terminate': False,
+        }
     if 'source_snapshot' in entry and _source_snapshot(context, entry['owner']) != entry['source_snapshot']:
         from deeptutor.reading.source_revision import ReadingRevisionConflict
         raise ReadingRevisionConflict(getattr(context, 'language', 'en'), during_execution=True)
