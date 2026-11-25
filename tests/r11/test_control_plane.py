@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
 
 from deeptutor.capabilities.mastery.loop import _control_requires_assess  # noqa: E402
 from deeptutor.agents.loop.pipeline import mastery_tool_surface  # noqa: E402
+from deeptutor.runtime.agentic.tool_dispatch import _mastery_tool_allowed  # noqa: E402
 from deeptutor.learning.control_plane import (  # noqa: E402
     STATE_ACTIONS,
     TRANSITIONS,
@@ -374,6 +375,13 @@ class ControlPlaneTests(unittest.TestCase):
             cap.final_text_override(context, "long prose"),
             "复习题没有成功生成，请重试。",
         )
+
+    def test_mastery_dispatch_blocks_general_tools(self):
+        self.assertTrue(_mastery_tool_allowed("mastery_quiz"))
+        self.assertTrue(_mastery_tool_allowed("read_source"))
+        self.assertFalse(_mastery_tool_allowed("grep"))
+        self.assertFalse(_mastery_tool_allowed("exec"))
+        self.assertFalse(_mastery_tool_allowed("write"))
 
     def test_illegal_apply_does_not_persist(self):
         p = progress("concept")

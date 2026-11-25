@@ -53,6 +53,13 @@ MAX_PARALLEL_TOOL_CALLS = 15
 # otherwise have its card bound before the question existed, so the card could
 # not carry the persisted version of it.
 PAUSE_LAST_TOOLS = frozenset({"ask_user", "workspace_export"})
+MASTERY_EXTRA_TOOLS = frozenset(
+    {"ask_user", "read_source", "rag", "read_memory", "write_memory"}
+)
+
+
+def _mastery_tool_allowed(name: str) -> bool:
+    return name.startswith("mastery_") or name in MASTERY_EXTRA_TOOLS
 
 
 KwargAugmenter = Callable[[str, dict[str, Any], UnifiedContext], dict[str, Any]]
@@ -144,6 +151,13 @@ async def dispatch_tool_calls(
 ) -> DispatchOutcome:
     """Execute tool calls in parallel and assemble a :class:`DispatchOutcome`."""
     registry = registry or get_tool_registry()
+
+    blocked_calls: list[dict[str, Any]] = []
+    if context.metadata.get("mastery_mode"):
+        blocked_calls = [
+            call for call in tool_calls if not _mastery_tool_allowed(str(call.get("name") or ""))
+        ]
+        tool_calls = [call for call in tool_calls if _mastery_tool_allowed(str(call.get("name") or ""))]
 
     call_limit = (
         MAX_PARALLEL_TOOL_CALLS
@@ -356,6 +370,18 @@ async def dispatch_tool_calls(
             ),
         }
         for call in skipped_calls
+    )
+    outcome.tool_messages.extend(
+        {
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "name": call["name"],
+            "content": (
+                "Tool call not executed: this is a mastery turn and that tool is "
+                "not on its surface. Use mastery_status to see the current action."
+            ),
+        }
+        for call in blocked_calls
     )
     return outcome
 

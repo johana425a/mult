@@ -108,6 +108,18 @@ class QuestionContractTests(unittest.TestCase):
         self.assertIn("already open", result.content)
         self.assertIn("no second card", result.content)
 
+    def test_phage_titre_question_names_an_entity(self):
+        result = validate_question(
+            prompt="下列关于噬菌体效价与噬菌斑的叙述，正确的是",
+            question_type="choice",
+            options=[
+                {"label": "A", "body": "噬菌斑可用于计数噬菌体"},
+                {"label": "B", "body": "效价单位是 CFU/mL"},
+            ],
+            expected="A",
+        )
+        self.assertTrue(result.ok, result.issues)
+
     def test_non_next_kp_is_refused(self):
         refused = _next_kp_refusal(
             {
