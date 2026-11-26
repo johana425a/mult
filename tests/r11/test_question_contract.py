@@ -16,6 +16,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
 from deeptutor.capabilities.mastery.loop import _looks_like_plain_choice_quiz  # noqa: E402
+from deeptutor.capabilities.mastery.tools import review_card_contract_error  # noqa: E402
 from deeptutor.capabilities.mastery.tools import split_rubric_points  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _restate_needs_context  # noqa: E402
@@ -87,6 +88,14 @@ class QuestionContractTests(unittest.TestCase):
             "请直接回复所选字母。"
         )
         self.assertTrue(_looks_like_plain_choice_quiz(text))
+
+    def test_review_quiz_requires_choice_and_real_key(self):
+        self.assertIsNotNone(
+            review_card_contract_error("short", "（沿用原题的标准答案）", "review")
+        )
+        self.assertIsNotNone(review_card_contract_error("short", "A", "review"))
+        self.assertIsNone(review_card_contract_error("choice", "A", "review"))
+        self.assertIsNone(review_card_contract_error("short", "x", "study"))
 
     def test_rubric_points_split_covered_and_missing(self):
         covered, missing = split_rubric_points(

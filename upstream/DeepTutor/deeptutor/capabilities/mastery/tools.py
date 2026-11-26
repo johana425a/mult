@@ -253,6 +253,29 @@ def _normalize_lead_in(raw_value: Any) -> tuple[str, str | None]:
     return text, None
 
 
+def review_card_contract_error(
+    question_type: str, expected: str, mode: str
+) -> str | None:
+    """Review cards must be real choices with a real key."""
+    placeholder = any(
+        marker in expected
+        for marker in ("沿用原题", "原题答案", "同上", "见原题", "原题的标准答案")
+    )
+    if placeholder:
+        return (
+            "mastery_quiz expected_answer is a placeholder. Supply the actual "
+            "correct option label and its body; do not reuse an old question "
+            "without its options."
+        )
+    if normalize_mode(mode) == "review" and question_type != "choice":
+        return (
+            "A review quiz must be a choice question with options. Pose it with "
+            "question_type='choice', at least two options, and expected_answer "
+            "set to one option label."
+        )
+    return None
+
+
 def split_rubric_points(points: str) -> tuple[list[str], list[str]]:
     """Read ``point | correct/partial/wrong | correction`` lines."""
     covered: list[str] = []
@@ -1620,6 +1643,11 @@ class MasteryQuizTool(BaseTool):
         key_error = _key_consistency_error(expected, options, str(kwargs.get("explanation") or ""))
         if key_error:
             return ToolResult(content=key_error, success=False)
+        contract_error = review_card_contract_error(
+            q_type, expected, str(kwargs.get("_mastery_session_mode") or "")
+        )
+        if contract_error:
+            return ToolResult(content=contract_error, success=False)
         if q_type == "choice":
             from deeptutor.learning.question_contract import (
                 record_rejection,
