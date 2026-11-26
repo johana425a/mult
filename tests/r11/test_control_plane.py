@@ -348,6 +348,23 @@ class ControlPlaneTests(unittest.TestCase):
         state = build_state(progress("memory", mastered=False), mode="review")
         self.assertNotEqual(state.pending_action, "ack_review")
 
+    def test_assess_keeps_its_objective(self):
+        p = progress("concept")
+        p.control_state = "assess"
+        p.focus_objective_id = "k1"
+        state = build_state(p)
+        self.assertEqual(state.state_id, "assess")
+        self.assertEqual(state.objective_id, "k1")
+
+    def test_restate_keeps_its_objective(self):
+        p = progress("concept")
+        p.control_state = "study_restate"
+        p.focus_objective_id = "k1"
+        state = build_state(p)
+        self.assertEqual(state.state_id, "study_restate")
+        self.assertEqual(state.objective_id, "k1")
+        self.assertEqual(state.pending_action, "restate")
+
     def test_memory_study_restate_is_stale(self):
         p = progress("memory")
         p.control_state = "study_restate"

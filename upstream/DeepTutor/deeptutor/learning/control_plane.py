@@ -331,14 +331,21 @@ def build_state(
         if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not stale_restate and not (
             persisted == "module_summary" and mode != "study"
         ):
+            objective_id = ""
+            if persisted in {"study_restate", "wrong_reteach", "micro_drill", "assess"}:
+                objective_id = str(
+                    getattr(progress, "focus_objective_id", "") or ""
+                )
             return ControlState(
                 persisted,
                 mode,
-                "",
+                objective_id,
                 STATE_ACTIONS[persisted][0],
                 STATE_ACTIONS[persisted],
                 objective_name=_objective_name(
-                    progress, str(getattr(progress, "focus_objective_id", "") or "")
+                    progress,
+                    objective_id
+                    or str(getattr(progress, "focus_objective_id", "") or ""),
                 ),
             )
 
