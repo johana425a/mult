@@ -1097,6 +1097,9 @@ export function MasteryStudy({
                         sendMessage(t('Please review assessment {{questionId}} against its original source evidence. If it is unsupported, invalidate it and recompute learning state. Do not grant mastery merely because I challenged it.', { questionId }));
                         return true;
                       }}
+                      suppressMasteryQuestionId={
+                        pendingQuestion?.question_id
+                      }
                       onPreviewAttachment={handlePreviewMessageAttachment}
                       onConfirmOutline={confirmResearchOutline}
                       onLoadMessageTrace={(messageId) =>

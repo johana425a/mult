@@ -651,6 +651,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   onAnswerMasteryQuestion,
   onSkipMasteryQuestion,
   onChallengeMasteryQuestion,
+  suppressMasteryQuestionId,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -720,6 +721,8 @@ export const AssistantMessage = memo(function AssistantMessage({
     questionId: string,
   ) => void | boolean | Promise<void | boolean>;
   onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
+  /** The snapshot owns the open card; suppress the event copy with this id. */
+  suppressMasteryQuestionId?: string;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -798,6 +801,11 @@ export const AssistantMessage = memo(function AssistantMessage({
     () => extractMasteryQuestion(msg.events),
     [msg.events],
   );
+  const visibleMasteryQuestion =
+    latestMasteryQuestion &&
+    latestMasteryQuestion.questionId !== suppressMasteryQuestionId
+      ? latestMasteryQuestion
+      : null;
   // ``false`` — never a silent no-op — so a card with nowhere to send its
   // answer reopens instead of spinning forever. See ``submitUserReply``.
   const submitReply = useCallback(
@@ -1195,7 +1203,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : block.kind === "card" ? (
             block.segment.kind === "mastery_question" ? (
               <div key={block.key}>
-                {renderMasteryCard(block.segment.question)}
+                {block.segment.question.questionId ===
+                suppressMasteryQuestionId
+                  ? null
+                  : renderMasteryCard(block.segment.question)}
               </div>
             ) : block.segment.kind === "mastery_explain" ? (
               // A plain block, not a card: the learner answers it in their own
@@ -1260,12 +1271,12 @@ export const AssistantMessage = memo(function AssistantMessage({
           card below the body. The default branch inlines it via
           ``messageSegments``; the research branch renders its own card
           above the outline editor — both skip this fallback. */}
-      {!outlinePreview && !hasInlineCards && latestMasteryQuestion
-        ? renderMasteryCard(latestMasteryQuestion)
+      {!outlinePreview && !hasInlineCards && visibleMasteryQuestion
+        ? renderMasteryCard(visibleMasteryQuestion)
         : null}
       {!outlinePreview &&
       !hasInlineCards &&
-      !latestMasteryQuestion &&
+      !visibleMasteryQuestion &&
       askUserPayload ? (
         <AskUserOptions data={askUserPayload} onSubmit={submitReply} />
       ) : null}
@@ -2040,6 +2051,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onAnswerMasteryQuestion,
   onSkipMasteryQuestion,
   onChallengeMasteryQuestion,
+  suppressMasteryQuestionId,
   showModeBadge = true,
   onLoadMessageTrace,
   onReleaseMessageTrace,
@@ -2098,6 +2110,8 @@ export const ChatMessageList = memo(function ChatMessageList({
     questionId: string,
   ) => void | boolean | Promise<void | boolean>;
   onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
+  /** The snapshot owns the open card; suppress the event copy with this id. */
+  suppressMasteryQuestionId?: string;
   /** Names of KBs confirmed to exist. Omitted when the KB list is unavailable. */
   availableKbNames?: Set<string>;
   /** Qualified KB ref -> display name, from the same catalog the composer
@@ -2435,6 +2449,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onAnswerMasteryQuestion={onAnswerMasteryQuestion}
                 onSkipMasteryQuestion={onSkipMasteryQuestion}
                 onChallengeMasteryQuestion={onChallengeMasteryQuestion}
+                suppressMasteryQuestionId={suppressMasteryQuestionId}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
