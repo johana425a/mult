@@ -490,6 +490,13 @@ def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> d
         payload["pending_question"] = public_pending_question(
             active_interaction.question
         ).to_dict()
+        if (
+            mode == "review"
+            and str(payload["pending_question"].get("question_type") or "") != "choice"
+        ):
+            payload["pending_question"]["invalid_reason"] = (
+                "legacy_non_choice_review_card"
+            )
     return payload
 
 
