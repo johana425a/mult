@@ -456,7 +456,7 @@ export function MasteryStudy({
       setPendingAlreadyRendered(
         Boolean(
           document.querySelector(
-            `[data-mastery-question-id="${questionId}"]`,
+            `[data-mastery-question-id="${questionId}"]:not([data-testid="mastery-pending-fallback"])`,
           ),
         ),
       );
