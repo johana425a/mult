@@ -37,7 +37,9 @@ def has_placeholder(question: dict) -> bool:
     )
 
 
-def inspect_question(question: dict, choice_key: str, placeholder_key: str) -> None:
+def inspect_question(
+    question: dict, choice_key: str, placeholder_key: str, results: dict
+) -> None:
     if question.get("question_type") != "choice":
         return
     if len(question.get("options") or []) < 2:
@@ -56,15 +58,16 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
         conn.close()
         return {"db": str(mastery_db), "no_mastery_tables": True, "tables": sorted(tables)}
 
-    global results
     results = {
         "db": str(mastery_db),
         "history_db": str(history_db) if history_db else None,
+        "history_status": "not_given" if history_db is None else "missing",
         "choice_without_options": 0,
         "placeholder_keys": 0,
         "non_choice_pending": 0,
         "card_payload_choice_without_options": 0,
         "card_payload_placeholders": 0,
+        "historical_non_choice_payloads": 0,
         "scanned_interactions": 0,
         "scanned_paths": 0,
         "scanned_card_payloads": 0,
@@ -77,7 +80,7 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
         except json.JSONDecodeError:
             continue
         inspect_question(
-            question, "choice_without_options", "placeholder_keys"
+            question, "choice_without_options", "placeholder_keys", results
         )
 
     for (raw,) in conn.execute("select state_json from mastery_paths"):
@@ -91,7 +94,7 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
             results["non_choice_pending"] += 1
         if pending:
             inspect_question(
-                pending, "choice_without_options", "placeholder_keys"
+                pending, "choice_without_options", "placeholder_keys", results
             )
     conn.close()
 
@@ -102,8 +105,9 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
             for row in hist.execute("select name from sqlite_master where type='table'")
         }
         if "turn_events" in hist_tables:
+            results["history_status"] = "scanned"
             for (raw,) in hist.execute(
-                "select metadata_json from turn_events where metadata_json like '%mastery_question%'"
+                "select metadata_json from turn_events where metadata_json like '%mastery_%'"
             ):
                 try:
                     meta = json.loads(raw or "{}")
@@ -118,11 +122,16 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
                 if not question:
                     continue
                 results["scanned_card_payloads"] += 1
+                if question.get("question_type") != "choice":
+                    results["historical_non_choice_payloads"] += 1
                 inspect_question(
                     question,
                     "card_payload_choice_without_options",
                     "card_payload_placeholders",
+                    results,
                 )
+        else:
+            results["history_status"] = "no_turn_events"
         hist.close()
     return results
 
