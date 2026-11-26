@@ -419,6 +419,88 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(store.tx.touches, 0)
         self.assertEqual(progress.control_state, "study_quiz")
 
+    def test_expired_lease_is_reclaimed_then_retried(self):
+        import asyncio
+        from deeptutor.app.service import TurnApplicationService
+        from deeptutor.services.session.protocol import ActiveTurnConflict
+
+        class Store:
+            def __init__(self):
+                self.transitions = 0
+                self.events = 0
+
+            async def reserve_submission(self, submission_id, digest, session_id):
+                return "session-1"
+
+            async def submission_turn(self, submission_id):
+                return None
+
+            async def list_active_turns(self, session_id):
+                return [{"id": "blocked-turn"}]
+
+            async def get_turn(self, turn_id):
+                return {
+                    "id": turn_id,
+                    "status": "running",
+                    "session_id": "session-1",
+                    "fencing_token": 7,
+                }
+
+            async def transition_turn(self, *args, **kwargs):
+                self.transitions += 1
+                return True
+
+            async def append_events(self, *args, **kwargs):
+                self.events += 1
+
+            async def update_session_preferences(self, *args, **kwargs):
+                return None
+
+        class Runtime:
+            def __init__(self):
+                self.calls = 0
+
+            async def start_turn(self, payload):
+                self.calls += 1
+                if self.calls == 1:
+                    raise ActiveTurnConflict("session busy")
+                return {"id": "session-1"}, {
+                    "id": "turn-2",
+                    "status": "completed",
+                    "session_id": "session-1",
+                }
+
+        class Provider:
+            def get(self):
+                return store
+
+        class Registry:
+            def get(self, _store):
+                return runtime
+
+        class Coordinator:
+            async def get_lease(self, turn_id):
+                return None
+
+            async def publish_event(self, turn_id, event):
+                return None
+
+        store = Store()
+        runtime = Runtime()
+        service = TurnApplicationService(Provider(), Registry(), Coordinator())
+        payload = {
+            "content": "answer A",
+            "client_submission_id": "sub-expired",
+            "capability": "mastery_path",
+        }
+        _session, turn = asyncio.run(
+            service.start_turn.__wrapped__(service, dict(payload))
+        )
+        self.assertEqual(runtime.calls, 2)
+        self.assertEqual(turn["id"], "turn-2")
+        self.assertEqual(store.transitions, 1)
+        self.assertEqual(store.events, 1)
+
     def test_active_turn_conflict_with_live_lease_is_not_reclaimed(self):
         import asyncio
         from deeptutor.app.service import TurnApplicationService
