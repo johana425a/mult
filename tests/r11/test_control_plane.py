@@ -502,6 +502,7 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(first[1]["id"], "turn-1")
         self.assertEqual(second[1]["id"], "turn-1")
         self.assertEqual(store.reserved, 2)
+        self.assertEqual(runtime.calls, 2)
 
     def test_expired_lease_is_reclaimed_then_retried(self):
         import asyncio
