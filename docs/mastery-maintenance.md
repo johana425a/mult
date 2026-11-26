@@ -68,6 +68,18 @@ Audit failure taxonomy:
   --since-days 7 --max-failed 0
 ```
 
+Audit idempotency:
+
+```powershell
+& "python" `
+  scripts\audit_attempt_idempotency.py `
+  "<workspace>\.deeptutor\data\user\chat_history.db" `
+  "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3"
+```
+
+`orphan_submissions` above zero means a reservation never got a turn. It is
+reported, not auto-deleted.
+
 `--fail-on CODE` turns a specific code (or its mapped family) into a gate.
 
 Read:
