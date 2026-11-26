@@ -738,6 +738,7 @@ class ControlPlaneTests(unittest.TestCase):
         import asyncio
         import sqlite3
         import tempfile
+        import threading
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
         from deeptutor.services.session.sqlite_store import SQLiteSessionStore
@@ -745,8 +746,11 @@ class ControlPlaneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "chat.db"
             stores = [SQLiteSessionStore(db), SQLiteSessionStore(db)]
+            barrier = threading.Barrier(2)
 
             def reserve(store):
+                barrier.wait(timeout=5)
+
                 async def go():
                     return await store.reserve_submission("sub-cross", "digest", None)
 
@@ -759,8 +763,10 @@ class ControlPlaneTests(unittest.TestCase):
             count = conn.execute(
                 "select count(*) from turn_submissions where client_submission_id='sub-cross'"
             ).fetchone()[0]
+            sessions = conn.execute("select count(*) from sessions").fetchone()[0]
             conn.close()
             self.assertEqual(count, 1)
+            self.assertEqual(sessions, 1)
 
     def test_submission_id_is_reserved_once(self):
         import asyncio
