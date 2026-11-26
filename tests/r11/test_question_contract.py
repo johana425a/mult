@@ -16,6 +16,7 @@ from deeptutor.learning.question_contract import (  # noqa: E402
 )
 from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
 from deeptutor.capabilities.mastery.loop import _looks_like_plain_choice_quiz  # noqa: E402
+from deeptutor.capabilities.mastery.tools import choice_shape_error  # noqa: E402
 from deeptutor.capabilities.mastery.tools import review_card_contract_error  # noqa: E402
 from deeptutor.capabilities.mastery.tools import split_rubric_points  # noqa: E402
 from deeptutor.capabilities.mastery.tools import _card_already_result  # noqa: E402
@@ -88,6 +89,16 @@ class QuestionContractTests(unittest.TestCase):
             "请直接回复所选字母。"
         )
         self.assertTrue(_looks_like_plain_choice_quiz(text))
+
+    def test_choice_shape_requires_options_and_matching_key(self):
+        options = [
+            {"label": "A", "body": "甲"},
+            {"label": "B", "body": "乙"},
+        ]
+        self.assertIsNone(choice_shape_error(options, "B"))
+        self.assertIsNotNone(choice_shape_error(options, "C"))
+        self.assertIsNotNone(choice_shape_error(options[:1], "A"))
+        self.assertIsNotNone(choice_shape_error([], "A"))
 
     def test_lowercase_choice_key_grades_correctly(self):
         from deeptutor.learning.grading import grade_answer
