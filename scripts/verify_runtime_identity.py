@@ -100,12 +100,9 @@ def main() -> int:
     if "--db" in sys.argv:
         index = sys.argv.index("--db")
         if index + 1 >= len(sys.argv):
-            print("schema: FAIL (--db needs a path)")
-            schema_failed = True
-            failed = True
-            db_path = None
-        else:
-            db_path = Path(sys.argv[index + 1])
+            print("schema: FAIL (--db needs a path)", file=sys.stderr)
+            return 2
+        db_path = Path(sys.argv[index + 1])
         if db_path is not None and not db_path.exists():
             print(f"schema: FAIL (missing {db_path})")
             schema_failed = True
