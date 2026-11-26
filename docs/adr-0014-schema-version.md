@@ -1,4 +1,4 @@
-# ADR 0014: Mastery schema versions use PRAGMA user_version
+# ADR 0014: Mastery schema state is the migration ledger
 
 - Status: accepted
 - Date: 2026-11-26
@@ -6,33 +6,37 @@
 
 ## Context
 
-The mastery store initializes tables with `CREATE TABLE IF NOT EXISTS` and has
-no recorded schema version. `PRAGMA user_version` is 0 on every workspace, so
-the runtime identity check cannot tell whether a workspace was opened by an
-older build.
+The mastery store already records applied schema steps in:
+
+```sql
+mastery_schema_migrations(name TEXT PRIMARY KEY, applied_at REAL NOT NULL)
+```
+
+The current step is `learning_evidence_projection_v1`. There is no separate
+`PRAGMA user_version`, and adding one would create a second source of truth.
 
 ## Decision
 
-1. `mastery.sqlite3` records its schema generation in `PRAGMA user_version`.
-2. Generation 2 is the current floor (the state stored in `state_json` after
-   the single-owner and card-contract changes).
-3. Schema initialization sets the version only when it is 0; it never lowers a
-   higher value.
-4. A migration step may raise the version; a lower version than the runtime
-   floor is a hard failure in the identity check.
-5. `verify_runtime_identity.py` can accept a mastery database path and compare
-   `user_version` with the floor.
+1. `mastery_schema_migrations` is the schema-state source of truth.
+2. A workspace is current when it contains every required step name.
+3. The required set starts with:
+
+```text
+learning_evidence_projection_v1
+```
+
+4. New schema changes append a step; they never rewrite history.
+5. `verify_runtime_identity.py` accepts a mastery database path and checks the
+   required rows read-only. A missing table or step is a hard failure.
 
 ## Consequences
 
-- A workspace opened by an old build is detectable.
-- Rolling back to an older build against a newer workspace fails loudly.
-- New schema changes must bump the version and add a migration step.
-- The identity script stays read-only; it never writes the version.
+- The identity check can see schema drift per workspace.
+- Rolling back to a build that does not know a newer step fails loudly.
+- No second version counter to keep in sync.
 
 ## Rejected alternatives
 
-- A metadata table: another table to keep in sync, and `user_version` is the
-  SQLite-native place for exactly this.
-- Infer the version from columns: ambiguous after every additive change.
-- No version: the current state, where identity cannot see schema drift.
+- `PRAGMA user_version`: a second counter beside the ledger.
+- Infer from columns: ambiguous after additive changes.
+- No check: the current state, where identity cannot see schema drift.

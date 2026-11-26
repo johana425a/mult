@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -95,6 +96,42 @@ def main() -> int:
         failed = True
         frontend_failed = True
 
+    schema_failed = False
+    if "--db" in sys.argv:
+        index = sys.argv.index("--db")
+        db_path = Path(sys.argv[index + 1])
+        if not db_path.exists():
+            print(f"schema: FAIL (missing {db_path})")
+            schema_failed = True
+        else:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "select name from sqlite_master where type='table'"
+                )
+            }
+            required = {"learning_evidence_projection_v1"}
+            if "mastery_schema_migrations" not in tables:
+                print("schema: FAIL (no mastery_schema_migrations)")
+                schema_failed = True
+            else:
+                applied = {
+                    row[0]
+                    for row in conn.execute(
+                        "select name from mastery_schema_migrations"
+                    )
+                }
+                missing = sorted(required - applied)
+                print(f"schema: applied={sorted(applied)}")
+                if missing:
+                    print(f"schema: FAIL missing={missing}")
+                    schema_failed = True
+                else:
+                    print("schema: PASS")
+            conn.close()
+        failed = failed or schema_failed
+
     if "--no-strict" not in sys.argv:
         packages = COPIES[1].parent
         code = (
@@ -121,6 +158,7 @@ def main() -> int:
         print(
             f"failed: hash={hash_failures} "
             f"frontend={1 if frontend_failed else 0} "
+            f"schema={1 if schema_failed else 0} "
             f"backend_order={1 if backend_failed else 0}"
         )
     return 1 if failed else 0
