@@ -1194,6 +1194,9 @@ class SQLiteSessionStore:
             # #1793: bind a first submission and its conversation atomically,
             # before the transport can lose the SESSION acknowledgement.
             conn.execute("BEGIN IMMEDIATE")
+            # IMMEDIATE + busy_timeout serializes "no prior row -> insert".
+            # A deferred transaction lets two writers pass the SELECT and one
+            # fail with "database is locked"; do not weaken this.
             prior = conn.execute(
                 "SELECT * FROM turn_submissions WHERE client_submission_id = ?", (submission_id,)
             ).fetchone()
