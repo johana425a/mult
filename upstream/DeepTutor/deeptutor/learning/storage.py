@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 
 _schema_lock = threading.RLock()
 _initialized_db_paths: set[Path] = set()
+_KNOWN_SCHEMA_MIGRATIONS = {"learning_evidence_projection_v1"}
 _T = TypeVar("_T")
 _ACTIVE_INTERACTION_STATES = (
     InteractionStatus.REGISTERED.value,
@@ -563,6 +564,18 @@ class LearningStore:
                             float(row["created_at"]),
                             float(row["updated_at"]),
                         ),
+                    )
+                applied_migrations = {
+                    str(row["name"])
+                    for row in conn.execute(
+                        "SELECT name FROM mastery_schema_migrations"
+                    )
+                }
+                unknown_migrations = applied_migrations - _KNOWN_SCHEMA_MIGRATIONS
+                if unknown_migrations:
+                    raise RuntimeError(
+                        "Mastery schema is newer than this build: "
+                        + ", ".join(sorted(unknown_migrations))
                     )
                 migration = "learning_evidence_projection_v1"
                 already_applied = conn.execute(

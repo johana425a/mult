@@ -63,7 +63,6 @@ P5 observability               done: card drift, failure taxonomy, health check
 ```text
 browser E2E for snapshot card suppression
 answer-path idempotency is inherited from start-turn, not tested at the card
-unknown schema steps do not fail loudly in every code path
 ```
 
 Fixed on 2026-11-26 and re-verified:
