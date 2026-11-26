@@ -56,6 +56,15 @@ def main() -> int:
             return 2
 
     results: list[tuple[str, bool]] = []
+    skipped: list[str] = []
+    if not db and not history:
+        print(
+            "usage: mastery_health.py [--db mastery.sqlite3] [--history chat_history.db]\n"
+            "give at least one database; tests alone are not a health check",
+            file=sys.stderr,
+        )
+        return 2
+
     for test in TESTS:
         results.append((test.name, run(test.name, [sys.executable, str(test)])))
 
@@ -74,6 +83,8 @@ def main() -> int:
                 ),
             )
         )
+    else:
+        skipped.append("card drift (needs --db and --history)")
     if history:
         results.append(
             (
@@ -84,10 +95,14 @@ def main() -> int:
                 ),
             )
         )
+    else:
+        skipped.append("failure taxonomy (needs --history)")
 
     print("\n== summary ==")
     for label, ok in results:
         print(f"{label}: {'PASS' if ok else 'FAIL'}")
+    for label in skipped:
+        print(f"{label}: SKIP")
     return 0 if all(ok for _, ok in results) else 1
 
 
