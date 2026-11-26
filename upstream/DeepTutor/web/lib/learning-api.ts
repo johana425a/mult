@@ -414,10 +414,15 @@ export async function setReviewFocus(bookId: string, objectiveId: string, worksp
 }
 
 /** Drop an outstanding question, keeping every mastery level already earned. */
-export async function skipPendingQuestion(bookId: string, workspaceId?: string) {
-  const scope = workspaceId
-    ? `?dt_workspace=${encodeURIComponent(workspaceId)}`
-    : "";
+export async function skipPendingQuestion(
+  bookId: string,
+  workspaceId?: string,
+  mode?: string,
+) {
+  const params = new URLSearchParams();
+  if (workspaceId) params.set("dt_workspace", workspaceId);
+  if (mode) params.set("mode", mode);
+  const scope = params.size ? `?${params.toString()}` : "";
   const res = await apiFetch(
     apiUrl(
       `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/skip-question${scope}`,
