@@ -419,6 +419,58 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(store.tx.touches, 0)
         self.assertEqual(progress.control_state, "study_quiz")
 
+    def test_active_turn_conflict_with_live_lease_is_not_reclaimed(self):
+        import asyncio
+        from deeptutor.app.service import TurnApplicationService
+        from deeptutor.services.session.protocol import ActiveTurnConflict
+
+        class Store:
+            async def reserve_submission(self, submission_id, digest, session_id):
+                return "session-1"
+
+            async def submission_turn(self, submission_id):
+                return None
+
+            async def list_active_turns(self, session_id):
+                return [{"id": "blocked-turn"}]
+
+            async def get_session(self, session_id):
+                return {"id": session_id}
+
+        class Runtime:
+            def __init__(self):
+                self.calls = 0
+
+            async def start_turn(self, payload):
+                self.calls += 1
+                raise ActiveTurnConflict("session busy")
+
+        class Provider:
+            def get(self):
+                return store
+
+        class Registry:
+            def get(self, _store):
+                return runtime
+
+        class Coordinator:
+            async def get_lease(self, turn_id):
+                return object()
+
+        store = Store()
+        runtime = Runtime()
+        service = TurnApplicationService(
+            Provider(), Registry(), Coordinator()
+        )
+        payload = {
+            "content": "answer A",
+            "client_submission_id": "sub-conflict",
+            "capability": "mastery_path",
+        }
+        with self.assertRaises(ActiveTurnConflict):
+            asyncio.run(service.start_turn.__wrapped__(service, dict(payload)))
+        self.assertEqual(runtime.calls, 1)
+
     def test_start_turn_replay_returns_the_original_turn(self):
         import asyncio
         from deeptutor.app.service import TurnApplicationService
