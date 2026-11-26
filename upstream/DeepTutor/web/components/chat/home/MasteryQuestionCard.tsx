@@ -188,7 +188,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   }, [freeSelected]);
 
   const hasChoices = question.options.length > 0;
-  const usesFreeText = freeSelected || !hasChoices;
+  const brokenChoice = question.questionType === "choice" && !hasChoices;
+  const usesFreeText = freeSelected || (!hasChoices && !brokenChoice);
   const answer = usesFreeText ? freeText.trim() : picked;
   // Skipping settles the card exactly as answering does: the engine closed the
   // question, so there is nothing left on it to send.
@@ -274,6 +275,30 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     ? "先复习这一项。"
     : "Let's review this one.";
   const leadInText = question.leadIn || (question.leadInVersion === 1 ? fallbackLeadIn : "");
+
+  if (brokenChoice) {
+    const zh = i18n.language?.toLowerCase().startsWith("zh");
+    return (
+      <div
+        data-mastery-grade-card="true"
+        className="my-3 rounded-md border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2.5"
+      >
+        <div className="text-[13px] text-[var(--foreground)]">
+          {zh ? "这张题卡缺少选项，无法作答。" : "This question card has no options."}
+        </div>
+        {onSkip ? (
+          <button
+            type="button"
+            onClick={handleSkip}
+            disabled={locked}
+            className="mt-2 rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--accent)]"
+          >
+            {zh ? "重新出题" : "Generate another question"}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <>
