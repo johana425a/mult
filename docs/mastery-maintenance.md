@@ -39,12 +39,20 @@ when deliberately diagnosing an import path.
 5. Review the latest error-test reports for NOT RUN items
 ```
 
-Audit:
+Audit card drift:
 
 ```powershell
 & "python" `
   scripts\audit_mastery_cards.py `
   "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3" `
+  "<workspace>\.deeptutor\data\user\chat_history.db"
+```
+
+Audit failure taxonomy:
+
+```powershell
+& "python" `
+  scripts\audit_turn_failures.py `
   "<workspace>\.deeptutor\data\user\chat_history.db"
 ```
 
