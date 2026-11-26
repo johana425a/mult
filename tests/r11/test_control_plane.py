@@ -447,7 +447,7 @@ class ControlPlaneTests(unittest.TestCase):
             async def start_turn(self, payload):
                 self.calls += 1
                 turn = {
-                    "id": "turn-1",
+                    "id": f"turn-{self.calls}",
                     "status": "completed",
                     "session_id": "session-1",
                 }
@@ -482,11 +482,15 @@ class ControlPlaneTests(unittest.TestCase):
         async def run():
             first = await service.start_turn.__wrapped__(service, dict(payload))
             second = await service.start_turn.__wrapped__(service, dict(payload))
-            return first, second
+            store.prior = {"id": "failed-turn", "status": "failed", "session_id": "session-1"}
+            third = await service.start_turn.__wrapped__(service, dict(payload))
+            return first, second, third
 
-        first, second = asyncio.run(run())
-        self.assertEqual(runtime.calls, 1)
+        first, second, third = asyncio.run(run())
+        self.assertEqual(runtime.calls, 2)
+        self.assertEqual(first[1]["id"], "turn-1")
         self.assertEqual(first[1]["id"], second[1]["id"])
+        self.assertEqual(third[1]["id"], "turn-2")
 
     def test_submission_id_is_reserved_once(self):
         import asyncio
