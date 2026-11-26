@@ -53,8 +53,11 @@ Audit failure taxonomy:
 ```powershell
 & "E:\TEST\DeepSteam\runtime\python\python.exe" `
   scripts\audit_turn_failures.py `
-  "<workspace>\.deeptutor\data\user\chat_history.db"
+  "<workspace>\.deeptutor\data\user\chat_history.db" `
+  --since-days 7 --max-failed 0
 ```
+
+`--fail-on CODE` turns a specific code (or its mapped family) into a gate.
 
 Read:
 
