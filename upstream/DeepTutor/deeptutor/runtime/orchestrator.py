@@ -66,7 +66,7 @@ def should_retry_provider(exc: Exception, context: Any, attempts: int) -> bool:
     try:
         state = context.extension("mastery")
     except Exception:
-        return True
+        return False
     return not any(
         state.get(key)
         for key in (

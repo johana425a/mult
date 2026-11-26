@@ -367,6 +367,24 @@ class ControlPlaneTests(unittest.TestCase):
         transient.partial_response = False
         state["card_posted"] = True
         self.assertFalse(should_retry_provider(transient, context, 1))
+        for key in (
+            "card_tool_used",
+            "quiz_awaiting_grade",
+            "grade_graded",
+            "assessed_turn",
+        ):
+            state = {key: True}
+            context = SimpleNamespace(extension=lambda name: state)
+            self.assertFalse(should_retry_provider(transient, context, 1), key)
+
+        def broken(name):
+            raise RuntimeError("no extension")
+
+        self.assertFalse(
+            should_retry_provider(
+                transient, SimpleNamespace(extension=broken), 1
+            )
+        )
 
     def test_assess_keeps_its_objective(self):
         p = progress("concept")
