@@ -1599,6 +1599,8 @@
   "guidedLearning.errors.cardFailed": "这次题目没有成功生成，请点重试。",
   "guidedLearning.errors.budget": "本轮操作过多，已停止。请重试。",
   "guidedLearning.errors.unavailable": "执行服务暂时不可用，请稍后重试。",
+  "guidedLearning.errors.providerUnavailable": "模型服务未完成请求，请检查网络或账号后重试。",
+  "guidedLearning.errors.providerRejected": "这次请求被模型服务判为无效，重试无效；请新建会话继续。",
   "guidedLearning.errors.generic": "这次没有完成，请重试。",
   "guidedLearning.missing": "还差这几点",
   "guidedLearning.description": "结合间隔复习的结构化掌握式学习",

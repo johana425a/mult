@@ -1381,6 +1381,32 @@ class TurnExecutor:
             failure_code = str(getattr(exc, "error_code", "") or "")
             retryable_attr = getattr(exc, "retryable", None)
             retryable = retryable_attr if isinstance(retryable_attr, bool) else False
+            error_text = str(exc)
+            type_name = type(exc).__name__
+            if not failure_code and (
+                "InternalServerError" in type_name
+                or "Error code: 502" in error_text
+                or "status_code=502" in error_text
+            ):
+                rejected = (
+                    "INVALID_REQUEST" in error_text
+                    or "invalid_request" in error_text.lower()
+                )
+                if rejected:
+                    failure_code = "provider_rejected"
+                    retryable = False
+                    error_text = (
+                        "The model provider rejected this request as invalid. "
+                        "Retrying the same request will not help; start a new "
+                        "conversation or include this session id in a report."
+                    )
+                else:
+                    failure_code = "provider_unavailable"
+                    retryable = True
+                    error_text = (
+                        "The model provider did not complete this request. "
+                        "Check the connection and account status, then retry."
+                    )
             resolved_failure_code = failure_code or "internal_error"
             resolved_retryable = retryable if failure_code else True
             if stream_done_sent:
@@ -1399,7 +1425,7 @@ class TurnExecutor:
                     await self._transition_execution(
                         execution,
                         "failed",
-                        str(exc),
+                        error_text,
                         failure_code=resolved_failure_code,
                         retryable=resolved_retryable,
                     )

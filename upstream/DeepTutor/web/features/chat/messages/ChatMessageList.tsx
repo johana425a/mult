@@ -2000,6 +2000,12 @@ function turnErrorKey(error: string): string {
   if (value.includes("CAPABILITY_FINISH_REJECTED")) {
     return "guidedLearning.errors.cardFailed";
   }
+  if (value.includes("rejected this request as invalid")) {
+    return "guidedLearning.errors.providerRejected";
+  }
+  if (value.includes("did not complete this request")) {
+    return "guidedLearning.errors.providerUnavailable";
+  }
   if (value.includes("TOOL_BUDGET")) {
     return "guidedLearning.errors.budget";
   }
@@ -2395,6 +2401,7 @@ export const ChatMessageList = memo(function ChatMessageList({
           !isStreaming &&
           isLastAssistant &&
           canResendLastTurn &&
+          (!terminalError || terminalErrorRetryable) &&
           Boolean(pairedUserMessage?.requestSnapshot) &&
           Boolean(onResendLastTurn);
         const deletableTurnUserId =
@@ -2457,9 +2464,11 @@ export const ChatMessageList = memo(function ChatMessageList({
                 <div role="alert" className="mt-3 flex w-full max-w-[min(520px,90%)] items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2">
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
                   <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {terminalError?.content || (terminalError
-                      ? t("The turn was interrupted.")
-                      : t("No response was generated. Please try again."))}
+                    {terminalError?.content
+                      ? t(turnErrorKey(terminalError.content))
+                      : terminalError
+                        ? t("The turn was interrupted.")
+                        : t("No response was generated. Please try again.")}
                   </span>
                   {showRegenerate ? (
                     <button

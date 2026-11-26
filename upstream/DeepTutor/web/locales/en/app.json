@@ -1459,6 +1459,8 @@
   "guidedLearning.errors.cardFailed": "The question could not be generated. Please retry.",
   "guidedLearning.errors.budget": "This turn used too many steps and stopped. Please retry.",
   "guidedLearning.errors.unavailable": "The execution service is unavailable. Please retry shortly.",
+  "guidedLearning.errors.providerUnavailable": "The model provider did not complete the request. Check the network or account and retry.",
+  "guidedLearning.errors.providerRejected": "The model provider rejected this request as invalid. Retrying will not help; start a new conversation.",
   "guidedLearning.errors.generic": "This turn did not complete. Please retry.",
   "guidedLearning.missing": "Still missing",
   "guidedLearning.description": "Structured mastery-based learning with spaced repetition",
