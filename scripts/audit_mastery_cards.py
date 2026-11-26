@@ -68,6 +68,7 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
         "card_payload_choice_without_options": 0,
         "card_payload_placeholders": 0,
         "historical_non_choice_payloads": 0,
+        "historical_short_payloads": 0,
         "scanned_interactions": 0,
         "scanned_paths": 0,
         "scanned_card_payloads": 0,
@@ -124,6 +125,8 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
                 results["scanned_card_payloads"] += 1
                 if question.get("question_type") != "choice":
                     results["historical_non_choice_payloads"] += 1
+                if question.get("question_type") == "short":
+                    results["historical_short_payloads"] += 1
                 inspect_question(
                     question,
                     "card_payload_choice_without_options",
