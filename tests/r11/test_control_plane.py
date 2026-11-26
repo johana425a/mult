@@ -734,6 +734,34 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(third[1]["id"], "turn-2")
         self.assertEqual(fourth[1]["id"], "turn-3")
 
+    def test_two_stores_reserve_the_same_submission_once(self):
+        import asyncio
+        import sqlite3
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "chat.db"
+            stores = [SQLiteSessionStore(db), SQLiteSessionStore(db)]
+
+            def reserve(store):
+                async def go():
+                    return await store.reserve_submission("sub-cross", "digest", None)
+
+                return asyncio.run(go())
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(reserve, stores))
+            self.assertEqual(len(set(results)), 1)
+            conn = sqlite3.connect(db)
+            count = conn.execute(
+                "select count(*) from turn_submissions where client_submission_id='sub-cross'"
+            ).fetchone()[0]
+            conn.close()
+            self.assertEqual(count, 1)
+
     def test_submission_id_is_reserved_once(self):
         import asyncio
         import sqlite3
