@@ -273,6 +273,15 @@ def review_card_contract_error(
             "question_type='choice', at least two options, and expected_answer "
             "set to one option label."
         )
+    if (
+        normalize_mode(mode) == "review"
+        and question_type == "choice"
+        and not re.fullmatch(r"[A-D]", str(expected).strip().upper())
+    ):
+        return (
+            "A review choice needs expected_answer to be one label, A/B/C/D only; "
+            "do not include the option body in the key."
+        )
     return None
 
 
