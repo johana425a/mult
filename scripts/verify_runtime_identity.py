@@ -42,8 +42,8 @@ def main() -> int:
 
     loaded = Path(deeptutor.__file__).resolve()
     print(f"loaded: {loaded}")
-    if str(loaded).startswith(str(SOURCE)):
-        print("FAIL: imported the source checkout, not the installed package")
+    if not any(str(loaded).startswith(str(copy)) for copy in COPIES):
+        print("FAIL: imported neither installed runtime copy")
         return 1
 
     failed = False
