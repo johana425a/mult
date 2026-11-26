@@ -389,6 +389,14 @@ class LearningStore:
         return value
 
     def _ensure_initialized(self) -> None:
+        """Validate the schema unless the database and its WAL are unchanged.
+
+        The stamp is the newest mtime of ``mastery.sqlite3`` and
+        ``mastery.sqlite3-wal``. A write from another connection touches the
+        WAL even before checkpoint, so the next construction after a write
+        revalidates. Cold validation is a few milliseconds; do not "optimize"
+        the WAL half away or the concurrent-upgrade case goes blind again.
+        """
         db_path = self.db_path.resolve()
 
         def stamp() -> float:
