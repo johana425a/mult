@@ -85,7 +85,7 @@ class ChatOrchestrator:
                 StreamEvent(
                     type=StreamEventType.DONE,
                     source="orchestrator",
-                    metadata={"status": "failed"},
+                    metadata={"status": "failed", "attempts": 1},
                 )
             )
             await bus.close()
@@ -108,7 +108,7 @@ class ChatOrchestrator:
                 StreamEvent(
                     type=StreamEventType.DONE,
                     source="orchestrator",
-                    metadata={"status": "failed"},
+                    metadata={"status": "failed", "attempts": 1},
                 )
             )
             await bus.close()
