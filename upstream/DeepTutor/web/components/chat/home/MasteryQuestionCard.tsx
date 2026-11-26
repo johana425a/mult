@@ -206,6 +206,17 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     });
   }, [locked, onSkip, question.questionId]);
 
+  const handleRetryBrokenCard = useCallback(async () => {
+    if (locked) return;
+    setSkipping(true);
+    const accepted = onSkip ? await onSkip(question.questionId) : undefined;
+    if (accepted === false) {
+      setSkipping(false);
+      return;
+    }
+    await onSubmit({ text: "请重新出一道当前考点的选择题。" });
+  }, [locked, onSkip, onSubmit, question.questionId]);
+
   const handleGlossary = useCallback(
     async (action: "use" | "keep" | "ignore", term: string, canonical: string) => {
       setGlossarySaving(true);
@@ -289,8 +300,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         {onSkip ? (
           <button
             type="button"
-            onClick={handleSkip}
-            disabled={locked}
+            onClick={handleRetryBrokenCard}
+            disabled={locked || skipping}
             className="mt-2 rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--accent)]"
           >
             {zh ? "重新出题" : "Generate another question"}
