@@ -1327,7 +1327,7 @@ async def delete_progress(book_id: str):
 
 
 @router.post("/progress/{book_id}/skip-question")
-async def skip_pending_question(book_id: str):
+async def skip_pending_question(book_id: str, mode: str = "study"):
     """Drop an outstanding question the learner can no longer answer.
 
     The narrow escape hatch for a path stalled on ``answer_pending``; unlike
@@ -1341,6 +1341,12 @@ async def skip_pending_question(book_id: str):
         progress, skipped = await asyncio.to_thread(
             LearningService(store).abandon_active_question, book_id
         )
+        if str(mode or "").strip().lower() == "review" and skipped:
+            def force_review(tx):
+                tx.progress.control_state = "review_due"
+                tx.touch()
+
+            progress = await asyncio.to_thread(store.mutate, book_id, force_review)
     return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
 
 

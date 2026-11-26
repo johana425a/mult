@@ -857,7 +857,7 @@ export function MasteryStudy({
             type="button"
             className="mt-2 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px] hover:bg-[var(--accent)]"
             onClick={() => {
-              void skipPendingQuestion(pathId)
+              void skipPendingQuestion(pathId, undefined, "review")
                 .catch(() => undefined)
                 .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
             }}
