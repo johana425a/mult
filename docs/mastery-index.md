@@ -20,7 +20,7 @@ surface.
 | Script | Purpose |
 | --- | --- |
 | `scripts/verify_runtime_identity.py` | Python hash, backend import order, frontend build, optional schema ledger |
-| `scripts/audit_mastery_cards.py` | Choice/options, placeholder, pending, and rendered-payload drift |
+| `scripts/audit_mastery_cards.py` | Choice/options/key/placeholder drift and rendered payloads |
 | `scripts/audit_turn_failures.py` | Failure codes, families, uncoded failures, time window, gates |
 | `scripts/mastery_health.py` | One command: tests + identity + both audits |
 
@@ -64,7 +64,6 @@ P5 observability               done: card drift, failure taxonomy, health check
 browser E2E for snapshot card suppression
 answer-path idempotency is inherited from start-turn, not tested at the card
 unknown schema steps do not fail loudly in every code path
-audit_mastery_cards.py does not check key-in-labels (choice_shape_error owns it)
 no_mastery_tables returns a smaller field set than the main branch
 ```
 
