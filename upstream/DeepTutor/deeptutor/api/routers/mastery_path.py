@@ -1339,14 +1339,10 @@ async def skip_pending_question(book_id: str, mode: str = "study"):
         raise HTTPException(status_code=404, detail="Progress not found")
     async with _exclusive_path_mutation(book_id):
         progress, skipped = await asyncio.to_thread(
-            LearningService(store).abandon_active_question, book_id
+            LearningService(store).abandon_active_question,
+            book_id,
+            review_reset=str(mode or "").strip().lower() == "review",
         )
-        if str(mode or "").strip().lower() == "review" and skipped:
-            def force_review(tx):
-                tx.progress.control_state = "review_due"
-                tx.touch()
-
-            progress, _ = await asyncio.to_thread(store.mutate, book_id, force_review)
     return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
 
 
