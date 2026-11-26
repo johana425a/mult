@@ -32,6 +32,13 @@ python scripts\mastery_health.py `
   --history "<workspace>\.deeptutor\data\user\chat_history.db"
 ```
 
+Browser audit (needs a live session with an open card):
+
+```powershell
+$env:MASTERY_AUDIT_URL="http://127.0.0.1:3792/learning/mastery/<path>/sessions/<session>?dt_workspace=<ws>"
+npx playwright test tests/mastery-card.audit.ts --project=ui-audit
+```
+
 ## Invariants
 
 ```text
@@ -62,7 +69,6 @@ P5 observability               done: card drift, failure taxonomy, health check
 ## Known gaps
 
 ```text
-browser E2E for snapshot card suppression
 replay of one mastery answer is not exercised end-to-end
 ```
 
