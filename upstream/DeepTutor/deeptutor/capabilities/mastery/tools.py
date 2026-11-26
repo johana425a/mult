@@ -377,14 +377,21 @@ def _normalize_explain_focus(raw_value: Any) -> tuple[list[str], str | None]:
 def choice_shape_error(
     options: list[dict[str, str]], expected_label: str
 ) -> str | None:
-    """A choice needs real options and a key that names one of them."""
+    """A choice needs real options and a key that names one of them.
+
+    Runs after ``_normalize_quiz_contract``; that normalizer owns label
+    cleanup such as turning "D. body" into "D". This check owns existence:
+    the normalized key must still name a real option.
+    """
     if len(options) < 2:
         return "A choice question needs at least two options."
     labels = {str(option.get("label") or "") for option in options}
     if expected_label not in labels:
+        available = ",".join(sorted(labels))
         return (
             f"mastery_quiz answer key ({expected_label}) is not one of the "
-            "option labels; fix the key before posing the question."
+            f"option labels (available: {available}); fix the key before "
+            "posing the question."
         )
     return None
 
