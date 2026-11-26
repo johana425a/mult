@@ -61,7 +61,24 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
     }
     if "mastery_interactions" not in tables or "mastery_paths" not in tables:
         conn.close()
-        return {"db": str(mastery_db), "no_mastery_tables": True, "tables": sorted(tables)}
+        return {
+            "db": str(mastery_db),
+            "history_db": str(history_db) if history_db else None,
+            "history_status": "not_given" if history_db is None else "missing",
+            "no_mastery_tables": True,
+            "tables": sorted(tables),
+            "choice_without_options": 0,
+            "choice_key_outside_options": 0,
+            "placeholder_keys": 0,
+            "non_choice_pending": 0,
+            "card_payload_choice_without_options": 0,
+            "card_payload_placeholders": 0,
+            "historical_non_choice_payloads": 0,
+            "historical_short_payloads": 0,
+            "scanned_interactions": 0,
+            "scanned_paths": 0,
+            "scanned_card_payloads": 0,
+        }
 
     results = {
         "db": str(mastery_db),

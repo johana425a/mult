@@ -64,7 +64,6 @@ P5 observability               done: card drift, failure taxonomy, health check
 browser E2E for snapshot card suppression
 answer-path idempotency is inherited from start-turn, not tested at the card
 unknown schema steps do not fail loudly in every code path
-no_mastery_tables returns a smaller field set than the main branch
 ```
 
 Fixed on 2026-11-26 and re-verified:
