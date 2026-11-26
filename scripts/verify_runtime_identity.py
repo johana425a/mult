@@ -91,7 +91,9 @@ def main() -> int:
             print("FAIL: frontend build and installed assets differ")
             failed = True
     else:
-        print(f"frontend: SKIP (missing {frontend})")
+        print(f"frontend: FAIL (missing {frontend})")
+        failed = True
+        frontend_failed = True
 
     if "--no-strict" not in sys.argv:
         packages = COPIES[1].parent
