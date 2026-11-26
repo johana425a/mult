@@ -89,6 +89,13 @@ class QuestionContractTests(unittest.TestCase):
         )
         self.assertTrue(_looks_like_plain_choice_quiz(text))
 
+    def test_lowercase_choice_key_grades_correctly(self):
+        from deeptutor.learning.grading import grade_answer
+
+        self.assertTrue(grade_answer("b", "B", "choice"))
+        self.assertTrue(grade_answer(" B ", "b", "choice"))
+        self.assertFalse(grade_answer("A", "B", "choice"))
+
     def test_review_quiz_requires_choice_and_real_key(self):
         self.assertIsNotNone(
             review_card_contract_error("short", "（沿用原题的标准答案）", "review")
