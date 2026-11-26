@@ -50,8 +50,9 @@ identity: installed module, matching hash, build == installed, ledger step
 ```text
 P0 single source of truth      done for the open card; history stays on events
 P1 content contract            done: type/options/key/placeholder + UI guard
-P2 idempotency                 answer inherits the start-turn submission id
-                               (not verified at the card); skip is state-idempotent
+P2 idempotency                 answer carries the start-turn submission id
+                               (verified at the card); replay not exercised;
+                               skip is state-idempotent
 P3 runtime identity            done: modules, frontend build, schema ledger
 P4 test pyramid                unit + component + manual fault injection;
                                a browser E2E for the open card is still missing
@@ -62,7 +63,7 @@ P5 observability               done: card drift, failure taxonomy, health check
 
 ```text
 browser E2E for snapshot card suppression
-answer-path idempotency is inherited from start-turn, not tested at the card
+replay of one mastery answer is not exercised end-to-end
 ```
 
 Fixed on 2026-11-26 and re-verified:
