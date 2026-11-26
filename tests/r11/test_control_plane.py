@@ -348,6 +348,27 @@ class ControlPlaneTests(unittest.TestCase):
         state = build_state(progress("memory", mastered=False), mode="review")
         self.assertNotEqual(state.pending_action, "ack_review")
 
+    def test_snapshot_card_hides_the_answer_key(self):
+        from deeptutor.learning.models import PendingOption, PendingQuestion
+        from deeptutor.learning.pending import public_pending_question
+
+        pending = PendingQuestion(
+            question_id="q1",
+            knowledge_point_id="k1",
+            prompt="下列正确的是",
+            question_type="choice",
+            expected_answer="B",
+            options=[
+                PendingOption(label="A", body="甲"),
+                PendingOption(label="B", body="乙"),
+            ],
+        )
+        public = public_pending_question(pending).to_dict()
+        self.assertEqual(public["question_id"], "q1")
+        self.assertEqual(len(public["options"]), 2)
+        self.assertNotIn("expected_answer", public)
+        self.assertNotIn("explanation", public)
+
     def test_provider_retry_gate_requires_no_side_effects(self):
         from types import SimpleNamespace
         from deeptutor.runtime.orchestrator import should_retry_provider
