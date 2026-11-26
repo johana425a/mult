@@ -93,6 +93,13 @@ def main() -> int:
     if len(sys.argv) == 3:
         result["mastery"] = audit_mastery(Path(sys.argv[2]))
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    chat = result["chat"]
+    duplicate = int(chat.get("turns_with_multiple_submissions", 0)) + int(
+        result.get("mastery", {}).get("duplicate_attempt_events", 0)
+    )
+    if duplicate:
+        print(f"GATE: duplicate idempotency violations={duplicate}")
+        return 1
     return 0
 
 
