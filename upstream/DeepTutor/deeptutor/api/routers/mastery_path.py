@@ -1346,7 +1346,7 @@ async def skip_pending_question(book_id: str, mode: str = "study"):
                 tx.progress.control_state = "review_due"
                 tx.touch()
 
-            progress = await asyncio.to_thread(store.mutate, book_id, force_review)
+            progress, _ = await asyncio.to_thread(store.mutate, book_id, force_review)
     return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
 
 
