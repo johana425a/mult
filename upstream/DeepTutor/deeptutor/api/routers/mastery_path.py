@@ -1343,7 +1343,12 @@ async def skip_pending_question(book_id: str, mode: str = "study"):
             book_id,
             review_reset=str(mode or "").strip().lower() == "review",
         )
-    return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
+    return {
+        "status": "ok",
+        "skipped": skipped,
+        "already_skipped": not skipped,
+        "path_revision": progress.version,
+    }
 
 
 @router.post("/progress/{book_id}/clear-focus")
