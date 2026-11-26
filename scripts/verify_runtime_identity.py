@@ -99,11 +99,17 @@ def main() -> int:
     schema_failed = False
     if "--db" in sys.argv:
         index = sys.argv.index("--db")
-        db_path = Path(sys.argv[index + 1])
-        if not db_path.exists():
+        if index + 1 >= len(sys.argv):
+            print("schema: FAIL (--db needs a path)")
+            schema_failed = True
+            failed = True
+            db_path = None
+        else:
+            db_path = Path(sys.argv[index + 1])
+        if db_path is not None and not db_path.exists():
             print(f"schema: FAIL (missing {db_path})")
             schema_failed = True
-        else:
+        elif db_path is not None:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             tables = {
                 row[0]
@@ -131,6 +137,8 @@ def main() -> int:
                     print("schema: PASS")
             conn.close()
         failed = failed or schema_failed
+    else:
+        print("schema: skipped (no --db)")
 
     if "--no-strict" not in sys.argv:
         packages = COPIES[1].parent
