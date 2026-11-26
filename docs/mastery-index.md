@@ -1,5 +1,7 @@
 # Mastery engineering index
 
+Last verified: 2026-11-26, reports through `mastery-health`.
+
 One page for the long-running mastery work. Read this before touching the
 surface.
 
@@ -9,7 +11,7 @@ surface.
 | --- | --- |
 | 0010 | The journey is one explicit state machine |
 | 0011 | The snapshot owns the current card |
-| 0012 | Legacy non-choice review cards are marked invalid, not mutated on read |
+| 0012 | Legacy non-choice review cards are retired on the next action |
 | 0013 | The snapshot renders the open card; events render history |
 | 0014 | Schema state is the migration ledger |
 
@@ -18,7 +20,7 @@ surface.
 | Script | Purpose |
 | --- | --- |
 | `scripts/verify_runtime_identity.py` | Python hash, backend import order, frontend build, optional schema ledger |
-| `scripts/audit_mastery_cards.py` | Choice/option/key/placeholder drift in mastery and rendered payloads |
+| `scripts/audit_mastery_cards.py` | Choice/options, placeholder, pending, and rendered-payload drift |
 | `scripts/audit_turn_failures.py` | Failure codes, families, uncoded failures, time window, gates |
 | `scripts/mastery_health.py` | One command: tests + identity + both audits |
 
@@ -48,7 +50,8 @@ identity: installed module, matching hash, build == installed, ledger step
 ```text
 P0 single source of truth      done for the open card; history stays on events
 P1 content contract            done: type/options/key/placeholder + UI guard
-P2 idempotency                 answer uses client submission id; skip is state-idempotent
+P2 idempotency                 answer inherits the start-turn submission id
+                               (not verified at the card); skip is state-idempotent
 P3 runtime identity            done: modules, frontend build, schema ledger
 P4 test pyramid                unit + component + manual fault injection;
                                a browser E2E for the open card is still missing
@@ -61,6 +64,18 @@ P5 observability               done: card drift, failure taxonomy, health check
 browser E2E for snapshot card suppression
 answer-path idempotency is inherited from start-turn, not tested at the card
 unknown schema steps do not fail loudly in every code path
+audit_mastery_cards.py does not check key-in-labels (choice_shape_error owns it)
+no_mastery_tables returns a smaller field set than the main branch
+```
+
+Fixed on 2026-11-26 and re-verified:
+
+```text
+snapshot card now carries data-mastery-question-id (f318ac2b)
+ADR 0013 no longer calls the history card read-only (f318ac2b)
+--db without a value exits 2 (cff9f04d)
+non-numeric --since-days/--max-failed exit 2 (79a45f4e)
+health check with no database exits 2 and prints SKIP lines (1c47884f)
 ```
 
 ## What never counts as PASS
