@@ -42,8 +42,13 @@ def inspect_question(
 ) -> None:
     if question.get("question_type") != "choice":
         return
-    if len(question.get("options") or []) < 2:
+    options = question.get("options") or []
+    if len(options) < 2:
         results[choice_key] += 1
+    labels = {str(option.get("label") or "") for option in options}
+    expected = str(question.get("expected_answer") or "")
+    if expected and expected not in labels:
+        results["choice_key_outside_options"] += 1
     if has_placeholder(question):
         results[placeholder_key] += 1
 
@@ -63,6 +68,7 @@ def audit(mastery_db: Path, history_db: Path | None = None) -> dict:
         "history_db": str(history_db) if history_db else None,
         "history_status": "not_given" if history_db is None else "missing",
         "choice_without_options": 0,
+        "choice_key_outside_options": 0,
         "placeholder_keys": 0,
         "non_choice_pending": 0,
         "card_payload_choice_without_options": 0,
