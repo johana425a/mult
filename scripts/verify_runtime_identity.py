@@ -69,6 +69,28 @@ def main() -> int:
         check=False,
     ).stdout.strip()
     print(f"commit: {commit or 'unknown'}")
+
+    if "--strict" in sys.argv:
+        packages = COPIES[1].parent
+        code = (
+            "import sys;"
+            f"sys.path.insert(0, {str(packages)!r});"
+            "import deeptutor;"
+            "print(deeptutor.__file__)"
+        )
+        actual = subprocess.run(
+            [sys.executable, "-I", "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        loaded_by_backend = actual.stdout.strip()
+        print(f"backend-order loaded: {loaded_by_backend}")
+        if actual.returncode != 0 or not loaded_by_backend.startswith(
+            str(COPIES[1])
+        ):
+            print("FAIL: backend sys.path order does not load deeptutor-packages")
+            failed = True
     return 1 if failed else 0
 
 
