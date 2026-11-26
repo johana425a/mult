@@ -47,6 +47,8 @@ def main() -> int:
         return 1
 
     failed = False
+    hash_failures = 0
+    backend_failed = False
     for rel in FILES:
         source = SOURCE / rel
         expected = digest(source)
@@ -56,11 +58,14 @@ def main() -> int:
             if not target.exists():
                 print(f"  MISSING {target}")
                 failed = True
+                hash_failures += 1
                 continue
             actual = digest(target)
             state = "ok" if actual == expected else "MISMATCH"
             print(f"  {state} {actual[:16]} {target}")
-            failed = failed or actual != expected
+            if actual != expected:
+                failed = True
+                hash_failures += 1
 
     commit = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
@@ -70,7 +75,7 @@ def main() -> int:
     ).stdout.strip()
     print(f"commit: {commit or 'unknown'}")
 
-    if "--strict" in sys.argv:
+    if "--no-strict" not in sys.argv:
         packages = COPIES[1].parent
         code = (
             "import sys;"
@@ -91,6 +96,12 @@ def main() -> int:
         ):
             print("FAIL: backend sys.path order does not load deeptutor-packages")
             failed = True
+            backend_failed = True
+    if failed:
+        print(
+            f"failed: hash={hash_failures} "
+            f"backend_order={1 if backend_failed else 0}"
+        )
     return 1 if failed else 0
 
 
