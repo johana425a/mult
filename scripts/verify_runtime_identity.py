@@ -75,6 +75,24 @@ def main() -> int:
     ).stdout.strip()
     print(f"commit: {commit or 'unknown'}")
 
+    frontend = DEEPSTEAM / "scripts" / "verify_frontend_sync.py"
+    frontend_failed = False
+    if frontend.exists():
+        check = subprocess.run(
+            [sys.executable, str(frontend)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for line in (check.stdout or "").strip().splitlines():
+            print(f"frontend: {line}")
+        frontend_failed = check.returncode != 0
+        if frontend_failed:
+            print("FAIL: frontend build and installed assets differ")
+            failed = True
+    else:
+        print(f"frontend: SKIP (missing {frontend})")
+
     if "--no-strict" not in sys.argv:
         packages = COPIES[1].parent
         code = (
@@ -100,6 +118,7 @@ def main() -> int:
     if failed:
         print(
             f"failed: hash={hash_failures} "
+            f"frontend={1 if frontend_failed else 0} "
             f"backend_order={1 if backend_failed else 0}"
         )
     return 1 if failed else 0
