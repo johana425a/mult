@@ -147,11 +147,12 @@ def main() -> int:
         )
         return 2
     history = Path(sys.argv[2]) if len(sys.argv) == 3 else None
-    print(
-        json.dumps(
-            audit(Path(sys.argv[1]), history), ensure_ascii=False, indent=2
-        )
-    )
+    try:
+        result = audit(Path(sys.argv[1]), history)
+    except sqlite3.Error as exc:
+        print(f"audit failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
