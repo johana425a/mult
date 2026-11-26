@@ -390,12 +390,20 @@ class LearningStore:
 
     def _ensure_initialized(self) -> None:
         db_path = self.db_path.resolve()
-        mtime = self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
+
+        def stamp() -> float:
+            values = []
+            for path in (self.db_path, self.db_path.with_name(self.db_path.name + "-wal")):
+                if path.exists():
+                    values.append(path.stat().st_mtime_ns)
+            return max(values, default=0.0)
+
+        mtime = stamp()
         if self.db_path.exists() and _initialized_db_paths.get(db_path) == mtime:
             self._initialized = True
             return
         with _schema_lock:
-            mtime = self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
+            mtime = stamp()
             if self.db_path.exists() and _initialized_db_paths.get(db_path) == mtime:
                 self._initialized = True
                 return
@@ -600,9 +608,7 @@ class LearningStore:
                     )
                 conn.commit()
             self._initialized = True
-            _initialized_db_paths[db_path] = (
-                self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
-            )
+            _initialized_db_paths[db_path] = stamp()
 
     @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
