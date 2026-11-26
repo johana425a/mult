@@ -3,6 +3,17 @@
 This is the operating loop for the mastery surface. It is not a feature
 roadmap; it is what must run after every change and on a fixed cadence.
 
+## One command
+
+```powershell
+& "E:\TEST\DeepSteam\runtime\python\python.exe" scripts\mastery_health.py `
+  --db "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3" `
+  --history "<workspace>\.deeptutor\data\user\chat_history.db"
+```
+
+Runs control tests, question-contract tests, runtime identity, card drift, and
+the 7-day failure taxonomy. Any failed step exits 1.
+
 ## Every change
 
 ```text
