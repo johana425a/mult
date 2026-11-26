@@ -1,0 +1,76 @@
+"""Print and verify the runtime identity of the installed DeepTutor.
+
+Run with the packaged runtime Python:
+
+    .\\runtime\\python\\python.exe scripts/verify_runtime_identity.py
+
+Exit code 0 means every compared Python file is byte-identical across the
+source checkout and both installed copies, and `deeptutor` resolves to the
+installed package rather than the source checkout.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEEPSTEAM = Path(os.environ.get("DEEPSTEAM_HOME", ROOT.parent / "DeepSteam"))
+SOURCE = ROOT / "upstream" / "DeepTutor" / "deeptutor"
+COPIES = [
+    DEEPSTEAM / "runtime" / "python" / "Lib" / "site-packages" / "deeptutor",
+    DEEPSTEAM / "runtime" / "deeptutor-packages" / "deeptutor",
+]
+FILES = [
+    "runtime/orchestrator.py",
+    "learning/control_plane.py",
+    "learning/service.py",
+    "capabilities/mastery/tools.py",
+    "api/routers/mastery_path.py",
+]
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
+
+
+def main() -> int:
+    import deeptutor
+
+    loaded = Path(deeptutor.__file__).resolve()
+    print(f"loaded: {loaded}")
+    if str(loaded).startswith(str(SOURCE)):
+        print("FAIL: imported the source checkout, not the installed package")
+        return 1
+
+    failed = False
+    for rel in FILES:
+        source = SOURCE / rel
+        expected = digest(source)
+        print(f"{rel}: source {expected[:16]}")
+        for copy in COPIES:
+            target = copy / rel
+            if not target.exists():
+                print(f"  MISSING {target}")
+                failed = True
+                continue
+            actual = digest(target)
+            state = "ok" if actual == expected else "MISMATCH"
+            print(f"  {state} {actual[:16]} {target}")
+            failed = failed or actual != expected
+
+    commit = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    print(f"commit: {commit or 'unknown'}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
