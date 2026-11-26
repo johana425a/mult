@@ -321,7 +321,14 @@ def build_state(
             and bool(queue_rows)
             and not has_uncovered_micro
         )
-        if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not (
+        focus_id = str(getattr(progress, "focus_objective_id", "") or "")
+        focus_type = _objective_type(progress, focus_id) if focus_id else ""
+        stale_restate = (
+            persisted == "study_restate"
+            and bool(focus_id)
+            and focus_type not in {"concept", "design"}
+        )
+        if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not stale_restate and not (
             persisted == "module_summary" and mode != "study"
         ):
             return ControlState(

@@ -142,11 +142,37 @@ class ChatOrchestrator:
             except Exception as exc:
                 status = "failed"
                 logger.error("Capability %s failed: %s", cap_name, exc, exc_info=True)
+                error_text = str(exc)
+                type_name = type(exc).__name__
                 error_metadata: dict[str, Any] = {
                     "turn_terminal": True,
                     "status": status,
                 }
                 error_code = getattr(exc, "error_code", None)
+                if not error_code and (
+                    "InternalServerError" in type_name
+                    or "Error code: 502" in error_text
+                    or "status_code=502" in error_text
+                ):
+                    rejected = (
+                        "INVALID_REQUEST" in error_text
+                        or "invalid_request" in error_text.lower()
+                    )
+                    if rejected:
+                        error_code = "provider_rejected"
+                        error_text = (
+                            "The model provider rejected this request as invalid. "
+                            "Retrying the same request will not help; start a new "
+                            "conversation or include this session id in a report."
+                        )
+                        error_metadata["retryable"] = False
+                    else:
+                        error_code = "provider_unavailable"
+                        error_text = (
+                            "The model provider did not complete this request. "
+                            "Check the connection and account status, then retry."
+                        )
+                        error_metadata["retryable"] = True
                 if isinstance(error_code, str) and error_code:
                     error_metadata["error_code"] = error_code
                 retryable = getattr(exc, "retryable", None)
@@ -161,7 +187,7 @@ class ChatOrchestrator:
                     if key in error_metadata
                 }
                 await bus.error(
-                    str(exc),
+                    error_text,
                     source=cap_name,
                     metadata=error_metadata,
                 )
