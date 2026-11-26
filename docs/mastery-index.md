@@ -73,6 +73,7 @@ P5 observability               done: card drift, failure taxonomy, health check
 replay of one mastery answer is not exercised end-to-end
 start_turn return-original branch has only reserve-level coverage
 double-click E2E is not exercised
+each workspace has two historical orphan reservations; origin unknown
 ```
 
 Fixed on 2026-11-26 and re-verified:
