@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 const url = process.env.MASTERY_AUDIT_URL;
 
 test.describe("mastery open card", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!url, "set MASTERY_AUDIT_URL to a live mastery session");
 
   test("snapshot card stays visible and does not duplicate itself", async ({
