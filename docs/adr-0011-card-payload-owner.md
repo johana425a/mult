@@ -16,10 +16,13 @@ other, so the page and the state can disagree.
 The server snapshot owns the **current** card.
 
 ```text
-GET /api/mastery-paths/state
--> control         (state, action, tools)
--> pending_question (validated public projection)
+GET /api/mastery-paths/topics/{path_id}
+-> control
+-> pending_question  (when an open card exists)
 ```
+
+`GET /api/mastery-paths/state` exposes `has_pending_question` but not the
+projection. The `/topics` payload carries the public projection.
 
 `turn_events` remains the audit log and the source for **historical** cards.
 The UI uses `pending_question` for the open question; it falls back to the
