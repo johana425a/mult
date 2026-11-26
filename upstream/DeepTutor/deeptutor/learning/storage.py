@@ -48,7 +48,7 @@ from deeptutor.services.path_service import get_path_service
 logger = logging.getLogger(__name__)
 
 _schema_lock = threading.RLock()
-_initialized_db_paths: set[Path] = set()
+_initialized_db_paths: dict[Path, float] = {}
 _KNOWN_SCHEMA_MIGRATIONS = {"learning_evidence_projection_v1"}
 _T = TypeVar("_T")
 _ACTIVE_INTERACTION_STATES = (
@@ -390,13 +390,13 @@ class LearningStore:
 
     def _ensure_initialized(self) -> None:
         db_path = self.db_path.resolve()
-        if self.db_path.exists() and (
-            getattr(self, "_initialized", False) or db_path in _initialized_db_paths
-        ):
+        mtime = self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
+        if self.db_path.exists() and _initialized_db_paths.get(db_path) == mtime:
             self._initialized = True
             return
         with _schema_lock:
-            if self.db_path.exists() and db_path in _initialized_db_paths:
+            mtime = self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
+            if self.db_path.exists() and _initialized_db_paths.get(db_path) == mtime:
                 self._initialized = True
                 return
             Path(self._root).mkdir(parents=True, exist_ok=True)
@@ -600,7 +600,9 @@ class LearningStore:
                     )
                 conn.commit()
             self._initialized = True
-            _initialized_db_paths.add(db_path)
+            _initialized_db_paths[db_path] = (
+                self.db_path.stat().st_mtime_ns if self.db_path.exists() else 0.0
+            )
 
     @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
