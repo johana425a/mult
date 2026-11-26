@@ -428,6 +428,8 @@ class ControlPlaneTests(unittest.TestCase):
             def __init__(self):
                 self.transitions = 0
                 self.events = 0
+                self.transition_args = None
+                self.append_args = None
 
             async def reserve_submission(self, submission_id, digest, session_id):
                 return "session-1"
@@ -446,12 +448,14 @@ class ControlPlaneTests(unittest.TestCase):
                     "fencing_token": 7,
                 }
 
-            async def transition_turn(self, *args, **kwargs):
+            async def transition_turn(self, turn_id, status, **kwargs):
                 self.transitions += 1
+                self.transition_args = (turn_id, status, kwargs)
                 return True
 
-            async def append_events(self, *args, **kwargs):
+            async def append_events(self, turn_id, events, **kwargs):
                 self.events += 1
+                self.append_args = (turn_id, kwargs)
 
             async def update_session_preferences(self, *args, **kwargs):
                 return None
@@ -500,6 +504,13 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(turn["id"], "turn-2")
         self.assertEqual(store.transitions, 1)
         self.assertEqual(store.events, 1)
+        turn_id, new_status, kwargs = store.transition_args
+        self.assertEqual(turn_id, "blocked-turn")
+        self.assertEqual(new_status, "failed")
+        self.assertEqual(kwargs["expected_status"], "running")
+        self.assertEqual(kwargs["fencing_token"], 7)
+        self.assertEqual(store.append_args[0], "blocked-turn")
+        self.assertEqual(store.append_args[1]["fencing_token"], 7)
 
     def test_active_turn_conflict_with_live_lease_is_not_reclaimed(self):
         import asyncio
