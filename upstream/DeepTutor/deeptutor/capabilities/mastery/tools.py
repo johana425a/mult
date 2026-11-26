@@ -374,6 +374,21 @@ def _normalize_explain_focus(raw_value: Any) -> tuple[list[str], str | None]:
     return focus, None
 
 
+def choice_shape_error(
+    options: list[dict[str, str]], expected_label: str
+) -> str | None:
+    """A choice needs real options and a key that names one of them."""
+    if len(options) < 2:
+        return "A choice question needs at least two options."
+    labels = {str(option.get("label") or "") for option in options}
+    if expected_label not in labels:
+        return (
+            f"mastery_quiz answer key ({expected_label}) is not one of the "
+            "option labels; fix the key before posing the question."
+        )
+    return None
+
+
 def _key_consistency_error(expected_label: str, options: list[dict[str, str]], explanation: str) -> str | None:
     """Reject a choice answer key that contradicts its own explanation.
 
@@ -1649,6 +1664,10 @@ class MasteryQuizTool(BaseTool):
             )
         except ValueError as exc:
             return ToolResult(content=str(exc), success=False)
+        if q_type == "choice":
+            shape_error = choice_shape_error(options, expected)
+            if shape_error:
+                return ToolResult(content=shape_error, success=False)
         key_error = _key_consistency_error(expected, options, str(kwargs.get("explanation") or ""))
         if key_error:
             return ToolResult(content=key_error, success=False)
