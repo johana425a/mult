@@ -397,6 +397,28 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(progress.control_state, "study_quiz")
         self.assertEqual(store.tx.touches, 1)
 
+        class EmptyTx(Tx):
+            def __init__(self):
+                super().__init__()
+                self.progress.pending_question = None
+
+            def abandon_active_interactions(self):
+                return 0
+
+        class EmptyStore(Store):
+            def mutate(self, book_id, fn):
+                self.tx = EmptyTx()
+                result = fn(self.tx)
+                return self.tx.progress, result
+
+        store = EmptyStore()
+        progress, skipped = LearningService(store).abandon_active_question(
+            "b1", review_reset=True
+        )
+        self.assertFalse(skipped)
+        self.assertEqual(store.tx.touches, 0)
+        self.assertEqual(progress.control_state, "study_quiz")
+
     def test_snapshot_card_hides_the_answer_key(self):
         from deeptutor.learning.models import PendingOption, PendingQuestion
         from deeptutor.learning.pending import public_pending_question
