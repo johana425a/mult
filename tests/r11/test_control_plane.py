@@ -419,6 +419,31 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(store.tx.touches, 0)
         self.assertEqual(progress.control_state, "study_quiz")
 
+    def test_submission_id_is_reserved_once(self):
+        import asyncio
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "chat.db"
+            store = SQLiteSessionStore(db)
+
+            async def run():
+                first = await store.reserve_submission("sub-1", "digest", None)
+                second = await store.reserve_submission("sub-1", "digest", first)
+                return first, second
+
+            first, second = asyncio.run(run())
+            self.assertEqual(first, second)
+            conn = sqlite3.connect(db)
+            count = conn.execute(
+                "select count(*) from turn_submissions where client_submission_id='sub-1'"
+            ).fetchone()[0]
+            conn.close()
+            self.assertEqual(count, 1)
+
     def test_snapshot_card_hides_the_answer_key(self):
         from deeptutor.learning.models import PendingOption, PendingQuestion
         from deeptutor.learning.pending import public_pending_question
