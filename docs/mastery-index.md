@@ -1,0 +1,75 @@
+# Mastery engineering index
+
+One page for the long-running mastery work. Read this before touching the
+surface.
+
+## Decisions
+
+| ADR | Decision |
+| --- | --- |
+| 0010 | The journey is one explicit state machine |
+| 0011 | The snapshot owns the current card |
+| 0012 | Legacy non-choice review cards are marked invalid, not mutated on read |
+| 0013 | The snapshot renders the open card; events render history |
+| 0014 | Schema state is the migration ledger |
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `scripts/verify_runtime_identity.py` | Python hash, backend import order, frontend build, optional schema ledger |
+| `scripts/audit_mastery_cards.py` | Choice/option/key/placeholder drift in mastery and rendered payloads |
+| `scripts/audit_turn_failures.py` | Failure codes, families, uncoded failures, time window, gates |
+| `scripts/mastery_health.py` | One command: tests + identity + both audits |
+
+## One command
+
+```powershell
+python scripts\mastery_health.py `
+  --db "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3" `
+  --history "<workspace>\.deeptutor\data\user\chat_history.db"
+```
+
+## Invariants
+
+```text
+snapshot: control + pending_question
+open card: rendered once, from the snapshot
+history card: from turn_events
+attempt: one interaction, one grade
+content: choice needs >=2 options and an A-D key in labels
+no placeholders, no short review cards
+skip: one transaction, one revision, no-op when already skipped
+identity: installed module, matching hash, build == installed, ledger step
+```
+
+## Phase status
+
+```text
+P0 single source of truth      done for the open card; history stays on events
+P1 content contract            done: type/options/key/placeholder + UI guard
+P2 idempotency                 answer uses client submission id; skip is state-idempotent
+P3 runtime identity            done: modules, frontend build, schema ledger
+P4 test pyramid                unit + component + manual fault injection;
+                               a browser E2E for the open card is still missing
+P5 observability               done: card drift, failure taxonomy, health check
+```
+
+## Known gaps
+
+```text
+browser E2E for snapshot card suppression
+answer-path idempotency is inherited from start-turn, not tested at the card
+unknown schema steps do not fail loudly in every code path
+```
+
+## What never counts as PASS
+
+```text
+source-only change
+mocked-only path
+fixture-only path
+no card posted
+raw i18n key or raw provider error shown
+NOT RUN reported as PASS
+```
