@@ -19,7 +19,7 @@ read-only inventory; no behaviour is changed here.
 | Item | Value |
 | --- | --- |
 | Snapshot object | `ControlState.to_dict()`（`control_plane.py`）；不是 `MasteryTurnPolicy` |
-| API | `GET /api/mastery-paths/state` uses raw `build_state(progress)` |
+| API | `GET /api/mastery-paths/state` exposes `control` and `has_pending_question`; the card projection is on `GET /api/mastery-paths/topics/{path_id}` as `pending_question` |
 | UI | `MasteryStudy.tsx` reads `topic.control`, built from `_read_projection(progress, now=...)` |
 | Persisted hint | `mastery_paths.state_json.control_state` |
 | Known issue | API and UI are equal only while the time projection does not move; they are not interchangeable |
