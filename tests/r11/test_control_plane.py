@@ -517,6 +517,9 @@ class ControlPlaneTests(unittest.TestCase):
                 asyncio.run(store.reserve_submission("sub-1", "other", first))
             with self.assertRaises(RuntimeError):
                 asyncio.run(store.reserve_submission("sub-1", "digest", "other-session"))
+            asyncio.run(store.soft_delete_session(first))
+            with self.assertRaises(RuntimeError):
+                asyncio.run(store.reserve_submission("sub-1", "digest", first))
             conn = sqlite3.connect(db)
             count = conn.execute(
                 "select count(*) from turn_submissions where client_submission_id='sub-1'"
