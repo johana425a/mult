@@ -96,6 +96,14 @@ class QuestionContractTests(unittest.TestCase):
         self.assertIsNotNone(review_card_contract_error("short", "A", "review"))
         self.assertIsNone(review_card_contract_error("choice", "A", "review"))
         self.assertIsNone(review_card_contract_error("short", "x", "study"))
+        for marker in ("沿用原题", "原题答案", "同上", "见原题", "原题的标准答案"):
+            self.assertIsNotNone(
+                review_card_contract_error("choice", marker, "review"), marker
+            )
+        self.assertIsNotNone(
+            review_card_contract_error("choice", "B. tRNA 三叶草", "review")
+        )
+        self.assertIsNone(review_card_contract_error("choice", "b", "review"))
 
     def test_rubric_points_split_covered_and_missing(self):
         covered, missing = split_rubric_points(
