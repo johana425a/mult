@@ -414,11 +414,18 @@ export async function setReviewFocus(bookId: string, objectiveId: string, worksp
 }
 
 /** Drop an outstanding question, keeping every mastery level already earned. */
+export interface SkipPendingResult {
+  status: string;
+  skipped: boolean;
+  already_skipped: boolean;
+  path_revision: number;
+}
+
 export async function skipPendingQuestion(
   bookId: string,
   workspaceId?: string,
   mode?: string,
-) {
+): Promise<SkipPendingResult> {
   const params = new URLSearchParams();
   if (workspaceId) params.set("dt_workspace", workspaceId);
   if (mode) params.set("mode", mode);
