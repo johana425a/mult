@@ -29,6 +29,7 @@ TESTS = [
 IDENTITY = ROOT / "scripts" / "verify_runtime_identity.py"
 CARDS = ROOT / "scripts" / "audit_mastery_cards.py"
 FAILURES = ROOT / "scripts" / "audit_turn_failures.py"
+IDEMPOTENCY = ROOT / "scripts" / "audit_attempt_idempotency.py"
 
 
 def run(label: str, command: list[str]) -> bool:
@@ -80,6 +81,15 @@ def main() -> int:
                 run(
                     "card drift",
                     [sys.executable, str(CARDS), db, history],
+                ),
+            )
+        )
+        results.append(
+            (
+                "idempotency",
+                run(
+                    "idempotency",
+                    [sys.executable, str(IDEMPOTENCY), history, db],
                 ),
             )
         )
