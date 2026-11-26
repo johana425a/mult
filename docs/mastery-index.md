@@ -71,7 +71,6 @@ P5 observability               done: card drift, failure taxonomy, health check
 
 ```text
 replay of one mastery answer is not exercised end-to-end
-start_turn return-original branch has only reserve-level coverage
 double-click E2E is not exercised
 each workspace has historical orphan reservations; the test workspace's
 latest one is the pre-fix double click, older ones are unexplained
