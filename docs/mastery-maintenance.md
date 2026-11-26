@@ -108,6 +108,17 @@ A zero is meaningful only when `scanned_*` is non-zero and
 5. Remove or resolve stale NOT RUN entries
 ```
 
+Rollback rehearsal:
+
+```powershell
+Copy-Item "<workspace>\...\mastery.sqlite3" "<workspace>\...\mastery.sqlite3.bak"
+& "python" scripts\verify_runtime_identity.py `
+  --db "<workspace>\...\mastery.sqlite3"
+& "python" scripts\audit_mastery_cards.py `
+  "<workspace>\...\mastery.sqlite3" "<workspace>\...\chat_history.db"
+# restore the .bak and run both again; the ledger must be unchanged
+```
+
 ## Invariants
 
 ```text
