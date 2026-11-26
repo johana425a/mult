@@ -89,17 +89,29 @@ def main() -> int:
     since_days = None
     max_failed = None
     fail_on: list[str] = []
+    fail_on_code: list[str] = []
     index = 1
     while index < len(argv):
         arg = argv[index]
         if arg == "--since-days" and index + 1 < len(argv):
-            since_days = float(argv[index + 1])
+            try:
+                since_days = float(argv[index + 1])
+            except ValueError:
+                print("--since-days needs a number", file=sys.stderr)
+                return 2
             index += 2
         elif arg == "--max-failed" and index + 1 < len(argv):
-            max_failed = int(argv[index + 1])
+            try:
+                max_failed = int(argv[index + 1])
+            except ValueError:
+                print("--max-failed needs an integer", file=sys.stderr)
+                return 2
             index += 2
         elif arg == "--fail-on" and index + 1 < len(argv):
             fail_on.append(argv[index + 1])
+            index += 2
+        elif arg == "--fail-on-code" and index + 1 < len(argv):
+            fail_on_code.append(argv[index + 1])
             index += 2
         else:
             print(f"unknown option: {arg}", file=sys.stderr)
@@ -115,6 +127,10 @@ def main() -> int:
             "code_family", {}
         ).get(code_family(code)):
             print(f"GATE: failure code present: {code}")
+            return 1
+    for code in fail_on_code:
+        if result.get("failure_codes", {}).get(code):
+            print(f"GATE: exact failure code present: {code}")
             return 1
     return 0
 
