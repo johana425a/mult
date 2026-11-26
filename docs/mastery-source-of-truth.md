@@ -84,11 +84,13 @@ turn payload changed -> page changed
 
 ```text
 snapshot says review_due / quiz
-card payload is the only thing the UI renders
-pending_question is a second copy
+snapshot already exposes pending_question
+UI still renders turn_events tool payload
+pending_question also exists in state_json
 ```
 
-Consequence: a card can be stale or missing while the snapshot says "quiz".
+Consequence: the snapshot has the open card, but the UI ignores it; a card can
+be stale or missing while the snapshot is correct.
 
 ### Conflict B: attempt vs pending_question
 
