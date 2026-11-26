@@ -136,6 +136,7 @@ class ChatOrchestrator:
             turn_usage = TurnUsage(session_id=context.session_id, turn_id=_turn_id, source=cap_name)
             usage_token = current_usage.set(turn_usage)
             status = "completed"
+            attempts = 1
             terminal_error_metadata: dict[str, Any] = {}
             try:
                 await capability.run(context, bus)
@@ -144,6 +145,42 @@ class ChatOrchestrator:
                 logger.error("Capability %s failed: %s", cap_name, exc, exc_info=True)
                 error_text = str(exc)
                 type_name = type(exc).__name__
+                retryable_provider = (
+                    "InternalServerError" in type_name
+                    or "Error code: 502" in error_text
+                    or "status_code=502" in error_text
+                ) and "INVALID_REQUEST" not in error_text
+                if retryable_provider:
+                    side_effect = False
+                    try:
+                        state = context.extension("mastery")
+                        side_effect = any(
+                            state.get(key)
+                            for key in (
+                                "card_posted",
+                                "card_tool_used",
+                                "quiz_awaiting_grade",
+                                "grade_graded",
+                                "assessed_turn",
+                            )
+                        )
+                    except Exception:
+                        side_effect = False
+                    if not side_effect and not getattr(exc, "partial_response", False):
+                        logger.warning(
+                            "Retrying capability %s once after provider_unavailable",
+                            cap_name,
+                        )
+                        attempts = 2
+                        try:
+                            await capability.run(context, bus)
+                        except Exception as second:
+                            exc = second
+                            error_text = str(second)
+                            type_name = type(second).__name__
+                        else:
+                            status = "completed"
+                            return
                 error_metadata: dict[str, Any] = {
                     "turn_terminal": True,
                     "status": status,
@@ -198,6 +235,7 @@ class ChatOrchestrator:
                         source=cap_name,
                         metadata={
                             "status": status,
+                            "attempts": attempts,
                             **terminal_error_metadata,
                             **({"usage_summary": turn_usage.summary()} if turn_usage.calls else {}),
                         },
