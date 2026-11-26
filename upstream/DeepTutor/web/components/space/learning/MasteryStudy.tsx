@@ -1148,6 +1148,7 @@ export function MasteryStudy({
               {showPendingFallback && pendingQuestion && !pendingAlreadyRendered ? (
                 <div
                   data-testid="mastery-pending-fallback"
+                  data-mastery-question-id={pendingQuestion.question_id}
                   data-mastery-explain-card="true"
                   className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--foreground)]"
                 >

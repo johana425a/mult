@@ -20,7 +20,7 @@ ADR 0011.
    never shown twice.
 3. Event cards for other ids remain as history.
 4. If the snapshot has no open card, the event card for the last turn remains
-   visible as a read-only historical card.
+   visible as a historical card.
 5. Invalid legacy cards keep the `invalid_reason` banner and the skip action.
 
 ## Mechanism
