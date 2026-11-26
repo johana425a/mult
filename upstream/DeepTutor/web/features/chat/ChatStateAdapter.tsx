@@ -2945,8 +2945,6 @@ export function ChatStateAdapterProvider({
             : undefined;
       const trackNewSubmission =
         options?.displayUserMessage !== false &&
-        !options?.masteryAnswer &&
-        !options?.masterySkip &&
         (content.trim() !== "" || Boolean(effectiveAttachments?.length));
       const submissionId = options?.retrySubmissionId ??
         (trackNewSubmission ? randomUuid() : undefined);
