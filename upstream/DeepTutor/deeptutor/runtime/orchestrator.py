@@ -48,6 +48,37 @@ def completion_event_fields(context: UnifiedContext, cap_name: str) -> tuple[str
     }
 
 
+def should_retry_provider(exc: Exception, context: Any, attempts: int) -> bool:
+    """One retry only for a transient provider failure with no side effects."""
+    if attempts != 1:
+        return False
+    text = str(exc)
+    type_name = type(exc).__name__
+    transient = (
+        "InternalServerError" in type_name
+        or "Error code: 502" in text
+        or "status_code=502" in text
+    )
+    if not transient or "INVALID_REQUEST" in text or "invalid_request" in text.lower():
+        return False
+    if getattr(exc, "partial_response", False):
+        return False
+    try:
+        state = context.extension("mastery")
+    except Exception:
+        return True
+    return not any(
+        state.get(key)
+        for key in (
+            "card_posted",
+            "card_tool_used",
+            "quiz_awaiting_grade",
+            "grade_graded",
+            "assessed_turn",
+        )
+    )
+
+
 class ChatOrchestrator:
     """
     Routes a ``UnifiedContext`` to the correct capability, manages
@@ -145,42 +176,22 @@ class ChatOrchestrator:
                 logger.error("Capability %s failed: %s", cap_name, exc, exc_info=True)
                 error_text = str(exc)
                 type_name = type(exc).__name__
-                retryable_provider = (
-                    "InternalServerError" in type_name
-                    or "Error code: 502" in error_text
-                    or "status_code=502" in error_text
-                ) and "INVALID_REQUEST" not in error_text
+                retryable_provider = should_retry_provider(exc, context, attempts)
                 if retryable_provider:
-                    side_effect = False
+                    logger.warning(
+                        "Retrying capability %s once after provider_unavailable",
+                        cap_name,
+                    )
+                    attempts = 2
                     try:
-                        state = context.extension("mastery")
-                        side_effect = any(
-                            state.get(key)
-                            for key in (
-                                "card_posted",
-                                "card_tool_used",
-                                "quiz_awaiting_grade",
-                                "grade_graded",
-                                "assessed_turn",
-                            )
-                        )
-                    except Exception:
-                        side_effect = False
-                    if not side_effect and not getattr(exc, "partial_response", False):
-                        logger.warning(
-                            "Retrying capability %s once after provider_unavailable",
-                            cap_name,
-                        )
-                        attempts = 2
-                        try:
-                            await capability.run(context, bus)
-                        except Exception as second:
-                            exc = second
-                            error_text = str(second)
-                            type_name = type(second).__name__
-                        else:
-                            status = "completed"
-                            return
+                        await capability.run(context, bus)
+                    except Exception as second:
+                        exc = second
+                        error_text = str(second)
+                        type_name = type(second).__name__
+                    else:
+                        status = "completed"
+                        return
                 error_metadata: dict[str, Any] = {
                     "turn_terminal": True,
                     "status": status,
