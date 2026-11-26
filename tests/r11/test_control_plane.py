@@ -348,6 +348,55 @@ class ControlPlaneTests(unittest.TestCase):
         state = build_state(progress("memory", mastered=False), mode="review")
         self.assertNotEqual(state.pending_action, "ack_review")
 
+    def test_review_skip_resets_state_in_one_transaction(self):
+        from types import SimpleNamespace
+        from deeptutor.learning.service import LearningService
+
+        class Tx:
+            def __init__(self):
+                self.progress = SimpleNamespace(
+                    control_state="study_quiz", pending_question=object()
+                )
+                self.touches = 0
+                self.emitted = []
+
+            def active_interaction(self):
+                return None
+
+            def abandon_active_interactions(self):
+                return 1
+
+            def touch(self):
+                self.touches += 1
+
+            def emit(self, name, payload):
+                self.emitted.append(name)
+
+        class Store:
+            def __init__(self):
+                self.tx = None
+
+            def mutate(self, book_id, fn):
+                self.tx = Tx()
+                result = fn(self.tx)
+                return self.tx.progress, result
+
+        store = Store()
+        progress, skipped = LearningService(store).abandon_active_question(
+            "b1", review_reset=True
+        )
+        self.assertTrue(skipped)
+        self.assertEqual(progress.control_state, "review_due")
+        self.assertIsNone(progress.pending_question)
+        self.assertEqual(store.tx.touches, 1)
+
+        store = Store()
+        progress, _ = LearningService(store).abandon_active_question(
+            "b1", review_reset=False
+        )
+        self.assertEqual(progress.control_state, "study_quiz")
+        self.assertEqual(store.tx.touches, 1)
+
     def test_snapshot_card_hides_the_answer_key(self):
         from deeptutor.learning.models import PendingOption, PendingQuestion
         from deeptutor.learning.pending import public_pending_question
