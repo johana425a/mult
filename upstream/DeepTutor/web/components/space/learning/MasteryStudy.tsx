@@ -529,6 +529,7 @@ export function MasteryStudy({
   // *why* the map changed: the tutor's grade tool, a learner's own
   // override, a stale poll finally catching up.
   const priorPointStatusRef = useRef<Map<string, string> | null>(null);
+  const answerInFlightRef = useRef(false);
   const celebrationCounterRef = useRef(0);
   const [celebration, setCelebration] = useState<{
     key: number;
@@ -582,6 +583,14 @@ export function MasteryStudy({
       if (!text || state.isStreaming || sessionLoading || sessionError) {
         return false;
       }
+      // Two synchronous clicks both see isStreaming=false before React
+      // commits. Keep one submit in flight so a double click cannot reserve
+      // two submissions for the same card.
+      if (answerInFlightRef.current) return false;
+      answerInFlightRef.current = true;
+      window.setTimeout(() => {
+        answerInFlightRef.current = false;
+      }, 1500);
       if (answer.mode === "explain") {
         sendMessage(text);
         shouldAutoScrollRef.current = true;
