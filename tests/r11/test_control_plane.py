@@ -348,6 +348,26 @@ class ControlPlaneTests(unittest.TestCase):
         state = build_state(progress("memory", mastered=False), mode="review")
         self.assertNotEqual(state.pending_action, "ack_review")
 
+    def test_provider_retry_gate_requires_no_side_effects(self):
+        from types import SimpleNamespace
+        from deeptutor.runtime.orchestrator import should_retry_provider
+
+        class InternalServerError(Exception):
+            pass
+
+        state = {}
+        context = SimpleNamespace(extension=lambda name: state)
+        err = InternalServerError("Error code: 502 - INVALID_REQUEST")
+        self.assertFalse(should_retry_provider(err, context, 1))
+        transient = InternalServerError("Error code: 502 - upstream reset")
+        self.assertTrue(should_retry_provider(transient, context, 1))
+        self.assertFalse(should_retry_provider(transient, context, 2))
+        transient.partial_response = True
+        self.assertFalse(should_retry_provider(transient, context, 1))
+        transient.partial_response = False
+        state["card_posted"] = True
+        self.assertFalse(should_retry_provider(transient, context, 1))
+
     def test_assess_keeps_its_objective(self):
         p = progress("concept")
         p.control_state = "assess"
