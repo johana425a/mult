@@ -1425,7 +1425,9 @@ class LearningService:
         result = self._store.mutate(book_id, set_focus)
         return result[0] if isinstance(result, tuple) else result
 
-    def abandon_active_question(self, book_id: str) -> tuple[LearningProgress, bool]:
+    def abandon_active_question(
+        self, book_id: str, *, review_reset: bool = False
+    ) -> tuple[LearningProgress, bool]:
         """Drop the outstanding question so the path can move on.
 
         A posed question outranks everything in ``policy.next_objective`` and
@@ -1448,6 +1450,8 @@ class LearningService:
                 abandoned = True
             if not abandoned:
                 return False
+            if review_reset:
+                tx.progress.control_state = "review_due"
             tx.touch()
             tx.emit(
                 "interaction.abandoned",
