@@ -419,6 +419,75 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(store.tx.touches, 0)
         self.assertEqual(progress.control_state, "study_quiz")
 
+    def test_start_turn_replay_returns_the_original_turn(self):
+        import asyncio
+        from deeptutor.app.service import TurnApplicationService
+
+        class Store:
+            def __init__(self):
+                self.prior = None
+
+            async def reserve_submission(self, submission_id, digest, session_id):
+                return "session-1"
+
+            async def submission_turn(self, submission_id):
+                return self.prior
+
+            async def get_session(self, session_id):
+                return {"id": session_id}
+
+            async def update_session_preferences(self, *args, **kwargs):
+                return None
+
+        class Runtime:
+            def __init__(self, store):
+                self.store = store
+                self.calls = 0
+
+            async def start_turn(self, payload):
+                self.calls += 1
+                turn = {
+                    "id": "turn-1",
+                    "status": "completed",
+                    "session_id": "session-1",
+                }
+                self.store.prior = turn
+                return {"id": "session-1"}, turn
+
+        class Provider:
+            def __init__(self, store):
+                self.store = store
+
+            def get(self):
+                return self.store
+
+        class Registry:
+            def __init__(self, runtime):
+                self.runtime = runtime
+
+            def get(self, store):
+                return self.runtime
+
+        store = Store()
+        runtime = Runtime(store)
+        service = TurnApplicationService(
+            Provider(store), Registry(runtime), None
+        )
+        payload = {
+            "content": "answer A",
+            "client_submission_id": "sub-1",
+            "capability": "mastery_path",
+        }
+
+        async def run():
+            first = await service.start_turn.__wrapped__(service, dict(payload))
+            second = await service.start_turn.__wrapped__(service, dict(payload))
+            return first, second
+
+        first, second = asyncio.run(run())
+        self.assertEqual(runtime.calls, 1)
+        self.assertEqual(first[1]["id"], second[1]["id"])
+
     def test_submission_id_is_reserved_once(self):
         import asyncio
         import sqlite3
