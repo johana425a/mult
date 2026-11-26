@@ -36,8 +36,8 @@ the public projection is produced by `public_pending_question`.
 - A stale state DB can no longer disagree with the open card.
 - Card history still renders from events.
 - A card must pass the P1 schema before it can be projected.
-- The UI migration is incremental: add `card`, then switch the open card, then
-  keep the event fallback for old turns.
+- The UI migration is incremental: teach the UI to read `pending_question`, then
+  switch the open card, then keep the event fallback for old turns.
 
 ## Rejected alternatives
 

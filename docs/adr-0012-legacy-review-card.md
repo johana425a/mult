@@ -20,6 +20,18 @@ were a valid review choice.
 
 ## Decision
 
+Implementation status:
+
+```text
+1 invalid_reason marker: implemented
+2 invalid-card UI: banner + "skip and re-pose" implemented;
+  the card body still renders from the event payload until the P0 migration
+3 lazy abandon on skip: not yet exercised on a legacy card
+4 no mutation on GET: implemented
+```
+
+The decisions below are the target contract.
+
 1. The snapshot exposes the legacy card with an `invalid_reason` marker when
    the session is in review and the card is not a choice.
 2. The UI renders that card as an invalid card: no answer field, no submit;

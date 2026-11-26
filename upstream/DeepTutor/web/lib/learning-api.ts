@@ -554,6 +554,7 @@ export interface PendingQuestionView {
   question_id: string;
   prompt: string;
   question_type: string;
+  invalid_reason?: string;
   options?: Array<{ id?: string; label: string; body: string }>;
 }
 

@@ -848,6 +848,25 @@ export function MasteryStudy({
         </div>
       </header>
 
+      {pendingQuestion?.invalid_reason ? (
+        <section className="mx-4 mt-4 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-4 py-3">
+          <div className="text-[13px] text-[var(--foreground)]">
+            这张复习卡是旧格式，不能作答。
+          </div>
+          <button
+            type="button"
+            className="mt-2 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px] hover:bg-[var(--accent)]"
+            onClick={() => {
+              void skipPendingQuestion(pathId)
+                .catch(() => undefined)
+                .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
+            }}
+          >
+            跳过并重出
+          </button>
+        </section>
+      ) : null}
+
       {topic.control?.pending_action === "ack_review" && !reviewAck ? (
         <section className="mx-4 mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
           <h2 className="text-[15px] font-semibold text-[var(--foreground)]">
