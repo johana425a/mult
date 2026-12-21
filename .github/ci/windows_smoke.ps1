@@ -162,11 +162,25 @@ if (Test-Path -LiteralPath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe')) {
                 $window = $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
             }
             if (-not $window) { throw 'Uninstall window did not appear' }
-            $buttonCondition = New-Object System.Windows.Automation.AndCondition(
-                (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $uninstallTitle)),
-                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-            $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-            if (-not $button) { throw 'Uninstall button not found' }
+            $cancelText = ([string][char]0x53D6) + [char]0x6D88
+            $buttonCondition = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+            $button = $null
+            $deadline = (Get-Date).AddSeconds(30)
+            while (-not $button -and (Get-Date) -lt $deadline) {
+                $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition))
+                Write-Host ('  buttons (code points): ' + (($buttons | ForEach-Object { '[' + (([int[]][char[]]$_.Current.Name | ForEach-Object { '{0:X}' -f $_ }) -join ' ') + ']' }) -join ' '))
+                # The window's title-bar buttons have system names; the action button carries the product name.
+                $button = $buttons | Where-Object { $_.Current.Name -eq $uninstallTitle } | Select-Object -First 1
+                if (-not $button) {
+                    $button = $buttons | Where-Object { $_.Current.Name -like '*DeepSteam*' -and $_.Current.Name -ne $cancelText } | Select-Object -First 1
+                }
+                if (-not $button) { Start-Sleep -Seconds 1 }
+            }
+            if (-not $button) {
+                $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+                foreach ($item in $all) { Write-Host ('  element: ' + $item.Current.ControlType.ProgrammaticName + ' "' + $item.Current.Name + '" ' + $item.Current.ClassName) }
+                throw 'Uninstall button not found'
+            }
             $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             $deadline = (Get-Date).AddMinutes(15)
             $state = ''
