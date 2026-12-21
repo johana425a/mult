@@ -9,7 +9,7 @@ let dispatchedEvents: Array<{ type: string; detail: any }> = [];
 
 function mockWindow() {
   global.window = {
-    location: { search: "", origin: "http://localhost" },
+    location: { search: "", origin: "http://localhost", href: "http://localhost/settings" },
     localStorage: {
       getItem: (key: string) => mockLocalStorage[key] ?? null,
       setItem: (key: string, value: string) => {
@@ -241,8 +241,11 @@ test("settings-context: routes code-block state through the AppShell single sour
     /syncLoadedCodeBlockSettingsToAppShell\(\s*payload\.ui,?\s*\)/,
     "loadSettings should push backend-loaded code-block values into the AppShell source.",
   );
-  // User edits stay in the global draft until Apply publishes to AppShell.
-  assert.match(source, /stageUi\(\{ code_block_show_line_numbers \}\)/);
-  assert.match(source, /stageUi\(\{ code_block_wrap_long_lines \}\)/);
+  // Personal preferences save on their own (not behind the provider draft's
+  // Apply) through one serialized writer, then publish to AppShell storage.
+  assert.match(source, /saveUiPreference\(\{ code_block_show_line_numbers \}\)/);
+  assert.match(source, /saveUiPreference\(\{ code_block_wrap_long_lines \}\)/);
+  assert.match(source, /writeStoredCodeBlockShowLineNumbers\(patch\.code_block_show_line_numbers\)/);
+  assert.match(source, /writeStoredCodeBlockWrapLongLines\(patch\.code_block_wrap_long_lines\)/);
   assert.match(source, /syncLoadedCodeBlockSettingsToAppShell\(ui\)/);
 });

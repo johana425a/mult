@@ -4,6 +4,7 @@ import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import { useEffect, useState } from 'react'
 import { FolderLock, HardDrive } from 'lucide-react'
 import { Dialog } from '@/shared/ui/Dialog'
+import Tooltip from '@/shared/ui/Tooltip'
 import { pageActionClass } from '@/components/layout/FeaturePage'
 import { harnessWorkspaceAPI as api, type HarnessAccessLevel } from '@/lib/harness-workspace'
 
@@ -66,15 +67,17 @@ export function AccessLevelControl({ disabled, onChange, compact }: { disabled?:
     const current = options[index] ?? options[1]
     const Icon = current.Icon
     const next = level === 'full' ? 'workspace' : 'full'
+    const hint = error || (locked ? 'This installation keeps agents inside the opened folder.'
+      : level === 'full' ? 'Agents may use other folders and drives. Click to keep them inside the workspace.' : 'Agents stay inside the opened folder. Click to allow other drives.')
     return <>
+      <Tooltip label={hint} side="top">
       <button type="button" disabled={disabled || locked || saving} onClick={() => choose(next)}
         aria-label={`Agent access: ${current.label}. ${locked ? 'Fixed by this installation.' : `Switch to ${next === 'full' ? 'Full computer' : 'Workspace only'}.`}`}
-        title={error || (locked ? 'This installation keeps agents inside the opened folder.'
-          : level === 'full' ? 'Agents may use other folders and drives. Click to keep them inside the workspace.' : 'Agents stay inside the opened folder. Click to allow other drives.')}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-[var(--muted-foreground)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)] active:scale-[0.97] disabled:opacity-50">
         <Icon key={level} size={15} strokeWidth={1.7} aria-hidden className="ds-pop-icon" />
         <span className="hidden sm:inline">{standaloneCopy(current.label)}</span>
       </button>
+      </Tooltip>
       {dialog}
     </>
   }

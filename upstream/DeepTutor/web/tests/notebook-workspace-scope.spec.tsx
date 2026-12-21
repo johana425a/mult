@@ -25,12 +25,12 @@ it('keeps the original store after a delayed create finishes across navigation',
  let finish!:(id:string)=>void;
  mocks.create.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
  render(<NotebookConsole initialNotebookId="saved-1"/>);
- fireEvent.click(screen.getByRole('button',{name:'New notebook',exact:true}));
+ fireEvent.click(screen.getByRole('button',{name:'New notebook'}));
  fireEvent.change(screen.getByPlaceholderText('Notebook name'),{target:{value:'中文 学习记录'}});
- fireEvent.click(screen.getByRole('button',{name:'Create',exact:true}));
+ fireEvent.click(screen.getByRole('button',{name:'Create'}));
  fireEvent.keyDown(screen.getByPlaceholderText('Notebook name'),{key:'Enter'});
  expect(mocks.create).toHaveBeenCalledTimes(1);
- expect(screen.getByRole('button',{name:'Create',exact:true})).toBeDisabled();
+ expect(screen.getByRole('button',{name:'Create'})).toBeDisabled();
  expect(mocks.create).toHaveBeenCalledWith('中文 学习记录','');
  window.history.replaceState({},'', '/notebooks?dt_workspace=ws_other');
  finish('created-1');

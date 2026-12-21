@@ -60,7 +60,10 @@ test("the build publishes PDF.js decoder assets for standalone deployments", () 
 test("the reader gives PDF.js an absolute same-origin decoder URL", () => {
   const loader = read("lib", "pdfjs-loader.ts");
   const reader = read("components", "reading", "PdfDocumentView.tsx");
-  assert.match(loader, /new URL\(PDFJS_WASM_PATH, window\.location\.origin\)/);
+  // location.origin is the string "null" under the desktop deepsteam:// scheme,
+  // so the decoder base resolves against the full page URL (same origin).
+  assert.match(loader, /new URL\(PDFJS_WASM_PATH, window\.location\.href\)/);
+  assert.doesNotMatch(loader, /window\.location\.origin/);
   assert.match(reader, /wasmUrl:\s*pdfjsWasmUrl\(\)/);
 });
 

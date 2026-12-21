@@ -39,10 +39,24 @@ export function I18nProvider({
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  // Every new load request (another language, a retry, or the provider being
+  // enabled) starts from a clean "loading" state. The request is compared with
+  // the one seen on the previous render and the stale failure is dropped while
+  // rendering, so the retry screen never flashes back before the effect below
+  // starts the next attempt.
+  const [loadRequest, setLoadRequest] = useState({ enabled, nextLang, attempt });
+  if (
+    loadRequest.enabled !== enabled ||
+    loadRequest.nextLang !== nextLang ||
+    loadRequest.attempt !== attempt
+  ) {
+    setLoadRequest({ enabled, nextLang, attempt });
+    if (enabled) setLoadFailed(false);
+  }
+
   useEffect(() => {
     let cancelled = false;
     if (!enabled) return () => undefined;
-    setLoadFailed(false);
     void ensureLanguage(nextLang).then(async () => {
       if (cancelled) return;
       if (i18n.language !== nextLang) {

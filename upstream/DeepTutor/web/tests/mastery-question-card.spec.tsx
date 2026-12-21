@@ -17,6 +17,12 @@ const question = (overrides: Partial<MasteryQuestion> = {}): MasteryQuestion => 
   attempt: 1,
   options: [],
   allowFreeText: true,
+  leadIn: "",
+  leadInVersion: 0,
+  teachingText: "",
+  sourceFooter: "",
+  glossaryWarnings: [],
+  glossaryScope: "",
   ...overrides,
 });
 

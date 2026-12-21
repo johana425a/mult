@@ -22,6 +22,10 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
 }) {
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null)
   const [position, setPosition] = useState({ left: 0, top: 0 })
+  // A row that becomes disabled drops its open menu (without moving focus).
+  // Adjusting state during render closes it before the stale menu can paint,
+  // instead of a follow-up effect pass.
+  if (disabled && anchor) setAnchor(null)
   const row = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -68,7 +72,6 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
       window.removeEventListener('scroll', reposition, true)
     }
   }, [anchor, close])
-  useEffect(() => { if (disabled) close() }, [disabled, close])
 
   const menuKeys = (event: KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])]

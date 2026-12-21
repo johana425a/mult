@@ -134,7 +134,7 @@ export function MasteryComposer({
       }
       sendAsNewMessage();
     },
-    [awaitingUserReply, disabled, sendMessage, submitUserReply, replyInputRef, t],
+    [awaitingUserReply, disabled, sendMessage, submitUserReply, replyInputRef, t, i18n?.language],
   );
 
   return (
