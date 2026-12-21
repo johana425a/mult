@@ -1,67 +1,69 @@
-# Validation record
+# 検証記録
 
-## Current r11.1 review follow-up
+ここに掲載する時間、件数、検証結果は r11 と r11.1 の記録です。公開ソース `2026.12.21-r11.6` の全機能について今回の動作を保証するものではありません。
 
-The newer [review acceptance report](../reports/r11/review-acceptance.json) and
-[review disposition](review-remediation.md) supersede broad lifecycle claims in
-the historical r11 results below. They include actual failed native deliveries,
-the subsequent repairs, 23 checked downloads and restart persistence. The new
-report keeps deterministic tests separate from ten actual model turns and does
-not assert a clean full-installer build or a native UI walkthrough.
+## r11.1 のレビュー後に確認したこと
 
-## Historical r11 validation
+タスクの実行から終了・復旧までの挙動は、下記の r11 当時の総括よりも、後の[受け入れ検証報告](../reports/r11/review-acceptance.json)と[レビュー対応記録](review-remediation.md)を優先して参照してください。
 
-This record combines the October 17 Harness migration acceptance and the later standalone experience checks. It describes completed observations on one Windows machine. This source-publication task did not rerun every cloud-model scenario or produce a new installer.
+同報告には、デスクトップ画面へのファイルの引き渡しに実際に失敗した事例、その修正、ダウンロード 23 件の確認、再起動後の記録の保持を記載しています。判断内容を固定した試験と実際のモデルを使った 10 ターンは分けて集計しました。新規に取得したソースからの完全なインストーラーの作成や、デスクトップ画面での一連の操作の確認は、この報告の対象外です。
 
-## Real-model execution acceptance
+## r11 当時の検証範囲
 
-The selected model was `gpt-6.1-sol`, reasoning `high`, frozen per turn. Requests used the actual native WebSocket or OpenMAIC HTTP/SSE entry points; these are real model calls, not fixture responses. Native attachment cards and playback received separate interface checks.
+以下は 2026 年 10 月 17 日の Harness 移行時の受け入れ検証と、その後のスタンドアロン版での操作性確認をまとめたものです。測定環境は Windows 1 台です。ソース公開に際してクラウドモデルを使うすべての条件を再試験したわけではなく、新たなインストーラーも作成していません。
 
-| Operation | Total seconds | Observed tool seconds |
+### 実際のモデルを使った 15 件の検証
+
+モデルに `gpt-6.1-sol`、推論の強度に `high` を指定し、ターンごとに固定しました。デスクトップ版の WebSocket または OpenMAIC の HTTP/SSE を通じて実際にモデルを呼び出しました。添付ファイルのカード表示や再生操作は画面上でも別途確認しました。
+
+| 操作 | 全体の所要時間（秒） | 観測できたツールの実行時間（秒） |
 | --- | ---: | ---: |
-| Chat: MD, Word, PDF | 159.555 | 24.234 |
-| Modify the existing Word document | 86.729 | 15.872 |
-| Personalized learning and notes | 179.657 | 23.343 |
-| Resume and extend learning records after restart | 171.181 | 16.565 |
-| Complete Bilibili transcript to documents | 236.751 | 16.503 |
-| OpenMAIC workbench | 185.831 | 29.984 |
-| OpenMAIC classroom dialogue | 163.758 | Not exposed |
-| Course editing and export | 110.557 | 0.167 |
-| Classroom chat archive | 64.166 | Not exposed |
-| Disconnect and resume the same task | 43.505 | 14.694 |
-| Wait for a question reply and resume | 100.489 | 64.457 |
-| MD, DOCX, PDF, XLSX and PPTX | 343.541 | 49.883 |
-| Installed runtime: MD, Word, PDF | 186.095 | 30.009 |
-| Installed runtime: direct execution | 26.728 | 5.699 |
-| Installed runtime: workbench edit/export | 75.707 | 15.507 |
+| チャットで MD・Word・PDF を作成 | 159.555 | 24.234 |
+| 既存の Word 文書を編集 | 86.729 | 15.872 |
+| 個別学習とノート作成 | 179.657 | 23.343 |
+| 再起動後に学習を再開し、記録を追記 | 171.181 | 16.565 |
+| Bilibili の字幕全文から文書を作成 | 236.751 | 16.503 |
+| OpenMAIC の作業画面を操作 | 185.831 | 29.984 |
+| OpenMAIC の授業中に対話 | 163.758 | 取得不可 |
+| 講座の編集と書き出し | 110.557 | 0.167 |
+| 授業中の会話を保存 | 64.166 | 取得不可 |
+| 接続を切り、同じタスクを再開 | 43.505 | 14.694 |
+| 質問への返答を待って再開 | 100.489 | 64.457 |
+| MD・DOCX・PDF・XLSX・PPTX を作成 | 343.541 | 49.883 |
+| インストール済み環境で MD・Word・PDF を作成 | 186.095 | 30.009 |
+| インストール済み環境でコマンドを直接実行 | 26.728 | 5.699 |
+| インストール済み環境の作業画面で編集と書き出し | 75.707 | 15.507 |
 
-Tool intervals are merged when overlapping. The remaining time includes model service, network, event transport and polling; it is not isolated inference time. Missing tool intervals are not zero. The question test includes approximately 53 seconds of intentional test-response waiting.
+ツールの実行時間は重複する区間をまとめて集計しました。残りの時間にはモデルサービス、通信、イベントの転送、ポーリングが含まれるため、推論だけに要した時間は分かりません。「取得不可」の欄は計測値が得られなかった箇所です。質問への返答を待つ試験には、意図的に設けた約 53 秒の待ち時間を含みます。
 
-Independent readback parsed **31/31 files**; authenticated download checks passed **22/22**. Word checks covered heading styles, two-column tables, bullets and page-number fields. PDF checks covered Chinese text and pagination. Learning records appended after restart; raw chat archives were preserved. A disconnect test retained a counter value of one, rather than writing twice.
+- **ファイルと記録**　作成後に別の手順で読み直し、**31 件すべて**を解析できました。認証付きダウンロードは **22 件すべて**が成功しました。Word では見出しスタイル、2 列の表、箇条書き、ページ番号フィールドを、PDF では非 ASCII 文字の表示と改ページを確認しました。再起動後も学習記録を追記でき、会話の原記録は保持されました。切断からの復旧後も書き込み回数は 1 回でした。
+- **動画と字幕**　許可されたアプリのセッションの複製を使い、Bilibili のログイン状態とアバター、2 言語分の字幕 189 区間、再生、一時停止、再生位置の変更、2 倍速再生を確認しました。インストール済みの環境で字幕の取得に要した時間は 3.715 秒です。モデルは字幕をページ単位で読み、文書を作成しました。確認範囲は対象の動画とサービスに限られます。
+- **アンインストール**　隔離したテスト用デスクトップで、データを保持する初期設定のまま削除画面が 4.367 秒で開きました。実際に使用中のアプリは削除していません。
 
-The Bilibili check used a copy of the application's authorized session. Login/avatar status, 189 subtitle cues across two language tracks, playback/pause, seeking and 2x speed passed. Installed subtitle retrieval took 3.715 seconds. The model paged through the transcript before producing documents. This does not establish support for every video or platform.
+### モデルの判断を固定し、実際のツールを使った検証
 
-The uninstall form opened in an isolated test desktop in 4.367 seconds, with default data retention. Actual removal of the production installation was not performed.
+次の試験ではモデルが選ぶ操作を固定しました。コマンド実行、ファイル操作、データの保存、拡張機能の操作には実際の仕組みを使いました。
 
-## Deterministic decisions with real tools
+- モデルが受け付けないパラメーター、失敗の詳細、キャンセルと再起動、復旧時の重複実行防止
+- 非 ASCII 文字を含むパス、長いパス、依存関係の不足
+- 公式 MCP Memory `@modelcontextprotocol/server-memory@1.0.0` のインストール、呼び出し、再起動、読み取り、削除、ロールバック
+- 隔離環境での障害の修復、検証、適用、ロールバック
 
-The following lifecycle checks used controlled model decisions but actual execution, files, persistence and extension operations: incompatible model parameters; failure details; cancel/restart; idempotent recovery; Chinese/long paths; missing dependencies; official MCP Memory `@modelcontextprotocol/server-memory@1.0.0` install/call/restart/read/remove/rollback; and isolated fault repair/validation/apply/rollback.
+直接利用できるツールは 33 件で、拡張機能の読み込み後は 68 件でした。文書作成用のスキルは 4 件を読み込み、各形式の作成を試しました。68 件すべての操作や、サービスとアカウントの全組み合わせは試験していません。バックグラウンドでの設計検証ではデスクトップ操作を行いませんでした。
 
-The runtime exposed 33 direct tools and 68 after loading extension groups. Four document skills loaded and their formats were exercised. These counts are **not** a claim that all 68 tool actions, providers or account combinations were tested. Desktop control was not operated during background-only architecture acceptance.
+### その後の操作性の確認
 
-## Later experience observations
+- 実際のモデルを使った 5 形式の作成に 225.884 秒、その後の修正に 203.474 秒かかりました。添付と再読み込みも確認しました。
+- 正式な `RESULT` の受け渡しを復元すると、約 9 秒で得た Partner の回答は再読み込み後も残りました。この修正時に受け渡しの試験 5 件、逐次出力の回帰テスト 4 件が通りました。
+- 原資料の画像プレビューと出典の別名は再読み込み後も機能しました。すでに取得した原ページの照合には 0.002 秒と 0.001 秒かかり、新たな OCR や視覚言語モデルの呼び出しはありませんでした。
+- 数式を含む 2 ページの学習処理にはそれぞれ 37.210 秒、28.765 秒かかりました。書籍全体の処理速度は未測定です。
+- 540 MiB、4,381 ページの PDF の取り込みと索引作成に約 9.2 秒かかりました。OCR、各ページの解釈、全範囲の指導にかかる時間は含みません。
+- 長さ 51.625 秒の 720p 動画を 72.385 秒で描画しました。画面上で全画面表示、一時停止、プレビュー、ダウンロード、元の画面への復帰を確認しました。
+- サイドバーの回帰テスト 8 件と、その後のバックグラウンドでの画面遷移確認が通りました。デスクトップ操作を中断したため、最終修正後の実画面での確認は保留しました。
+- 同じ資料から授業を生成した 1 組の実測では、修正前は 659.803 秒でスライド 9 ページ、修正後は 593.053 秒で 6 ページでした。生成した構成案の項目数も 5 件と 4 件で異なります。スケジューラーの試験は 8 件通りました。所要時間の傾向を判断するには観測数が足りません。図の下書き 1 件で上限付きの再試行を要し、内容の少ないページも 1 件残りました。
 
-- Actual five-format generation: 225.884 seconds; follow-up modification: 203.474 seconds, with attachment/readback checks.
-- Partner answer persistence: a roughly 9-second answer remained after refresh, with the canonical RESULT contract restored. Five focused contract tests and four stream regressions passed in that repair run.
-- Original source-image previews and stable source aliases worked after refresh. Reused original-page checks took 0.002 and 0.001 seconds without new OCR/VLM calls.
-- Two formula pages took 37.210 and 28.765 seconds for the observed learning flow. This is not a whole-book throughput result.
-- A 540 MiB, 4,381-page PDF imported/indexed in approximately 9.2 seconds. Indexing is distinct from OCR, page interpretation or exhaustive teaching.
-- A 51.625-second 720p video rendered in 72.385 seconds; fullscreen, pause, preview/download and return navigation were checked in the relevant native test phase.
-- Eight sidebar regressions and subsequent background navigation samples passed; a native-client retest of the final sidebar patch was deferred because desktop control was paused.
-- A real same-source classroom pair measured 659.803 seconds / nine slide pages before and 593.053 seconds / six slide pages after. Generated outlines differed (five versus four). Eight scheduler checks passed. This is one pair, not a statistically stable benchmark; one diagram draft still needed a bounded retry and one page remained sparse.
+## 公開ソースの確認と残る課題
 
-## Public source checks and limits
+当時の個別回帰テストの実行方法は [tests/r11](../tests/r11/README.md) にあります。公開時にはソースの整合性、非公開データの除外、既定の表示言語、構文を確認し、処理間の受け渡し、スケジューラー、サイドバー、レイアウトに関する試験を再実行しました。[公開時の確認記録](../reports/r11/publication-checks.json)に結果と依存関係の再利用状況を、[検証結果の集計](../reports/r11/acceptance-summary.json)にモデルを使った処理の所要時間を掲載しています。後者には個別のセッション、ファイルパス、アカウント、会話内容を含めていません。
 
-Focused regression entry points are in [tests/r11](../tests/r11/README.md). The publication checks source integrity, private-data exclusions, English defaults and syntax, and reruns the focused contract/scheduler/sidebar/layout cases. [Publication checks](../reports/r11/publication-checks.json) record their actual results and dependency reuse. [Sanitized acceptance data](../reports/r11/acceptance-summary.json) retains aggregate model timings without private sessions, file paths, accounts or chat content.
-
-Still unproven: a complete clean-checkout installer build; a second physical computer with fresh model credentials; every registered tool/provider; long-running autonomous reliability; complete scanned-book understanding; exhaustive subtitle follow/highlight behavior; and all cross-format layout details. Task-board dragging and some classroom/PPT layout cases remain open. Tests and audits do not measure a student's mastery or guarantee teaching completeness.
+新規チェックアウトからの完全なインストーラーの構築、別の実機と新規のモデル認証情報での動作、登録済みの全ツールと全サービス、長時間の自律動作、スキャンした書籍全体の読解は未検証です。字幕の追従と強調表示、形式間でのレイアウトの細部にも未確認の条件があります。タスクボードのドラッグ操作と授業画面や PowerPoint の一部のレイアウトにも課題が残ります。これらの試験や監査から、学習者の習熟度や指導範囲の網羅性は判断できません。

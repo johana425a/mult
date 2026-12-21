@@ -13,6 +13,8 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.turn_request import TurnRequest
 from deeptutor.runtime.capability_routing import route_explicit_quiz_request
 from deeptutor.services.session.protocol import (
+    ActiveTurnConflict,
+    SUBMISSION_ACCESS_FIELD,
     SUBMISSION_ASSISTANT_FIELD,
     SUBMISSION_PREVIOUS_TURN_FIELD,
     SUBMISSION_REPLAY_FIELD,
@@ -36,6 +38,7 @@ from .._turn_runtime_shared import (
     _reading_material_id,
     _reading_material_revision,
     _reading_references,
+    _reading_viewport,
     _reading_workspace_id,
     _resolve_selection_tutor_context,
     _timed_media_id,
@@ -83,6 +86,47 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "partner_discussion_group_id": "partnerDiscussionGroupId",
     "auto_route": "autoRoute",
 }
+
+
+async def _write_admission(store, coordinator, lease, creation):
+    """Keep the SQLite receipt and release only our own turn on cancellation (#3162)."""
+    row_write = asyncio.create_task(creation)
+    try:
+        return await asyncio.shield(row_write)
+    except (Exception, asyncio.CancelledError) as exc:
+        cancelled = isinstance(exc, asyncio.CancelledError)
+
+        async def settle_admission() -> None:
+            try:
+                if cancelled:
+                    abandoned = await row_write
+                    if not abandoned.get(SUBMISSION_REPLAY_FIELD):
+                        await store.transition_turn(
+                            abandoned["id"],
+                            "cancelled",
+                            expected_status="running",
+                            fencing_token=lease.fencing_token if lease is not None else None,
+                            error="Turn cancelled during admission",
+                        )
+            finally:
+                if lease is not None and coordinator is not None:
+                    await coordinator.release_turn(lease)
+
+        cleanup = asyncio.create_task(settle_admission())
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                continue
+        cleanup.result()
+        raise
+
+
+def _retry_workspace_access(original: Any, requested: Any) -> str:
+    """Bound both Regenerate and failed submission recovery to the saved grant."""
+    if requested is not None and requested not in ("workspace", "full"):
+        raise RuntimeError("workspace_access_invalid")
+    return "full" if original == "full" and requested != "workspace" else "workspace"
 
 
 class TurnRequestPreparer:
@@ -177,6 +221,8 @@ class TurnRequestPreparer:
         payload: dict[str, Any],
         *,
         replace_assistant_message_id: int | str | None = None,
+        reapply_tool_manifest: bool = False,
+        regeneration_request_id: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -197,6 +243,16 @@ class TurnRequestPreparer:
 
             payload = {**payload, "language": get_response_language(default="en")}
         raw_config = dict(payload.get("config", {}) or {})
+        # DeepSteam: while the optional-tools request is pending or unavailable,
+        # the client can narrow the server defaults to its current tool scope.
+        optional_tool_scope = None
+        if "_optional_tool_scope" in raw_config:
+            scope_names = raw_config.pop("_optional_tool_scope")
+            optional_tool_scope = (
+                set(scope_names)
+                if isinstance(scope_names, list) and all(isinstance(t, str) for t in scope_names)
+                else set()
+            )
         linked_task_ids = raw_config.pop("linked_task_ids", None)
         resource_reuse = raw_config.pop("_resource_reuse", None)
         persistent_kbs = raw_config.pop("_persistent_knowledge_bases", None)
@@ -209,6 +265,8 @@ class TurnRequestPreparer:
             )
         else:
             routing_enabled = _coerce_bool(per_turn_auto_route, False)
+        # Capture the effective default for Resend, including a disabled rule.
+        payload["auto_route"] = routing_enabled
         if (
             payload.get("session_id")
             and await self.store.get_session(payload["session_id"]) is None
@@ -428,9 +486,18 @@ class TurnRequestPreparer:
             reading_workspace = reading_catalog.get_workspace(reading_workspace_id)
             if reading_workspace is None:
                 raise RuntimeError("The reading workspace is unavailable.")
-            reading_material_id = reading_material_id or str(
-                reading_workspace.active_material_id or ""
-            )
+            if payload.get("preserve_session_preferences"):
+                # A saved turn can predate the active tab, or even the first
+                # material. Verify its existing link without updating it.
+                if not any(
+                    row.session_id == session["id"]
+                    for row in reading_catalog.list_sessions(reading_workspace_id)
+                ):
+                    raise RuntimeError("This conversation is no longer in the saved reading workspace.")
+            else:
+                reading_material_id = reading_material_id or str(
+                    reading_workspace.active_material_id or ""
+                )
             if reading_material_id and reading_material_id not in {
                 tab.material.material_id for tab in reading_workspace.tabs
             }:
@@ -462,12 +529,6 @@ class TurnRequestPreparer:
             if source_refresh:
                 payload["_reading_source_refresh"] = source_refresh
         if reading_catalog is not None:
-            reading_catalog.attach_session(
-                reading_workspace_id,
-                session["id"],
-                title=str(session.get("title") or "New reading conversation"),
-                active_material_id=reading_material_id or None,
-            )
             payload = {
                 **payload,
                 "reading_workspace_id": reading_workspace_id,
@@ -584,7 +645,10 @@ class TurnRequestPreparer:
                     get_enabled_optional_tools,
                 )
 
-                payload = {**payload, "tools": list(get_enabled_optional_tools())}
+                defaults = list(get_enabled_optional_tools())
+                if optional_tool_scope is not None:
+                    defaults = [name for name in defaults if name in optional_tool_scope]
+                payload = {**payload, "tools": defaults}
             except Exception:
                 payload = {**payload, "tools": []}
         # Admin-imposed per-user tool whitelist (grant v2). Sits after the
@@ -599,20 +663,19 @@ class TurnRequestPreparer:
                 **payload,
                 "tools": [t for t in (payload.get("tools") or []) if t in allowed_tools],
             }
-        if capability_route is not None and capability_route.auto_routed:
+        # A teaching capability's manifest only describes its own tools.
+        # Freeze the actual user choice before the per-capability pruning.
+        selected_tools = list(payload.get("tools") or [])
+        payload["_harness_web_search"] = "web_search" in selected_tools
+        if reapply_tool_manifest or (capability_route is not None and capability_route.auto_routed):
             from deeptutor.runtime.registry.capability_registry import (
                 get_capability_registry,
             )
 
-            routed_capability = get_capability_registry().get(capability_route.capability)
-            if routed_capability is not None:
-                allowed_by_manifest = set(routed_capability.manifest.tools_used)
-                payload = {
-                    **payload,
-                    "tools": [
-                        tool for tool in (payload.get("tools") or []) if tool in allowed_by_manifest
-                    ],
-                }
+            routed_capability = get_capability_registry().get(capability)
+            allowed_by_manifest = set(routed_capability.manifest.tools_used) if routed_capability else set()
+            payload["_selected_tools"] = selected_tools
+            payload["tools"] = [name for name in selected_tools if name in allowed_by_manifest]
         payload = {**payload, "llm_selection": llm_selection,
                    "_resolved_llm_selection": resolved_selection, "_resolved_model": resolved_model}
         if linked_task_ids is not None:
@@ -621,27 +684,11 @@ class TurnRequestPreparer:
 
             task_links = LinkTasks(workspace_id=current_workspace_id(), task_ids=linked_task_ids)
             await asyncio.to_thread(get_task_board_store().link_tasks, session["id"], task_links)
-        lease = None
-        if self.coordinator is not None:
-            turn_id = f"turn_{int(time.time() * 1000)}_{uuid.uuid4().hex[:10]}"
-            lease = await self.coordinator.acquire_turn(
-                turn_id,
-                f"{self._coordination_scope}:{session['id']}",
-                self.owner_id,
-            )
-            if lease is None:
-                lease = await self._acquire_after_finishing_turn(
-                    turn_id,
-                    f"{self._coordination_scope}:{session['id']}",
-                    session["id"],
-                )
-            if lease is None:
-                raise RuntimeError("Session already has an active or recovering turn")
         preference_update: dict[str, Any] = {
             # Auto-routing is a one-turn execution choice; keep the durable
             # preference on what the caller explicitly selected.
             "capability": requested_capability,
-            "tools": list(payload.get("tools") or []),
+            "tools": list(selected_tools),
             "knowledge_bases": list(payload.get("knowledge_bases") or []),
             "language": str(payload.get("language") or "en"),
         }
@@ -749,8 +796,23 @@ class TurnRequestPreparer:
                     "reading_material_id": "",
                 }
             )
-        if not payload.get("preserve_session_preferences"):
-            await self.store.update_session_preferences(session["id"], preference_update)
+        # DeepSteam: reject invalid references before reserving the session.
+        lease = None
+        if self.coordinator is not None:
+            turn_id = f"turn_{int(time.time() * 1000)}_{uuid.uuid4().hex[:10]}"
+            lease = await self.coordinator.acquire_turn(
+                turn_id,
+                f"{self._coordination_scope}:{session['id']}",
+                self.owner_id,
+            )
+            if lease is None:
+                lease = await self._acquire_after_finishing_turn(
+                    turn_id,
+                    f"{self._coordination_scope}:{session['id']}",
+                    session["id"],
+                )
+            if lease is None:
+                raise RuntimeError("Session already has an active or recovering turn")
         try:
             submission_kwargs = {}
             if (
@@ -761,11 +823,11 @@ class TurnRequestPreparer:
             ):
                 submission_kwargs["submission_id"] = payload["client_submission_id"]
             if lease is None:
-                turn = await self.store.create_turn(
+                creation = self.store.create_turn(
                     session["id"], capability=capability, **submission_kwargs
                 )
             else:
-                turn = await self.store.begin_turn(
+                creation = self.store.begin_turn(
                     session["id"],
                     capability=capability,
                     turn_id=lease.turn_id,
@@ -773,11 +835,12 @@ class TurnRequestPreparer:
                     fencing_token=lease.fencing_token,
                     **submission_kwargs,
                 )
-        except Exception:
+        except BaseException:
             if lease is not None and self.coordinator is not None:
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(lease)
             raise
+        turn = await _write_admission(self.store, self.coordinator, lease, creation)
         if turn.pop(SUBMISSION_REPLAY_FIELD, False):
             if lease is not None and self.coordinator is not None:
                 await self.coordinator.release_turn(lease)
@@ -785,6 +848,9 @@ class TurnRequestPreparer:
         user_message_id = turn.pop(SUBMISSION_USER_FIELD, None)
         prior_assistant_id = turn.pop(SUBMISSION_ASSISTANT_FIELD, None)
         prior_turn_id = turn.pop(SUBMISSION_PREVIOUS_TURN_FIELD, None)
+        saved_access = turn.pop(SUBMISSION_ACCESS_FIELD, None)
+        if saved_access is not None or user_message_id is not None:
+            payload["workspace_access"] = _retry_workspace_access(saved_access, payload.get("workspace_access"))
         if user_message_id is not None:
             payload = {
                 **payload,
@@ -803,26 +869,16 @@ class TurnRequestPreparer:
             lease=lease,
         )
         execution.frozen_llm_config = frozen_llm_config
-        # Publish an ownership marker before trying to recover another path
-        # lease. Two start_turn calls can otherwise interleave after the first
-        # turn row is created but before its task is registered, causing the
-        # second caller to misclassify that healthy turn as a restart orphan.
-        async with self._lock:
-            update_blocked = self._turns_blocked_for_update_locked()
-            if not update_blocked:
-                self._executions[turn["id"]] = execution
-        if update_blocked:
-            with contextlib.suppress(Exception):
-                await self.store.transition_turn(
-                    turn["id"],
-                    "failed",
-                    error=f"{PRODUCT_NAME} is preparing an update; try again after it reconnects",
-                    failure_code="rejected",
-                )
-            raise RuntimeError(f"{PRODUCT_NAME} is preparing an update; try again after it reconnects")
+        # The same cleanup must run for rejected admissions, cancellation,
+        # and failures to publish the initial event. A replayed submission
+        # returned above must never overwrite the current session settings.
         mastery_lease_acquired = False
-        if mastery_binding is not None and mastery_lease_managed:
-            try:
+        try:
+            async with self._lock:
+                if self._turns_blocked_for_update_locked():
+                    raise RuntimeError(f"{PRODUCT_NAME} is preparing an update; try again after it reconnects")
+                self._executions[turn["id"]] = execution
+            if mastery_binding is not None and mastery_lease_managed:
                 await self._acquire_mastery_path_lease(
                     path_id=mastery_binding.path_id,
                     session_id=session["id"],
@@ -841,50 +897,45 @@ class TurnRequestPreparer:
                         question_id=str(card_answer.get("question_id") or ""),
                         answer=str(card_answer.get("text") or ""),
                     )
-            except Exception as exc:
-                async with self._lock:
-                    self._executions.pop(turn["id"], None)
-                with contextlib.suppress(Exception):
-                    await self.store.transition_turn(
-                        turn["id"],
-                        "failed",
-                        error=str(exc),
-                        failure_code="rejected",
+                persisted_turn = await self.store.get_turn(turn["id"])
+                if persisted_turn is None or persisted_turn.get("status") != "running":
+                    raise RuntimeError("Mastery turn was cancelled while starting")
+            if not payload.get("preserve_session_preferences"):
+                # Attach only after model, source, and turn admission checks.
+                # This writes both the reader title and its active material.
+                if reading_catalog is not None:
+                    reading_catalog.attach_session(
+                        reading_workspace_id,
+                        session["id"],
+                        title=str(session.get("title") or "New reading conversation"),
+                        active_material_id=reading_material_id or None,
                     )
-                raise
-            persisted_turn = await self.store.get_turn(turn["id"])
-            if persisted_turn is None or persisted_turn.get("status") != "running":
-                # An administrative reset/delete can cancel the placeholder
-                # while lease acquisition is in flight. Never launch a task
-                # after that cancellation has already become durable.
-                from deeptutor.learning.storage import LearningStore
-
-                async with self._lock:
-                    self._executions.pop(turn["id"], None)
-                with contextlib.suppress(Exception):
-                    await asyncio.to_thread(
-                        LearningStore().release_path_lease,
-                        mastery_binding.path_id,
-                        turn_id=turn["id"],
-                    )
-                raise RuntimeError("Mastery turn was cancelled while starting")
-        session_metadata: dict[str, Any] = {
-            "session_id": session["id"],
-            "turn_id": turn["id"],
-        }
-        if payload.get("_reading_source_refresh"):
-            session_metadata["reading_source_refresh"] = payload["_reading_source_refresh"]
-        regenerated_from = payload.get("regenerated_from_message_id")
-        if regenerated_from is not None:
-            session_metadata["regenerated_from_message_id"] = regenerated_from
-        superseded_turn_id = payload.get("superseded_turn_id")
-        if superseded_turn_id:
-            session_metadata["superseded_turn_id"] = str(superseded_turn_id)
-        if payload.get("regenerate"):
-            session_metadata["regenerate"] = True
-        if capability_route is not None:
-            session_metadata["capability_route"] = capability_route.as_metadata()
-        try:
+                await self.store.update_session_preferences(session["id"], preference_update)
+            session_metadata: dict[str, Any] = {
+                "session_id": session["id"],
+                "turn_id": turn["id"],
+            }
+            if payload.get("_reading_source_refresh"):
+                session_metadata["reading_source_refresh"] = payload["_reading_source_refresh"]
+            regenerated_from = payload.get("regenerated_from_message_id")
+            if regenerated_from is not None:
+                session_metadata["regenerated_from_message_id"] = regenerated_from
+            superseded_turn_id = payload.get("superseded_turn_id")
+            if superseded_turn_id:
+                session_metadata["superseded_turn_id"] = str(superseded_turn_id)
+            if payload.get("regenerate"):
+                session_metadata["regenerate"] = True
+                # Regeneration reuses the original user row. Record this attempt's
+                # effective grant even if it fails before an answer is saved.
+                session_metadata["workspace_access"] = (
+                    "full" if payload.get("workspace_access") == "full" else "workspace"
+                )
+                # Correlate a lost SESSION receipt with one browser command.
+                # This value never enters the model input or request snapshot.
+                if regeneration_request_id is not None:
+                    session_metadata["regeneration_request_id"] = regeneration_request_id
+            if capability_route is not None:
+                session_metadata["capability_route"] = capability_route.as_metadata()
             await self._publish_live_event(
                 execution,
                 StreamEvent(
@@ -899,7 +950,13 @@ class TurnRequestPreparer:
             # while no execution task has been scheduled yet. A rejected replay
             # must leave the original assistant row and its id intact.
             if replace_assistant_message_id is not None:
-                if not await self.store.delete_message(replace_assistant_message_id):
+                if callable(getattr(type(self.store), "remove_regeneration_answer", None)):
+                    removed = await self.store.remove_regeneration_answer(
+                        session["id"], payload["regenerated_from_message_id"], replace_assistant_message_id,
+                    )
+                else:
+                    removed = await self.store.delete_message(replace_assistant_message_id)
+                if not removed:
                     raise RuntimeError("Unable to replace the previous assistant message")
             async with self._lock:
                 from deeptutor.services.workspace.activity import acquire_activity
@@ -915,7 +972,7 @@ class TurnRequestPreparer:
                     execution.coordination_task = asyncio.create_task(
                         self._coordinate_execution(execution)
                     )
-        except Exception as exc:
+        except BaseException as exc:
             async with self._lock:
                 self._executions.pop(turn["id"], None)
             if mastery_binding is not None and mastery_lease_acquired:
@@ -928,12 +985,43 @@ class TurnRequestPreparer:
                         turn_id=turn["id"],
                     )
             with contextlib.suppress(Exception):
-                await self.store.update_turn_status(turn["id"], "failed", str(exc))
+                # A concurrent stop may have already committed cancellation.
+                await self.store.transition_turn(
+                    turn["id"], "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed",
+                    expected_status="running",
+                    fencing_token=lease.fencing_token if lease is not None else None,
+                    error=str(exc), failure_code="rejected",
+                )
             if lease is not None and self.coordinator is not None:
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(lease)
             raise
         return session, turn
+
+    async def _wait_for_regenerate_slot(self, session_id: str) -> None:
+        """Read replacement rows only after a pending Stop has saved its answer."""
+        active = await self.store.get_active_turn(session_id)
+        if active is None:
+            return
+        turn_id = str(active.get("id") or active.get("turn_id") or "")
+        # Let the application service recover an unowned turn. A live turn,
+        # including one paused on a question, must still reject Regenerate.
+        if turn_id and self.coordinator is not None:
+            commands = await self.coordinator.read_commands(turn_id)
+            if any(command.kind == "cancel" for _, command in commands):
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline:
+                    lease = await self.coordinator.get_lease(turn_id)
+                    current = await self.store.get_active_turn(session_id)
+                    if current is None:
+                        return
+                    if str(current.get("id") or current.get("turn_id") or "") != turn_id:
+                        # Another tab already started a different turn.
+                        raise RuntimeError("regenerate_busy")
+                    if lease is None:
+                        break
+                    await asyncio.sleep(0.05)
+        raise ActiveTurnConflict("regenerate_busy", turn_id=turn_id)
 
     async def regenerate_last_turn(
         self,
@@ -960,17 +1048,40 @@ class TurnRequestPreparer:
         if session is None:
             raise RuntimeError("nothing_to_regenerate")
 
-        active = await self.store.get_active_turn(session_id)
-        if active is not None:
-            raise RuntimeError("regenerate_busy")
+        await self._wait_for_regenerate_slot(session_id)
 
-        last_user = await self.store.get_last_message(session_id, role="user")
+        overrides = dict(overrides or {})
+        receipt_id = overrides.pop("regeneration_request_id", None)
+        if receipt_id is not None:
+            try:
+                if not isinstance(receipt_id, str) or len(receipt_id) != 36:
+                    raise ValueError
+                parsed_receipt = uuid.UUID(receipt_id)
+                if parsed_receipt.version != 4 or str(parsed_receipt) != receipt_id:
+                    raise ValueError
+            except ValueError:
+                raise RuntimeError("Invalid regeneration request ID.") from None
+        answer_id = overrides.pop("target_assistant_id", None)
+        last_message = None
+        previous_turn_id: str | None = None
+        if answer_id is not None:
+            if type(answer_id) is not int or not 0 < answer_id <= 2**63 - 1:
+                raise RuntimeError("Invalid answer selection.")
+            if not callable(getattr(type(self.store), "regeneration_pair", None)):
+                raise RuntimeError("This conversation does not support branch selection.")
+            last_message = {"id": answer_id, "role": "assistant"}
+        else:
+            last_message = await self.store.get_last_message(session_id)
+        # A regenerated answer can be the newest row even when its user
+        # question is older than questions on a different branch.
+        if (last_message and last_message.get("role") == "assistant"
+                and callable(getattr(type(self.store), "regeneration_pair", None))):
+            last_user, previous_turn_id = await self.store.regeneration_pair(session_id, last_message["id"])
+        else:
+            last_user = await self.store.get_last_message(session_id, role="user")
         if last_user is None:
             raise RuntimeError("nothing_to_regenerate")
-
-        last_message = await self.store.get_last_message(session_id)
-        previous_turn_id: str | None = None
-        if last_message is not None and last_message.get("role") == "assistant":
+        if not previous_turn_id and last_message is not None and last_message.get("role") == "assistant":
             for event in last_message.get("events") or []:
                 turn_id = str((event or {}).get("turn_id") or "")
                 if turn_id:
@@ -978,7 +1089,6 @@ class TurnRequestPreparer:
                     break
 
         preferences = session.get("preferences") or {}
-        overrides = dict(overrides or {})
         replay_snapshot = overrides.pop("replay_snapshot", False) is True
         snapshot = {}
         metadata = last_user.get("metadata") or {}
@@ -1028,11 +1138,9 @@ class TurnRequestPreparer:
                 else config.get(field, snapshot.get(snapshot_key, snapshot_config.get(field)))
             )
 
-        llm_selection = (
-            overrides.get("llm_selection")
-            if overrides.get("llm_selection") is not None
-            else snapshot.get("llmSelection") or preferences.get("llm_selection")
-        )
+        # Regenerate uses the current selector, including an explicit return
+        # to the default. Only Resend replays a failed request's snapshot.
+        llm_selection = overrides.get("llm_selection", preferences.get("llm_selection"))
         mastery_path_id = _mastery_path_id(
             overrides.get("mastery_path_id")
             if "mastery_path_id" in overrides
@@ -1112,8 +1220,8 @@ class TurnRequestPreparer:
             ),
             # Recovered from the original turn's snapshot so the regenerate runs
             # against the same document. An explicit override wins (the reader
-            # may have moved on), and the viewport is deliberately not restored —
-            # "where the user was looking" is stale by definition on a retry.
+            # may have moved on). Only failed-turn Resend restores the
+            # original viewport below.
             "reading_material_id": _reading_material_id(
                 overrides.get("reading_material_id")
                 if "reading_material_id" in overrides
@@ -1142,7 +1250,7 @@ class TurnRequestPreparer:
         }
         if previous_turn_id:
             payload["superseded_turn_id"] = previous_turn_id
-        if llm_selection:
+        if "llm_selection" in overrides or "llm_selection" in preferences:
             payload["llm_selection"] = llm_selection
 
         if replay_snapshot:
@@ -1155,20 +1263,93 @@ class TurnRequestPreparer:
             for field, snapshot_key in _REPLAY_SNAPSHOT_FIELDS.items():
                 if field in overrides:
                     payload[field] = overrides[field]
+                elif field == "llm_selection" and snapshot.get("resolvedLlmSelection"):
+                    payload[field] = snapshot["resolvedLlmSelection"]
                 elif snapshot_key in snapshot:
                     payload[field] = snapshot[snapshot_key]
 
-        # Validate the complete replay request before removing the answer it
-        # supersedes. A malformed stored snapshot or override must leave the
-        # visible conversation intact so the learner can retry safely.
-        TurnRequest.model_validate(payload)
+            # A missing selector inherits the live session override at
+            # admission. Older snapshots recorded only the effective language.
+            if "reply_language_override" in overrides:
+                payload["reply_language_override"] = overrides["reply_language_override"]
+            elif "language" in overrides or "language" in snapshot:
+                payload["reply_language_override"] = (
+                    None if "language" in overrides else snapshot.get("replyLanguageOverride")
+                )
+            # Legacy chat snapshots did not record inherited routing settings.
+            # Their stored capability tells us that they stayed in chat.
+            if (
+                "auto_route" not in overrides and snapshot.get("autoRoute") is None
+                and snapshot.get("capability") == "chat"
+            ):
+                payload["auto_route"] = False
+
+            # DeepSteam: the saved viewport belongs to one source revision.
+            # Keep the normal admission checks for changes to that revision.
+            original = _reading_material_id(snapshot.get("readingMaterialId"))
+            target = _reading_material_id(payload.get("reading_material_id"))
+            if original != target and "reading_material_revision" not in overrides:
+                payload.pop("reading_material_revision", None)
+            if "reading_viewport" in overrides:
+                payload["reading_viewport"] = overrides["reading_viewport"]
+            elif (
+                original and original == target
+                and payload.get("reading_material_revision") == snapshot.get("readingMaterialRevision")
+            ):
+                if "readingViewport" in snapshot:
+                    payload["reading_viewport"] = snapshot["readingViewport"]
+                elif isinstance(snapshot.get("readingSelection"), dict):
+                    # Earlier builds only saved the visible quote and locator.
+                    selection = snapshot["readingSelection"]
+                    payload["reading_viewport"] = _reading_viewport({
+                        "selection": selection.get("quote"), "locator": selection.get("locator"),
+                    })
+
+        # Regenerate and Resend are bounded by the original user request,
+        # independently of newer session preferences. A historical request
+        # without an explicit access grant can only be replayed in its workspace.
+        payload["workspace_access"] = _retry_workspace_access(
+            snapshot.get("workspaceAccess"), overrides.get("workspace_access")
+        )
         replace_assistant_message_id = (
             last_message["id"]
             if last_message is not None and last_message.get("role") == "assistant"
             else None
         )
-        if replace_assistant_message_id is None:
-            return await self.start_turn(payload)
-        return await self.start_turn(
-            payload, replace_assistant_message_id=replace_assistant_message_id
-        )
+        if replay_snapshot and payload["workspace_access"] == "full":
+            # Resend also inherits the chosen attempt's narrower scope. A new
+            # Regenerate still uses the original question and current choice.
+            if callable(getattr(type(self.store), "replay_workspace_access", None)):
+                grant = await self.store.replay_workspace_access(
+                    session_id, last_user["id"], metadata.get("turn_id"),
+                    replace_assistant_message_id, previous_turn_id,
+                )
+                if grant != "full":
+                    payload["workspace_access"] = "workspace"
+            elif (replace_assistant_message_id is not None
+                  or callable(getattr(type(self.store), "get_turn", None))):
+                # A turn-aware backend may also have failed without writing an answer.
+                payload["workspace_access"] = "workspace"
+
+        # A routed answer records its executed capability. Regeneration targets
+        # it directly, so the original manifest restriction must be reapplied
+        # after today's account grants without changing the conversation mode.
+        saved_route = snapshot.get("capabilityRoute")
+        start_options: dict[str, Any] = {}
+        if receipt_id is not None:
+            start_options["regeneration_request_id"] = receipt_id
+        if (
+            isinstance(saved_route, dict) and saved_route.get("auto_routed") is True
+            and saved_route.get("capability") == payload.get("capability")
+        ):
+            start_options["reapply_tool_manifest"] = True
+            if "capability" not in overrides:
+                payload["capability_once"] = True
+
+        # Validate the complete replay request before removing the answer it
+        # supersedes. A malformed stored snapshot or override must leave the
+        # visible conversation intact so the learner can retry safely.
+        TurnRequest.model_validate(payload)
+        if replace_assistant_message_id is not None:
+            start_options["replace_assistant_message_id"] = replace_assistant_message_id
+        return await self.start_turn(payload, **start_options)

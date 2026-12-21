@@ -7,12 +7,29 @@ import json
 import logging
 from pathlib import Path
 import shutil
+import threading
 import uuid
+from weakref import WeakValueDictionary
 
 from deeptutor.reading.models import ReadingError
 from deeptutor.services.file_io import _atomic_replace, atomic_write_json
 
 log=logging.getLogger(__name__)
+
+# DeepSteam creates a ReadingStore for each request. Only publication and
+# recovery need a shared lock here. Never mistake another thread's in-flight
+# directory swap for a crash and remove its staging directory.
+_publication_guard = threading.Lock()
+_publication_locks = WeakValueDictionary()
+
+
+def publication_lock(material: Path):
+    key = material.absolute()
+    with _publication_guard:
+        lock = _publication_locks.get(key)
+        if lock is None:
+            lock = _publication_locks[key] = threading.RLock()
+        return lock
 
 
 class ReadingStorageBusy(ReadingError):
@@ -53,6 +70,11 @@ def cleanup(material,stage,backup):
 
 
 def recover(material):
+    with publication_lock(material):
+        _recover(material)
+
+
+def _recover(material):
     journal=journal_path(material)
     if not journal.exists():return
     record=json.loads(journal.read_text('utf-8'))
@@ -76,8 +98,13 @@ def recover(material):
 
 
 def publish(material,stage,backup):
+    with publication_lock(material):
+        _publish(material,stage,backup)
+
+
+def _publish(material,stage,backup):
     checked_paths(material,stage,backup)
-    recover(material)
+    _recover(material)
     diagnostic=uuid.uuid4().hex[:12]
     record={'schema':1,'material':material.name,'stage':stage.name,'backup':backup.name,
             'had_original':material.exists(),'diagnostic_id':diagnostic}

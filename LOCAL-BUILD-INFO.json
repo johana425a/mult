@@ -1,22 +1,23 @@
 {
   "product": "DeepSteam",
-  "version": "2026.11.22-r11.6.99-settings",
-  "edition": "public-english-source",
+  "version": "2026.12.21-r11.7",
+  "edition": "public-source",
   "source_repository": "https://github.com/johana425a/mult",
-  "source_base_commit": "c36bc600da99869bf6fc66205c652dcd98acebf6",
+  "source_base_commit": "47f7a6a1b8dcd8e75f3d5bf5195fdda921b5912d",
   "source_manifest": "PUBLIC-SOURCE-MANIFEST.json",
-  "source_manifest_sha256": "eb23fa3eba382d94ec8929612bc21719718bec3cab62b69d51a8325224f189fc",
+  "source_manifest_sha256": "cba2c3e51a459a6fbfec75d104ab09d4001daef398b0eaf3ea4ba48818c8db39",
   "paired_installed_version": null,
   "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
   "default_interface_language": "en",
   "timezone_policy": "runtime_local",
   "execution_core": "official-harness",
   "full_clean_installer_rebuild_verified": false,
-  "publication_scope": "DeepSteam r11.6.99-settings local installer build",
+  "publication_scope": "デスクトップ版のソースと関連資料を公開しています。インストーラーは含みません。",
   "documentation": [
     "docs/architecture.md",
     "docs/validation.md",
     "docs/project-status.md",
     "docs/source-provenance.md"
-  ]
+  ],
+  "merged_branch_commit": "61fa154b3dc3e9240f709b18f58808f37caa704b"
 }

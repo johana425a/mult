@@ -27,6 +27,13 @@ TARGETS = {**helpers.COMPONENT_TARGETS, 'harness': 'runtime/harness',
            'desktop_runtime': 'runtime/desktop', 'desktop_source': 'desktop',
            'harness_bridge': 'integration/harness'}
 ALLOWED_PREFIXES = (*helpers.SOURCE_FILE_PREFIXES, 'desktop/')
+# These launchers share the same process journals and coordinated-start CLI.
+# Both public overlay inventories and full builds use this exact file list.
+LIFECYCLE_HELPER = 'scripts/runtime_lifecycle.py'
+COORDINATED_LAUNCHERS = ('scripts/deeptutor_runtime.py', 'scripts/openmaic_runtime.py',
+                         'scripts/render_runtime.py')
+LIFECYCLE_FILES = (LIFECYCLE_HELPER, 'scripts/harness_runtime.py', 'scripts/desktop_runtime.py',
+                   'scripts/portal_runtime.py', *COORDINATED_LAUNCHERS)
 FORBIDDEN_PARTS = {'.dsh', '.deepseek', 'browser-profile', 'userdata'}
 FORBIDDEN_FILES = {'control-token', 'account-state.json', 'credentials.json',
                    'cookies.json', 'auth.json', 'runtime.json'}
@@ -163,8 +170,7 @@ def load_plan(specification):
                 'runtime/harness/DEEPSEEK-HARNESS-LICENSE.txt',
                 'runtime/desktop/LICENSE', 'runtime/desktop/LICENSES.chromium.html',
                 'runtime/desktop/resources/app/main.cjs', 'runtime/desktop/resources/app/preload.cjs',
-                'scripts/harness_runtime.py',
-                'scripts/desktop_runtime.py', 'integration/harness_bridge.py',
+                *LIFECYCLE_FILES, 'integration/harness_bridge.py',
                 'installer/Start-DeepSteam.ps1', 'installer/Stop-DeepSteam.ps1')
     if not all(name in rows for name in required):
         raise RuntimeError('An executable desktop/Harness entrypoint is missing')

@@ -1,67 +1,63 @@
-# Architecture: one Harness execution core
+# 5 つの画面で共有する Harness の実行基盤
 
-DeepSteam retains its learning and classroom interfaces while moving interactive model/tool turns to a common execution host.
+DeepSteam では、学習と授業の各画面から、モデルの呼び出しとツールの操作を共通の Harness に依頼します。教材や授業に固有の処理は引き続き各画面のサービスが担当します。
 
 ```mermaid
 flowchart TD
-    A[Chat / personalized learning / immersive reading] --> C[Native request adapter]
-    B[OpenMAIC workbench / classroom dialogue] --> D[OpenMAIC event adapter]
-    C --> H[Durable Harness task and session]
+    A["チャット・個別学習・集中読書"] --> C["デスクトップ版のリクエスト変換"]
+    B["OpenMAIC の作業画面・授業中の対話"] --> D["OpenMAIC のイベント変換"]
+    C --> H["Harness のタスクとセッションを永続化"]
     D --> H
-    H --> M[Frozen selected-model adapter]
-    H --> G[General tools and bundled execution]
-    H --> T[Scoped teaching tools]
-    H --> E[Managed extensions and staged repairs]
-    G --> F[Validated files and preview/download]
-    T --> R[Sources / courses / learning records]
-    H --> P[Persistent events / recovery / cancellation]
+    H --> M["選択したモデルをターンごとに固定"]
+    H --> G["汎用ツールと同梱の実行環境"]
+    H --> T["利用範囲を限定した学習支援ツール"]
+    H --> E["拡張機能の管理と修復の準備"]
+    G --> F["検証済みファイルのプレビューとダウンロード"]
+    T --> R["資料・講座・学習記録"]
+    H --> P["イベントの保存・復旧・キャンセル"]
 ```
 
-## Code entry points
+## 主な実装箇所
 
-| Boundary | Source |
+| 担当する処理 | ソースファイル |
 | --- | --- |
-| Native turn and surface adaptation | [`integration/harness_turn.py`](../integration/harness_turn.py) |
-| Durable task admission, ownership, polling, cancellation, errors | [`integration/harness_execution.py`](../integration/harness_execution.py) |
-| Official Harness loop and tool registry | [`integration/harness/host.mjs`](../integration/harness/host.mjs), [`workspaces.mjs`](../integration/harness/workspaces.mjs) |
-| Task lifecycle and structured errors | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs), [`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
-| Teaching-tool bridge | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
-| OpenMAIC event facade | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
-| Workbench and classroom orchestration | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts), [`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
-| Authenticated internal APIs and file links | [`portal/app.py`](../portal/app.py) |
-| Embedded classroom storage | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
-| Extension and repair lifecycle | [`extensions.mjs`](../integration/harness/extensions.mjs), [`repairs.mjs`](../integration/harness/repairs.mjs), [`repair_bundle.py`](../scripts/repair_bundle.py) |
+| デスクトップ版の対話と画面ごとの変換 | [`integration/harness_turn.py`](../integration/harness_turn.py) |
+| タスクの受付と永続化、所有者の確認、状態の照会、キャンセル、エラー処理 | [`integration/harness_execution.py`](../integration/harness_execution.py) |
+| 公式 Harness の実行ループとツールの登録 | [`integration/harness/host.mjs`](../integration/harness/host.mjs)、[`workspaces.mjs`](../integration/harness/workspaces.mjs) |
+| タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
+| 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
+| OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
+| 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
+| 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
+| 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
+| 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
-OpenMAIC's Pi-compatible event facade does not start Pi's separate model loop for these turns. Existing course generation, editing, playback and domain services still run in their respective components. "One execution core" describes interactive agent dispatch; it does not mean every parser, speech call or background service has become a Harness agent.
+OpenMAIC は Pi 互換のイベントを受け渡します。この対話処理では Pi 独自のモデル実行ループを追加で起動しません。共通化の対象は対話中のエージェントの呼び出しです。講座の生成・編集・再生、資料の解析、音声処理、バックグラウンドサービスは各コンポーネントが担います。
 
-## Shared contracts
+## 画面間で共有する処理規則
 
-Each admitted turn retains its native surface, conversation/turn identity, workspace owner, selected-model snapshot, configuration version and source references. Previous conversation messages are context; historical tool calls are not replayed as new actions. Reasoning parameters are mapped to the selected adapter's supported values rather than sent indiscriminately.
+リクエストを受け付けると、呼び出し元の画面、会話とターンの識別子、ワークスペースの所有者、選択モデルの設定、構成の版、参照資料を記録します。過去のメッセージは文脈として読み込み、以前のツール呼び出しは再実行しません。推論に関する設定は、選択したモデルのアダプターが受け付ける値に変換します。
 
-General file/search/execution/document tools are registered directly. Larger browser, subagent, scheduling, planning and MCP groups can load on demand. Registration and executable capability are recorded separately from tested behavior. The bundled Python and Node paths are supplied by the application, not inferred from the user's system PATH.
+ファイル操作、検索、コマンド実行、文書作成の各ツールは直接登録します。ブラウザー、サブエージェント、スケジュール、計画、MCP などは必要に応じて読み込めます。登録状態、実行できる機能、テストで確認した挙動をそれぞれ記録します。Python と Node.js については、アプリが同梱の実行環境へのパスを明示します。システムの `PATH` に依存しません。
 
-Progress includes streamed content, tool events, questions, cancellation and a terminal outcome. Failures retain a code, stage, message, diagnostic reference and retryability where available; execution errors also retain exit status and bounded output. A success-looking empty directory is not a deliverable.
+実行中は応答の逐次出力、ツールの動作、利用者への質問、キャンセル、最終結果を通知します。失敗時には取得できた範囲でエラーコード、処理段階、メッセージ、診断情報の参照先、再試行の可否を残します。コマンド実行に失敗した場合は終了コードと長さを制限した出力も保存します。空のディレクトリだけができた場合は成果物として扱いません。
 
-## Sources, files and records
+## 資料・ファイル・学習記録
 
-Transcript tools page through backend subtitle records and retain timestamps and source identity. Teaching context can include original book pages, figures, video transcripts and course/chat records. A rendered subtitle viewport or a whole-book page index does not establish complete source reading.
+字幕取得ツールはサーバー側の記録をページ単位で読み出し、時刻と出典の識別子を保持します。学習時には書籍の原ページや図、動画の字幕、講座や会話の記録を参照できます。画面に見えている字幕や全ページの索引だけでは、資料全体の読み取りを確認できません。
 
-Generated files are checked for existence, nonempty bytes and supported-format parsing before presentation. Native interfaces use the immutable presentation service; OpenMAIC uses file-scoped signed download links. Original-source attachments remain labeled separately from generated documents.
+生成ファイルを提示する前に、実在すること、内容が空でないこと、対応形式として解析できることを確かめます。デスクトップ画面では提示時の内容を固定するサービスを使い、OpenMAIC では対象ファイルに限定した署名付きダウンロードリンクを発行します。原資料の添付と生成文書には別々の表示を付けます。
 
-Learning summaries, chat archives and mastery state are different records. A generated summary cannot replace raw conversation history or silently become evidence of mastery. Reconnect subscribes to the original admitted task; request keys and persisted state prevent blind replay of prior writes.
+学習要約、会話のアーカイブ、習熟度は別の記録です。要約で元の会話を上書きしたり、要約の生成だけで習熟と判定したりしません。再接続時は受け付け済みのタスクを再び購読し、リクエストの識別子と保存済みの状態を使って書き込みの重複を防ぎます。
 
-The r11.1 contract adds explicit terminal event ranges and teaching-context
-rebinding after restart. Completed operation IDs reuse durable receipts; uncertain
-mutations are blocked for reconciliation rather than replayed automatically.
-Teacher children inherit the actual parent binding. Presentation snapshots are
-content-addressed, with the same byte limit and hash at validation and download.
-Archive JSON preserves available message objects; its visible text is a projection,
-not a lossless UI/runtime recording. See [review limits](review-remediation.md).
+r11.1 では終了時のイベント範囲を明示し、再起動後に学習の文脈を再接続する仕組みを加えました。完了した操作の識別子には保存済みの実行記録を返します。変更の成否が不明な場合は再実行を保留し、状態を照合します。子の教師エージェントは親が実際に使用した設定を引き継ぎます。
 
-## Permissions and lifecycle
+提示するファイルは内容のハッシュで識別し、検証時とダウンロード時に同じ容量の上限とハッシュを適用します。アーカイブの JSON には取得できたメッセージオブジェクトを残します。画面のテキストはその一部を表示したもので、操作や実行過程のすべてを復元できる記録ではありません。詳細は[レビュー後の対応と制約](review-remediation.md)にまとめています。
 
-Execution respects the configured workspace/full-access policy. Application-owned credentials stay in the credential service. Extensions have source/version/dependency records and an uninstall path. Self-repair prepares a reversible staged patch and validates it before activation; isolated repair tests do not prove arbitrary autonomous production changes are safe.
+## 権限と保守
 
-The native result boundary is significant: Partner persistence consumes the public result dictionary and canonical RESULT event, not an internal `LoopOutcome` object. The r11 follow-up restores this contract and preserves failure/cancellation and event-source identity.
+実行時にはワークスペース内への限定やフルアクセスなど、設定された権限に従います。アプリが管理する認証情報は専用サービスに保管します。拡張機能ごとに入手元、バージョン、依存関係を記録し、削除手順を用意します。自己修復では元に戻せる変更を別の領域に準備し、検証してから有効にします。隔離環境での修復テストが保証する範囲は、そこで試した変更に限られます。
 
-See [validation](validation.md) for actual test evidence and [source provenance](source-provenance.md) for build limitations.
+Partner が回答を保存する際には、公開形式の結果辞書と正式な `RESULT` イベントを受け取ります。内部の `LoopOutcome` オブジェクトを直接渡すことはできません。r11 の追加修正ではこの受け渡しを復元し、失敗やキャンセルの区別とイベントの発生元を保持しました。
+
+テストの根拠は[検証記録](validation.md)、ビルドの制約は[ソースの由来とビルド範囲](source-provenance.md)をご覧ください。

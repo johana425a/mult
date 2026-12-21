@@ -7,7 +7,7 @@ const fields = (body, allowed) => {
 };
 export async function interactionRequest(surface, method, path, query, body, signal) {
   let match = /^\/sessions\/([^/]+)\/capabilities-state$/.exec(path);
-  if (match && method === 'GET') return { value: await surface.state(id(match[1])) };
+  if (match && method === 'GET') return { value: await surface.state(id(match[1]), {panel_poll:query?.get('poll') === '1'}) };
   match = /^\/sessions\/([^/]+)\/questions\/([^/]+)$/.exec(path);
   if (match && method === 'POST') {
     fields(body, ['answers', 'cancel']);

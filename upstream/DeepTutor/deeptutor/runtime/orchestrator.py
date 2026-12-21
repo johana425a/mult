@@ -196,7 +196,7 @@ class ChatOrchestrator:
                     "turn_terminal": True,
                     "status": status,
                 }
-                error_code = getattr(exc, "error_code", None)
+                error_code = getattr(exc, "error_code", None) or getattr(exc, "code", None)
                 if not error_code and (
                     "InternalServerError" in type_name
                     or "Error code: 502" in error_text
@@ -258,9 +258,23 @@ class ChatOrchestrator:
                     unregister_bus(_turn_id)
 
         stream = bus.subscribe()
+        terminal = {}
         task = asyncio.create_task(_run())
         try:
             async for event in stream:
+                # Harness can publish a terminal error without raising. Keep
+                # the SDK/CLI DONE in sync with the status saved by the Web UI.
+                if event.type == StreamEventType.ERROR and event.metadata.get("turn_terminal"):
+                    terminal = {
+                        key: event.metadata[key]
+                        for key in ("error_code", "retryable", "partial_response")
+                        if key in event.metadata
+                    }
+                    terminal["status"] = (
+                        "cancelled" if event.metadata.get("status") == "cancelled" else "failed"
+                    )
+                elif event.type == StreamEventType.DONE and terminal:
+                    event.metadata = {**event.metadata, **terminal}
                 yield event
             await task
         finally:
@@ -274,7 +288,8 @@ class ChatOrchestrator:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
 
-        await self._publish_completion(context, cap_name)
+        if not terminal:
+            await self._publish_completion(context, cap_name)
 
     async def _publish_completion(self, context: UnifiedContext, cap_name: str) -> None:
         """Publish CAPABILITY_COMPLETE to the global EventBus."""

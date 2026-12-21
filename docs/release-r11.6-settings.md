@@ -1,28 +1,18 @@
-# r11.6 settings repair packaging
+# r11.6 設定修正版のパッケージ作成記録
 
-Version: `2026.10.19-r11.6-settings`.
+対象バージョンは `2026.10.19-r11.6-settings` です。`r11.5-settings-fix1` で完了した修正をパッケージにまとめました。当時の作業では追加の機能試験を行っていません。正式リリースへの移行判定と全体の受け入れ試験は別途必要です。
 
-This is the user-requested packaging of the completed `r11.5-settings-fix1`
-program changes. The user explicitly requested no additional tests for this
-handoff. It is not a release-gate promotion or new full acceptance result.
+## 収録した修正
 
-Included changes cover independently saved theme and language preferences,
-Chinese settings navigation, provider setup choices, removal of the requested
-about-navigation entry with licenses retained, installer/uninstaller styling
-and layout, per-stage percentage progress, the desktop uninstall entry and
-diagnostics, and bounded external rollback snapshots for large ownership
-manifests. Previously integrated model, classroom, learning and scroll fixes
-remain in the runtime. The original reported uninstall path mismatch was not
-reproduced; improved diagnostics are not proof that every uninstall scenario
-is resolved.
+- テーマと言語を個別に保存できるようにし、設定画面のナビゲーションの翻訳と、モデル提供元の設定時に選べる項目を見直しました。
+- 製品情報へのナビゲーション項目を削除し、ライセンス表示は維持しました。
+- インストーラーとアンインストーラーの配色やレイアウトを調整し、各工程の進捗をパーセントで表示するようにしました。
+- デスクトップからアンインストールを開始するための項目と診断機能を整備しました。大きなファイル管理台帳を元に戻すため、外部に保存するスナップショットには上限を設けました。
 
-Only release metadata and the packaging exclusion for the extensionless
-installed-ownership manifest were changed after the recorded repair checks.
-The compiled frontend and classroom are reused without a functional rebuild.
-Source defaults remain English; the Windows distribution uses Chinese defaults.
+モデル、教室、学習機能、スクロールに関する以前の修正も引き継いでいます。報告のあったアンインストール先のパスの不一致は再現できませんでした。診断機能の改善後も、すべての条件でアンインストールが成功するかは未確認です。
 
-The handoff only checks archive and file integrity. It does not run the
-installer, launch or restart the original client, exercise live model services,
-or claim a cold installation on another computer. User credentials, personal
-documents, learning records, browser profiles and installed-ownership state
-must not enter the distributable. Source and dependency notices are retained.
+## 確認範囲
+
+修正の確認後に変更したのは、リリース情報と、インストールごとに生成される拡張子のないファイル管理台帳を配布対象から外す処理だけです。フロントエンドと教室には既存のビルドを使用しました。公開ソースの初期言語は英語のままで、Windows 配布版には専用の初期値を設定しました。
+
+パッケージ作成時に確認したのは、アーカイブと収録ファイルの整合性です。インストーラーの実行、既存クライアントの起動や再起動、実際のモデルサービスへの接続、別の端末への新規インストールは行っていません。配布物からは認証情報、個人文書、学習記録、ブラウザープロファイル、インストール固有の管理情報を除外し、ソースと依存関係に関する告知を保持します。

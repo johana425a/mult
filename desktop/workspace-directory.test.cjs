@@ -39,18 +39,26 @@ async function pickerFixture(options = {}) {
       windows.push(this);
     }
     isDestroyed() { return this.destroyed; }
+    hide() {}
     setMenuBarVisibility() {}
     loadFile(file) { this.navigate(pathToFileURL(file).href); return Promise.resolve(); }
     loadURL(url) { this.navigate(url); return Promise.resolve(); }
     navigate(url) { this.webContents.currentURL = url; this.webContents.mainFrame.url = url; }
   }
   vm.runInNewContext(main, {
-    __dirname, URL, setTimeout, clearTimeout, AbortSignal, AbortController,
-    fetch: options.fetch || (async () => ({ ok: true, headers: { get: () => null }, text: async () => JSON.stringify({ workspace_id: 'workspace-fixture', path: selectedDirectory }) })),
+    __dirname, URL, setTimeout, clearTimeout, AbortSignal, AbortController, setInterval: () => 1, clearInterval() {},
     process: { argv: [], env: {}, pid: 1234 },
     require(module) {
+      if (module === './transport.cjs') return { ...require(module),
+        loopbackFetch: options.fetch || (async () => ({ ok: true, headers: { get: () => null },
+          text: async () => JSON.stringify({ workspace_id: 'workspace-fixture', path: selectedDirectory }) })) };
+      if (module === 'node:net') return { connect: () => {
+        const socket = Object.assign(new EventEmitter(), { destroy() {}, setTimeout() {} });
+        queueMicrotask(() => socket.emit('timeout'));
+        return socket;
+      }};
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: new EventEmitter(), async clearCache() {}, protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         ipcMain: { handle: (name, handler) => ipc.set(name, handler), on: (name, handler) => ipc.set(name, handler) },
         dialog: { showErrorBox() {}, showOpenDialog: async (...args) => {
           dialogs.push(args);
@@ -63,7 +71,7 @@ async function pickerFixture(options = {}) {
       if (module === 'node:child_process') return { spawn: (_program, args) => { const child = new EventEmitter(); child.args = args; children.push(child); return child; } };
       if (module === 'node:fs') return {
         existsSync: file => file === path.join(root, 'scripts', 'desktop_runtime.py') || file === path.join(root, 'runtime', 'python', 'python.exe'),
-        readFileSync: file => file.endsWith('control-token') ? 'fixture-product-control-token-1234567890' : '{}', mkdirSync() {}, appendFileSync() {},
+        readFileSync: file => file.endsWith('control-token') ? 'fixture-product-control-token-1234567890' : '{}', mkdirSync() {}, appendFileSync() {}, writeFileSync() {},
         statSync: file => {
           if (options.statSync) return options.statSync(file);
           if (file !== selectedDirectory) throw new Error('Fixture directory is unavailable.');

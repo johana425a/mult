@@ -1,61 +1,50 @@
 # DeepSteam
 
-DeepSteam brings document reading, personalized learning, video study, workspace tools, and interactive classrooms into one desktop application. Chat, personalized learning, immersive reading, the OpenMAIC workbench, and classroom dialogue now submit interactive turns to **one Harness execution core**. DeepSteam and OpenMAIC continue to provide their interfaces and teaching services.
+DeepSteam は、教材を読みながら質問し、対話や演習で理解を確かめられるデスクトップアプリです。文書の元のページや動画の字幕から学習を始め、必要な場面に戻って内容を確認できます。
 
-**Current source snapshot: `2026.10.19-r11.6-settings` (package `r11.6.8`).** It includes the settings and installer repairs, the October 28 archived-workspace deletion fixes, and the October 30 review-closure fix. Existing Git history and upstream licenses are preserved. See [PROJECT-LOG.md](PROJECT-LOG.md) for the dated change record.
+**デスクトップ版のソースコード　2026年12月21日版**
 
-| Start here | Contents |
+公開番号 `2026.12.21-r11.6`　｜　[利用ガイド](GUIDE.md)　｜　[更新内容](RELEASE.md)　｜　[変更履歴](PROJECT-LOG.md)
+
+このブランチでは、デスクトップ版に適用した修正を公開しています。GitHub からダウンロードできる ZIP にはソースコードが入っています。実行環境やインストーラーは含まれません。
+
+## 学習の流れ
+
+1. **教材を開く**　作業スペースに文書や動画を追加します。読書画面では参照元をたどり、動画では字幕の時刻から該当箇所に戻れます。
+2. **質問して試す**　チャットで解説を求めたり、個別学習で問題に答えたりできます。教材に沿った授業の作成と、授業中の対話にも対応しています。
+3. **結果を確かめる**　生成された文書をプレビューし、必要なファイルを保存します。会話の履歴、学習の要約、習熟度はそれぞれ別に記録されます。
+
+## 今回の主な変更
+
+- **会話の再開**　回答を再生成する際の履歴の範囲を修正し、接続が切れた後も実行中の処理や確認待ちの状態を追跡できるようにしました。
+- **操作の許可**　作業フォルダー、コマンドの実行、デスクトップ操作の許可を区別します。別の作業スペースに切り替えた際に、元の処理への応答が混ざる問題にも対処しました。
+- **バックグラウンド処理**　進行中の作業を確認し、必要に応じて中止できます。完了した処理の成果物を再取得する際の不具合も修正しました。
+- **読書と動画**　教材一覧の更新、動画サービスへの再接続、字幕の取り込み、再生画面の更新を改善しました。
+
+## 開発者向けの案内
+
+| 知りたいこと | 参照先 |
 | --- | --- |
-| [Release notes](RELEASE.md) | Changes since the previous public snapshot and known limits |
-| [Project log](PROJECT-LOG.md) | Dated record of every program change, verification and package sync |
-| [Architecture](docs/architecture.md) | Five entry points, shared execution, tools, model and persistence contracts |
-| [Validation](docs/validation.md) | Real model results, timings, deterministic checks, and untested areas |
-| [Release gate](docs/release-gate.md) | Mandatory regressions, actual provider calls, candidate install, native acceptance and blocked promotion |
-| [Project status](docs/project-status.md) | Resolved and outstanding experience issues |
-| [Source provenance](docs/source-provenance.md) | Upstream pins, source inputs, public normalization, and build coverage |
-| [Review guide](docs/review-guide.md) | Code entry points and questions for independent architecture review |
-| [Review remediation](docs/review-remediation.md) | All 18 review items, follow-up runtime defects and validation boundaries |
-| [User and source guide](GUIDE.md) | Configuration, usage, and component setup |
+| 実行環境の準備と制約 | [利用ガイド](GUIDE.md)・[ソースの由来](docs/source-provenance.md) |
+| 画面と実行基盤の関係 | [設計の概要](docs/architecture.md)・[Harness の構成](integration/harness/README.md) |
+| 会話を再生成する際の動作 | [履歴と復旧](docs/chat-control-followup.md)・[チャットと動画の修正](docs/harness-chat-repair.md) |
+| テストの実行方法と確認範囲 | [回帰テスト](tests/r11/README.md)・[検証記録](docs/validation.md)・[公開前の確認項目](docs/release-gate.md) |
+| 残っている課題 | [対応状況](docs/project-status.md)・[レビューの手引き](docs/review-guide.md) |
 
-## What changed in r11
+公開ファイルの整合性は、Python 3.12 以降でリポジトリのルートから確認できます。検査にモデル接続やアカウントは不要です。
 
-- Shared Harness execution for all five interactive surfaces, with stable session mapping, a frozen model selection per turn, cancellation, recovery, and structured failure details.
-- Real MD, Word, PDF, Excel, and PowerPoint creation through the bundled execution environment; verified files become preview/download attachments. Learning summaries, chat archives, and mastery state remain distinct records.
-- Backend subtitle access with source identity and timestamps, so a document task can read the whole transcript instead of only the visible subtitle rows. Bilibili and YouTube remain the primary video targets.
-- Managed extensions and reversible program repairs, with dependency/version records and isolated lifecycle validation.
-- Follow-up fixes for persisted answers, original-source links, classroom layout and video export, sidebar continuity, and bounded classroom content prefetch.
+```powershell
+python scripts/verify_public_source.py
+```
 
-The earlier [execution acceptance](docs/validation.md) recorded 15 real-model cases, 31 parsed files and 22 downloads. The new [r11.1 review acceptance](reports/r11/review-acceptance.json) records 10 additional real-model turns, including initial failures and their repairs, 23 verified downloads, restart persistence and 56 focused regression passes. These are separate evidence sets. Tool registration is not treated as proof that every tool action works.
+アプリは複数の表示言語に対応しています。モデルへの接続情報は利用する環境で設定してください。モデルの重み、認証情報、ブラウザーのセッション、個人の教材や学習記録は同梱していません。
 
-## Source and application distribution
+## 構成とライセンス
 
-This repository is a **source snapshot**, not a newly built Windows installer. It contains modified upstream code, integration code, current available repair source, dependency lockfiles, regression tests, and sanitized reports. Runtime binaries, model weights, credentials, browser sessions, textbooks, personal conversations, and learning databases are excluded.
+`desktop/` にデスクトップ画面、`integration/` に実行基盤との連携、`portal/` に内部 API、`scripts/` に起動や更新の処理、`installer/` に配布用のソースがあります。上流プロジェクトのソースは `upstream/` に収録しています。
 
-The local installed r11 upgrade was an overlay plus a rebuilt OpenMAIC runtime. Some older native frontend fixes exist only as compiled patches or partial recovered source. A complete clean-checkout installer rebuild has **not** been established; see [build coverage](docs/source-provenance.md#build-coverage). Do not treat a GitHub source ZIP as an installable package or a claim of complete binary reproducibility.
+DeepSteam は [DeepTutor](https://github.com/HKUDS/DeepTutor)、[OpenMAIC](https://github.com/THU-MAIC/OpenMAIC)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) を利用しています。任意のローカル文書解析では [MinerU](https://github.com/opendatalab/MinerU) と [llama.cpp](https://github.com/ggml-org/llama.cpp) を利用します。
 
-The public source defaults to English; existing localized installations keep their saved settings. Regional settings are resolved at runtime. Each installation needs its own model connection. No personal account or conversational model weights are supplied here.
+再配布の際は、各プロジェクトのライセンス、[権利表示](licenses/NOTICE.md)、[変更箇所の記録](licenses/MODIFICATIONS.md) をご確認ください。[MinerU のライセンス](licenses/mineru/MinerU-LICENSE.md) には権利表示や商用利用に関する追加条件があります。各プロジェクトの権利はそれぞれの権利者に帰属します。
 
-Run `python scripts/verify_public_source.py` to verify the reviewed files against [PUBLIC-SOURCE-MANIFEST.json](PUBLIC-SOURCE-MANIFEST.json). The check does not access a user credential store or contact a model provider. See [tests/r11/README.md](tests/r11/README.md) for focused regressions.
-
-## Source layout
-
-| Directory | Role |
-| --- | --- |
-| `desktop/` | Electron shell, internal transport, startup and lifecycle |
-| `integration/` | Request adapters, shared model routing, Harness host, execution and document services |
-| `portal/` | Authenticated internal APIs for materials, classrooms, records and files |
-| `scripts/` | Runtime startup, storage, document workers and repair helpers |
-| `installer/` | Windows installation, uninstall, launcher and packaging source |
-| `upstream/DeepTutor/` | Modified learning interface and teaching services |
-| `upstream/OpenMAIC/` | Modified classroom application, generation packages and renderer |
-| `upstream/DeepSeekHarness/` | Pinned official execution framework source |
-| `tests/r11/`, `reports/r11/` | Portable regression entry points and sanitized acceptance records |
-| `licenses/` | Original licenses, attribution and modification notices |
-
-## Upstream projects and licenses
-
-DeepSteam integrates [DeepTutor](https://github.com/HKUDS/DeepTutor), [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC), and [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Optional local document parsing uses [MinerU](https://github.com/opendatalab/MinerU) and an official [llama.cpp](https://github.com/ggml-org/llama.cpp) runtime.
-
-MinerU includes additional terms beyond Apache License 2.0, including attribution and commercial-use thresholds. Read [its license](licenses/mineru/MinerU-LICENSE.md), [distribution notices](licenses/NOTICE.md), and [modification notices](licenses/MODIFICATIONS.md) before redistribution. Original ownership and licenses remain applicable; DeepSteam branding does not imply upstream endorsement.
-
-Development and examples were assisted by coding agents. Deterministic fixtures, actual model output, operator observations, and user learning outcomes are separate evidence categories. Private configuration and user records must never be committed.
+開発と使用例の作成にはコーディング支援ツールを使用しました。

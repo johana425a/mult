@@ -430,8 +430,8 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-deepseek-harness",
     label: { zh: "DeepSeek Harness", en: "DeepSeek Harness" },
     blurb: {
-      zh: "配置 DeepSeek Harness 的 Python SDK 或后台命令行。",
-      en: "Python SDK or headless CLI settings for DeepSeek Harness.",
+      zh: "检查内置 Harness 服务和委托设置。",
+      en: "Check the built-in Harness service and delegation settings.",
     },
     icon: DeepSeekGlyph as unknown as LucideIcon,
     tile: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",

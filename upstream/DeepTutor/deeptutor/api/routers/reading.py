@@ -22,7 +22,7 @@ import logging
 from pathlib import Path
 import shutil
 import tempfile
-from typing import Any, Literal
+from typing import Any, Callable, Literal, TypeVar
 from urllib.parse import quote
 import uuid
 
@@ -41,6 +41,7 @@ from deeptutor.reading import (
     ANNOTATION_COLORS,
     Annotation,
     IngestionStatus,
+    MaterialManifest,
     MaterialNotFound,
     ReadingCatalogStore,
     ReadingError,
@@ -1106,12 +1107,36 @@ async def upload_material(
 
 @router.get("/materials/{material_id}", response_model=MaterialDetail)
 async def get_material(material_id: str) -> MaterialDetail:
+    # DeepSteam refreshes the reading panel while the chat socket stays live.
+    # Building the outline and references for a long video is synchronous.
+    return await asyncio.to_thread(_read_material, material_id)
+
+
+def _read_material(material_id: str) -> MaterialDetail:
     store = _store()
     try:
         assert_learning_material(material_id)
-        return _detail(store, store.manifest(material_id))
+        return _stable_read(store, material_id, _detail)
     except Exception as exc:
         raise _http_error(exc) from exc
+
+
+_ReadResult = TypeVar("_ReadResult")
+
+
+def _stable_read(
+    store: ReadingStore,
+    material_id: str,
+    read: Callable[[ReadingStore, MaterialManifest], _ReadResult],
+) -> _ReadResult:
+    # A directory can be replaced between reading the references and the
+    # last cue. Retry once without keeping publication locked across all I/O.
+    for _ in range(2):
+        before = store.manifest(material_id)
+        result = read(store, before)
+        if before.render_mode not in {"video", "audio"} or before == store.manifest(material_id):
+            return result
+    raise ReadingUpgradeConflict("The transcript changed during loading. Reopen the material.")
 
 
 @router.get("/materials/{material_id}/epub-pairing-candidates")
@@ -1211,34 +1236,41 @@ def _read_transcript(material_id: str) -> dict[str, Any]:
     store = _store()
     try:
         assert_learning_material(material_id)
-        manifest = store.manifest(material_id)
-        if manifest.render_mode not in {"video", "audio"}:
-            raise ReadingError("this material has no timed transcript")
-        refs = {row.locator: row for row in store.unit_references(material_id)}
-        segments: list[dict[str, Any]] = []
-        budget = MAX_TRANSCRIPT_BYTES
-        for locator, text in store.iter_units(material_id):
-            budget -= len(text.encode("utf-8"))
-            if budget < 0:
-                break
-            ref = refs.get(locator)
-            segments.append(
-                {
-                    "locator": locator,
-                    "text": text,
-                    "title": ref.title if ref else "",
-                    "source_href": ref.source_href if ref else "",
-                }
-            )
-        return {
-            "material_id": material_id,
-            "revision": manifest.revision,
-            "unit_count": manifest.unit_count,
-            "truncated": len(segments) < manifest.unit_count,
-            "segments": segments,
-        }
+        return _stable_read(store, material_id, _transcript_snapshot)
     except Exception as exc:
         raise _http_error(exc) from exc
+
+
+def _transcript_snapshot(store: ReadingStore, manifest: MaterialManifest) -> dict[str, Any]:
+    if manifest.render_mode not in {"video", "audio"}:
+        raise ReadingError("this material has no timed transcript")
+    material_id = manifest.material_id
+    refs = {row.locator: row for row in store.unit_references(material_id)}
+    segments: list[dict[str, Any]] = []
+    budget = MAX_TRANSCRIPT_BYTES
+    for locator, text in store.iter_units(material_id):
+        budget -= len(text.encode("utf-8"))
+        if budget < 0:
+            break
+        if not text:
+            # Missing cue file. Preserve later locators and report the gap.
+            continue
+        ref = refs.get(locator)
+        segments.append(
+            {
+                "locator": locator,
+                "text": text,
+                "title": ref.title if ref else "",
+                "source_href": ref.source_href if ref else "",
+            }
+        )
+    return {
+        "material_id": material_id,
+        "revision": manifest.revision,
+        "unit_count": manifest.unit_count,
+        "truncated": len(segments) < manifest.unit_count,
+        "segments": segments,
+    }
 
 
 @router.get("/materials/{material_id}/units/{locator}", response_model=UnitText)
@@ -1385,6 +1417,10 @@ async def get_material_media(material_id: str, name: str) -> FileResponse:
 
 @router.get("/materials/{material_id}/annotations", response_model=list[AnnotationInfo])
 async def list_annotations(material_id: str) -> list[AnnotationInfo]:
+    return await asyncio.to_thread(_read_annotations, material_id)
+
+
+def _read_annotations(material_id: str) -> list[AnnotationInfo]:
     store = _store()
     try:
         assert_learning_material(material_id)
@@ -1399,7 +1435,8 @@ async def get_position(material_id: str) -> PositionInfo:
     store = _store()
     try:
         assert_learning_material(material_id)
-        return PositionInfo(**store.position(material_id).to_dict())
+        position = await asyncio.to_thread(store.position, material_id)
+        return PositionInfo(**position.to_dict())
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -1410,7 +1447,8 @@ async def save_position(material_id: str, payload: PositionPayload) -> PositionI
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = store.save_position(
+        saved = await _store_write(
+            store.save_position,
             material_id,
             ReadingPosition(
                 locator=payload.locator,
@@ -1418,7 +1456,7 @@ async def save_position(material_id: str, payload: PositionPayload) -> PositionI
                 percentage=(
                     payload.percentage
                     if payload.percentage is not None
-                    else store.position(material_id).percentage
+                    else (await asyncio.to_thread(store.position, material_id)).percentage
                 ),
             ),
         )
@@ -1442,7 +1480,7 @@ async def list_bookmarks(material_id: str) -> BookmarkList:
     store = _store()
     try:
         assert_learning_material(material_id)
-        rows = store.bookmarks(material_id)
+        rows = await asyncio.to_thread(store.bookmarks, material_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     return BookmarkList(bookmarks=[BookmarkInfo(**row.to_dict()) for row in rows])
@@ -1454,7 +1492,8 @@ async def add_bookmark(material_id: str, payload: BookmarkPayload) -> BookmarkIn
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = store.add_bookmark(
+        saved = await _store_write(
+            store.add_bookmark,
             material_id,
             payload.locator,
             payload.label,
@@ -1470,7 +1509,7 @@ async def delete_bookmark(material_id: str, bookmark_id: str) -> dict[str, bool]
     store = _store()
     try:
         assert_learning_material(material_id)
-        removed = store.delete_bookmark(material_id, bookmark_id)
+        removed = await _store_write(store.delete_bookmark, material_id, bookmark_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     if not removed:
@@ -1484,7 +1523,7 @@ async def save_annotation(material_id: str, payload: AnnotationPayload) -> Annot
     store = _store()
     try:
         assert_learning_material(material_id)
-        saved = store.save_annotation(material_id, payload.to_annotation())
+        saved = await _store_write(store.save_annotation, material_id, payload.to_annotation())
     except Exception as exc:
         raise _http_error(exc) from exc
     return _annotation_info(saved)
@@ -1495,7 +1534,7 @@ async def delete_annotation(material_id: str, annotation_id: str) -> dict[str, A
     store = _store()
     try:
         assert_learning_material(material_id)
-        removed = store.delete_annotation(material_id, annotation_id)
+        removed = await _store_write(store.delete_annotation, material_id, annotation_id)
     except Exception as exc:
         raise _http_error(exc) from exc
     if not removed:
@@ -1587,11 +1626,17 @@ async def _ingest_uploaded_document(
         )
         return _detail(store, store.manifest(record.material_id))
 
-    worker = asyncio.create_task(asyncio.to_thread(ingest))
+    return await _store_write(ingest)
+
+
+async def _store_write(operation: Callable[..., _ReadResult], *args: Any) -> _ReadResult:
+    """Wait for disk writes outside the chat loop, retaining the request's workspace lease."""
+    worker = asyncio.create_task(asyncio.to_thread(operation, *args))
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
-        # A second cancellation must not abandon a thread holding the source.
+        # A second cancellation must not abandon a worker with an open source
+        # or an in-flight state mutation.
         # Preserve the request cancellation even if the worker later fails.
         while not worker.done():
             try:
