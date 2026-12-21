@@ -8,6 +8,7 @@ import {
   hasStoredResponseLanguage,
   readStoredLanguage,
 } from "../context/app-shell-storage";
+import { APP_LANGUAGES, DEFAULT_APP_LANGUAGE } from "../i18n/languages";
 
 /** Minimal localStorage stand-in — the helpers only need get/set. */
 function withLocalStorage(entries: Record<string, string>, run: () => void) {
@@ -42,18 +43,20 @@ test("an absent choice is distinguishable from an explicit English one", () => {
 });
 
 test("a stored choice is reported for every supported language", () => {
-  withLocalStorage({ [LANGUAGE_STORAGE_KEY]: "zh" }, () => {
-    assert.equal(hasStoredLanguage(), true);
-    assert.equal(readStoredLanguage(), "zh");
-  });
-  withLocalStorage({ [LANGUAGE_STORAGE_KEY]: "fr" }, () => {
-    assert.equal(hasStoredLanguage(), true);
-    assert.equal(readStoredLanguage(), "fr");
-  });
-  withLocalStorage({ [LANGUAGE_STORAGE_KEY]: "uk" }, () => {
-    assert.equal(hasStoredLanguage(), true);
-    assert.equal(readStoredLanguage(), "uk");
-  });
+  for (const { code } of APP_LANGUAGES) {
+    withLocalStorage({ [LANGUAGE_STORAGE_KEY]: code }, () => {
+      assert.equal(hasStoredLanguage(), true);
+      assert.equal(readStoredLanguage(), code);
+    });
+  }
+  // A retired interface locale is still the learner's own choice: the server
+  // preference must not overwrite it, and it shows the default locale.
+  for (const retired of ["fr", "de", "uk", "pl"]) {
+    withLocalStorage({ [LANGUAGE_STORAGE_KEY]: retired }, () => {
+      assert.equal(hasStoredLanguage(), true);
+      assert.equal(readStoredLanguage(), DEFAULT_APP_LANGUAGE);
+    });
+  }
 });
 
 test("an unusable value still counts as a choice and normalizes to English", () => {

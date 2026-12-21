@@ -80,6 +80,7 @@ describe("ReadingComposer resources", () => {
   it("offers workspace permitted skills and persists the manual selection", () => {
     render(
       <ReadingComposer
+        submissionBlocked={false}
         placeholder="Ask about this text"
         selection={null}
         onSent={vi.fn()}

@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { accountRoleLabelKey } from "../lib/account-role";
+import { APP_LANGUAGES } from "../i18n/languages";
 
 test("all account roles retain distinct display labels", () => {
   assert.equal(accountRoleLabelKey("admin"), "Admin");
@@ -11,7 +12,9 @@ test("all account roles retain distinct display labels", () => {
   assert.equal(accountRoleLabelKey("student"), "Student");
   assert.equal(accountRoleLabelKey("user"), "User");
 
-  for (const language of ["en", "zh", "de", "fr", "uk", "pl"]) {
+  // Every interface locale the app ships (en, zh); retired catalogs are gone.
+  assert.deepEqual(APP_LANGUAGES.map(({ code }) => code), ["en", "zh"]);
+  for (const { code: language } of APP_LANGUAGES) {
     const labels = JSON.parse(
       readFileSync(path.resolve(process.cwd(), `locales/${language}/app.json`), "utf8"),
     ) as Record<string, string>;

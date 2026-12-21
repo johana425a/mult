@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { PRIMARY_NAV_HREFS, navVisibleUnderPolicy } from "@/components/sidebar/nav-entries";
 import { fetchAuthStatus } from "@/lib/auth";
+import { releasePathAvailable } from "@/lib/competition-profile";
 
 vi.mock("@/lib/auth", () => ({ fetchAuthStatus: vi.fn() }));
 beforeEach(() => vi.mocked(fetchAuthStatus).mockReset());
@@ -18,7 +19,15 @@ it.each([
 });
 
 it("keeps the full navigation for accounts without a learning policy", () => {
-  expect(PRIMARY_NAV_HREFS.every((href) => navVisibleUnderPolicy(href, null))).toBe(true);
+  // Without a policy every entry the release profile ships stays visible;
+  // only features the profile switches off (Partners) are hidden.
+  expect(PRIMARY_NAV_HREFS.filter((href) => navVisibleUnderPolicy(href, null))).toEqual(
+    PRIMARY_NAV_HREFS.filter((href) => href !== "/partners"),
+  );
+  expect(PRIMARY_NAV_HREFS.filter(releasePathAvailable)).toEqual(
+    PRIMARY_NAV_HREFS.filter((href) => navVisibleUnderPolicy(href, null)),
+  );
+  expect(navVisibleUnderPolicy("/settings", null)).toBe(true);
 });
 
 it.each([undefined, [], ["reading"]])("loads policy surfaces and mirrors backend defaults for %j", async (surfaces) => {

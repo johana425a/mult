@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readStoredActiveSessionId } from "@/context/app-shell-storage";
+import { apiFetch } from "@/lib/api";
 
 export interface ToolRun {
   name: string;
@@ -130,9 +131,8 @@ export default function DiagnosticReporter() {
       readStoredActiveSessionId() ??
       "";
     if (!sessionId) return;
-    const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
-    const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
-    void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/diagnostics${scope}`)
+    // The shared client scopes the read to the task's workspace.
+    void apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/diagnostics`, { skipAuthRedirect: true })
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (data) {
@@ -248,9 +248,11 @@ export default function DiagnosticReporter() {
     try {
       const workspaceId = report.workspaceId;
       const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
-      const response = await fetch(
+      // A sign-in redirect would discard the report the learner is sending.
+      const response = await apiFetch(
         `/api/sessions/${encodeURIComponent(sessionId)}/diagnostics${scope}`,
         {
+          skipAuthRedirect: true,
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...report, screenshot }),
