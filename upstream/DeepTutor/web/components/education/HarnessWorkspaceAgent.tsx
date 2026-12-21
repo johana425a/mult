@@ -9,7 +9,7 @@ import { Bot, FolderOpen, Loader2, Plus, RefreshCw, Send, ShieldCheck, Square, T
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import { canPickWorkspaceDirectory, folderName, openWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
 import { inheritedWorkspaceResources, openWorkspaceFolder, saveWorkspace } from '@/lib/workspaces-api'
-import { harnessWorkspaceAPI as api, harnessEventImages, harnessEventText, mergeHarnessEvents, type HarnessApproval, type HarnessEvent, type HarnessSession, type HarnessWorkspace } from '@/lib/harness-workspace'
+import { harnessWorkspaceAPI as api, harnessEventImages, harnessEventText, mergeHarnessEvents, type HarnessAccessLevel, type HarnessApproval, type HarnessEvent, type HarnessSession, type HarnessWorkspace } from '@/lib/harness-workspace'
 import { deepsteamService } from '@/lib/deepsteam-api'
 import { safeServiceError } from '@/lib/deepsteam-transport'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
@@ -20,6 +20,8 @@ import { Dialog } from '@/shared/ui/Dialog'
 import { manageWorkspace } from '@/lib/workspace-management'
 import { subscribeSessionChanges } from '@/lib/session-events'
 import { AccessLevelControl } from './AccessLevelControl'
+import { WORKSPACE_AGENT_SOURCE, WorkspaceInteractions } from './DesktopControls'
+import { MAX_WORKSPACE_TASK_CHARS, migratedLocation, selectableWorkspace, workspaceDraftKey, workspaceTaskProblem } from '@/lib/workspace-agent-tasks'
 
 const panel = 'rounded-xl border border-[var(--border)] bg-[var(--card)] p-4'
 const input = 'w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm outline-none focus:border-[var(--ring)] disabled:opacity-50'
@@ -63,6 +65,18 @@ function EventCard({ event, pending, decision, sessionId }: { event: HarnessEven
   </article>
 }
 
+/** A moved folder's history: readable, never sent to. Points at the new location when it is connected. */
+function ReadOnlyHistory({ workspace, workspaces, disabled, onOpen }: { workspace: HarnessWorkspace; workspaces: HarnessWorkspace[]; disabled: boolean; onOpen: (id: string) => void }) {
+  useStandaloneCopy()
+  const next = migratedLocation(workspace, workspaces)
+  return <div role="status" className="mb-4 break-all text-sm">
+    {standaloneCopy("Read-only history. Open the new location to continue. ")}{workspace.migrated_to}
+    {next
+      ? <button type="button" className="ml-2 underline" disabled={disabled} onClick={() => onOpen(next.id)}>{standaloneCopy("Open new location")}</button>
+      : <p>{standaloneCopy("New location not available. Refresh when it is connected.")}</p>}
+  </div>
+}
+
 export function HarnessWorkspaceAgent() {
   useStandaloneCopy()
   const [workspaces, setWorkspaces] = useState<HarnessWorkspace[]>([])
@@ -74,13 +88,17 @@ export function HarnessWorkspaceAgent() {
   const [path, setPath] = useState('')
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
-  const [prompt, setPrompt] = useState('')
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [management, setManagement] = useState<{ workspace: HarnessWorkspace; mode: 'rename' | 'archive' } | null>(null)
   const [newName, setNewName] = useState('')
   const [managementError, setManagementError] = useState('')
+  // The access level the selector has confirmed with the Host; null while it loads or after a failed read.
+  const [accessLevel, setAccessLevel] = useState<HarnessAccessLevel | null>(null)
+  const [accessSaving, setAccessSaving] = useState(false)
+  const [accessRevision, setAccessRevision] = useState(0)
   const sequence = useRef(-1)
   const generation = useRef(0)
   const eventGeneration = useRef(0)
@@ -90,11 +108,26 @@ export function HarnessWorkspaceAgent() {
   const refreshGeneration = useRef(0)
   const selectedWorkspaceId = useRef(workspaceId)
   selectedWorkspaceId.current = workspaceId
-  const selected = workspaces.find(item => item.id === workspaceId && !item.archived)
+  const selected = workspaces.find(item => item.id === workspaceId && selectableWorkspace(item))
+  const readOnly = Boolean(selected?.read_only)
   const activeWorkspaces = workspaces.filter(item => !item.archived)
   const archivedWorkspaces = workspaces.filter(item => item.archived)
   const running = Boolean(session && activeStatus(session.status))
   const [modelSelection, setModelSelection] = useSurfaceModelSelection(`workspace:${session?.id || workspaceId || 'draft'}`, session?.llm_selection)
+  const draftOwner = workspaceDraftKey(workspaceId, session?.id)
+  const prompt = (draftOwner && drafts.get(draftOwner)) || ''
+  const writeDraft = useCallback((owner: string | null, value: string) => {
+    if (!owner) return
+    setDrafts(previous => {
+      if ((previous.get(owner) || '') === value) return previous
+      const next = new Map(previous)
+      if (value) next.set(owner, value); else next.delete(owner)
+      return next
+    })
+  }, [])
+  const setPrompt = (value: string) => writeDraft(draftOwner, value)
+  const taskLength = prompt.trim().length
+  const oversized = taskLength > MAX_WORKSPACE_TASK_CHARS
 
   const refresh = useCallback(async () => {
     const request = ++refreshGeneration.current
@@ -102,14 +135,15 @@ export function HarnessWorkspaceAgent() {
       const list = await api.list()
       if (!mounted.current || refreshGeneration.current !== request) return
       const previous = selectedWorkspaceId.current
-      const next = list.workspaces.some(item => item.id === previous && !item.archived) ? previous : list.workspaces.find(item => !item.archived)?.id || ''
+      const next = list.workspaces.some(item => item.id === previous && selectableWorkspace(item)) ? previous : list.workspaces.find(item => !item.archived)?.id || ''
       setWorkspaces(list.workspaces)
       if (next !== previous) {
         // An external archive must also invalidate in-flight session/event
         // reads before switching, so a late approval cannot reappear.
         ++generation.current; ++eventGeneration.current
         preparedSessions.current = null; sequence.current = -1
-        setSessions([]); setSession(null); setEvents([]); setApprovals([]); setPrompt('')
+        // Unsent drafts stay with their own sessions.
+        setSessions([]); setSession(null); setEvents([]); setApprovals([])
         selectedWorkspaceId.current = next; setWorkspaceId(next)
         setManagement(null)
       }
@@ -206,7 +240,7 @@ export function HarnessWorkspaceAgent() {
       ++eventGeneration.current
       setWorkspaceId(registered.id)
     }
-    setCreating(false); setPath(''); setName(''); setPrompt('')
+    setCreating(false); setPath(''); setName('')
     setNotice(`Opened folder: ${registered.path}`)
   })
   const create = (event: FormEvent) => {
@@ -219,17 +253,31 @@ export function HarnessWorkspaceAgent() {
     })
   }
   const startSession = () => act('session', async () => {
-    if (!selected) return
+    if (!selected || selected.read_only) return
     const value = await api.newSession(selected.id)
     setSessions(previous => [value.session, ...previous]); setSession(value.session)
   })
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!session || !prompt.trim() || running) return
-    const sessionId = session.id
+    if (!session || !selected || selected.read_only || busy || !prompt.trim() || running) return
+    const sessionId = session.id, workspace = workspaceId, owner = draftOwner, text = prompt.trim(), level = accessLevel
     void act('turn', async () => {
-      const value = await api.turn(sessionId, prompt.trim(), modelSelection)
-      setPrompt(''); setSession(previous => previous?.id === sessionId ? { ...previous, status: value.status, llm_selection: modelSelection, resolved_model: value.resolved_model } : previous)
+      // The draft stays in the composer whenever the task is not admitted.
+      const problem = workspaceTaskProblem({ accessSaving, accessLevel: level, text })
+      if (problem === 'access' || !level) throw new LearnerFacingError(standaloneCopy("Wait for access settings to load."))
+      if (problem === 'length') throw new LearnerFacingError(standaloneCopy("Split the task into shorter messages."))
+      // Another window may have changed the shared level; never send a level the learner did not see.
+      const current = (await api.access()).default_access
+      if (!mounted.current || selectedWorkspaceId.current !== workspace) return
+      if (current !== level) {
+        setAccessLevel(null); setAccessRevision(value => value + 1)
+        throw new LearnerFacingError(standaloneCopy("Access changed in another window. Check the updated setting before sending again."))
+      }
+      const value = await api.turn(sessionId, text, modelSelection, level)
+      if (!mounted.current) return
+      writeDraft(owner, '')
+      if (selectedWorkspaceId.current !== workspace) return
+      setSession(previous => previous?.id === sessionId ? { ...previous, status: value.status, run_id: value.run_id, access_level: value.access_level ?? level, llm_selection: modelSelection, resolved_model: value.resolved_model } : previous)
     })
   }
   const decide = (approval: HarnessApproval, decision: 'allow' | 'deny') => act(`approval-${approval.id}`, async () => {
@@ -256,7 +304,7 @@ export function HarnessWorkspaceAgent() {
       setWorkspaces(previous => previous.map(item => item.id === workspace.id ? updated : item))
       if (updated.archived && workspace.id === workspaceId) {
         ++generation.current; ++eventGeneration.current; preparedSessions.current = null; sequence.current = -1
-        setSessions([]); setSession(null); setEvents([]); setApprovals([]); setPrompt('')
+        setSessions([]); setSession(null); setEvents([]); setApprovals([])
         setWorkspaceId(workspaces.find(item => item.id !== workspace.id && !item.archived)?.id || '')
       }
       setManagement(null)
@@ -273,7 +321,7 @@ export function HarnessWorkspaceAgent() {
 
   return <FeaturePage>
     <PageHeader title={standaloneCopy("Workspace agent")} description={standaloneCopy("Select a local folder for the agent to read, search and process files. Sessions and tool execution records are saved.")} action={<><button className={secondary} disabled={Boolean(busy)} onClick={() => void act('refresh', refresh)}><RefreshCw size={14} />{standaloneCopy("Refresh")}</button><Link className={secondary} href="/settings/workspace">{standaloneCopy("Learning workspace")}</Link></>} />
-    <div className={`${panel} ds-rise mb-5 flex flex-wrap items-start justify-between gap-4`}><UnifiedModelControl value={modelSelection} onChange={setModelSelection} surface="workspace" placement="bottom" label={standaloneCopy("Model for this session")} disabled={Boolean(busy)} /><AccessLevelControl disabled={Boolean(busy) || running} /><Link href="/settings" className="text-xs underline">{standaloneCopy("Full model and API settings")}</Link></div>
+    <div className={`${panel} ds-rise mb-5 flex flex-wrap items-start justify-between gap-4`}><UnifiedModelControl value={modelSelection} onChange={setModelSelection} surface="workspace" placement="bottom" label={standaloneCopy("Model for this session")} disabled={Boolean(busy)} /><AccessLevelControl key={accessRevision} disabled={Boolean(busy) || running} onChange={setAccessLevel} onSaving={setAccessSaving} sessionId={session?.id} /><Link href="/settings" className="text-xs underline">{standaloneCopy("Full model and API settings")}</Link></div>
     {error && <p role="alert" className="mb-4 rounded-lg border border-[var(--destructive)]/30 p-3 text-sm">{safeServiceError(error)}</p>}
     {notice && <p role="status" className="mb-4 break-all text-xs text-[var(--muted-foreground)]">{notice}</p>}
     <div className="grid items-start gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
@@ -294,21 +342,26 @@ export function HarnessWorkspaceAgent() {
             { id: 'open', label: standaloneCopy("Show in folder"), disabled: !canPickWorkspaceDirectory(), onSelect: () => void act('explorer', async () => { if (!(await openWorkspaceDirectory(item.path, item.id))) setNotice(standaloneCopy("Opening was cancelled.")) }) },
             { id: 'archive', label: standaloneCopy("Remove"), danger: true, onSelect: () => beginManagement(item, 'archive') },
           ]}><button disabled={running || Boolean(busy)} onClick={() => setWorkspaceId(item.id)} className={`w-full rounded-lg p-2 pr-9 text-left text-xs ${item.id === workspaceId ? 'bg-[var(--accent)]' : 'hover:bg-[var(--muted)]'}`}><strong className="block">{item.title || folderName(item.path)}</strong><span className="mt-1 block break-all text-[10px] text-[var(--muted-foreground)]">{item.path}</span></button></WorkspaceContextMenu>)}</div>
-          {archivedWorkspaces.length > 0 && <details className="mt-4 border-t border-[var(--border)] pt-3"><summary className="cursor-pointer text-xs text-[var(--muted-foreground)]">{standaloneCopy("Removed workspaces (")}{archivedWorkspaces.length})</summary><div className="mt-2 space-y-2">{archivedWorkspaces.map(item => <div key={item.id} className="rounded-lg bg-[var(--muted)] p-2 text-xs"><strong className="block">{item.title || folderName(item.path)}</strong><p className="mt-1 break-all text-[10px] text-[var(--muted-foreground)]">{item.path}</p><button className="mt-2 underline underline-offset-4" disabled={Boolean(busy)} onClick={() => void restoreWorkspace(item)}>{standaloneCopy("Restore workspace")}</button></div>)}</div></details>}
+          {archivedWorkspaces.length > 0 && <details className="mt-4 border-t border-[var(--border)] pt-3"><summary className="cursor-pointer text-xs text-[var(--muted-foreground)]">{standaloneCopy("Workspace history (")}{archivedWorkspaces.length})</summary><div className="mt-2 space-y-2">{archivedWorkspaces.map(item => <div key={item.id} className="rounded-lg bg-[var(--muted)] p-2 text-xs"><strong className="block">{item.title || folderName(item.path)}</strong><p className="mt-1 break-all text-[10px] text-[var(--muted-foreground)]">{item.path}</p>{item.read_only
+            ? <div className="mt-2 break-all"><p>{standaloneCopy("Moved to ")}{item.migrated_to || ''}</p><button type="button" className="mt-2 underline" disabled={Boolean(busy) || running} onClick={() => setWorkspaceId(item.id)}>{standaloneCopy("View previous sessions")}</button></div>
+            : <button className="mt-2 underline underline-offset-4" disabled={Boolean(busy)} onClick={() => void restoreWorkspace(item)}>{standaloneCopy("Restore workspace")}</button>}</div>)}</div></details>}
         </section>
-        {selected && <section className={panel}><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">{standaloneCopy("Saved sessions")}</h2><button aria-label={standaloneCopy("New agent session")} className={secondary} disabled={Boolean(busy) || running} onClick={() => void startSession()}><Plus size={14} /></button></div><div className="space-y-1">{sessions.map((item, index) => <button key={item.id} disabled={Boolean(busy) || running} onClick={() => setSession(item)} className={`w-full rounded-lg p-2 text-left text-xs ${session?.id === item.id ? 'bg-[var(--accent)]' : 'hover:bg-[var(--muted)]'}`}>{item.title || `Session ${sessions.length - index}`}</button>)}</div></section>}
+        {selected && <section className={panel}><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">{standaloneCopy("Saved sessions")}</h2><button aria-label={standaloneCopy("New agent session")} className={secondary} disabled={Boolean(busy) || running || readOnly} onClick={() => void startSession()}><Plus size={14} /></button></div><div className="space-y-1">{sessions.map((item, index) => <button key={item.id} disabled={Boolean(busy) || running} onClick={() => setSession(item)} className={`w-full rounded-lg p-2 text-left text-xs ${session?.id === item.id ? 'bg-[var(--accent)]' : 'hover:bg-[var(--muted)]'}`}>{item.title || `Session ${sessions.length - index}`}</button>)}</div></section>}
       </aside>
       <section className={`${panel} min-w-0`}>
         <h2 className="flex items-center gap-2 text-sm font-semibold"><Bot size={18} />{selected?.title || standaloneCopy("Select a folder first")}</h2>
-        {selected && <><p className="mt-2 break-all font-mono text-xs text-[var(--muted-foreground)]">{standaloneCopy("Workspace location:")} {session?.cwd || selected.path}{session?.access_level === 'full' ? standaloneCopy(" · last task used full computer access") : ''}</p>{canPickWorkspaceDirectory() && <button className={`${secondary} mt-2`} disabled={Boolean(busy)} onClick={() => void act('explorer', async () => { if (!(await openWorkspaceDirectory(session?.cwd || selected.path, selected.id))) setNotice(standaloneCopy("Opening was cancelled.")) })}><FolderOpen size={13} />{standaloneCopy("Show in folder")}</button>}</>}
+        {selected && <><p className="mt-2 break-all font-mono text-xs text-[var(--muted-foreground)]">{standaloneCopy("Workspace location:")} {session?.cwd || selected.path}{session?.access_level === 'full' ? standaloneCopy(" · last task used full computer access") : ''}</p>{!readOnly && canPickWorkspaceDirectory() && <button className={`${secondary} mt-2`} disabled={Boolean(busy)} onClick={() => void act('explorer', async () => { if (!(await openWorkspaceDirectory(session?.cwd || selected.path, selected.id))) setNotice(standaloneCopy("Opening was cancelled.")) })}><FolderOpen size={13} />{standaloneCopy("Show in folder")}</button>}</>}
         <div className="my-5 max-h-[56vh] min-h-48 space-y-3 overflow-y-auto" aria-live="polite" aria-relevant="additions text">
           {events.map(event => <EventCard key={event.seq} event={event} sessionId={session?.id || ''} pending={Boolean(event.approval && approvals.some(item => item.id === event.approval!.id))} decision={event.approval ? events.findLast(item => item.approval_id === event.approval!.id && item.type === 'approval/decided')?.outcome : undefined} />)}
-          {!events.length && <div className="py-8 text-sm leading-relaxed text-[var(--muted-foreground)]"><p>{!selected ? standaloneCopy("Open a local folder to start working there.") : !session ? standaloneCopy("Select New agent session to start working in this folder.") : standaloneCopy("Ask the agent to read materials, search files, edit content or run commands. Terminal commands are shown for your approval before execution.")}</p>{!selected && canPickWorkspaceDirectory() && <button className={`${primary} mt-4`} disabled={Boolean(busy)} onClick={() => void openFolder()}><FolderOpen size={14} />{standaloneCopy("Open folder")}</button>}</div>}
+          {!events.length && <div className="py-8 text-sm leading-relaxed text-[var(--muted-foreground)]"><p>{!selected ? standaloneCopy("Open a local folder to start working there.") : !session ? standaloneCopy("Select New agent session to start working in this folder.") : standaloneCopy("Ask the agent to work with files or run commands. Check the selected access level before sending.")}</p>{!selected && canPickWorkspaceDirectory() && <button className={`${primary} mt-4`} disabled={Boolean(busy)} onClick={() => void openFolder()}><FolderOpen size={14} />{standaloneCopy("Open folder")}</button>}</div>}
           {running && <p role="status" className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]"><Loader2 className="animate-spin" size={13} />{approvals.length ? standaloneCopy("Waiting for you to confirm the operation below.") : standaloneCopy("Working; files and tool results will appear as they become available.")}</p>}
         </div>
-        {approvals.map(approval => <article key={approval.id} className="mb-4 rounded-xl border border-[var(--warning-foreground)]/30 p-4" aria-label={standaloneCopy("Operation awaiting approval")}><h3 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} />{approval.tool_name} {standaloneCopy("requests execution")}</h3><p className="my-2 break-all text-xs">{standaloneCopy("Directory:")} {approval.exact_action.cwd}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--muted)] p-3 text-xs">{JSON.stringify(approval.exact_action.arguments, null, 2)}</pre>{approval.warning && <p className="mt-2 text-xs leading-relaxed">{approval.warning}</p>}<div className="mt-3 flex flex-wrap gap-2"><button className={primary} disabled={Boolean(busy)} onClick={() => void decide(approval, 'allow')}>{standaloneCopy("Allow once")}</button><button className={secondary} disabled={Boolean(busy)} onClick={() => void decide(approval, 'deny')}><X size={13} />{standaloneCopy("Deny")}</button></div></article>)}
-        <form onSubmit={submit} className="flex items-end gap-2"><label htmlFor="workspace-agent-prompt" className="sr-only">{standaloneCopy("Workspace task")}</label><textarea id="workspace-agent-prompt" className={`${input} min-h-24 resize-y`} value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={30000} placeholder={standaloneCopy("Tell the agent what to do in this folder")} disabled={!session || Boolean(busy) || running} /><button type="submit" className={primary} disabled={!session || !prompt.trim() || Boolean(busy) || running} aria-label={standaloneCopy("Send workspace task")}><Send size={16} /></button>{running && <button type="button" className={secondary} disabled={Boolean(busy)} onClick={() => void act('cancel', async () => { if (session) { await api.cancel(session.id); setNotice(standaloneCopy("Cancellation requested. Waiting for the tool to finish.")) } })}><Square size={13} />{standaloneCopy("Stop")}</button>}</form>
-        <p className="mt-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">{standaloneCopy("Tasks are sent to the model selected above. Terminal operations use your current computer permissions; review the full command before approving. Learning chats and course records remain in their original features.")}</p>
+        {!readOnly && approvals.map(approval => <article key={approval.id} className="mb-4 rounded-xl border border-[var(--warning-foreground)]/30 p-4" aria-label={standaloneCopy("Operation awaiting approval")}><h3 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} />{approval.tool_name} {standaloneCopy("requests execution")}</h3><p className="my-2 break-all text-xs">{standaloneCopy("Directory:")} {approval.exact_action.cwd}</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--muted)] p-3 text-xs">{JSON.stringify(approval.exact_action.arguments, null, 2)}</pre>{approval.warning && <p className="mt-2 text-xs leading-relaxed">{approval.warning}</p>}<div className="mt-3 flex flex-wrap gap-2"><button className={primary} disabled={Boolean(busy)} onClick={() => void decide(approval, 'allow')}>{standaloneCopy("Allow once")}</button><button className={secondary} disabled={Boolean(busy)} onClick={() => void decide(approval, 'deny')}><X size={13} />{standaloneCopy("Deny")}</button></div></article>)}
+        {readOnly && selected ? <ReadOnlyHistory workspace={selected} workspaces={workspaces} disabled={Boolean(busy) || running} onOpen={setWorkspaceId} />
+          : session && <WorkspaceInteractions key={session.id} sessionId={session.id} running={running} busy={Boolean(busy)} />}
+        {oversized && <p role="alert" className="my-2 text-xs text-[var(--destructive)]">{taskLength}{standaloneCopy(" / 24,000. Split the task or attach a file.")}</p>}
+        <form data-deepsteam-source={WORKSPACE_AGENT_SOURCE} onSubmit={submit} className="flex items-end gap-2"><label htmlFor="workspace-agent-prompt" className="sr-only">{standaloneCopy("Workspace task")}</label><textarea id="workspace-agent-prompt" className={`${input} min-h-24 resize-y`} value={prompt} onChange={event => setPrompt(event.target.value)} aria-invalid={oversized} placeholder={standaloneCopy("Tell the agent what to do in this folder")} disabled={!session || !selected || readOnly || Boolean(busy) || running} /><button type="submit" className={primary} disabled={!session || !selected || readOnly || !prompt.trim() || Boolean(busy) || running || accessSaving || !accessLevel || oversized} aria-label={standaloneCopy("Send workspace task")}><Send size={16} /></button>{running && <button type="button" className={secondary} disabled={Boolean(busy) || !session?.run_id || readOnly} onClick={() => void act('cancel', async () => { if (session?.run_id && !readOnly) { await api.cancel(session.id, session.run_id); setNotice(standaloneCopy("Cancellation requested. Waiting for the tool to finish.")) } })}><Square size={13} />{standaloneCopy("Stop")}</button>}</form>
+        <p className="mt-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">{standaloneCopy("Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation.")}</p>
       </section>
     </div>
     <Dialog open={Boolean(management)} title={management?.mode === 'rename' ? standaloneCopy("Rename workspace") : standaloneCopy("Remove workspace")} onClose={() => setManagement(null)} size="sm" busy={busy === 'manage'} alert={management?.mode === 'archive'} closeLabel={standaloneCopy("Close")} footer={<><button data-autofocus={management?.mode === 'archive' || undefined} className={secondary} disabled={busy === 'manage'} onClick={() => setManagement(null)}>{standaloneCopy("Cancel")}</button><button className={primary} disabled={busy === 'manage' || (management?.mode === 'rename' && !newName.trim())} onClick={() => void submitManagement()}>{busy === 'manage' ? standaloneCopy("Saving...") : management?.mode === 'rename' ? standaloneCopy("Save name") : standaloneCopy("Remove workspace")}</button></>}>

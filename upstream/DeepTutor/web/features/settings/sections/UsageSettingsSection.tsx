@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
 import { fetchUsageStatistics, usageYear, UsageStatisticsError, type UsageFailureCode, type UsageStatistics } from '@/lib/usage-statistics'
 import UsageActivity from '../components/UsageActivity'
+import { interfaceLocale } from '@/lib/datetime'
 
 export default function UsageSettingsSection() {
   const { t, i18n } = useTranslation()
@@ -42,7 +43,7 @@ export default function UsageSettingsSection() {
     query.set('year', String(next))
     router.push(`/settings/usage?${query}`, { scroll: false })
   }
-  const n = (value?: number | null) => (value == null ? '—' : value.toLocaleString('en-US'))
+  const n = (value?: number | null) => (value == null ? '—' : value.toLocaleString(interfaceLocale()))
   const percent = (value?: number | null) => (value == null ? '—' : `${(value * 100).toFixed(1)}%`)
   const visible = data?.year === year ? data : null
   const stats = visible?.totals

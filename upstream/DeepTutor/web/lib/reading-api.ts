@@ -258,9 +258,18 @@ export async function uploadMaterial(
   );
 }
 
-export async function getMaterial(materialId: string): Promise<MaterialDetail> {
+/** A background read the caller can cancel (see ReadingProvider refresh). */
+export interface ReadingReadOptions {
+  signal?: AbortSignal;
+}
+
+export async function getMaterial(
+  materialId: string,
+  options: ReadingReadOptions = {},
+): Promise<MaterialDetail> {
   return unwrap(
     await apiFetch(apiUrl(`${BASE}/materials/${materialId}`), {
+      signal: options.signal,
       cache: "no-store",
     }),
   );
@@ -572,9 +581,11 @@ export async function deleteBookmark(
 
 export async function listAnnotations(
   materialId: string,
+  options: ReadingReadOptions = {},
 ): Promise<AnnotationItem[]> {
   return unwrap(
     await apiFetch(apiUrl(`${BASE}/materials/${materialId}/annotations`), {
+      signal: options.signal,
       cache: "no-store",
     }),
   );

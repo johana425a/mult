@@ -33,6 +33,7 @@ import { apiFetch, apiUrl } from "@/lib/api";
 import { knowledgeBaseRoute, notebookRoute } from "@/lib/resource-routes";
 import { bookRoute } from "@/lib/learning-routes";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
+import { interfaceLocale } from "@/lib/datetime";
 
 const MarkdownRenderer = dynamic(
   () => import("@/components/common/MarkdownRenderer"),
@@ -210,7 +211,7 @@ function formatTimestamp(value: string | null, fallback: string): string {
   if (!value) return fallback;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('en-US');
+  return d.toLocaleString(interfaceLocale());
 }
 
 function shorten(s: string, n: number): string {

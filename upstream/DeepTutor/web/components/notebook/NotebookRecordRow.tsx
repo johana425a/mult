@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import NotebookRecordActions from "@/components/notebook/NotebookRecordActions";
 import { notify } from "@/lib/notifications";
 import type { NotebookRecordItem, NotebookSummary } from "@/lib/notebook-api";
+import { interfaceLocale } from "@/lib/datetime";
 
 const MarkdownRenderer = dynamic(
   () => import("@/components/common/MarkdownRenderer"),
@@ -221,7 +222,7 @@ export default function NotebookRecordRow({
   };
 
   const timestamp = record.created_at
-    ? new Date(record.created_at * 1000).toLocaleString('en-US')
+    ? new Date(record.created_at * 1000).toLocaleString(interfaceLocale())
     : "";
 
   return (

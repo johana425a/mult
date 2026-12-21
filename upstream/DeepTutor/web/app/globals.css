@@ -412,17 +412,21 @@
   }
 
   /* Page content arrives with a short rise, like an iOS navigation push.
-     Opacity and translate only; it settles to transform: none. */
+     Opacity and translate only. Fill mode is `backwards`, not `both`: an
+     animation that keeps filling a transform makes the element the containing
+     block of position:fixed descendants, so full-screen dialogs inside a page
+     were sized to the page container and tall ones were pushed above the top.
+     The last keyframe equals the resting style, so the motion is unchanged. */
   [data-feature-page] > * {
-    animation: ds-page-in var(--motion-slow) var(--motion-ease) both;
+    animation: ds-page-in var(--motion-slow) var(--motion-ease) backwards;
   }
 
   .ds-rise {
-    animation: ds-rise var(--motion-slow) var(--motion-ease) both;
+    animation: ds-rise var(--motion-slow) var(--motion-ease) backwards;
   }
 
   .ds-stagger > * {
-    animation: ds-rise var(--motion-slow) var(--motion-ease) both;
+    animation: ds-rise var(--motion-slow) var(--motion-ease) backwards;
   }
   .ds-stagger > *:nth-child(2) { animation-delay: 40ms; }
   .ds-stagger > *:nth-child(3) { animation-delay: 80ms; }

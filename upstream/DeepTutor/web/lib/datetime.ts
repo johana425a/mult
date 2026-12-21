@@ -2,8 +2,24 @@ import type { AppLanguage } from "@/i18n/languages";
 
 export type Language = AppLanguage;
 
+/**
+ * The locale for dates, times and numbers: the interface language (the
+ * `<html lang>` the app sets), so the Chinese interface no longer shows
+ * "1 minute ago". Falls back to en-US on the server and for a missing or
+ * invalid tag.
+ */
+export function interfaceLocale(): string {
+  const lang = typeof document === "undefined" ? "" : document.documentElement?.lang || "";
+  if (!lang) return "en-US";
+  try {
+    return Intl.getCanonicalLocales(lang)[0] ?? "en-US";
+  } catch {
+    return "en-US";
+  }
+}
+
 export function getLocale(_lang: Language): string {
-  return "en-US";
+  return interfaceLocale();
 }
 
 export function formatDate(

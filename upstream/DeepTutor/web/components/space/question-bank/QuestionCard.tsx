@@ -19,6 +19,7 @@ import { bookRoute, masterySessionRoute } from "@/lib/learning-routes";
 import CategoryMenu from "./CategoryMenu";
 import { practiceMarkdown } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
+import { interfaceLocale } from "@/lib/datetime";
 
 const SOURCE_LABELS: Record<NotebookEntry["source"], string> = {
   deep_question: "Deep Question",
@@ -541,12 +542,12 @@ export default function QuestionCard({
           {!!entry.practice?.is_mistake && !entry.resolved && (
             <span className="text-[var(--muted-foreground)]">
               {t("Next review: {{date}}", {
-                date: new Date(entry.practice.due_at * 1000).toLocaleDateString('en-US'),
+                date: new Date(entry.practice.due_at * 1000).toLocaleDateString(interfaceLocale()),
               })}
             </span>
           )}
           <span className="text-[var(--muted-foreground)]">
-            {new Date(entry.created_at * 1000).toLocaleString('en-US')}
+            {new Date(entry.created_at * 1000).toLocaleString(interfaceLocale())}
           </span>
         </div>
       </div>

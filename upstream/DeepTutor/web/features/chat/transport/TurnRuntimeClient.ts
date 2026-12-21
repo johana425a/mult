@@ -257,6 +257,15 @@ export class TurnRuntimeClient {
     pending.timeoutHandle = undefined;
   }
 
+  /**
+   * Rewrite queued commands before they are (re)sent. Called from a
+   * "connected" state listener, which runs before the outbox is flushed, so
+   * a reconnect never retransmits a command wider than the current rules.
+   */
+  rewritePending(rewrite: (command: ClientCommand) => ClientCommand): void {
+    for (const item of this.pending) item.command = rewrite(item.command);
+  }
+
   cancel(command: ClientCommand): void {
     this.send(command);
   }

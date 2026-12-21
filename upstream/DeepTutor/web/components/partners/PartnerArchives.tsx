@@ -23,6 +23,7 @@ import {
 import type { ExportableMessage } from "@/lib/chat-export";
 import { displaySessionTitle } from "@/lib/session-title";
 import Tooltip from "@/shared/ui/Tooltip";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface HistoryMessage {
   role: string;
@@ -35,7 +36,7 @@ function formatTime(value?: string) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(interfaceLocale(), {
     month: "short",
     day: "numeric",
     hour: "2-digit",

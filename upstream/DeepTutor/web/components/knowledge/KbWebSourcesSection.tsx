@@ -26,6 +26,7 @@ import {
   type WebSourceSyncJob,
 } from "@/features/knowledge/api/sources";
 import { formatKnowledgeTimestamp } from "@/lib/knowledge-helpers";
+import { interfaceLocale } from "@/lib/datetime";
 
 const DOCUMENTATION_URL_EXAMPLE = "https://docs.example.com/";
 
@@ -360,7 +361,7 @@ function WebSourceCard({
           : "text-[var(--muted-foreground)]";
   const nextRun =
     job?.state === "pending" && job.next_run_at
-      ? new Date(job.next_run_at).toLocaleString('en-US')
+      ? new Date(job.next_run_at).toLocaleString(interfaceLocale())
       : "";
 
   return (

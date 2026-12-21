@@ -1,3 +1,5 @@
+import { interfaceLocale } from "@/lib/datetime";
+
 /** Shared presentation helpers for the Mastery Path dashboard. */
 
 /** The `t` from `useTranslation()`, narrowed to what these helpers need. */
@@ -58,14 +60,14 @@ export function formatRelative(epochSeconds: number, _zh: boolean): string {
           ? [Math.round(abs / HOUR), "hour"]
           : [Math.round(abs / DAY), "day"];
 
-  return new Intl.RelativeTimeFormat('en-US', {
+  return new Intl.RelativeTimeFormat(interfaceLocale(), {
     numeric: "auto",
   }).format(past ? -value : value, unit);
 }
 
 /** Calendar form, for when "in 3 days" is not precise enough. */
 export function formatAbsolute(epochSeconds: number, _zh: boolean): string {
-  return new Date(epochSeconds * 1000).toLocaleString('en-US', {
+  return new Date(epochSeconds * 1000).toLocaleString(interfaceLocale(), {
     month: "short",
     day: "numeric",
     hour: "2-digit",

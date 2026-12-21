@@ -75,7 +75,7 @@ export function MediaReadingStage({
   onLocatorChange: (locator: number) => void;
 }) {
   const { t } = useTranslation();
-  const { annotations, saveMark, removeMark } = useReading();
+  const { annotations, saveMark, removeMark, openMaterial } = useReading();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const controllerRef = useRef<ReadingMediaController | null>(null);
@@ -546,7 +546,7 @@ export function MediaReadingStage({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {material.source_kind === "bilibili" && <BilibiliSubtitleControls materialId={material.material_id} />}
+          {material.source_kind === "bilibili" && <BilibiliSubtitleControls materialId={material.material_id} openMaterial={openMaterial} />}
           <button
             type="button"
             onClick={toggleFullscreen}

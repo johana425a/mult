@@ -199,7 +199,9 @@ class RecordedProcessTests(unittest.TestCase):
     def test_record_creation_time_and_install_path_required(self):
         self.assertEqual(self.inspect(), ({3791: {123}}, set()))
         self.process.create_time.return_value = 99
-        self.assertEqual(self.inspect(), ({}, set()))
+        # A different creation time means the recorded service is gone and its
+        # PID was reused: not ours, and reported as stopped for a fast failure.
+        self.assertEqual(self.inspect(), ({}, {3791}))
         self.process.create_time.return_value = 50
         self.process.cmdline.return_value = ['X:/unrelated/node.exe']
         self.assertEqual(self.inspect(), ({}, set()))
