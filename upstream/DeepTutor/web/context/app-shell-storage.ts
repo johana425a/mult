@@ -140,10 +140,9 @@ export function normalizeLanguage(
   return normalizeAppLanguage(value);
 }
 
-export function resolveResponseLanguage(
+function matchResponseLanguage(
   value: string | null | undefined,
-  legacyLanguage: string | null | undefined = DEFAULT_APP_LANGUAGE,
-): ResponseLanguage {
+): ResponseLanguage | undefined {
   const code = value?.trim().toLowerCase();
   if ((SUPPORTED_RESPONSE_LANGUAGE_CODES as readonly string[]).includes(code ?? "")) {
     return code as ResponseLanguage;
@@ -152,7 +151,22 @@ export function resolveResponseLanguage(
   if ((SUPPORTED_RESPONSE_LANGUAGE_CODES as readonly string[]).includes(base ?? "")) {
     return base as ResponseLanguage;
   }
-  return RESPONSE_LANGUAGE_ALIASES[code ?? ""] ?? normalizeLanguage(legacyLanguage);
+  return RESPONSE_LANGUAGE_ALIASES[code ?? ""];
+}
+
+/**
+ * A setting saved before the split carries only the interface language. It is
+ * inherited in the wider response-language domain, as the server does, so a
+ * learner whose retired interface locale (fr, de, uk, pl) now shows English
+ * still gets answers in the language they chose.
+ */
+export function resolveResponseLanguage(
+  value: string | null | undefined,
+  legacyLanguage: string | null | undefined = DEFAULT_APP_LANGUAGE,
+): ResponseLanguage {
+  return matchResponseLanguage(value)
+    ?? matchResponseLanguage(legacyLanguage)
+    ?? normalizeLanguage(legacyLanguage);
 }
 
 export function readStoredLanguage(): AppLanguage {

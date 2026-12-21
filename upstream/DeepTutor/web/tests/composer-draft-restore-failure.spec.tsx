@@ -253,13 +253,13 @@ it("keeps typed text while history restores, then sends exactly once", async () 
   await act(async () => {});
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "draft while opening old chat" } });
-  expect(screen.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onSend).not.toHaveBeenCalled();
   expect(input).toHaveValue("draft while opening old chat");
   expect(drafts.save).not.toHaveBeenCalledWith({ text: "", attachments: [] });
   view.rerender(<Harness onSend={onSend} submissionBlocked={false} />);
-  fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(onSend).toHaveBeenCalledWith("draft while opening old chat");
   expect(input).toHaveValue("");

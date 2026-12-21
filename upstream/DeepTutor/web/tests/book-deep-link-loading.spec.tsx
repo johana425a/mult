@@ -54,6 +54,31 @@ vi.mock("@/lib/book-api", () => ({
   },
 }));
 
+// The book header's model control resolves its model over the network; keep
+// that boundary answered so the only status region is the book loading shell.
+const llmOptions = vi.hoisted(() => ({
+  options: [],
+  activeDefault: null,
+  loading: false,
+  error: false,
+  refresh: () => Promise.resolve(),
+}));
+vi.mock("@/hooks/useLLMOptions", () => ({
+  useLLMOptions: () => llmOptions,
+}));
+vi.mock("@/lib/resolved-model", async (original) => ({
+  ...(await original<object>()),
+  resolveModel: vi.fn().mockResolvedValue({
+    resolved_model: {
+      provider: "deepseek",
+      provider_label: "DeepSeek",
+      model: "deepseek-chat",
+      model_name: "deepseek-chat",
+      selection_source: "default",
+    },
+  }),
+}));
+
 vi.mock("@/lib/use-book-stream", () => ({
   useBookStream: vi.fn(),
   bookEventKind: () => "",

@@ -26,6 +26,7 @@ import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
+import { browserStorage } from "@/shared/storage";
 import type {
   MasteryGradeResult,
   MasteryQuestion,
@@ -139,9 +140,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
   useEffect(() => {
     if (!grade || !answered) return;
-    try {
-      sessionStorage.setItem(gradeStorageKey, question.questionId);
-    } catch {}
+    browserStorage.writeRaw("session", gradeStorageKey, question.questionId);
   }, [answered, grade, gradeStorageKey, question.questionId]);
 
   useEffect(() => {
@@ -151,13 +150,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     const focus = () => {
       const target = cardRef.current;
       if (!target) return;
-      const lastGraded = (() => {
-        try {
-          return sessionStorage.getItem(gradeStorageKey) || "";
-        } catch {
-          return "";
-        }
-      })();
+      const lastGraded = browserStorage.readRaw("session", gradeStorageKey) || "";
       if (lastGraded && lastGraded !== question.questionId) return;
       const container = target.closest(
         "[data-chat-scroll-root='true'], [data-chat-scroll-root]",

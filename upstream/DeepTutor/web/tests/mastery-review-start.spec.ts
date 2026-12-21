@@ -35,8 +35,8 @@ describe("startMasteryReview", () => {
       "focus",
       "navigate",
     ]);
-    expect(String(value.prompt.mock.calls[0][0])).toContain("呼吸");
-    expect(String(value.prompt.mock.calls[0][0])).not.toContain("mastery_quiz");
-    expect(String(value.navigate.mock.calls[0][0])).toContain("draft=");
+    expect(String(vi.mocked(value.prompt).mock.calls[0][0])).toContain("呼吸");
+    expect(String(vi.mocked(value.prompt).mock.calls[0][0])).not.toContain("mastery_quiz");
+    expect(String(vi.mocked(value.navigate).mock.calls[0][0])).toContain("draft=");
   });
 });

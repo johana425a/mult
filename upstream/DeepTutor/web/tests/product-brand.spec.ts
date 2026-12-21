@@ -3,15 +3,14 @@ import { describe, expect, it } from "vitest";
 import { brandAppCatalog, PRODUCT_NAME } from "../lib/product-brand";
 import en from "../locales/en/app.json";
 import zh from "../locales/zh/app.json";
-import de from "../locales/de/app.json";
-import fr from "../locales/fr/app.json";
-import pl from "../locales/pl/app.json";
-import uk from "../locales/uk/app.json";
+import { APP_LANGUAGES } from "../i18n/languages";
 import { CO_WRITER_SAMPLE_TEMPLATE } from "../app/(workspace)/co-writer/sampleTemplate";
 
 describe("application brand boundaries", () => {
   it("brands ordinary product copy in every shipped language without renaming translation keys", () => {
-    for (const catalog of [en, zh, de, fr, pl, uk]) {
+    const shipped: Record<string, Record<string, string>> = { en, zh };
+    expect(APP_LANGUAGES.map(({ code }) => code).sort()).toEqual(Object.keys(shipped).sort());
+    for (const catalog of Object.values(shipped)) {
       const adapted = brandAppCatalog(catalog);
       expect(Object.keys(adapted)).toEqual(Object.keys(catalog));
       expect(adapted["Uploaded to DeepTutor"]).toContain(PRODUCT_NAME);
