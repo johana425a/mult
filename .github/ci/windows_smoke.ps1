@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $results = [ordered]@{}
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-function Step([string]$Name, [scriptblock]$Body) {
+function Step([string]$Name, [scriptblock]$Body, [switch]$Continue) {
     $started = Get-Date
     Write-Host "=== $Name"
     try {
@@ -20,7 +20,8 @@ function Step([string]$Name, [scriptblock]$Body) {
     } catch {
         $results[$Name] = 'FAIL: ' + $_.Exception.Message
         Write-Host ("=== {0}: FAIL ({1:n1}s): {2}" -f $Name, ((Get-Date) - $started).TotalSeconds, $_.Exception.Message)
-        throw
+        $script:failed = $true
+        if (-not $Continue) { throw }
     }
 }
 
@@ -80,12 +81,12 @@ try {
         $code = Invoke-Logged $python @('-I', '-B', (Join-Path $InstallRoot 'installer\competition_self_check.py'), '--app', $InstallRoot, '--report', $report) 'installed-self-check' 1200
         if (Test-Path $report) { Get-Content -LiteralPath $report -Raw | Write-Host }
         if ($code -ne 0) { throw "competition_self_check exit $code" }
-    }
+    } -Continue
     Step 'start' {
         $script = Join-Path $InstallRoot 'installer\Start-DeepSteam.ps1'
         $code = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $InstallRoot, '-NoBrowser') 'start' 600
         if ($code -ne 0) { throw "Start-DeepSteam.ps1 -NoBrowser exit $code" }
-    }
+    } -Continue
     Step 'health' {
         $checks = [ordered]@{
             'portal status'   = 'http://127.0.0.1:3791/api/status'
@@ -113,7 +114,7 @@ try {
         $listeners | ForEach-Object { Write-Host ("  listen {0}:{1} pid {2}" -f $_.LocalAddress, $_.LocalPort, $_.OwningProcess) }
         if (@($listeners | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count) { throw 'A service listens beyond loopback' }
         if ($bad.Count) { throw ('unhealthy: ' + ($bad -join ', ')) }
-    }
+    } -Continue
 } catch {
     $failed = $true
 } finally {
@@ -141,7 +142,7 @@ try {
     }
 }
 
-if (-not $failed) {
+if (Test-Path -LiteralPath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe')) {
     try {
         Step 'uninstall' {
             Add-Type -AssemblyName UIAutomationClient
