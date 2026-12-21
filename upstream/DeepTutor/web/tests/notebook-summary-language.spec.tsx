@@ -18,7 +18,7 @@ for(const language of ["zh-CN","en"]){
     render(<SaveToNotebookModal open payload={{recordType:"chat",title:"Test record",userQuery:"Question",output:"Original answer",metadata:{source:"original",ui_language:"obsolete"}}} onClose={()=>{}}/>);
     const dialog=await screen.findByRole("dialog",{name:"Save to Notebook"});
     fireEvent.click(await within(dialog).findByText("Test notebook"));
-    fireEvent.click(within(dialog).getByRole("button",{name:"Save",exact:true}));
+    fireEvent.click(within(dialog).getByRole("button",{name:"Save"}));
     await waitFor(()=>expect(state.saved).toHaveLength(1));
     expect(state.saved[0].metadata).toMatchObject({source:"original",ui_language:language});
     expect(state.saved[0].output).toBe("Original answer");

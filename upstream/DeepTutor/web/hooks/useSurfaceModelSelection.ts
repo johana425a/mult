@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { LLMSelection } from '@/features/chat/model/protocol'
+import { browserStorage } from '@/shared/storage'
 
 const CHANGED = 'deepsteam:model-preference-changed'
 const unavailableStorageDrafts = new Map<string, string>()
@@ -11,7 +12,7 @@ const serverSnapshot = () => null
 export function useSurfaceModelSelection(scope: string, saved?: LLMSelection | null) {
   const key = `deepsteam:model-choice:${scope}`
   const read = useCallback(() => {
-    try { return localStorage.getItem(key) } catch { return unavailableStorageDrafts.get(key) ?? null }
+    return browserStorage.readRaw('local', key) ?? unavailableStorageDrafts.get(key) ?? null
   }, [key])
   const subscribe = useCallback((notify: () => void) => {
     const changed = () => notify()
@@ -29,7 +30,8 @@ export function useSurfaceModelSelection(scope: string, saved?: LLMSelection | n
   }, [raw, saved])
   const select = useCallback((value: LLMSelection | null) => {
     const encoded = JSON.stringify(value)
-    try { localStorage.setItem(key, encoded) } catch { unavailableStorageDrafts.set(key, encoded) }
+    if (browserStorage.writeRaw('local', key, encoded)) unavailableStorageDrafts.delete(key)
+    else unavailableStorageDrafts.set(key, encoded)
     window.dispatchEvent(new Event(CHANGED))
   }, [key])
   return [selection, select] as const

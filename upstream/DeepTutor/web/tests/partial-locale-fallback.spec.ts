@@ -10,10 +10,10 @@ it("uses English copy for a missing French translation", async () => {
   expect(i18n.t("common.save")).toBe("Save");
 });
 
-it("uses Ukrainian copy when a translation exists", async () => {
-  const i18n = initI18n("uk");
-  await ensureLanguage("uk");
-  await i18n.changeLanguage("uk");
+it("uses Chinese copy when a translation exists", async () => {
+  const i18n = initI18n("zh");
+  await ensureLanguage("zh");
+  await i18n.changeLanguage("zh");
 
-  expect(i18n.t("common.save")).toBe("зберегти");
+  expect(i18n.t("common.save")).toBe("保存");
 });

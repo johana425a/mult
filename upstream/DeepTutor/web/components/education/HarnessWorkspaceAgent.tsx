@@ -10,7 +10,7 @@ import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/Fe
 import { canPickWorkspaceDirectory, folderName, openWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
 import { inheritedWorkspaceResources, openWorkspaceFolder, saveWorkspace } from '@/lib/workspaces-api'
 import { harnessWorkspaceAPI as api, harnessEventImages, harnessEventText, mergeHarnessEvents, type HarnessAccessLevel, type HarnessApproval, type HarnessEvent, type HarnessSession, type HarnessWorkspace } from '@/lib/harness-workspace'
-import { deepsteamService } from '@/lib/deepsteam-api'
+import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { safeServiceError } from '@/lib/deepsteam-transport'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge'
@@ -36,7 +36,7 @@ function WorkspaceImage({ sessionId, attachmentId }: { sessionId: string; attach
   useEffect(() => {
     const controller = new AbortController()
     let objectURL = ''
-    void fetch(`${deepsteamService(3791)}/api/harness/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`, { signal: controller.signal, credentials: 'omit', cache: 'no-store' }).then(async response => {
+    void deepsteamServiceFetch(`${deepsteamService(3791)}/api/harness/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`, { signal: controller.signal, credentials: 'omit', cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error('IMAGE_UNAVAILABLE')
       const blob = await response.blob()
       if (!/^image\/(png|jpeg|webp|gif)$/.test(blob.type) || blob.size > 32 * 1024 * 1024) throw new Error('IMAGE_INVALID')

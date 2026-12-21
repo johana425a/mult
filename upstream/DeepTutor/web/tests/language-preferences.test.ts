@@ -4,18 +4,23 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveResponseLanguage } from "../context/app-shell-storage";
-import { APP_LANGUAGES, isAppLanguage, normalizeLanguage } from "../i18n/languages";
+import { APP_LANGUAGES, DEFAULT_APP_LANGUAGE, isAppLanguage, normalizeLanguage } from "../i18n/languages";
 
 test("the locale registry accepts every supported language", () => {
-  assert.deepEqual(APP_LANGUAGES.map(({ code }) => code), ["en", "zh", "fr", "de", "uk", "pl"]);
+  assert.deepEqual(APP_LANGUAGES.map(({ code }) => code), ["en", "zh"]);
   for (const { code } of APP_LANGUAGES) assert.equal(isAppLanguage(code), true);
   assert.equal(isAppLanguage("xx"), false);
-  assert.equal(normalizeLanguage("uk-UA"), "uk");
-  assert.equal(normalizeLanguage("fr-FR"), "fr");
-  assert.equal(normalizeLanguage("de-AT"), "de");
-  assert.equal(normalizeLanguage("pl-PL"), "pl");
-  assert.equal(normalizeLanguage("Polish"), "pl");
-  assert.equal(normalizeLanguage("Polski"), "pl");
+  assert.equal(normalizeLanguage("en-GB"), "en");
+  assert.equal(normalizeLanguage("en_US"), "en");
+  assert.equal(normalizeLanguage("English"), "en");
+  assert.equal(normalizeLanguage("zh-CN"), "zh");
+  assert.equal(normalizeLanguage("zh_TW"), "zh");
+  assert.equal(normalizeLanguage("Chinese"), "zh");
+  // Retired interface catalogs are no longer accepted as interface locales.
+  for (const retired of ["fr", "de", "uk", "pl", "uk-UA", "fr-FR", "de-AT", "pl-PL", "Polish"]) {
+    assert.equal(isAppLanguage(retired), false, retired);
+    assert.equal(normalizeLanguage(retired), DEFAULT_APP_LANGUAGE, retired);
+  }
 });
 
 test("response language remains independent from the interface language", () => {

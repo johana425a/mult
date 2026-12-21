@@ -1,6 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
+import { LearnerFacingError } from "@/lib/learner-failure";
 import {
   useCallback,
   useEffect,
@@ -157,7 +158,7 @@ export function PdfDocumentView({
         task = loadingTask;
         const deadline = new Promise<never>((_, reject) => {
           loadTimer = setTimeout(() => {
-            reject(new Error(t("Opening the document timed out. Retry to continue.")));
+            reject(new LearnerFacingError(t("Opening the document timed out. Retry to continue.")));
             void loadingTask.destroy().catch(() => {});
           }, 90_000);
         });

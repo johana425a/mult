@@ -238,14 +238,46 @@ export function useMasteryStudySession(
     topic,
   ]);
 
+  // When the first turn binds, the adapter moves the selected draft to its
+  // server ID (BIND_SERVER_SESSION): same conversation, new key. Follow that
+  // one move so the route below still recognises the draft it created; a
+  // key that was never this unbound draft is not followed.
+  const draftFollowRef = useRef<{ draftKey: string; key: string } | null>(null);
+  const lastSelectionRef = useRef<{ key: string; sessionId: string | null } | null>(null);
+  const draftKey = draftBinding?.draftKey ?? null;
+  useEffect(() => {
+    const previous = lastSelectionRef.current;
+    lastSelectionRef.current = { key: state.sessionKey, sessionId: state.sessionId };
+    if (!draftKey) {
+      draftFollowRef.current = null;
+      return;
+    }
+    if (state.sessionKey === draftKey) {
+      draftFollowRef.current = { draftKey, key: draftKey };
+      return;
+    }
+    const followed = draftFollowRef.current;
+    if (
+      followed?.draftKey === draftKey &&
+      previous?.key === followed.key &&
+      !previous.sessionId &&
+      state.sessionId &&
+      state.sessionKey === state.sessionId
+    ) {
+      draftFollowRef.current = { draftKey, key: state.sessionKey };
+    }
+  }, [draftKey, state.sessionId, state.sessionKey]);
+
   useEffect(() => {
     const newSessionId = state.sessionId;
+    const followed = draftFollowRef.current;
     if (
       routeSessionId ||
       !newSessionId ||
       !draftBinding ||
       draftBinding.routeKey !== currentRouteKey ||
-      state.sessionKey !== draftBinding.draftKey ||
+      followed?.draftKey !== draftBinding.draftKey ||
+      state.sessionKey !== followed.key ||
       !isMasteryDraftSessionReady({
         guard: draftRouteGuardRef.current,
         routeKey: currentRouteKey,

@@ -154,6 +154,7 @@ export function ReadingComposer({
       takeReplyRefusal,
       replyInputRef,
       t,
+      i18n?.language,
     ],
   );
 
