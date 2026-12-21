@@ -120,8 +120,8 @@ export type RegistryChoice =
   | { readonly kind: 'offered'; readonly registry: Registry }
   | { readonly kind: 'custom'; readonly url: string }
 
-/** The choice shown until the Host has said which registry it asks first: the one pnpm's own configuration names. */
-const OFFICIAL_REGISTRY: RegistryChoice = { kind: 'offered', registry: null }
+/** Use the official registry while the Host's configuration is pending or unavailable. */
+const OFFICIAL_REGISTRY: RegistryChoice = { kind: 'offered', registry: OFFICIAL_NPM_REGISTRY }
 
 /** Hold the manual-refresh spinner at least this long so a fast read does not flash it. */
 const REFRESH_SPINNER_MIN_MS = 400
@@ -153,7 +153,7 @@ export function registryKey(registry: Registry, resolved: string | null): string
 export function offeredRegistries(registries: PluginRegistries | null): Registry[] {
   const offered: Registry[] = []
   const keys: string[] = []
-  for (const registry of [...registries === null ? [] : [registries.registry, ...registries.fallbackRegistries], null]) {
+  for (const registry of [...registries === null ? [OFFICIAL_NPM_REGISTRY] : [registries.registry, ...registries.fallbackRegistries], null]) {
     const key = registryKey(registry, registries?.resolved ?? null)
     if (keys.includes(key)) continue
     offered.push(registry)
@@ -498,22 +498,11 @@ function reconciled(remembered: RegistryChoice | null, registries: PluginRegistr
 interface RegistryRead {
   /** Last automatically assigned choice; a different object belongs to a manual selection. */
   choice: RegistryChoice
-  /** Pending initial registry list and response probes; an untouched installation waits until it settles. */
+  /** Wait for the initial registry list if the user has not made a selection. */
   done?: Promise<void>
 }
 
-/** Only the shipped public mirror can replace an unconfigured official npm default. */
-function eligibleMirror(registries: PluginRegistries): string | undefined {
-  if (registries.registry !== null || registries.resolved === null) return undefined
-  let resolved: string
-  try { resolved = normalizeRegistry(registries.resolved) }
-  catch (_error) {
-    // An invalid pnpm registry cannot receive a public mirror recommendation.
-    return undefined
-  }
-  if (resolved !== OFFICIAL_NPM_REGISTRY) return undefined
-  return registries.fallbackRegistries.find(registry => registry === NPMMIRROR_REGISTRY)
-}
+type SavedRegistry = RegistryChoice & { chosen?: true }
 
 /** One installation owns acceptance, response recovery, and every cancellation attempt. */
 interface InstallRequest {
@@ -541,9 +530,17 @@ export class PluginManagerController {
   private analyticsAttempt: { input: string; started: number } | undefined
   private registryRead: RegistryRead | undefined
   /** The registry last used from this browser, kept across dialogs and page loads; null until one was used. */
-  private readonly registryMemory: SnapshotStore<RegistryChoice | null> = createSnapshotStore<RegistryChoice | null>(null, {
+  private readonly registryMemory = createSnapshotStore<SavedRegistry | null>(null, {
     persist: { name: 'dsh.plugin-manager.install-registry' },
   })
+
+  private rememberedRegistry(): RegistryChoice | null {
+    const saved = this.registryMemory.getSnapshot()
+    // Earlier versions remembered automatic race winners and implicit pnpm defaults as offered choices.
+    if (saved?.kind === 'offered' && !saved.chosen &&
+        (saved.registry === null || saved.registry === NPMMIRROR_REGISTRY)) return null
+    return saved
+  }
 
   /**
    * @param ctx - the tab plugin's context, whose `remote.pluginManager` and `remote.pluginInventory` namespaces answer.
@@ -591,7 +588,7 @@ export class PluginManagerController {
         const install = this.getSnapshot().install
         if (install.requestId === undefined) {
           // A new dialog starts from the registry last used here and reads what the Host offers; a hidden install reopens as it is.
-          this.patch({ install: { ...IDLE_INSTALL, open: true, registry: this.registryMemory.getSnapshot() ?? OFFICIAL_REGISTRY } })
+          this.patch({ install: { ...IDLE_INSTALL, open: true, registry: this.rememberedRegistry() ?? OFFICIAL_REGISTRY } })
           const read: RegistryRead = { choice: this.getSnapshot().install.registry }
           this.registryRead = read
           read.done = this.readRegistries(read).finally(() => { delete read.done })
@@ -638,7 +635,7 @@ export class PluginManagerController {
           return
         }
         const registry: RegistryChoice = { kind: 'offered', registry: mirror }
-        this.registryMemory.set(registry)
+        this.registryMemory.set({ ...registry, chosen: true })
         this.patch({ install: { ...recovered, registry } })
       },
       approveBuildsAndRetry: () => { void this.approveBuildsAndRetry() },
@@ -712,23 +709,15 @@ export class PluginManagerController {
     return !this.disposed && this.registryRead === read
   }
 
-  /** Read the registries the Host offers, for the dialog just opened; a refused read leaves pnpm's own and a typed one. */
+  /** Read the Host's configured choices without probing or changing a manual selection. */
   private async readRegistries(read: RegistryRead): Promise<void> {
     const answer = await this.ctx.remote.pluginManager.registries()
     const install = this.getSnapshot().install
     if (!this.currentRegistryRead(read) || !install.open || !answer.ok) return
-    const remembered = this.registryMemory.getSnapshot()
+    const remembered = this.rememberedRegistry()
     const untouched = install.registry === read.choice && (install.phase === 'idle' || install.phase === 'checking')
     if (untouched) read.choice = reconciled(remembered, answer.value)
     this.patchInstall({ registries: answer.value, ...untouched ? { registry: read.choice } : {} })
-    const mirror = eligibleMirror(answer.value)
-    if (!untouched || remembered !== null || mirror === undefined) return
-    const fastest = await this.ctx.remote.pluginRegistryProbe.fastest()
-    const current = this.getSnapshot().install
-    if (!this.currentRegistryRead(read) || !current.open || (current.phase !== 'idle' && current.phase !== 'checking')
-      || current.registry !== read.choice || !fastest.ok || fastest.value !== mirror) return
-    read.choice = { kind: 'offered', registry: mirror }
-    this.patchInstall({ registry: read.choice })
   }
 
   /**
@@ -870,7 +859,7 @@ export class PluginManagerController {
       return
     }
     this.abortInspect()
-    const registry = this.registryMemory.getSnapshot() ?? OFFICIAL_REGISTRY
+    const registry = this.rememberedRegistry() ?? OFFICIAL_REGISTRY
     const local = target.spec.startsWith('link:')
     const subject: InstallSubject = {
       status: 'accepted', kind: local ? 'path' : 'registry', name: pkg.name, version: target.version, bundle: true,
@@ -928,7 +917,7 @@ export class PluginManagerController {
     const currentChoice = this.getSnapshot().install.registry
     const selected = currentChoice.kind === 'custom' ? { ...currentChoice, url: currentChoice.url.trim() } : currentChoice
     const registry: Registry = selected.kind === 'custom' ? selected.url : selected.registry
-    this.registryMemory.set(selected)
+    this.registryMemory.set({ ...selected, chosen: true })
     if (catalogSubject !== undefined) {
       this.inspectAbort = undefined
       await this.startInstall({ ...catalogSubject, registry })

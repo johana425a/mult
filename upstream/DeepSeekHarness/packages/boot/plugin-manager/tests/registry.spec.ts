@@ -24,29 +24,35 @@ describe('normalizeRegistry', () => {
 })
 
 describe('registryPlan', () => {
-  /** The shipped configuration on a machine whose pnpm names npm's own registry. */
-  const shipped = { registry: null, fallbackRegistries: [MIRROR], resolved: OFFICIAL_NPM_REGISTRY }
+  it('uses only the official registry unless a caller explicitly selects a different source', () => {
+    const defaults = { registry: OFFICIAL_NPM_REGISTRY, fallbackRegistries: [], resolved: MIRROR }
+    expect(registryPlan(undefined, defaults)).toEqual([OFFICIAL_NPM_REGISTRY])
+    expect(registryPlan(MIRROR, defaults)).toEqual([MIRROR])
+    expect(registryPlan(null, defaults)).toEqual([null])
+  })
+
+  const configured = { registry: null, fallbackRegistries: [MIRROR], resolved: OFFICIAL_NPM_REGISTRY }
 
   it('asks pnpm\'s own registry first, then the fallbacks, when pnpm\'s own is the public one', () => {
-    expect(registryPlan(undefined, shipped)).toEqual([null, MIRROR])
-    expect(registryPlan(null, shipped)).toEqual([null, MIRROR])
+    expect(registryPlan(undefined, configured)).toEqual([null, MIRROR])
+    expect(registryPlan(null, configured)).toEqual([null, MIRROR])
   })
 
   it('moves a requested registry to the front when it is one of the configured set', () => {
-    expect(registryPlan(MIRROR, shipped)).toEqual([MIRROR, null])
-    expect(registryPlan('https://REGISTRY.npmmirror.com', shipped)).toEqual([MIRROR, null])
+    expect(registryPlan(MIRROR, configured)).toEqual([MIRROR, null])
+    expect(registryPlan('https://REGISTRY.npmmirror.com', configured)).toEqual([MIRROR, null])
     expect(registryPlan(null, { registry: MIRROR, fallbackRegistries: [], resolved: OFFICIAL_NPM_REGISTRY })).toEqual([null])
   })
 
   it('asks a registry outside the configured set alone, never followed by a public one', () => {
-    expect(registryPlan(CORP, shipped)).toEqual([CORP])
+    expect(registryPlan(CORP, configured)).toEqual([CORP])
     expect(registryPlan(undefined, { registry: CORP, fallbackRegistries: [], resolved: OFFICIAL_NPM_REGISTRY })).toEqual([CORP])
     expect(registryPlan(undefined, { registry: CORP, fallbackRegistries: [MIRROR], resolved: OFFICIAL_NPM_REGISTRY }))
       .toEqual([CORP, MIRROR])
   })
 
   it('keeps pnpm\'s own registry alone when it names a private one, and never falls back into it', () => {
-    const corporate = { ...shipped, resolved: CORP }
+    const corporate = { ...configured, resolved: CORP }
     expect(registryPlan(undefined, corporate)).toEqual([null])
     expect(registryPlan(null, corporate)).toEqual([null])
     // The same registry typed by URL is the private one too.
@@ -56,13 +62,13 @@ describe('registryPlan', () => {
   })
 
   it('keeps pnpm\'s own registry alone while what it names is unknown', () => {
-    const unknown = { ...shipped, resolved: null }
+    const unknown = { ...configured, resolved: null }
     expect(registryPlan(undefined, unknown)).toEqual([null])
     expect(registryPlan(MIRROR, unknown)).toEqual([MIRROR])
   })
 
   it('asks a registry once when pnpm\'s own configuration already names a fallback', () => {
-    const mirrored = { ...shipped, resolved: MIRROR }
+    const mirrored = { ...configured, resolved: MIRROR }
     expect(registryPlan(undefined, mirrored)).toEqual([null])
     expect(registryPlan(MIRROR, mirrored)).toEqual([MIRROR])
     expect(registryPlan(undefined, { registry: null, fallbackRegistries: [MIRROR, CORP], resolved: MIRROR })).toEqual([null, CORP])

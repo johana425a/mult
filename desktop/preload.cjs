@@ -165,7 +165,7 @@ ipcRenderer.on('deepsteam:startup-copy', (_event, value) => {
     } else if (typeof item === 'string' && key !== 'details' && key !== 'tips') next[key] = item.slice(0, 600);
   }
   startupCopy = next;
-  if (['zh', 'en', 'ja'].includes(value.language)) document.documentElement.lang = value.language === 'zh' ? 'zh-CN' : value.language;
+  if (['zh', 'en', 'ja'].includes(value.language)) document.documentElement.lang = value.language;
   applyStartupCopy();
   renderStartupStage();
 });

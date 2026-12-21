@@ -16,7 +16,7 @@ installation or source tree).
 
 Example (Windows PowerShell)::
 
-    .\\runtime\\python\\python.exe -I -B scripts\\mineru_benchmark.py --pdf "D:\\Papers\\sample.pdf" --pages 8 --devices auto,cpu --slots 1,2
+    ./runtime/python/python.exe -I -B scripts/mineru_benchmark.py --pdf ./samples/example.pdf --pages 8 --devices auto,cpu --slots 1,2
 """
 from __future__ import annotations
 

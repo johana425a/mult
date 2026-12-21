@@ -1,7 +1,7 @@
 """Reset the disposable test workspace to a clean, repeatable state.
 
 Usage:
-  python scripts/reset_test_workspace.py --workspace "D:\\path\\to\\test-workspace"
+  python scripts/reset_test_workspace.py --workspace ./tests/artifacts/test-workspace
 
 What it does:
   - backs up chat_history.db and mastery.sqlite3 next to the originals;

@@ -2,7 +2,9 @@
 
 Run with the packaged runtime Python:
 
-    .\\runtime\\python\\python.exe scripts/verify_runtime_identity.py
+    ./runtime/python/python.exe -I -B scripts/verify_runtime_identity.py
+
+For a separate installation use its packaged interpreter or set DEEPSTEAM_HOME.
 
 Exit code 0 means every compared Python file is byte-identical across the
 source checkout and both installed copies, and `deeptutor` resolves to the
@@ -19,7 +21,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEEPSTEAM = Path(os.environ.get("DEEPSTEAM_HOME", ROOT.parent / "DeepSteam"))
+_python_dir = Path(sys.executable).resolve().parent
+_packaged = _python_dir.name.lower() == "python" and _python_dir.parent.name.lower() == "runtime"
+DEEPSTEAM = Path(os.environ.get("DEEPSTEAM_HOME") or (_python_dir.parent.parent if _packaged else ROOT)).expanduser().resolve()
 SOURCE = ROOT / "upstream" / "DeepTutor" / "deeptutor"
 COPIES = [
     DEEPSTEAM / "runtime" / "python" / "Lib" / "site-packages" / "deeptutor",
@@ -43,7 +47,7 @@ def main() -> int:
 
     loaded = Path(deeptutor.__file__).resolve()
     print(f"loaded: {loaded}")
-    if not any(str(loaded).startswith(str(copy)) for copy in COPIES):
+    if not any(loaded.is_relative_to(copy) for copy in COPIES):
         print("FAIL: imported neither installed runtime copy")
         return 1
 
@@ -153,9 +157,7 @@ def main() -> int:
         )
         loaded_by_backend = actual.stdout.strip()
         print(f"backend-order loaded: {loaded_by_backend}")
-        if actual.returncode != 0 or not loaded_by_backend.startswith(
-            str(COPIES[1])
-        ):
+        if actual.returncode != 0 or not Path(loaded_by_backend).is_relative_to(COPIES[1]):
             print("FAIL: backend sys.path order does not load deeptutor-packages")
             failed = True
             backend_failed = True

@@ -1,8 +1,8 @@
 """Save or restore a disposable test workspace fixture.
 
 Usage:
-  python scripts/fixture_workspace.py save --workspace "D:\\test-workspace" --name pending-choice
-  python scripts/fixture_workspace.py restore --workspace "D:\\test-workspace" --name pending-choice
+  python scripts/fixture_workspace.py save --workspace ./tests/artifacts/test-workspace --name pending-choice
+  python scripts/fixture_workspace.py restore --workspace ./tests/artifacts/test-workspace --name pending-choice
 
 A fixture is a directory under ``fixtures/workspaces/<name>/`` containing:
   chat_history.db

@@ -7,11 +7,11 @@ import json
 import re
 import subprocess
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = Path(r"./outputs/handoff")
+OUTPUT = ROOT / "outputs" / "handoff"
 PREFIX = "DeepSteam"
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".next", ".next-contest-native", ".pytest_cache", ".mypy_cache", ".venv", "downloads", ".dsh", ".deepseek", "browser-profile", "userData"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".sqlite", ".sqlite3", ".db", ".pem", ".pfx", ".p12", ".tsbuildinfo"}
@@ -179,7 +179,7 @@ def main() -> None:
         print(json.dumps({"blocked_for_review": findings}, ensure_ascii=False, indent=2))
         raise SystemExit(2)
 
-    created = datetime.now(timezone(timedelta(hours=9)))
+    created = datetime.now(timezone.utc)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"DeepSteam-{options.release}-Source-And-Demo-{created:%Y%m%d-%H%M%S}.zip"
     summary = {
