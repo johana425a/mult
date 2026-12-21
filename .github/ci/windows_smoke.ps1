@@ -145,59 +145,68 @@ try {
 if (Test-Path -LiteralPath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe')) {
     try {
         Step 'uninstall' {
-            Add-Type -AssemblyName UIAutomationClient
-            Add-Type -AssemblyName UIAutomationTypes
+            # The window's owner-drawn footer is not exposed to UI Automation, so the
+            # real button is located by its window class and text and clicked with
+            # BM_CLICK, exactly as a mouse click would raise its Click event.
+            Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SmokeWin32 {
+    public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    public static string Text(IntPtr h) { var b = new StringBuilder(512); GetWindowTextW(h, b, b.Capacity); return b.ToString(); }
+    public static string Class(IntPtr h) { var b = new StringBuilder(256); GetClassNameW(h, b, b.Capacity); return b.ToString(); }
+    public static List<IntPtr> Buttons(IntPtr top) {
+        var list = new List<IntPtr>();
+        EnumChildWindows(top, (h, l) => { if (Class(h).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) >= 0) list.Add(h); return true; }, IntPtr.Zero);
+        return list;
+    }
+}
+"@
             $uninstallTitle = ([string][char]0x5378) + [char]0x8F7D + ' DeepSteam'   # window title and button text
-            $closeText = ([string][char]0x5173) + [char]0x95ED                         # shown when removal finished
+            $closeText = ([string][char]0x5173) + [char]0x95ED                         # button text after removal
             $retryText = ([string][char]0x91CD) + [char]0x8BD5 + [char]0x5378 + [char]0x8F7D
-            $AE = [System.Windows.Automation.AutomationElement]
             Start-Process -FilePath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe') | Out-Null
-            $window = $null
+            $window = [IntPtr]::Zero
             $deadline = (Get-Date).AddSeconds(90)
-            while (-not $window -and (Get-Date) -lt $deadline) {
+            while ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
                 Start-Sleep -Milliseconds 500
-                $condition = New-Object System.Windows.Automation.AndCondition(
-                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $uninstallTitle)),
-                    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
-                $window = $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+                $window = [SmokeWin32]::FindWindowW($null, $uninstallTitle)
             }
-            if (-not $window) { throw 'Uninstall window did not appear' }
-            $cancelText = ([string][char]0x53D6) + [char]0x6D88
-            $buttonCondition = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-            $button = $null
+            if ($window -eq [IntPtr]::Zero) { throw 'Uninstall window did not appear' }
+            $button = [IntPtr]::Zero
             $deadline = (Get-Date).AddSeconds(30)
-            while (-not $button -and (Get-Date) -lt $deadline) {
-                $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition))
-                Write-Host ('  buttons (code points): ' + (($buttons | ForEach-Object { '[' + (([int[]][char[]]$_.Current.Name | ForEach-Object { '{0:X}' -f $_ }) -join ' ') + ']' }) -join ' '))
-                # The window's title-bar buttons have system names; the action button carries the product name.
-                $button = $buttons | Where-Object { $_.Current.Name -eq $uninstallTitle } | Select-Object -First 1
-                if (-not $button) {
-                    $button = $buttons | Where-Object { $_.Current.Name -like '*DeepSteam*' -and $_.Current.Name -ne $cancelText } | Select-Object -First 1
+            while ($button -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 500
+                foreach ($candidate in [SmokeWin32]::Buttons($window)) {
+                    if ([SmokeWin32]::Text($candidate) -eq $uninstallTitle -and [SmokeWin32]::IsWindowEnabled($candidate)) { $button = $candidate }
                 }
-                if (-not $button) { Start-Sleep -Seconds 1 }
             }
-            if (-not $button) {
-                $all = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-                foreach ($item in $all) { Write-Host ('  element: ' + $item.Current.ControlType.ProgrammaticName + ' "' + $item.Current.Name + '" ' + $item.Current.ClassName) }
+            if ($button -eq [IntPtr]::Zero) {
+                foreach ($candidate in [SmokeWin32]::Buttons($window)) {
+                    Write-Host ('  button ' + [SmokeWin32]::Class($candidate) + ' text code points: ' + (([int[]][char[]][SmokeWin32]::Text($candidate) | ForEach-Object { '{0:X}' -f $_ }) -join ' '))
+                }
                 throw 'Uninstall button not found'
             }
-            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $null = [SmokeWin32]::SendMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK
             $deadline = (Get-Date).AddMinutes(15)
             $state = ''
             while ((Get-Date) -lt $deadline) {
                 Start-Sleep -Seconds 2
-                $close = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $closeText)))
-                $retry = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $retryText)))
-                if ($close) { $state = 'done'; break }
-                if ($retry) { $state = 'failed'; break }
+                $text = [SmokeWin32]::Text($button)
+                if ($text -eq $closeText) { $state = 'done'; break }
+                if ($text -eq $retryText) { $state = 'failed'; break }
             }
-            $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-                ForEach-Object { $_.Current.Name } | Where-Object { $_ }
-            Write-Host ('  window text: ' + (($texts | Select-Object -First 12) -join ' | '))
             if ($state -ne 'done') { throw "Uninstall did not finish ($state)" }
-            if ($close) { try { $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+            Write-Host '  uninstall window reports completion'
+            $null = [SmokeWin32]::SendMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # close the window
             foreach ($name in 'DeepSteam.exe', 'runtime', 'scripts', '.deepsteam-installed') {
                 if (Test-Path -LiteralPath (Join-Path $InstallRoot $name)) { throw "still present after uninstall: $name" }
             }
