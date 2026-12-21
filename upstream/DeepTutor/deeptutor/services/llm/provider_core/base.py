@@ -70,6 +70,17 @@ class GenerationSettings:
     reasoning_effort: str | None = None
 
 
+def _delivery_tracker(
+    callback: Callable[[str], Awaitable[None]], delivered: list[bool]
+) -> Callable[[str], Awaitable[None]]:
+    async def forward(value: str) -> None:
+        if value:
+            delivered[0] = True
+        await callback(value)
+
+    return forward
+
+
 class LLMProvider(ABC):
     """Abstract base class for LLM providers."""
 
@@ -365,6 +376,15 @@ class LLMProvider(ABC):
 
         delays = self._normalize_retry_delays(retry_delays)
         attempt = 0
+        # Once a delta reached the caller, resending the request would show
+        # the learner the same text twice. Track delivery per call.
+        delivered = [False]
+        callback_keys = ("on_content_delta", "on_reasoning_delta")
+        for key in callback_keys:
+            callback = kwargs.get(key)
+            if callback is not None:
+                kwargs[key] = _delivery_tracker(callback, delivered)
+        repaired_once = False
 
         while True:
             attempt += 1
@@ -392,6 +412,41 @@ class LLMProvider(ABC):
                 )
 
             if response.finish_reason != "error":
+                return response
+
+            if not repaired_once and not delivered[0]:
+                from deeptutor.services.llm import turn_recovery as recovery
+
+                error_text = (
+                    recovery.failure_text(caught_exception)
+                    if caught_exception is not None
+                    else str(response.content or "")
+                )
+                if recovery.classify_failure(
+                    caught_exception, text=error_text, status=status_code
+                ) == recovery.REJECTED:
+                    extras = {k: v for k, v in kwargs.items() if k not in callback_keys}
+                    fixed, changes = recovery.repair_request(
+                        {**extras, "messages": messages, "reasoning_effort": reasoning_effort},
+                        error_text,
+                    )
+                    if changes:
+                        repaired_once = True
+                        messages = fixed.pop("messages")
+                        reasoning_effort = fixed.pop("reasoning_effort", None)
+                        kwargs = {
+                            **{k: kwargs[k] for k in callback_keys if k in kwargs},
+                            **fixed,
+                        }
+                        logger.warning(
+                            "LLM request rejected; retrying once with repairs {}: {}",
+                            changes,
+                            error_text[:300],
+                        )
+                        attempt -= 1
+                        continue
+
+            if delivered[0]:
                 return response
 
             if not self._is_transient_error(

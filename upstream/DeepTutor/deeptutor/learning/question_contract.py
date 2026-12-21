@@ -34,6 +34,11 @@ _NAMED_CJK_RE = re.compile(
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
+def is_vague_option(body: str) -> bool:
+    """Whether an option body is an "all/none of the above" non-answer."""
+    return bool(_VAGUE_OPTION_RE.search(str(body or "")))
+
+
 @dataclass
 class ContractIssue:
     code: str
@@ -265,6 +270,55 @@ def record_rejection(
         )
         path.write_text(
             json.dumps(entries[-20:], ensure_ascii=False, indent=2),
+            "utf-8",
+        )
+    except Exception:
+        return
+
+
+def record_card_recovery(
+    workspace_root: str,
+    *,
+    outcome: str,
+    requirement: str = "",
+    source: str = "",
+    detail: str = "",
+    knowledge_point_id: str = "",
+) -> None:
+    """Append one card-recovery event for the audit scripts; never raises.
+
+    ``outcome`` is one of ``fallback_posted`` (the server put a valid card in
+    front of the learner after the model failed the contract),
+    ``card_missing`` (no card could be built from data the server holds) or
+    ``requirement_waived`` (a finish guard requirement the model did not meet
+    was accepted instead of failing the turn). The learner never sees any of
+    these; they exist so card drift and failure taxonomy audits can count
+    them (``.deeptutor/data/reports/mastery_card_recovery.json``).
+    """
+    if not workspace_root:
+        return
+    try:
+        root = Path(workspace_root) / ".deeptutor" / "data" / "reports"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "mastery_card_recovery.json"
+        try:
+            entries = json.loads(path.read_text("utf-8"))
+            if not isinstance(entries, list):
+                entries = []
+        except Exception:
+            entries = []
+        entries.append(
+            {
+                "at": dt.datetime.now().isoformat(timespec="seconds"),
+                "outcome": str(outcome or ""),
+                "requirement": str(requirement or ""),
+                "source": str(source or ""),
+                "knowledge_point_id": str(knowledge_point_id or ""),
+                "detail": str(detail or "")[:300],
+            }
+        )
+        path.write_text(
+            json.dumps(entries[-50:], ensure_ascii=False, indent=2),
             "utf-8",
         )
     except Exception:

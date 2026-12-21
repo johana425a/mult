@@ -986,11 +986,27 @@ class TurnRequestPreparer:
                     )
             with contextlib.suppress(Exception):
                 # A concurrent stop may have already committed cancellation.
+                # The row is replayed to the learner: store calm, retryable
+                # copy and keep the diagnostic in the server log.
+                cancelled = isinstance(exc, asyncio.CancelledError)
+                stored_error = "Turn cancelled" if cancelled else "Turn was not started"
+                if not cancelled:
+                    import logging
+
+                    logging.getLogger(__name__).warning(
+                        "Turn %s was not admitted: %s", turn["id"], exc
+                    )
+                    try:
+                        from deeptutor.services.llm.turn_recovery import REJECTED, learner_message
+
+                        stored_error = learner_message(REJECTED, payload.get("language", "en"))
+                    except Exception:
+                        pass
                 await self.store.transition_turn(
-                    turn["id"], "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed",
+                    turn["id"], "cancelled" if cancelled else "failed",
                     expected_status="running",
                     fencing_token=lease.fencing_token if lease is not None else None,
-                    error=str(exc), failure_code="rejected",
+                    error=stored_error, failure_code="rejected", retryable=not cancelled,
                 )
             if lease is not None and self.coordinator is not None:
                 with contextlib.suppress(Exception):

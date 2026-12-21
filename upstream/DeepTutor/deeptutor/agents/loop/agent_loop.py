@@ -628,14 +628,20 @@ class AgentLoop:
                 finish_redirect = self.pipeline._capability_finish_instruction(
                     self.context, final_text
                 )
-                if finish_redirect:
+                if finish_redirect and not finish_redirect_used:
                     await self._discard_deferred_output(result)
-                    if not finish_redirect_used:
-                        finish_redirect_used = True
-                        if result.text:
-                            messages.append(_assistant_round_message(result))
-                        self._append_loop_instruction(messages, finish_redirect)
-                        continue
+                    finish_redirect_used = True
+                    if result.text:
+                        messages.append(_assistant_round_message(result))
+                    self._append_loop_instruction(messages, finish_redirect)
+                    continue
+                # A capability may settle what the model left undone (mastery
+                # poses the missing question card server-side). Asked at every
+                # finish: a guard can waive a requirement in the same breath it
+                # records it, and the settlement must still run.
+                settled = await self.pipeline._capability_settle_finish(self.context)
+                if finish_redirect and not settled:
+                    await self._discard_deferred_output(result)
                     return await self._reject_capability_finish()
                 final_override = self.pipeline._capability_final_text_override(
                     self.context, final_text
@@ -846,7 +852,9 @@ class AgentLoop:
         # A tool-free salvage reply cannot satisfy an outstanding interaction.
         # Empty text asks capabilities about state, without inventing prose to
         # validate or giving the model another chance to claim completion.
-        if self.pipeline._capability_finish_instruction(self.context, ""):
+        if self.pipeline._capability_finish_instruction(
+            self.context, ""
+        ) and not await self.pipeline._capability_settle_finish(self.context):
             return await self._reject_capability_finish()
         if reason == "error":
             # The caller has the exception and logs it; without it here the

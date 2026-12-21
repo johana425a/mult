@@ -30,10 +30,14 @@ def failure_details(exc):
         message='The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.'
     elif status==429 or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','rate limit')):
         status=429;code='model_rate_or_quota_limit';phase='provider'
-        message='The selected provider reports a rate or quota limit. Wait briefly or check that account quota.'
-    elif status in (400,422):
+        # A plain rate limit clears by itself; an exhausted quota does not.
+        retryable=not any(x in words for x in ('quota','balance','billing','余额'))
+        message=('The model service is busy. Wait a moment and try again.' if retryable else
+                 'The selected provider reports a usage limit for this account. Check that account quota.')
+    elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded')):
+        status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
-        message=f'The provider rejected the request (HTTP {status}). This can be a message or tool compatibility problem; reconnecting alone may not fix it.'
+        message='The model could not accept this request as sent. It was not retried unchanged.'
     elif status in (408,500,502,503,504) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'

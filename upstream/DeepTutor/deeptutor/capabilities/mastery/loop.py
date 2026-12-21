@@ -120,6 +120,32 @@ def _looks_like_plain_choice_quiz(text: str) -> bool:
     return len(labels) >= 3 and any(_PLAIN_QUIZ_PROMPT_RE.search(line) for line in prompt_lines)
 
 
+#: Unmet finish requirements that a question card satisfies, so
+#: ``settle_finish`` may pose one server-side.
+_CARD_REQUIREMENTS = frozenset(
+    {"review_quiz", "mastered_next_quiz", "unposed_question", "prose_quiz"}
+)
+
+
+def _strip_prose_quiz(text: str) -> str:
+    """Drop an A-D option list, and the ask just above it, from prose."""
+    lines = text.splitlines()
+    option_rows = [
+        index for index, line in enumerate(lines) if _PLAIN_CHOICE_OPTION_RE.match(line.strip())
+    ]
+    if len(option_rows) < 3:
+        return text
+    drop = set(option_rows)
+    first = option_rows[0]
+    for index in range(first - 1, max(-1, first - 4), -1):
+        if not lines[index].strip():
+            continue
+        if _PLAIN_QUIZ_PROMPT_RE.search(lines[index]):
+            drop.add(index)
+        break
+    return "\n".join(line for index, line in enumerate(lines) if index not in drop).strip()
+
+
 _INLINE_CITATION = re.compile(
     r"(教材依据|参考资料?|依据)\s*[:：]?.*行\s*\d+"
     r"|行\s*\d+\s*[-–—]\s*\d+",
@@ -398,6 +424,14 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.get("finish_settled"):
+            # ``settle_finish`` already resolved this turn's unmet requirement
+            # server-side (or waived it). Re-evaluating the same answer — the
+            # Harness bridge asks more than once — must accept it now.
+            return None
+        # Each evaluation describes only the answer in front of it, so a
+        # requirement the model has since met never reaches ``settle_finish``.
+        state.pop("unmet_requirement", None)
         if state.get("quiz_blocked"):
             # The quality contract refused the card twice. There is nothing
             # left to deliver; end with the model's explanation instead of
@@ -409,17 +443,20 @@ class MasteryLoopCapability:
         )
         control_state = str(context.metadata.get("mastery_control_state") or "")
         if _control_requires_assess(control_state) and state.get("assessed_turn") != turn_id:
+            state["unmet_requirement"] = "assess_required"
             return (
                 "The control plane requires mastery_assess now. Grade the "
                 "learner's answer before posing another card."
             )
         if pending_assess_kind and state.get("assessed_turn") != turn_id:
+            state["unmet_requirement"] = "pending_assess"
             return (
                 "The learner has answered a long-answer card "
                 f"({pending_assess_kind}). Call mastery_assess now to grade that "
                 "answer; do not pose a quiz or micro drill in its place."
             )
         if state.get("status_assess_required") and state.get("assessed_turn") != turn_id:
+            state["unmet_requirement"] = "status_assess"
             return (
                 "mastery_status says the next action is assess. Call "
                 "mastery_assess for that objective now; do not call explain, "
@@ -429,6 +466,7 @@ class MasteryLoopCapability:
             re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
             and state.get("explain_called_turn") != turn_id
         ):
+            state["unmet_requirement"] = "explain_request"
             return (
                 "This is an explanation request. Call mastery_explain with the ask "
                 "and scoring points; do not pose a quiz in its place."
@@ -438,6 +476,7 @@ class MasteryLoopCapability:
             and state.get("explain_posted_turn") != turn_id
             and state.get("assessed_turn") != turn_id
         ):
+            state["unmet_requirement"] = "explain_answered"
             return (
                 "The learner has answered the explanation card. Call mastery_assess "
                 "to grade that answer; do not pose a quiz in its place."
@@ -446,6 +485,7 @@ class MasteryLoopCapability:
             re.search(r"(只补|错点|微练习|mastery_micro_drill|micro)", str(context.user_message or ""), re.I)
             and state.get("micro_drill_posted_turn") != turn_id
         ):
+            state["unmet_requirement"] = "micro_request"
             return (
                 "This is a queued micro-drill request. Call mastery_micro_drill; "
                 "mastery_practice is not a substitute."
@@ -455,11 +495,13 @@ class MasteryLoopCapability:
             and not state.get("practice_posted")
             and not state.get("card_posted")
         ):
+            state["unmet_requirement"] = "practice_request"
             return (
                 "This is a practice request. Call mastery_practice with one question "
                 "on the current objective; do not answer with a prose question."
             )
         if state.get("quiz_awaiting_grade") and not _turn_has_graded(context):
+            state["unmet_requirement"] = "quiz_open"
             return (
                 "A question is still open on the card. Do not ask the learner "
                 "which path to take and do not end on a plan. If they answered, "
@@ -476,6 +518,7 @@ class MasteryLoopCapability:
             allowed = set(getattr(policy, "allowed_tools", ()) or ())
             if policy is not None and "mastery_quiz" not in allowed:
                 if "mastery_assess" in allowed:
+                    state["unmet_requirement"] = "review_assess"
                     return (
                         "This review turn is in an assess state with no learner "
                         "answer to grade. Call mastery_assess only if an answer "
@@ -488,8 +531,12 @@ class MasteryLoopCapability:
                 # One retry is enough. A second prose-only round is the model
                 # refusing the contract, not a learner waiting on an answer.
                 state["review_forced_finish"] = True
+                # Settled by ``settle_finish``: the server poses the card the
+                # model would not, so the learner is never left without one.
+                state["unmet_requirement"] = "review_quiz"
                 return None
             state["review_card_attempts"] = attempts + 1
+            state["unmet_requirement"] = "review_quiz"
             return (
                 "This is a review turn. Do not teach a framework and wait for "
                 "the learner to agree; pose a review question now with "
@@ -501,12 +548,14 @@ class MasteryLoopCapability:
             or (isinstance(card_grade, dict) and card_grade.get("mastered"))
         )
         if mastered_now and not state.get("card_posted"):
+            state["unmet_requirement"] = "mastered_next_quiz"
             return (
                 "This objective is now mastered. Do not end on feedback prose. "
                 "Call mastery_status, then immediately pose the next objective's "
                 "question with mastery_quiz so the learner has a card to answer."
             )
         if state.get("quiz_requested") and not state.get("card_posted"):
+            state["unmet_requirement"] = "quiz_not_posted"
             return (
                 "This turn selected mastery_quiz, but no question card was successfully "
                 "posted. Inspect the tool error and retry mastery_quiz with corrected "
@@ -527,6 +576,7 @@ class MasteryLoopCapability:
             # "Let us see what you already know:" and then nothing. The learner
             # is left reading a promise with no card under it, and the turn is
             # over — this reply announced the question instead of posing it.
+            state["unmet_requirement"] = "unposed_question"
             return (
                 "That reply announced a question but never posed one, so the "
                 "learner is looking at a promise and an empty space. Write the "
@@ -538,6 +588,7 @@ class MasteryLoopCapability:
         if not _looks_like_plain_choice_quiz(final_text):
             return None
         if state.get("quiz_awaiting_grade"):
+            state["unmet_requirement"] = "prose_quiz_open"
             return (
                 "That question is already on the learner's answer card — do not "
                 "write it out again in prose. Either end the turn on what you "
@@ -545,6 +596,7 @@ class MasteryLoopCapability:
                 "call mastery_grade with the answer they already gave you (the "
                 "engine grades the question it is holding open)."
             )
+        state["unmet_requirement"] = "prose_quiz"
         return (
             "The previous reply posed a mastery assessment as plain text. Do not "
             "write the question or its choices in prose: call mastery_quiz "
@@ -552,6 +604,57 @@ class MasteryLoopCapability:
             "question on its own answer card, and the turn stops there for the "
             "learner to answer."
         )
+
+    async def settle_finish(self, context: UnifiedContext) -> bool:
+        """Resolve a requirement the model did not meet, instead of failing the turn.
+
+        Called by the loop where it would otherwise reject the finish (the
+        second redirect, a forced finish) and once at every ordinary finish.
+        Returns ``True`` when this capability accepts the finish. It never
+        raises and never asks the learner to retry: a turn that needed a
+        question card gets one posed by the server (see
+        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_quiz`), and
+        any other unmet step is waived for this turn and logged for the audit
+        scripts — the control plane still holds it, so the next turn picks it
+        up. ``CAPABILITY_FINISH_REJECTED`` therefore never reaches the learner
+        from this capability.
+
+        The finish guard itself still only reads state; posting goes through
+        ``MasteryQuizTool``, the single owner of quiz state.
+        """
+        if not self.is_active(context):
+            return False
+        state = context.extension("mastery")
+        if state.get("finish_settled"):
+            return True
+        requirement = str(state.get("unmet_requirement") or "")
+        if not requirement:
+            return False
+        state["finish_settled"] = True
+        state.pop("unmet_requirement", None)
+        workspace = str(
+            getattr(getattr(context.runtime, "workspace", None), "root", "") or ""
+        )
+        try:
+            card_done = state.get("card_posted") or state.get("card_tool_used")
+            if requirement in _CARD_REQUIREMENTS and card_done:
+                return True
+            if requirement in _CARD_REQUIREMENTS:
+                from deeptutor.capabilities.mastery.tools import post_fallback_quiz
+
+                kwargs = self.augment_kwargs("mastery_quiz", {}, context)
+                if await post_fallback_quiz(kwargs, requirement=requirement) is not None:
+                    state["fallback_card_posted"] = True
+                return True
+            from deeptutor.learning.question_contract import record_card_recovery
+
+            logger.warning("mastery finish requirement waived: %s", requirement)
+            record_card_recovery(
+                workspace, outcome="requirement_waived", requirement=requirement
+            )
+        except Exception:
+            logger.warning("mastery settle_finish failed (%s)", requirement, exc_info=True)
+        return True
 
     def final_text_override(self, context: UnifiedContext, final_text: str) -> str | None:
         """End the turn on the card once a question has been posed.
@@ -588,6 +691,12 @@ class MasteryLoopCapability:
             note = teaching_structure_note(teaching_structure_missing(cleaned))
             if note:
                 return cleaned + f"\n\n> {note}"
+        if state.get("fallback_card_posted") and _looks_like_plain_choice_quiz(cleaned):
+            # The server posed the real card; a question the model wrote out
+            # in prose would sit above it as a second, ungradable one.
+            stripped = _strip_prose_quiz(cleaned)
+            if stripped != cleaned:
+                return stripped
         if cleaned != final_text:
             return cleaned
         if not state.get("card_posted"):

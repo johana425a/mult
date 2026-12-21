@@ -92,6 +92,40 @@ def _restore_prior_images(attachments, prior_images, resolved_model) -> int:
     return 0
 
 
+def _learner_safe_terminal(event: StreamEvent, language: str, *, partial: bool) -> StreamEvent:
+    """Replace a terminal error's raw text with calm, retryable copy.
+
+    The orchestrator already does this for capability failures; this is the
+    last gate before anything is shown or persisted, so a raw provider string
+    from any other producer can never reach the learner.
+    """
+    if event.type != StreamEventType.ERROR or not (event.metadata or {}).get("turn_terminal"):
+        return event
+    from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+
+    content, metadata, changed = sanitize_terminal_error(
+        event.content, event.metadata, language, partial=partial
+    )
+    if changed:
+        logger.warning(
+            "Terminal error rewritten for the learner (code=%s): %s",
+            metadata.get("error_code"),
+            str(event.content or "")[:2000],
+        )
+        event.content = content
+        event.metadata = metadata
+    return event
+
+
+def _learner_failure(exc: BaseException, language: str, *, partial: bool) -> tuple[str, str]:
+    """Calm text and failure code for an exception that escaped the engine."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    kind = recovery.classify_failure(exc)
+    code = str(getattr(exc, "error_code", "") or "") or recovery.failure_code_for(kind)
+    return recovery.learner_message(kind, language, partial=partial), code
+
+
 async def _insert_turn_message(store, persisted_ids, **row):
     """Keep the committed id even when Stop races a worker-thread insert."""
     async def insert():
@@ -197,9 +231,28 @@ class TurnExecutor:
             return
         with contextlib.suppress(Exception):
             await self._flush_buffered_events(execution)
-        if not await self._transition_execution(
-            execution, status, error, failure_code=failure_code, retryable=retryable
-        ):
+        transitioned = False
+        write_failed = False
+        for delay in (0.0, 0.2, 0.5, 1.0):
+            # A busy store must not leave the turn "running": that would
+            # block every later message in this conversation.
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                transitioned = await self._transition_execution(
+                    execution, status, error, failure_code=failure_code, retryable=retryable
+                )
+            except Exception:
+                write_failed = True
+                logger.warning(
+                    "Terminal write for turn %s failed; retrying", execution.turn_id, exc_info=True
+                )
+                continue
+            write_failed = False
+            break
+        if write_failed:
+            logger.error("Turn %s could not be marked %s after retries", execution.turn_id, status)
+        if not transitioned:
             # Another owner or a previously committed answer won the race.
             # Do not contradict it with a second terminal stream.
             return
@@ -1241,6 +1294,12 @@ class TurnExecutor:
                     continue
                 if _is_reply_card(event):
                     event.metadata = {**event.metadata, "waiting_version": await _park_for_reply()}
+                if event.type == StreamEventType.ERROR:
+                    event = _learner_safe_terminal(
+                        event,
+                        str(payload.get("language", "en") or "en"),
+                        partial=bool(_persisted_answer().strip()),
+                    )
                 payload_event = await self._publish_live_event(execution, event)
                 if payload_event.get("type") not in {"done", "session"}:
                     # Cards and tool calls render between runs of answer
@@ -1437,11 +1496,14 @@ class TurnExecutor:
                 # preserves the shared stream and writes worker_lost.
                 raise
             terminal_status = "failed" if execution.shutdown_requested else "cancelled"
-            terminal_error = (
-                "Server shutdown interrupted this turn"
-                if execution.shutdown_requested
-                else "Turn cancelled"
-            )
+            if execution.shutdown_requested:
+                from deeptutor.services.llm.turn_recovery import learner_message
+
+                terminal_error = learner_message(
+                    "shutdown", str(payload.get("language", "en") or "en")
+                )
+            else:
+                terminal_error = "Turn cancelled"
             failure_code = "server_shutdown" if execution.shutdown_requested else ""
             retryable = execution.shutdown_requested
             # Best-effort: persist what the turn already produced (streamed
@@ -1504,37 +1566,6 @@ class TurnExecutor:
                 logger.exception("Cannot commit cancellation for turn %s", turn_id)
             raise
         except Exception as exc:
-            failure_code = str(getattr(exc, "error_code", "") or "")
-            retryable_attr = getattr(exc, "retryable", None)
-            retryable = retryable_attr if isinstance(retryable_attr, bool) else False
-            error_text = str(exc)
-            type_name = type(exc).__name__
-            if not failure_code and (
-                "InternalServerError" in type_name
-                or "Error code: 502" in error_text
-                or "status_code=502" in error_text
-            ):
-                rejected = (
-                    "INVALID_REQUEST" in error_text
-                    or "invalid_request" in error_text.lower()
-                )
-                if rejected:
-                    failure_code = "provider_rejected"
-                    retryable = False
-                    error_text = (
-                        "The model provider rejected this request as invalid. "
-                        "Retrying the same request will not help; start a new "
-                        "conversation or include this session id in a report."
-                    )
-                else:
-                    failure_code = "provider_unavailable"
-                    retryable = True
-                    error_text = (
-                        "The model provider did not complete this request. "
-                        "Check the connection and account status, then retry."
-                    )
-            resolved_failure_code = failure_code or "internal_error"
-            resolved_retryable = retryable if failure_code else True
             if terminal_committed:
                 logger.error(
                     "Post-stream persistence for turn %s failed: %s",
@@ -1545,16 +1576,57 @@ class TurnExecutor:
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
             else:
+                # Full diagnostic for the server log; the learner gets calm,
+                # retryable copy and keeps whatever answer already streamed.
                 logger.error("Turn %s failed: %s", turn_id, exc, exc_info=True)
-                await self._finish_interrupted_turn(
-                    execution,
-                    status="failed",
-                    error=str(exc),
-                    failure_code=resolved_failure_code,
-                    retryable=resolved_retryable,
-                    persisted_ids=persisted_ids,
-                    usage_summary=_reported_usage(),
+                partial_content = ""
+                with contextlib.suppress(Exception):
+                    partial_content = _persisted_answer()
+                learner_error, failure_code = _learner_failure(
+                    exc,
+                    str(payload.get("language", "en") or "en"),
+                    partial=bool(partial_content.strip()),
                 )
+                usage_summary = None
+                with contextlib.suppress(Exception):
+                    usage_summary = _reported_usage()
+                if persisted_ids.get("assistant_message_id") is None and (
+                    partial_content or generated_attachments
+                ):
+                    with contextlib.suppress(Exception):
+                        message_id = await asyncio.shield(
+                            self.store.add_message(
+                                session_id=session_id,
+                                role="assistant",
+                                content=partial_content,
+                                capability=capability_name,
+                                events=[],
+                                attachments=generated_attachments or None,
+                                metadata=(
+                                    {
+                                        **({"resolved_model": resolved_model} if resolved_model else {}),
+                                        **({"usage_summary": usage_summary} if usage_summary else {}),
+                                    }
+                                    or None
+                                ),
+                                **_assistant_parent(),
+                            )
+                        )
+                        persisted_ids["assistant_message_id"] = message_id
+                        with contextlib.suppress(Exception):
+                            await asyncio.shield(self.store.link_turn_message(turn_id, message_id))
+                try:
+                    await self._finish_interrupted_turn(
+                        execution,
+                        status="failed",
+                        error=learner_error,
+                        failure_code=failure_code,
+                        retryable=True,
+                        persisted_ids=persisted_ids,
+                        usage_summary=usage_summary,
+                    )
+                except Exception:
+                    logger.exception("Cannot commit failure for turn %s", turn_id)
         finally:
             resource_scope.close()
             if llm_scope_token is not None and reset_active_llm_selection is not None:
