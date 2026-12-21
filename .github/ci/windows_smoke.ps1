@@ -1,0 +1,202 @@
+# Install, check, start, probe, stop and uninstall a DeepSteam candidate on a clean runner.
+# Windows PowerShell 5.1 compatible; ASCII only (non-ASCII UI names are built from code points).
+# No model credentials exist here: chat is not exercised, only the installation lifecycle.
+param(
+    [Parameter(Mandatory = $true)][string]$Setup,
+    [Parameter(Mandatory = $true)][string]$Work,
+    [string]$InstallRoot = 'D:\i\DeepSteam'
+)
+$ErrorActionPreference = 'Stop'
+$results = [ordered]@{}
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+
+function Step([string]$Name, [scriptblock]$Body) {
+    $started = Get-Date
+    Write-Host "=== $Name"
+    try {
+        & $Body
+        $results[$Name] = 'PASS'
+        Write-Host ("=== {0}: PASS ({1:n1}s)" -f $Name, ((Get-Date) - $started).TotalSeconds)
+    } catch {
+        $results[$Name] = 'FAIL: ' + $_.Exception.Message
+        Write-Host ("=== {0}: FAIL ({1:n1}s): {2}" -f $Name, ((Get-Date) - $started).TotalSeconds, $_.Exception.Message)
+        throw
+    }
+}
+
+function Invoke-Logged([string]$File, [string[]]$Arguments, [string]$Label, [int]$TimeoutSeconds = 1800) {
+    $out = Join-Path $Work ($Label + '.out.txt')
+    $err = Join-Path $Work ($Label + '.err.txt')
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -NoNewWindow `
+        -RedirectStandardOutput $out -RedirectStandardError $err
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $process.Kill() } catch { }
+        throw "$Label timed out after $TimeoutSeconds s"
+    }
+    $process.WaitForExit()
+    if (Test-Path $out) { Get-Content -LiteralPath $out -Encoding UTF8 | Select-Object -Last 80 | ForEach-Object { Write-Host "  | $_" } }
+    if (Test-Path $err) { Get-Content -LiteralPath $err -Encoding UTF8 | Select-Object -Last 40 | ForEach-Object { Write-Host "  ! $_" } }
+    return $process.ExitCode
+}
+
+function Get-Http([string]$Url) {
+    $request = [System.Net.HttpWebRequest]::Create($Url)
+    $request.Proxy = $null
+    $request.Timeout = 20000
+    $request.AllowAutoRedirect = $false
+    try { $response = $request.GetResponse() } catch [System.Net.WebException] {
+        if ($_.Exception.Response) { $response = $_.Exception.Response } else { throw }
+    }
+    $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+    $body = $reader.ReadToEnd(); $reader.Close()
+    $code = [int]$response.StatusCode; $response.Close()
+    return @{ Code = $code; Body = $body }
+}
+
+$python = Join-Path $InstallRoot 'runtime\python\python.exe'
+$ports = 3791, 3792, 3793, 3794, 3796, 8011
+$failed = $false
+try {
+    Step 'self-test' {
+        $report = Join-Path $Work 'self-test.txt'
+        $code = Invoke-Logged $Setup @('--self-test', $report) 'self-test' 900
+        $text = Get-Content -LiteralPath $report -Raw -Encoding UTF8
+        Write-Host "  $text"
+        if ($code -ne 0 -or -not $text.StartsWith('PASS')) { throw "self-test exit $code" }
+    }
+    Step 'install' {
+        if (Test-Path -LiteralPath $InstallRoot) { throw "Install root already exists: $InstallRoot" }
+        New-Item -ItemType Directory -Force -Path (Split-Path $InstallRoot) | Out-Null
+        $code = Invoke-Logged $Setup @('--install-to', $InstallRoot, '--no-launch') 'install' 3600
+        if ($code -ne 0) { throw "installer exit $code" }
+        foreach ($name in '.deepsteam-installed', 'DeepSteam.exe', 'Uninstall-DeepSteam.exe', 'reports\installed-runtime-check.json') {
+            if (-not (Test-Path -LiteralPath (Join-Path $InstallRoot $name))) { throw "missing after install: $name" }
+        }
+        Get-Content -LiteralPath (Join-Path $InstallRoot 'reports\installed-runtime-check.json') -Raw | Write-Host
+    }
+    Step 'installed-self-check' {
+        $report = Join-Path $Work 'competition-self-check.json'
+        $code = Invoke-Logged $python @('-I', '-B', (Join-Path $InstallRoot 'installer\competition_self_check.py'), '--app', $InstallRoot, '--report', $report) 'installed-self-check' 1200
+        if (Test-Path $report) { Get-Content -LiteralPath $report -Raw | Write-Host }
+        if ($code -ne 0) { throw "competition_self_check exit $code" }
+    }
+    Step 'start' {
+        $script = Join-Path $InstallRoot 'installer\Start-DeepSteam.ps1'
+        $code = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $InstallRoot, '-NoBrowser') 'start' 600
+        if ($code -ne 0) { throw "Start-DeepSteam.ps1 -NoBrowser exit $code" }
+    }
+    Step 'health' {
+        $checks = [ordered]@{
+            'portal status'   = 'http://127.0.0.1:3791/api/status'
+            'DeepTutor API'   = 'http://127.0.0.1:8011/api/auth/status'
+            'DeepTutor UI'    = 'http://127.0.0.1:3792/chat'
+            'OpenMAIC'        = 'http://127.0.0.1:3793/api/health'
+            'renderer'        = 'http://127.0.0.1:3794/health'
+            'Harness'         = 'http://127.0.0.1:3796/health'
+        }
+        $bad = @()
+        foreach ($name in $checks.Keys) {
+            try {
+                $answer = Get-Http $checks[$name]
+                $snippet = $answer.Body
+                if ($snippet.Length -gt 300) { $snippet = $snippet.Substring(0, 300) + '...' }
+                Write-Host ("  {0,-14} {1} {2}" -f $name, $answer.Code, ($snippet -replace '\s+', ' '))
+                if ($answer.Code -ne 200) { $bad += $name }
+            } catch {
+                Write-Host ("  {0,-14} ERROR {1}" -f $name, $_.Exception.Message)
+                $bad += $name
+            }
+        }
+        $code = Invoke-Logged $python @('-I', '-B', (Join-Path $InstallRoot 'scripts\portal_runtime.py'), 'status') 'portal-status' 120
+        $listeners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ports -contains $_.LocalPort }
+        $listeners | ForEach-Object { Write-Host ("  listen {0}:{1} pid {2}" -f $_.LocalAddress, $_.LocalPort, $_.OwningProcess) }
+        if (@($listeners | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count) { throw 'A service listens beyond loopback' }
+        if ($bad.Count) { throw ('unhealthy: ' + ($bad -join ', ')) }
+    }
+} catch {
+    $failed = $true
+} finally {
+    if (Test-Path -LiteralPath $python) {
+        Write-Host '=== stop (always attempted after a start)'
+        try {
+            $script = Join-Path $InstallRoot 'installer\Stop-DeepSteam.ps1'
+            $code = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $InstallRoot) 'stop' 300
+            Start-Sleep -Seconds 3
+            $left = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ports -contains $_.LocalPort })
+            $left | ForEach-Object { Write-Host ("  still listening {0}:{1} pid {2}" -f $_.LocalAddress, $_.LocalPort, $_.OwningProcess) }
+            if ($code -ne 0 -or $left.Count) { $results['stop'] = "FAIL: exit $code, listeners $($left.Count)"; $failed = $true }
+            else { $results['stop'] = 'PASS' }
+        } catch { $results['stop'] = 'FAIL: ' + $_.Exception.Message; $failed = $true }
+        $logs = Join-Path $Work 'installed-logs'
+        New-Item -ItemType Directory -Force -Path $logs | Out-Null
+        foreach ($folder in 'logs', 'reports', 'runtime\render-service\.local') {
+            $path = Join-Path $InstallRoot $folder
+            if (Test-Path -LiteralPath $path) {
+                Get-ChildItem -LiteralPath $path -Recurse -File -Include *.log, *.json, *.jsonl, *.txt -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Length -lt 20MB } |
+                    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $logs (($folder -replace '[\\.]', '_') + '_' + $_.Name)) -Force }
+            }
+        }
+    }
+}
+
+if (-not $failed) {
+    try {
+        Step 'uninstall' {
+            Add-Type -AssemblyName UIAutomationClient
+            Add-Type -AssemblyName UIAutomationTypes
+            $uninstallTitle = ([string][char]0x5378) + [char]0x8F7D + ' DeepSteam'   # window title and button text
+            $closeText = ([string][char]0x5173) + [char]0x95ED                         # shown when removal finished
+            $retryText = ([string][char]0x91CD) + [char]0x8BD5 + [char]0x5378 + [char]0x8F7D
+            $AE = [System.Windows.Automation.AutomationElement]
+            Start-Process -FilePath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe') | Out-Null
+            $window = $null
+            $deadline = (Get-Date).AddSeconds(90)
+            while (-not $window -and (Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 500
+                $condition = New-Object System.Windows.Automation.AndCondition(
+                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $uninstallTitle)),
+                    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
+                $window = $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+            }
+            if (-not $window) { throw 'Uninstall window did not appear' }
+            $buttonCondition = New-Object System.Windows.Automation.AndCondition(
+                (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $uninstallTitle)),
+                (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+            $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+            if (-not $button) { throw 'Uninstall button not found' }
+            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $deadline = (Get-Date).AddMinutes(15)
+            $state = ''
+            while ((Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 2
+                $close = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $closeText)))
+                $retry = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $retryText)))
+                if ($close) { $state = 'done'; break }
+                if ($retry) { $state = 'failed'; break }
+            }
+            $texts = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+            Write-Host ('  window text: ' + (($texts | Select-Object -First 12) -join ' | '))
+            if ($state -ne 'done') { throw "Uninstall did not finish ($state)" }
+            if ($close) { try { $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+            foreach ($name in 'DeepSteam.exe', 'runtime', 'scripts', '.deepsteam-installed') {
+                if (Test-Path -LiteralPath (Join-Path $InstallRoot $name)) { throw "still present after uninstall: $name" }
+            }
+            $left = Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue
+            Write-Host ('  remaining in install folder: ' + (($left | ForEach-Object { $_.Name }) -join ', '))
+            $keys = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+                Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -eq $InstallRoot }
+            if (@($keys).Count) { throw 'Uninstall registration still present' }
+        }
+    } catch { $failed = $true }
+}
+
+Write-Host ''
+Write-Host 'Smoke summary'
+foreach ($key in $results.Keys) { Write-Host ("  {0,-22} {1}" -f $key, $results[$key]) }
+$results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Work 'smoke-summary.json') -Encoding UTF8
+if ($failed) { exit 1 }
+exit 0
