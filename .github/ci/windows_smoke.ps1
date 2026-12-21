@@ -219,9 +219,8 @@ public static class SmokeWin32 {
             $left | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName.Substring($InstallRoot.Length + 1) } |
                 Set-Content -LiteralPath (Join-Path $Work 'after-uninstall-files.txt') -Encoding UTF8
             Get-Content -LiteralPath (Join-Path $Work 'after-uninstall-files.txt') | ForEach-Object { Write-Host "      $_" }
-            # installer\junctions.json is written beside the payload manifest but is not one of its
-            # files, so the uninstall inventory does not own it (reported, not failed).
-            $installerLeft = @(Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'installer') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'junctions.json' })
+            # The uninstall inventory owns installer\junctions.json too; nothing of the installer may remain.
+            $installerLeft = @(Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'installer') -Force -ErrorAction SilentlyContinue)
             if ($installerLeft.Count) { throw ('installer files still present: ' + (($installerLeft | ForEach-Object { $_.Name }) -join ', ')) }
             foreach ($name in 'DeepSteam.exe', '.deepsteam-installed', 'scripts', 'integration', 'portal', 'installer\payload-manifest.json',
                               'runtime\openmaic-standalone\server.js', 'runtime\openmaic-standalone\node_modules', 'runtime\render-service\src',

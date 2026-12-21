@@ -44,3 +44,7 @@ fixtures/workspaces/
 tests/artifacts/
 **/.deeptutor/
 *.log
+
+# Throwaway folders that installer/test_model_cache.py and test_resume_install.py create
+installer/model-cache-fixtures/
+installer/resume-fixtures/

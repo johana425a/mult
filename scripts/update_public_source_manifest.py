@@ -90,7 +90,7 @@ def main() -> int:
         'paired_installed_version': identity['paired_installed_version'],
         'paired_openmaic_build': identity['paired_openmaic_build'],
         'default_interface_language': 'en', 'timezone_policy': 'runtime_local',
-        'execution_core': 'official-harness', 'full_clean_installer_rebuild_verified': False,
+        'execution_core': 'official-harness', 'full_clean_installer_rebuild_verified': bool(identity.get('full_clean_installer_rebuild_verified')),
         'publication_scope': 'デスクトップ版のソースと関連資料を公開しています。インストーラーは含みません。',
         'documentation': ['docs/architecture.md', 'docs/validation.md', 'docs/project-status.md', 'docs/source-provenance.md'],
     })
