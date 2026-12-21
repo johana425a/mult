@@ -12,13 +12,31 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12211,
+  "file_count": 12214,
   "files": [
     {
       "path": ".gitattributes",
       "bytes": 349,
       "sha256": "544946ee01f953fb2a7348009eefba0e455c07dd6a893c62c6741368c0ee9ae5",
       "git_blob_sha": "684f76a28c3b9344cdc84b2d01c483ca076b085c"
+    },
+    {
+      "path": ".github/ci/windows_build.py",
+      "bytes": 35281,
+      "sha256": "fc662eacf61d0d10d9200c7e4adbb39f5e8e8d3506c967d1a1a7b8724b13bb1c",
+      "git_blob_sha": "e0e961aad9ab371ae8bb791e3902405f96c1157f"
+    },
+    {
+      "path": ".github/ci/windows_smoke.ps1",
+      "bytes": 12191,
+      "sha256": "b4da9bd1e54cd8a947a4b3f299d2f9eb5751948214bf0eae07f34890f33888e6",
+      "git_blob_sha": "10a8fec449cede57ca9537ff16d478c62a92535b"
+    },
+    {
+      "path": ".github/workflows/windows-installer.yml",
+      "bytes": 7393,
+      "sha256": "e550f770bdfb426dcc4fb8913d51fae2b255ef3c994ddd9a7e500aa5dbe9b618",
+      "git_blob_sha": "b03e46af1d8d1c69d8cd36262bbe355b711f033c"
     },
     {
       "path": ".gitignore",

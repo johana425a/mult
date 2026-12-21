@@ -1,0 +1,182 @@
+name: windows-installer
+
+# Builds an unreleased DeepSteam installer candidate from this checkout, then installs,
+# starts, probes, stops and uninstalls it on a second clean runner. The installer is kept
+# only as a short-lived workflow artifact; nothing here publishes a release.
+on:
+  push:
+    branches: [claude/windows-installer-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+  # FFmpeg follows scripts/render_runtime.py (Gyan essentials, publisher SHA-256).
+  # Set both values to pin a build; empty values use the current release and log its hash.
+  FFMPEG_VERSION: ''
+  FFMPEG_SHA256: ''
+
+jobs:
+  web:
+    name: DeepTutor frontend
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          Get-PSDrive C, D | Format-Table Name, Used, Free
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\cache
+          key: dl-py-${{ hashFiles('installer/python-runtime-manifest.json', 'installer/vendor-runtime-manifest.json', 'installer/document-runtime-requirements.txt', 'requirements-demo.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\npm-cache
+          key: npm-web-${{ hashFiles('upstream/DeepTutor/web/package-lock.json') }}
+      - name: Pinned Node.js
+        run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
+      - name: Portable Python
+        run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage D:\ci\pystage
+      - name: Build frontend
+        run: python .github/ci/windows_build.py web --cache D:\ci\cache --stage D:\ci\pystage --node D:\ci\tools\node\node.exe --out D:\ci\out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-web
+          path: D:\ci\out\component-web.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  classroom:
+    name: OpenMAIC classroom
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\cache
+          key: dl-py-${{ hashFiles('installer/python-runtime-manifest.json', 'installer/vendor-runtime-manifest.json', 'installer/document-runtime-requirements.txt', 'requirements-demo.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\pnpm\store
+          key: pnpm-openmaic-${{ hashFiles('upstream/OpenMAIC/pnpm-lock.yaml') }}
+      - name: Pinned Node.js
+        run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
+      - name: Portable Python
+        run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage D:\ci\pystage
+      - name: Build classroom
+        run: python .github/ci/windows_build.py classroom --cache D:\ci\cache --stage D:\ci\pystage --node D:\ci\tools\node\node.exe --out D:\ci\out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: component-classroom
+          path: D:\ci\out\component-classroom.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  package:
+    name: Assemble and build installer
+    needs: [web, classroom]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\cache
+          key: dl-py-${{ hashFiles('installer/python-runtime-manifest.json', 'installer/vendor-runtime-manifest.json', 'installer/document-runtime-requirements.txt', 'requirements-demo.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\vendor-cache
+          key: dl-vendor-${{ hashFiles('installer/vendor-runtime-manifest.json', 'installer/build_desktop_runtime.py') }}-${{ env.FFMPEG_SHA256 }}
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\npm-cache
+          key: npm-package-${{ hashFiles('integration/harness/package-lock.json', 'upstream/OpenMAIC/render-service/package-lock.json', 'installer/desktop-build-tools/package-lock.json') }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: component-*
+          path: D:\ci\components
+          merge-multiple: true
+      - name: Pinned Node.js
+        run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
+      - name: Portable Python in the stage
+        run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage D:\s
+      - name: Assemble runtime and build candidate
+        run: python .github/ci/windows_build.py package --cache D:\ci\vendor-cache --stage D:\s --node D:\ci\tools\node\node.exe --components D:\ci\components --out D:\ci\out
+      - name: Build evidence
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force D:\ci\evidence | Out-Null
+          Get-ChildItem D:\ci\out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.exe' -and $_.Extension -ne '.dat' } | Copy-Item -Destination D:\ci\evidence -ErrorAction SilentlyContinue
+          Get-ChildItem logs -File -ErrorAction SilentlyContinue | Copy-Item -Destination D:\ci\evidence -ErrorAction SilentlyContinue
+          Get-ChildItem D:\ci\out\DeepSteam.candidate -ErrorAction SilentlyContinue | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-evidence
+          path: D:\ci\evidence
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: |
+            D:\ci\out\DeepSteam.candidate\*.exe
+            D:\ci\out\DeepSteam.candidate\*.payload.dat
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  smoke:
+    name: Install, start, health, stop, uninstall
+    needs: [package]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: D:\ci\setup
+      - name: Smoke test
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
+          & .\.github\ci\windows_smoke.ps1 -Setup $setup.FullName -Work D:\ci\smoke
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-logs
+          path: D:\ci\smoke
+          retention-days: 7
