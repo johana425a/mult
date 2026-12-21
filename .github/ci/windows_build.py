@@ -251,7 +251,10 @@ def cmd_python(args) -> None:
     pip_wheel = fetch(manifest['pip']['url'], manifest['pip']['sha256'], cache / 'wheels')
     common = ['install', '--no-index', '--no-deps', '--no-compile', '--no-warn-script-location',
               '--disable-pip-version-check', '--no-cache-dir']
-    run([python, '-I', str(pip_wheel) + '/pip', *common, pip_wheel])
+    # Bootstrap from the pinned wheel itself (pip refuses to replace itself when started as 'pip').
+    run([python, '-I', '-c', 'import runpy, sys; sys.path.insert(0, sys.argv[1]); '
+         'sys.argv = ["pip-bootstrap"] + sys.argv[2:]; runpy.run_module("pip", run_name="__main__")',
+         pip_wheel, *common, pip_wheel])
     wheels = [fetch(row['url'], row['sha256'], cache / 'wheels') for row in manifest['packages']]
     extras = []
     normalize = lambda value: value.lower().replace('_', '-')
