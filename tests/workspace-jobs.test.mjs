@@ -96,7 +96,7 @@ async function fixture(t) {
   await ctx.plugin(FakePrompt);
   t.after(() => ctx.fiber.dispose());
   const adapter = runInNewContext(methods, {
-    ctx, randomUUID, modelStates: states, createWorkspaceJobs, operations, pending: new Map(),
+    ctx, randomUUID, modelStates: states, createWorkspaceJobs, operations, pending: new Map(), options: {},
     busy: new Set(), liveResponses: new Map(), accessLevel: () => 'workspace',
     accessSettings: { default_access:'workspace' },
     obtain: async id => ctx.agents.get(id), publicWorkspace: () => true,
@@ -234,7 +234,11 @@ test('Job filters and cancel reject stale or mismatched identities', async t => 
   assert.deepEqual(kills, []);
 });
 
-test('Official job tools only allow the exact owner in its admitted run, including quiet notices', async t => {
+// Jobs belong to their conversation (session): a later turn may list, read and
+// stop a job an earlier turn of the same agent started, and that job's quiet
+// completion notice reaches the current turn. Other sessions, other owners
+// (subagents, the ownerless bucket) and a stopped turn see nothing.
+test('Official job tools only allow the exact owner in its own session, including quiet notices', async t => {
   const { api, admit, start, tool, notices, kills } = await fixture(t);
   admit(session, 'old', 'task-A');
   const old = start('old-private');
@@ -246,11 +250,11 @@ test('Official job tools only allow the exact owner in its admitted run, includi
   const mine = start('my own job');
   const delegated = start('child work', child);
   const visible = async id => (await tool('job_list', {}, id)).map(job => job.id);
-  assert.deepEqual(await visible(session), [mine.id]);
+  assert.deepEqual((await visible(session)).sort(), [old.id, mine.id].sort());
   assert.deepEqual(await visible(child), [delegated.id]);
   assert.deepEqual(await visible(other), [foreign.id]);
   assert.deepEqual(await visible('missing'), []);
-  for (const [job, id] of [[old, session], [foreign, session], [unowned, session],
+  for (const [job, id] of [[foreign, session], [unowned, session],
       [delegated, session], [mine, child], [mine, 'missing']]) {
     const args = { job_id: job.id };
     await assert.rejects(tool('job_output', args, id), /unavailable to this agent/);
@@ -259,12 +263,12 @@ test('Official job tools only allow the exact owner in its admitted run, includi
   assert.deepEqual(kills, []);
   assert.equal(old.output().chunks[0].text, 'old unread output');
   await old.finishDetached({ status: 'completed' });
-  assert.equal(notices.length, 0);
+  assert.deepEqual(notices.map(item => item.id), [session], 'an earlier turn\'s job is reported to this one');
   assert.equal((await api('/jobs?run_id=old')).jobs[0].status, 'completed');
   mine.producer.append('current output');
   assert.equal((await tool('job_output', { job_id: mine.id })).text, 'current output');
   await mine.finishDetached({ status: 'completed' });
-  assert.deepEqual(notices.map(item => item.id), [session]);
+  assert.deepEqual(notices.map(item => item.id), [session, session]);
   const outcome = await tool('job_kill', { job_id: delegated.id }, child);
   assert.equal(outcome.outcome, 'cancellation-requested');
   assert.deepEqual(kills, ['child work']);
@@ -299,8 +303,8 @@ test('An autonomous wake or pending preflight cannot inherit the last task', asy
   const jobs = (await api('/jobs')).jobs;
   assert.deepEqual(jobs.filter(j => !j.run_id && !j.task_id).map(j => j.job_id).sort(), [wake.id, pending.id].sort());
   assert.deepEqual((await api('/jobs?task_id=old-task')).jobs.map(j => j.job_id), [old.id]);
-  assert.deepEqual((await tool('job_list')).map(job => job.id), [current.id]);
-  await assert.rejects(tool('job_kill', { job_id: wake.id }), /unavailable to this agent/);
+  // Attribution stays exact (above); the model sees its own conversation's jobs.
+  assert.deepEqual((await tool('job_list')).map(job => job.id).sort(), [old.id, wake.id, current.id].sort());
   await api('/sessions/' + session + '/cancel', { run_id: 'new' });
   assert.deepEqual(kills, ['new']);
   const handle = jobs.find(j => j.job_id === wake.id).id;

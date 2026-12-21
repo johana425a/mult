@@ -165,7 +165,9 @@ async function verifyRetainedCookies({ session: ownedSession, from, cookies }) {
   return cookies.length;
 }
 
-async function forwardRequest(request, fetcher = loopbackFetch) {
+const UI_TOKEN_HEADER = 'x-deepsteam-ui-token';
+
+async function forwardRequest(request, fetcher = loopbackFetch, options = {}) {
   const source = applicationUrl(request.url);
   const target = serviceUrl(request.url);
   if (!source || !target) return new Response(null, { status: 404 });
@@ -177,7 +179,13 @@ async function forwardRequest(request, fetcher = loopbackFetch) {
   // desktop's strict navigation policy.
   if (origin !== null && (!applicationOrigin(origin) || origin !== applicationOrigin(origin))) return new Response(null, { status: 403 });
   if (referrer && !applicationUrl(referrer)) return new Response(null, { status: 403 });
-  for (const name of [...HOP_HEADERS, 'host', 'content-length', 'cookie']) headers.delete(name);
+  for (const name of [...HOP_HEADERS, 'host', 'content-length', 'cookie', UI_TOKEN_HEADER]) headers.delete(name);
+  // Only the main process knows the per-launch UI value. Add it to the
+  // portal alone; no other service or renderer header can carry it.
+  if (target.port === String(SERVICES.portal)) {
+    const uiToken = typeof options.uiToken === 'function' ? options.uiToken() : options.uiToken;
+    if (uiToken) headers.set(UI_TOKEN_HEADER, uiToken);
+  }
   if (origin) headers.set('origin', internalOrigin(origin));
   if (referrer) headers.set('referer', serviceUrl(referrer).href);
   headers.set('sec-fetch-site', origin && applicationOrigin(origin) !== applicationOrigin(source.href) ? 'same-site' : 'same-origin');

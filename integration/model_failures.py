@@ -53,6 +53,30 @@ class ModelExecutionFailure(RuntimeError):
         super().__init__(details['message'])
 
 
+#: The longest provider Retry-After this adapter waits for before a retry.
+#: A longer hint ends the attempt; the turn's own recovery decides what next.
+MAX_RETRY_AFTER_SECONDS=20.0
+
+
+def retry_after_hint(exc):
+    """Seconds the provider asked to wait (Retry-After), if it said so."""
+    current=exc;seen=[]
+    while current is not None and len(seen)<6 and current not in seen:
+        seen.append(current)
+        value=getattr(current,'retry_after',None)
+        if value is None:
+            headers=getattr(getattr(current,'response',None),'headers',None)
+            get=getattr(headers,'get',None)
+            value=(get('Retry-After') or get('retry-after')) if callable(get) else None
+        if isinstance(value,str):
+            try:value=float(value.strip())
+            except ValueError:value=None
+        if isinstance(value,(int,float)) and not isinstance(value,bool) and 0<=value<float('inf'):
+            return float(value)
+        current=current.__cause__ or current.__context__
+    return None
+
+
 async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(0.6,1.4)):
     """Never retry after content/reasoning is delivered, or after cancellation.
 
@@ -81,7 +105,11 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
             # No request text, endpoints, credentials or raw provider payloads.
             log.warning('Model failure trace=%s code=%s status=%s attempt=%s partial=%s',trace,details['code'],details['status'],attempt+1,delivered)
             if details['retryable'] and not delivered and attempt<len(delays):
-                await asyncio.sleep(delays[attempt]);continue
+                hint=retry_after_hint(exc)
+                if hint is None or hint<=MAX_RETRY_AFTER_SECONDS:
+                    # Honour the provider's Retry-After (429/503) when it is
+                    # longer than our own short backoff.
+                    await asyncio.sleep(max(delays[attempt],hint or 0));continue
             if delivered:
                 details['message']+=' A partial response was retained; it was not automatically replayed.'
             raise ModelExecutionFailure(details) from exc

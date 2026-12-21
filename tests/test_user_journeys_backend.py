@@ -1412,7 +1412,9 @@ class HarnessExecutionDeadlineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(self.he.HarnessError) as caught:
                 await asyncio.wait_for(self._execute(client), 5)
         self.assertEqual("execution_task_stalled", caught.exception.code)
-        self.assertIn(("POST", "/cancel-admission"), calls, "the stuck Host task is asked to stop")
+        # Ended as a resumable failure (not a learner Stop), so Continue can
+        # pick up its saved progress.
+        self.assertIn(("POST", "/t1/cancel"), calls, "the stuck Host task is asked to stop")
         self.assertEqual("harness_unavailable", recovery.cause_of(caught.exception))
         self.assertTrue(recovery.CAUSE_RETRYABLE["harness_unavailable"])
         self.assertTrue(recovery.cause_blocks_retry("harness_unavailable", caught.exception.code))

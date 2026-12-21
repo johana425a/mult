@@ -1,6 +1,7 @@
 /** Compose official Cordis, account PKCE, LLM adapters, tools, agent loop and durable sessions. */
 import { Context } from '@deepseek-ai/cordis';
 import LlmRuntime from '@deepseek-ai/dsh-llm';
+import * as LlmRetry from '@deepseek-ai/dsh-llm-retry';
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai';
 import AccountPlatform from '@deepseek-ai/dsh-deepseek-account-platform';
 import * as AccountLlm from '@deepseek-ai/dsh-llm-deepseek-account';
@@ -21,6 +22,8 @@ import { createWorkspaceAdapter } from './workspaces.mjs';
 import { createExecutionTasks } from './execution_tasks.mjs';
 import { createInteractionSurfaces } from './interaction_surfaces.mjs';
 import { checkedDeepSeekStream } from './protocol.mjs';
+import { stepRetryPolicy } from './step_retry.mjs';
+import { fileJobStore } from './workspace_jobs.mjs';
 
 export const COMMIT = 'd743267388641bc76f17c45ce8b4c231aed1d32c';
 export const TOOL_DESCRIPTIONS = Object.freeze({});
@@ -47,8 +50,10 @@ export async function createHost(options) {
     ? (signal ? AbortSignal.any([signal, account.signal]) : account.signal) : signal;
   ctx.on('llm/stream', (request, next) => ['deepseek-account','deepseek-official'].includes(request.provider)
     ? checkedDeepSeekStream(next(), request.signal) : next());
-  await ctx.plugin(AccountLlm, { reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
-  await ctx.plugin(ApiKeyLlm, { apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
+  // A rate limit, an overloaded server or a timeout retries the one failed
+  // step (honouring Retry-After) instead of ending the whole task.
+  await ctx.plugin(AccountLlm, { reasoningEffort: 'high', retryPolicy: stepRetryPolicy() });
+  await ctx.plugin(ApiKeyLlm, { apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', reasoningEffort: 'high', retryPolicy: stepRetryPolicy() });
   const providerInputs = {};
   let piProviders = PiAi.Config({ providers: providerInputs }).providers.get();
   // A single official pi-ai plugin owns its catalog; route additions use its
@@ -72,7 +77,13 @@ export async function createHost(options) {
   await ctx.plugin(Tools, { mode: 'native' });
   await ctx.plugin(AgentRegistry);
   await ctx.plugin(AgentLoop, { agents: [] });
-  const workspaces = await createWorkspaceAdapter(ctx, { ...options, configureWorkspaceProvider });
+  // Executes each provider's retryPolicy on the agent's failed-step hook.
+  // Without this plugin the policies above were inert.
+  await ctx.plugin(LlmRetry);
+  // The background-job list outlives an app restart (read by workspaces.mjs
+  // as options.jobStore; only sanitised rows, never commands or output).
+  const jobStore = options.jobStore ?? fileJobStore(join(options.profile, 'workspace-jobs.json'));
+  const workspaces = await createWorkspaceAdapter(ctx, { ...options, configureWorkspaceProvider, jobStore });
   const interactions = await createInteractionSurfaces(ctx, { ...options, workspaces, requestSignal });
   const tasks = await createExecutionTasks({ profile: options.profile, workspaces, interactions });
   ctx.effect(() => () => tasks.close());

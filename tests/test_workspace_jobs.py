@@ -21,7 +21,9 @@ def load_routes(host):
         node.decorator_list = []
     scope = dict(Request=object, HarnessError=ValueError, json=json, re=re, urlencode=urlencode,
                  harness_bridge=lambda: NS(transport=NS(host=host)), ALLOWED_ORIGINS={'desktop'},
-                 JSONResponse=lambda body, status_code: NS(status_code=status_code, body=body))
+                 JSONResponse=lambda body, status_code: NS(status_code=status_code, body=body),
+                 # Portal not launched by the desktop: the per-launch UI check is off (ADR-0017).
+                 DESKTOP_UI=NS(check=lambda *args: None))
     exec(compile(tree, str(path), 'exec'), scope)
     return NS(**{key: scope[key] for key in wanted})
 

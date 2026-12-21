@@ -193,7 +193,8 @@ test(mode + ': workspace-only terminal decisions are per execution and never run
         if (choice === 'plan') await interactions.plan(id, true);
         const decision = choice === 'custom' ? {selected:[], custom:q.options[1].label}
           : {selected:[q.options[choice === 'deny' ? 0 : 1].label]};
-        await interactions.answer(id, item.id, choice === 'cancel' ? {cancel:true} : {answers:[{id:q.id, ...decision}]});
+        assert.equal(item.host_permission, true);
+        await interactions.answer(id, item.id, choice === 'cancel' ? {cancel:true} : {answers:[{id:q.id, ...decision}], nonce:item.answer_nonce});
       }
       if (snap.session.status === 'idle') {
         assert.equal(scripted.length, 0, JSON.stringify(snap.events.slice(-2)).slice(-500));

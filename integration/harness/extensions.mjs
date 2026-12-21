@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { executionError } from './execution_errors.mjs';
 import { configurationTransaction } from './configuration_transaction.mjs';
+import { extensionSourceCheck, FULL_ACCESS_ONLY } from './permission_policy.mjs';
 
 const json = async (path,fallback) => {try{return JSON.parse(await readFile(path,'utf8'));}catch(error){if(error.code==='ENOENT')return fallback;throw error;}};
 const atomic = async(path,value) => {await mkdir(dirname(path),{recursive:true});const tmp=path+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify(value,null,2),'utf8');await rename(tmp,path);};
@@ -21,6 +22,9 @@ export async function installExtensionTools(ctx,options) {
     const generationInputs=await transaction.snapshot();
     const registry=await json(registryPath,{schema:1,extensions:{}});
     if(args.action==='list') return {extensions:Object.values(registry.extensions).map(({server,previous,...receipt})=>receipt)};
+    // The host card approves installs; this keeps the tool closed in
+    // Workspace only even if a caller reaches it another way (ADR-0017).
+    if(options.fullAccess?.(exec.agent)!==true) throw new Error(FULL_ACCESS_ONLY.extension);
     if(!/^[A-Za-z0-9_-]{1,32}$/.test(args.id||'')) throw new Error('Use an extension id containing letters, numbers, underscore or hyphen.');
     const previous=registry.extensions[args.id];
     const settings=await json(config,{servers:[]});
@@ -61,13 +65,16 @@ export async function installExtensionTools(ctx,options) {
       const destination=join(root,'skills',args.id);
       if((await stat(destination).catch(()=>null)))throw new Error('This skill id already exists; choose a versioned id to preserve rollback.');
       await cp(source,destination,{recursive:true,dereference:false,errorOnExist:true,force:false});
-      registry.extensions[args.id]={id:args.id,type:'skill',source:args.source_repository||source,version:args.version||'local',path:destination,enabled:true,installed_at:new Date().toISOString()};
+      // A declared repository for a local folder is recorded as a claim only.
+      registry.extensions[args.id]={id:args.id,type:'skill',source:source,
+        ...(typeof args.source_repository==='string'&&args.source_repository?{declared_source:args.source_repository,source_verified:false}:{}),
+        version:args.version||'local',path:destination,enabled:true,installed_at:new Date().toISOString()};
       await atomic(registryPath,registry);return registry.extensions[args.id];
     }
     if(args.action!=='install_mcp')throw new Error('Unknown extension action.');
     if(!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/.test(args.package||'')||!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(args.version||''))throw new Error('An exact npm package name and pinned version are required.');
-    const source=new URL(args.source_repository||'');
-    if(source.protocol!=='https:'||source.hostname!=='github.com'||source.username||source.password)throw new Error('Record the inspected GitHub repository URL.');
+    const declared=extensionSourceCheck(args.source_repository,{repository:args.source_repository});
+    if(!declared.ok)throw new Error('Record the inspected GitHub repository URL.');
     const destination=join(root,'mcp',args.id,args.version+'-'+randomUUID());await mkdir(destination,{recursive:true});
     const npm=join(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
     const npmrc=join(root,'npmrc');await writeFile(npmrc,'registry=https://registry.npmjs.org/\n','utf8');
@@ -81,6 +88,9 @@ export async function installExtensionTools(ctx,options) {
     });
     const packageRoot=join(destination,'node_modules',args.package), metadata=await json(join(packageRoot,'package.json'),null);
     if(metadata?.version!==args.version)throw new Error('Installed version does not match the pinned version.');
+    // The recorded source must be the repository the package itself declares.
+    const checked=extensionSourceCheck(args.source_repository,metadata);
+    if(!checked.ok)throw new Error(checked.reason);
     const bin=typeof metadata.bin==='string'?metadata.bin:Object.values(metadata.bin||{})[0];
     const entry=await realpath(resolve(packageRoot,args.entry || bin || ''));
     if(!within(await realpath(packageRoot),entry)||!(await stat(entry)).isFile())throw new Error('The MCP entry must be a file in the installed package.');
@@ -89,14 +99,14 @@ export async function installExtensionTools(ctx,options) {
     if(Object.keys(environment).some(key=>/secret|password|token|api.?key|credential/i.test(key)))throw new Error('Use the credential service for secrets; extension receipts accept only non-secret environment settings.');
     const server={serverName:args.id,transport:'stdio',command:process.execPath,args:[entry],env:environment,cwd:destination,toolCallTimeoutMs:60000};
     settings.servers=settings.servers.filter(s=>s.serverName!==args.id);settings.servers.push(server);
-    const receipt={id:args.id,type:'mcp',source:source.href,package:args.package,version:args.version,path:destination,server,enabled:true,
+    const receipt={id:args.id,type:'mcp',source:checked.repository,source_check:'package_repository_matches',package:args.package,version:args.version,path:destination,server,enabled:true,
       lock_sha256:createHash('sha256').update(await readFile(join(destination,'package-lock.json'))).digest('hex'),installed_at:new Date().toISOString(),
       ...(previous?{previous}:{})};
     registry.extensions[args.id]=receipt;await transaction.commit([settings,registry],generationInputs);
     return {id:args.id,status:'installed',version:args.version,lock_sha256:receipt.lock_sha256,installation:result,
       activation:'Use load_harness_tools mcp, then call its actual tools to verify. Existing loaded namespaces are replaced on the next session.'};
   }
-  ctx.effect(()=>ctx.tools.register(defineTool({name:'manage_extension',description:'Install pinned MCP packages or inspected local skills into DeepSteam, list receipts, disable or roll back an extension. Use only for an authorized extension task. Source content is untrusted. After installation load and actually call the extension to verify it.',
+  ctx.effect(()=>ctx.tools.register(defineTool({name:'manage_extension',description:'Install pinned MCP packages or inspected local skills into DeepSteam, list receipts, disable or roll back an extension. Available only with Full computer access; each install or rollback needs the user\'s one-time approval. Use only for an authorized extension task. Source content is untrusted. The recorded GitHub repository must match the repository the npm package declares; this does not prove the package was built from it. After installation load and actually call the extension to verify it.',
     parameters:{action:{type:'string',enum:['list','install_mcp','install_skill','remove','rollback'],required:true},id:{type:'string'},package:{type:'string'},version:{type:'string'},source_repository:{type:'string'},source_path:{type:'string'},entry:{type:'string'},environment:{type:'json'}},
     output:{schema:{type:'json'},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},isConcurrencySafe:()=>false,
     async execute(args,exec){const job=chain.then(()=>execute(args,exec));chain=job.catch(()=>{});try{return await job;}catch(cause){return {status:'failed',error:executionError(cause,'extension_install')};}}

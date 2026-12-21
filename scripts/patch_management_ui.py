@@ -53,14 +53,14 @@ function DsAccess({{disabled:e,onChange:t,compact:{require},onSaving:notifySavin
     edit("accessWaiting",f'if({require}){{if(!p)return null;',f'if(!p)return null;if({require}){{')
     edit("accessInitial",f'=(0,{react}.useState)("full"),[p,',f'=(0,{react}.useState)("workspace"),[p,')
     edit("promise", '(0,a.r)("Password stores, browser profiles and DeepSteam&apos;s own settings stay protected. You can switch back at any time; it applies from the next task.")',
-         'dsText("Commands can run with your user permissions. Desktop interaction requires a separate confirmation for each task. Changes apply to new tasks.",'
-         '"终端命令可使用你的系统账户权限。操作桌面还需按任务单独确认。更改从新任务开始生效。")')
+         'dsText("Commands can run with your user permissions without asking. Installing extensions, starting MCP services and desktop interaction each still need your confirmation. Changes apply to new tasks.",'
+         '"终端命令可不经询问、以你的系统账户权限运行。安装扩展、启动 MCP 服务和操作桌面仍需你逐次确认。更改从新任务开始生效。")')
     edit("scopeHint",'(0,a.r)("Agents read and edit only the opened folder. Switch to Full computer to let them use other drives.")',
-         'dsText("File tools stay in this folder. Review each terminal command before it runs. Commands can reach other folders.",'
-         '"文件工具只访问当前目录。终端命令可能访问其他目录，执行前需要逐条确认。")')
+         'dsText("File tools stay in this folder. You approve each command and repair check before it runs; approved commands use your account and can reach other folders. Extensions and MCP services need Full computer.",'
+         '"文件工具只访问当前目录。每条命令和修复检查都需你确认后才运行；已允许的命令使用你的账户权限，可能访问其他目录。扩展和 MCP 服务需要整机访问。")')
     edit("tip",'"Agents stay inside the opened folder. Click to allow other drives."',
-         'dsText("File tools stay in this folder. Commands require confirmation. Click to allow other drives.",'
-         '"文件工具仅限此目录，终端命令需确认。点击可选择整机访问。")')
+         'dsText("File tools stay in this folder. Each command needs your approval. Click to allow other drives.",'
+         '"文件工具仅限此目录，每条命令都需你确认。点击可选择整机访问。")')
     keep = '("button",{className:(0,c.K0)("secondary"),disabled:' + ('v,onClick:()=>b(!1)' if shared else 'b,onClick:()=>v(!1)') + ',children:(0,a.r)("Keep workspace only")'
     edit("keepFocus",keep,keep.replace('{className:', '{"data-autofocus":!0,type:"button",className:'))
     grant = '("button",{"data-autofocus":!0,className:(0,c.K0)("primary"),disabled:' + ('v' if shared else 'b') + ',onClick:()=>void j("full")'

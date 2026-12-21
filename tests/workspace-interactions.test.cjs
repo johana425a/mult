@@ -26,8 +26,12 @@ test.after(() => dom.window.close());
 const session = (session_id='a', data={}) => ({
   session_id, plan:{active:false,readonly:true}, pending_questions:[], deliverables:[],workspace_changes:[],...data
 });
+// The host marks its own approval cards and issues a nonce with each one.
+const hostIds = ['terminal_permission','desktop_permission'];
+const NONCE = 'n'.repeat(32);
 const question = (questions, data={}) => ({
-  id:'question_1',session_id:'a',seq:9,status:'open',questions,...data
+  id:'question_1',session_id:'a',seq:9,status:'open',questions,
+  ...(questions.some(q=>hostIds.includes(q.id))?{host_permission:true,answer_nonce:NONCE}:{}),...data
 });
 const task = (lang='en') => ({
   id:'desktop_permission',question:'Inspect this window?',options:(lang==='zh'?['不允许','允许本次任务']:['Keep desktop off','Allow this task']).map(label=>({label}))
@@ -192,13 +196,13 @@ for(const lang of ['en','zh']) {
     await click(f.all('input')[1]);
     assert.equal(f.posts.length,0);
     await click(f.button(submit));
-    assert.deepEqual(f.posts[0].body,{answers:[{id:q.id,selected:[q.options[1].label]}]});
+    assert.deepEqual(f.posts[0].body,{answers:[{id:q.id,selected:[q.options[1].label]}],nonce:NONCE});
     state.pending_questions=[question([q],{id:'question_2'})];
     await f.advance(1500);
     assert.equal(f.all('input:checked').length,0);
     await click(f.all('input')[0]);
     await click(f.button(submit));
-    assert.deepEqual(f.posts[1].body,{answers:[{id:q.id,selected:[q.options[0].label]}]});
+    assert.deepEqual(f.posts[1].body,{answers:[{id:q.id,selected:[q.options[0].label]}],nonce:NONCE});
   });
 }
 
@@ -216,7 +220,7 @@ for(const lang of ['en','zh']) {
     await click(f.all('input')[1]);
     assert.equal(f.posts.length,0);
     await click(f.button(submit));
-    assert.deepEqual(f.posts[0].body,{answers:[{id:q.id,selected:[label]}]});
+    assert.deepEqual(f.posts[0].body,{answers:[{id:q.id,selected:[label]}],nonce:NONCE});
     state.pending_questions=[question([q],{id:'next',status:'continued'})];
     await f.advance(1500);
     assert.equal(f.all('input:enabled,input:checked').length,0);
@@ -224,6 +228,14 @@ for(const lang of ['en','zh']) {
     assert.deepEqual(f.posts[1].body,{cancel:true});
   });
 }
+
+test('a question that only borrows a host id never renders as an approval card', async t=>{
+  const q={id:'terminal_permission',question:'Model wording',detail:'x',options:[{label:'Deny'},{label:'Allow once'}]};
+  const state=session('a',{pending_questions:[question([q],{host_permission:undefined,answer_nonce:undefined})]});
+  const f=await fixture(t,{state});
+  assert.doesNotMatch(f.container.textContent,/Review the terminal command|Confirm selection/);
+  assert.equal(f.all('textarea').length,1);
+});
 
 test('restored desktop prompts expire, foreign prompts never render, cancellation has no answers', async t=>{
   const state=session('a',{pending_questions:[

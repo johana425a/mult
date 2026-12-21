@@ -178,7 +178,7 @@ async function fixture(t) {
         assert.deepEqual(q.options.map(o=>o.label),labels[language]);
         const selection=labels[language][modes.indexOf(mode)];
         if (mode!=='denied') consent++;
-        await host.interactions.answer(session,item.id,{answers:[{id:q.id,selected:[selection]}]});
+        await host.interactions.answer(session,item.id,{answers:[{id:q.id,selected:[selection]}],nonce:item.answer_nonce});
       }
       const snap=await ws.events(session);
       if(snap.session.status==='idle'){

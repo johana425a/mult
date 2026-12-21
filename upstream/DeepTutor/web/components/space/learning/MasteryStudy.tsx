@@ -1088,6 +1088,11 @@ export function MasteryStudy({
                       onRegenerateMessage={regenerateLastMessage}
                       canResendLastTurn={state.lastTurnFailed}
                       onResendLastTurn={resendLastMessage}
+                      onContinueFailedTask={(text) => {
+                        // Resumes the failed turn's saved task (same session).
+                        if (state.isStreaming || sessionLoading || sessionError) return;
+                        sendMessage(text);
+                      }}
                       autoRetriedFailure={state.autoRetriedFailure}
                       retryingSilently={state.retryingSilently}
                       onDeleteTurn={deleteTurn}

@@ -204,8 +204,10 @@ class TurnAccessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await on_question({"id": "q" + str(len(previous)), "questions": [question]}),
                                  {"answers": [expected]})
             off, full, limited = background["options"]
-            for invalid in ([terminal, desktop], [dict(terminal, detail=None)], [dict(terminal, detail="x"*8001)],
-                            [dict(desktop, multiSelect=True)], [dict(desktop, question="x"*801)],
+            # Several permission questions, a missing command and long text are
+            # asked one card at a time (tests/test_harness_turn_journeys.py);
+            # only cards whose grant cannot be shown exactly are refused.
+            for invalid in ([dict(desktop, multiSelect=True)],
                             [dict(terminal, options=[*terminal["options"], limited])],
                             [dict(background, options=[off, limited, full])],
                             [dict(background, options=[off, limited])],
