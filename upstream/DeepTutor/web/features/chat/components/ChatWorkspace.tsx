@@ -2163,6 +2163,17 @@ export default function ChatWorkspace() {
     resendLastMessage();
   }, [resendLastMessage]);
 
+  // Continue on a failed reply sends the resume phrase as the learner's own
+  // message: the backend resumes that turn's saved task in its own session.
+  const continueFailedTask = useCallback(
+    (text: string) => {
+      if (!text || state.isStreaming) return;
+      sendMessage(text);
+      shouldAutoScrollRef.current = true;
+    },
+    [sendMessage, shouldAutoScrollRef, state.isStreaming],
+  );
+
   const handleToggleKB = useCallback(
     (name: string) => {
       const current = state.knowledgeBases;
@@ -2583,6 +2594,7 @@ export default function ChatWorkspace() {
                         onRegenerateMessage={handleRegenerateMessage}
                         canResendLastTurn={state.lastTurnFailed}
                         onResendLastTurn={handleResendMessage}
+                        onContinueFailedTask={continueFailedTask}
                         autoRetriedFailure={state.autoRetriedFailure}
                         retryingSilently={state.retryingSilently}
                         showUnsentLine={false}

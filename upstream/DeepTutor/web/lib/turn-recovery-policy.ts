@@ -292,3 +292,35 @@ export function decideStalledTurn(input: StalledTurnInput): StalledTurnDecision 
 export function decideReconcileOutcome(remoteActiveTurn: boolean): "reload" | "end_failed" {
   return remoteActiveTurn ? "reload" : "end_failed";
 }
+
+/** Failure kinds whose saved task can simply be picked up again. A changed
+ *  source, topic or account, a usage limit or a refused request needs the
+ *  learner to do something else first. */
+const CONTINUABLE_KINDS = new Set(["connection", "busy", "incomplete", "tool_unavailable"]);
+
+/**
+ * May the learner press Continue on this failed reply? Only a turn that ended
+ * with a saved Harness task (`task_id` on its terminal error) and was not
+ * stopped by the learner: Continue sends the resume phrase, and the backend
+ * resumes that same task in its own session, keeping its tool results and
+ * files instead of running everything again. A failed follow-up round is
+ * not resumable on its own (its first round already answered).
+ */
+export function canContinueFailedTask(input: {
+  /** `metadata` of the reply's terminal error event. */
+  metadata: Record<string, unknown> | null | undefined;
+  /** The classifier's kind for that failure (learner-failure.ts). */
+  kind: string;
+  isStreaming: boolean;
+  /** This is the newest reply in the visible conversation. */
+  isLastAssistant: boolean;
+}): boolean {
+  const metadata = input.metadata;
+  if (!metadata || typeof metadata !== "object") return false;
+  if (input.isStreaming || !input.isLastAssistant) return false;
+  if (metadata.status === "cancelled" || metadata.follow_up_round === true) return false;
+  if (metadata.retryable === false) return false;
+  const taskId = metadata.task_id;
+  if (typeof taskId !== "string" || !taskId) return false;
+  return CONTINUABLE_KINDS.has(input.kind);
+}

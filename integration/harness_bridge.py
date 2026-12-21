@@ -692,13 +692,22 @@ class HarnessBridge:
         except HarnessError as exc:
             ok, code, result = False, exc.code, {}
         except asyncio.CancelledError:
+            # Either this request was cancelled, or only its probe was: Cancel
+            # or a newer connection attempt stopped it while the request that
+            # started it is still waiting for an answer.
+            current = asyncio.current_task()
+            request_cancelled = current is not None and current.cancelling() > 0
             latest = self.store.harness_state()
             if latest and latest.get('id') == op_id and latest.get('status') == 'cancelled':
                 return {'operation': public_operation(latest)}
             if latest and latest.get('id') == op_id and latest.get('revision') == expected:
                 op.update(status='probe_failed', error_code='probe_interrupted')
                 self._save(op, expected)
-            raise
+            if request_cancelled:
+                raise
+            # Never let the probe's cancellation escape into a live request
+            # (it would end it without a response). The newer operation wins.
+            raise HarnessError('stale_revision', 'This connection attempt was replaced. Check the current status.', 409) from None
         finally:
             self.probes.pop(op_id, None)
         op.update(status='verified' if ok else ('credential_invalid' if code in ('unauthorized', 'auth_expired', 'invalid_api_key', '401',
@@ -1270,9 +1279,12 @@ class HarnessBridge:
         suffix = '?poll=1' if poll else ''
         return await self.transport.host('GET', f'/sessions/{session_id}/capabilities-state{suffix}')
 
-    async def answer_question(self, session_id, question_id, answers=None, cancel=False):
+    async def answer_question(self, session_id, question_id, answers=None, cancel=False, nonce=None):
         session_id, question_id = _capability_identity(session_id), _capability_identity(question_id)
         payload = {'cancel': True} if cancel else {'answers': answers}
+        # A host approval card is granted only with the nonce issued with it.
+        if not cancel and nonce is not None:
+            payload['nonce'] = _capability_identity(nonce)
         return await self.transport.host('POST', f'/sessions/{session_id}/questions/{question_id}', payload)
 
     async def plan_mode(self, session_id, active):

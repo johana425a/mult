@@ -117,12 +117,14 @@ import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import type { OrphanedFailedTurn } from "@/lib/session-api";
 import {
   classifyTurnFailure,
+  continueCommand,
   failureInputFromEvent,
   learnerFailureCopy,
   learnerStoppedText,
   submissionFailureKind,
   type LearnerFailureKind,
 } from "@/lib/learner-failure";
+import { canContinueFailedTask } from "@/lib/turn-recovery-policy";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConsultationReference } from "@/hooks/useConsultationReference";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
@@ -2030,6 +2032,7 @@ function TurnFailureLine({
   partial,
   empty,
   onRetry,
+  onContinue,
   failedTurnId,
   action,
 }: {
@@ -2040,6 +2043,8 @@ function TurnFailureLine({
   partial?: boolean;
   empty?: boolean;
   onRetry?: () => void;
+  /** Resume the turn's saved task where it stopped (keeps tool results). */
+  onContinue?: () => void;
   failedTurnId?: string;
 }) {
   const { i18n } = useTranslation();
@@ -2050,6 +2055,7 @@ function TurnFailureLine({
     partial,
     empty,
     canRetry: Boolean(onRetry),
+    canContinue: Boolean(onContinue),
     action,
   });
   return (
@@ -2063,11 +2069,23 @@ function TurnFailureLine({
       <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
         {copy.text}
       </span>
+      {onContinue ? (
+        <button
+          type="button"
+          data-turn-continue="true"
+          onClick={onContinue}
+          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+        >
+          {copy.continueLabel}
+        </button>
+      ) : null}
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+          className={onContinue
+            ? "shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60"
+            : "shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"}
         >
           {copy.actionLabel}
         </button>
@@ -2085,6 +2103,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onRegenerateMessage,
   canResendLastTurn = false,
   onResendLastTurn,
+  onContinueFailedTask,
   onConfirmOutline,
   onPreviewAttachment,
   onOpenConsultation,
@@ -2116,6 +2135,11 @@ export const ChatMessageList = memo(function ChatMessageList({
    *  stopped. Drives the Resend affordance on the trailing assistant. */
   canResendLastTurn?: boolean;
   onResendLastTurn?: () => void;
+  /**
+   * Send the resume phrase so the backend continues the failed turn's saved
+   * task. Omit on surfaces that cannot send a message.
+   */
+  onContinueFailedTask?: (text: string) => void;
   onConfirmOutline?: (
     outline: Array<{ title: string; overview: string }>,
     topic: string,
@@ -2551,6 +2575,12 @@ export const ChatMessageList = memo(function ChatMessageList({
                 : showResend
                   ? () => onResendLastTurn?.()
                   : undefined;
+              const resumable = Boolean(onContinueFailedTask) && canContinueFailedTask({
+                metadata: terminalError?.metadata as Record<string, unknown> | undefined,
+                kind: failure.kind,
+                isStreaming,
+                isLastAssistant,
+              });
               return (
                 <TurnFailureLine
                   kind={failure.kind}
@@ -2559,6 +2589,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                   partial={hasVisibleMarkdownContent(msg.content)}
                   empty={!terminalError}
                   onRetry={retry}
+                  onContinue={resumable
+                    ? () => onContinueFailedTask?.(continueCommand(i18n?.language || language))
+                    : undefined}
                 />
               );
             })()}

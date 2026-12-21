@@ -19,6 +19,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -578,8 +579,29 @@ class ChatClient {
     const kind = failure.classifyTurnFailure(failure.failureInputFromEvent(terminal)).kind;
     return failure.learnerFailureCopy({
       kind, language: this.language, autoRetried, partial: hasVisible(tail.content),
-      empty: !terminal, canRetry: true,
+      empty: !terminal, canRetry: true, canContinue: this.canContinue(),
     }).text;
+  }
+
+  // ----- ChatMessageList: the Continue action on a failed reply
+  canContinue() {
+    const session = this.state.sessions[this.state.selectedKey];
+    const tail = session?.messages.at(-1);
+    if (!session || tail?.role !== 'assistant') return false;
+    const terminal = [...tail.events].reverse().find((e) => e.type === 'error' && e.metadata?.turn_terminal);
+    if (!terminal) return false;
+    const kind = failure.classifyTurnFailure(failure.failureInputFromEvent(terminal)).kind;
+    return policy.canContinueFailedTask({
+      metadata: terminal.metadata, kind, isStreaming: session.isStreaming, isLastAssistant: true,
+    });
+  }
+  /** ChatWorkspace.continueFailedTask: the resume phrase as the learner's message. */
+  pressContinue() {
+    if (!this.canContinue()) return 'unavailable';
+    const rendered = this.ref.sessions[this.ref.selectedKey];
+    if (rendered?.isStreaming) return 'ignored';
+    this.sendMessage(failure.continueCommand(this.language));
+    return 'sent';
   }
 
   assertCalm(label) {
@@ -1192,4 +1214,89 @@ test('journey: the send guard never holds back a real message', () => {
   assert.equal(guard.isDuplicateSend(pending, { ...base, replay: true }), false);
   assert.equal(guard.isDuplicateSend(pending, { ...base, selectedKey: 'other' }), false);
   assert.equal(guard.isDuplicateSend(null, base), false);
+});
+
+// ------------------------------------------------- Continue a failed task ---
+
+const resumePhrases = (() => {
+  // The backend resumes the saved task only for its exact phrases.
+  const source = fs.readFileSync(path.join(root, 'integration/harness_execution.py'), 'utf8');
+  const block = /_RESUME_PHRASES = frozenset\(\{([\s\S]*?)\}\)/.exec(source)[1];
+  return new Set([...block.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+})();
+
+const failedHarnessTurn = (extra = {}) => ({
+  error: 'EXECUTION_TURN_FAILED: delivery lost',
+  metadata: { error_code: 'internal_error', retryable: true, task_id: 'task-abc', status: 'failed',
+    auto_retry: false, side_effects: true, ...extra },
+});
+
+test('journey: a long task fails mid-way — Continue resumes the same task instead of starting over', async () => {
+  for (const language of ['zh-CN', 'en-US']) {
+    const server = new FakeServer();
+    const client = new ChatClient(server, { language });
+    client.type(language.startsWith('zh') ? '把第三章整理成笔记并生成练习' : 'Turn chapter 3 into notes and exercises');
+    client.render();
+    client.event({ type: 'tool_call', content: 'write_file', metadata: {} });
+    client.stream(language.startsWith('zh') ? '已经整理了前两节……' : 'The first two sections are done…');
+    client.endTurn('failed', failedHarnessTurn());
+    await settle(client);
+    assert.equal(client.autoRetryCount, 0, 'a task that already wrote files is never redone silently');
+    const line = client.assertCalm(`${language} continue`);
+    const label = failure.learnerFailureCopy({ kind: 'incomplete', language, canContinue: true }).continueLabel;
+    assert.ok(line.includes(label), line);
+    const before = client.commands.length;
+    assert.equal(client.pressContinue(), 'sent');
+    const command = client.commands.at(-1);
+    assert.equal(client.commands.length, before + 1);
+    assert.equal(command.type, 'start_turn', 'Continue is a new message, not a regenerate of the old one');
+    assert.ok(resumePhrases.has(command.content.toLowerCase()), `backend resumes on "${command.content}"`);
+    assert.equal(client.session.messages.at(-2).content, failure.continueCommand(language), 'the earlier reply is kept');
+  }
+});
+
+test('journey: Continue is offered only when there is a saved task to pick up', async () => {
+  const cases = [
+    ['no saved task', { task_id: undefined }],
+    ['learner pressed Stop', { status: 'cancelled' }],
+    ['failed follow-up round', { follow_up_round: true }],
+    ['server says not retryable', { retryable: false }],
+    ['material changed', { cause_code: 'execution_source_context_changed', retryable: false }],
+    ['account needs sign-in', { error_code: 'account_sign_in_required' }],
+    ['usage limit', { error_code: 'insufficient_quota' }],
+  ];
+  for (const [label, extra] of cases) {
+    const client = new ChatClient(new FakeServer());
+    client.type('问题');
+    client.render();
+    client.endTurn('failed', failedHarnessTurn(extra));
+    await settle(client);
+    assert.equal(client.canContinue(), false, label);
+    assert.equal(client.pressContinue(), 'unavailable', label);
+    client.assertCalm(label);
+  }
+  const busy = new ChatClient(new FakeServer());
+  busy.type('问题');
+  busy.render();
+  busy.endTurn('failed', failedHarnessTurn({ cause_code: 'harness_unavailable' }));
+  await settle(busy);
+  assert.equal(busy.canContinue(), true, 'a task service that stalled can be picked up again');
+});
+
+test('journey: a conversation that was still finishing reads calm and is retried', () => {
+  for (const language of ['zh-CN', 'en-US']) {
+    const result = failure.classifyTurnFailure({ code: 'execution_conversation_busy',
+      content: 'execution_conversation_busy' });
+    assert.equal(result.kind, 'busy');
+    assert.equal(result.autoRetry, true);
+    const line = failure.learnerFailureCopy({ kind: result.kind, language, canRetry: true }).text;
+    for (const pattern of LANGUAGE_RAW) assert.doesNotMatch(line, pattern);
+  }
+});
+
+test('journey: ordinary questions that mention continuing never resume an old task', () => {
+  for (const text of ['继续讲第四章', 'Continue with chapter 4', '続けて第4章を説明して']) {
+    assert.equal(resumePhrases.has(text.toLowerCase()), false, text);
+  }
+  for (const text of ['继续', 'continue', '続ける', '続けて', '再開']) assert.ok(resumePhrases.has(text), text);
 });

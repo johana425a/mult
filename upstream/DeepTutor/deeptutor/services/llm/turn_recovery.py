@@ -66,6 +66,9 @@ _TRANSIENT_CODES = frozenset(
         "execution_connection_interrupted",
         "execution_interrupted",
         "execution_turn_incomplete",
+        # A previous Host task still occupied the conversation; the bridge
+        # stops it, so the same request is admitted on a later attempt.
+        "execution_conversation_busy",
         "econnreset",
         "etimedout",
         "econnrefused",

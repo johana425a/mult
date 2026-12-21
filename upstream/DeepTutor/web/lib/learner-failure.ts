@@ -127,6 +127,11 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   nothing_to_regenerate: "incomplete",
   // DeepSteam Harness bridge (integration/harness_turn.py, harness/*.mjs)
   harness_unavailable: "busy",
+  // A previous task in this conversation was still finishing; the bridge stops
+  // it and the next attempt is admitted (harness_execution.py _admit).
+  execution_conversation_busy: "busy",
+  execution_turn_failed: "incomplete",
+  model_configuration_changed: "setup_changed",
   capability_finish_rejected: "incomplete",
   no_card: "incomplete",
   tool_budget: "incomplete",
@@ -482,6 +487,17 @@ const CONTINUE: Pair = {
 const STOPPED: Pair = { zh: "已停止。", en: "Stopped." };
 
 const REGENERATE: Pair = { zh: "重新生成", en: "Regenerate" };
+const CONTINUE_LABEL: Pair = { zh: "继续", en: "Continue" };
+/**
+ * The message the Continue action sends. The backend resumes the same saved
+ * task for exactly these phrases (integration/harness_execution.py
+ * `_RESUME_PHRASES`), so tool results and files already made are kept.
+ */
+const CONTINUE_COMMAND: Pair = { zh: "继续", en: "Continue" };
+
+export function continueCommand(language: unknown): string {
+  return CONTINUE_COMMAND[learnerLanguage(language)];
+}
 const SEND_AGAIN: Pair = { zh: "重新发送", en: "Send again" };
 
 export interface LearnerFailureCopyInput {
@@ -496,6 +512,11 @@ export interface LearnerFailureCopyInput {
   /** A retry button is rendered next to the line. */
   canRetry?: boolean;
   /**
+   * A Continue button is rendered: the turn's saved task can be resumed
+   * where it stopped instead of starting over.
+   */
+  canContinue?: boolean;
+  /**
    * What the retry button does. A message that never became a turn is sent
    * again; a failed reply is regenerated. Defaults from the kind.
    */
@@ -507,6 +528,8 @@ export interface LearnerFailureCopy {
   text: string;
   /** Label for the retry action. */
   actionLabel: string;
+  /** Label for the Continue action. */
+  continueLabel: string;
 }
 
 /** The one line shown to the learner, and the label of its retry action. */
@@ -517,6 +540,7 @@ export function learnerFailureCopy(input: LearnerFailureCopyInput): LearnerFailu
   const unsent = kind === "unsent";
   const resend = input.action ? input.action === "resend" : unsent;
   const actionLabel = (resend ? SEND_AGAIN : REGENERATE)[lang];
+  const continueLabel = CONTINUE_LABEL[lang];
   let lead: string;
   if (input.autoRetried && unsent) lead = UNSENT_RETRIED[lang];
   else if (input.autoRetried && !SELF_EXPLAINED_KINDS.has(kind) &&
@@ -525,16 +549,22 @@ export function learnerFailureCopy(input: LearnerFailureCopyInput): LearnerFailu
   else if (input.empty) lead = EMPTY[lang];
   else lead = LEAD[kind][lang];
   if (SELF_EXPLAINED_KINDS.has(kind)) {
-    return { text: lead, actionLabel };
+    return { text: lead, actionLabel, continueLabel };
+  }
+  if (input.canContinue) {
+    const hint = lang === "zh"
+      ? `点「${continueLabel}」从停下的地方接着做${input.canRetry ? `，或点「${actionLabel}」从头再来` : ""}。`
+      : `Tap ${continueLabel} to pick up where it stopped${input.canRetry ? `, or ${actionLabel} to start over` : ""}.`;
+    return { text: lang === "zh" ? `${lead}${hint}` : `${lead} ${hint}`, actionLabel, continueLabel };
   }
   if (!input.canRetry) {
     const next = CONTINUE[lang];
-    return { text: lang === "zh" ? `${lead}${next}` : `${lead} ${next}`, actionLabel };
+    return { text: lang === "zh" ? `${lead}${next}` : `${lead} ${next}`, actionLabel, continueLabel };
   }
   const hint = lang === "zh"
     ? `点「${actionLabel}」再试一次。`
     : `Tap ${actionLabel} to try again.`;
-  return { text: lang === "zh" ? `${lead}${hint}` : `${lead} ${hint}`, actionLabel };
+  return { text: lang === "zh" ? `${lead}${hint}` : `${lead} ${hint}`, actionLabel, continueLabel };
 }
 
 export function learnerStoppedText(language: unknown): string {
