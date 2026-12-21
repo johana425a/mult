@@ -8,6 +8,7 @@ import asyncio
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ from deeptutor.core.assessment import (
 )
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.session.protocol import (
+    SUBMISSION_ACCESS_FIELD,
     SUBMISSION_ASSISTANT_FIELD,
     SUBMISSION_PREVIOUS_TURN_FIELD,
     SUBMISSION_REPLAY_FIELD,
@@ -1396,15 +1398,43 @@ class SQLiteSessionStore:
                         if old["status"] not in {"failed", "cancelled"}:
                             return {**self._serialize_turn(old), SUBMISSION_REPLAY_FIELD: True}
                         user = conn.execute(
-                            "SELECT id FROM messages WHERE session_id=? AND role='user' AND json_valid(metadata_json) AND json_extract(metadata_json, '$.client_submission_id')=? ORDER BY id LIMIT 1",
+                            """SELECT id, json_extract(metadata_json, '$.turn_id') AS original_turn,
+                                      json_extract(metadata_json, '$.request_snapshot.workspaceAccess') AS saved_access
+                               FROM messages WHERE session_id=? AND role='user' AND json_valid(metadata_json)
+                               AND json_extract(metadata_json, '$.client_submission_id')=? ORDER BY id LIMIT 1""",
                             (session_id, submission_id),
                         ).fetchone()
+                        # A retry without a saved user row or explicit grant
+                        # cannot inherit a newly broadened workspace default.
+                        replay_fields[SUBMISSION_ACCESS_FIELD] = (
+                            self._replay_access_sync(
+                                conn, session_id, user["id"], user["original_turn"],
+                                old["assistant_message_id"], old["id"],
+                            ) if user is not None and user["saved_access"] == "full" else "workspace"
+                        )
+                        # A rejected resend must not replace the receipt with
+                        # a new failed turn that has no assistant link. Check
+                        # the original tip before rebinding the submission,
+                        # in this same BEGIN IMMEDIATE transaction.
+                        answer_id = old["assistant_message_id"]
+                        if answer_id is not None and (user is None or not conn.execute(
+                            """SELECT 1 FROM messages WHERE session_id=? AND id=?
+                               AND role='assistant' AND parent_message_id=?""",
+                            (session_id, answer_id, user["id"]),
+                        ).fetchone()):
+                            raise RuntimeError("This answer changed. Reload the conversation before retrying.")
                         if user is not None:
-                            replay_fields = {
+                            tip_id = answer_id if answer_id is not None else user["id"]
+                            if conn.execute(
+                                "SELECT 1 FROM messages WHERE session_id=? AND parent_message_id=? LIMIT 1",
+                                (session_id, tip_id),
+                            ).fetchone():
+                                raise RuntimeError("This conversation continued. Reload it before retrying.")
+                            replay_fields.update({
                                 SUBMISSION_USER_FIELD: user["id"],
                                 SUBMISSION_ASSISTANT_FIELD: old["assistant_message_id"],
                                 SUBMISSION_PREVIOUS_TURN_FIELD: old["id"],
-                            }
+                            })
                 active = conn.execute(
                     """
                     SELECT id
@@ -2257,6 +2287,82 @@ class SQLiteSessionStore:
     async def delete_message(self, message_id: int | str) -> bool:
         return await self._run(self._delete_message_sync, message_id)
 
+    @staticmethod
+    def _replay_access_sync(conn, session_id, question_id, original_turn_id, answer_id, turn_id):
+        """Restrict a saved full grant to the exact attempt being retried."""
+        if answer_id is not None and not turn_id:
+            return "workspace"
+        # Only a question left without an answer may use the latest turn.
+        # Never borrow another branch's receipt for a selected answer.
+        row = conn.execute(
+            """SELECT t.id, t.assistant_message_id, t.status, e.metadata_json
+               FROM turns t LEFT JOIN turn_events e
+                 ON e.turn_id=t.id AND e.seq=1 AND e.type='session' AND e.source='turn_runtime'
+               WHERE t.session_id=? AND t.id=COALESCE(?, (
+                   SELECT id FROM turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1
+               ))""",
+            (session_id, turn_id, session_id),
+        ).fetchone()
+        if row is None or row["assistant_message_id"] != answer_id:
+            return "workspace"
+        if answer_id is None and row["status"] not in {"failed", "cancelled"}:
+            return "workspace"
+        # A direct first attempt already has its grant on the bound user row.
+        if original_turn_id and row["id"] == original_turn_id:
+            return "full"
+        receipt = _json_loads(row["metadata_json"], {})
+        if (
+            isinstance(receipt, dict) and receipt.get("turn_id") == row["id"]
+            and receipt.get("session_id") == session_id and receipt.get("regenerate") is True
+            and type(receipt.get("regenerated_from_message_id")) is int
+            and receipt["regenerated_from_message_id"] == question_id
+            and receipt.get("workspace_access") == "full"
+        ):
+            return "full"
+        return "workspace"
+
+    async def replay_workspace_access(self, session_id, question_id, original_turn_id, answer_id, turn_id):
+        def read():
+            with self._connect() as conn:
+                return self._replay_access_sync(
+                    conn, session_id, question_id, original_turn_id, answer_id, turn_id
+                )
+        return await self._run(read)
+
+    async def regeneration_pair(self, session_id: str, answer_id: int):
+        """Resolve a visible branch tip and its own question in one SQLite snapshot."""
+        def read():
+            with self._connect() as conn:
+                row = conn.execute(
+                    """SELECT q.*, t.id AS previous_turn
+                       FROM messages a JOIN messages q ON a.parent_message_id=q.id
+                       LEFT JOIN turns t ON t.assistant_message_id=a.id AND t.session_id=a.session_id
+                       WHERE a.session_id=? AND a.id=? AND a.role='assistant'
+                         AND q.session_id=a.session_id AND q.role='user'
+                         AND NOT EXISTS (SELECT 1 FROM messages c
+                                         WHERE c.session_id=a.session_id AND c.parent_message_id=a.id)""",
+                    (session_id, answer_id),
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("This answer changed. Reload the conversation before retrying.")
+                return self._serialize_message(row), row["previous_turn"]
+        return await self._run(read)
+
+    async def remove_regeneration_answer(self, session_id, question_id, answer_id):
+        """Do not remove a stale target if another client continued it during admission."""
+        def remove():
+            with self._connect() as conn:
+                result = conn.execute(
+                    """DELETE FROM messages WHERE session_id=? AND id=? AND role='assistant'
+                       AND parent_message_id=? AND NOT EXISTS (
+                           SELECT 1 FROM messages c WHERE c.session_id=? AND c.parent_message_id=?
+                       )""",
+                    (session_id, answer_id, question_id, session_id, answer_id),
+                )
+                conn.commit()
+                return result.rowcount == 1
+        return await self._run(remove)
+
     def _delete_turn_by_message_sync(self, session_id: str, message_id: int) -> dict[str, Any]:
         with self._connect() as conn:
             msg = conn.execute(
@@ -2676,6 +2782,66 @@ class SQLiteSessionStore:
 
     async def get_message_path(self, session_id: str, leaf_message_id: int) -> list[dict[str, Any]]:
         return await self._run(self._get_message_path_sync, session_id, int(leaf_message_id))
+
+    async def resolve_turn_history(self, session_id, *, parent, pinned, regenerate_from=None):
+        """DeepSteam: match the new turn to the visible branch, before adding its user row.
+
+        The store uses None for the old all-rows query. Use zero for an explicit
+        root edit so source, image and model readers all see the empty branch.
+        """
+        def resolve():
+            with self._connect() as conn:
+                if regenerate_from is not None:
+                    row = conn.execute(
+                        "SELECT parent_message_id FROM messages WHERE session_id=? AND id=? AND role='user'",
+                        (session_id, regenerate_from),
+                    ).fetchone()
+                    if row is None:
+                        raise ValueError("The original question is no longer available.")
+                    # The stored question is being sent again as the current input.
+                    leaf = row[0] or 0
+                elif pinned:
+                    leaf = parent or 0
+                else:
+                    leaf = conn.execute(
+                        "SELECT MAX(id) FROM messages WHERE session_id=?", (session_id,)
+                    ).fetchone()[0]
+                rows = conn.execute(
+                    """WITH RECURSIVE path(id, parent_id, role, depth) AS (
+                        SELECT id, parent_message_id, role, 0 FROM messages WHERE session_id=? AND id=?
+                        UNION ALL
+                        SELECT m.id, m.parent_message_id, m.role, p.depth + 1
+                        FROM path p JOIN messages m ON m.id=p.parent_id
+                        WHERE m.session_id=? AND p.depth < 9999
+                    ) SELECT id, role FROM path ORDER BY depth""",
+                    (session_id, leaf, session_id),
+                ).fetchall()
+                if leaf and not rows:
+                    raise ValueError("This branch is no longer available. Reload the conversation.")
+                # A deletion can splice out an older turn without changing the
+                # latest answer. Compare its ancestry as well as its turn ID.
+                ids = [row[0] for row in reversed(rows)]
+                def digest(keys):
+                    return hashlib.sha256(json.dumps(keys).encode("ascii")).hexdigest()
+                branch = {"path": digest(ids), "regenerate": regenerate_from is not None}
+                if rows and rows[0][1] == "assistant":
+                    previous = conn.execute(
+                        "SELECT id FROM turns WHERE session_id=? AND assistant_message_id=?",
+                        (session_id, leaf),
+                    ).fetchone()
+                    if previous and len(rows) >= 2 and rows[1][1] == "user":
+                        branch.update(parent_turn=previous[0], parent_path=digest(ids[:-2]))
+                elif rows and rows[0][1] == "user":
+                    # A worker may have stopped before persisting its answer.
+                    record = conn.execute(
+                        "SELECT metadata_json FROM messages WHERE session_id=? AND id=?", (session_id, leaf)
+                    ).fetchone()
+                    metadata = _json_loads(record[0], {})
+                    branch.update(parent_turn=metadata.get("turn_id") if isinstance(metadata, dict) else None,
+                                  parent_path=digest(ids[:-1]), unfinished=True)
+                return leaf, branch
+
+        return await self._run(resolve)
 
     async def usage_records(self, start_at: float, end_at: float) -> list[dict[str, Any]]:
         """Read usage from canonical turn events, with legacy message fallback."""

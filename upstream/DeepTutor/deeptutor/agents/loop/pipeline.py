@@ -1520,6 +1520,14 @@ class AgenticLoopPipeline:
             sandbox_user_id=self._current_user_id(),
         )
         task_dir = Path(runtime_workspace.output_dir) if runtime_workspace is not None else task_dir
+        if tool_name == "consult_subagent":
+            # Only the connected capability may bind a backend or workspace.
+            kwargs.pop("_subagent", None)
+        if tool_name == "read_source":
+            # DeepSteam: Harness can read this turn's sources without the
+            # explorer pre-pass. Only server-bound indices may reach the tool.
+            for key in ("source_index", "_source_index", "_mastery_path_id"):
+                kwargs.pop(key, None)
         if tool_name == "execute_workspace_task" and runtime_workspace is not None:
             kwargs["_harness_task"] = {
                 "workspace_id": runtime_workspace.workspace_id,
@@ -1608,6 +1616,12 @@ class AgenticLoopPipeline:
             kwargs["language"] = context.language or "en"
         for cap in self._active_loop_capabilities(context):
             kwargs = cap.augment_kwargs(tool_name, kwargs, context)
+        if tool_name == "read_source":
+            # Mastery can supply its own (even empty) topic-scoped index.
+            # Keep the index private so tool-call traces expose just the id.
+            kwargs["_source_index"] = kwargs.pop(
+                "source_index", context.metadata.get("source_index") or {}
+            )
         return kwargs
 
     def _retrieve_trace_metadata(

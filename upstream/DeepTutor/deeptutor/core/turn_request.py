@@ -7,6 +7,7 @@ import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from deeptutor.core.reasoning_efforts import VALID_REASONING_EFFORTS, normalize_reasoning_effort
 from deeptutor.core.response_languages import validate_reply_language_override
 
 _LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
@@ -29,6 +30,17 @@ class LLMSelection(BaseModel):
 
     profile_id: str
     model_id: str
+    # DeepSteam: the catalog picker sends this on the same model reference.
+    # Keep it through WebSocket validation, admission and snapshot replay.
+    reasoning_effort: str | None = None
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: Any) -> str | None:
+        normalized = normalize_reasoning_effort(value)
+        if normalized is not None and normalized not in VALID_REASONING_EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of {', '.join(VALID_REASONING_EFFORTS)}")
+        return normalized
 
 
 class OutgoingAttachment(BaseModel):
@@ -72,6 +84,13 @@ class ReadingViewport(BaseModel):
     # Reading owns online video as well as document pages. A video viewport
     # must retain its timestamp through admission, persistence and replay.
     time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("time_seconds", mode="before")
+    @classmethod
+    def _validate_video_time(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Video position must be a number of seconds")
+        return value
 
 
 class TimedMediaViewport(BaseModel):
@@ -159,6 +178,8 @@ class TurnRequest(BaseModel):
     workspace_mode: str | None = None
     # Content workspace ownership; omitted means inherit, null/empty means the general workspace.
     workspace_id: str | None = None
+    # Per-turn file access. Never change the session or global default here.
+    workspace_access: Literal["workspace", "full"] | None = None
     mastery_path_id: str | None = None
     #: What this mastery conversation is for — "outline" | "study" | "review".
     #: Durable session state (see

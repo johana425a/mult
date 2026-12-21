@@ -123,6 +123,8 @@ class SubagentCapability(KnowledgeCapability):
             "state": state,
             "images": images,
             "session_key": skey,
+            "turn_id": context.runtime.turn_id,
+            "workspace_id": getattr(context.runtime.workspace, "workspace_id", None),
             "original_question": context.user_message if conn["kind"] == "partner_group" else "",
         }
         return updated

@@ -244,23 +244,45 @@ class TurnLifecycle:
                 )
                 for command_cursor, command in commands:
                     if command.kind == "cancel":
-                        if execution.task is not None:
+                        if execution.task is not None and not execution.task.cancelling():
                             execution.task.cancel()
                         return
                     if command.kind == "submit_user_reply":
-                        delivered = await self.submit_user_reply(
+                        # Bind before reading. An external answer can settle
+                        # this pause while a valid old snapshot is in flight.
+                        queue = self._reply_queues.get(execution.turn_id)
+                        revision = command.payload.get(
+                            "waiting_version", command.payload.get("state_version")
+                        )
+                        if revision is not None:
+                            target = await self.store.get_turn(execution.turn_id)
+                            if (not target or target.get("status") != "waiting_input"
+                                    or target.get("state_version") != revision):
+                                continue
+                        delivered = await self._deliver_user_reply(
                             execution.turn_id,
+                            queue,
                             text=command.payload.get("text"),
                             answers=command.payload.get("answers"),
                         )
                         if not delivered:
+                            if execution.turn_id in self._reply_queues:
+                                # Already delivered while the turn is leaving
+                                # the wait. This does not indicate a lost task.
+                                continue
                             turn = await self.store.get_turn(execution.turn_id)
+                            if (execution.turn_id in self._reply_queues
+                                    or self._executions.get(execution.turn_id) is not execution
+                                    or (revision is not None and (turn or {}).get("state_version") != revision)):
+                                # Recheck the failed delivery after the last
+                                # await. A newer pause must not be cancelled.
+                                continue
                             persisted_status = str((turn or {}).get("status") or "")
                             logger.warning(
                                 "submit_user_reply command %s for turn %s was "
                                 "accepted (lease owner=%s) but not delivered: no "
                                 "waiter is registered (persisted status=%s)",
-                                command.command_id,
+                                command.payload.get("reply_command_id") or command.command_id,
                                 execution.turn_id,
                                 lease.owner_id,
                                 persisted_status or "unknown",
@@ -308,17 +330,20 @@ class TurnLifecycle:
             execution = self._executions.get(turn_id)
         if execution is None or execution.task is None or execution.task.done():
             turn = await self.store.get_turn(turn_id)
-            if turn is not None and turn.get("status") == "running":
-                await self.store.update_turn_status(turn_id, "cancelled", "Turn cancelled")
-                return True
-            return False
-        execution.task.cancel()
+            if turn is None or turn.get("status") not in {"queued", "running", "waiting_input"}:
+                return False
+            return await self.store.transition_turn(
+                turn_id, "cancelled", expected_status=turn["status"], error="Turn cancelled"
+            )
+        if not execution.task.cancelling():
+            execution.task.cancel()
         # Wait for the task to finish so its finally block (including save)
         # completes before the caller proceeds.
         try:
-            await execution.task
+            await asyncio.shield(execution.task)
         except asyncio.CancelledError:
-            pass
+            if not execution.task.done():
+                raise
         return True
 
     async def submit_user_reply(
@@ -343,12 +368,32 @@ class TurnLifecycle:
         event-loop tick and substitutes the reply into the matching
         ``role=tool`` message.
         """
-        queue = self._reply_queues.get(turn_id)
-        if queue is None:
-            return False
-        payload: dict[str, Any] = {"text": text or "", "answers": answers}
-        await queue.put(payload)
-        return True
+        return await self._deliver_user_reply(
+            turn_id, self._reply_queues.get(turn_id), text=text, answers=answers
+        )
+
+    async def _deliver_user_reply(
+        self,
+        turn_id: str,
+        queue: asyncio.Queue[dict[str, Any] | None] | None,
+        *,
+        text: str | None,
+        answers: list[dict[str, Any]] | None,
+    ) -> bool:
+        async with self._lock:
+            execution = self._executions.get(turn_id)
+            if queue is None or execution is None or self._reply_queues.get(turn_id) is not queue:
+                return False
+            if not execution.awaiting_user_reply:
+                return not queue.empty()
+            try:
+                queue.put_nowait({"text": text or "", "answers": answers})
+            except asyncio.QueueFull:
+                return True
+            # Close admission before the waiter dequeues. A late delivery
+            # during the transition back to running cannot fill the next slot.
+            execution.awaiting_user_reply = False
+            return True
 
     async def subscribe_turn(
         self,
@@ -410,7 +455,7 @@ class TurnLifecycle:
 
         turn = await self.store.get_turn(turn_id)
         if execution is None:
-            if turn is None or turn.get("status") != "running":
+            if turn is None or turn.get("status") not in {"queued", "running", "waiting_input"}:
                 # Turn already finished and we didn't see a DONE in any of the
                 # persisted history above — synthesise one so the caller can
                 # still close out its streaming state cleanly.

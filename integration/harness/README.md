@@ -1,35 +1,114 @@
-# DeepSteam external Harness Host
+# DeepSteam の Harness Host
 
-This is DeepSteam's application-owned integration of the official DeepSeek Harness libraries, not the official Harness Desktop application. The pinned upstream source is `d743267388641bc76f17c45ce8b4c231aed1d32c`; dependencies are official npm `0.2.1-alpha.2` packages with Cordis `4.0.5-alpha.1`, locked by `package-lock.json`. Every installed official package's main JavaScript export and available runtime leaf exports are rebuilt from that preserved source using esbuild 0.28.2. The subprocess `./runner` export is compiled from its actual upstream `src/bin.ts`. `pinned-source-build.json` records exact package/export counts, source-input and output hashes. Unused generated Remote/Typert transport metadata remains the official npm artifact; DeepSteam calls the composed services through its authenticated desktop HTTP bridge. The original MIT license is retained alongside the integration and public runtime.
+Harness Host は DeepSeek Harness の公式ライブラリを組み込み、DeepSteam が起動と終了を管理するローカルサービスです。チャット、教材の閲覧、学習、ワークスペースの各画面から、同じサービスを通してモデルの呼び出し、ツールの実行、質問への回答、タスクの再開を行います。
 
-`scripts/harness_runtime.py start` starts the isolated profile and authenticated loopback service on port 3796. It creates private state below the selected storage root's `runtime/harness-state`, protects it with a current-user ACL, encrypts official authorization grants with Windows DPAPI, and strips inherited cloud keys. `/health` exposes only deployment facts. Other control routes require the internal bearer file; application gateway routes use separate per-connection guards. The official account plugin owns `/oauth/callback`, PKCE, origin checks, cancellation and credential invalidation. No password login, browser-cookie collection, or token-as-API-key translation exists.
+- [チャットと動画教材の処理](../../docs/harness-chat-repair.md)
+- [会話の分岐と中断したタスクの復旧](../../docs/chat-control-followup.md)
 
-The official Cordis context loads account authorization, account/API-key adapters, dynamically configured pi-ai routes, attachment normalization, durable JSONL sessions, tool registry and agent loop. There is no bundled Qwen route or onboarding assistant. API keys are request-scoped through DeepSteam's connection references and never persisted in task or session state.
+## 起動と認証
 
-Control endpoints are `/account/status`, `/account/login/start`, `/account/login/cancel`, `/account/signout`, `/models`, `/probe`, `/routes`, `/assistant` and `/shutdown`. The model gateway supports `/v1/models` and `/v1/chat/completions`, preserving text, reasoning, function calls, streaming, usage and inline images accepted by the official attachment service. JSON object/schema response formats become explicit model instructions and are validated with AJV before a success finish; malformed output ends with an error. Forced tool choices similarly become restricted declarations/instructions and are checked; forced tool fragments are buffered until validation. This is an application adapter, not a claim of native provider JSON-constrained decoding. Unsupported multiple completions and nondefault `top_p` fail explicitly. Remote image URL fetching is deliberately absent; callers must submit data images. A successful text probe on the image-capable model is followed by a tiny nonprivate red-left/blue-right image test; only the correct visual order enables vision.
+実行環境の構築後に `scripts/harness_runtime.py start` を実行すると、専用プロファイルでサービスが起動します。既定ではループバックアドレスのポート `3796` を使用します。
 
-Workspace and native-learning delegated tasks use this same Host, official workspace registry and JSONL persistence. A selected folder supplies the initial cwd; ordinary user-authorized tasks may also name other files and output directories. File, document, image, search, PowerShell, job, progress and inventory tools are available. `load_harness_tools` loads official subagent, skill, goal, schedule, browser, native computer or explicitly configured MCP tools on demand. Browser automation uses the product's independent Chromium with isolated profiles. Native computer tooling is Cua Driver 0.28.0; Playwright MCP is pinned to 0.0.80. No third-party MCP server is enabled by default.
+- 選択した保存先の `runtime/harness-state` を現在のユーザー用のアクセス制御リストで保護します。公式の認可情報は Windows DPAPI で暗号化します。親プロセスから継承したクラウドサービスのキーは取り除きます。
+- `/health` はサービスの状態と構成だけを返します。管理用の経路には内部認証用のトークンが必要です。アプリからモデルに接続する経路では接続先ごとに認証を行います。
+- 公式のアカウントプラグインが `/oauth/callback`、PKCE、接続元の確認、ログインの取り消し、認可の失効を処理します。パスワードの受け取りやブラウザーの Cookie 収集は行いません。
+- API キーはリクエストの処理中だけ接続先の参照情報から取得し、タスクやセッションに保存しません。ログアウトすると、該当アカウントを使う応答生成、接続確認、検索を取り消します。API キーによる接続や次回のログインには影響しません。
 
-Workspace access has two levels, stored in the private profile as `workspace-access.json` and exposed at `GET/POST /workspace-access`. `full` (default) lets authorized tasks use other folders and drives and tells the agent it may look for relevant material proactively. `workspace` confines file, search, document, and terminal working-directory checks to the registered folder. Each turn snapshots the level in its run record, and subagents inherit it from their root session. The legacy `exact-action-once` mode always uses `workspace`.
+## モデルと応答の検証
 
-`read_document` renders a model-facing view: duplicated top-level text is removed and a `navigation` block, with `next_cursor`, an equivalent integer `next_start_unit`, and `done`, appears at both ends of the output. The official result pruner keeps a head and tail of long results, so the next position survives trimming. The shared Python queue repairs placeholder cursors (`""`, `null`, `0`), stripped base64 padding, and page numbers sent as cursors. `document_engine_status` reports the local MinerU model, weights, llama.cpp backend, and readiness without contacting the network.
+Cordis 上でアカウント接続、API キー接続、設定に応じた pi-ai の経路、添付ファイル処理、ツール登録、エージェントの実行、JSONL 形式のセッション保存を組み合わせています。
 
-Document text layers are extracted locally, and image-only pages such as scans and screenshots are transcribed on this computer by the bundled offline OCR engine, so their text arrives with the read. Every original page image stays available as an asset; `read_document_image` sends the requested pixels to the already selected model only after actual image-input verification. A model-directory capability flag is not verification. An unverified or unsupported model produces a visible error and does not trigger another provider. MinerU is an advanced Settings opt-in, never the default queue for scans. For an explicitly opted-in MinerU read, `wait_seconds` bounds foreground waiting; `prepare_documents` and `document_queue` remain available for that local route. Paths follow the active access level.
+`/v1/models` と `/v1/chat/completions` は、テキスト、推論、関数呼び出し、ストリーミング、利用量、対応するインライン画像を扱います。画像はデータとして渡します。外部 URL から画像を自動取得する機能はありません。画像対応のモデルには、テキストの接続確認に続いて左右の色を判別するテスト画像を送り、正しく判定できた場合に画像入力を有効にします。
 
-The Host now composes the pinned official `tool-web`, `web-fetch-http`, `web-search-deepseek`, `user-questions`, `tool-ask-user`, `plan-mode`, `tool-present`, and `workspace-changes` implementations. Anonymous webpage fetch retains the official public-address checks, DNS pinning, same-origin redirects, content-type restrictions and response caps. Native DeepSeek search uses the exact managed DeepSeek connection selected for the current request and structured native search-result blocks; another model does not silently borrow a DeepSeek account. Search consumes that service's model quota. A missing search connection returns an explicit configuration error, while public webpage fetch remains available.
+JSON オブジェクトやスキーマを指定した場合は、モデルへの指示に形式を加え、応答を AJV で検証します。指定されたツールの呼び出しは引数がそろうまで保留し、検証後に渡します。形式違反、複数回答の要求、既定値以外の `top_p` にはエラーを返します。
 
-`/sessions/:id/capabilities-state` exposes pending questions, the official plan state, real declared deliverables and real per-turn workspace changes. `/sessions/:id/questions/:questionId` accepts exact option labels or a custom answer, or explicit cancellation. Questions are recorded before waiting. Restarted questions receive a new human follow-up, never a fabricated result for the interrupted tool call. Plan mode uses the official controller and `exit_plan_mode` review; DeepSteam additionally denies mutating tools while planning. Dismissal, cancellation and timeouts are not approval. The reviewed exit takes effect at the next official step boundary.
+## ワークスペースとコマンドの権限
 
-The official `present` tool validates existing files and persists `deliverables/presented` events. Its safe delivery route is `/sessions/:id/deliverables/:seq/files/:index?mode=preview|download`; it rechecks current path access and protected folders, bounds reads to 64 MiB, and serves safe image/PDF/plain-text previews with sandbox and nosniff headers. Executable/HTML and other formats download instead of running inline. The official workspace recorder captures actual filesystem changes, and `/sessions/:id/changes/:seq/diff/:index` serves recorded comparisons. DeepSteam persists up to 8 MiB of comparisons per turn for restart; unavailable oversized comparisons are labelled honestly. Application profiles and credential folders remain protected in both access modes.
+アクセス範囲は非公開プロファイルの `workspace-access.json` に保存します。設定の読み書きには `GET /workspace-access` と `POST /workspace-access` を使います。各ターンは開始時の権限を記録し、子タスクも親の範囲を引き継ぎます。
 
-File tool paths are canonicalized; application state/profile and known credential directories are protected from direct file-tool access. Document upload/browsing HTTP retains workspace confinement. Root `AGENTS.md` and official filesystem skills provide local task guidance. The filesystem observation policy preserves read-before-edit freshness. These checks are application boundaries, not an OS sandbox; authorized shell commands run with ordinary current-user OS permissions and must remain within the user's request.
+| 設定 | 使える範囲 |
+| --- | --- |
+| `workspace` | 新規プロファイルの既定値です。ファイル、検索、文書、端末の作業ディレクトリを登録済みフォルダー内に限定します。コマンドは個別に確認します。 |
+| `full` | 利用者が許可した作業では、登録先以外のフォルダーも使えます。デスクトップ操作には追加の許可が必要です。 |
+| `exact-action-once` | 操作ごとに承認を求める従来の設定です。アクセス範囲には `workspace` を適用します。 |
 
-The default authorized-task mode does not ask separately for each ordinary write/edit/terminal step already covered by the user request. The legacy `exact-action-once` option remains testable for restricted deployments. PowerShell uses official managed subprocess/jobs and strips inherited cloud credential variables. Cancellation reaches parent tasks, descendant agents and owned jobs. Credentials and unrelated external actions remain outside automatic task authorization.
+ファイル用のツールはパスを正規化し、アプリの内部状態、プロファイル、既知の認証情報フォルダーを保護します。HTTP 経由での文書の追加や閲覧はワークスペース内に限定します。ファイル編集時には直近の読み取り結果が有効かを確認します。作業上の指示にはルートの `AGENTS.md` とファイルシステム上のスキルを利用できます。
 
-The official token meter, basic compaction and model-free result pruner manage context. The source ledger separately persists complete paged inventories, exact delivered unit/character spans, pending ranges, per-file notes and output references. Catalog completion, extraction, delivery and semantic understanding are distinct. Oversized summaries are rejected with a request to save per-file notes, never silently truncated. Long-history summarization uses the task's selected model. Concrete model references and configuration revisions survive cold resume; changed model configurations require an explicit new selection.
+PowerShell は現在の Windows ユーザーの権限で実行されます。作業ディレクトリの確認だけで OS 全体のアクセスを隔離することはできません。コマンドの対象と副作用を確認してください。既定の `authorized-task` では許可済みの通常操作に対する確認の重複を省きます。認証情報の利用や依頼範囲外の外部操作を自動で許可することはありません。取り消しは関連する子タスクと管理下のジョブにも伝わります。
 
-`/execution-tasks` accepts owner-scoped idempotent work and supports event polling, cancellation and explicit resume. Native learning/mastery and subagent consults delegate through an internal authenticated portal bridge, never a separate CLI, SDK profile or ambient `.dsh`. Reconnection reuses task IDs. Interrupted tasks retain sessions but are not silently replayed, because a pre-crash write may already have happened. Continuation validates the same owner and workspace before reusing its session.
+## デスクトップの操作
 
-Workspace routes include `/workspaces`, `/workspaces/:id/sessions`, `/sessions/:id/events`, `/sessions/:id/turn`, `/sessions/:id/cancel`, `/approvals/:id` and membership-checked image `/sessions/:id/attachments/:id`. Events are normalized from real official session logs with monotonic cursors; progress, tool outcomes and approval decisions are not generated transcripts. `workspace-folders.json` contains only registered user-folder paths for uninstall exclusion, excluding private onboarding bootstrap workspaces.
+`full` を使う対話中の親タスクは、計画モードの外で、そのターンに限ったデスクトップ操作の許可を求められます。予約実行や子タスクが自分で許可を与えることはできません。
 
-`build_runtime.py` stages public code, dependencies and attribution only and refuses missing Windows runner, ripgrep, Koffi and PTY assets. The installer must never include `harness-state`, profiles, credentials, control tokens or session logs. The product starts and stops the Host as a local service. Tests distinguish the scripted model transport from real local filesystem/image/search/PowerShell execution; these fixtures make no cloud or local model inference requests.
+| 選択 | 利用できる機能 |
+| --- | --- |
+| 許可しない | デスクトップ用のドライバーを読み込みません。 |
+| このタスクに許可する | タスクが停止または終了するまで、前面での入力や画面撮影を含むデスクトップ操作を利用できます。 |
+| バックグラウンド操作だけを許可する | ウィンドウの一覧を取得し、対象ウィンドウの操作部品を UI Automation で読み取り、クリック、文字入力、値の設定を行えます。画面撮影、クリップボード操作、座標指定、前面での入力は使えません。 |
+
+バックグラウンド操作を選んでも、ファイルやコマンドの権限は変わりません。操作によってはアプリ側がダイアログを開いたり、ウィンドウを前面に出したりします。ウィンドウのタイトルや操作部品の内容は選択したモデルに送られる場合があります。タイトルを取得できても、編集中の本文を読み取れるとは限りません。
+
+操作の直前に対象を読み取り、プロセス ID、ウィンドウ ID、スナップショット ID、操作部品の番号を照合します。操作を送信した後は、画面の変化や保存結果を確認してください。
+
+次のターンの開始時に、前のターンで取得した画面情報、操作の引数、対象ウィンドウの情報をモデル用の履歴から除外します。監査記録、通常の会話、保存済みファイルの読み取り結果、教材の添付は残ります。画像の上限を超える場合は最新の画面と教材を優先し、古い画面を送信対象から外します。それでも収まらない場合はエラーを返します。
+
+## 文書の読み取りと進捗
+
+`read_document` は重複した本文を除き、応答の先頭と末尾に `navigation` を付けます。長い結果の中間部分が省略されても、`next_cursor`、整数の `next_start_unit`、終了を示す `done` を確認できます。共通の Python キューは空のカーソル、欠けた Base64 のパディング、カーソルに指定されたページ番号を補正します。
+
+文書のテキスト層は端末内で抽出します。スキャンなど画像だけのページは同梱の OCR で文字を読み取ります。元のページ画像は保持し、`read_document_image` で指定した画像だけを、画像入力を検証済みの選択中のモデルへ送ります。未検証または未対応の場合はエラーを表示し、別の接続先には切り替えません。
+
+MinerU を使うには設定画面で明示的に有効にします。`document_engine_status` はネットワークを使わずにモデル、重み、llama.cpp、準備状況を確認します。`wait_seconds` で待ち時間を制限でき、`prepare_documents` と `document_queue` で準備と進捗を管理できます。
+
+資料の一覧、抽出済みの範囲、モデルに渡した箇所、未処理の範囲、ファイル別のメモ、出力先をそれぞれ記録します。一覧の取得、内容の抽出、モデルへの送信、内容の理解は別々に扱います。要約が長すぎる場合は、ファイルごとのメモに分けて保存するよう案内します。長い会話の要約には選択中のモデルを使い、再起動後にモデルの設定が変わっていた場合は再選択を求めます。
+
+## 検索、質問、計画、成果物
+
+`load_harness_tools` は、必要に応じてサブエージェント、スキル、目標、予約、ブラウザー、デスクトップ、明示的に設定した MCP ツールを読み込みます。ブラウザーは独立した Chromium と専用プロファイルで動作します。Cua Driver は `0.28.0`、Playwright MCP は `0.0.80` に固定しています。外部の MCP サーバーは初期状態では無効です。
+
+- **ウェブの取得と検索**　公開ページの取得では公開アドレスの確認、DNS の固定、同一オリジンへの転送制限、メディア形式と応答サイズの制限を適用します。DeepSeek 検索は今回選択した接続先を使い、そのサービスの利用枠を消費します。検索の接続先が未設定でも公開ページの取得は利用できます。
+- **質問と計画**　質問は応答を待つ前に保存します。再起動を挟んだ質問への回答は追加の入力として扱います。計画中は変更を伴うツールを禁止し、`exit_plan_mode` の承認を次の処理段階で反映します。画面を閉じる操作、取り消し、時間切れで承認が成立することはありません。
+- **成果物**　`present` はファイルの存在を確認し、`deliverables/presented` を記録します。取得のたびに現在のアクセス権と保護対象を確認します。読み取りの上限は 64 MiB です。対応する画像、PDF、プレーンテキストは制限付きでプレビューできます。実行ファイルや HTML はダウンロードとして扱います。
+- **変更履歴**　実際のファイル変更を記録し、再起動後も参照できるよう差分をターンごとに最大 8 MiB 保存します。上限を超えて参照できない差分には、その旨を表示します。
+
+## タスクの復旧と主な経路
+
+`/execution-tasks` は所有者ごとに重複実行を防ぎ、イベントの取得、取り消し、明示的な再開に対応します。学習や習熟度の確認、サブエージェントへの相談は認証付きの内部接続を使います。再接続では同じタスク ID を使います。中断直前に書き込みが済んでいる可能性があるため、セッションを保持したまま自動再実行を避けます。再開時には所有者とワークスペースを照合します。
+
+| 用途 | 経路 |
+| --- | --- |
+| アカウント | `/account/status`、`/account/login/start`、`/account/login/cancel`、`/account/signout` |
+| モデル、接続、終了 | `/models`、`/probe`、`/routes`、`/assistant`、`/shutdown` |
+| ワークスペース | `/workspaces`、`/workspaces/:id/sessions` |
+| ターン、イベント、取り消し | `/sessions/:id/turn`、`/sessions/:id/events`、`/sessions/:id/cancel` |
+| 権限、質問、承認 | `/sessions/:id/capabilities-state`、`/sessions/:id/questions/:questionId`、`/approvals/:id` |
+| 添付、成果物、差分 | `/sessions/:id/attachments/:id`、`/sessions/:id/deliverables/:seq/files/:index?mode=preview\|download`、`/sessions/:id/changes/:seq/diff/:index` |
+
+イベントのカーソルはセッションの記録に沿って単調に進みます。質問には選択肢の文言、自由記述、明示的な取り消しで応答できます。添付ファイルの取得時には対象セッションに属するかを確認します。
+
+## 依存関係と互換性
+
+DeepSeek Harness は [0.2.1-alpha.2](https://github.com/deepseek-ai/deepseek-harness/commit/d743267388641bc76f17c45ce8b4c231aed1d32c)、Cordis は `4.0.5-alpha.1` に固定し、依存関係を `package-lock.json` に記録しています。[開発版のコミット](https://github.com/deepseek-ai/deepseek-harness/commit/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b)と [0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) を参照し、接続部分に次の変更を取り入れました。
+
+| 参照した変更 | Host での処理 |
+| --- | --- |
+| [空の応答履歴](https://github.com/deepseek-ai/deepseek-harness/commit/a29f5ee1e3d7a00a8a7be53dc6111879231c2b75) | OpenAI 互換の送信用コピーから空の本文と空メッセージを除きます。空白、推論、ツール呼び出し、呼び出し ID が付いた空の結果は残します。 |
+| [ツール引数の検証](https://github.com/deepseek-ai/deepseek-harness/commit/7de67a6fad4bc29047bf9e5acf004dbdb07edf13) | 完成した引数が JSON オブジェクトでない場合は `INVALID_TOOL_ARGUMENTS` を返します。引数の本文を診断に残さず、取り消しとトークン上限を区別します。 |
+| [ログアウト時の取り消し](https://github.com/deepseek-ai/deepseek-harness/commit/1966a5e2bbc18748428ce83c1e4a53e67426ec82) | 公式プラグインの停止処理と連携し、対象アカウントで処理中の通信を取り消します。 |
+| [内部要約](https://github.com/johana425a/mult/commit/bc6dad91565e493046ab074c3b30e9e9828ac40d)と[重複表示](https://github.com/johana425a/mult/commit/8dec083ac54dad73388f4c6ba9c2b717d8e66614) | 内部要約は復旧用に保持し、配信中と確定後の回答から要約に完全一致する冒頭部分を除きます。部分一致の間は判定を保留します。 |
+
+上流の[モデル選択の変更](https://github.com/deepseek-ai/deepseek-harness/commit/b015d18e814c4c43b9cfe925a98ae5de6fe02165)では、各処理の準備前にモデルを確定します。SDK を更新する際には `agent/request` の経路の移行と、保存済みセッションの互換性の検証が必要です。
+
+## ビルドとテスト
+
+公式パッケージの主要なエクスポートと実行時に必要な個別のエクスポートは、固定したソースから esbuild `0.28.2` で再構築します。サブプロセス用の `./runner` には上流の `src/bin.ts` を使います。未使用の Remote/Typert 用メタデータは公式 npm 配布物を保持します。入力、出力、ハッシュは `pinned-source-build.json` で確認できます。[MIT ライセンス](DEEPSEEK-HARNESS-LICENSE.txt)を配布物にも含めてください。
+
+`build_runtime.py` は公開コード、依存関係、ライセンス表示を配置します。Windows 用ランナー、ripgrep、Koffi、PTY の必要なファイルが欠けていると処理を中止します。インストーラーには `harness-state`、プロファイル、認証情報、制御用トークン、セッションログを含めないでください。
+
+実行環境とテストファイルを配置した Windows 版のルートで、次のコマンドを実行します。
+
+```powershell
+& '.\runtime\node\node.exe' --test 'tests\harness-sidecar.test.mjs'
+```
+
+このテストは一時プロファイルと定義済みのモデル応答を使用します。実際のアカウント認証、モデル推論、有料検索は検証対象外です。

@@ -14,9 +14,20 @@ async function fixture() {
   const workspace = {
     async createSession() { const id = 'session-' + (sessions.size + 1); sessions.set(id, { events: [], status: 'idle' }); return { session: { id } }; },
     async events(id, { after_seq = -1 } = {}) { const s = sessions.get(id); return { session: { status: s.status }, events: s.events.filter(e => e.seq > after_seq), next_seq: s.events.length - 1 }; },
-    async turn(id, payload) { const s = sessions.get(id); s.status = 'running'; calls.push({ id, payload }); return { run_id: 'run-' + calls.length, resolved_model: payload.llm_selection }; },
+    async turn(id, payload) {
+      const s = sessions.get(id);
+      s.status = 'running';
+      calls.push({ id, payload });
+      s.run_id = 'run-' + calls.length;
+      return { run_id: s.run_id, resolved_model: payload.llm_selection };
+    },
     async cancel(id) { this.finish(id, 'cancelled'); },
-    finish(id, outcome = 'stop') { const s = sessions.get(id); s.events.push({ seq: s.events.length, type: 'assistant/message', text: 'Synthetic finished output' }); s.events.push({ seq: s.events.length, type: 'turn/end', outcome }); s.status = 'idle'; },
+    finish(id, outcome = 'completed') {
+      const s = sessions.get(id);
+      s.events.push({ seq: s.events.length, run_id: s.run_id, type: 'assistant/message', text: 'テスト用の応答' });
+      s.events.push({ seq: s.events.length, run_id: s.run_id, type: 'turn/end', outcome });
+      s.status = 'idle';
+    },
   };
   const tasks = await createExecutionTasks({ profile, workspaces: workspace, pollMs: 5 });
   return { profile, tasks, workspace, sessions, calls };
@@ -95,6 +106,8 @@ test('completed tasks never expose later conversation events or live answers', a
     await until(()=>f.calls.length===1); f.workspace.finish(f.calls[0].id);
     await until(async()=>(await f.tasks.get(a.task.id,'fixture')).task.status==='completed');
     const before=await f.tasks.get(a.task.id,'fixture');
+    assert.deepEqual(before.events.map(event => event.run_id), ['run-1', 'run-1']);
+    assert.equal(before.task.result, 'テスト用の応答');
     await f.tasks.create({...input,task_key:'b',text:'second'});
     await until(()=>f.calls.length===2); f.workspace.finish(f.calls[1].id);
     const after=await f.tasks.get(a.task.id,'fixture');

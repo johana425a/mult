@@ -157,7 +157,7 @@ async def local_origin(request: Request, call_next):
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and origin and origin not in ALLOWED_ORIGINS:
         return JSONResponse({'detail': 'Changes are accepted only from the local workbench.'}, status_code=403)
     workspace_request = any(request.url.path.startswith('/api/harness/' + prefix)
-                            for prefix in ('workspaces', 'workspace-management', 'sessions', 'approvals'))
+                            for prefix in ('workspaces', 'workspace-management', 'sessions', 'approvals', 'jobs'))
     if (request.url.path.startswith('/api/harness/') and '/internal/' not in request.url.path
             and (request.method not in ('GET', 'HEAD', 'OPTIONS') or workspace_request)
             and request.method != 'OPTIONS' and origin not in ALLOWED_ORIGINS and not signed_delivery):
@@ -660,7 +660,9 @@ async def internal_execution_task_create(request: Request):
     authenticate_service(request)
     body = await workspace_input(request, {'owner', 'native_workspace_id', 'source', 'task_key',
         'text', 'llm_selection', 'source_references', 'parent_task_id', 'continuation_task_id',
-        'conversation_id', 'surface', 'interaction', 'expected_model', 'provider_call_budget'})
+        'conversation_id', 'surface', 'interaction', 'expected_model', 'provider_call_budget', 'workspace_access'})
+    if 'workspace_access' in body and body['workspace_access'] not in ('workspace', 'full'):
+        raise HarnessError('workspace_access_invalid', 'Choose Workspace only or Full computer access.', 422)
     if (not isinstance(body.get('owner'), str) or not isinstance(body.get('native_workspace_id'), str)
             or not isinstance(body.get('text'), str) or not 1 <= len(body['text'].strip()) <= 200000
             or not isinstance(body.get('source'), str) or not 1 <= len(body['source']) <= 100
@@ -674,14 +676,16 @@ async def internal_execution_task_create(request: Request):
 @app.post('/api/harness/internal/execution-tasks/cancel-admission')
 async def internal_execution_task_cancel_admission(request: Request):
     authenticate_service(request)
-    body = await workspace_input(request, {'owner', 'source', 'task_key'})
+    body = await workspace_input(request, {'owner', 'source', 'task_key', 'run_id'})
+    if 'run_id' in body:
+        workspace_identifier(body['run_id'])
     return await harness_bridge().transport.host('POST', '/execution-tasks/cancel-admission', body)
 
 
 @app.post('/api/harness/internal/surface-tools/invoke')
 async def internal_surface_tool(request: Request):
     authenticate_service(request)
-    body = await workspace_input(request, {'owner', 'context_ref', 'surface', 'name', 'arguments', 'call_id', 'operation'})
+    body = await workspace_input(request, {'owner', 'context_ref', 'surface', 'name', 'arguments', 'call_id', 'operation', 'teaching_ref'})
     if body.get('surface') in {'chat', 'learning', 'reading', 'learning-records'}:
         return await harness_bridge().transport.native_service('POST', 'surface-tools/invoke', body)
     if body.get('surface') in {'openmaic-workbench', 'openmaic-classroom'}:
@@ -725,16 +729,31 @@ async def internal_execution_task_action(request: Request, task_id: str, action:
     authenticate_service(request)
     if action not in {'cancel', 'resume', 'rebind', 'answer'}:
         raise HarnessError('execution_action_invalid', 'Task operation not found.', 404)
-    body = await workspace_input(request, {'owner', 'question_id', 'answers', 'cancel'} if action == 'answer' else {'owner', 'interaction'})
+    body = await workspace_input(request, {'owner', 'question_id', 'answers', 'cancel', 'run_id'}
+                                 if action == 'answer' else {'owner', 'interaction'})
     if not isinstance(body.get('owner'), str):
         raise HarnessError('workspace_input_invalid', 'Invalid task account.', 422)
     body['owner'] = workspace_identifier(body['owner'])
     if action == 'answer':
+        if 'run_id' in body:
+            workspace_identifier(body['run_id'])
         value = await harness_bridge().transport.host('GET', '/execution-tasks/' + workspace_identifier(task_id) + '?' + urlencode({'owner': body['owner']}))
-        session_id = value['task'].get('session_id')
+        task = value['task']
+        # A resume retains the task and session IDs. A delayed answer must
+        # still refer to the run on which this card was presented.
+        if task.get('id') != task_id or ('run_id' in body and task.get('run_id') != body['run_id']):
+            raise HarnessError('execution_run_changed', 'This task has restarted. Reopen its current question.', 409)
+        session_id = task.get('session_id')
         if not session_id:
             raise HarnessError('question_session_missing', 'The task has no active question session.', 409)
-        return await harness_bridge().answer_question(session_id, workspace_identifier(body.get('question_id', '')),
+        # A continued conversation reuses the Host session. A stale reply
+        # must never be delivered to the next task on that session.
+        question_id = workspace_identifier(body.get('question_id', ''))
+        questions = (value.get('capabilities') or {}).get('pending_questions') or []
+        if task.get('status') != 'awaiting_input' or not any(
+                row.get('id') == question_id for row in questions if isinstance(row, dict)):
+            raise HarnessError('question_no_longer_pending', 'This question is no longer waiting for an answer.', 409)
+        return await harness_bridge().answer_question(session_id, question_id,
             answers=body.get('answers'), cancel=body.get('cancel') is True)
     return await harness_bridge().transport.host('POST', '/execution-tasks/' + workspace_identifier(task_id) + '/' + action, body)
 
@@ -792,7 +811,7 @@ async def internal_workspace_directory(workspace_id: str, request: Request, owne
 
 
 def workspace_identifier(value):
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
         raise HarnessError('workspace_identity_invalid', 'Invalid workspace or session ID.', 422)
     return value
 
@@ -879,6 +898,24 @@ async def harness_workspace_session_create(workspace_id: str, request: Request):
     return await harness_bridge().transport.host('POST', '/workspaces/' + workspace_identifier(workspace_id) + '/sessions', body)
 
 
+@app.get('/api/harness/jobs')
+async def harness_jobs(request: Request):
+    filters = {}
+    for key, value in request.query_params.multi_items():
+        if key not in {'session_id', 'task_id', 'run_id'} or key in filters:
+            raise HarnessError('workspace_job_filter_invalid', 'Choose a valid task, run or session.', 422)
+        filters[key] = workspace_identifier(value)
+    return await harness_bridge().transport.host('GET', '/jobs' + ('?' + urlencode(filters) if filters else ''))
+
+
+@app.post('/api/harness/jobs/{job_id}/cancel')
+async def harness_job_cancel(job_id: str, request: Request):
+    body = await workspace_input(request, {'session_id'})
+    session_id = workspace_identifier(body.get('session_id'))
+    return await harness_bridge().transport.host('POST', '/jobs/' + workspace_identifier(job_id) + '/cancel',
+                                                  {'session_id': session_id})
+
+
 @app.get('/api/harness/sessions/{session_id}/events')
 async def harness_workspace_events(session_id: str, after_seq: int = -1):
     if not -1 <= after_seq <= 1000000000:
@@ -898,8 +935,8 @@ async def harness_workspace_turn(session_id: str, request: Request):
 
 
 @app.get('/api/harness/sessions/{session_id}/capabilities-state')
-async def harness_capability_state(session_id: str):
-    return await harness_bridge().capability_state(workspace_identifier(session_id))
+async def harness_capability_state(session_id: str, poll: bool = False):
+    return await harness_bridge().capability_state(workspace_identifier(session_id), poll=poll)
 
 
 @app.post('/api/harness/sessions/{session_id}/questions/{question_id}')
@@ -951,8 +988,10 @@ async def harness_workspace_attachment(session_id: str, attachment_id: str):
 
 @app.post('/api/harness/sessions/{session_id}/cancel')
 async def harness_workspace_cancel(session_id: str, request: Request):
-    await workspace_input(request, set())
-    return await harness_bridge().transport.host('POST', '/sessions/' + workspace_identifier(session_id) + '/cancel', {})
+    body = await workspace_input(request, {'run_id'})
+    if 'run_id' in body:
+        workspace_identifier(body['run_id'])
+    return await harness_bridge().transport.host('POST', '/sessions/' + workspace_identifier(session_id) + '/cancel', body)
 
 
 @app.post('/api/harness/approvals/{approval_id}')

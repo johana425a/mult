@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from storage_paths import assert_plain_path
 
 ALLOWED_TARGETS = ('runtime/desktop/', 'runtime/harness/', 'integration/harness/', 'desktop/', 'portal/')
-ALLOWED_FILES = {'scripts/harness_runtime.py', 'scripts/desktop_runtime.py', 'scripts/portal_runtime.py',
+ALLOWED_FILES = {*build.LIFECYCLE_FILES,
                  'scripts/installation_identity.py',
                  'integration/harness_bridge.py',
                  'installer/Start-DeepSteam.ps1', 'installer/Stop-DeepSteam.ps1',

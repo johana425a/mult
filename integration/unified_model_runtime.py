@@ -6,7 +6,7 @@ keys/endpoints, and a lost lease is an explicit error rather than a new default.
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from copy import deepcopy
 from dataclasses import dataclass
 import hmac
@@ -62,7 +62,7 @@ class UnifiedModelRuntime:
         snapshot['image_verification'] = evidence
         return config, concrete, snapshot
 
-    def freeze(self, selection=None, surface='chat', model_snapshot=None):
+    def freeze(self, selection=None, surface='chat', model_snapshot=None, *, prefer_harness=False):
         from deeptutor.multi_user.context import get_current_user
         if model_snapshot is not None:
             if not isinstance(model_snapshot, dict) or not isinstance(model_snapshot.get('selection'), dict) or not isinstance(model_snapshot.get('resolved_model'), dict):
@@ -75,6 +75,24 @@ class UnifiedModelRuntime:
                 raise HTTPException(409, {'code': 'model_configuration_changed',
                     'message': 'The saved task model configuration changed. Select a model explicitly and restart the task.'})
             snapshot['selection_source'] = previous.get('selection_source', 'override')
+        if prefer_harness and surface == 'workspace' and str(config.model).startswith('dsroute_'):
+            # DeepSteam: the official agent can use its own account/key adapter.
+            # Return the local route guard only to the authenticated portal.
+            # The portal must match the saved route and account before dispatch.
+            from integration.harness_bridge import GATEWAY
+            base_url = str(config.base_url or '').rstrip('/')
+            if (concrete.get('profile_id') != 'deepsteam-harness-' + config.model
+                    or concrete.get('model_id') != config.model
+                    or base_url != GATEWAY + '/v1'
+                    or str(config.effective_url or base_url).rstrip('/') != base_url
+                    or config.extra_headers or not config.get_api_key()):
+                raise HTTPException(409, {'code': 'model_configuration_changed',
+                    'message': 'The managed connection no longer matches this installation.'})
+            return {'selection': dict(concrete), 'resolved_model': deepcopy(snapshot),
+                    'harness_route': {'route_id': config.model, 'base_url': base_url,
+                                      'guard': config.get_api_key()},
+                    'provider': {k: snapshot[k] for k in ('context_window', 'max_output_tokens',
+                                                        'context_window_source') if k in snapshot}}
         now = time.monotonic()
         self.leases = {key: lease for key, lease in self.leases.items() if now - lease.created < 86400}
         if len(self.leases) >= 1024:
@@ -175,14 +193,15 @@ class UnifiedModelRuntime:
     async def invoke(self, lease, body, *, on_content=None, on_reasoning=None):
         from deeptutor.multi_user.context import set_current_user, reset_current_user
         from deeptutor.services.llm.config import set_scoped_llm_config, reset_scoped_llm_config
-        from deeptutor.services.llm.provider_factory import get_runtime_provider
+        from deeptutor.services.llm.provider_factory import borrow_runtime_provider
         from deeptutor.services.llm.metrics import TurnUsage, current_usage
         config = lease.config
         user_token = set_current_user(lease.user)
         config_token = set_scoped_llm_config(config)
         usage_token = current_usage.set(TurnUsage(source='deepsteam-' + lease.surface))
         try:
-            provider = (self.provider_factory or get_runtime_provider)(config)
+            provider_scope = (nullcontext(self.provider_factory(config)) if self.provider_factory
+                              else borrow_runtime_provider(config))
             maximum = body.get('max_completion_tokens', body.get('max_tokens'))
             if maximum is None:
                 # An omitted budget used to become 4096, and the DeepSeek API
@@ -204,7 +223,8 @@ class UnifiedModelRuntime:
                     on_content_delta=content, on_reasoning_delta=reasoning,
                     allow_image_fallback=False, retry_delays=(),
                     **{field: body[field] for field in ('response_format', 'stop', 'parallel_tool_calls') if field in body})
-            return await invoke_with_recovery(request,on_content=on_content,on_reasoning=on_reasoning)
+            with provider_scope as provider:
+                return await invoke_with_recovery(request,on_content=on_content,on_reasoning=on_reasoning)
         finally:
             current_usage.reset(usage_token)
             reset_scoped_llm_config(config_token)
@@ -332,18 +352,36 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
     async def reuse_managed_image_probe(request: Request):
         authenticate(request)
         from integration.model_image_verification import default_registry
-        body = await body_of(request, ('llm_selection', 'expected_configuration_revision', 'route_id', 'model', 'verified'))
-        config, selection, snapshot = runtime.resolve(body.get('llm_selection'))
+        body = await body_of(request, ('llm_selection', 'expected_configuration_revision', 'route_id', 'model', 'verified', 'execution_id'))
+        execution_id = body.get('execution_id')
+        if execution_id is not None:
+            # A workspace turn already owns a concrete model and credential.
+            # Import the proof for that lease, never a fresh catalog selection.
+            if not isinstance(execution_id, str) or not execution_id:
+                raise HTTPException(422, 'Invalid model execution')
+            lease = runtime.lease(execution_id)
+            if lease.selection != body.get('llm_selection'):
+                raise HTTPException(409, {'code': 'managed_image_probe_identity_mismatch'})
+            config, selection, snapshot = lease.config, lease.selection, lease.snapshot
+        else:
+            config, selection, snapshot = runtime.resolve(body.get('llm_selection'))
         # Only installation-owned dsroute connections can import an already-real
         # managed probe. General API/Codex support is never upgraded from a flag.
         if (body.get('verified') is not True or not str(config.model).startswith('dsroute_')
                 or body.get('route_id') != config.model or body.get('model') != snapshot['model']
                 or body.get('expected_configuration_revision') != snapshot['configuration_revision']):
             raise HTTPException(409, {'code': 'managed_image_probe_identity_mismatch'})
-        evidence = (runtime.image_registry or default_registry()).record(config, snapshot, True, source='managed_real_probe')
-        snapshot['capabilities']['vision_verified'] = True
+        registry = runtime.image_registry or default_registry()
+        evidence = registry.status(config, snapshot)
+        # A later explicit probe takes precedence, including a negative result.
+        if evidence.get('status') == 'not_verified' and not evidence.get('checked_at'):
+            evidence = registry.record(config, snapshot, True, source='managed_real_probe')
+        snapshot['capabilities']['vision_verified'] = evidence.get('verified') is True
+        snapshot['capabilities']['vision'] = evidence.get('supported') is True
         snapshot['image_verification'] = evidence
-        return {'selection': selection, 'resolved_model': snapshot, 'image_verification': evidence, 'available': True}
+        if execution_id is not None:
+            return runtime.execution(execution_id)
+        return {'selection': selection, 'resolved_model': snapshot, 'image_verification': evidence, 'available': evidence.get('verified') is True}
 
     @app.put('/api/contest/models/default', dependencies=[Depends(require_auth)])
     async def choose_default(request: Request):
@@ -384,7 +422,7 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
     @app.post('/api/contest/internal/model-executions')
     async def freeze(request: Request):
         authenticate(request)
-        body = await body_of(request, ('llm_selection', 'surface', 'execution_id', 'model_snapshot', 'legacy_provider'))
+        body = await body_of(request, ('llm_selection', 'surface', 'execution_id', 'model_snapshot', 'legacy_provider', 'prefer_harness'))
         if body.get('execution_id'):
             try:
                 return runtime.execution(body['execution_id'])
@@ -394,7 +432,8 @@ def install_unified_model_routes(app, authenticate, *, runtime=None):
         selection = body.get('llm_selection')
         if body.get('legacy_provider'):
             selection = materialize_legacy_provider(body['legacy_provider'])
-        return runtime.freeze(selection, body.get('surface', 'classroom'), body.get('model_snapshot'))
+        return runtime.freeze(selection, body.get('surface', 'classroom'), body.get('model_snapshot'),
+                              prefer_harness=body.get('prefer_harness') is True)
 
     @app.post('/api/contest/internal/model-resolution')
     async def internal_preview(request: Request):

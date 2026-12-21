@@ -25,6 +25,7 @@ turn share one filesystem pass, matching how the other capabilities bind.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import re
 from typing import Any
 
@@ -99,12 +100,18 @@ def setup_gaps() -> tuple[SetupGap, ...]:
             )
         )
     if not _has_selection("catalog.search"):
+        # The standalone catalog says nothing about an official Harness
+        # account's native web_search tool, which is resolved per turn.
+        harness = os.environ.get("DEEPSTEAM_HARNESS_CORE") == "1"
         gaps.append(
             SetupGap(
                 key="catalog.search",
                 area="models",
-                summary="No web search provider is selected.",
-                remedy="Web search is unavailable until one is configured.",
+                summary=("No standalone search provider is selected." if harness
+                         else "No web search provider is selected."),
+                remedy=("Chat search is managed separately by Harness. Check the current "
+                        "web_search tool and its result before reporting availability."
+                        if harness else "Web search is unavailable until one is configured."),
             )
         )
 
@@ -181,6 +188,10 @@ def message_signals_setup(message: str) -> bool:
 
 def _intro_pending(context: UnifiedContext) -> bool:
     """First-run offer: a real gap, a fresh conversation, and not yet offered."""
+    # DeepSteam has its own setup screen. Keep configuration tools available
+    # on explicit requests without inserting setup suggestions into task replies.
+    if os.environ.get("DEEPSTEAM_HARNESS_CORE") == "1":
+        return False
     if context.conversation_history:
         return False
     try:

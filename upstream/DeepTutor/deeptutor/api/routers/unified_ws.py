@@ -21,6 +21,7 @@ from deeptutor.api.contracts.turn_protocol import (
     StartTurnCommand,
 )
 from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.reading.source_revision import ReadingRevisionConflict
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -226,9 +227,9 @@ async def unified_websocket(ws: WebSocket) -> None:
                             if key not in {"type", "protocol_version"}
                         }
                     )
-                except (RuntimeError, WorkspaceError) as exc:
+                except (RuntimeError, WorkspaceError, ReadingRevisionConflict, ValidationError) as exc:
                     await send_error(
-                        str(exc),
+                        "Invalid chat request." if isinstance(exc, ValidationError) else str(exc),
                         error_code="start_turn_rejected",
                         session_id=str(msg.get("session_id") or ""),
                         terminal=True,
@@ -312,6 +313,7 @@ async def unified_websocket(ws: WebSocket) -> None:
                     turn_id,
                     text=str(text) if text is not None else None,
                     answers=_clean_answers(msg.get("answers")),
+                    waiting_version=msg.get("waiting_version"),
                     command_id=str(msg["command_id"]),
                 )
                 if not accepted:
@@ -333,9 +335,11 @@ async def unified_websocket(ws: WebSocket) -> None:
                 overrides = msg.get("overrides") if isinstance(msg.get("overrides"), dict) else None
                 try:
                     _, turn = await turns.regenerate_last_turn(session_id, overrides=overrides)
-                except (RuntimeError, WorkspaceError) as exc:
+                except (RuntimeError, WorkspaceError, ReadingRevisionConflict, ValidationError) as exc:
+                    # A stale video reference or invalid stored override is a
+                    # rejected turn. Keep this socket and its other streams live.
                     await send_error(
-                        str(exc),
+                        "Invalid retry settings." if isinstance(exc, ValidationError) else str(exc),
                         error_code="regenerate_rejected",
                         session_id=session_id,
                         terminal=True,

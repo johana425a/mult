@@ -1,11 +1,22 @@
-# r11 focused regressions
+# r11 の回帰テスト
 
-These scripts are components, not a release authorization. The required unified
-runner and fail-closed candidate promotion are documented in
-[release-gate.md](../../docs/release-gate.md). It also includes model adapters,
-real provider calls, personalized learning, generation and fullscreen checks.
+ここでは各機能を個別に確認します。公開の判断に必要なモデル接続、個別学習、教材の生成、全画面表示、候補版のインストールなどの確認手順は[公開前の確認項目](../../docs/release-gate.md)にあります。
 
-Run from the repository root. These tests make no paid model calls. Node.js must support TypeScript type stripping for `test_prefetch_refill.mjs`; the paired runtime used Node 24. Use the Python version/dependencies required by DeepTutor for the pipeline contract test.
+## デスクトップ版の会話と操作権限
+
+リポジトリのルートから、作業スペースの範囲、処理の追跡、通信と実行ポリシーを確認できます。
+
+```powershell
+node --test tests/followup-task-polling.test.mjs tests/management-scope.test.mjs desktop/policy.test.cjs desktop/transport.test.cjs integration/harness/test/execution_tasks.test.mjs
+```
+
+ソースのみの環境では、インストール済みの実行環境を必要とする項目がスキップされます。明示的に `--runtime` を指定した場合は、対象の実行環境が必要です。
+
+Python の会話復旧と権限のテストには、`tests/test_threeway_*.py`、`tests/test_cross_session.py`、`tests/test_followup_replay.py`、`tests/test_harness_admission.py`、`tests/test_companion_wait.py`、`tests/test_workspace_jobs.py`、`tests/test_management_mastery.py` があります。DeepTutor の依存関係を用意し、対象のソースを優先して読み込んでください。
+
+## 画面と生成結果
+
+以下のテストは有料モデルを呼び出しません。TypeScript の型を取り除いて実行できる Node.js が必要です。既存の検証環境では Node.js 24 を使用しました。
 
 ```powershell
 node tests/r11/test_prefetch_refill.mjs
@@ -16,32 +27,19 @@ node tests/r11/test_semantic_slide_layout.mjs
 node tests/r11/test_table_layout.mjs
 ```
 
-- Prefetch: pure source scheduler, bounded concurrency, order, ready-buffer refill, failure and cancellation.
-- Sidebar: React/JSDOM exercise against the published retained-state source. Install the DeepTutor web dependencies first. `DEEPSTEAM_WEB_TEST_DEPENDENCIES` can explicitly name an existing web `package.json` for dependency reuse; it does not replace the tested sidebar implementation.
-- Result contract: imports this checkout's DeepTutor pipeline and mocks only the Harness outcome. Checks authoritative result, suppression, failure, surface identity and cancellation.
-- Layout: build `@openmaic/generation` and its workspace dependencies first. Tests default to this checkout's `dist/index.js`. `DEEPSTEAM_GENERATION_DIST` can select a separately built source-matched generation package; disclose that reuse and verify source parity when reporting results.
+- 先読みでは並列数の上限、順序、準備済みデータの補充、失敗、中止を確認します。
+- サイドバーでは React と JSDOM を使って表示状態の保持を確認します。DeepTutor のウェブ依存関係を用意してください。`DEEPSTEAM_WEB_TEST_DEPENDENCIES` に既存の `package.json` を指定すると依存関係を再利用できます。検査対象の実装にはこのブランチのものを使います。
+- 結果の受け渡しでは、このブランチの DeepTutor を読み込み、Harness の応答だけを模擬します。結果の確定、表示の抑制、失敗、画面の識別、中止を確認します。
+- レイアウトの確認では `@openmaic/generation` とその依存関係を先にビルドします。標準ではこのブランチの `dist/index.js` を読み込みます。`DEEPSTEAM_GENERATION_DIST` を使って成果物を再利用した場合は、ソースの一致を確認して記録してください。
 
-`test_native_compact_draft.mjs <file>` and `test_chart_label_layout.mjs <directory>` are optional replays of consented retained drafts. Their private input data is intentionally excluded. The directory variant expects the three draft filenames listed in the test. They are not required clean-checkout synthetic tests and should not be reported as run without those fixtures.
+`test_native_compact_draft.mjs <file>` と `test_chart_label_layout.mjs <directory>` は、利用許可を得た下書きを再生する任意のテストです。後者にはテスト内で指定された 3 ファイルが必要です。入力データは同梱していません。
 
-Use `python scripts/verify_public_source.py` for publication-integrity checks. It verifies the manifest and public defaults without reading private configuration. Generated `dist`, dependencies and local results must remain outside the public source manifest.
+## 設計レビュー
 
-## Architecture review regressions
+`run_review_checks.py` は 10 グループの終了コードと所要時間を記録します。必要な依存関係の版をそろえてから実行してください。`DEEPSTEAM_TEST_PYTHON` と `DEEPSTEAM_TEST_NODE` を省略すると、現在の Python と PATH 上の Node.js を使います。クラウドモデルへの接続は行いません。
 
-`run_review_checks.py` orchestrates the ten review groups and records individual
-exit codes and timings. Use `DEEPSTEAM_TEST_PYTHON` and `DEEPSTEAM_TEST_NODE` to
-select staged runtimes; otherwise the current Python and PATH Node are used.
-Install the repository-pinned dependencies first. The runner does not claim a
-clean full-application build and does not access a cloud model.
+インストーラーのグループには `runtime/review-build/InstallerReviewTests.exe` が必要です。`installer/DeepSteamSetup.cs` と `InstallerReviewTests.cs` を使い、`DEEPSTEAM_REVIEW_TEST` を定義してテストクラスを起動点にします。障害注入の処理は製品版から除外されます。必ず使い捨ての複製と一時的な登録先で実行し、使用中のインストール先を指定しないでください。
 
-The installer group requires `runtime/review-build/InstallerReviewTests.exe`,
-compiled from `installer/DeepSteamSetup.cs` plus `InstallerReviewTests.cs`, with
-`DEEPSTEAM_REVIEW_TEST` defined and the test class as the entry point. Fault hooks
-are excluded from the production updater. This group creates only disposable
-installation copies and temporary ownership registrations; never point it at
-an existing installation.
+修復と更新のテストは実際の書き換え時に補助プロセスを停止します。ほかに読書位置、生成物の中身、実行と記録の整合性、タスクとスナップショットの寿命、OpenMAIC の教師設定を確認します。模擬応答と実際のモデルを使った結果は分けて記録してください。
 
-Repair/upgrade tests kill helper processes at actual mutation boundaries. Other
-groups cover reading cursors, nonempty artifact gates, native execution/record
-contracts, Harness task/operation/snapshot lifecycles and OpenMAIC teacher
-adaptation. Their mock provider responses remain distinct from the installed
-real-model acceptance linked in the review report.
+公開ファイルの照合には `python scripts/verify_public_source.py` を使用します。生成済みの `dist`、依存関係の実体、ローカルの検査結果は公開対象から外してください。
