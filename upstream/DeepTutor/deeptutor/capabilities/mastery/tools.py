@@ -2372,9 +2372,8 @@ class MasteryPathsTool(BaseTool):
                 "active_path_id": active,
                 "paths": paths,
                 "instruction": (
-                    "Switch with mastery_switch(path_id=...); every later call "
-                    "in the turn — including ones issued alongside it — then "
-                    "acts on the new path. Call mastery_status after switching."
+                    "Switch with mastery_switch(path_id=...) alone. In DeepSteam a "
+                    "path change ends this turn. Check mastery_status on the next turn."
                 ),
             },
             meta_key="mastery_paths",
@@ -2435,9 +2434,8 @@ class MasterySwitchTool(BaseTool):
                 "previous_path_id": previous,
                 "active_path_id": active,
                 "instruction": (
-                    "This conversation now follows that path, on this turn and "
-                    "later ones — anything else you called in this round acted "
-                    "on it too. Call mastery_status to see where it stands."
+                    "This conversation now follows that path. If it changed, "
+                    "DeepSteam will load its materials on the next turn."
                 ),
             },
             meta_key="mastery_switch",

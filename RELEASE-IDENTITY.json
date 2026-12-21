@@ -1,20 +1,16 @@
 {
   "product": "DeepSteam",
-  "version": "2026.10.19-r11.6-settings",
-  "edition": "windows-standalone-zh-candidate",
+  "version": "2026.12.21-r11.6",
+  "edition": "public-source",
   "source_repository": "https://github.com/johana425a/mult",
-  "source_base_commit": "1e3e6cacb037100a53262e9521c2b87f76ca2b4b",
-  "earlier_recovery_checkout": "05c1fbdfe9456837554c990f5244bcaf03fc6fc3",
-  "publication_date": null,
-  "candidate_date": "2026-10-30",
-  "release_status": "candidate_not_accepted",
+  "source_base_commit": "51df55f068b58e95d47c6fb04ed560955cac1115",
+  "publication_date": "2026-12-21",
+  "release_status": "source_only",
   "execution_core": "official-harness",
-  "paired_installed_version": null,
+  "paired_installed_version": "2026.10.19-r11.6-settings",
   "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
-  "default_language": "zh",
+  "default_language": "en",
   "source_default_language": "en",
-  "installer_language": "zh-CN",
-  "paired_local_language": "zh",
   "timezone_policy": "runtime_local",
   "upstream": {
     "DeepTutor": {
@@ -41,8 +37,7 @@
   "source_provenance": "docs/source-provenance.md",
   "validation": "docs/validation.md",
   "known_issues": "docs/project-status.md",
-  "packaging_note": "docs/release-r11.6-settings.md",
-  "repackaged_patch": "r11.6.8-settings",
-  "new_functional_tests_requested": false,
-  "full_release_acceptance_completed": false
+  "packaging_note": "RELEASE.md",
+  "full_release_acceptance_completed": false,
+  "documentation_language": "ja"
 }

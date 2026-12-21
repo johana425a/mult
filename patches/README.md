@@ -1,30 +1,14 @@
-# Historical standalone patches
+# 旧デスクトップ版の修正履歴
 
-This directory preserves the available October 15-16 patch sources from the
-previous standalone branch. Current canonical implementations and r11 status are
-documented in [source provenance](../docs/source-provenance.md) and
-[project status](../docs/project-status.md). These files are historical repair
-inputs, not a prescription to apply every old patch to the current release.
+ここには 2026 年 10 月 15 日と 16 日に使用した修正用ソースを保存しています。現在の実装と残っている課題については、[ソースの由来](../docs/source-provenance.md)と[対応状況](../docs/project-status.md)をご覧ください。
 
-Some earlier native UI changes targeted compiled Next.js chunks because their
-matching source was unavailable. The repair process copied a build, checked
-unique anchors and syntax, renamed changed chunks and references, then changed
-the runtime build pointer while retaining the previous build for rollback.
-That gap is still relevant to full source reproducibility.
-
-| Historical folder | Original purpose |
+| フォルダー | 当時の修正内容 |
 | --- | --- |
-| `20261015-sidebar-workspace/` | Add workspace folder selection to the sidebar |
-| `20261015-ui-refresh/` | Colors, typography, panels, focus states and provider icons |
-| `20261015-providers/` | Additional provider descriptors and runtime locale detection |
-| `20261016-installer-mark/` | Earlier installed-program registration helper |
+| `20261015-sidebar-workspace/` | サイドバーから作業フォルダーを選択する機能 |
+| `20261015-ui-refresh/` | 配色、文字、パネル、フォーカス表示、接続先のアイコン |
+| `20261015-providers/` | 接続先の追加と実行時の言語設定の検出 |
+| `20261016-installer-mark/` | インストール済みアプリの登録処理 |
 
-The r11 Harness host now supports authorized application-code access and staged,
-verified, reversible repairs; the older blanket statement that it cannot modify
-the application is no longer the current architecture. Credential and ownership
-boundaries still apply. Never replay a historical compiled patch into a different
-build without verifying its exact anchors and retaining a rollback copy.
+当時の一部の画面には対応するソースがなく、生成済みの Next.js ファイルを修正しました。対象のビルドを複製し、置換位置が一意であることと構文を確認して、ファイル名と参照先を更新しました。切り替え前のビルドは復旧用に保存しました。このため、ソースだけで当時のインストール状態を完全に再現できるかは未確認です。
 
-Use the current installer and its ownership-aware registration/uninstall workflow
-for a new distribution. Old patch records do not establish that a clean source
-checkout reproduces the complete installed application.
+現在の Harness は権限を確認したうえでアプリのコードにアクセスし、変更を段階的に検証して元に戻せます。認証情報と所有権に関する制限は引き続き適用されます。異なるビルドに過去の修正を適用するときは、必ず対象を照合して復旧用の複製を確保してください。新規配布時には現行のインストーラーと、所有権を検査する登録・削除の手順を使ってください。

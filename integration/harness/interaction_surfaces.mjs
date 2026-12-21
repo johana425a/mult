@@ -55,8 +55,13 @@ export async function createInteractionSurfaces(ctx, options) {
     if (loaded?.schema !== 1 || !loaded.questions || !loaded.changes) throw error('INTERACTION_STATE_INVALID', 503);
     journal = loaded;
   } catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
+  // Authorization is valid only while the original tool invocation waits.
+  // Never turn a late approval into an ordinary user follow-up.
+  const consent = record => record.questions?.some(q =>
+    q.id === 'terminal_permission' || q.id === 'desktop_permission');
   for (const question of Object.values(journal.questions)) {
     if (question.status === 'open') question.status = 'continued';
+    if (question.status === 'continued' && consent(question)) question.status = 'cancelled';
   }
   const liveQuestions = new Map();
   let writes = Promise.resolve();
@@ -69,6 +74,19 @@ export async function createInteractionSurfaces(ctx, options) {
     });
     writes = operation.catch(() => {}); return operation;
   };
+  let questionCancelled = () => false;
+  const stopped = record => questionCancelled(record.session_id,
+    record.binding ?? options.workspaces.questionBinding?.(record.session_id, record.seq));
+  async function discardQuestions(matches) {
+    let changed = false;
+    for (const record of Object.values(journal.questions)) {
+      if (!['open', 'continued'].includes(record.status) || !matches(record)) continue;
+      record.status = 'cancelled'; record.updated_at = now(); changed = true;
+      liveQuestions.get(record.id)?.finish(undefined, new UserQuestionError('The user stopped the turn.', 'ASK_CANCELLED'));
+    }
+    if (changed) await save();
+  }
+  ctx.on('deepsteam/questions-cancel', sessionId => discardQuestions(record => record.session_id === sessionId));
   const protectedPaths = [options.profile, ...(options.protectedPaths ?? []),
     ...['.dsh', '.codex', '.ssh', '.claude', '.gemini', '.aws', '.azure', '.kube'].map(path => join(homedir(), path)),
     join(homedir(), 'AppData', 'Roaming', 'Claude'), join(homedir(), 'AppData', 'Local', 'Claude')];
@@ -110,7 +128,16 @@ export async function createInteractionSurfaces(ctx, options) {
   // credentials are checked; a request without a selected route reports its
   // precise configuration error, never guessed search results.
   const registeredSearch = { id: 'deepseek-official', available: () => true,
-    search: (request, signal) => searchProvider.search(request, signal) };
+    async search(request, signal) {
+      const current = options.requestSignal?.(searchRoute().kind, signal) ?? signal;
+      try { return await searchProvider.search(request, current); }
+      catch (cause) {
+        if (!signal?.aborted && current?.reason?.code === 'ACCOUNT_SIGN_IN_REQUIRED') {
+          throw new WebError('Sign in to DeepSeek again to search.', 'WEB_PROVIDER_ERROR');
+        }
+        throw cause;
+      }
+    } };
   ctx.web.registerSearchProvider(registeredSearch);
   await ctx.plugin(WebTools, { searchMaxQueries: 4, searchMaxResults: 8, fetchMaxOutputChars: 100_000 });
 
@@ -145,13 +172,18 @@ export async function createInteractionSurfaces(ctx, options) {
       ?? agent.session.snapshotEvents().findLast(event => event.type === 'tool/call')?.data.callId;
     if (!callId) throw error('QUESTION_IDENTITY_MISSING');
     if (!Array.isArray(request.questions) || request.questions.length < 1 || request.questions.length > 16) throw error('QUESTION_BATCH_INVALID', 422);
-    let record = Object.values(journal.questions).find(item => item.session_id === agent.id && item.call_id === callId);
+    const seq = agent.session.snapshotEvents().findLast(event => event.type === 'tool/call' && event.data.callId === callId)?.seq ?? agent.session.seq;
+    let record = Object.values(journal.questions).find(item => item.session_id === agent.id && item.call_id === callId
+      && item.seq === seq && item.status === 'continued');
     record ??= { id: 'question_' + randomUUID().replaceAll('-', ''), session_id: agent.id,
-      seq: agent.session.seq,
+      seq,
       call_id: callId, tool_name: request.questions.some(item => item.intent?.kind === 'plan-review') ? 'exit_plan_mode' : 'ask_user_question',
       questions: clone(request.questions), status: 'open', created_at: now() };
+    record.binding ??= options.workspaces.questionBinding?.(agent.id, seq);
     journal.questions[record.id] = record; record.status = 'open';
+    if (stopped(record)) record.status = 'cancelled';
     await save();
+    if (record.status === 'cancelled' || stopped(record)) throw new UserQuestionError('The user stopped the turn.', 'ASK_CANCELLED');
     return new Promise((resolve, reject) => {
       let finished = false;
       const close = (value, cause) => {
@@ -162,7 +194,7 @@ export async function createInteractionSurfaces(ctx, options) {
       const abort = () => {
         // Preserve the question after a process/foreground wait interruption.
         // A user cancellation uses answer() below and records cancelled.
-        if (record.status === 'open') record.status = 'continued';
+        if (record.status === 'open') record.status = consent(record) ? 'cancelled' : 'continued';
         // The timed/turn signal has already ended the foreground wait. Late
         // replies must become a new human message, not resolve that old call.
         liveQuestions.delete(record.id);
@@ -205,21 +237,33 @@ export async function createInteractionSurfaces(ctx, options) {
     captureJobs.add(job); job.catch(() => {}).finally(() => captureJobs.delete(job));
   }, { global: true });
 
-  async function webStatus(agent) {
-    let eligible = false;
+  async function webStatus(agent, taskPoll) {
+    let eligible = options.workspaces.searchEligible?.(agent.id) === true;
     // This metadata request does not make a model/search call. It resolves the
     // session's explicit selection and only reports a masked availability state.
-    const wire = (await options.workspaces.events(agent.id, { after_seq: 1000000000 })).session;
-    try { eligible = (await options.resolveWorkspaceSearchStatus?.(wire.llm_selection ?? null))?.eligible === true; }
-    catch { /* A missing model connection does not disable anonymous fetch. */ }
+    // Polling an execution every 250ms must not reenter the portal, reload
+    // the catalog and decrypt the account grant on every chunk.
+    if (!taskPoll) {
+      const wire = (await options.workspaces.events(agent.id, { after_seq: 1000000000 })).session;
+      try { eligible = (await options.resolveWorkspaceSearchStatus?.(wire.llm_selection ?? null))?.eligible === true; }
+      catch { eligible = false; }
+    }
     return { fetch: { status: 'ready', provider: 'http' }, search: { status: eligible ? 'ready' : 'configuration_required',
       provider: 'deepseek-official', consumes_model_quota: true,
       ...(eligible ? {} : { message: 'Select a verified DeepSeek connection for native web search. Public webpage fetch is already available.' }) } };
   }
   const surface = {
+    async discardCancelledQuestions(check) {
+      questionCancelled = check;
+      await discardQuestions(stopped);
+    },
     async state(sessionId, bounds = {}) {
       const agent = await agentFor(sessionId);
-      await Promise.allSettled([...captureJobs]);
+      // The standalone response panel polls during model steps. Waiting for
+      // unrelated diffs, re-reading every snapshot and resolving a search
+      // credential on each poll would stall pending questions in long sessions.
+      const panel = bounds.panel_poll === true;
+      if (!panel) await Promise.allSettled([...captureJobs]);
       const all = agent.session.snapshotEvents();
       const within = seq => seq > (bounds.after_seq ?? -1) && seq <= (bounds.before_seq ?? Infinity);
       const events = all.filter(event => within(event.seq));
@@ -228,11 +272,17 @@ export async function createInteractionSurfaces(ctx, options) {
       // recovered/continued questions intentionally have no live waiter.
       const questions = Object.values(journal.questions).filter(item => item.session_id === sessionId
         && bounds.active !== false && within(item.seq ?? all.find(event=>event.type==='tool/call' && event.data.callId===item.call_id)?.seq ?? -1)
-        && (item.status === 'continued' || item.status === 'open' && liveQuestions.has(item.id)));
+        && (item.status === 'continued' || item.status === 'open' && liveQuestions.has(item.id))
+        && !stopped(item)).map(({binding, ...item}) => item);
       const deliveries = [];
       for (const event of events.filter(event => event.type === 'deliverables/presented')) {
         const files = [];
         for (const [index,file] of event.data.files.entries()) {
+          if (panel) {
+            // Download and preview revalidate the immutable snapshot on demand.
+            files.push({ ...file, available:null, bytes:null, mime_type:mime(file.path) });
+            continue;
+          }
           let available = false, size = null;
           try { const result = await options.workspaces.deliveredFile(sessionId,event.seq,index); available = true; size = result.file.size_bytes; } catch {}
           files.push({ ...file, available, bytes: size, mime_type: mime(file.path) });
@@ -242,17 +292,20 @@ export async function createInteractionSurfaces(ctx, options) {
       return { session_id: sessionId, plan: bounds.active === false ? null : { ...ctx.planMode.get(agent), readonly: true },
         pending_questions: clone(questions), deliverables: deliveries,
         workspace_changes: Object.values(journal.changes).filter(item => item.session_id === sessionId && within(item.seq)).map(({ diffs, ...item }) => clone(item)),
-        web: bounds.active === false ? null : await webStatus(agent) };
+        web: panel || bounds.active === false ? null : await webStatus(agent, bounds.task_poll) };
     },
     async answer(sessionId, questionId, input) {
+      await options.workspaces.assertInteractive?.(sessionId);
       const agent = await agentFor(sessionId); const record = journal.questions[questionId];
-      if (!record || record.session_id !== sessionId || !['open', 'continued'].includes(record.status)) throw error('QUESTION_STALE');
+      if (!record || record.session_id !== sessionId || !['open', 'continued'].includes(record.status) || stopped(record)) throw error('QUESTION_STALE');
       const answer = input.cancel === true ? null : validateAnswers(record.questions, input.answers);
       const live = liveQuestions.get(questionId);
+      if (!live && consent(record)) throw error('QUESTION_STALE');
       if (input.cancel === true) {
         const previous = clone(record);
         record.status = 'cancelled'; record.updated_at = now();
         try { await save(); } catch (cause) { Object.assign(record, previous); throw cause; }
+        if (stopped(record)) throw error('QUESTION_STALE');
         if (live) live.finish(undefined, new UserQuestionError('The user cancelled this question.', 'ASK_CANCELLED'));
         else agent.followup(createUserMessage({ source: { kind: 'user-question-reply', callId: record.call_id, outcome: 'answered' },
           content: [{ type: 'text', text: JSON.stringify({ kind: 'cancelled_pending_question', callId: record.call_id,
@@ -263,6 +316,9 @@ export async function createInteractionSurfaces(ctx, options) {
         const previous = clone(record);
         record.status = 'answered'; record.answers = answer.answers; record.updated_at = now();
         try { await save(); } catch (cause) { delete record.answers; Object.assign(record, previous); throw cause; }
+        // A stop can race the durable answer write. In particular a restored
+        // card must never start an untracked follow-up on a cancelled task.
+        if (stopped(record)) throw error('QUESTION_STALE');
         if (live) live.finish(answer);
         else {
           const question = record.questions.find(item => item.intent?.kind === 'plan-review');
@@ -281,10 +337,11 @@ export async function createInteractionSurfaces(ctx, options) {
       return { accepted: true, session_id: sessionId, question_id: questionId, cancelled: input.cancel === true };
     },
     async plan(sessionId, active) {
+      await options.workspaces.assertInteractive?.(sessionId);
       if (typeof active !== 'boolean') throw error('PLAN_MODE_INVALID', 422);
       const agent = await agentFor(sessionId);
       if (Object.values(journal.questions).some(item => item.session_id === sessionId && item.tool_name === 'exit_plan_mode'
-          && ['open', 'continued'].includes(item.status))) throw error('PLAN_REVIEW_PENDING');
+           && ['open', 'continued'].includes(item.status) && !stopped(item))) throw error('PLAN_REVIEW_PENDING');
       const outcome = ctx.planMode.set(agent, active); await ctx.sessionPersistence.flush(sessionId);
       return { session_id: sessionId, plan: { ...ctx.planMode.get(agent), readonly: true }, outcome };
     },

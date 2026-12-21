@@ -199,15 +199,8 @@ class TurnApplicationService:
                 done = True
                 tail_possible = self._done_has_tail(event)
             yield event
-        if done:
-            # The turn had already finished before this subscription opened, so
-            # the durable replay above carried its post-DONE events too. Only
-            # bail out once the terminal row confirms that; a turn still marked
-            # running with a DONE in its journal is mid-teardown and its title
-            # may not be written yet.
-            turn = await store.get_turn(turn_id)
-            if not tail_possible or turn is None or str(turn.get("status") or "") != "running":
-                return
+        if done and not tail_possible:
+            return
 
         first_done_at: float | None = time.monotonic() if done else None
         while True:
@@ -233,6 +226,11 @@ class TurnApplicationService:
                 # The turn task publishes its post-turn events before releasing
                 # the lease, so once the lease is gone the tail is complete.
                 if await self.coordinator.get_lease(turn_id) is None:
+                    # A title can land between read_events and lease release.
+                    for event in await store.get_events(turn_id, last_seq):
+                        if int(event.get("seq") or 0) > last_seq:
+                            last_seq = int(event["seq"])
+                            yield event
                     return
                 if now - first_done_at >= self._POST_DONE_MAX_SECONDS:
                     return
@@ -244,9 +242,24 @@ class TurnApplicationService:
                 return
             status = str(turn.get("status") or "")
             if status in {"completed", "failed", "cancelled"}:
-                # A terminal row without DONE can only be legacy data. Keep the
-                # compatibility envelope stable while all new paths journal
-                # DONE before the terminal CAS.
+                # DeepSteam commits the terminal row BEFORE publishing DONE
+                # with the saved message ids. Do not replace that real frame
+                # with an id-less synthetic one while its owner is still live.
+                if first_done_at is None:
+                    first_done_at = time.monotonic()
+                if (await self.coordinator.get_lease(turn_id) is not None
+                        and time.monotonic() - first_done_at < self._POST_DONE_MAX_SECONDS):
+                    await asyncio.sleep(0.05)
+                    continue
+                for event in await store.get_events(turn_id, last_seq):
+                    if int(event.get("seq") or 0) <= last_seq:
+                        continue
+                    last_seq = int(event["seq"])
+                    done = done or event.get("type") == "done"
+                    yield event
+                if done:
+                    return
+                # Legacy and interrupted turns may genuinely lack DONE.
                 metadata = {
                     "status": status,
                     "synthesized": True,
@@ -357,10 +370,12 @@ class TurnApplicationService:
         text: str | None = None,
         *,
         answers: list[dict[str, Any]] | None = None,
+        waiting_version: int | None = None,
         command_id: str | None = None,
     ) -> bool:
         store, _runtime = self._resolve()
-        if await store.get_turn(turn_id) is None:
+        turn = await store.get_turn(turn_id)
+        if turn is None:
             return False
         if await self.coordinator.get_lease(turn_id) is None:
             # Nobody owns the turn: a queued command would never be read. If
@@ -372,13 +387,42 @@ class TurnApplicationService:
             # rejection comes with a terminal state to recover from.
             await self._reap_unowned_live_turn(turn_id)
             return False
-        await self.coordinator.submit_command(
+        # Backport HKUDS/DeepTutor #3452 (59136ce0fb9ad84a6d58324f0bc5c1ba452fc6f8).
+        # A retried command can belong to an earlier question in this turn.
+        commands = await self.coordinator.read_commands(turn_id)
+        if command_id and any(
+            prior.kind == "submit_user_reply"
+            and prior.payload.get("reply_command_id", prior.command_id) == command_id
+            for _, prior in commands
+        ):
+            return True
+        if turn.get("status") != "waiting_input" or any(cmd.kind == "cancel" for _, cmd in commands):
+            return False
+
+        # A stale tab can mint a fresh command ID for the previous card.
+        # Check what it actually saw before claiming the current pause.
+        version = turn["state_version"]
+        if waiting_version is not None and waiting_version != version:
+            return False
+        # The coordinator atomically claims the current question for one tab.
+        pause_id = f"reply:{turn_id}:{version}"
+        accepted = await self.coordinator.submit_command(
             turn_id,
             "submit_user_reply",
-            {"text": text or "", "answers": answers},
-            command_id=command_id,
+            {
+                "text": text or "",
+                "answers": answers,
+                "waiting_version": version,
+                "reply_command_id": command_id,
+            },
+            command_id=pause_id,
         )
-        return True
+        if accepted is not None:
+            return True
+        return bool(command_id) and any(
+            prior.command_id == pause_id and prior.payload.get("reply_command_id") == command_id
+            for _, prior in await self.coordinator.read_commands(turn_id)
+        )
 
     async def _reclaim_unowned_active_turn(self, session_id: str) -> bool:
         """Clear the rows blocking this session that nothing is executing.
@@ -501,10 +545,9 @@ class TurnApplicationService:
         command_id: str | None = None,
     ) -> bool:
         store, _runtime = self._resolve()
-        if (
-            await store.get_turn(turn_id) is None
-            or await self.coordinator.get_lease(turn_id) is None
-        ):
+        turn = await store.get_turn(turn_id)
+        if (not turn or turn.get("status") not in self._ACTIVE_TURN_STATUSES
+                or await self.coordinator.get_lease(turn_id) is None):
             return False
         await self.coordinator.submit_command(
             turn_id,

@@ -1,69 +1,43 @@
-# r11.1 architecture review remediation
+# r11.1 アーキテクチャ審査への対応
 
-Historical first-round evidence. The [r11.3 second-review ledger](second-review-remediation.md)
-records remaining defects, subsequent fixes and narrower current guarantees.
+この文書は第 1 回審査時の記録です。残った問題、追加修正、各項目の保証範囲については [r11.3 の第 2 回審査記録](second-review-remediation.md) を参照してください。
 
-This revision addresses the user-supplied review of the r11 Harness integration.
-The review text is retained privately with SHA-256
-`51653a0134224c9424ea08a9e98967f3b6f46e269729bf5694924f1c9ea7fa2b`.
-Its author/model has not been independently authenticated. Findings were checked
-against source and reproduced locally before changes. The existing five-entry
-Harness architecture is retained.
+r11 で導入した Harness の 5 つの入口を維持し、指摘内容をソースと照合して、問題を再現してから修正しました。審査原文の SHA-256 は `51653a0134224c9424ea08a9e98967f3b6f46e269729bf5694924f1c9ea7fa2b` です。原文は非公開で、作成者と使用モデルは独立に確認できていません。
 
-## Finding disposition
+## 指摘事項ごとの修正と検証範囲
 
-| Review item | Change and evidence | Boundary |
+| 項目 | 修正と検証 | 制約 |
 | --- | --- | --- |
-| 1. Teacher binding | Child admission inherits the parent's owner, workspace, model snapshot and source references; a stable parent ID exists before POST acknowledgement. Adapter regressions change the global selection during a parent run. | Inheritance is tested; this does not replace multi-user classroom authentication. |
-| 2. Cancellation, timeout and transport budget | Teacher and native-child abort signals reach Harness; domain tools use the shared timeout wrapper; configured budgets count actual provider transports. | An absent configured budget is not represented as a finite one. |
-| 3. Pre-followup failure | Attachment processing failures produce a durable failed turn before model invocation. | Old historical incomplete records are not fabricated as successes. |
-| 4. Admission/cancel race | Serialized admission, durable cancellation tombstones and cancel-by-stable-request cover an accepted POST whose reply was lost. Cancellation is checked after asynchronous setup and cascades to children. | An already completed side effect cannot be undone by cancellation. |
-| 5. Restart and operation recovery | Fresh teaching closures can rebind to the same original task with matching owner, workspace, conversation, tool schemas and source identity. Durable operation receipts distinguish completed and uncertain operations. | Completed calls with the same operation ID are reused. Arbitrary newly invented tool-call IDs do not establish semantic deduplication. Uncertain writes are not blindly replayed. Legacy tasks without compatible identity may require a new explicit turn. |
-| 6. Event range | Each execution has a run ID and terminal sequence boundary. Later turns cannot leak events or live responses into an older completed task. | Historical events remain historical; they are not executed. |
-| 7. External file delivery | Authorized outputs are validated from immutable snapshots and staged into the native workspace before attachment publication. | Native and Harness download paths are separately tested. |
-| 8. Immutable downloads | Presentation and download use the same content-addressed bytes, SHA-256 and 64 MiB limit. JSON is parsed, not only decoded. | Pre-snapshot historical links cannot reconstruct already-overwritten original bytes. Present the surviving file again. |
-| 9. Reading pagination | Requests beyond 24 units return the remaining range and a continuation cursor. A unit exceeding 60k characters can resume within that unit, bound to material revision. | This is source delivery, not proof of model comprehension. |
-| 10. Source identity and archives | Trusted aliases are owner/workspace/source/version scoped; equal SHA alone cannot merge independent sources. Archives keep available original message objects in a hashed JSON file plus a readable text projection. | The snapshot is not a recording of every UI/runtime event. Mastery remains separate. |
-| 11. MCP lifecycle | Repeated removal is idempotent; enabled state matches active configuration. Configuration and registry share a recoverable transaction. Reinstalls use distinct versioned directories. | Lifecycle regressions use deterministic decisions and real files, not a fresh cloud-model plugin search. |
-| 12. Repair lifecycle | Live application descendants cannot bypass the stopped-service guard. Per-mutation durable intent permits reconciliation after real process death. Check output is redacted; a successful command cannot certify the behavior fix. | Arbitrary self-repair safety is not claimed. |
-| 13. Upgrade transaction | Explicit file/tree plans record intent and prior/new hashes before replacement. Interrupted application and rollback reconcile the actual bytes. | A conflicting independent edit is rejected rather than overwritten. |
-| 14. Uninstall ownership | The actual local deployment refreshes ownership, executables, installation metadata and registry through a durable updater transaction. | The user's real installation was not uninstalled. Real uninstall checks used disposable copies. |
-| 15. Runtime ownership | Public PGlite program files enter the ownership inventory. User extension directories and data remain protected. | No broad recursive removal of extensions. |
-| 16. Deployment evidence | Complete staged trees are compared file by file, and protected data is hashed before/after each stopped-service upgrade. | HTTP 200 and BUILD_ID alone are not the deployment proof. |
-| 17. Acceptance gate | Required case IDs, formats, nonzero files, SHA/size, real download bytes and parsed source markers are mandatory. Empty or incomplete manifests fail. | Earlier successful downloads are retained as historical evidence, not retroactively dismissed. |
-| 18. Provenance and reproducibility | The recovery checkout, r11 publication baseline, review patch and installed OpenMAIC output are identified separately. | Full clean-checkout reconstruction of the entire native installer remains **unverified**. Earlier compiled-only native frontend patches still require source recovery. |
+| 1. 教師の実行条件 | 子タスクの受け付け時に親の所有者、ワークスペース、モデルの設定、資料の参照情報を引き継ぐ。POST の応答前に親の ID を確定し、親の実行中に全体設定を変えて検査した | 複数の利用者が参加する授業の認証は別途確認が必要 |
+| 2. 中止、時間切れ、通信回数 | 教師とアプリ側の子タスクから Harness に中止信号を伝える。各機能のツールで時間制限の処理を共通化し、実際のモデル提供元への通信回数を数える | 回数制限が未設定の場合は有限の上限を表示しない |
+| 3. 追加処理前の失敗 | 添付ファイル処理の失敗はモデル呼び出し前に失敗したターンとして保存する | 過去の不完全な記録は成功扱いに変更しない |
+| 4. 受け付けと中止の競合 | 受け付けを直列化し、中止の記録を永続化。受理済み POST の応答が失われても、確定済みの要求 ID で中止できる。非同期準備の後にも中止状態を確認し、子タスクに伝える | 完了した操作の効果は中止しても元に戻らない |
+| 5. 再起動後の復旧 | 所有者、ワークスペース、会話、ツール定義、資料が一致すれば、再生成した授業処理を元のタスクに接続できる。操作記録で完了と結果不明を区別する | 同じ操作 ID の完了結果は再利用する。新しい呼び出し ID から意味上の重複は判別できない。結果不明の書き込みは自動で繰り返さない。識別情報の不足した旧タスクでは再入力が必要な場合がある |
+| 6. イベントの範囲 | 実行ごとに ID と終了時の連番を記録し、後続ターンのイベントや応答が完了済みタスクに混入するのを防ぐ | 履歴のイベントは再実行しない |
+| 7. 外部ファイルの受け渡し | 許可済みの出力を変更不能なスナップショットから検証し、添付公開前にアプリのワークスペースに配置する | アプリ側と Harness 側のダウンロード経路を個別に試験 |
+| 8. ダウンロード内容の固定 | 提示時と取得時に同じ内容のバイト列、SHA-256、64 MiB の上限を適用する。JSON は構文も解析する | スナップショット導入前に上書きされた原本は旧リンクから復元できない。残っているファイルの再提示が必要 |
+| 9. 資料の分割取得 | 24 単位を超える資料は残りの範囲と続きの取得位置を返す。1 単位が 6 万文字を超える場合は同じ版の途中から再開できる | 資料を取得できても、モデルが内容を理解したかは別途確認が必要 |
+| 10. 資料の識別と保存 | 別名の解決範囲を所有者、ワークスペース、資料、版に限定し、SHA の一致だけで資料を統合しない。取得可能な元メッセージをハッシュ付き JSON と閲覧用テキストに保存する | 画面と実行時の全イベントは収録しない。習得度は別に管理 |
+| 11. MCP の管理 | 繰り返し削除しても結果が変わらず、有効状態が実際の設定と一致する。設定と登録情報を復旧可能な単一の処理で更新し、再導入時は版ごとに別ディレクトリを使う | 固定した判断と実ファイルで検証。クラウド上での新規プラグイン検索は対象外 |
+| 12. 修復処理 | アプリの子孫プロセスが起動中なら停止確認を通過させない。各変更前に意図を記録し、プロセスの突然の終了後に状態を照合する。検査出力から機密情報を除去する | コマンドの成功だけでは不具合の解消を判定できない。任意の自動修復の安全性も未確認 |
+| 13. 更新処理 | 置換前にファイルとディレクトリの変更計画、旧版と新版のハッシュを記録する。適用や復元が中断した場合は実ファイルと照合する | 別の編集と競合した場合は上書きを拒否する |
+| 14. 削除対象の管理 | 配置時に所有権、実行ファイル、導入情報、レジストリを復旧可能な処理で更新する | アンインストールの試験には使い捨ての複製を使用 |
+| 15. 実行環境の管理 | PGlite の配布用プログラムファイルを管理対象に加え、利用者の拡張機能とデータを保護する | 拡張機能全体の再帰削除は行わない |
+| 16. 配置の確認 | 配置予定のディレクトリ全体をファイル単位で比較し、サービスを停止して更新するたびに保護データのハッシュを更新前後で照合する | HTTP 200 と `BUILD_ID` だけでは配置完了と判定しない |
+| 17. 合否判定 | 必須ケース ID、形式、空でないファイル、SHA、サイズ、実際にダウンロードしたバイト列、解析した出典マーカーを確認する。空や不完全な一覧は不合格 | 過去のダウンロード成功記録は当時の結果として保持 |
+| 18. 出典と再現性 | 復旧時のソース、r11 公開時の基準、審査後の修正、導入した OpenMAIC の出力を個別に識別する | 新規に取得したソースからインストーラー全体を再構築できるかは**未確認**。コンパイル済みの形でしか残っていない初期の画面修正にはソースの復元が必要 |
 
-## Additional defects caught by actual model tests
+## 実際のモデルを使った試験で発見した問題
 
-1. An internal learning-record call validated the owner/workspace but did not
-   enter that workspace's storage context. A real conversation containing a user
-   message therefore produced a zero-message archive. Notebook and history access
-   now run inside the admitted workspace; empty original history produces an
-   explicit error without saving a success-looking archive. Message `parts` are
-   included in the readable projection when present.
-2. A long Chinese workspace path, turn directory, snapshot hash and temporary
-   suffix exceeded Windows' ordinary path limit during attachment staging.
-   The authored files existed, but native attachment delivery failed. Snapshot
-   staging is now compact and atomic file writes use Windows extended paths.
-   A real filesystem regression crosses the temporary-name limit.
+1. 学習記録の内部処理で、所有者とワークスペースを検証しても該当する保存領域に切り替わらず、発言のある会話が 0 件で保存されることがありました。ノートと履歴には許可されたワークスペース内でアクセスするよう修正しました。元の履歴が空なら明示的にエラーを返し、保存を中止します。メッセージに `parts` がある場合は閲覧用テキストにも含めます。
+2. ワークスペースの長いパス、ターン別ディレクトリ、スナップショットのハッシュ、一時ファイルの接尾辞を組み合わせた結果、Windows の通常のパス長制限を超え、作成済みのファイルを添付できない場合がありました。配置先を短縮し、不可分な書き込みに Windows の拡張パスを使います。回帰試験では実際に一時ファイル名の制限を超える条件を作りました。
 
-## Evidence categories
+## 検証記録の読み方
 
-The focused suite has ten groups covering real process/file operations with
-deterministic or mocked model decisions. It includes actual process termination
-at repair, upgrade and installer ownership mutation points, plus disposable
-uninstall checks. Native desktop control remains intentionally skipped.
+重点試験の 10 グループは、モデルの判断を固定または模擬し、プロセスとファイルは実物を使用しました。修復、更新、インストーラーの所有権変更の途中で実際にプロセスを終了する試験と、使い捨ての環境での削除試験を含みます。デスクトップ画面の操作は対象外です。
 
-Installed acceptance separately uses the configured real GPT-6.1-Sol model with
-high reasoning through the native WebSocket and OpenMAIC HTTP/SSE routes. Initial
-failed cases remain in the private record; they are not relabeled as passes after
-repair. Download validation reopens the exact downloaded files and checks Chinese
-PDF text plus Word headings, two-column tables, bullets and PAGE fields.
+導入済み環境での受け入れ試験では、設定済みの GPT-6.1-Sol を高い推論強度で使用し、アプリの WebSocket と OpenMAIC の HTTP/SSE を経由しました。初回の失敗は修正後も失敗として記録しています。ダウンロードしたファイルそのものを開き直し、PDF のテキスト、Word の見出し、2 列の表、箇条書き、PAGE フィールドを確認しました。
 
-See the [review acceptance report](../reports/r11/review-acceptance.json) for the
-final measured case outcomes. Timings are individual observations, with some
-requests overlapping; they are not a performance guarantee. No foreground
-window, mouse or keyboard was controlled, and the native desktop was not restarted.
+最終結果は[審査時の受け入れ試験報告](../reports/r11/review-acceptance.json)にあります。一部の要求は並行しており、所要時間は各回の観測値です。前面ウィンドウ、マウス、キーボードは操作せず、デスクトップアプリも再起動していません。
 
-The local installation was updated with rollback receipts. This source update
-does not create or replace a desktop distribution archive or removable-drive copy.
+導入済み環境の更新にはロールバック用の記録を残しました。この時点でデスクトップ配布用のアーカイブや外部記憶媒体向けの複製は作成・置換していません。

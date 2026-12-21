@@ -20,6 +20,7 @@ import { DeepSteamCredentials } from './credentials.mjs';
 import { createWorkspaceAdapter } from './workspaces.mjs';
 import { createExecutionTasks } from './execution_tasks.mjs';
 import { createInteractionSurfaces } from './interaction_surfaces.mjs';
+import { checkedDeepSeekStream } from './protocol.mjs';
 
 export const COMMIT = 'd743267388641bc76f17c45ce8b4c231aed1d32c';
 export const TOOL_DESCRIPTIONS = Object.freeze({});
@@ -34,6 +35,18 @@ export async function createHost(options) {
   await ctx.plugin(AttachmentLocal, { dshHome: options.profile });
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: options.port, compression: 'none' });
   await ctx.plugin(AccountPlatform, { desktopPlatform: 'win32', requestTimeoutMs: 30000, balanceTimeoutMs: 10000 });
+  // The pinned account plugin already cancels running Agents. Also revoke
+  // their account's standalone completions, probes and web requests (#1966a5e2).
+  let account = new AbortController();
+  ctx.on('deepseek-account/signed-out', () => {
+    const revoked = account;
+    account = new AbortController();
+    revoked.abort(Object.assign(new Error('DeepSeek account signed out.'), {code:'ACCOUNT_SIGN_IN_REQUIRED'}));
+  });
+  const requestSignal = (route, signal) => route === 'account'
+    ? (signal ? AbortSignal.any([signal, account.signal]) : account.signal) : signal;
+  ctx.on('llm/stream', (request, next) => ['deepseek-account','deepseek-official'].includes(request.provider)
+    ? checkedDeepSeekStream(next(), request.signal) : next());
   await ctx.plugin(AccountLlm, { reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
   await ctx.plugin(ApiKeyLlm, { apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
   const providerInputs = {};
@@ -60,8 +73,8 @@ export async function createHost(options) {
   await ctx.plugin(AgentRegistry);
   await ctx.plugin(AgentLoop, { agents: [] });
   const workspaces = await createWorkspaceAdapter(ctx, { ...options, configureWorkspaceProvider });
-  const interactions = await createInteractionSurfaces(ctx, { ...options, workspaces });
+  const interactions = await createInteractionSurfaces(ctx, { ...options, workspaces, requestSignal });
   const tasks = await createExecutionTasks({ profile: options.profile, workspaces, interactions });
   ctx.effect(() => () => tasks.close());
-  return { ctx, workspaces, tasks, interactions };
+  return { ctx, workspaces, tasks, interactions, requestSignal };
 }

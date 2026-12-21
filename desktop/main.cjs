@@ -5,6 +5,7 @@ const { Buffer } = require('node:buffer');
 const { spawn } = require('node:child_process');
 const tcp = require('node:net');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
@@ -121,7 +122,7 @@ function failureCode(error) {
 
 function recordStartupFailure(phase, error, port = null) {
   // Never persist stderr, arbitrary error messages, URLs, or stack traces.
-  if (!['service_start', 'page_open', 'owned_cleanup'].includes(phase)) return;
+  if (!['service_start', 'page_open', 'owned_cleanup', 'asset_cache', 'video_observer'].includes(phase)) return;
   const entry = { timestamp: new Date().toISOString(), phase, port: port === 3792 ? port : null, code: failureCode(error) };
   try { fs.appendFileSync(path.join(projectLogs, 'desktop', 'startup-events.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8'); } catch {}
 }
@@ -172,6 +173,39 @@ function stopStartupServices(allReady) {
   if (startupServiceTimer !== null) clearInterval(startupServiceTimer);
   startupServiceTimer = null;
   if (allReady) { startupServiceStates = Object.fromEntries(Object.keys(STARTUP_SERVICE_PORTS).map(name => [name, true])); sendStartupServices(); }
+}
+
+// The local patcher can change compiled assets without changing their URLs.
+// Read the shipped static files asynchronously in bounded batches on cold launch.
+async function frontendCacheVersion() {
+  const manifestPath = path.join(root, 'runtime', 'native-frontend.json');
+  if (!fs.existsSync(manifestPath)) return 'desktop-wheel-v3';
+  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
+  const base = path.resolve(root, 'runtime', 'native-frontends');
+  const build = path.resolve(root, manifest.root);
+  const relative = path.relative(base, build);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Invalid frontend root');
+  const folder = path.join(build, '.next-contest', 'static');
+  const files = [];
+  async function collect(directory) {
+    for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) await collect(file);
+      else if (entry.isFile() && /\.(?:js|css)$/i.test(entry.name)) files.push(file);
+    }
+  }
+  await collect(folder);
+  if (!files.length) throw new Error('Missing frontend static files');
+  const hash = createHash('sha256').update(relative);
+  files.sort();
+  for (let start = 0; start < files.length; start += 16) {
+    const batch = files.slice(start, start + 16);
+    const bytes = await Promise.all(batch.map(file => fs.promises.readFile(file)));
+    for (let i = 0; i < batch.length; i++) {
+      hash.update(JSON.stringify([path.relative(folder, batch[i]), bytes[i].length])).update(bytes[i]);
+    }
+  }
+  return 'desktop-static-v3-' + hash.digest('hex');
 }
 
 function runLifecycle(action) {
@@ -344,9 +378,10 @@ function startStartup() {
   if (closing || !window || window.isDestroyed()) return Promise.resolve(false);
   if (startupAttempt) return startupAttempt;
   startupAttempt = Promise.resolve().then(async () => {
-    if (!servicesStarted) {
+    if (!servicesStarted || startupStage.startsWith('error-')) {
+      const rechecking = servicesStarted;
       updateStartupStage('starting');
-      if (claimNeedsCleanup) {
+      if (!rechecking && claimNeedsCleanup) {
         try { await runLifecycle('stop-owned'); claimNeedsCleanup = false; }
         catch (error) { return showStartupFailure('error-cleanup', 'owned_cleanup', error); }
       }
@@ -354,7 +389,7 @@ function startStartup() {
       claimNeedsCleanup = true;
       recordStartupProgress('service_starting');
       watchStartupServices();
-      try { await runLifecycle('start-owned'); servicesStarted = true; stopStartupServices(true); recordStartupProgress('services_ready'); }
+      try { await runLifecycle(rechecking ? 'ensure-owned' : 'start-owned'); servicesStarted = true; stopStartupServices(true); recordStartupProgress('services_ready'); }
       catch (error) { stopStartupServices(false); return showStartupFailure('error-services', 'service_start', error); }
     }
     if (closing || !window || window.isDestroyed()) return false;
@@ -563,6 +598,7 @@ else {
   const { createDomesticMediaBridge } = require('./domestic-media.cjs');
   const domesticMedia = createDomesticMediaBridge({ WebContentsView, getWindow: () => window,
     getBilibiliSession: () => session.defaultSession,
+    openBilibiliLogin: event => bilibiliBridge.openLogin(event),
     authorize: isWorkspaceDirectorySender,
     serviceRequest: async (route, options = {}) => {
       const token = fs.readFileSync(path.join(stateRoot, 'runtime', 'harness-state', 'control-token'), 'utf8').trim();
@@ -584,11 +620,13 @@ else {
   const bilibiliBridge = createBilibiliBridge({ BrowserWindow, getWindow: () => window,
     getSession: () => session.defaultSession, authorize: isWorkspaceDirectorySender,
     diagnostic: recordCaptionEvent,
+    onAccountChange: domesticMedia.refreshBilibili,
     serviceRequest: async (route, options = {}) => {
       const token = fs.readFileSync(path.join(stateRoot, 'runtime', 'harness-state', 'control-token'), 'utf8').trim();
       if (!/^[A-Za-z0-9_-]{24,200}$/.test(token)) throw new Error('INTERNAL_SERVICE_UNAVAILABLE');
       const response = await loopbackFetch('http://127.0.0.1:8011' + route, {
-        method: options.method || 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+        method: options.method || 'GET', redirect: 'error',
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.method === 'POST' ? 25000 : 15000)]) : AbortSignal.timeout(15000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
       recordCaptionEvent('internal_response', { http_status: response.status });
@@ -628,17 +666,48 @@ else {
     try { return (await shell.openPath(projectLogs)) === ''; } catch { return false; }
   });
   app.whenReady().then(async () => {
-    const cacheVersionFile=path.join(stateRoot,'runtime','video-follow-cache-version');
-    if(!fs.existsSync(cacheVersionFile)||fs.readFileSync(cacheVersionFile,'utf8')!=='20261016-bilibili-login-r10.2'){
-      await session.defaultSession.clearCache();
-      fs.writeFileSync(cacheVersionFile,'20261016-bilibili-login-r10.2');
+    // Existing installations reuse chunk URLs. Clear only the HTTP cache
+    // once. A locked cache or read-only marker must never strand startup.
+    const cacheVersionFile = path.join(stateRoot, 'runtime', 'video-follow-cache-version');
+    let assetVersion;
+    let timer;
+    try {
+      assetVersion = await Promise.race([
+        frontendCacheVersion(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject({ code: 'ASSET_SCAN_TIMEOUT' }), 2500);
+        }),
+      ]);
+    } catch (error) {
+      recordStartupFailure('asset_cache', error);
+    } finally {
+      clearTimeout(timer);
+    }
+    try {
+      if (!assetVersion || !fs.existsSync(cacheVersionFile) || fs.readFileSync(cacheVersionFile, 'utf8') !== assetVersion) {
+        await Promise.race([
+          session.defaultSession.clearCache(),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject({ code: 'CACHE_TIMEOUT' }), 3000);
+          }),
+        ]);
+        if (assetVersion) fs.writeFileSync(cacheVersionFile, assetVersion);
+      }
+    } catch (error) {
+      recordStartupFailure('asset_cache', error);
+    } finally {
+      clearTimeout(timer);
     }
     installApplicationTransport();
     makeWindow();
-    bilibiliBridge.observeSessionChanges(() => {
-      if (window && !window.isDestroyed() && isFrontendPage(window.webContents.getURL()))
-        window.webContents.send('deepsteam:bilibili-session-changed');
-    });
+    try {
+      bilibiliBridge.observeSessionChanges(() => {
+        if (window && !window.isDestroyed() && isFrontendPage(window.webContents.getURL()))
+          window.webContents.send('deepsteam:bilibili-session-changed');
+      });
+    } catch (error) {
+      recordStartupFailure('video_observer', error);
+    }
     createTray();
     await startStartup();
   });

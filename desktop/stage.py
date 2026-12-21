@@ -29,7 +29,11 @@ with zipfile.ZipFile(ARCHIVE) as archive:
 (DESTINATION / "electron.exe").rename(DESTINATION / "DeepSteam Desktop.exe")
 application = DESTINATION / "resources" / "app"
 application.mkdir()
-for name in ("package.json", "main.cjs", "preload.cjs", "oauth-placeholder.cjs", "policy.cjs", "transport.cjs", "storage-migration.cjs", "starting.html"):
+for name in (
+    "package.json", "main.cjs", "preload.cjs", "oauth-placeholder.cjs", "policy.cjs",
+    "transport.cjs", "storage-migration.cjs", "starting.html", "icon.png", "tray.png",
+    "bilibili.cjs", "bilibili-presentation.cjs", "embedded-media.cjs", "domestic-media.cjs",
+):
     shutil.copy2(SOURCE / name, application / name)
 report = {"electron_version": VERSION, "archive": ARCHIVE_NAME, "sha256": digest,
           "source": "https://github.com/electron/electron/releases/download/v" + VERSION + "/" + ARCHIVE_NAME,

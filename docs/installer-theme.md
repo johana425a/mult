@@ -1,45 +1,24 @@
-# Native installer and uninstaller theme
+# インストーラーとアンインストーラーの配色
 
-The r11.2 maintenance entry uses the same dark colors as the current DeepTutor
-interface in `upstream/DeepTutor/web/app/globals.css`. Background, card, text,
-muted text, borders, primary actions, secondary actions and destructive states
-are aligned. Buttons, progress states, cancellation confirmation and uninstall
-warnings share these tokens. The existing gold particle mark and Chinese native
-installer labels remain. This change does not implement automatic light/dark
-theme switching.
+r11.2 では、Windows の保守画面に DeepTutor のダークテーマを採用しました。`upstream/DeepTutor/web/app/globals.css` に合わせて、背景、カード、本文、補足文、枠線、主要操作、補助操作、削除などの警告に使う色をそろえました。ボタン、進捗表示、キャンセルの確認、アンインストール時の警告にも同じ配色を使います。金色の粒子を使ったロゴと既存の翻訳済みラベルは維持しています。ライトテーマとダークテーマの自動切り替えには対応していません。
 
-An empty-caption checkbox in the uninstaller now reserves its painted box even
-when its label is a separate accessible control. Removal of application records
-remains unchecked by default. Enter and Escape in the installation cancellation
-dialog continue installation; only the explicit destructive choice cancels it.
+アンインストーラーでは、アクセシビリティのためにラベルを別のコントロールで表示する場合も、文字列が空のチェックボックスに描画領域を確保します。アプリの記録を削除する項目は初期状態ではオフです。インストールの中止を確認する画面で Enter または Esc を押すと、インストールを続けます。中止するには、該当するボタンを明示的に選ぶ必要があります。
 
-## Verification
+## r11.2 での確認結果
 
-- The native entry and the offscreen preview helper compile with .NET Framework.
-- Nine color mappings were compared against the current CSS tokens.
-- Seven actual WinForms control states were rendered without showing a window:
-  install, enlarged install, installation failure, uninstall, enlarged uninstall,
-  cancellation confirmation and uninstall warning. These are offscreen control
-  renders, not screenshots of an interactive native session. Enlargement is a
-  layout exercise, not physical multi-monitor DPI certification.
-- The installed entry update completed in 18.143 seconds with a durable backup.
-  Ownership validation before and after, dry-run receipt validation and the
-  ownership refresh all passed. Only three source/identity files and four
-  maintenance entry/ownership files were updated. The installer and uninstaller
-  match the verified updater bytes; the approved icon is unchanged.
-- Desktop processes and the classroom build stayed unchanged. No service restart,
-  foreground control, user-data mutation, actual user uninstall or model call was
-  performed for this theme update.
+- 保守用プログラムと画面を表示せずにプレビューを生成する補助ツールを .NET Framework でコンパイルしました。
+- CSS で定義した色との対応を 9 項目で確認しました。
+- 実際の WinForms コントロールを使い、インストールの通常表示と拡大表示、インストール失敗、アンインストールの通常表示と拡大表示、中止の確認、アンインストールの警告の 7 状態をオフスクリーンで描画しました。対話操作中の画面撮影は行っていません。拡大表示で確認したのはレイアウトで、複数の実機モニターにまたがる DPI の検証は含みません。
+- 復元用のバックアップを保存したうえで、保守用プログラムの更新が 18.143 秒で完了しました。更新前後の管理対象ファイルの照合、更新記録の事前検証、管理台帳の更新はいずれも成功しました。変更したのはソースと識別情報の 3 ファイル、および保守用プログラムと管理情報の 4 ファイルです。インストーラーとアンインストーラーは検証済みの更新プログラムとバイト単位で一致し、承認済みのアイコンも維持されました。
+- デスクトップのプロセスと教室のビルドは変更していません。サービスの再起動、前面の画面操作、利用者データの変更、実際の利用環境でのアンインストール、モデルの呼び出しは行っていません。
 
-The source hash is
-`3cc3cd32518e209bee1e75e2dd9fa0f2d915591f19ba593a9bcb1770b16beb47`.
-The installed maintenance executable hash is
-`07f6f2597ff7c33f773213c08d6aeeb87010356b19f2472dee066b83c34f6a0e`.
-The public repository includes source and the preview helper, not that binary.
-No new complete distribution installer or desktop/removable-drive archive was
-produced. The architecture review evidence remains the separately recorded
-r11.1 acceptance; this palette change does not broaden those claims.
+| 検証対象 | SHA-256 |
+| --- | --- |
+| 当時のソース | `3cc3cd32518e209bee1e75e2dd9fa0f2d915591f19ba593a9bcb1770b16beb47` |
+| 更新後の保守用実行ファイル | `07f6f2597ff7c33f773213c08d6aeeb87010356b19f2472dee066b83c34f6a0e` |
 
-`installer/RenderSetupPreview.cs` is compiled with `installer/DeepSteamSetup.cs`
-and `/main:DeepSteamInstaller.SetupPreview`. Its only argument is an output
-directory. It never calls `Show`, `ShowDialog`, install or uninstall actions.
+公開リポジトリにはソースとプレビュー用の補助ツールを収録し、検証時の実行ファイルは含めていません。この変更に伴う配布用の完全なインストーラーや、デスクトップ用および外部記憶媒体用のアーカイブの新規作成はありません。アーキテクチャの評価には、別途記録された r11.1 の受け入れ試験の結果を参照してください。今回の配色変更による検証範囲の拡大はありません。
+
+## プレビューの生成
+
+`installer/RenderSetupPreview.cs` と `installer/DeepSteamSetup.cs` を一緒にコンパイルし、`/main:DeepSteamInstaller.SetupPreview` を指定します。実行時の引数は出力先ディレクトリのみです。`Show` や `ShowDialog` は呼び出さず、インストールやアンインストールも実行しません。

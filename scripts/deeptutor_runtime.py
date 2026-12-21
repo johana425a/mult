@@ -18,6 +18,8 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_paths import node_executable
+from installation_identity import command_in_install
+from runtime_lifecycle import atomic_record, process_rows, record_child, serialized, terminate_owned
 from offline_tokenizer import configure_tokenizer_cache
 from storage_paths import select_storage
 
@@ -129,25 +131,31 @@ def owned_process(item):
     import psutil
     try:
         process = psutil.Process(item["pid"])
-        if abs(process.create_time() - item["created"]) > 0.5:
+        if abs(process.create_time() - item["created"]) > 0.01:
             return None
-        command = " ".join(process.cmdline()).lower()
-        if str(ROOT).lower() not in command:
+        command = process.cmdline()
+        if item.get("name") == "backend":
+            if not command_in_install(command[1:], ROOT / "scripts" / "deeptutor_backend.py"):
+                return None
+        elif item.get("name") == "frontend":
+            if not command_in_install(command[1:], ROOT):
+                return None
+        else:
             return None
         return process
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
+    except psutil.NoSuchProcess:
         return None
 
 
 def status():
     configure_environment()
     import psutil
-    state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"processes": []}
+    state = process_rows(STATE)
     listeners = [{"address": c.laddr.ip, "port": c.laddr.port, "pid": c.pid}
                  for c in psutil.net_connections(kind="inet")
                  if c.status == "LISTEN" and c.laddr.port in (8011, 3792)]
     result = {"frontend_http": probe(WEB), "backend_http": probe(API + "/api/auth/status"),
-              "listeners": listeners, "managed": [{**p, "owned_alive": owned_process(p) is not None} for p in state["processes"]],
+              "listeners": listeners, "managed": [{**p, "owned_alive": owned_process(p) is not None} for p in state],
               "home": str(HOME), "content": str(CONTENT), "version": "1.6.14"}
     if NATIVE_FRONTEND_MANIFEST.exists():
         manifest, _ = read_native_frontend(NATIVE_FRONTEND_MANIFEST)
@@ -160,40 +168,47 @@ def status():
     return result
 
 
-def start():
-    enabled = initialize()
-    if STATE.exists():
-        old = json.loads(STATE.read_text(encoding="utf-8"))
-        if any(owned_process(p) for p in old.get("processes", [])):
-            return status()
-    for port in (8011, 3792):
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
+def start(*, coordinated=False):
+    ports = {"backend": 8011, "frontend": 3792}
+    # A prior session can still own just one half. Leave that PID in its
+    # original desktop claim and record it alongside the replacement.
+    retained = {p["name"]: p for p in process_rows(STATE)
+                if p.get("name") in ports and owned_process(p) is not None}
+    if retained.keys() == ports.keys():
+        return None if coordinated else status()
+    for name, port in ports.items():
+        if name in retained:
+            continue
         with socket.socket() as sock:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 raise SystemExit(f"Port {port} belongs to another process; not replacing it.")
-    frontend = resolve_frontend(enabled)
+    enabled = initialize()
     backend_code = ('import sys,runpy; sys.path.insert(0, ' + repr(str(ROOT / "scripts")) + '); '
                     'runpy.run_path(' + repr(str(ROOT / "scripts" / "deeptutor_backend.py")) + ', run_name="__main__")')
-    commands = [("backend", [sys.executable, "-I", "-B", "-c", backend_code], HOME),
-                ("frontend", frontend.command, frontend.cwd)]
-    import psutil
-    processes = []
-    try:
-        for name, command, cwd in commands:
-            with (LOGS / ("deeptutor-" + name + ".log")).open("ab") as output:
-                child = subprocess.Popen(command, cwd=cwd, env=os.environ.copy(), stdin=subprocess.DEVNULL,
-                                         stdout=output, stderr=subprocess.STDOUT,
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            processes.append({"name": name, "pid": child.pid, "created": psutil.Process(child.pid).create_time()})
-            STATE.write_text(json.dumps({"processes": processes}, indent=2), encoding="utf-8")
-        for _ in range(50):
-            if probe(API + "/api/auth/status") == 200 and probe(WEB) == 200:
-                return status()
-            if any(owned_process(p) is None for p in processes):
-                raise RuntimeError("A service exited. Inspect logs/deeptutor-*.log.")
-            time.sleep(1)
-        raise RuntimeError("Startup is not healthy yet; inspect logs and status before restarting.")
-    except Exception:
-        raise
+    commands = []
+    if "backend" not in retained:
+        commands.append(("backend", [sys.executable, "-I", "-B", "-c", backend_code], HOME))
+    if "frontend" not in retained:
+        frontend = resolve_frontend(enabled)
+        commands.append(("frontend", frontend.command, frontend.cwd))
+    processes = list(retained.values())
+    for name, command, cwd in commands:
+        with (LOGS / ("deeptutor-" + name + ".log")).open("ab") as output:
+            child = subprocess.Popen(command, cwd=cwd, env=os.environ.copy(), stdin=subprocess.DEVNULL,
+                                     stdout=output, stderr=subprocess.STDOUT,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        processes.append(record_child(STATE, child, previous=processes, name=name))
+    if coordinated:
+        return  # The portal waits for all six services under one health deadline.
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if any(owned_process(p) is None for p in processes):
+            raise RuntimeError("A service exited. Inspect logs/deeptutor-*.log.")
+        if probe(API + "/api/auth/status") == 200 and probe(WEB) == 200:
+            return status()
+        time.sleep(1)
+    raise RuntimeError("Startup is not healthy yet; inspect logs and status before restarting.")
 
 
 def read_native_frontend(manifest_path):
@@ -220,6 +235,7 @@ def resolve_frontend(enabled):
     return _resolve_frontend(HOME, 3792, api_base=API, auth_enabled=enabled, dev=False)
 
 
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
 def activate_native_frontend(manifest_path):
     """Switch only the owned frontend; leave backend process/data untouched."""
     initialize()
@@ -249,9 +265,8 @@ def activate_native_frontend(manifest_path):
         with (LOGS / "deeptutor-frontend.log").open("ab") as output:
             child = subprocess.Popen(command, cwd=cwd, env=os.environ.copy(), stdin=subprocess.DEVNULL,
                 stdout=output, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        entry = {"name": "frontend", "pid": child.pid, "created": psutil.Process(child.pid).create_time()}
-        state["processes"] = [p for p in state["processes"] if p["name"] != "frontend"] + [entry]
-        STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        entry = record_child(STATE, child, previous=backend_before, name="frontend")
+        state["processes"] = [*backend_before, entry]
         return child
 
     child = launch([str(NODE / "node.exe"), str(new_root / "server.js")], new_root)
@@ -272,7 +287,7 @@ def activate_native_frontend(manifest_path):
     if NATIVE_FRONTEND_MANIFEST.exists():
         prior = NATIVE_FRONTEND_MANIFEST.with_name("native-frontend-before-" + str(time.time_ns()) + ".json")
         shutil.copy2(NATIVE_FRONTEND_MANIFEST, prior)
-    NATIVE_FRONTEND_MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_record(NATIVE_FRONTEND_MANIFEST, manifest)
     report = {"build_id": manifest["build_id"], "previous_frontend_command": old_command,
               "new_frontend_command": [str(NODE / "node.exe"), str(new_root / "server.js")],
               "backend_before": backend_before,
@@ -283,27 +298,15 @@ def activate_native_frontend(manifest_path):
     return status()
 
 
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
 def stop():
     if not STATE.exists():
         return
-    import psutil
-    state = json.loads(STATE.read_text(encoding="utf-8"))
-    for item in state.get("processes", []):
+    for item in process_rows(STATE, strict=True):
         process = owned_process(item)
         if process is None:
             continue
-        descendants = process.children(recursive=True)
-        for member in descendants + [process]:
-            try:
-                member.terminate()
-            except psutil.NoSuchProcess:
-                pass
-        _, alive = psutil.wait_procs(descendants + [process], timeout=8)
-        for member in alive:
-            member.kill()
-        _, alive = psutil.wait_procs(alive, timeout=3)
-        if alive:
-            raise RuntimeError("Managed processes are still stopping; state retained.")
+        terminate_owned(process)
     STATE.unlink()
     print("Competition DeepTutor stopped; saved learning data preserved.")
 
@@ -312,11 +315,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["init", "start", "stop", "status", "bootstrap-dependencies", "activate-native"])
     parser.add_argument("manifest", nargs="?")
+    parser.add_argument("--coordinated", action="store_true")
     args = parser.parse_args()
     if args.action == "activate-native":
         if not args.manifest:
             parser.error("activate-native requires a staged build manifest")
         activate_native_frontend(args.manifest)
+    elif args.action == "start":
+        start(coordinated=args.coordinated)
     else:
-        {"init": initialize, "start": start, "stop": stop, "status": status,
+        {"init": initialize, "stop": stop, "status": status,
          "bootstrap-dependencies": bootstrap_dependencies}[args.action]()

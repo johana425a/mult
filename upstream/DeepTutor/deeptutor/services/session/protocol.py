@@ -15,6 +15,7 @@ SUBMISSION_REPLAY_FIELD = "_submission_replay"
 SUBMISSION_USER_FIELD = "_submission_user_message_id"
 SUBMISSION_ASSISTANT_FIELD = "_submission_assistant_message_id"
 SUBMISSION_PREVIOUS_TURN_FIELD = "_submission_previous_turn_id"
+SUBMISSION_ACCESS_FIELD = "_submission_workspace_access"
 
 
 class ActiveTurnConflict(RuntimeError):

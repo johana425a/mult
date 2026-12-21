@@ -81,8 +81,8 @@ async def sync_backend(kind: str):
     from deeptutor.services.subagent.models import sync_backend_options
 
     backend = get_backend(kind)
-    if backend is None or not getattr(backend, "local_cli", True):
-        # Only local CLIs have a model catalog to sync; partners run their own.
+    if backend is None or (not backend.local_cli and backend.kind != "deepseek_harness"):
+        # Harness sync probes the shared Host. Partners run their own catalog.
         raise HTTPException(status_code=400, detail=f"Unknown agent kind: {kind!r}")
     options = await sync_backend_options(kind)
     return options.to_dict()
@@ -128,7 +128,7 @@ async def create_connection(payload: ConnectSubagentRequest):
 
     backend = get_backend(agent_kind)
     raw_cwd = (payload.cwd or "").strip()
-    if raw_cwd and backend is not None and getattr(backend, "local_cli", True):
+    if raw_cwd and backend is not None and (backend.local_cli or backend.kind == "deepseek_harness"):
         try:
             resolved_cwd = str(assert_path_allowed(raw_cwd))
         except ValueError as exc:
@@ -230,9 +230,10 @@ async def message_connection(name: str, payload: SubagentMessageRequest):
                 await queue.put(("fail", str(exc)))
 
         task = asyncio.create_task(run())
-        # The user's own message heads the exchange.
-        yield _ndjson({"channel": "user_question", "text": message})
         try:
+            # Closing immediately after the first frame must cancel the Host
+            # admission too. Keep every yield inside the cancellation scope.
+            yield _ndjson({"channel": "user_question", "text": message})
             while True:
                 kind_, item = await queue.get()
                 if kind_ == "event":
@@ -245,6 +246,8 @@ async def message_connection(name: str, payload: SubagentMessageRequest):
                 elif kind_ == "done":
                     if skey and item.session_id:
                         remember_session(skey, item.session_id, kind=kind, cwd=cwd)
+                    if kind == "deepseek_harness" and not item.success:
+                        yield _ndjson({"channel": "error", "text": item.error or "DeepSeek Harness task failed."})
                     yield _ndjson(
                         {"done": True, "success": item.success, "session_id": item.session_id or ""}
                     )

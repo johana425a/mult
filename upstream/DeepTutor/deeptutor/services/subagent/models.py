@@ -17,9 +17,11 @@ page's "sync" button just re-reads it:
 * **opencode / MiMo Code** enumerate ``provider/model`` slugs via their own
   ``<cli> models`` command (models.dev catalog); syncing re-runs it with
   ``--refresh``. Reasoning effort is their ``--variant`` scale.
-* **Hermes Agent / OpenClaw / DeepSeek Harness** accept free-text model ids.
+* **Hermes Agent / OpenClaw** accept free-text model ids.
   Their official reasoning surfaces are exposed as curated suggestions while
   still allowing the underlying config to carry newer values.
+* **DeepSeek Harness** uses the authenticated DeepSteam Host and the active
+  model selection, including the chosen reasoning effort.
 
 Each backend kind maps to one options provider in ``_PROVIDERS`` — adding a
 backend means adding a provider here, nothing else changes.
@@ -74,16 +76,6 @@ _HERMES_EFFORTS = (
     "ultra",
 )
 _OPENCLAW_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh")
-_DEEPSEEK_HARNESS_EFFORTS = (
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultra",
-)
 
 
 @dataclass(slots=True)
@@ -346,22 +338,16 @@ async def _free_text_options(
 ) -> BackendOptions:
     backend = get_backend(kind)
     ok, version = await _probe(kind)
-    sdk_available = False
-    if kind == "deepseek_harness" and not ok:
-        from deeptutor.services.subagent.deepseek_harness import _sdk_available
-
-        sdk_available = _sdk_available()
-    available = ok or sdk_available
     cli = backend.cli_command if backend else kind
     return BackendOptions(
         kind=kind,
         display_name=display_name,
-        available=available,
-        version=version if ok else ("Python SDK" if sdk_available else ""),
+        available=ok,
+        version=version if ok else "",
         models=[],
         efforts=list(efforts),
         allow_custom_model=True,
-        detail="" if available else not_found_detail(version, f"{cli} CLI not found on PATH"),
+        detail="" if ok else not_found_detail(version, f"{cli} CLI not found on PATH"),
     )
 
 
@@ -389,8 +375,16 @@ async def _openclaw_options() -> BackendOptions:
 
 
 async def _deepseek_harness_options() -> BackendOptions:
-    return await _free_text_options(
-        "deepseek_harness", "DeepSeek Harness", _DEEPSEEK_HARNESS_EFFORTS
+    # DeepSteam: detection and settings must agree. There is no CLI to
+    # invoke, and independent model/effort overrides would be ignored.
+    backend = get_backend("deepseek_harness")
+    detected = await backend.detect() if backend else None
+    return BackendOptions(
+        kind="deepseek_harness",
+        display_name="DeepSeek Harness",
+        available=detected.available if detected else False,
+        version=detected.version if detected else "",
+        detail=detected.detail if detected else "The shared Harness Host is unavailable.",
     )
 
 

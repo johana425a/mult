@@ -26,7 +26,7 @@ export function reasoningDeclaration(route) {
   const normalized = ({ none: 'off', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high',
     xhigh: 'xhigh', max: 'xhigh' })[effort] ?? effort;
   const levels = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-  if (!effort || normalized === 'off') return { reasoningEfforts: false };
+  if (!effort || normalized === 'off' || effort === 'adaptive') return { reasoningEfforts: false };
   if (!levels.has(normalized)) throw Object.assign(new Error(`Unsupported reasoning effort: ${effort}`), { code: 'UNSUPPORTED_REASONING_EFFORT' });
   // Only advertise the selected level. A null mapping passes pi-ai's own
   // loose config path but fails Harness profile validation on the next load.
@@ -35,5 +35,11 @@ export function reasoningDeclaration(route) {
 
 export function harnessReasoning(route) {
   const value = route?.resolved_model?.reasoning_effort;
-  return value === 'none' ? 'off' : value === 'max' ? 'xhigh' : value;
+  if (['deepseek-account', 'deepseek-official'].includes(route?.provider)) {
+    return value === 'none' ? 'off' : value;
+  }
+  // Pi-ai does not accept even "off" when the exact route was registered
+  // without reasoning levels. The frozen execution endpoint owns those flags.
+  if (['none', 'off', 'adaptive'].includes(value)) return undefined;
+  return value === 'max' ? 'xhigh' : value;
 }

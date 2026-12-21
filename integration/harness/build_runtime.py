@@ -13,6 +13,7 @@ for path in DESTINATION.rglob("*"):
         raise RuntimeError("Private state found in public Harness runtime")
 RUNTIME_SOURCE_FILES = ("package.json", "package-lock.json", "sidecar.mjs", "host.mjs", "workspaces.mjs", "workspace_http.mjs", "workspace_management.mjs", "execution_tasks.mjs", "execution_errors.mjs", "operation_receipts.mjs", "immutable_deliveries.mjs", "capabilities.mjs", "interaction_surfaces.mjs", "interaction_http.mjs", "public_web_fetch.mjs", "task_ledger.mjs", "documents.mjs", "credentials.mjs", "protocol.mjs", "credential_store.py", "surface_tools.mjs", "extensions.mjs", "repairs.mjs", "deployment_policy.mjs", "README.md", "pinned-source-build.json")
 RUNTIME_SOURCE_FILES += ("configuration_transaction.mjs",)
+RUNTIME_SOURCE_FILES += ("workspace_jobs.mjs", "background_windows.mjs")
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)
@@ -43,11 +44,11 @@ manifest = {
     "source_repository": "https://github.com/deepseek-ai/deepseek-harness",
     "source_commit": "d743267388641bc76f17c45ce8b4c231aed1d32c",
     "official_package_version": "0.2.1-alpha.2",
-    "artifact_origin": "Official npm dependencies locked; installed official package main and available runtime leaf exports rebuilt from the pinned source with esbuild 0.28.2, including subprocess runner from src/bin.ts. Generated unused Remote/Typert metadata remains official npm, listed explicitly in pinned-source-build.json.",
+    "artifact_origin": "公式 npm パッケージの依存関係を固定し、主なエントリーポイントと利用可能な実行用モジュールを指定のソースから esbuild 0.28.2 で再構築しました。src/bin.ts のサブプロセス実行部も含みます。使用しない Remote と Typert の生成メタデータは公式 npm 版を維持し、pinned-source-build.json に記録しています。",
     "entry": "runtime/harness/sidecar.mjs",
     "package_lock_sha256": hashlib.sha256((SOURCE / "package-lock.json").read_bytes()).hexdigest(),
     "windows_runtime_assets": asset_receipts,
     "packages": {name: {"version": value.get("version"), "integrity": value.get("integrity"), "resolved": value.get("resolved")} for name, value in lock["packages"].items() if name},
 }
-(DESTINATION / "dependency-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+(DESTINATION / "dependency-manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 print(json.dumps({"ok": True, "destination": str(DESTINATION), "packages": len(manifest["packages"])}))

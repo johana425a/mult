@@ -25,6 +25,17 @@ from .grants import load_grant
 from .paths import get_admin_path_service
 
 
+def _reasoning_options(model: dict[str, Any], key: str) -> dict[str, Any]:
+    options: dict[str, Any] = {}
+    effort = model.get("reasoning_effort")
+    if isinstance(effort, str) and effort.strip():
+        options["reasoning_effort"] = effort.strip().lower()
+    levels = model.get(key)
+    if isinstance(levels, list):
+        options["supported_reasoning_efforts"] = levels
+    return options
+
+
 def admin_catalog_service() -> ModelCatalogService:
     return ModelCatalogService(path=get_admin_path_service().get_settings_file("model_catalog"))
 
@@ -110,10 +121,7 @@ def redacted_model_access(user_id: str | None = None) -> dict[str, list[dict[str
                     "model": (model or {}).get("model") or "",
                     "provider": effective.get("binding") or "",
                     "profile_name": effective.get("name") or profile_id,
-                    "reasoning_effort": (model or {}).get("reasoning_effort"),
-                    "supported_reasoning_efforts": (model or {}).get(
-                        "codex_supported_reasoning_levels"
-                    ),
+                    **_reasoning_options(model or {}, "codex_supported_reasoning_levels"),
                     **{
                         f"declared_{key}": value
                         for key, value in ((model or {}).get("capabilities") or {}).items()
@@ -154,8 +162,7 @@ def allowed_llm_options() -> dict[str, Any]:
             "label": item.get("name") or item.get("model") or item.get("model_id"),
             "model": item.get("model") or "",
             "provider": item.get("provider") or "",
-            "reasoning_effort": item.get("reasoning_effort"),
-            "supported_reasoning_efforts": item.get("supported_reasoning_efforts"),
+            **_reasoning_options(item, "supported_reasoning_efforts"),
             **{key: item[key] for key in ("declared_reasoning", "declared_vision") if key in item},
             "source": item.get("source") or "admin",
             "is_active_default": (
