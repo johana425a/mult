@@ -526,6 +526,78 @@ class RecoveryJourneys(JourneyCase):
         self.assertEqual(outcome.final_text, 'Km is the half-saturation constant.')
         self.assertNotIn('interrupted', self.stream.shown())
 
+    async def test_provider_retry_mid_stream_shows_the_answer_once(self):
+        # The provider times out half-way through the answer and the Host
+        # retries the step with a new model call that streams it all again.
+        answer = 'Km is the substrate concentration at which the rate is half of Vmax.'
+        for zh in (False, True):
+            text = '米氏常数 Km 是反应速率达到最大速率一半时的底物浓度。' if zh else answer
+            for explicit in (False, True):
+                with self.subTest(zh=zh, host_attempt_event=explicit):
+                    async def round_one(kw):
+                        await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:5]})
+                        await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:12]})
+                        if explicit:
+                            # A Host that projects its failed-attempt record.
+                            await kw['on_event']({'type': 'assistant/attempt', 'seq': 3, 'stream_id': 'try-1'})
+                        for size in (3, len(text) // 2, len(text)):
+                            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text[:size]})
+                        await kw['on_event']({'type': 'assistant/message', 'seq': 6, 'stream_id': 'try-2', 'text': text})
+                        return task('t1', text)
+
+                    outcome = await self.run_turn(Host(round_one), context=make_context('zh' if zh else 'en'))
+                    self.assertEqual(self.stream.shown(), text, 'the learner reads one copy of the answer')
+                    self.assertEqual(outcome.final_text, text)
+                    self.assertEqual(self.stream.of('error'), [])
+                    retracted = [p[2]['call_id'] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
+                    self.assertEqual(retracted, ['try-1'])
+
+    async def test_provider_retry_before_any_text_changes_nothing(self):
+        answer = 'Vmax is reached when the enzyme is saturated.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': ''})
+            await say(kw, 'try-2', answer)
+            return task('t1', answer)
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), answer)
+        self.assertFalse([p for p in self.stream.of('progress') if p[2].get('finish_rejected')])
+
+    async def test_text_before_a_tool_is_kept_when_the_next_call_streams(self):
+        # Two committed steps (text + tool, then the answer) are not a retry.
+        async def round_one(kw):
+            await kw['on_live']({'id': 'step-1', 'run_id': 'run-1', 'text': 'Let me read your notes.'})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 2, 'stream_id': 'step-1',
+                                  'text': 'Let me read your notes.'})
+            await tool(kw, 'read', 'c1', 3)
+            await kw['on_live']({'id': 'step-2', 'run_id': 'run-1', 'text': 'Your notes define Km.'})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 6, 'stream_id': 'step-2',
+                                  'text': 'Your notes define Km.'})
+            return task('t1', 'Let me read your notes.\nYour notes define Km.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'Let me read your notes.\nYour notes define Km.')
+        self.assertEqual(outcome.final_text, 'Let me read your notes.\nYour notes define Km.')
+        self.assertFalse([p for p in self.stream.of('progress') if p[2].get('finish_rejected')])
+
+    async def test_a_retry_after_a_committed_tool_step_retracts_only_the_failed_attempt(self):
+        lead, answer = 'Let me read your notes.', 'Your notes define Km as the half-saturation constant.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'step-1', 'run_id': 'run-1', 'text': lead})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 2, 'stream_id': 'step-1', 'text': lead})
+            await tool(kw, 'read', 'c1', 3)
+            await kw['on_live']({'id': 'step-2a', 'run_id': 'run-1', 'text': answer[:15]})
+            await kw['on_live']({'id': 'step-2b', 'run_id': 'run-1', 'text': answer})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 8, 'stream_id': 'step-2b', 'text': answer})
+            return task('t1', lead + '\n' + answer)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), lead + '\n' + answer)
+        self.assertEqual(outcome.final_text, lead + '\n' + answer)
+        self.assertEqual(self.stream.shown().count(answer[:15]), 1)
+
     async def test_live_answer_after_read_needs_no_continuation(self):
         async def round_one(kw):
             await kw['on_live']({'id': 'first', 'text': 'working'})
@@ -1098,6 +1170,24 @@ class MasteryJourneys(JourneyCase):
         self.assertEqual(outcome.final_text, expected)
         self.assertNoProtocolLeak()
 
+    async def test_provider_retry_mid_stream_in_mastery_shows_the_teaching_once(self):
+        text = ('Pose. 先复习竞争性抑制。\n'
+                '竞争性抑制剂提高表观 Km，不改变 Vmax。')
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:14]})
+            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text[:10]})
+            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 5, 'stream_id': 'try-2', 'text': text})
+            return task('t1', text)
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('zh', mastery=True))
+        expected = '先复习竞争性抑制。\n竞争性抑制剂提高表观 Km，不改变 Vmax。'
+        self.assertEqual(self.stream.shown(), expected)
+        self.assertEqual(outcome.final_text, expected)
+        self.assertEqual(self.stream.shown().count('先复习竞争性抑制'), 1)
+        self.assertNoProtocolLeak()
+
     async def test_planning_only_reply_becomes_a_short_continue(self):
         async def round_one(kw):
             await say(kw, 's1', 'due_reviews 2. Next: m1_kp5\nPose.')
@@ -1292,6 +1382,48 @@ class BridgeFailureJourneys(JourneyCase):
         self.assertEqual(len(stop), 1, 'the Host task must not keep the conversation busy')
         self.assertEqual(stop[0][2]['interaction'], {'stop_reason': 'turn_failed', 'run_id': 'run-new'})
         self.assertEqual(service.tasks['task-new']['status'], 'failed')
+
+    async def test_a_learner_stop_during_the_failure_stop_ends_the_task_cancelled(self):
+        # The turn failed here, the failure stop is slow, and the learner
+        # presses Stop meanwhile. Their Stop must reach the Host, so a later
+        # "继续" cannot resume a task they stopped.
+        failure_stop_sent = asyncio.Event()
+
+        class SlowStopService(FakeTaskService):
+            async def request(self, method, path, body=None):
+                if method == 'POST' and path == '/cancel-admission':
+                    self.calls.append((method, path, body))
+                    for item in self.tasks.values():
+                        if item.get('task_key') == body['task_key'] and (
+                                body.get('run_id') in (None, item.get('run_id'))):
+                            item['status'] = 'cancelled'
+                    return {'cancelled': True}
+                if method == 'POST' and path.endswith('/cancel'):
+                    failure_stop_sent.set()
+                    await asyncio.sleep(1)  # the Host settles the failure stop slowly
+                    current = self.tasks[path.split('/')[1]]
+                    if current['status'] == 'cancelled':  # the learner's Stop wins on the Host
+                        self.calls.append((method, path, body))
+                        return {'task': dict(current)}
+                return await super().request(method, path, body)
+
+        service = SlowStopService(pages=lambda svc, task_id: {
+            'task': dict(svc.tasks[task_id]), 'events': [{'seq': 1, 'type': 'tool/call'}], 'next_seq': 1})
+
+        async def on_event(_event):
+            raise RuntimeError('USER_INPUT_UNAVAILABLE: card could not be shown')
+
+        turn = asyncio.create_task(client_for(service).execute(**EXECUTE, on_event=on_event))
+        await asyncio.wait_for(failure_stop_sent.wait(), 5)
+        turn.cancel()  # the learner presses Stop
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(turn, 5)
+        stops = [c for c in service.calls if c[1] == '/cancel-admission']
+        self.assertEqual(len(stops), 1, "the learner's Stop is sent")
+        self.assertEqual(stops[0][2]['task_key'], EXECUTE['task_key'])
+        self.assertEqual(stops[0][2]['run_id'], 'run-new')
+        await asyncio.gather(*list(execution._pending_stops), return_exceptions=True)
+        self.assertEqual(service.tasks['task-new']['status'], 'cancelled')
 
     async def test_an_unreachable_host_keeps_its_task_for_a_reattach(self):
         def pages(svc, task_id):

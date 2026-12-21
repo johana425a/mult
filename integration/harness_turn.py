@@ -1142,6 +1142,32 @@ async def run_pipeline(pipeline, context, stream):
         raw_id = str(raw_id)
         owner_round = stream_rounds.setdefault(raw_id, round_no)
         return raw_id if owner_round == round_no else f'{raw_id}#r{round_no}'
+    # A provider step that fails mid-stream is retried by the Host with a new
+    # live stream that carries the whole answer again. The failed attempt
+    # commits no assistant/message, so its partial text must be taken back
+    # out of the reply, or the learner reads the start of the answer twice.
+    committed_streams = set()
+    retracted_streams = set()
+    last_live = {}
+
+    async def retract_attempt(key):
+        if key in committed_streams or key in retracted_streams:
+            return
+        retracted_streams.add(key)
+        planning_buffers.pop(key, None)
+        planning_raw.pop(key, None)
+        if key in visible:
+            await stream.progress('', source=pipeline.event_source, stage='responding',
+                metadata={'call_id': key, 'call_kind': 'agent_loop_round',
+                    'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
+                    'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
+                    'execution_engine': 'harness'})
+            del visible[key]
+        if entry.get('last_stream_id') == key:
+            if visible:
+                entry['last_stream_id'] = next(reversed(visible))
+            else:
+                entry.pop('last_stream_id', None)
     # A finish guard is not a request to hide normal teaching. Mastery streams
     # its explanation before posting a question; only private protocol surfaces
     # explicitly declare buffers_visible_output.
@@ -1160,7 +1186,7 @@ async def run_pipeline(pipeline, context, stream):
 
     async def emit_text(stream_id, text):
         nonlocal planning_seen
-        if buffer_answer or not text or entry.get('mastery_changed'):
+        if buffer_answer or not text or entry.get('mastery_changed') or stream_id in retracted_streams:
             return
         if _is_compaction_summary(text):
             entry['compaction_seen'] = True
@@ -1236,7 +1262,16 @@ async def run_pipeline(pipeline, context, stream):
                 # assistant message has not been polled yet.
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = False
-            await emit_text(stream_key(response['id']), answer)
+            key = stream_key(response['id'])
+            previous = last_live.get('key')
+            if (previous and previous != key and last_live.get('run_id') == response.get('run_id')
+                    and response.get('purpose', 'assistant') == 'assistant'
+                    and previous not in committed_streams):
+                # A newer model call began before the earlier one committed a
+                # message: the earlier one was a failed, retried attempt.
+                await retract_attempt(previous)
+            last_live.update(key=key, run_id=response.get('run_id'))
+            await emit_text(key, answer)
 
     async def on_question(record):
         from deeptutor.agents.loop.pipeline import _normalise_user_reply
@@ -1341,6 +1376,10 @@ async def run_pipeline(pipeline, context, stream):
                                       for part in summary)
                 compaction_summary = str(summary)
             return
+        if typ in {'tool/call', 'tool/result'} and last_live.get('key'):
+            # A tool call proves the latest model call committed its step; it
+            # was not a failed attempt, so its text stays.
+            committed_streams.add(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
@@ -1377,8 +1416,13 @@ async def run_pipeline(pipeline, context, stream):
                     metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
                 await stream.progress('', source=pipeline.event_source, stage='executing',
                     metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
+        elif typ == 'assistant/attempt':
+            # The Host's own record of a failed attempt that it retried.
+            if event.get('stream_id'):
+                await retract_attempt(stream_key(event['stream_id']))
         elif typ == 'assistant/message':
             stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
+            committed_streams.add(stream_id)
             _record_usage(pipeline, event, expected_model, stream_id, usage_totals, seen=usage_seen,
                 key=_usage_key(event, stream_id, (entry.get('harness_task') or {}).get('id')))
             # Stop can arrive while the next tool or model request is running.
@@ -1488,6 +1532,7 @@ async def run_pipeline(pipeline, context, stream):
         previous = None  # The last completed round: (task, final, why another round ran).
         for correction in range(2):
             round_no = correction
+            last_live.clear()  # a retried attempt is detected within one round only
             entry.pop('harness_task', None)
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)

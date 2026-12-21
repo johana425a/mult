@@ -539,6 +539,20 @@ class ExecutionClient:
                     await asyncio.wait_for(asyncio.shield(stop), timeout=3)
                 except asyncio.TimeoutError:
                     pass
+                except asyncio.CancelledError:
+                    # The learner pressed Stop while the failure stop was in
+                    # flight. Their Stop wins: send it (the Host turns the
+                    # failure stop into a cancel), so a later "Continue" never
+                    # resumes a task the learner stopped. Bounded and shielded
+                    # like the ordinary Stop above.
+                    user_stop = asyncio.create_task(self._request_stop(owner, source, admission_key, run_id))
+                    _pending_stops.add(user_stop)
+                    user_stop.add_done_callback(_pending_stops.discard)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(user_stop), timeout=3)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        pass
+                    raise
             raise
 
 

@@ -20,10 +20,20 @@ if (-not $NoBrowser -and (Test-Path -LiteralPath $taskDesktop)) {
     # The desktop app records which services it starts and closes only those
     # services on window exit. Pre-existing headless services stay available.
     Start-Process -FilePath $taskDesktop -WorkingDirectory $taskRoot
-} else {
+} elseif ($NoBrowser) {
     & $taskPython -I -B (Join-Path $taskRoot 'scripts\portal_runtime.py') start
     if ($LASTEXITCODE -ne 0) { throw 'A DeepSteam service did not start. Check logs in the installation folder; a required port may be occupied.' }
-    if (-not $NoBrowser) {
-        Start-Process -FilePath 'http://127.0.0.1:3792/deepsteam-start.html'
+} else {
+    # Browser fallback (no desktop component in this folder). A portal that a
+    # desktop window started accepts changes only from that window, so the
+    # launcher never opens a page that could not save anything: a portal left
+    # by a closed window is replaced, and an open window is used instead.
+    & $taskPython -I -B (Join-Path $taskRoot 'scripts\portal_runtime.py') start-browser
+    $startExit = $LASTEXITCODE
+    if ($startExit -eq 3) {
+        Write-Host 'DeepSteam is already open in its desktop window. Continue there; this browser page is not needed.'
+        exit 0
     }
+    if ($startExit -ne 0) { throw 'A DeepSteam service did not start. Check logs in the installation folder; a required port may be occupied.' }
+    Start-Process -FilePath 'http://127.0.0.1:3792/deepsteam-start.html'
 }
