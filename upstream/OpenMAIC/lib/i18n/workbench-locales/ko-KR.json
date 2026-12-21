@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "스킬 목록을 불러오지 못했습니다",
+    "contentLoadFailed": "스킬 전체 내용을 불러오지 못했습니다",
     "settings": {
       "menuLabel": "스킬 설정",
       "title": "스킬 설정",
@@ -82,16 +83,22 @@
       "stage-dsl": "수업 문서 구조",
       "deep-interactive": "심층 인터랙티브",
       "deep-research": "심층 리서치",
+      "fact-check": "팩트 체크",
+      "feynman-learning": "파인만 학습법",
       "k12-core-literacy-planning": "핵심역량 수업 설계",
+      "learning-to-learn": "학습하는 법 배우기",
       "lecture-style": "마스터클래스 강의",
       "page-clone": "페이지 복제",
       "pptx-import": "PPT 가져오기",
       "pro-editing": "전문 편집",
       "slide-craft": "페이지 디자인",
       "slide-dsl": "페이지 데이터 구조",
+      "social-emotional-learning": "사회정서학습(SEL)",
+      "spiral-curriculum": "나선형 교육과정 설계",
       "stage-design": "수업 설계",
       "style-clone": "덱 스타일 복제",
       "teacher-style-clone": "강사 스타일",
+      "understanding-by-design": "이해 중심 설계(UbD)",
       "vocational": "직업 실습",
       "workshop-style": "인터랙티브 워크숍"
     }
