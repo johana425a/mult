@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "Не удалось загрузить список скиллов",
+    "contentLoadFailed": "Не удалось загрузить полное содержимое навыка",
     "settings": {
       "menuLabel": "Настройки навыков",
       "title": "Настройки навыков",
@@ -82,16 +83,22 @@
       "stage-dsl": "Структура документа класса",
       "deep-interactive": "Глубокая интерактивность",
       "deep-research": "Глубокое исследование",
+      "fact-check": "Проверка фактов",
+      "feynman-learning": "Метод Фейнмана",
       "k12-core-literacy-planning": "Проектирование обучения по ключевым компетенциям",
+      "learning-to-learn": "Учимся учиться",
       "lecture-style": "Мастер-класс",
       "page-clone": "Клонирование страницы",
       "pptx-import": "Импорт PPT",
       "pro-editing": "Профессиональная правка",
       "slide-craft": "Дизайн страницы",
       "slide-dsl": "Структура данных страницы",
+      "social-emotional-learning": "Социально-эмоциональное обучение (SEL)",
+      "spiral-curriculum": "Спиральная учебная программа",
       "stage-design": "Проектирование класса",
       "style-clone": "Клонирование стиля",
       "teacher-style-clone": "Стиль преподавателя",
+      "understanding-by-design": "Понимание через проектирование (UbD)",
       "vocational": "Профессиональная подготовка",
       "workshop-style": "Интерактивный воркшоп"
     }

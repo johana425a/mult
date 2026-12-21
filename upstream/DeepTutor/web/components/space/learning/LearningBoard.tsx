@@ -149,7 +149,7 @@ export function LearningBoard({
                   {card.next_review_at && (
                     <div className="mt-1.5 flex items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
                       <BookOpen className="h-3 w-3" />
-                      {t("Review")} {formatRelative(card.next_review_at, zh)}
+                      {t("Review", { context: "learning" })} {formatRelative(card.next_review_at, zh)}
                     </div>
                   )}
                 </button>

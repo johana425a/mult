@@ -65,6 +65,11 @@ main [class*="bg-[var(--card)]"][class*="border"]{border-color:var(--ds-hair)!im
   box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 1px 2px rgba(0,0,0,.05)}
 :root.dark main [class*="bg-[var(--card)]"][class*="border"]{box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 8px 24px -14px rgba(0,0,0,.55)}
 main a[class*="bg-[var(--card)]"]:hover,main button[class*="bg-[var(--card)]"]:hover{border-color:color-mix(in srgb,var(--primary) 35%,var(--ds-hair))!important}
+/* clickable cards lift a hair on hover; `translate` composes with any transform */
+main :is(a,button)[class*="bg-[var(--card)]"][class*="border"]:not(:disabled):not([aria-disabled="true"]):not([class*="hover:-translate"]){transition-property:background-color,color,border-color,box-shadow,opacity,translate;transition-duration:var(--ds-dur-2,180ms);transition-timing-function:var(--ds-ease-out,ease-out)}
+main :is(a,button)[class*="bg-[var(--card)]"][class*="border"]:not(:disabled):not([aria-disabled="true"]):not([class*="hover:-translate"]):hover{translate:0 -1px;box-shadow:inset 0 1px 0 rgba(255,255,255,.03),var(--ds-elev-2)}
+:root.dark main :is(a,button)[class*="bg-[var(--card)]"][class*="border"]:not(:disabled):not([aria-disabled="true"]):not([class*="hover:-translate"]):hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.045),var(--ds-elev-2)}
+main :is(a,button)[class*="bg-[var(--card)]"][class*="border"]:not(:disabled):not([aria-disabled="true"]):not([class*="hover:-translate"]):active{translate:none;transition-duration:var(--motion-press,90ms)}
 
 /* ---- inputs & selects ---- */
 main select{appearance:none;-webkit-appearance:none;background-color:var(--background);

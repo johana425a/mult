@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "スキル一覧を読み込めませんでした",
+    "contentLoadFailed": "スキルの全文を読み込めませんでした",
     "settings": {
       "menuLabel": "スキル設定",
       "title": "スキル設定",
@@ -82,16 +83,22 @@
       "stage-dsl": "授業文書構造",
       "deep-interactive": "ディープインタラクティブ",
       "deep-research": "ディープリサーチ",
+      "fact-check": "ファクトチェック",
+      "feynman-learning": "ファインマン学習法",
       "k12-core-literacy-planning": "コア・コンピテンシー授業設計",
+      "learning-to-learn": "学び方を学ぶ",
       "lecture-style": "マスタークラス講義",
       "page-clone": "ページ複製",
       "pptx-import": "PPT 取り込み",
       "pro-editing": "プロ編集",
       "slide-craft": "ページデザイン",
       "slide-dsl": "ページのデータ構造",
+      "social-emotional-learning": "社会情動的学習（SEL）",
+      "spiral-curriculum": "スパイラルカリキュラム設計",
       "stage-design": "授業設計",
       "style-clone": "デッキ模写",
       "teacher-style-clone": "講師スタイル",
+      "understanding-by-design": "逆向き設計（UbD）",
       "vocational": "職業訓練",
       "workshop-style": "ワークショップ"
     }
