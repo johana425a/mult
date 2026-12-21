@@ -50,8 +50,9 @@ async function desktopFixture(options = {}) {
     getPreferredSystemLanguages: () => options.systemLanguages || [], getVersion: () => '9.9.9-fixture',
     relaunch: (value) => relaunches.push(value || {}), exit() { quits++; } });
   class TestWindow extends EventEmitter {
-    constructor() {
-      super(); this.sent = []; this.navigations = []; this.webContents = new EventEmitter();
+    constructor(config = {}) {
+      super(); this.sent = [];
+      if (config.show === false) this.hidden = true; this.navigations = []; this.webContents = new EventEmitter();
       const contents = this.webContents;
       contents.currentURL = ''; contents.loading = false;
       contents.getURL = () => contents.currentURL;
@@ -586,6 +587,23 @@ test('a missing Python runtime or install folder opens the calm screen instead o
     assert.equal(fixture.ipc.get('deepsteam:retry-startup')(eventFor(fixture)), true);
     assert.equal(fixture.relaunches.length, 1, 'retry relaunches so a repaired install is picked up');
   }
+});
+
+test('a broken install started at login (--background) shows its calm screen instead of an invisible process', async () => {
+  for (const options of [{ noPython: true }, { noInstall: true }, { readOnlyState: true }]) {
+    const fixture = await desktopFixture({ ...options, tray: { menus: [] }, argv: ['DeepSteam.exe', '--background'] });
+    await flush();
+    assert.equal(fixture.children.length, 0, 'no service is started');
+    assert.equal(fixture.window.hidden, false, JSON.stringify(options) + ': the window is shown');
+    assert.equal(stages(fixture).at(-1), 'error-services');
+    // No tray exists on this path: closing never asks to keep it running.
+    fixture.window.emit('close', { preventDefault() {} }); await flush();
+    assert.equal(fixture.dialogs.length, 0);
+  }
+  // A healthy login start still stays in the background, in the tray.
+  const healthy = await desktopFixture({ tray: { menus: [] }, argv: ['DeepSteam.exe', '--background'] });
+  await startServices(healthy);
+  assert.equal(healthy.window.hidden, true, 'a healthy login start stays hidden');
 });
 
 test('an unexpected main-process exception is recorded with a fixed code and never shown raw', async () => {

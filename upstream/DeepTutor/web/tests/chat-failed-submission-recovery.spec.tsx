@@ -164,6 +164,15 @@ function Harness() {
         void setReplyLanguageOverride("zh");
       }}>Change live settings</button>
       <button onClick={() => {
+        configureSession({
+          capability: "deep_research", workspaceMode: "immersive_reading",
+          courseId: "other-course", masteryPathId: "other-path", masterySessionMode: "study",
+        });
+        setPersonaSelection("other-persona");
+        setLLMSelection({ model_id: "other-model", profile_id: "other-profile" });
+        void setReplyLanguageOverride("zh");
+      }}>Change live settings in this workspace</button>
+      <button onClick={() => {
         configureSession({ workspaceMode: "immersive_reading", workspaceId: "ws-reading" });
         setReadingWorkspace("ws-reading");
         setReadingMaterial("deadbeef", 2);
@@ -575,7 +584,7 @@ it("retries a failed draft with its original settings after live settings change
     render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
     fireEvent.click(screen.getByText("Send"));
     await act(async () => { await vi.advanceTimersByTimeAsync(GIVE_UP_MS); });
-    fireEvent.click(screen.getByText("Change live settings"));
+    fireEvent.click(screen.getByText("Change live settings in this workspace"));
     fixture.connected = true;
     await act(async () => { fireEvent.click(screen.getByText("Resend")); });
     expect(fixture.sent.at(-1)).toMatchObject({
@@ -586,6 +595,30 @@ it("retries a failed draft with its original settings after live settings change
       reading_material_id: null, timed_media_id: null,
     });
     expect(fixture.sent.at(-1)).not.toHaveProperty("reply_language_override");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// An unsent draft turn belongs to the workspace it was written in (per-turn
+// computer access, formerly bundle patch v7..v9): once the draft points at
+// another workspace it is never replayed there, and it stays visible as
+// unsent instead of disappearing.
+it("never replays a failed draft into another workspace", async () => {
+  vi.useFakeTimers();
+  try {
+    render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+    fireEvent.click(screen.getByText("Send"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(GIVE_UP_MS); });
+    const before = fixture.sent.length;
+    fireEvent.click(screen.getByText("Change live settings"));
+    fixture.connected = true;
+    await act(async () => { fireEvent.click(screen.getByText("Resend")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fixture.sent.slice(before).some((message) => message.type === "start_turn")).toBe(false);
+    expect(screen.getByTestId("messages")).toHaveTextContent(
+      '[{"role":"user","content":"Hello offline","failed":true}]',
+    );
   } finally {
     vi.useRealTimers();
   }
