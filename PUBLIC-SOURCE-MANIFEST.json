@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
-      "bytes": 12281,
-      "sha256": "dd4b5eb1d55ca0af42973057db8d8516450bf924e4d4cead5c7d22e6b518adb9",
-      "git_blob_sha": "4f256b77f5a86763a7134620a98e5f5670e7cb9d"
+      "bytes": 12446,
+      "sha256": "b95cee596bdc616d8eb8ed146ff922768cffa4d6ce2414fbd43e3d869b9a382c",
+      "git_blob_sha": "21a9c47fe0bcf77c7debad7d6cfb5a071d70dadf"
     },
     {
       "path": ".github/workflows/windows-installer.yml",
@@ -712,9 +712,9 @@
     },
     {
       "path": "installer/competition_self_check.py",
-      "bytes": 3960,
-      "sha256": "041f40e853f23d5a075905172d2ca8079ec2bf0ad3a2afea9ea350c269117b2a",
-      "git_blob_sha": "b33c024e4337b25128fb4fb86694ed048e7457f9"
+      "bytes": 3966,
+      "sha256": "4e9d6c97801705b2ec136e68a06854a500c1760b4adbd9a75fc2b61e26738f6f",
+      "git_blob_sha": "89132ee030dca785ce309d4f7cac56344fbe4d88"
     },
     {
       "path": "installer/deepsteam-start.html",

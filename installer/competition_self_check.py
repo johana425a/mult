@@ -39,7 +39,7 @@ def main():
         return {'files':verify_payload(app,manifest,links),'junctions':len(links),'version':manifest['version']}
     check('all_installed_payload_files',payload)
     def libraries():
-        code="import json,sys;import docx,openpyxl,pptx,reportlab,fitz;print(json.dumps({'python':sys.version.split()[0],'libraries':['docx','openpyxl','pptx','reportlab','fitz']}))"
+        code="import json,sys;import docx,openpyxl,pptx,reportlab,pymupdf;print(json.dumps({'python':sys.version.split()[0],'libraries':['docx','openpyxl','pptx','reportlab','pymupdf']}))"
         result=subprocess.run([str(app/'runtime/python/python.exe'),'-I','-B','-c',code],
             capture_output=True,text=True,encoding='utf-8',timeout=60,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if result.returncode:raise ValueError(result.stderr[-1200:])
