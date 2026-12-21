@@ -1,14 +1,12 @@
-# ADR-0004: The transcript owns scroll position; cards own none
+# ADR-0004：スクロール位置は会話表示が管理し、カードは管理しない
 
-- Status: accepted
-- Date: 2026-11-22
-- Scope: mastery study transcript
+- 状態：承認済み
+- 日付：2026-11-22
+- 対象：習熟度学習の会話表示
 
-## Context
+## 背景
 
-After a graded mastery answer the page could jump, lock the wheel at a fixed
-`scrollTop`, or hide the newest content above the viewport. Instrumenting
-`Element.prototype.scrollTop` showed several writers:
+習熟度の回答が採点された後、ページが急に移動したり、ホイール操作が固定の `scrollTop` で止まったり、最新の内容がビューポートより上に隠れたりすることがありました。`Element.prototype.scrollTop` の書き込みを記録したところ、複数の書き込み元が見つかりました。
 
 ```text
 useChatAutoScroll -> 3156 / 4275
@@ -16,46 +14,43 @@ MasteryQuestionCard -> 2756
 MasteryExplainCard  -> 2756
 ```
 
-The cards and auto-pin fought each other; an older feedback card could win.
+カードと自動追従の処理が互いに競合し、古いフィードバックのカードが優先されることもありました。
 
-## Decision
+## 決定
 
-One visible rule:
+見える形で次の一つの規則を定めます。
 
 ```text
 The transcript container owns scroll position.
 Cards never call scrollIntoView and never poll scrollTop.
 ```
 
-On a settled mastery session:
+完了した習熟度セッションでは次のようにします。
 
 ```text
 autoFollow = false
 ```
 
-After messages render, `MasteryStudy` scrolls once to the start of the last
-assistant message:
+メッセージの描画後、`MasteryStudy` は最後のアシスタントのメッセージの先頭まで一度だけスクロールします。
 
 ```text
 last [data-chat-message-role="assistant"]
 -> container.scrollTop = messageTop - 12
 ```
 
-`overscroll-contain` keeps wheel events inside the transcript. The outer page
-is not scrolled.
+`overscroll-contain` により、ホイールのイベントを会話表示の中にとどめます。外側のページはスクロールしません。
 
-Pending-question readiness is a separate concern and must not be solved by
-scrolling to a card.
+保留中の質問の準備ができたかどうかは別の問題であり、カードまでスクロールすることで解決してはいけません。
 
-## Consequences
+## 影響
 
-- The first screen shows the last generated content, not an old feedback card.
-- The wheel is released after the single anchor pass.
-- New messages may need the user to scroll; that is preferred to fighting.
-- Card-level scroll effects are removed, not merely delayed.
+- 最初の画面には、古いフィードバックのカードではなく、最後に生成された内容が表示されます。
+- 一度だけ位置を合わせた後は、ホイール操作が解放されます。
+- 新しいメッセージが届いたときに利用者がスクロールする必要がある場合もあります。それでも、処理同士が競合するよりは望ましいと判断しました。
+- カード単位のスクロール処理は、遅らせるのではなく削除します。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- More timers: races with late layout and route restoration.
-- Sticky cards: covers the explanation/table.
-- `scrollIntoView`: scrolls every ancestor, including the outer page.
+- タイマーを増やす案：遅れて確定するレイアウトや、ルートの復元と競合します。
+- カードを固定表示にする案：説明や表が隠れます。
+- `scrollIntoView` を使う案：外側のページを含め、すべての祖先要素がスクロールします。

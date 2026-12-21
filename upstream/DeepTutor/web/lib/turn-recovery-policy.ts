@@ -21,6 +21,13 @@ export interface AutoRetryInput {
   alreadyRetried: boolean;
   /** The failed reply already shows text. Regenerating would replace it. */
   hasPartialContent: boolean;
+  /**
+   * The failed attempt did something a regenerate would repeat or replace:
+   * it called tools, showed a tool / question / mastery card, waited for the
+   * learner, produced a result or attachment, or the server marked it
+   * `side_effects: true` / `auto_retry: false`. Never retried silently.
+   */
+  hasSideEffects: boolean;
   /** The conversation is the one on screen (Resend acts on the selected one). */
   isSelected: boolean;
   isStreaming: boolean;
@@ -48,6 +55,9 @@ export function decideAutoRetry(input: AutoRetryInput): AutoRetryDecision {
   // Partial answers are kept: the learner may be reading them. They get the
   // calm line with a Regenerate action instead of a silent replacement.
   if (input.hasPartialContent) return "skip";
+  // Tool writes, commands and cards must never run twice behind the
+  // learner's back; the calm line keeps a manual Retry for them.
+  if (input.hasSideEffects !== false) return "skip";
   return input.online ? "retry" : "wait_online";
 }
 
@@ -72,6 +82,8 @@ export interface RecoveryMessage {
     cause_code?: unknown;
     error?: unknown;
     retryable?: unknown;
+    auto_retry?: unknown;
+    side_effects?: unknown;
   };
   requestSnapshot?: unknown;
 }
@@ -85,14 +97,66 @@ export interface FailedTail {
     reason?: unknown;
     content?: unknown;
     retryable?: unknown;
+    autoRetry?: unknown;
+    sideEffects?: unknown;
   };
   /** The failed reply already shows text that must be kept. */
   partial: boolean;
+  /** The failed attempt ran tools, showed a card or result, waited for the
+   *  learner, carried attachments, or the server forbade a silent retry. */
+  sideEffects: boolean;
   /** The request snapshot of the last user message, replayed by a retry. */
   snapshot: unknown;
 }
 
 const REPLY_EVENTS = new Set(["result", "tool_call", "tool_result", "wait_for_input"]);
+
+/** Events whose work a regenerate would run again or throw away. */
+const SIDE_EFFECT_EVENTS = new Set(["tool_call", "tool_result", "wait_for_input", "result"]);
+
+/** Progress / metadata markers of a question card (ask_user, mastery). */
+const CARD_METADATA_KEYS = [
+  "ask_user",
+  "ask_user_draft",
+  "ask_user_resolved",
+  "tool_metadata",
+  "card",
+  "mastery_question",
+  "mastery_explain",
+];
+
+function hasCardMetadata(metadata: Record<string, unknown> | null | undefined): boolean {
+  if (!metadata || typeof metadata !== "object") return false;
+  return CARD_METADATA_KEYS.some((key) => {
+    const value = metadata[key];
+    return value !== undefined && value !== null && value !== false;
+  });
+}
+
+/** The server forbids a silent retry of this turn (terminal ERROR / DONE,
+ *  replayed turns): `auto_retry: false` or `side_effects: true`. */
+export function serverForbidsAutoRetry(
+  metadata: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!metadata || typeof metadata !== "object") return false;
+  return metadata.auto_retry === false || metadata.side_effects === true;
+}
+
+/**
+ * Did this failed assistant reply already do something that a regenerate
+ * would repeat (tool writes, commands, cards, a wait for the learner) or
+ * throw away (a result, an attachment)?
+ */
+export function replyHasSideEffects(message: RecoveryMessage | undefined): boolean {
+  if (!message || message.role !== "assistant") return false;
+  if ((message.attachments ?? []).length > 0) return true;
+  return (message.events ?? []).some((event) => {
+    if (SIDE_EFFECT_EVENTS.has(event.type)) return true;
+    if (typeof event.type === "string" && event.type.includes("card")) return true;
+    if (hasCardMetadata(event.metadata)) return true;
+    return serverForbidsAutoRetry(event.metadata);
+  });
+}
 
 /**
  * Look at the end of a conversation after a turn ended. Only a tail that
@@ -127,6 +191,8 @@ export function inspectFailedTail(
           code: orphaned.failure_code,
           content: orphaned.error,
           retryable: orphaned.retryable,
+          autoRetry: orphaned.auto_retry,
+          sideEffects: orphaned.side_effects,
         }
       : {
           cause: metadata.cause_code,
@@ -135,12 +201,46 @@ export function inspectFailedTail(
           reason: metadata.reason,
           content: terminal?.content,
           retryable: metadata.retryable,
+          autoRetry: metadata.auto_retry,
+          sideEffects: metadata.side_effects,
         };
   const lastUser = [...messages]
     .reverse()
     .find((message) => message.role === "user" && message.requestSnapshot);
-  return { failureInput, partial, snapshot: lastUser?.requestSnapshot };
+  const sideEffects =
+    replyHasSideEffects(tail) ||
+    (orphaned ? serverForbidsAutoRetry(orphaned as Record<string, unknown>) : false);
+  return { failureInput, partial, sideEffects, snapshot: lastUser?.requestSnapshot };
 }
+
+export type UnreadableTranscriptDecision =
+  /** The question never reached storage: resend it under its original
+   *  client_submission_id (ADR 0015), which the server deduplicates. */
+  | "resend_unsaved"
+  /** The question is saved, so the server may already hold its answer.
+   *  Read the transcript again once (back online or after a short wait). */
+  | "recheck_later"
+  /** Leave the calm line and the manual Retry; nothing runs. */
+  | "keep_calm_line";
+
+/**
+ * Retry/Resend could not read the conversation from the server. A saved
+ * question is never regenerated blind: that could replace an answer the
+ * server already saved and bill a second turn. It is re-checked once; a
+ * re-check that still cannot read the transcript ends on the calm line.
+ */
+export function decideUnreadableTranscript(input: {
+  /** The last user row has a server id (it is persisted). */
+  savedUserRow: boolean;
+  /** This attempt is itself the one re-check. */
+  isRecheck: boolean;
+}): UnreadableTranscriptDecision {
+  if (!input.savedUserRow) return "resend_unsaved";
+  return input.isRecheck ? "keep_calm_line" : "recheck_later";
+}
+
+/** When no `online` event comes first, the one re-check runs after this. */
+export const RESEND_RECHECK_DELAY_MS = 8_000;
 
 /** Delay before the silent retry: long enough for a restarting worker. */
 export const AUTO_RETRY_DELAY_MS = 1_200;

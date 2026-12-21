@@ -112,6 +112,8 @@ import {
   AUTO_RETRY_DELAY_MS,
   decideReconcileOutcome,
   decideAutoRetry,
+  decideUnreadableTranscript,
+  RESEND_RECHECK_DELAY_MS,
   decideStalledTurn,
   inspectFailedTail,
   withinCooldown,
@@ -452,6 +454,9 @@ type Action =
       submissionFailed?: boolean;
       /** Stable failure code for the learner-failure owner (never shown). */
       failureCode?: string;
+      /** The DONE's `auto_retry: false` / `side_effects: true`, kept on the
+       *  terminal error so no silent retry repeats this turn's work. */
+      recovery?: { auto_retry?: false; side_effects?: true };
     }
   | {
       type: "BIND_SERVER_SESSION";
@@ -1110,8 +1115,26 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               status: action.status,
               retryable: action.status !== "cancelled",
               ...(action.failureCode ? { error_code: action.failureCode } : {}),
+              ...(action.recovery ?? {}),
             },
           }];
+        } else if (action.recovery && Object.keys(action.recovery).length) {
+          // The server's ERROR came first; its DONE may still forbid a retry.
+          // Only ever tighten: a later event never re-allows a silent retry.
+          let index = -1;
+          for (let i = events.length - 1; i >= 0; i -= 1) {
+            if (events[i].type === "error" && events[i].metadata?.turn_terminal) {
+              index = i;
+              break;
+            }
+          }
+          if (index >= 0) {
+            events = [...events];
+            events[index] = {
+              ...events[index],
+              metadata: { ...(events[index].metadata ?? {}), ...action.recovery },
+            };
+          }
         }
         if (repaired === last.content && trace === last.trace && events === last.events) return messages;
         messages[messages.length - 1] = { ...last, content: repaired, trace, events };
@@ -1865,6 +1888,10 @@ export function ChatStateAdapterProvider({
   const autoRetriedSnapshotsRef = useRef<WeakSet<object>>(new WeakSet());
   const lastAutoRetryAtRef = useRef<Map<string, number>>(new Map());
   const autoRetryInFlightRef = useRef<Set<string>>(new Set());
+  /** One pending re-read of a transcript Resend could not read, per key. */
+  const resendRecheckRef = useRef<Map<string, () => void>>(new Map());
+  /** Keys whose Resend is that one re-check (it never schedules another). */
+  const recheckingResendRef = useRef<Set<string>>(new Set());
   /** The send that is still starting, to drop its double-click duplicate. */
   const pendingSendRef = useRef<PendingSend | null>(null);
   /** Live failures whose one silent retry waits for the network to return. */
@@ -1932,6 +1959,8 @@ export function ChatStateAdapterProvider({
       runnersRef.current.clear();
       retryTimersRef.current.forEach((id) => clearTimeout(id));
       retryTimersRef.current.clear();
+      resendRecheckRef.current.forEach((cancel) => cancel());
+      resendRecheckRef.current.clear();
       traceRequestsRef.current.forEach((controller) => controller.abort());
       traceRequestsRef.current.clear();
     },
@@ -2029,6 +2058,7 @@ export function ChatStateAdapterProvider({
               Boolean(snapshot && autoRetriedSnapshotsRef.current.has(snapshot)) ||
               withinCooldown(lastAutoRetryAtRef.current.get(key), now),
             hasPartialContent: failed.partial,
+            hasSideEffects: failed.sideEffects,
             isSelected: live.selectedKey === key,
             isStreaming: session.isStreaming,
             hasPendingUserInput: hasPendingAskUserInMessages(
@@ -2189,11 +2219,17 @@ export function ChatStateAdapterProvider({
         }
         pendingSubmissionIdsRef.current.delete(effectiveKey);
         stalledTicksRef.current.delete(effectiveKey);
+        const doneMetadata = (event.metadata ?? {}) as Record<string, unknown>;
+        const recovery = {
+          ...(doneMetadata.auto_retry === false ? { auto_retry: false as const } : {}),
+          ...(doneMetadata.side_effects === true ? { side_effects: true as const } : {}),
+        };
         dispatch({
           type: "STREAM_END",
           key: effectiveKey,
           status: (status as SessionRuntimeStatus) || "completed",
           turnId: event.turn_id || null,
+          ...(Object.keys(recovery).length ? { recovery } : {}),
         });
         if (status === "failed") scheduleAutoRetry(effectiveKey);
         else if (status === "completed") markAutoRetry(effectiveKey, "retried", false);
@@ -3472,6 +3508,52 @@ export function ChatStateAdapterProvider({
     });
   }, [sendThroughRunner]);
 
+  /** Re-read a transcript Resend could not read, once: on the next `online`
+   *  event or after RESEND_RECHECK_DELAY_MS, whichever comes first, and only
+   *  while that conversation is still on screen and still ends on the same
+   *  failed message (any new send, regenerate or reply cancels it). */
+  const scheduleResendRecheck = useCallback((key: string, failedTail: unknown) => {
+    resendRecheckRef.current.get(key)?.();
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const onOnline = () => run();
+    const cancel = () => {
+      settled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        retryTimersRef.current.delete(timerId);
+      }
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+      if (resendRecheckRef.current.get(key) === cancel) resendRecheckRef.current.delete(key);
+    };
+    function run() {
+      if (settled) return;
+      cancel();
+      const live = stateRef.current;
+      const liveSession = live.sessions[key];
+      if (
+        live.selectedKey !== key ||
+        !liveSession ||
+        liveSession.isStreaming ||
+        liveSession.messages[liveSession.messages.length - 1] !== failedTail
+      ) return;
+      recheckingResendRef.current.add(key);
+      void (async () => {
+        try {
+          await resendRef.current?.();
+        } catch {
+          /* best effort; the calm line and manual Retry stay */
+        } finally {
+          recheckingResendRef.current.delete(key);
+        }
+      })();
+    }
+    timerId = setTimeout(run, RESEND_RECHECK_DELAY_MS);
+    retryTimersRef.current.add(timerId);
+    if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+    resendRecheckRef.current.set(key, cancel);
+  }, []);
+
   const resendLastMessage = useCallback(async () => {
     const currentState = stateRef.current;
     const key = currentState.selectedKey;
@@ -3561,14 +3643,29 @@ export function ChatStateAdapterProvider({
     } catch {
       resolvingResendRef.current.delete(key);
       // The transcript could not be read. Never answer the learner's click
-      // with an error: a saved question is regenerated (server-side atomic),
-      // an unsaved one is resent under its original client_submission_id
-      // (ADR 0015), so neither path can create a duplicate turn.
+      // with an error. An unsaved question is resent under its original
+      // client_submission_id (ADR 0015), which the server deduplicates. A
+      // saved one is never regenerated blind: the server may already hold
+      // its answer, and a regenerate would replace it and bill a second
+      // turn. It is re-read once (back online, or after a short wait); if it
+      // still cannot be read, the calm line and the manual Retry stay.
       const unsaved = [...session.messages]
         .reverse()
         .find((message) => message.role === "user" && message.requestSnapshot);
-      if (typeof unsaved?.id === "number" && unsaved.id > 0) regenerateLastMessage(true);
-      else retryUnsavedTail();
+      const outcome = decideUnreadableTranscript({
+        savedUserRow: typeof unsaved?.id === "number" && unsaved.id > 0,
+        isRecheck: recheckingResendRef.current.has(key),
+      });
+      if (outcome === "resend_unsaved") {
+        retryUnsavedTail();
+        return;
+      }
+      // Nothing was retried, so the calm line must not say it was.
+      if (autoRetryInFlightRef.current.has(key)) markAutoRetry(key, "retried", false);
+      if (outcome === "recheck_later") {
+        const liveMessages = stateRef.current.sessions[key]?.messages ?? [];
+        scheduleResendRecheck(key, liveMessages[liveMessages.length - 1]);
+      }
       return;
     } finally {
       resolvingResendRef.current.delete(key);
@@ -3615,7 +3712,7 @@ export function ChatStateAdapterProvider({
     }
     // The first attempt failed before the user row reached storage.
     retryUnsavedTail();
-  }, [regenerateLastMessage, sendMessage]);
+  }, [regenerateLastMessage, sendMessage, markAutoRetry, scheduleResendRecheck]);
   resendRef.current = resendLastMessage;
 
   const derivedState = useMemo<ChatState>(() => {

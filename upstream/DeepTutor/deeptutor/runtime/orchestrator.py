@@ -57,7 +57,19 @@ _MASTERY_SIDE_EFFECT_KEYS = (
 )
 _ANSWER_CALL_KINDS = frozenset({"llm_final_response", "agent_loop_round"})
 #: Terminal metadata copied from a turn's terminal ERROR onto its DONE.
-_TERMINAL_KEYS = ("error_code", "cause_code", "retryable", "partial_response")
+_TERMINAL_KEYS = (
+    "error_code",
+    "cause_code",
+    "retryable",
+    "partial_response",
+    # ``auto_retry: False`` tells a client not to regenerate the turn by
+    # itself (an action already happened or the learner reads part of the
+    # answer); ``side_effects`` says whether an action already happened.
+    "auto_retry",
+    "side_effects",
+)
+#: Host codes that only restate the task status; a specific code wins.
+_GENERIC_HOST_CODES = frozenset({"", "failed", "harness_failed", "error"})
 
 
 def _mastery_side_effects(context: Any) -> bool:
@@ -145,6 +157,10 @@ class _RecoveringBus(StreamBus):
         self.answer_text = ""
         self.attempt_visible = False
         self.attempt_side_effects = False
+        #: Any attempt of this turn produced a tool call/result or a question.
+        self.turn_side_effects = False
+        #: A terminal ERROR already reached the stream.
+        self.terminal_emitted = False
         self._filter: _ContinuationFilter | None = None
 
     def begin_attempt(self) -> None:
@@ -164,6 +180,8 @@ class _RecoveringBus(StreamBus):
 
     async def emit(self, event: StreamEvent) -> None:
         if not self._guarded:
+            if event.type == StreamEventType.ERROR and (event.metadata or {}).get("turn_terminal"):
+                self.terminal_emitted = True
             await super().emit(event)
             return
         if self.held_terminal is not None:
@@ -188,6 +206,7 @@ class _RecoveringBus(StreamBus):
             StreamEventType.WAIT_FOR_INPUT,
         ):
             self.attempt_side_effects = True
+            self.turn_side_effects = True
         await super().emit(event)
 
 
@@ -331,6 +350,10 @@ class ChatOrchestrator:
             except asyncio.CancelledError:
                 status = "cancelled"
                 raise
+            except Exception:  # noqa: BLE001 - the turn still ends with one calm terminal
+                logger.exception("Recovery for capability %s failed", cap_name)
+                status = "failed"
+                terminal_error_metadata = await self._emit_calm_failure(context, bus, cap_name)
             finally:
                 await bus.emit(
                     StreamEvent(
@@ -383,6 +406,33 @@ class ChatOrchestrator:
         if not terminal:
             await self._publish_completion(context, cap_name)
 
+    async def _emit_calm_failure(
+        self, context: UnifiedContext, bus: _RecoveringBus, cap_name: str
+    ) -> dict[str, Any]:
+        """End a turn whose recovery itself failed: one calm, retryable error."""
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        with contextlib.suppress(Exception):
+            bus.end_attempt()
+        partial = bool(bus.answer_text)
+        public = recovery.public_failure(
+            recovery.OTHER, getattr(context, "language", "en"), partial=partial
+        )
+        message = public.pop("message")
+        metadata: dict[str, Any] = {
+            "turn_terminal": True,
+            "status": "failed",
+            **public,
+            **recovery.auto_retry_flags(
+                side_effects=bus.turn_side_effects or _mastery_side_effects(context),
+                visible_output=partial,
+            ),
+        }
+        if not bus.terminal_emitted:
+            with contextlib.suppress(Exception):
+                await bus.error(message, source=cap_name, metadata=metadata)
+        return {key: metadata[key] for key in _TERMINAL_KEYS if key in metadata}
+
     async def _run_with_recovery(
         self,
         capability: Any,
@@ -400,8 +450,14 @@ class ChatOrchestrator:
 
         budget = recovery.RecoveryBudget(attempts=1)
         partial_seen = False
+        loop = asyncio.get_running_loop()
+        deadline = recovery.retry_deadline_seconds()
+        # Time the learner has waited with nothing to show: failed attempts
+        # that produced no output and no action, plus the backoff between them.
+        idle_retry_seconds = 0.0
         while True:
             bus.begin_attempt()
+            attempt_started = loop.time()
             failure: Exception | None = None
             try:
                 await capability.run(context, bus)
@@ -452,10 +508,28 @@ class ChatOrchestrator:
                 partial = bool(held_meta.get("partial_response"))
             visible = bus.attempt_visible or partial
             partial_seen = partial_seen or visible
-            resumable = failure is None and bool(held_meta.get("task_id"))
+            if not visible and not bus.attempt_side_effects:
+                idle_retry_seconds += loop.time() - attempt_started
+            # A Host follow-up round (continuation/correction) failed. Any rerun
+            # starts the turn again from round 0 and replays the completed
+            # round's cards, usage and checks: neither resumed nor retried.
+            resumable = (
+                failure is None
+                and bool(held_meta.get("task_id"))
+                and not held_meta.get("follow_up_round")
+            )
+            # A Host code names what failed (for example an operation whose
+            # outcome is unknown); keep it instead of a generic provider code.
+            host_code = (
+                recovery.normalize_failure_code(failure_code) if failure is None else ""
+            )
+            if host_code in _GENERIC_HOST_CODES:
+                host_code = ""
             plan = (
                 None
                 if recovery.cause_blocks_retry(cause, failure_code)
+                or recovery.code_blocks_auto_retry(failure_code)
+                or held_meta.get("follow_up_round")
                 else recovery.plan_recovery(
                     kind,
                     budget,
@@ -474,9 +548,18 @@ class ChatOrchestrator:
                 visible,
                 plan.reason if plan else "no",
                 diagnostic[:2000],
-                exc_info=failure is not None,
+                exc_info=failure,
             )
+            if plan is not None and idle_retry_seconds + plan.delay >= deadline:
+                logger.warning(
+                    "Capability %s stops recovering after %.0fs without progress (limit %.0fs)",
+                    cap_name,
+                    idle_retry_seconds,
+                    deadline,
+                )
+                plan = None
             if plan is not None:
+                idle_retry_seconds += plan.delay
                 if plan.repair:
                     changes = _repair_context_for_retry(context, diagnostic)
                     logger.info("Repaired request for %s retry: %s", cap_name, changes or "none")
@@ -485,15 +568,28 @@ class ChatOrchestrator:
                 continue
 
             explicit_code = getattr(failure, "error_code", None) if failure is not None else None
+            code = explicit_code if isinstance(explicit_code, str) and explicit_code else host_code
+            shown = partial_seen or bool(bus.answer_text)
             public = recovery.public_failure(
                 kind,
                 getattr(context, "language", "en"),
-                partial=partial_seen or bool(bus.answer_text),
-                code=explicit_code if isinstance(explicit_code, str) else "",
+                partial=shown,
+                code=code,
                 cause=cause,
             )
             message = public.pop("message")
-            metadata: dict[str, Any] = {"turn_terminal": True, "status": "failed", **public}
+            metadata: dict[str, Any] = {
+                "turn_terminal": True,
+                "status": "failed",
+                **public,
+                # Retry stays available to the learner, but a client must not
+                # regenerate by itself once an action happened or text shows.
+                **recovery.auto_retry_flags(
+                    side_effects=bus.turn_side_effects or _mastery_side_effects(context),
+                    visible_output=shown,
+                    code=code or failure_code,
+                ),
+            }
             if held is not None:
                 for key in ("task_id",):
                     if key in held_meta:

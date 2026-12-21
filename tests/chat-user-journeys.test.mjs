@@ -125,6 +125,9 @@ class ChatClient {
     this.autoRetryCount = 0;
     this.toasts = [];
     this.serverTurn = null;
+    this.resendRecheck = new Map();
+    this.rechecking = new Set();
+    this.reloads = 0;
   }
 
   // ----- reducer (the parts of ChatStateAdapter's reducer these journeys use)
@@ -165,6 +168,24 @@ class ChatClient {
         next = { ...session, messages };
         break;
       }
+      case 'ATTACH': {
+        const messages = [...session.messages];
+        const last = messages.at(-1);
+        messages[messages.length - 1] = {
+          ...last, attachments: [...(last.attachments ?? []), ...action.attachments],
+        };
+        next = { ...session, messages };
+        break;
+      }
+      case 'SET_USER_ID': {
+        // The server's ids reached this tab (a DONE or a reload): the
+        // question is a persisted row from here on.
+        const messages = session.messages.map((message) =>
+          message.role === 'user' && message.failedSubmissionId === action.submissionId
+            ? { ...message, id: action.id } : message);
+        next = { ...session, messages };
+        break;
+      }
       case 'POP_LAST_ASSISTANT':
         next = session.messages.at(-1)?.role === 'assistant'
           ? { ...session, messages: session.messages.slice(0, -1) } : session;
@@ -194,9 +215,18 @@ class ChatClient {
               type: 'error', content: '', metadata: {
                 turn_terminal: true, status: action.status, retryable: action.status !== 'cancelled',
                 ...(action.failureCode ? { error_code: action.failureCode } : {}),
+                ...(action.recovery ?? {}),
               },
             }],
           };
+        } else if (placeholder?.role === 'assistant' && action.recovery) {
+          // The DONE's auto_retry:false / side_effects:true tighten the ERROR.
+          const events = [...placeholder.events];
+          const index = events.findLastIndex((e) => e.type === 'error' && e.metadata?.turn_terminal);
+          if (index >= 0) {
+            events[index] = { ...events[index], metadata: { ...events[index].metadata, ...action.recovery } };
+            messages[messages.length - 1] = { ...placeholder, events };
+          }
         }
         next = { ...session, messages, isStreaming: false, status: action.status, activeTurnId: null };
         break;
@@ -308,7 +338,10 @@ class ChatClient {
 
   // ----- server -> client (handleRunnerEvent)
   stream(text) { this.dispatch({ type: 'CONTENT', key: this.state.selectedKey, text }); this.render(); }
-  endTurn(status, { error, metadata, reply = '好的。' } = {}) {
+  /** A live event of the streaming reply (tool call, card, wait). */
+  event(event) { this.dispatch({ type: 'EVENT', key: this.state.selectedKey, event }); this.render(); }
+  attach(attachments) { this.dispatch({ type: 'ATTACH', key: this.state.selectedKey, attachments }); this.render(); }
+  endTurn(status, { error, metadata, reply = '好的。', done } = {}) {
     const key = this.state.selectedKey;
     if (status === 'completed' && !this.session.messages.at(-1)?.content) this.stream(reply);
     if (this.serverTurn) this.server.finish(this.serverTurn, status, this.session.messages.at(-1)?.content);
@@ -319,7 +352,15 @@ class ChatClient {
         event: { type: 'error', content: error ?? '', metadata: { turn_terminal: true, ...metadata } },
       });
     }
-    this.dispatch({ type: 'STREAM_END', key, status });
+    // handleRunnerEvent's DONE: only a restrictive auto_retry / side_effects
+    // is carried onto the terminal error.
+    const recovery = {
+      ...(done?.auto_retry === false ? { auto_retry: false } : {}),
+      ...(done?.side_effects === true ? { side_effects: true } : {}),
+    };
+    this.dispatch({
+      type: 'STREAM_END', key, status, ...(Object.keys(recovery).length ? { recovery } : {}),
+    });
     if (status === 'failed') this.scheduleAutoRetry(key);
     else if (status === 'completed') this.retried.delete(key);
     this.render();
@@ -382,6 +423,7 @@ class ChatClient {
           alreadyRetried: Boolean(snapshot && this.autoRetried.has(snapshot)) ||
             policy.withinCooldown(this.lastAutoRetryAt.get(key), this.now),
           hasPartialContent: failed.partial,
+          hasSideEffects: failed.sideEffects,
           isSelected: live.selectedKey === key,
           isStreaming: session.isStreaming,
           hasPendingUserInput: false,
@@ -404,6 +446,8 @@ class ChatClient {
   }
   goOnline() {
     this.online = true;
+    // The pending transcript re-check runs on the first online event too.
+    for (const run of [...this.resendRecheck.values()]) run();
     const keys = [...this.awaitingOnline];
     this.awaitingOnline.clear();
     for (const key of keys) this.scheduleAutoRetry(key);
@@ -454,7 +498,15 @@ class ChatClient {
     try {
       remote = this.server.getSession(session.sessionId);
     } catch {
-      return typeof lastUser.id === 'number' && lastUser.id > 0 ? this.regenerate(true) : retryUnsaved();
+      // Never regenerate blind: the server may already hold the answer.
+      const outcome = policy.decideUnreadableTranscript({
+        savedUserRow: typeof lastUser.id === 'number' && lastUser.id > 0,
+        isRecheck: this.rechecking.has(key),
+      });
+      if (outcome === 'resend_unsaved') return retryUnsaved();
+      if (this.inFlight.has(key)) this.retried.delete(key);
+      if (outcome === 'recheck_later') this.scheduleResendRecheck(key, this.state.sessions[key].messages.at(-1));
+      return undefined;
     }
     const decision = resend.decideFailedTurnReplay(session.messages, lastUser, remote);
     if (decision.kind === 'resend') return retryUnsaved();
@@ -462,6 +514,15 @@ class ChatClient {
     // refresh: reload from the server, never a new turn. A turn the server
     // still runs is resubscribed (its reply replaces the failed bubble).
     const running = remote.active_turns?.[0];
+    if (!running) {
+      this.reloads += 1;
+      this.dispatch({
+        type: 'HYDRATE', key, session: {
+          sessionId: session.sessionId, isStreaming: false, status: remote.status, activeTurnId: null,
+          messages: remote.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, events: [] })),
+        },
+      });
+    }
     if (running) {
       this.dispatch({ type: 'POP_LAST_ASSISTANT', key });
       this.dispatch({ type: 'STREAM_START', key });
@@ -469,6 +530,31 @@ class ChatClient {
       this.serverTurn = this.server.turns.find((t) => t.turn_id === running.turn_id) ?? null;
     }
     return undefined;
+  }
+
+  /** ChatStateAdapter.scheduleResendRecheck: one re-read, on the next
+   *  online event or after RESEND_RECHECK_DELAY_MS, only while the same
+   *  failed message still ends the selected conversation. */
+  scheduleResendRecheck(key, failedTail) {
+    this.resendRecheck.get(key)?.cancel();
+    let settled = false;
+    const timer = { at: this.now + policy.RESEND_RECHECK_DELAY_MS, fn: () => run() };
+    const cancel = () => {
+      settled = true;
+      this.timers = this.timers.filter((t) => t !== timer);
+      if (this.resendRecheck.get(key) === run) this.resendRecheck.delete(key);
+    };
+    const run = async () => {
+      if (settled) return;
+      cancel();
+      const live = this.ref.sessions[key];
+      if (this.ref.selectedKey !== key || !live || live.isStreaming || live.messages.at(-1) !== failedTail) return;
+      this.rechecking.add(key);
+      try { await this.resendLastMessage(); } finally { this.rechecking.delete(key); }
+    };
+    run.cancel = cancel;
+    this.timers.push(timer);
+    this.resendRecheck.set(key, run);
   }
 
   // ----- what the learner sees (ChatMessageList / ChatWorkspace)
@@ -804,6 +890,169 @@ test('journey: retryable:false is never retried automatically', async () => {
     await settle(client);
     assert.equal(client.autoRetryCount, 0, JSON.stringify(metadata));
     assert.ok(client.assertCalm(JSON.stringify(metadata)));
+  }
+});
+
+const RETRYABLE_FAILURE = {
+  error: 'HARNESS_UNAVAILABLE: down', metadata: { cause_code: 'harness_unavailable', retryable: true },
+};
+
+/** A failed reply that did work a regenerate would repeat: one turn ran, it
+ *  is never replayed silently, the learner gets the calm line and Retry. */
+async function assertNotRetried(client, label) {
+  await settle(client);
+  assert.equal(client.autoRetryCount, 0, `${label}: no silent retry`);
+  assert.equal(client.server.turns.length, 1, `${label}: the turn ran once`);
+  assert.equal(client.commands.filter((c) => c.type === 'regenerate').length, 0, `${label}: no regenerate`);
+  const line = client.assertCalm(label);
+  assert.ok(line, `${label}: the calm line is shown`);
+  assert.doesNotMatch(line, /自动重试/, `${label}: never claims a retry that did not run`);
+  assert.match(line, /重新生成|重试|重新发送/, `${label}: a manual Retry is offered`);
+}
+
+test('journey: a failed reply that only shows tool cards is never regenerated silently', async () => {
+  const client = new ChatClient(new FakeServer());
+  client.type('帮我把笔记整理进 notes 文件夹');
+  client.render();
+  client.event({ type: 'tool_call', content: '', metadata: { call_id: 'c1', tool_name: 'write_file' } });
+  client.event({ type: 'tool_result', content: 'saved', metadata: { call_id: 'c1', tool_name: 'write_file' } });
+  client.endTurn('failed', RETRYABLE_FAILURE);
+  await assertNotRetried(client, 'tool cards');
+});
+
+test('journey: a failed reply that only shows a question card is never regenerated silently', async () => {
+  for (const [label, event] of [
+    ['mastery card', { type: 'tool_result', content: '', metadata: {
+      tool_name: 'mastery_pose_question', tool_metadata: { mastery_question: { question_id: 'q1' } } } }],
+    ['ask_user draft', { type: 'progress', content: '', metadata: {
+      ask_user_draft: { questions: [{ id: 'q', question: '你想先复习哪一章？' }] }, draft_call_id: 'd1' } }],
+    ['wait_for_input', { type: 'wait_for_input', content: '', metadata: { call_id: 'w1' } }],
+    ['result', { type: 'result', content: '', metadata: { quiz: { id: 'z1' } } }],
+  ]) {
+    const client = new ChatClient(new FakeServer());
+    client.type('考考我');
+    client.render();
+    client.event(event);
+    client.endTurn('failed', RETRYABLE_FAILURE);
+    await assertNotRetried(client, label);
+  }
+});
+
+test('journey: a failed reply that carries attachments is never regenerated silently', async () => {
+  const client = new ChatClient(new FakeServer());
+  client.type('把这一章做成思维导图');
+  client.render();
+  client.attach([{ type: 'image', filename: 'map.png', url: '/files/map.png' }]);
+  client.endTurn('failed', RETRYABLE_FAILURE);
+  await assertNotRetried(client, 'attachments');
+});
+
+test('journey: the server saying auto_retry:false or side_effects:true is never retried', async () => {
+  const cases = [
+    ['ERROR auto_retry:false', { ...RETRYABLE_FAILURE,
+      metadata: { ...RETRYABLE_FAILURE.metadata, auto_retry: false } }],
+    ['ERROR side_effects:true', { ...RETRYABLE_FAILURE,
+      metadata: { ...RETRYABLE_FAILURE.metadata, side_effects: true } }],
+    ['DONE auto_retry:false', { ...RETRYABLE_FAILURE, done: { status: 'failed', auto_retry: false } }],
+    ['DONE side_effects:true', { ...RETRYABLE_FAILURE, done: { status: 'failed', side_effects: true } }],
+    ['DONE only, no ERROR', { done: { status: 'failed', auto_retry: false, side_effects: true } }],
+  ];
+  for (const [label, options] of cases) {
+    const client = new ChatClient(new FakeServer());
+    client.type('问题');
+    client.render();
+    client.endTurn('failed', options);
+    await assertNotRetried(client, label);
+  }
+  // A DONE that allows a retry never loosens what the ERROR forbade, and a
+  // permissive DONE on a plain empty failure keeps the one silent retry.
+  const permissive = new ChatClient(new FakeServer());
+  permissive.type('问题');
+  permissive.render();
+  permissive.endTurn('failed', { ...RETRYABLE_FAILURE, done: { auto_retry: true, side_effects: false } });
+  await permissive.advance(policy.AUTO_RETRY_DELAY_MS + 10);
+  assert.equal(permissive.autoRetryCount, 1);
+});
+
+test('journey: a plain empty failure still gets its one silent retry', async () => {
+  const client = new ChatClient(new FakeServer());
+  client.type('问题');
+  client.render();
+  client.event({ type: 'progress', content: '', metadata: { stage: 'thinking' } });
+  client.endTurn('failed', RETRYABLE_FAILURE);
+  await client.advance(policy.AUTO_RETRY_DELAY_MS + 10);
+  assert.equal(client.autoRetryCount, 1);
+  assert.equal(client.server.turns.length, 2);
+  client.endTurn('completed', { reply: '答案。' });
+  await settle(client);
+  assert.equal(client.assertCalm('recovered'), null);
+});
+
+/** A turn whose answer the server saved while this tab lost the socket. */
+function savedAnswerLostLocally() {
+  const server = new FakeServer();
+  const client = new ChatClient(server);
+  client.type('解释一下光合作用');
+  client.render();
+  const turn = client.serverTurn;
+  const userRow = server.session('s1').messages.at(-1);
+  client.dispatch({ type: 'SET_USER_ID', key: client.key, submissionId: turn.submissionId, id: userRow.id });
+  client.render();
+  client.stream('光合作用是');
+  server.finish(turn, 'completed', '光合作用是植物把光能变成化学能的过程。');
+  client.serverTurn = null;
+  // The partial text would block the retry; the bubble here is empty.
+  client.dispatch({ type: 'RESTORE_ASSISTANT', key: client.key,
+    message: { id: -(++optimistic), role: 'assistant', content: '', events: [] } });
+  server.up = false; // the transcript cannot be read
+  client.socketGaveUp();
+  return { server, client };
+}
+
+test('journey: Retry that cannot read the transcript never regenerates a saved answer blind', async () => {
+  // The server comes back: the one re-check finds the saved answer.
+  {
+    const { server, client } = savedAnswerLostLocally();
+    await client.advance(policy.AUTO_RETRY_DELAY_MS + 10);
+    assert.equal(client.commands.filter((c) => c.type === 'regenerate').length, 0, 'no blind regenerate');
+    assert.equal(server.turns.length, 1, 'no second (billed) turn');
+    assert.ok(client.visibleLine(), 'the calm line stays meanwhile');
+    assert.doesNotMatch(client.visibleLine(), /自动重试/);
+    server.up = true;
+    await client.advance(policy.RESEND_RECHECK_DELAY_MS + 10);
+    assert.equal(client.reloads, 1, 'the transcript was re-read once');
+    assert.equal(client.session.messages.at(-1).content, '光合作用是植物把光能变成化学能的过程。');
+    assert.equal(server.turns.length, 1);
+    await settle(client);
+    assert.equal(client.assertCalm('saved answer kept'), null);
+  }
+  // Back online fires the re-check early.
+  {
+    const { server, client } = savedAnswerLostLocally();
+    await client.advance(policy.AUTO_RETRY_DELAY_MS + 10);
+    server.up = true;
+    client.goOnline();
+    await client.advance(0);
+    assert.equal(client.reloads, 1);
+    assert.equal(server.turns.length, 1);
+    await settle(client);
+    assert.equal(client.commands.filter((c) => c.type === 'regenerate').length, 0);
+  }
+  // Still down: the one re-check ends on the calm line; nothing loops.
+  {
+    const { server, client } = savedAnswerLostLocally();
+    await settle(client);
+    assert.equal(client.reloads, 0);
+    assert.equal(server.turns.length, 1);
+    assert.equal(client.commands.filter((c) => c.type === 'regenerate').length, 0);
+    const line = client.assertCalm('still down');
+    assert.ok(line);
+    assert.doesNotMatch(line, /自动重试/);
+    // The learner's own Retry, once the server is back, re-reads first.
+    server.up = true;
+    await client.resendLastMessage();
+    assert.equal(client.reloads, 1);
+    assert.equal(server.turns.length, 1, 'the saved answer is shown, not regenerated');
   }
 });
 

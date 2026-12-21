@@ -1,48 +1,38 @@
-# ADR-0006: Source footers are generated from retrieval, never from the model
+# ADR-0006：出典の注記は検索結果から生成し、モデルには書かせない
 
-- Status: accepted
-- Date: 2026-11-22
-- Scope: mastery teaching cards
+- 状態：承認済み
+- 日付：2026-11-22
+- 対象：習熟度の解説カード
 
-## Context
+## 背景
 
-Generated cards cited textbook line numbers that did not support the text:
+生成されたカードが、本文の根拠にならない教材の行番号を引用していました。
 
 ```text
 教材依据：行 3936–4005
 ```
 
-The cited range was a chapter exercise; the actual EMB passage was around
-2110. Some cards wrote "教材依据" themselves, including material the textbook
-did not cover ("盲传" procedure), making model additions look sourced.
+引用された範囲は章末の練習問題で、実際の EMB の該当箇所は 2110 行付近でした。カードによっては「教材依据」を自ら書き、教材が扱っていない内容（「盲传」の手順）まで含めていたため、モデルが補った内容に出典があるように見えていました。
 
-## Decision
+## 決定
 
-Only `teaching_sources(workspace_root, teaching_text)` may produce a source
-footer. It returns the real chunk locator and appends:
+出典の注記を作成できるのは `teaching_sources(workspace_root, teaching_text)` だけとします。この関数は実際のチャンクの位置情報を返し、次の文を末尾に追加します。
 
 ```text
 以上为检索命中；未列出的行号或教材外程序属于模型补充，需另行核对。
 ```
 
-`mastery_reteach` no longer accepts a `source_footer` argument.
-`mastery_explain` removes model-written line-number citations from final prose
-and points to the card footer. `teaching_sources` ranks candidates by distinct
-query-term coverage before repeat count, so an exact recipe section is not
-outranked by a generic section.
+`mastery_reteach` は `source_footer` 引数を受け付けなくなりました。`mastery_explain` は、モデルが書いた行番号の引用を最終的な本文から取り除き、カードの注記を参照するよう示します。`teaching_sources` は、繰り返し出現する回数より先に、検索語のうち何種類を含むかで候補を順位付けします。これにより、具体的な手順を説明した節が一般的な節より下位になることを防ぎます。
 
-## Consequences
+## 影響
 
-- New cards cite retrieval chunks, not model memory.
-- Uncovered content is explicitly a model supplement.
-- Old transcript cards are not rewritten; migration would be a separate,
-  explicit operation.
-- Chunk locators can still be broader than a single line (for example Ashby
-  around line 2847 inside 2836–2851); this is a precision limitation, not
-  fabricated provenance.
+- 新しいカードは、モデルの記憶ではなく検索で得たチャンクを引用します。
+- 検索で確認できなかった内容は、モデルによる補足であることを明示します。
+- 会話に残っている古いカードは書き換えません。移行が必要な場合は、別の明示的な操作として行います。
+- チャンクの位置情報は、一行より広い範囲になる場合があります（例：Ashby は 2836–2851 の範囲内の 2847 行付近）。これは精度上の制約であり、出典の捏造ではありません。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- Trust model-written footers: produced verifiably wrong citations.
-- Strip all citations: loses useful traceability.
-- Rewrite old messages: mixes generated history with a new provenance pass.
+- モデルが書いた注記を信頼する案：検証可能な誤った引用を生みました。
+- 引用をすべて削除する案：有用な追跡の手がかりが失われます。
+- 古いメッセージを書き換える案：生成済みの履歴と新しい出典の処理が混在します。

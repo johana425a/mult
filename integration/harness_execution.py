@@ -27,8 +27,13 @@ TERMINAL = frozenset({'completed', 'failed', 'cancelled', 'interrupted'})
 # publishing progress, so the limit is generous; both are configurable.
 STALL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_STALL_SECONDS'
 CANCEL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_CANCEL_SECONDS'
+# A background job (a build, a test run, a long command) can keep a task
+# busy without any new event. While one is active and unchanged the task is
+# not stalled before this longer limit; any change to a job is progress.
+JOB_STALL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_JOB_STALL_SECONDS'
 DEFAULT_STALL_SECONDS = 900.0
 DEFAULT_CANCEL_SECONDS = 120.0
+DEFAULT_JOB_STALL_SECONDS = 3600.0
 
 
 def _seconds_from_env(name, default):
@@ -47,15 +52,32 @@ def cancel_limit_seconds():
     return _seconds_from_env(CANCEL_SECONDS_ENV, DEFAULT_CANCEL_SECONDS)
 
 
-def _progress_marker(task, after, live):
-    """Everything whose change proves the Host task is still moving."""
-    live_marker = None
-    if live:
-        try:
-            live_marker = hashlib.sha256(json.dumps(live, sort_keys=True, default=str).encode()).hexdigest()
-        except (TypeError, ValueError):
-            live_marker = repr(live)
-    return (task.get('status'), task.get('run_id'), task.get('updated_at'), after, live_marker)
+def job_stall_limit_seconds():
+    return max(stall_limit_seconds(), _seconds_from_env(JOB_STALL_SECONDS_ENV, DEFAULT_JOB_STALL_SECONDS))
+
+
+def _digest(value):
+    if not value:
+        return None
+    try:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+    except (TypeError, ValueError):
+        return repr(value)
+
+
+def _active_job_count(page):
+    count = (page or {}).get('active_job_count')
+    return count if type(count) is int and count > 0 else 0
+
+
+def _progress_marker(task, after, live, jobs=None):
+    """Everything whose change proves the Host task is still moving.
+
+    Background jobs count: a job that starts, writes output or settles changes
+    its record, so a task waiting on a long command is not mistaken for stuck.
+    """
+    return (task.get('status'), task.get('run_id'), task.get('updated_at'), after, _digest(live),
+            _digest(jobs))
 _pending_stops = set()
 _turn_binding = ContextVar('harness_turn_binding', default=None)
 
@@ -327,11 +349,16 @@ class ExecutionClient:
                 after = max(after, value.get('next_seq', after))
                 if task['status'] in TERMINAL:
                     return task
-                marker = _progress_marker(task, after, value.get('live_response'))
+                marker = _progress_marker(task, after, value.get('live_response'), value.get('jobs'))
                 if marker != progress_marker:
                     progress_marker, progress_at = marker, loop.time()
                 elif task['status'] != 'awaiting_input' and not (value.get('capabilities') or {}).get('pending_questions'):
-                    limit = cancel_limit_seconds() if task['status'] == 'cancelling' else stall_limit_seconds()
+                    if task['status'] == 'cancelling':
+                        limit = cancel_limit_seconds()
+                    elif _active_job_count(value):
+                        limit = job_stall_limit_seconds()
+                    else:
+                        limit = stall_limit_seconds()
                     if loop.time() - progress_at >= limit:
                         logger.warning('Harness task %s made no progress for %.0fs (status=%s); ending the turn.',
                                        task_id, limit, task['status'])

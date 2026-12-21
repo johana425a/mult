@@ -474,6 +474,172 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.content, recovery.learner_message(recovery.AUTH, "zh"))
         self.assertTrue(error.metadata["retryable"])
 
+    # -- a regenerate must never repeat an action --------------------------
+
+    def _assert_no_auto_retry(self, events, *, side_effects):
+        error = self._of(events, "error")[-1]
+        done = self._of(events, "done")[-1]
+        for meta in (error.metadata, done.metadata):
+            self.assertIs(meta["retryable"], True, meta)  # the learner may still press Retry
+            self.assertIs(meta["auto_retry"], False, meta)
+            self.assertIs(meta["side_effects"], side_effects, meta)
+        self.assertEqual(done.metadata["status"], "failed")
+        return error, done
+
+    async def test_tool_side_effect_blocks_retry_and_marks_no_auto_retry(self):
+        async def write_then_drop(context, bus):
+            await bus.tool_call("shell", {"cmd": "touch notes.md"}, source="chat")
+            await bus.tool_result("shell", "ok", source="chat")
+            raise ConnectionError("connection reset")
+
+        capability = _Capability(write_then_drop, _say("SHOULD NOT RUN"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        self.assertEqual(len(self._of(events, "tool_call")), 1)
+        error, _ = self._assert_no_auto_retry(events, side_effects=True)
+        self.assertEqual(error.metadata["error_code"], "provider_unavailable")
+
+    async def test_visible_text_blocks_auto_retry_without_claiming_an_action(self):
+        async def partial(context, bus):
+            await bus.content("Half an answer", source="chat")
+            raise ConnectionError("connection reset")
+
+        capability = _Capability(partial, _say("SHOULD NOT RUN"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        self._assert_no_auto_retry(events, side_effects=False)
+
+    async def test_mastery_card_side_effect_marks_no_auto_retry(self):
+        from deeptutor.core.context import UnifiedContext
+        from deeptutor.runtime.orchestrator import ChatOrchestrator
+
+        capability = _Capability(_raise(ConnectionError("reset")), _say("again"))
+        context = UnifiedContext(session_id="s", user_message="q")
+        context.metadata["turn_id"] = "turn-3"
+        context.extension("mastery")["card_posted"] = True
+        events = [e async for e in ChatOrchestrator(capability_registry=_Registry(capability)).handle(context)]
+        self._assert_no_auto_retry(events, side_effects=True)
+
+    async def test_clean_failure_keeps_auto_retry_unset(self):
+        capability = _Capability(_raise(ConnectionError("reset")))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 3)
+        done = self._of(events, "done")[-1]
+        self.assertNotIn("auto_retry", done.metadata)
+        self.assertNotIn("auto_retry", self._of(events, "error")[-1].metadata)
+
+    async def test_host_operation_outcome_uncertain_keeps_its_code_and_is_not_resumed(self):
+        capability = _Capability(
+            _host_failure(
+                "This operation may have changed files before execution stopped.",
+                code="OPERATION_OUTCOME_UNCERTAIN",
+            ),
+            _say("SHOULD NOT RUN"),
+        )
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        error, done = self._assert_no_auto_retry(events, side_effects=True)
+        self.assertEqual(error.metadata["error_code"], "operation_outcome_uncertain")
+        self.assertEqual(done.metadata["error_code"], "operation_outcome_uncertain")
+        self.assertTrue(recovery.is_learner_safe(error.content))
+
+    async def test_specific_host_code_survives_a_spent_resume(self):
+        capability = _Capability(
+            _host_failure("worker exited", code="MODEL_OUTPUT_LIMIT"),
+            _host_failure("worker exited", code="MODEL_OUTPUT_LIMIT"),
+        )
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 2)  # one resume of the durable task
+        self.assertEqual(self._of(events, "error")[-1].metadata["error_code"], "model_output_limit")
+
+    async def test_failed_follow_up_round_is_never_rerun(self):
+        async def follow_up_failure(context, bus):
+            from deeptutor.core.stream import StreamEvent, StreamEventType
+
+            await bus.emit(StreamEvent(
+                type=StreamEventType.ERROR, source="chat", content="socket hang up",
+                metadata={"turn_terminal": True, "status": "failed", "error_code": "SERVER",
+                          "retryable": False, "task_id": "task-2", "harness_round": 1,
+                          "follow_up_round": True},
+            ))
+
+        # Rerunning the capability would start again from round 0 and replay it.
+        capability = _Capability(follow_up_failure, _say("REPLAYED ROUND 0"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        self.assertNotIn("REPLAYED", "".join(e.content for e in self._of(events, "content")))
+        error = self._of(events, "error")[-1]
+        self.assertTrue(recovery.is_learner_safe(error.content))
+        self.assertTrue(error.metadata["retryable"])
+
+    async def test_failed_follow_up_round_after_round_zero_tools_ends_without_replay(self):
+        async def round_zero_tools_then_follow_up_failure(context, bus):
+            from deeptutor.core.stream import StreamEvent, StreamEventType
+
+            await bus.tool_call("read", {"path": "a.md"}, source="chat")
+            await bus.tool_result("read", "ok", source="chat")
+            await bus.emit(StreamEvent(
+                type=StreamEventType.ERROR, source="chat", content="socket hang up",
+                metadata={"turn_terminal": True, "status": "failed", "error_code": "SERVER",
+                          "retryable": False, "task_id": "task-2", "follow_up_round": True},
+            ))
+
+        capability = _Capability(round_zero_tools_then_follow_up_failure, _say("REPLAYED"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        self.assertEqual(len(self._of(events, "tool_call")), 1)
+        self._assert_no_auto_retry(events, side_effects=True)
+
+    async def test_recovery_bug_still_ends_failed_with_one_calm_error(self):
+        from deeptutor.runtime import orchestrator as orchestrator_module
+
+        def broken_repair(*_a, **_k):
+            raise RuntimeError("repair exploded: sk-secret")
+
+        capability = _Capability(_raise(_HTTPError("messages: tool_call_id not found", 400)), _say("x"))
+        with patch.object(orchestrator_module, "_repair_context_for_retry", broken_repair):
+            _, events = await self._run(capability)
+        errors = [e for e in self._of(events, "error") if e.metadata.get("turn_terminal")]
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(recovery.is_learner_safe(errors[0].content))
+        self.assertTrue(errors[0].metadata["retryable"])
+        done = self._of(events, "done")[-1]
+        self.assertEqual(done.metadata["status"], "failed")
+        self.assertTrue(done.metadata["retryable"])
+        self.assertNotIn("sk-", json.dumps([e.to_dict() for e in events], default=str))
+
+    async def test_retry_deadline_stops_further_attempts(self):
+        async def slow_failure(context, bus):
+            await asyncio.sleep(0.08)
+            raise ConnectionError("connection reset")
+
+        capability = _Capability(slow_failure)
+        with patch.object(recovery, "retry_deadline_seconds", lambda: 0.05):
+            _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        done = self._of(events, "done")[-1]
+        self.assertEqual(done.metadata["status"], "failed")
+        self.assertTrue(done.metadata["retryable"])
+
+    async def test_retry_deadline_does_not_count_productive_attempts(self):
+        async def productive_then_host_drop(context, bus):
+            await asyncio.sleep(0.08)
+            await _host_failure("socket hang up", before="Part one")(context, bus)
+
+        capability = _Capability(productive_then_host_drop, _say("Part one, then two."))
+        with patch.object(recovery, "retry_deadline_seconds", lambda: 0.05):
+            _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 2)  # the durable task is still resumed
+        self.assertEqual(self._of(events, "error"), [])
+
+    def test_retry_deadline_is_configurable(self):
+        with patch.dict("os.environ", {recovery.RETRY_DEADLINE_ENV: ""}):
+            self.assertEqual(recovery.retry_deadline_seconds(), recovery.DEFAULT_RETRY_DEADLINE_SECONDS)
+        with patch.dict("os.environ", {recovery.RETRY_DEADLINE_ENV: "nope"}):
+            self.assertEqual(recovery.retry_deadline_seconds(), recovery.DEFAULT_RETRY_DEADLINE_SECONDS)
+        with patch.dict("os.environ", {recovery.RETRY_DEADLINE_ENV: "30"}):
+            self.assertEqual(recovery.retry_deadline_seconds(), 30.0)
+
 
 class RetryGateCompatibilityTests(unittest.TestCase):
     """Mirrors tests/r11/test_control_plane.py::test_provider_retry_gate_requires_no_side_effects."""
@@ -749,6 +915,87 @@ class LifecycleReplayTests(unittest.TestCase):
         self.assertTrue(done["metadata"]["retryable"])
         self.assertTrue(recovery.is_learner_safe(done["metadata"]["error"]))
 
+    def _mixin(self):
+        return next(
+            value
+            for value in vars(self.lifecycle).values()
+            if isinstance(value, type) and hasattr(value, "_synthesize_error_event")
+        )
+
+    def _manager(self, *, store, coordinator=None):
+        manager = object.__new__(self._mixin())
+        manager._lock = asyncio.Lock()
+        manager._executions = {}
+        manager.store = store
+        manager.coordinator = coordinator
+        return manager
+
+    def test_replayed_failure_keeps_no_auto_retry_after_side_effects(self):
+        journal = [
+            {"type": "tool_call", "metadata": {}},
+            {"type": "tool_result", "metadata": {}},
+            {"type": "content", "content": "x", "metadata": {}},
+        ]
+
+        class Store:
+            async def get_turn_events(self, turn_id, after_seq=0):
+                return journal
+
+        manager = self._manager(store=Store())
+        turn = {"status": "failed", "failure_code": "provider_unavailable", "retryable": 1}
+        flags = asyncio.run(manager._replay_retry_flags("t", turn, {}))
+        self.assertEqual(flags, {"auto_retry": False, "side_effects": True})
+        # What the subscriber already saw on the terminal error wins.
+        seen = {"auto_retry": False, "side_effects": False}
+        self.assertEqual(asyncio.run(manager._replay_retry_flags("t", turn, seen)), seen)
+        # A completed or clean failed turn carries no flag.
+        self.assertEqual(asyncio.run(manager._replay_retry_flags("t", {"status": "completed"}, {})), {})
+        journal[:] = [{"type": "content", "content": "x", "metadata": {}}]
+        self.assertEqual(asyncio.run(manager._replay_retry_flags("t", turn, {})), {})
+        # The row's code alone is enough for an operation of unknown outcome.
+        uncertain = {**turn, "failure_code": "operation_outcome_uncertain"}
+        self.assertEqual(
+            asyncio.run(manager._replay_retry_flags("t", uncertain, {})),
+            {"auto_retry": False, "side_effects": True},
+        )
+        error = self._mixin()._synthesize_error_event(
+            "t", {**uncertain, "error": recovery.learner_message(recovery.REJECTED, "en")}, seq=1
+        )
+        self.assertIs(error["metadata"]["auto_retry"], False)
+        self.assertTrue(error["metadata"]["retryable"])
+
+    def test_cancel_without_local_owner_never_writes_under_a_coordinator(self):
+        writes = []
+
+        class Store:
+            async def get_turn(self, turn_id):
+                return {"id": turn_id, "status": "running"}
+
+            async def transition_turn(self, *args, **kwargs):
+                writes.append((args, kwargs))
+                return True
+
+        class Coordinator:
+            def __init__(self, lease):
+                self.lease = lease
+                self.commands = []
+
+            async def get_lease(self, turn_id):
+                return self.lease
+
+            async def submit_command(self, turn_id, kind, payload=None, *, command_id=None):
+                self.commands.append((turn_id, kind))
+
+        owned = Coordinator(lease=object())
+        self.assertTrue(asyncio.run(self._manager(store=Store(), coordinator=owned).cancel_turn("t")))
+        self.assertEqual(owned.commands, [("t", "cancel")])
+        unowned = Coordinator(lease=None)
+        self.assertFalse(asyncio.run(self._manager(store=Store(), coordinator=unowned).cancel_turn("t")))
+        self.assertEqual(writes, [], "no unfenced write while a coordinator owns liveness")
+        # Without a coordinator this process is the only owner: the row is reaped.
+        self.assertTrue(asyncio.run(self._manager(store=Store()).cancel_turn("t")))
+        self.assertEqual(len(writes), 1)
+
 
 class ExecutorHelperTests(unittest.TestCase):
     def setUp(self):
@@ -793,6 +1040,21 @@ class ExecutorHelperTests(unittest.TestCase):
         text, code = self.executor._learner_failure(_HTTPError("bad", 400), "ja", partial=False)
         self.assertEqual(code, "provider_rejected")
         self.assertTrue(recovery.is_learner_safe(text))
+
+    def test_terminal_retry_flags(self):
+        flags = self.executor._terminal_retry_flags
+        explicit = {"type": "error", "metadata": {"turn_terminal": True, "auto_retry": False,
+                                                  "side_effects": False, "retryable": True}}
+        self.assertEqual(flags([explicit]), {"auto_retry": False, "side_effects": False})
+        tool = {"type": "tool_result", "metadata": {}}
+        plain_error = {"type": "error", "metadata": {"turn_terminal": True, "error_code": "x"}}
+        self.assertEqual(flags([tool, plain_error]), {"auto_retry": False, "side_effects": True})
+        self.assertEqual(flags([plain_error]), {})
+        self.assertEqual(flags([plain_error], partial=True), {"auto_retry": False, "side_effects": False})
+        self.assertEqual(flags([], code="operation_outcome_uncertain"),
+                         {"auto_retry": False, "side_effects": True})
+        # Bookkeeping can never stop a terminal write; unknown means unsafe.
+        self.assertEqual(flags(None), {"auto_retry": False, "side_effects": True})
 
 
 if __name__ == "__main__":

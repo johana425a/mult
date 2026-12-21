@@ -1,46 +1,44 @@
-# Failure taxonomy
+# 不具合の分類
 
-Use one severity per finding. A report can contain several findings, but each
-must be classified separately.
+一つの指摘には重大度を一つだけ付けます。一つの報告に複数の指摘を含めてもかまいませんが、指摘ごとに分類してください。
 
-## P1 — user cannot finish the task
+## P1：利用者がタスクを完了できない
 
-Examples:
+例：
 
-- the answer never reaches the server ("未发送");
-- a pending question is never answerable;
-- a mastery review cannot start;
-- a session opens the wrong topic;
-- a save/restart loses the active question.
+- 回答がサーバーに届かない（"未发送"）。
+- 回答待ちの問題にいつまでも回答できない。
+- 習熟度の復習を開始できない。
+- セッションが別のトピックを開く。
+- 保存や再起動で、回答中の問題が失われる。
 
-A P1 blocks release. The report must name the exact path and evidence.
+P1 はリリースを止めます。報告には、該当する経路と証拠を正確に記載してください。
 
-## P2 — behavior is inconsistent or silently degraded
+## P2：動作に一貫性がない、または気付かないうちに劣化している
 
-Examples:
+例：
 
-- the correct payload is shown but its size/fields differ from the contract;
-- a cache key includes a wrong parameter;
-- a fallback appears where the model should have generated a hint;
-- a tool is called in the wrong order but still succeeds.
+- 正しい内容が表示されているが、そのサイズやフィールドが取り決めと異なる。
+- キャッシュのキーに誤ったパラメーターが含まれている。
+- モデルがヒントを生成すべき場面で代替表示が出る。
+- ツールが誤った順序で呼び出されるが、処理自体は成功する。
 
-A P2 does not block a local run, but it blocks claiming the feature is fully
-validated.
+P2 はローカルでの実行を止めませんが、機能を完全に検証済みと主張することはできません。
 
-## P3 — copy, layout, or polish
+## P3：文言、レイアウト、仕上げ
 
-Examples:
+例：
 
-- English fallback in a Chinese view;
-- 77px leading gap;
-- an action button requires scrolling in a long card;
-- a generic fallback hint.
+- 中国語の画面に英語の代替表示が出る。
+- 先頭に 77px の空白がある。
+- 長いカードで、操作ボタンを押すためにスクロールが必要になる。
+- 汎用的な代替のヒントが表示される。
 
-A P3 is recorded but does not block a run unless the product owner says so.
+P3 は記録しますが、プロダクトオーナーが指示しない限り実行を止めません。
 
-## Closure rule
+## 指摘を閉じる条件
 
-A finding is closed only when:
+指摘を閉じることができるのは、次の条件を満たした場合だけです。
 
 ```text
 the failing path was re-run
@@ -48,5 +46,4 @@ the evidence is in the report
 the subagent says the specific finding passed or is accepted as P3
 ```
 
-Do not close a group because one member passed. Do not convert a P2 into a P1
-or P3 just to unblock a release.
+グループ内の一つが通過したからといって、グループ全体を閉じないでください。リリースを進めるために、P2 を P1 や P3 に変更しないでください。

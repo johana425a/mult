@@ -1,8 +1,8 @@
-# ADR 0007: mastery review handoff has one owner
+# ADR 0007：習熟度の復習からの引き継ぎは一か所で管理する
 
-## Context
+## 背景
 
-The review→study handoff was stored in three places:
+復習から学習への引き継ぎの情報が、次の三か所に保存されていました。
 
 ```text
 session preferences: mastery_review_handoff
@@ -10,16 +10,14 @@ context metadata:    mastery_review_handoff
 loop state:          review_handoff_pending / review_handoff_explained
 ```
 
-The API mode switch, the `mastery_mode` tool, the request preparer, and
-`mastery_quiz` each read or wrote a different copy. Two bugs followed:
+API によるモードの切り替え、`mastery_mode` ツール、リクエストの準備処理、`mastery_quiz` が、それぞれ別の情報を読み書きしていました。その結果、次の二つの不具合が起きました。
 
-- the API cleared the old card but the next turn still ran as `review`;
-- a refused quiz left `quiz_requested` set, causing a retry loop and
-  `CAPABILITY_FINISH_REJECTED`.
+- API は古いカードを消去したのに、次のターンが `review` のまま実行されました。
+- 拒否された問題が `quiz_requested` を設定したまま残り、再試行が繰り返されて `CAPABILITY_FINISH_REJECTED` になりました。
 
-## Decision
+## 決定
 
-Session preference `mastery_review_handoff` is the only durable owner.
+永続的な情報の管理元は、セッションの設定 `mastery_review_handoff` だけとします。
 
 ```text
 writer: capabilities/mastery/binding.py
@@ -31,23 +29,19 @@ readers:
   mastery_quiz     -> review_handoff_pending()
 ```
 
-`loop_state.review_handoff_pending` is a same-turn cache only. It is never the
-source of truth and never survives the turn.
+`loop_state.review_handoff_pending` は、同じターンの中だけで使うキャッシュです。正となる情報にはならず、ターンをまたいで残ることもありません。
 
-The API and the `mastery_mode` tool both call `remember_review_handoff`; neither
-writes `mastery_review_handoff` directly. `mastery_explain` clears it through the
-same function.
+API と `mastery_mode` ツールはどちらも `remember_review_handoff` を呼び出し、`mastery_review_handoff` に直接書き込むことはありません。`mastery_explain` も同じ関数を通じてこの情報を消去します。
 
-## Consequences
+## 影響
 
-- One place to inspect when handoff misbehaves.
-- The next turn cannot disagree with the API about the mode.
-- A refused quiz still clears same-turn `quiz_requested`; that flag is not durable.
-- Adding another mode transition must go through `binding.py`.
+- 引き継ぎが正しく動かないときに確認する場所が一か所になります。
+- 次のターンのモードが、API の判断と食い違うことはありません。
+- 拒否された問題でも、同じターンの `quiz_requested` は消去されます。このフラグは永続化されません。
+- モードの遷移を追加する場合は、`binding.py` を経由しなければなりません。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- Keep the three copies and synchronize them: this is the bug.
-- Make loop state authoritative: it disappears at turn end, so the next turn
-  would lose the handoff.
-- Make context metadata authoritative: it is rebuilt from preferences anyway.
+- 三つの情報を残して同期させる案：これこそが不具合の原因です。
+- ループの状態を正とする案：ターンの終わりに消えるため、次のターンで引き継ぎの情報が失われます。
+- コンテキストのメタデータを正とする案：いずれにしても設定から再構築されます。

@@ -1,26 +1,23 @@
-# ADR 0012: Legacy non-choice cards in review are retired on the next action
+# ADR 0012：復習中の選択式でない旧形式のカードは次の操作で廃止する
 
-- Status: accepted
-- Date: 2026-11-26
-- Scope: review cards created before the choice contract
+- 状態：承認済み
+- 日付：2026-11-26
+- 対象：選択式の取り決めより前に作成された復習カード
 
-## Context
+## 背景
 
-The review contract now requires `question_type='choice'` with options and an
-A-D key. Older paths still hold `pending_question` rows with:
+現在の復習の取り決めでは、`question_type='choice'` で、選択肢と A-D の正解を持つことが必須です。古い学習経路には、次の内容の `pending_question` 行がまだ残っています。
 
 ```text
 question_type = short
 options = []
 ```
 
-A read (`GET /topics`) must not mutate learner progress, so the card cannot be
-abandoned just because it was loaded. It also must not be answered as if it
-were a valid review choice.
+読み取り（`GET /topics`）で学習者の進捗を変更してはいけないため、読み込まれたというだけでカードを放棄することはできません。また、有効な復習の選択問題であるかのように回答させることもできません。
 
-## Decision
+## 決定
 
-Implementation status:
+実装の状況は次のとおりです。
 
 ```text
 1 invalid_reason marker: implemented
@@ -30,27 +27,22 @@ Implementation status:
 4 no mutation on GET: implemented
 ```
 
-The decisions below are the target contract.
+以下の決定は目標とする取り決めです。
 
-1. The snapshot exposes the legacy card with an `invalid_reason` marker when
-   the session is in review and the card is not a choice.
-2. The UI renders that card as an invalid card: no answer field, no submit;
-   it offers "跳过并重出".
-3. The next explicit learner action (skip or retry) abandons the interaction
-   and lets the engine pose a new choice question.
-4. No automatic mutation on GET, page load, or refresh.
+1. セッションが復習中で、カードが選択式でない場合、スナップショットは旧形式のカードに `invalid_reason` の目印を付けて公開します。
+2. 画面はそのカードを無効なカードとして表示します。回答欄と送信ボタンは表示せず、「跳过并重出」を提示します。
+3. 学習者の次の明示的な操作（スキップまたは再試行）でやり取りを放棄し、エンジンに新しい選択問題を出させます。
+4. GET、ページの読み込み、再読み込みでは自動的に変更を加えません。
 
-## Consequences
+## 影響
 
-- Reads stay side-effect free.
-- A learner can still see why the old card is unusable.
-- The invalid card cannot re-enter grading.
-- Migration is lazy per card, not a bulk DB rewrite.
+- 読み取りは副作用のないままです。
+- 学習者は古いカードが使えない理由を確認できます。
+- 無効なカードが採点に戻ることはありません。
+- 移行はデータベースの一括書き換えではなく、カードごとに必要になった時点で行います。
 
-## Rejected alternatives
+## 採用しなかった案
 
-- Abandon on GET: violates the read-only state contract and surprises the
-  learner.
-- Treat short as free text in review: bypasses the review choice contract.
-- Bulk delete old interactions: loses audit history and cannot distinguish
-  valid study short cards.
+- GET の時点で放棄する案：読み取り専用の状態の取り決めに反し、学習者を驚かせます。
+- 復習中の short を自由記述として扱う案：復習の選択式の取り決めを迂回します。
+- 古いやり取りを一括削除する案：監査履歴が失われ、学習中の有効な short カードと区別できません。

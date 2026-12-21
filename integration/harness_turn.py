@@ -872,13 +872,51 @@ def _answer_text(text, summary, *, live=False):
     return '' if _is_compaction_summary(value) else value
 
 
-def _record_usage(pipeline, event, model, call_id, totals):
-    """Report disjoint Harness counters once on the native turn, without rebilling."""
+def _usage_key(event, call_id, task_id=None):
+    """Identity of one reported model call: the Host task and its event seq."""
+    seq = event.get('seq')
+    if type(seq) is int:
+        return (str(task_id or event.get('task_id') or ''), 'seq', seq)
+    return (str(task_id or event.get('task_id') or ''), 'call', str(call_id))
+
+
+def _turn_usage_keys(fallback):
+    """The set of counted calls for this turn (shared by every attempt)."""
+    from deeptutor.services.llm.metrics import current_usage
+    collector = current_usage.get()
+    if collector is not None:
+        try:
+            return collector.__dict__.setdefault('_harness_usage_keys', set())
+        except AttributeError:
+            pass
+    return fallback
+
+
+def _task_usage_reported(seen, task_id):
+    """Whether any individual message of this Host task was already counted."""
+    task_id = str(task_id or '')
+    return any(key[0] == task_id and key[1] != 'task' for key in _turn_usage_keys(seen) or ())
+
+
+def _record_usage(pipeline, event, model, call_id, totals, *, seen=None, key=None):
+    """Report disjoint Harness counters once on the native turn, without rebilling.
+
+    A resumed attempt re-admits the same Host task, which replays its earlier
+    events. Each call is counted once per turn: keys live on the turn's usage
+    collector (shared by every attempt), else on ``seen``.
+    """
     raw = event.get('usage')
     if not isinstance(raw, dict):
         return
     from deeptutor.services.llm.metrics import current_usage
     from deeptutor.services.llm.usage_identity import safe_usage_identifier
+    collector = current_usage.get()
+    seen = _turn_usage_keys(seen)
+    key = key if key is not None else _usage_key(event, call_id)
+    if seen is not None:
+        if key in seen:
+            return
+        seen.add(key)
     counts = {k: v for k, v in raw.items() if type(v) is int and v >= 0}
     prompt = sum(counts.get(k, 0) for k in ('inputTokens', 'cacheReadTokens', 'cacheWriteTokens'))
     output = counts.get('outputTokens', 0)
@@ -899,7 +937,6 @@ def _record_usage(pipeline, event, model, call_id, totals):
         if model_id:
             pipeline._usage.model = model_id
         pipeline._usage.add_from_response(usage)
-    collector = current_usage.get()
     if collector is not None:
         collector.calls.append({**usage, 'call_id': call_id, 'model': model_id, 'provider': provider,
             'requested_model_id': model_id, 'resolved_model_id': model_id, 'resolved_provider_id': provider,
@@ -1016,6 +1053,7 @@ async def run_pipeline(pipeline, context, stream):
     planning_buffers = {}
     planning_seen = False
     usage_totals = {}
+    usage_seen = set()
     compaction_summary = ''
     compacting = False
     # A Host labels a message with the newest live response that started
@@ -1254,7 +1292,8 @@ async def run_pipeline(pipeline, context, stream):
                     metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
         elif typ == 'assistant/message':
             stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
-            _record_usage(pipeline, event, expected_model, stream_id, usage_totals)
+            _record_usage(pipeline, event, expected_model, stream_id, usage_totals, seen=usage_seen,
+                key=_usage_key(event, stream_id, (entry.get('harness_task') or {}).get('id')))
             # Stop can arrive while the next tool or model request is running.
             # Snapshot only completed calls. Do not add the terminal aggregate
             # to the same counters when the Host reports both.
@@ -1354,16 +1393,21 @@ async def run_pipeline(pipeline, context, stream):
             entry['harness_task'] = task
             # Some Hosts only report aggregate task usage. Prefer the individual
             # messages whenever available so a terminal poll cannot count twice.
-            if usage_totals.get('total_calls', 0) == prior_calls:
-                _record_usage(pipeline, task, expected_model, task['id'], usage_totals)
+            if (usage_totals.get('total_calls', 0) == prior_calls
+                    and not _task_usage_reported(usage_seen, task['id'])):
+                _record_usage(pipeline, task, expected_model, task['id'], usage_totals, seen=usage_seen,
+                    key=(str(task['id']), 'task', 'aggregate'))
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
             if task['status'] != 'completed':
-                if (previous is not None and task['status'] != 'cancelled'
-                        and (previous[1].strip() or visible or planning_buffers)):
+                if previous is not None and task['status'] != 'cancelled':
                     # Only the quiet follow-up round failed. The learner already
                     # has a completed answer (or its lead-in); keep it instead of
-                    # replacing the whole turn with a failure.
+                    # replacing the whole turn with a failure. With nothing
+                    # visible the turn still ends here, with the calm note added
+                    # below: a retry would rerun the turn from round 0, and the
+                    # Host would replay that completed round's cards, usage and
+                    # finish check a second time.
                     logger.warning('Harness follow-up round ended %s; keeping the completed answer '
                                    '(session=%s turn=%s task=%s)', task['status'], context.session_id,
                                    turn_id, task.get('id'))
@@ -1376,7 +1420,11 @@ async def run_pipeline(pipeline, context, stream):
                 await stream.emit(StreamEvent(type=StreamEventType.ERROR, source=pipeline.event_source,
                     content=error.get('message', 'Execution failed'), metadata={'execution_error': error, 'task_id': task['id'],
                         'turn_terminal': True, 'status': 'cancelled' if task['status'] == 'cancelled' else 'failed',
-                        'error_code': error.get('code', 'HARNESS_FAILED'), 'retryable': bool(error.get('retryable', False))}))
+                        'error_code': error.get('code', 'HARNESS_FAILED'), 'retryable': bool(error.get('retryable', False)),
+                        'harness_round': round_no,
+                        # A resume reruns the turn from round 0. Only round 0's
+                        # own task can be resumed without replaying a round.
+                        **({'follow_up_round': True} if round_no else {})}))
                 return LoopOutcome(final_text='', completed=False)
             result = task.get('result') or ''
             final = result

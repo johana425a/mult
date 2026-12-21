@@ -1,9 +1,8 @@
-# Mastery maintenance runbook
+# 習熟度学習の保守手順書
 
-This is the operating loop for the mastery surface. It is not a feature
-roadmap; it is what must run after every change and on a fixed cadence.
+習熟度学習の画面を運用するための手順をまとめています。機能の開発計画ではありません。変更のたびに、また決まった周期で実行する必要のある作業です。
 
-## One command
+## 一つのコマンドで確認する
 
 ```powershell
 & "E:\TEST\DeepSteam\runtime\python\python.exe" scripts\mastery_health.py `
@@ -11,10 +10,9 @@ roadmap; it is what must run after every change and on a fixed cadence.
   --history "<workspace>\.deeptutor\data\user\chat_history.db"
 ```
 
-Runs control tests, question-contract tests, runtime identity, card drift, and
-the 7-day failure taxonomy. Any failed step exits 1.
+制御のテスト、質問の取り決めのテスト、実行環境の識別、カードのずれ、過去 7 日間の失敗の分類を実行します。いずれかの手順が失敗すると終了コード 1 で終了します。
 
-## Every change
+## 変更のたびに行うこと
 
 ```text
 1. Read docs/adr-*.md and docs/project-memory.md
@@ -28,7 +26,7 @@ the 7-day failure taxonomy. Any failed step exits 1.
 9. Commit after PASS, never on NOT RUN
 ```
 
-Commands:
+コマンド：
 
 ```powershell
 $env:PYTHONPATH="E:\TEST\_github_mult\upstream\DeepTutor"
@@ -37,10 +35,9 @@ $env:PYTHONPATH="E:\TEST\_github_mult\upstream\DeepTutor"
 & "E:\TEST\DeepSteam\runtime\python\python.exe" scripts\verify_runtime_identity.py
 ```
 
-The identity check defaults to strict backend order. Use `--no-strict` only
-when deliberately diagnosing an import path.
+識別の確認は、初期設定ではバックエンドの読み込み順序を厳密に検査します。`--no-strict` は、読み込みのパスを意図的に調べる場合にだけ使ってください。
 
-## Every week
+## 毎週行うこと
 
 ```text
 1. Card drift audit on the active workspaces
@@ -50,7 +47,7 @@ when deliberately diagnosing an import path.
 5. Review the latest 错误测试 reports for NOT RUN items
 ```
 
-Audit card drift:
+カードのずれを監査します。
 
 ```powershell
 & "E:\TEST\DeepSteam\runtime\python\python.exe" `
@@ -59,7 +56,7 @@ Audit card drift:
   "<workspace>\.deeptutor\data\user\chat_history.db"
 ```
 
-Audit failure taxonomy:
+失敗の分類を監査します。
 
 ```powershell
 & "E:\TEST\DeepSteam\runtime\python\python.exe" `
@@ -68,7 +65,7 @@ Audit failure taxonomy:
   --since-days 7 --max-failed 0
 ```
 
-Audit idempotency:
+冪等性を監査します。
 
 ```powershell
 & "E:\TEST\DeepSteam\runtime\python\python.exe" `
@@ -77,12 +74,11 @@ Audit idempotency:
   "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3"
 ```
 
-`orphan_submissions` above zero means a reservation never got a turn. It is
-reported, not auto-deleted.
+`orphan_submissions` が 0 より大きい場合は、予約の記録にターンが一度も割り当てられなかったことを意味します。報告はしますが、自動では削除しません。
 
-`--fail-on CODE` turns a specific code (or its mapped family) into a gate.
+`--fail-on CODE` を指定すると、特定のコード（またはそれに対応付けられた分類）を判定基準にできます。
 
-Read:
+確認する項目：
 
 ```text
 choice_without_options
@@ -95,10 +91,9 @@ scanned_* counters
 history_status
 ```
 
-A zero is meaningful only when `scanned_*` is non-zero and
-`history_status=scanned`.
+0 という結果に意味があるのは、`scanned_*` が 0 でなく、かつ `history_status=scanned` の場合だけです。
 
-## Every month
+## 毎月行うこと
 
 ```text
 1. Architecture review against ADR 0010/0011/0012
@@ -108,7 +103,7 @@ A zero is meaningful only when `scanned_*` is non-zero and
 5. Remove or resolve stale NOT RUN entries
 ```
 
-Rollback rehearsal:
+ロールバックの予行演習：
 
 ```powershell
 Copy-Item "<workspace>\...\mastery.sqlite3" "<workspace>\...\mastery.sqlite3.bak"
@@ -119,7 +114,7 @@ Copy-Item "<workspace>\...\mastery.sqlite3" "<workspace>\...\mastery.sqlite3.bak
 # restore the .bak and run both again; the ledger must be unchanged
 ```
 
-## Invariants
+## 不変条件
 
 ```text
 one session snapshot
@@ -131,7 +126,7 @@ idempotent skip and answer paths
 runtime identity checked against installed copies
 ```
 
-## What never counts as PASS
+## PASS と見なさないもの
 
 ```text
 source-only change
@@ -142,7 +137,7 @@ raw i18n key or raw provider error shown
 NOT RUN reported as PASS
 ```
 
-## Current gaps
+## 現在の未対応の点
 
 ```text
 UI still renders the current card from turn_events;

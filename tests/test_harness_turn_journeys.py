@@ -717,16 +717,78 @@ class TerminalJourneys(JourneyCase):
                 self.assertEqual(meta['error_code'], 'failed')
                 self.assertEqual(outcome.final_text, '')
 
-    async def test_empty_round_then_failure_still_reports_once(self):
+    async def test_empty_round_then_failed_follow_up_ends_calmly_without_replay(self):
+        # Round 0 completed with nothing visible; its quiet follow-up failed.
+        # An error here would be resumed by the turn runtime from round 0,
+        # replaying round 0's cards and usage. The turn ends calmly instead.
         async def round_one(kw):
-            return task('t1', '')
+            await tool(kw, 'write', 'c1', 2)
+            return task('t1', '', usage={'inputTokens': 3, 'outputTokens': 1, 'totalTokens': 4})
 
         async def round_two(kw):
             return task('t2', status='failed', error={'code': 'X', 'message': 'boom'})
 
         outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.of('error'), [])
+        self.assertEqual(outcome.final_text, turns._empty_final_note('en'))
+        self.assertEqual(self.stream.shown(), turns._empty_final_note('en'))
+        self.assertEqual(len(self.host.calls), 2)
+        self.assertEqual(len(self.stream.of('tool_call')), 1)
+        self.assertNoProtocolLeak('boom')
+
+    async def test_cancelled_follow_up_round_is_marked_and_not_resumable(self):
+        async def round_one(kw):
+            return task('t1', '')
+
+        async def round_two(kw):
+            return task('t2', status='cancelled', error={'code': 'cancelled', 'message': 'Stopped.'})
+
+        outcome = await self.run_turn(Host(round_one, round_two))
         self.assertFalse(outcome.completed)
-        self.assertEqual(len(self.stream.of('error')), 1)
+        [error] = self.stream.of('error')
+        self.assertTrue(error[2]['follow_up_round'])
+        self.assertEqual(error[2]['harness_round'], 1)
+        self.assertEqual(error[2]['task_id'], 't2')
+
+    async def test_round_zero_failure_stays_resumable(self):
+        async def round_one(kw):
+            return task('t1', status='failed', error={'code': 'SERVER', 'message': 'boom'})
+
+        await self.run_turn(Host(round_one))
+        [error] = self.stream.of('error')
+        self.assertNotIn('follow_up_round', error[2])
+        self.assertEqual(error[2]['harness_round'], 0)
+
+    async def test_resumed_attempt_replaying_host_events_never_double_counts_usage(self):
+        # The turn runtime resumes a failed round-0 task: the Host re-admits it
+        # and replays its earlier events (same seq) before the new ones.
+        collector = metrics.TurnUsage()
+        token = metrics.current_usage.set(collector)
+
+        async def first(kw):
+            kw['on_task']({'id': 't1', 'status': 'running'})
+            await say(kw, 's1', 'Km is', usage={'inputTokens': 10, 'outputTokens': 2}, seq=4)
+            return task('t1', status='failed', error={'code': 'SERVER', 'message': 'reset'})
+
+        async def resumed(kw):
+            kw['on_task']({'id': 't1', 'status': 'running'})
+            await say(kw, 's1', 'Km is', usage={'inputTokens': 10, 'outputTokens': 2}, seq=4)
+            await say(kw, 's2', 'Km is the half-Vmax concentration.',
+                      usage={'inputTokens': 6, 'outputTokens': 3}, seq=7)
+            # The aggregate repeats both calls and must not be added either.
+            return task('t1', 'Km is\nKm is the half-Vmax concentration.',
+                        usage={'inputTokens': 16, 'outputTokens': 5, 'totalTokens': 21})
+
+        try:
+            await self.run_turn(Host(first))
+            first_pipeline = self.pipeline
+            await self.run_turn(Host(resumed))
+        finally:
+            metrics.current_usage.reset(token)
+        self.assertEqual(len(collector.calls), 2)
+        self.assertEqual(sum(c['total_tokens'] for c in collector.calls), 12 + 9)
+        self.assertEqual(len(first_pipeline._usage.calls) + len(self.pipeline._usage.calls), 2)
 
     async def test_usage_counts_once_across_messages_aggregate_and_rounds(self):
         pipeline = Pipeline(finish=['fix it', ''])
