@@ -433,13 +433,107 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "zh": "模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。",
         "ja": "モデルサービスの利用上限に達しました。質問は保存されています。アカウントを確認するか、少し後で「再試行」を押してください。",
     },
+    "image_unsupported": {
+        "en": "The current model cannot read images. Choose a model that supports images, or send the question without the image.",
+        "zh": "当前模型无法读取图片。请换一个支持图片的模型，或者去掉图片后再发送问题。",
+        "ja": "現在のモデルは画像を読み取れません。画像に対応したモデルを選ぶか、画像を外して質問を送ってください。",
+    },
     "shutdown": {
         "en": "The app restarted while answering. Your question is saved; press Retry to continue.",
         "zh": "回答过程中应用重新启动了。你的问题已经保存，点「重试」即可继续。",
         "ja": "回答中にアプリが再起動しました。質問は保存されています。「再試行」を押すと続けられます。",
     },
 }
-_LEARNER_SAFE = frozenset(text for group in _MESSAGES.values() for text in group.values())
+
+# ---------------------------------------------------------------------------
+# Named causes
+# ---------------------------------------------------------------------------
+#
+# A few failures are not provider failures and need their own guidance rather
+# than "press Retry". Clients read ``metadata.cause_code`` with exactly these
+# values; ``retryable`` is set explicitly for each one.
+
+SOURCE_CHANGED = "execution_source_context_changed"
+MASTERY_BINDING_CHANGED = "mastery_binding_changed"
+FINISH_REJECTED = "capability_finish_rejected"
+SURFACE_TOOL_UNAVAILABLE = "surface_tool_unavailable"
+HARNESS_UNAVAILABLE = "harness_unavailable"
+INPUT_REQUIRED = "input_required"
+
+CAUSE_RETRYABLE: dict[str, bool] = {
+    # The material changed under the request: retrying the same request
+    # repeats the conflict. The learner reopens the source and sends again.
+    SOURCE_CHANGED: False,
+    # The next send loads the conversation's new topic.
+    MASTERY_BINDING_CHANGED: True,
+    FINISH_REJECTED: True,
+    SURFACE_TOOL_UNAVAILABLE: True,
+    HARNESS_UNAVAILABLE: True,
+    # Resending an empty request cannot succeed; the learner types something.
+    INPUT_REQUIRED: False,
+}
+CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
+
+_CAUSE_ALIASES: dict[str, str] = {
+    SOURCE_CHANGED: SOURCE_CHANGED,
+    "source_context_changed": SOURCE_CHANGED,
+    "readingrevisionconflict": SOURCE_CHANGED,
+    MASTERY_BINDING_CHANGED: MASTERY_BINDING_CHANGED,
+    FINISH_REJECTED: FINISH_REJECTED,
+    SURFACE_TOOL_UNAVAILABLE: SURFACE_TOOL_UNAVAILABLE,
+    "surface_tool_failed": SURFACE_TOOL_UNAVAILABLE,
+    "surface_context_expired": SURFACE_TOOL_UNAVAILABLE,
+    HARNESS_UNAVAILABLE: HARNESS_UNAVAILABLE,
+    "host_unavailable": HARNESS_UNAVAILABLE,
+    "execution_connection_interrupted": HARNESS_UNAVAILABLE,
+    "execution_task_stalled": HARNESS_UNAVAILABLE,
+    "harness_input_required": INPUT_REQUIRED,
+    INPUT_REQUIRED: INPUT_REQUIRED,
+}
+#: Codes whose cause may still be retried inside the turn (a Host that is
+#: briefly restarting). Every other named cause ends the attempt at once:
+#: repeating it would hit the same conflict or repeat a long stalled task.
+_IN_TURN_RETRY_CODES = frozenset(
+    {"host_unavailable", "execution_connection_interrupted", HARNESS_UNAVAILABLE}
+)
+_CAUSE_TOKEN = re.compile(r"[a-z][a-z0-9_]{5,}")
+
+_CAUSE_MESSAGES: dict[str, dict[str, str]] = {
+    SOURCE_CHANGED: {
+        "en": "The video or document changed while this was being answered. Reopen it and send your question again; your conversation and notes are kept.",
+        "zh": "回答期间视频或资料有了更新。请重新打开它，再发送一次问题；聊天和笔记都还在。",
+        "ja": "回答中に動画や資料が更新されました。開き直してから、もう一度質問を送ってください。会話とメモは残っています。",
+    },
+    MASTERY_BINDING_CHANGED: {
+        "en": "This conversation moved to a different topic. Send your message again to continue with the new topic.",
+        "zh": "这个对话已经切换到了新的主题。再发送一次消息，就会按新主题继续。",
+        "ja": "この会話は別のトピックに切り替わりました。もう一度メッセージを送ると、新しいトピックで続けます。",
+    },
+    FINISH_REJECTED: {
+        "en": "This step could not be finished this time. Your question is saved; press Retry to try again.",
+        "zh": "这一步这次没能完成。你的问题已经保存，点「重试」再试一次。",
+        "ja": "今回はこのステップを完了できませんでした。質問は保存されています。「再試行」でもう一度お試しください。",
+    },
+    SURFACE_TOOL_UNAVAILABLE: {
+        "en": "A learning tool was not available just now. Your question is saved; press Retry to continue.",
+        "zh": "刚才有一个学习工具暂时不可用。你的问题已经保存，点「重试」即可继续。",
+        "ja": "学習ツールが一時的に使えませんでした。質問は保存されています。「再試行」を押すと続けられます。",
+    },
+    HARNESS_UNAVAILABLE: {
+        "en": "The tutor's task service is not responding right now. Your question is saved; press Retry in a moment.",
+        "zh": "辅导任务服务暂时没有响应。你的问题已经保存，稍后点「重试」即可。",
+        "ja": "学習タスクのサービスが今応答していません。質問は保存されています。少し待ってから「再試行」を押してください。",
+    },
+    INPUT_REQUIRED: {
+        "en": "Type a question or attach a readable file, then send it.",
+        "zh": "请输入问题或附上一个可以读取的文件，然后再发送。",
+        "ja": "質問を入力するか、読み取れるファイルを添付してから送信してください。",
+    },
+}
+_CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
+_LEARNER_SAFE = frozenset(
+    text for group in _MESSAGES.values() for text in group.values()
+) | _CAUSE_SAFE
 
 _FAILURE_CODES = {
     TRANSIENT: "provider_unavailable",
@@ -461,8 +555,8 @@ def normalize_language(language: Any) -> str:
 
 def learner_message(kind: str, language: Any = "en", *, partial: bool = False) -> str:
     lang = normalize_language(language)
-    if kind == "shutdown":
-        key = "shutdown"
+    if kind in ("shutdown", "image_unsupported"):
+        key = kind
     elif kind in (AUTH, QUOTA):
         key = kind
     elif partial:
@@ -482,19 +576,115 @@ def failure_code_for(kind: str) -> str:
     return _FAILURE_CODES.get(kind, "internal_error")
 
 
+def normalize_cause(value: Any) -> str:
+    """Return a known cause code for ``value`` (a code or alias), else ``""``."""
+    text = str(value or "").strip().lower()
+    return _CAUSE_ALIASES.get(text, "")
+
+
+def _codes_of(exc: BaseException | None) -> list[str]:
+    codes: list[str] = []
+    for item in exception_chain(exc):
+        codes.append(type(item).__name__)
+        for attr in ("error_code", "code", "cause_code"):
+            value = getattr(item, attr, None)
+            if isinstance(value, str) and value:
+                codes.append(value)
+        detail = getattr(item, "detail", None)
+        if isinstance(detail, dict):
+            for key in ("code", "error_code", "cause_code"):
+                value = detail.get(key)
+                if isinstance(value, str) and value:
+                    codes.append(value)
+    return codes
+
+
+def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = "") -> str:
+    """Name the cause of a failure when it is one of :data:`CAUSE_CODES`.
+
+    Looks at explicit codes first (``error_code`` / ``code`` / an HTTP
+    ``detail`` code), then at ``UPPER_SNAKE:`` prefixes and code tokens in the
+    diagnostic text. Returns ``""`` for ordinary provider failures.
+    """
+    candidates = [str(code or ""), *_codes_of(exc)]
+    for candidate in candidates:
+        cause = normalize_cause(candidate)
+        if cause:
+            return cause
+    words = " ".join(part for part in (str(text or ""), failure_text(exc)) if part).lower()
+    for token in _CAUSE_TOKEN.findall(words):
+        cause = normalize_cause(token)
+        if cause:
+            return cause
+    return ""
+
+
+def cause_message(cause: str, language: Any = "en") -> str:
+    return _CAUSE_MESSAGES[cause][normalize_language(language)]
+
+
+def cause_blocks_retry(cause: str, code: Any = "") -> bool:
+    """Whether a named cause ends the attempt without an in-turn retry."""
+    if not cause:
+        return False
+    if cause == HARNESS_UNAVAILABLE:
+        return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
+    return True
+
+
+#: Failure codes (not named causes) that Retry cannot fix on its own.
+IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
+_CODE_RETRYABLE = {IMAGE_UNSUPPORTED_CODE: False}
+
+
+def terminal_retryable(code: Any = "", cause: Any = "") -> bool:
+    """The ``retryable`` flag a failed turn carries (calm retry by default)."""
+    named = normalize_cause(cause) or normalize_cause(code)
+    if named:
+        return CAUSE_RETRYABLE[named]
+    return _CODE_RETRYABLE.get(str(code or "").strip().lower(), True)
+
+
 def public_failure(
     kind: str,
     language: Any = "en",
     *,
     partial: bool = False,
     code: str = "",
+    cause: str = "",
 ) -> dict[str, Any]:
-    """Terminal metadata a client may show. Always retryable, never raw text."""
+    """Terminal metadata a client may show. Never raw text.
+
+    Provider failures are always retryable. A named cause carries its own
+    guidance, its ``cause_code`` and an explicit ``retryable`` flag.
+    """
+    cause = normalize_cause(cause)
+    if cause:
+        return {
+            "error_code": cause,
+            "cause_code": cause,
+            "retryable": CAUSE_RETRYABLE[cause],
+            "message": cause_message(cause, language),
+            **({"partial_response": True} if partial else {}),
+        }
     return {
         "error_code": code or failure_code_for(kind),
         "retryable": True,
         "message": learner_message(kind, language, partial=partial),
         **({"partial_response": True} if partial else {}),
+    }
+
+
+def worker_lost_failure(language: Any = "en") -> dict[str, Any]:
+    """Terminal text and metadata for a turn whose worker disappeared."""
+    return {
+        "content": learner_message("shutdown", language),
+        "metadata": {
+            "turn_terminal": True,
+            "status": "failed",
+            "error_code": "worker_lost",
+            "retryable": True,
+        },
     }
 
 
@@ -530,14 +720,37 @@ def sanitize_terminal_error(
     text = str(content or "")
     partial = partial or bool(meta.get("partial_response"))
     changed = False
-    if not is_learner_safe(text):
-        kind = kind_of_terminal(meta.get("error_code"), text)
-        text = learner_message(kind, language, partial=partial)
-        if not meta.get("error_code"):
-            meta["error_code"] = failure_code_for(kind if kind != "shutdown" else OTHER)
-        changed = True
-    if meta.get("retryable") is not True:
-        meta["retryable"] = True
+    execution_error = meta.get("execution_error")
+    cause = normalize_cause(meta.get("cause_code")) or cause_of(
+        code=meta.get("error_code"),
+        text=" ".join(
+            [
+                text,
+                str(execution_error.get("code") or "") if isinstance(execution_error, dict) else "",
+            ]
+        ),
+    )
+    if cause:
+        if text not in _CAUSE_MESSAGES[cause].values():
+            text = cause_message(cause, language)
+            changed = True
+        if meta.get("cause_code") != cause:
+            meta["cause_code"] = cause
+            changed = True
+        if not normalize_cause(meta.get("error_code")):
+            meta["error_code"] = cause
+            changed = True
+        retryable = CAUSE_RETRYABLE[cause]
+    else:
+        if not is_learner_safe(text):
+            kind = kind_of_terminal(meta.get("error_code"), text)
+            text = learner_message(kind, language, partial=partial)
+            if not meta.get("error_code"):
+                meta["error_code"] = failure_code_for(kind if kind != "shutdown" else OTHER)
+            changed = True
+        retryable = terminal_retryable(meta.get("error_code"))
+    if meta.get("retryable") is not retryable:
+        meta["retryable"] = retryable
         changed = True
     execution_error = meta.get("execution_error")
     if isinstance(execution_error, dict) and "message" in execution_error:

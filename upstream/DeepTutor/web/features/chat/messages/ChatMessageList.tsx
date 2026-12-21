@@ -117,6 +117,7 @@ import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import type { OrphanedFailedTurn } from "@/lib/session-api";
 import {
   classifyTurnFailure,
+  failureInputFromEvent,
   learnerFailureCopy,
   learnerStoppedText,
   submissionFailureKind,
@@ -2030,8 +2031,10 @@ function TurnFailureLine({
   empty,
   onRetry,
   failedTurnId,
+  action,
 }: {
   kind: LearnerFailureKind;
+  action?: "regenerate" | "resend";
   language?: string;
   autoRetried?: boolean;
   partial?: boolean;
@@ -2047,6 +2050,7 @@ function TurnFailureLine({
     partial,
     empty,
     canRetry: Boolean(onRetry),
+    action,
   });
   return (
     <div
@@ -2415,6 +2419,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 rowIndex === messageRows.length - 1 && !retryingSilently ? (
                 <TurnFailureLine
                   kind={submissionFailureKind(msg.failedSubmissionCode)}
+                  action="resend"
                   language={language}
                   autoRetried={autoRetriedFailure}
                   onRetry={
@@ -2428,7 +2433,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               {orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
                 <TurnFailureLine
                   kind={classifyTurnFailure({
-                    code: orphanedFailure.failure_code,
+                    cause: orphanedFailure.cause_code,
+                  code: orphanedFailure.failure_code,
                     content: orphanedFailure.error,
                     retryable: orphanedFailure.retryable,
                   }).kind}
@@ -2539,12 +2545,7 @@ export const ChatMessageList = memo(function ChatMessageList({
               );
               if (!terminalError && !emptyResponse) return null;
               if (retryingSilently && isLastAssistant) return null;
-              const failure = classifyTurnFailure({
-                code: terminalError?.metadata?.error_code,
-                reason: terminalError?.metadata?.reason,
-                content: terminalError?.content,
-                retryable: terminalError?.metadata?.retryable,
-              });
+              const failure = classifyTurnFailure(failureInputFromEvent(terminalError));
               const retry = showRegenerate
                 ? () => onRegenerateMessage()
                 : showResend

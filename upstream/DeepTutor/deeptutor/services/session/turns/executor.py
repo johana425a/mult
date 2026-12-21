@@ -117,13 +117,35 @@ def _learner_safe_terminal(event: StreamEvent, language: str, *, partial: bool) 
     return event
 
 
+class _ImageInputUnsupported(ValueError):
+    """The selected model cannot take this turn's images (Retry cannot help)."""
+
+
 def _learner_failure(exc: BaseException, language: str, *, partial: bool) -> tuple[str, str]:
     """Calm text and failure code for an exception that escaped the engine."""
     from deeptutor.services.llm import turn_recovery as recovery
 
+    if isinstance(exc, _ImageInputUnsupported):
+        return recovery.learner_message("image_unsupported", language), recovery.IMAGE_UNSUPPORTED_CODE
+    cause = recovery.cause_of(exc)
+    if cause:
+        return recovery.cause_message(cause, language), cause
     kind = recovery.classify_failure(exc)
     code = str(getattr(exc, "error_code", "") or "") or recovery.failure_code_for(kind)
     return recovery.learner_message(kind, language, partial=partial), code
+
+
+def _terminal_metadata(status: str, failure_code: str, retryable: bool) -> dict[str, Any]:
+    """Terminal ERROR/DONE metadata with an explicit cause and retry flag."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    metadata: dict[str, Any] = {"status": status, "error_code": failure_code, "retryable": retryable}
+    if status == "failed":
+        cause = recovery.normalize_cause(failure_code)
+        if cause:
+            metadata["cause_code"] = cause
+        metadata["retryable"] = recovery.terminal_retryable(failure_code, cause)
+    return metadata
 
 
 async def _insert_turn_message(store, persisted_ids, **row):
@@ -256,7 +278,7 @@ class TurnExecutor:
             # Another owner or a previously committed answer won the race.
             # Do not contradict it with a second terminal stream.
             return
-        metadata = {"status": status, "error_code": failure_code, "retryable": retryable}
+        metadata = _terminal_metadata(status, failure_code, retryable)
         error_event = StreamEvent(
             type=StreamEventType.ERROR,
             source=execution.capability,
@@ -315,6 +337,60 @@ class TurnExecutor:
             if branch_parent_explicit:
                 return {"parent_message_id": branch_parent_id}
             return {}
+
+        async def _save_question_if_missing() -> None:
+            """Keep the learner's question when the turn ends before saving it.
+
+            Every terminal message says "your question is saved"; a failure or
+            Stop during context assembly happens before the normal insert, so
+            save the question here (without its derived context) instead.
+            """
+            if (
+                not bool(payload.get("persist_user_message", True))
+                or payload.get("regenerate")
+                or "user_message_id" in persisted_ids
+            ):
+                return
+            content = str(payload.get("content", "") or "")
+            metadata: dict[str, Any] = {}
+            try:
+                metadata.update(
+                    _request_snapshot_metadata(
+                        payload=payload,
+                        content=content,
+                        capability=capability_name,
+                        config=dict(payload.get("config", {}) or {}),
+                        attachments=[],
+                        notebook_references=payload.get("notebook_references", []) or [],
+                        history_references=payload.get("history_references", []) or [],
+                        partner_group_references=_partner_group_references(
+                            payload.get("partner_group_references")
+                        ),
+                        question_notebook_references=payload.get("question_notebook_references", [])
+                        or [],
+                        book_references=payload.get("book_references", []) or [],
+                        reading_references=_reading_references(payload.get("reading_references")),
+                        persona=str(payload.get("persona") or ""),
+                        memory_references=_extract_memory_references(payload),
+                        llm_selection=payload.get("llm_selection"),
+                    )
+                )
+            except Exception:
+                logger.debug("Request snapshot unavailable for turn %s", turn_id, exc_info=True)
+            metadata["turn_id"] = turn_id
+            parent_kwargs: dict[str, Any] = (
+                {"parent_message_id": branch_parent_id} if branch_parent_explicit else {}
+            )
+            await _insert_turn_message(
+                self.store,
+                persisted_ids,
+                session_id=session_id,
+                role="user",
+                content=content,
+                capability=capability_name,
+                metadata=metadata,
+                **parent_kwargs,
+            )
 
         def _reported_usage() -> dict[str, Any] | None:
             if context is None:
@@ -775,7 +851,10 @@ class TurnExecutor:
             resolved_model = payload.get("_resolved_model") or resolved_model_snapshot(llm_config, payload.get("llm_selection"))
             if any(getattr(item, 'type', None) == 'image' for item in attachments):
                 from integration.model_image_verification import require_verified_image_config
-                require_verified_image_config(llm_config, payload.get('language', 'en'))
+                try:
+                    require_verified_image_config(llm_config, payload.get('language', 'en'))
+                except ValueError as exc:
+                    raise _ImageInputUnsupported(str(exc)) from exc
             # A model change must not make a text-only follow-up impossible
             # solely because an earlier message had an image. Preserve the
             # original records, and always validate newly selected images.
@@ -1415,7 +1494,15 @@ class TurnExecutor:
             pending_done_event.metadata["resolved_model"] = resolved_model
             if isinstance(usage_summary, dict) and usage_summary:
                 pending_done_event.metadata["usage_summary"] = usage_summary
-            if retryable:
+            if turn_status == "failed":
+                # A failed turn always says explicitly whether Retry can help,
+                # and which named cause (if any) ended it.
+                terminal = _terminal_metadata(turn_status, failure_code, retryable)
+                retryable = bool(terminal["retryable"])
+                pending_done_event.metadata["retryable"] = retryable
+                if "cause_code" in terminal:
+                    pending_done_event.metadata["cause_code"] = terminal["cause_code"]
+            elif retryable:
                 pending_done_event.metadata["retryable"] = True
             # Attach the persisted row ids so the frontend can reconcile its
             # optimistic (negative) message ids with a targeted in-place swap
@@ -1513,6 +1600,8 @@ class TurnExecutor:
             # we are already unwinding a cancellation. Every step is
             # suppressed separately so the status update below always runs —
             # a turn left "running" gets mislabelled as a restart orphan.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(_save_question_if_missing())
             partial_content = _persisted_answer()
             usage_summary = _reported_usage()
             assistant_message_id = persisted_ids.get("assistant_message_id")
@@ -1579,6 +1668,8 @@ class TurnExecutor:
                 # Full diagnostic for the server log; the learner gets calm,
                 # retryable copy and keeps whatever answer already streamed.
                 logger.error("Turn %s failed: %s", turn_id, exc, exc_info=True)
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(_save_question_if_missing())
                 partial_content = ""
                 with contextlib.suppress(Exception):
                     partial_content = _persisted_answer()
@@ -1587,6 +1678,7 @@ class TurnExecutor:
                     str(payload.get("language", "en") or "en"),
                     partial=bool(partial_content.strip()),
                 )
+                from deeptutor.services.llm.turn_recovery import terminal_retryable
                 usage_summary = None
                 with contextlib.suppress(Exception):
                     usage_summary = _reported_usage()
@@ -1621,7 +1713,7 @@ class TurnExecutor:
                         status="failed",
                         error=learner_error,
                         failure_code=failure_code,
-                        retryable=True,
+                        retryable=terminal_retryable(failure_code),
                         persisted_ids=persisted_ids,
                         usage_summary=usage_summary,
                     )

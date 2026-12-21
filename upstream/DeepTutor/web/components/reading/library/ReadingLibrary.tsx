@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { learningLibrary, libraryItemKey } from "@/lib/learning-library";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { useCreateRequest, useLibraryFilter, workspaceName } from "@/components/learning/LibraryWorkspace";
@@ -99,9 +100,7 @@ export function ReadingLibraryPage() {
       // Keep whatever is on screen: an empty list would claim the user has no
       // collections, which is a different statement from "the request failed".
       setError(
-        caught instanceof Error
-          ? caught.message
-          : t("Could not load your collections.")
+        calmActionError(caught, "load")
       );
     } finally {
       setLoading(false);
@@ -604,9 +603,7 @@ export function DeleteCollectionDialog({
                 .then(onDeleted)
                 .catch(caught =>
                   setError(
-                    caught instanceof Error
-                      ? caught.message
-                      : t("Delete failed")
+                    calmActionError(caught, "delete")
                   )
                 )
                 .finally(() => setWorking(false));

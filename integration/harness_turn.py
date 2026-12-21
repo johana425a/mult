@@ -922,7 +922,8 @@ async def run_pipeline(pipeline, context, stream):
         # path, otherwise the schema falls back to the full chat surface.
         context.metadata['mastery_mode'] = True
         if context.metadata.get('mastery_policy') is None:
-            import asyncio
+            # Never re-import asyncio here: a local import would make the name
+            # local to the whole function and break the health check above.
             from deeptutor.learning.mastery_policy import resolve_mastery_policy
             from deeptutor.learning.storage import LearningStore
             progress = await asyncio.to_thread(LearningStore().load, path_id)
@@ -1017,6 +1018,21 @@ async def run_pipeline(pipeline, context, stream):
     usage_totals = {}
     compaction_summary = ''
     compacting = False
+    # A Host labels a message with the newest live response that started
+    # before it. A correction round can therefore reuse an earlier round's
+    # stream ID; give it its own key so its text is never dropped as a
+    # non-extending revision of the earlier, possibly retracted, stream.
+    stream_rounds = {}
+    round_no = 0
+    # Server-authored sentences appended after the model's own answer (grade
+    # fallback, interruption note). They must reach the learner even when the
+    # streamed text is not a prefix of the final answer.
+    bridge_tail = ''
+
+    def stream_key(raw_id):
+        raw_id = str(raw_id)
+        owner_round = stream_rounds.setdefault(raw_id, round_no)
+        return raw_id if owner_round == round_no else f'{raw_id}#r{round_no}'
     # A finish guard is not a request to hide normal teaching. Mastery streams
     # its explanation before posting a question; only private protocol surfaces
     # explicitly declare buffers_visible_output.
@@ -1037,10 +1053,6 @@ async def run_pipeline(pipeline, context, stream):
         nonlocal planning_seen
         if buffer_answer or not text or entry.get('mastery_changed'):
             return
-        if entry.get('compaction_summary_text'):
-            text = _strip_compaction_prefix(text, entry['compaction_summary_text'])
-            if text is None:
-                return
         if _is_compaction_summary(text):
             entry['compaction_seen'] = True
             return
@@ -1071,7 +1083,10 @@ async def run_pipeline(pipeline, context, stream):
             planning_buffers.clear()
             entry['mastery_text_discarded'] = True
             return
-        raw = ''.join(planning_buffers.values())
+        # Each buffer is one assistant message. The Host joins messages with a
+        # newline in its result; keep the same boundary so the transcript and
+        # the final answer agree and adjacent messages never run together.
+        raw = '\n'.join(value for value in planning_buffers.values() if value)
         planning_buffers.clear()
         if not raw:
             return
@@ -1081,9 +1096,38 @@ async def run_pipeline(pipeline, context, stream):
             entry['planning_seen'] = True
         await emit_clean(entry.get('last_stream_id') or 'mastery-buffered', clean)
 
+    async def deliver_settled_cards():
+        # A capability may settle an unmet finish by posting a card itself
+        # (mastery's server-built question). Its hook has no stream; publish
+        # each card exactly like a dispatched tool result so the learner sees
+        # the question this turn now ends on.
+        cards = context.metadata.pop('_settled_cards', None)
+        for index, card in enumerate(cards if isinstance(cards, list) else []):
+            if not isinstance(card, dict) or not isinstance(card.get('metadata'), dict):
+                continue
+            name = str(card.get('tool_name') or 'mastery_quiz')
+            trace = {'call_id': f'harness-settled-{ref}-{index}', 'tool_call_id': f'settled-{index}',
+                'tool_name': name, 'call_kind': 'tool_planning', 'trace_role': 'tool',
+                'trace_group': 'tool_call', 'execution_engine': 'harness'}
+            await stream.tool_call(name, {}, source=pipeline.event_source, stage='executing',
+                metadata={**trace, 'trace_kind': 'tool_call', 'call_state': 'running'})
+            await stream.tool_result(name, str(card.get('content') or ''), source=pipeline.event_source,
+                stage='executing', metadata={**trace, 'trace_kind': 'tool_result', 'call_state': 'complete',
+                    'tool_metadata': dict(card['metadata'])})
+            if isinstance(card['metadata'].get('mastery_quiz'), dict):
+                entry['mastery_quiz_posted'] = True
+            if isinstance(card['metadata'].get('mastery_explain'), dict):
+                entry['mastery_explain_posted'] = True
+
     async def on_live(response):
         if not compacting and response.get('purpose') != 'compaction':
-            await emit_text(response['id'], _answer_text(response.get('text'), compaction_summary, live=True))
+            answer = _answer_text(response.get('text'), compaction_summary, live=True)
+            if entry.get('tool_result_pending') and answer.strip():
+                # Visible text after a read is an answer even if its completed
+                # assistant message has not been polled yet.
+                entry['assistant_after_tool'] = True
+                entry['last_assistant_empty'] = False
+            await emit_text(stream_key(response['id']), answer)
 
     async def on_question(record):
         from deeptutor.agents.loop.pipeline import _normalise_user_reply
@@ -1209,7 +1253,7 @@ async def run_pipeline(pipeline, context, stream):
                 await stream.progress('', source=pipeline.event_source, stage='executing',
                     metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
         elif typ == 'assistant/message':
-            stream_id = event.get('stream_id') or str(event.get('seq'))
+            stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
             _record_usage(pipeline, event, expected_model, stream_id, usage_totals)
             # Stop can arrive while the next tool or model request is running.
             # Snapshot only completed calls. Do not add the terminal aggregate
@@ -1221,6 +1265,10 @@ async def run_pipeline(pipeline, context, stream):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
             answer = _answer_text(raw, compaction_summary)
+            if raw.strip() and not answer.strip():
+                # The whole message was checkpoint material (an untagged
+                # summary or its echo). It is bookkeeping, not an answer.
+                entry['compaction_seen'] = True
             if raw:
                 messages_in_task.append((raw, answer))
             await emit_text(stream_id, answer)
@@ -1289,7 +1337,9 @@ async def run_pipeline(pipeline, context, stream):
     _contexts[ref] = entry
     cancelled = False
     try:
+        previous = None  # The last completed round: (task, final, why another round ran).
         for correction in range(2):
+            round_no = correction
             entry.pop('harness_task', None)
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
@@ -1309,6 +1359,17 @@ async def run_pipeline(pipeline, context, stream):
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
             if task['status'] != 'completed':
+                if (previous is not None and task['status'] != 'cancelled'
+                        and (previous[1].strip() or visible or planning_buffers)):
+                    # Only the quiet follow-up round failed. The learner already
+                    # has a completed answer (or its lead-in); keep it instead of
+                    # replacing the whole turn with a failure.
+                    logger.warning('Harness follow-up round ended %s; keeping the completed answer '
+                                   '(session=%s turn=%s task=%s)', task['status'], context.session_id,
+                                   turn_id, task.get('id'))
+                    task, final = previous[0], previous[1]
+                    entry['followup_failed'] = previous[2]
+                    break
                 error = task.get('error') or {'code': task.get('error_code') or task['status'], 'message': task.get('recovery') or 'Execution stopped.'}
                 if not isinstance(error, dict):
                     error = {'code': task.get('error_code') or task['status'], 'message': str(error)}
@@ -1317,7 +1378,8 @@ async def run_pipeline(pipeline, context, stream):
                         'turn_terminal': True, 'status': 'cancelled' if task['status'] == 'cancelled' else 'failed',
                         'error_code': error.get('code', 'HARNESS_FAILED'), 'retryable': bool(error.get('retryable', False))}))
                 return LoopOutcome(final_text='', completed=False)
-            final = task.get('result') or ''
+            result = task.get('result') or ''
+            final = result
             # Host results join nonempty assistant messages. Strip each echo at
             # its original boundary and retain an unseen final message or tail.
             preceding = []
@@ -1328,6 +1390,9 @@ async def run_pipeline(pipeline, context, stream):
                     preceding.append(answer)
                 final = final[len(raw) + 1:]
             final = '\n'.join(filter(None, [*preceding, _answer_text(final, compaction_summary)]))
+            if result.strip() and not final.strip():
+                # The result was only a checkpoint or its echo.
+                entry['compaction_seen'] = True
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.
             text = '' if 'terminal_override' in entry else pipeline._capability_finish_instruction(context, final)
@@ -1337,10 +1402,12 @@ async def run_pipeline(pipeline, context, stream):
                 # final message ended the round without a visible answer.
                 if _needs_visible_finish(entry):
                     text = _continuation_prompt(language)
+                    previous = (task, final, 'continuation')
                 elif (not final.strip() and not visible and not planning_buffers
                         and not entry.get('last_mastery_grade') and not _structured_card_posted(entry)
                         and not entry.get('compaction_seen')):
                     text = _empty_final_prompt(language)
+                    previous = (task, final, 'empty')
                 if text:
                     entry['tool_result_pending'] = False
                     entry['assistant_after_tool'] = False
@@ -1349,28 +1416,36 @@ async def run_pipeline(pipeline, context, stream):
                     continue
             if not text:
                 break
-            settle = getattr(pipeline, '_capability_settle_finish', None)
-            if correction and callable(settle) and await settle(context):
-                # The capability closed its own requirement (for example a
-                # server-posted card). The turn ends normally.
-                break
-            if visible:
-                await stream.progress('', source=pipeline.event_source, stage='responding',
-                    metadata={'call_id': next(reversed(visible)), 'call_kind': 'agent_loop_round',
-                        'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
-                        'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
-                        'execution_engine': 'harness'})
-                visible.clear()
             if correction:
+                settle = getattr(pipeline, '_capability_settle_finish', None)
+                if callable(settle) and await settle(context):
+                    # The capability closed its own requirement (for example a
+                    # server-posted card). The turn ends normally.
+                    break
                 # A guard that is still unmet after one correction must not end
-                # the conversation with an error. Keep the answer, log it, and
-                # let the control plane carry the requirement into the next turn.
+                # the conversation with an error. Keep this answer as streamed,
+                # log it, and let the control plane carry the requirement into
+                # the next turn.
                 logger.warning('Finish requirement still unmet after correction; keeping the answer '
                                '(session=%s turn=%s)', context.session_id, turn_id)
                 entry['finish_requirement_waived'] = True
                 break
+            # Retract this rejected answer before the correction round. Both the
+            # streamed text and any mastery prose still held back belong to it.
+            # The renderer retracts by call_id, so mark every stream the
+            # rejected round showed, not only its last message.
+            for rejected_id in visible:
+                await stream.progress('', source=pipeline.event_source, stage='responding',
+                    metadata={'call_id': rejected_id, 'call_kind': 'agent_loop_round',
+                        'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
+                        'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
+                        'execution_engine': 'harness'})
+            visible.clear()
+            planning_buffers.clear()
+            previous = (task, final, 'finish')
         if 'terminal_override' not in entry and callable(getattr(pipeline, '_capability_settle_finish', None)):
             await pipeline._capability_settle_finish(context)
+            await deliver_settled_cards()
         await flush_planning()
         if planning_mode:
             final, planning_hit = _sanitize_planning_text(final)
@@ -1385,7 +1460,7 @@ async def run_pipeline(pipeline, context, stream):
             # own, and nothing may be written underneath it, so it is exempt.
             fallback = _mastery_grade_fallback(entry.get('last_mastery_grade'), getattr(context, 'language', 'en'))
             if fallback:
-                final = fallback
+                final = bridge_tail = fallback
         override = entry['terminal_override'] if 'terminal_override' in entry else pipeline._capability_final_text_override(context, final)
         if override is not None:
             final = override
@@ -1393,12 +1468,13 @@ async def run_pipeline(pipeline, context, stream):
                 and entry.get('planning_seen') and not card_posted):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
                 getattr(context, 'language', 'en'))
-        read_incomplete = _needs_visible_finish(entry)
+        read_incomplete = _needs_visible_finish(entry) or entry.get('followup_failed') == 'continuation'
         if ((read_incomplete or not (final.strip() or visible)) and 'terminal_override' not in entry
                 and not entry.get('compaction_seen') and not card_posted):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))
             final = (final.rstrip() + '\n\n' + note).strip() if final.strip() else note
+            bridge_tail = note
         if entry.get('mastery_changed'):
             # Stream the receipt even when the model already narrated a plan.
             # Only this notice belongs to the newly selected topic.
@@ -1413,7 +1489,11 @@ async def run_pipeline(pipeline, context, stream):
                 published = visible[last]
             suffix = _unstreamed_suffix(final, published)
             if suffix:
-                await emit_text(last, visible[last] + suffix)
+                # The suffix is already cleaned. Emit it directly: emit_text
+                # would hold it in a mastery planning buffer that never flushes.
+                await emit_clean(last, suffix)
+            elif bridge_tail and bridge_tail in final and bridge_tail not in '\n'.join(visible.values()):
+                await emit_clean(last, '\n\n' + bridge_tail)
         elif final:
             await stream.content(final, source=pipeline.event_source, stage='responding',
                 metadata={'call_id': 'harness-final-' + task['id'], 'call_kind': 'llm_final_response',

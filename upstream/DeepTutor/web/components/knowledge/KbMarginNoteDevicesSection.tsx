@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,7 +63,7 @@ export default function KbMarginNoteDevicesSection({
       // report the failure but still render the empty case below.
       setDevices([]);
       setStatus(null);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     }
   }, [kbRef]);
 
@@ -84,7 +85,7 @@ export default function KbMarginNoteDevicesSection({
       setDeviceName("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setPairing(false);
     }
@@ -97,7 +98,7 @@ export default function KbMarginNoteDevicesSection({
       if (issued?.device_id === deviceId) setIssued(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     }
   };
 

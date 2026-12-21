@@ -222,7 +222,7 @@ describe("mastery opening binding", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("error")).toHaveTextContent(
-        "Session unavailable",
+        /didn't open just now|没打开/,
       ),
     );
     expect(starts()).toHaveLength(0);

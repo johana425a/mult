@@ -31,6 +31,16 @@ logger = logging.getLogger(__name__)
 _SUBSCRIPTION_POLL_SECONDS = 5.0
 
 
+def _row_language(turn: dict[str, Any] | None, text: str = "") -> str:
+    """Language for replayed terminal copy: the row's own, else its script."""
+    language = str((turn or {}).get("language") or "").strip()
+    if language:
+        return language
+    if any("\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in text or ""):
+        return "ja" if any("\u3040" <= ch <= "\u30ff" for ch in text) else "zh"
+    return "en"
+
+
 class TurnLifecycle:
     def __init__(
         self,
@@ -453,7 +463,7 @@ class TurnLifecycle:
             last_seq = seq
             yield _track(item)
 
-        turn = await self.store.get_turn(turn_id)
+        turn = await self._with_language(await self.store.get_turn(turn_id))
         if execution is None:
             if turn is None or turn.get("status") not in {"queued", "running", "waiting_input"}:
                 # Turn already finished and we didn't see a DONE in any of the
@@ -499,7 +509,7 @@ class TurnLifecycle:
                             continue
                         last_seq = seq
                         yield _track(persisted)
-                    persisted_turn = await self.store.get_turn(turn_id)
+                    persisted_turn = await self._with_language(await self.store.get_turn(turn_id))
                     if persisted_turn is None or str(persisted_turn.get("status") or "") in {
                         "failed",
                         "cancelled",
@@ -551,7 +561,7 @@ class TurnLifecycle:
             # subscription during resume; synthesising from that cancellation
             # races the replacement and emits a second terminal event.
             if queue_drained and not done_yielded:
-                final_turn = await self.store.get_turn(turn_id)
+                final_turn = await self._with_language(await self.store.get_turn(turn_id))
                 final_status = str((final_turn or {}).get("status") or "").strip()
                 if final_turn is None or final_status in {"failed", "cancelled", "completed"}:
                     yield self._synthesize_done_event(
@@ -559,6 +569,17 @@ class TurnLifecycle:
                         final_turn,
                         seq=last_seq + 1,
                     )
+
+    async def _with_language(self, turn: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Attach the conversation language so replayed copy matches it."""
+        if not turn or turn.get("language"):
+            return turn
+        try:
+            session = await self.store.get_session(str(turn.get("session_id") or ""))
+            language = str(((session or {}).get("preferences") or {}).get("language") or "")
+        except Exception:
+            return turn
+        return {**turn, "language": language} if language else turn
 
     @staticmethod
     def _synthesize_done_event(
@@ -593,19 +614,30 @@ class TurnLifecycle:
         if _coerce_bool((turn or {}).get("retryable"), False):
             metadata["retryable"] = True
         if status == "failed":
-            # A failed turn is always retryable from the UI, and a legacy row's
-            # raw provider text is never replayed to the learner.
+            # A failed turn says explicitly whether Retry can help (always,
+            # unless a named cause says otherwise), and a legacy row's raw
+            # provider text is never replayed to the learner.
             metadata["retryable"] = True
-            if error:
-                try:
-                    from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+            try:
+                from deeptutor.services.llm.turn_recovery import (
+                    sanitize_terminal_error,
+                    terminal_retryable,
+                )
 
-                    language = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in error) else "en"
-                    metadata["error"], _, _ = sanitize_terminal_error(
-                        error, {"error_code": failure_code}, language
-                    )
-                except Exception:
-                    logger.debug("Cannot sanitize synthesized done for %s", turn_id, exc_info=True)
+                language = _row_language(turn, error)
+                sanitized_error, sanitized, _ = sanitize_terminal_error(
+                    error or "", {"error_code": failure_code, "status": "failed"}, language
+                )
+                metadata["retryable"] = terminal_retryable(
+                    sanitized.get("error_code"), sanitized.get("cause_code")
+                )
+                if sanitized.get("cause_code"):
+                    metadata["cause_code"] = sanitized["cause_code"]
+                if error:
+                    metadata["error"] = sanitized_error
+            except Exception:
+                metadata.pop("error", None)
+                logger.debug("Cannot sanitize synthesized done for %s", turn_id, exc_info=True)
         return {
             "type": "done",
             "source": "turn_runtime",
@@ -640,11 +672,13 @@ class TurnLifecycle:
             from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
 
             # Rows written before calm copy existed can hold raw provider
-            # text. The row has no language; follow the script it was in.
-            language = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in error) else "en"
-            error, metadata, _ = sanitize_terminal_error(error, metadata, language)
+            # text. Use the conversation's language when the row carries it.
+            error, metadata, _ = sanitize_terminal_error(
+                error, metadata, _row_language(turn, error)
+            )
         except Exception:
             logger.debug("Cannot sanitize synthesized error for turn %s", turn_id, exc_info=True)
+            return None
         return {
             "type": "error",
             "source": "turn_runtime",

@@ -32,15 +32,114 @@ export interface AutoRetryInput {
   online: boolean;
 }
 
+export type AutoRetryDecision =
+  /** Retry now (after AUTO_RETRY_DELAY_MS). */
+  | "retry"
+  /** Everything allows a retry except the network: retry once it is back. */
+  | "wait_online"
+  /** Leave the calm failure line in place. */
+  | "skip";
+
 /** Retry a failed turn once, silently, only when nothing can be lost. */
-export function shouldAutoRetryFailedTurn(input: AutoRetryInput): boolean {
-  if (!input.failureAllowsAutoRetry || input.cancelled) return false;
-  if (!input.hasRequestSnapshot || input.alreadyRetried) return false;
-  if (!input.isSelected || input.isStreaming || input.hasPendingUserInput) return false;
+export function decideAutoRetry(input: AutoRetryInput): AutoRetryDecision {
+  if (!input.failureAllowsAutoRetry || input.cancelled) return "skip";
+  if (!input.hasRequestSnapshot || input.alreadyRetried) return "skip";
+  if (!input.isSelected || input.isStreaming || input.hasPendingUserInput) return "skip";
   // Partial answers are kept: the learner may be reading them. They get the
   // calm line with a Regenerate action instead of a silent replacement.
-  if (input.hasPartialContent) return false;
-  return input.online;
+  if (input.hasPartialContent) return "skip";
+  return input.online ? "retry" : "wait_online";
+}
+
+export function shouldAutoRetryFailedTurn(input: AutoRetryInput): boolean {
+  return decideAutoRetry(input) === "retry";
+}
+
+/** The parts of a chat message the recovery policy looks at. */
+export interface RecoveryMessage {
+  role: string;
+  content?: string;
+  attachments?: readonly unknown[];
+  events?: readonly {
+    type: string;
+    content?: unknown;
+    metadata?: Record<string, unknown> | null;
+  }[];
+  failedSubmission?: boolean;
+  failedSubmissionCode?: string;
+  orphanedFailedTurn?: {
+    failure_code?: unknown;
+    cause_code?: unknown;
+    error?: unknown;
+    retryable?: unknown;
+  };
+  requestSnapshot?: unknown;
+}
+
+/** What a visibly failed tail says about the failure, in classifier input form. */
+export interface FailedTail {
+  failureInput: {
+    cause?: unknown;
+    code?: unknown;
+    rejection?: unknown;
+    reason?: unknown;
+    content?: unknown;
+    retryable?: unknown;
+  };
+  /** The failed reply already shows text that must be kept. */
+  partial: boolean;
+  /** The request snapshot of the last user message, replayed by a retry. */
+  snapshot: unknown;
+}
+
+const REPLY_EVENTS = new Set(["result", "tool_call", "tool_result", "wait_for_input"]);
+
+/**
+ * Look at the end of a conversation after a turn ended. Only a tail that
+ * visibly failed (an unsent message, an orphaned failed turn, a reply ending
+ * in a terminal error, or an empty reply) is described; a good answer returns
+ * null so it can never be retried.
+ */
+export function inspectFailedTail(
+  messages: readonly RecoveryMessage[],
+  hasVisibleContent: (content: string) => boolean,
+): FailedTail | null {
+  const tail = messages[messages.length - 1];
+  if (!tail) return null;
+  const terminal = tail.role === "assistant"
+    ? [...(tail.events ?? [])].reverse().find(
+        (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
+      )
+    : undefined;
+  const unsent = tail.role === "user" && tail.failedSubmission === true;
+  const orphaned = tail.role === "user" ? tail.orphanedFailedTurn : undefined;
+  const partial = tail.role === "assistant" && hasVisibleContent(tail.content ?? "");
+  const emptyReply = tail.role === "assistant" && !partial &&
+    !(tail.attachments ?? []).length &&
+    !(tail.events ?? []).some((event) => REPLY_EVENTS.has(event.type));
+  if (!unsent && !orphaned && !terminal && !emptyReply) return null;
+  const metadata = (terminal?.metadata ?? {}) as Record<string, unknown>;
+  const failureInput = unsent
+    ? { code: tail.failedSubmissionCode || "connection_unavailable" }
+    : orphaned
+      ? {
+          cause: orphaned.cause_code,
+          code: orphaned.failure_code,
+          content: orphaned.error,
+          retryable: orphaned.retryable,
+        }
+      : {
+          cause: metadata.cause_code,
+          code: metadata.error_code,
+          rejection: metadata.rejection_reason,
+          reason: metadata.reason,
+          content: terminal?.content,
+          retryable: metadata.retryable,
+        };
+  const lastUser = [...messages]
+    .reverse()
+    .find((message) => message.role === "user" && message.requestSnapshot);
+  return { failureInput, partial, snapshot: lastUser?.requestSnapshot };
 }
 
 /** Delay before the silent retry: long enough for a restarting worker. */

@@ -4,6 +4,8 @@
  * and settings remain upstream features. Only explicit actions call models.
  * Modified for DeepSteam on 2026-10-10: user-facing settings names, concise AI
  * attribution, and a shared model / custom API switch. Upstream licenses retained. */
+import { calmActionError } from "@/lib/learner-copy";
+import { LearnerFacingError } from "@/lib/learner-failure";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -325,7 +327,7 @@ export function EducationStudio() {
     try {
       await work()
     } catch (e) {
-      setError(e instanceof Error ? e.message : standaloneCopy("The operation did not finish. Try again."))
+      setError(calmActionError(e, "action"))
     } finally {
       setBusy('')
     }
@@ -359,7 +361,7 @@ export function EducationStudio() {
           const batch = await request<Items<MaterialDeleteResult>>('/materials/delete', json({ ids: ids.slice(offset, offset + 200) }))
           if (Array.isArray(batch.items)) result.items.push(...batch.items)
         } catch (reason) {
-          const message = reason instanceof Error ? reason.message : standaloneCopy("Could not confirm deletion. Try again.")
+          const message = calmActionError(reason, "action")
           result.items.push(...ids.slice(offset).map(id => ({ id, deleted: false, error: message })))
           break
         }
@@ -379,7 +381,7 @@ export function EducationStudio() {
       if (failed.length) setMaterialDeleteMessage(message)
       else setConfirmMaterialDelete(false)
     } catch (reason) {
-      setMaterialDeleteMessage(reason instanceof Error ? reason.message : standaloneCopy("Could not confirm deletion. Try again."))
+      setMaterialDeleteMessage(calmActionError(reason, "action"))
     } finally {
       materialDeleteInFlight.current = false
       setBusy('')
@@ -424,15 +426,15 @@ export function EducationStudio() {
     event.preventDefault()
     void act(section, async () => {
       if (section === 'language' && form.connection_mode === 'custom' && (!form.base_url.trim() || !form.model.trim()))
-        throw new Error(standaloneCopy("Enter the model  API  endpoint and model name."))
+        throw new LearnerFacingError(standaloneCopy("Enter the model  API  endpoint and model name."))
       if (
         section === 'narration' && form.tts_enabled &&
         form.tts_mode === 'api' &&
         (!form.tts_base_url.trim() || !form.tts_model.trim() || !form.tts_voice.trim())
       )
-        throw new Error(standaloneCopy("Before enabling narration, enter the speech  API  endpoint, model and voice name."))
+        throw new LearnerFacingError(standaloneCopy("Before enabling narration, enter the speech  API  endpoint, model and voice name."))
       if ((section === 'language' && clearKey && key.trim()) || (section === 'narration' && clearTtsKey && ttsKey.trim()))
-        throw new Error(standaloneCopy("Choose either entering a new key or clearing the saved key."))
+        throw new LearnerFacingError(standaloneCopy("Choose either entering a new key or clearing the saved key."))
       const result = await request<Provider>('/settings', {
         ...json(section === 'language' ? languageSettingsPatch(form, key, clearKey) : narrationSettingsPatch(form, ttsKey, clearTtsKey)),
         method: 'PUT',

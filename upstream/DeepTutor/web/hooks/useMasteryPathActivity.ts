@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fetchProgressEvents, type MasteryEvent } from "@/lib/learning-api";
@@ -184,9 +185,7 @@ export function useMasteryPathActivity(
             pathId,
             connection: "offline",
             error:
-              reason instanceof Error
-                ? reason.message
-                : "Live update unavailable",
+              calmActionError(reason, "save"),
           });
         });
     };

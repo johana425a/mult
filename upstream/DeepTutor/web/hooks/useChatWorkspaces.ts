@@ -1,4 +1,5 @@
 "use client";
+import { calmActionError } from "@/lib/learner-copy";
 import * as React from 'react';
 import { useRetained } from '@/lib/sidebar-view-state.cjs';
 
@@ -36,7 +37,7 @@ export function useChatWorkspaces() {
           setError("");
         })
         .catch((err) => {
-          if (alive && version === refreshVersion) setError(err instanceof Error ? err.message : String(err));
+          if (alive && version === refreshVersion) setError(calmActionError(err, "action"));
         });
     };
     refresh();

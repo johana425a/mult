@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { readingCollectionRoute } from "@/lib/learning-routes";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -191,9 +192,7 @@ export default function FilePreviewDrawer({
       router.push(readingCollectionRoute(workspace.workspace_id));
     } catch (caught) {
       setReaderError(
-        caught instanceof Error
-          ? caught.message
-          : t("The attachment could not be opened in Immersive Reading."),
+        calmActionError(caught, "open"),
       );
     } finally {
       setOpeningInReader(false);

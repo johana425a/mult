@@ -271,8 +271,9 @@ describe("book deep-link loading", () => {
       resolveBooks({ books: [], can_create: true });
     });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-  expect(fixture.notify).toHaveBeenCalledWith("Open book failed: Book not found", {
-      tone: "error",
+  // Calm copy from lib/learner-failure.ts, never the server's text (ADR 0016).
+  expect(fixture.notify).toHaveBeenCalledWith("This didn't open just now. Try once more.", {
+      tone: "info",
       durationMs: 8000,
     });
   });

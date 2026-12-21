@@ -193,3 +193,17 @@ docs/mastery-maintenance.md
 docs/adr-0010..0015
 scripts/mastery_health.py
 ```
+
+## Update 2026-12-21 (r11.7)
+
+Known issues 1 and 2 above are addressed in source:
+
+1. A model that fails the question contract twice no longer ends the turn
+   without a card. `post_fallback_quiz` repairs the card or reuses an earlier
+   one, and `settle_finish` delivers it (`capabilities/mastery/loop.py`,
+   `tools.py`; tests in `tests/r11/test_mastery_card_recovery.py`).
+2. `provider_rejected` gets one repaired retry and otherwise ends retryable
+   with calm copy (`services/llm/turn_recovery.py`; `tests/test_turn_recovery.py`).
+
+Both are fixture-level evidence only. The installed bundle, real providers and
+the browser journey still need the `错误测试` acceptance run.

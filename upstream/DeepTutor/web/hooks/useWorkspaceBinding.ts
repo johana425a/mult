@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { transferWorkspaceDraft } from '@/lib/workspace-drafts'
 import { updateSessionOrganization } from '@/lib/session-api'
@@ -43,7 +44,7 @@ export function useWorkspaceBinding(
           void navigateWorkspace(workspaceId, `/chat/${encodeURIComponent(sid)}`)
         }
       })
-      .catch((err: unknown) => setFailure({ key, message: err instanceof Error ? err.message : String(err) }))
+      .catch((err: unknown) => setFailure({ key, message: calmActionError(err, "action") }))
       .finally(() => {
         pending.current.delete(key)
         setPendingKey(current => current === key ? null : current)

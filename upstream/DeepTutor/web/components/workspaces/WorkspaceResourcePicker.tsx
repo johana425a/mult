@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
@@ -32,7 +33,7 @@ export function WorkspaceResourcePicker({
         }
       })
       .catch(err => {
-        if (active) setError(err instanceof Error ? err.message : String(err))
+        if (active) setError(calmActionError(err, "load"))
       })
     return () => {
       active = false

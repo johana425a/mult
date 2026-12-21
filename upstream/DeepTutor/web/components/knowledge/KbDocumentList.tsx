@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -139,7 +140,7 @@ export default function KbDocumentList({
           new Set(next.filter((e) => e.type === "folder").map((e) => e.name)),
         );
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       } finally {
         setLoading(false);
       }
@@ -175,7 +176,7 @@ export default function KbDocumentList({
       setNewFolderOpen(false);
       await load(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }
@@ -202,7 +203,7 @@ export default function KbDocumentList({
         });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }
@@ -217,7 +218,7 @@ export default function KbDocumentList({
       if (selectedFile === path) onSelect(null);
       await load(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }

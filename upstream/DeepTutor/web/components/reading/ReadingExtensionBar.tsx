@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText,
@@ -110,7 +111,7 @@ function ExtensionToolbar({
         if (active) setExtensions(rows);
       })
       .catch((error) => {
-        if (active) onError(error instanceof Error ? error.message : String(error));
+        if (active) onError(calmActionError(error, "load"));
       });
     return () => {
       active = false;
@@ -193,7 +194,7 @@ function ExtensionToolbar({
         }
       }
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(calmActionError(error, "action"));
     } finally {
       setBusy("");
     }
@@ -500,7 +501,7 @@ function QuizQuestions({
       setReward(results.reward ?? null);
       delete pendingSubmissions.current[key];
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(calmActionError(error, "save"));
     } finally {
       setSaving((current) => ({ ...current, [key]: false }));
     }

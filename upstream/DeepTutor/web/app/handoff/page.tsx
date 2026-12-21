@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { KeyRound } from "lucide-react";
@@ -30,7 +31,7 @@ function HandoffPageContent() {
         router.replace(next);
       } catch (err) {
         setStatus("error");
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     },
     [next, router],

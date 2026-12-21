@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -53,7 +54,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
       }
     } catch (err) {
       if (sequence === summarySequence.current)
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
     }
   }, [courseId]);
   useEffect(() => {
@@ -89,7 +90,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
         void refresh();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       pending.current = false;
       setStarting(false);

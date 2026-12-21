@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveKnowledgeBase, resourceUsage } from "@/lib/workspaces-api";
 import { apiFetch, apiUrl } from "@/lib/api";
@@ -246,7 +247,7 @@ export default function KnowledgePage() {
         const result = await createKb(params);
         openKb(result.id || `account:kb:${params.name}`);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -260,7 +261,7 @@ export default function KnowledgePage() {
         await refresh({ force: true });
         openKb(result.target_id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -272,7 +273,7 @@ export default function KnowledgePage() {
       try {
         await setDefault(name);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     },
     [setDefault, setError],
@@ -298,7 +299,7 @@ export default function KnowledgePage() {
           setView("home");
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     },
     [deleteKb, explicitSelection, setError, t],
@@ -309,7 +310,7 @@ export default function KnowledgePage() {
       try {
         await uploadFiles(kbName, files, undefined, destSubdir);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -321,7 +322,7 @@ export default function KnowledgePage() {
       try {
         return await linkFolder(kbName, folderPath);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -333,7 +334,7 @@ export default function KnowledgePage() {
       try {
         await unlinkFolder(kbName, folderId);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -345,7 +346,7 @@ export default function KnowledgePage() {
       try {
         return await syncLinkedFolder(kbName, folderId);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -361,7 +362,7 @@ export default function KnowledgePage() {
       try {
         await reindex(kbName, configFingerprint, embeddingModel);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         throw err;
       }
     },
@@ -373,7 +374,7 @@ export default function KnowledgePage() {
       try {
         await retry(kbName);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     },
     [retry, setError],
@@ -385,7 +386,7 @@ export default function KnowledgePage() {
         await updateRagProviderMode(id, mode);
         await refresh();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     },
     [refresh, setError],

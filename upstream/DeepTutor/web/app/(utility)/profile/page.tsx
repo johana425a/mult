@@ -1,5 +1,7 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
+import { LearnerFacingError } from "@/lib/learner-failure";
 import { FeaturePage, PageHeader } from '@/components/layout/FeaturePage'
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -139,7 +141,7 @@ export default function ProfilePage() {
       const saved = await setAvatarMarker(marker);
       setProfile((prev) => (prev ? { ...prev, avatar: saved } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }
@@ -151,13 +153,13 @@ export default function ProfilePage() {
       setError(null);
       try {
         if (file.size > MAX_SOURCE_BYTES) {
-          throw new Error(t("Image is too large"));
+          throw new LearnerFacingError(t("Image is too large"));
         }
         const blob = await cropToSquareBlob(file);
         const marker = await uploadAvatarImage(blob);
         setProfile((prev) => (prev ? { ...prev, avatar: marker } : prev));
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       } finally {
         setBusy(false);
         if (fileInputRef.current) fileInputRef.current.value = "";
@@ -173,7 +175,7 @@ export default function ProfilePage() {
       await removeAvatarImage();
       setProfile((prev) => (prev ? { ...prev, avatar: "" } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }

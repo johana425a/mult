@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen } from "lucide-react";
@@ -47,9 +48,7 @@ export default function PartnerWorkspacePicker({
       })
       .catch((e) => {
         if (active)
-          setError(
-            e instanceof Error ? e.message : t("Failed to load workspaces"),
-          );
+          setError(calmActionError(e, "load"));
       })
       .finally(() => {
         if (active) setLoading(false);

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -249,7 +250,7 @@ function ConnectModal({
       );
       onConnected();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(calmActionError(e, "action"));
     } finally {
       setSubmitting(false);
     }

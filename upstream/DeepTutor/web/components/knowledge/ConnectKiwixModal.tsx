@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Server } from "lucide-react";
@@ -36,7 +37,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
       setCatalogSearched(true);
     } catch (cause) {
       setArchives([]);
-      setError(cause instanceof Error ? cause.message : t("Could not browse Kiwix archives"));
+      setError(calmActionError(cause, "action"));
     } finally {
       setBrowsing(false);
     }
@@ -49,7 +50,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
       setVerifiedTitle(result.title);
     } catch (cause) {
       setVerifiedTitle("");
-      setError(cause instanceof Error ? cause.message : t("Could not reach Kiwix archive"));
+      setError(calmActionError(cause, "action"));
     } finally {
       setBusy(null);
     }
@@ -61,7 +62,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
       await onConnect({ name: name.trim(), serverUrl: serverUrl.trim(), zimName: zimName.trim() });
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not connect Kiwix archive"));
+      setError(calmActionError(cause, "action"));
     } finally {
       setBusy(null);
     }

@@ -9,6 +9,7 @@
  */
 
 import { BookApiError } from "@/lib/book-api";
+import { learnerActionErrorText, type LearnerActionKind } from "@/lib/learner-failure";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -19,13 +20,22 @@ const CODE_MESSAGES: Record<string, string> = {
   book_paused: "Generation is paused. Continue generating, then try again.",
 };
 
-/** The message to show for a failed book operation. */
-export function bookErrorMessage(error: unknown, t: Translate): string {
+/**
+ * The message to show for a failed book operation. A known code gets its
+ * translated sentence; anything else gets the calm line for the action
+ * (lib/learner-failure.ts), never the server's or the browser's raw text.
+ */
+export function bookErrorMessage(
+  error: unknown,
+  t: Translate,
+  language?: unknown,
+  action: LearnerActionKind = "action",
+): string {
   if (error instanceof BookApiError && error.code) {
     const known = CODE_MESSAGES[error.code];
     if (known) return t(known);
   }
-  return error instanceof Error ? error.message : String(error);
+  return learnerActionErrorText(error, action, language);
 }
 
 /** The codes this module has wording for — exported for the test to assert on. */

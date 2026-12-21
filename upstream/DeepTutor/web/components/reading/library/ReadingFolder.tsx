@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { FeaturePage, PageHeader, PAGE_SECTION_TITLE_CLASS } from '@/components/layout/FeaturePage'
 import {
   ArrowRight,
@@ -78,7 +79,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
       setError("");
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : t("Could not open this collection."),
+        calmActionError(caught, "open"),
       );
     } finally {
       setLoading(false);
@@ -123,7 +124,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
         await removeReadingWorkspaceMaterial(folderId, tab.material.material_id),
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("Could not save."));
+      setError(calmActionError(caught, "save"));
     }
   };
 

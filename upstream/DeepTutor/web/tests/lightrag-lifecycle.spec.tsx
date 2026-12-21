@@ -203,7 +203,7 @@ it("shows version identifiers and embedding selection with read-only role confir
     model_id: "a",
   });
   expect(
-    within(dialog).getByText("Default configuration changed"),
+    within(dialog).getByText("This step didn't finish this time. Try once more."),
   ).toBeInTheDocument();
   submit.mockResolvedValue(undefined);
   fireEvent.click(

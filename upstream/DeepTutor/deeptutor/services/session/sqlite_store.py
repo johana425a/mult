@@ -108,6 +108,51 @@ def _json_loads(value: str | None, default: Any) -> Any:
         return default
 
 
+def _learner_safe_replay(event: dict[str, Any], language: str) -> dict[str, Any]:
+    """Replay a stored terminal event without raw provider text.
+
+    Rows written by older builds, by worker recovery or by a direct store
+    write can hold raw exception text. Replays are what a reopened chat shows,
+    so terminal ERROR content and a DONE's ``error`` are rewritten to the calm
+    copy here (in the conversation's language) instead of at every caller.
+    """
+    metadata = event.get("metadata")
+    if not isinstance(metadata, dict):
+        return event
+    kind = event.get("type")
+    try:
+        from deeptutor.services.llm.turn_recovery import (
+            sanitize_terminal_error,
+            terminal_retryable,
+        )
+
+        if kind == "error" and metadata.get("turn_terminal"):
+            lang = language or (
+                "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in event.get("content") or "") else "en"
+            )
+            content, cleaned, changed = sanitize_terminal_error(
+                event.get("content"), metadata, lang, partial=bool(metadata.get("partial_response"))
+            )
+            if changed:
+                event = {**event, "content": content, "metadata": cleaned}
+        elif kind == "done" and metadata.get("status") == "failed":
+            cleaned = dict(metadata)
+            if "error" in cleaned:
+                raw = str(cleaned.get("error") or "")
+                lang = language or ("zh" if any("\u4e00" <= ch <= "\u9fff" for ch in raw) else "en")
+                cleaned["error"], _, _ = sanitize_terminal_error(
+                    raw, {"error_code": cleaned.get("error_code"), "status": "failed"}, lang
+                )
+            cleaned["retryable"] = terminal_retryable(
+                cleaned.get("error_code"), cleaned.get("cause_code")
+            )
+            if cleaned != metadata:
+                event = {**event, "metadata": cleaned}
+    except Exception:
+        return event
+    return event
+
+
 # Imported conversations share the session tables with native chats but carry
 # this id prefix as their discriminator (see ``SQLiteSessionStore._WHERE_*``).
 _IMPORTED_ID_PREFIX = "imported_"
@@ -1828,20 +1873,33 @@ class SQLiteSessionStore:
                 """,
                 (turn_id, max(0, int(after_seq))),
             ).fetchall()
-            turn = conn.execute("SELECT session_id FROM turns WHERE id = ?", (turn_id,)).fetchone()
+            turn = conn.execute(
+                """
+                SELECT t.session_id, s.preferences_json
+                FROM turns t LEFT JOIN sessions s ON s.id = t.session_id
+                WHERE t.id = ?
+                """,
+                (turn_id,),
+            ).fetchone()
         session_id = turn["session_id"] if turn else ""
+        language = str(
+            (_json_loads(turn["preferences_json"], {}) if turn else {}).get("language") or ""
+        )
         return [
-            {
-                "type": row["type"],
-                "source": row["source"] or "",
-                "stage": row["stage"] or "",
-                "content": row["content"] or "",
-                "metadata": _json_loads(row["metadata_json"], {}),
-                "session_id": session_id,
-                "turn_id": row["turn_id"],
-                "seq": row["seq"],
-                "timestamp": row["timestamp"],
-            }
+            _learner_safe_replay(
+                {
+                    "type": row["type"],
+                    "source": row["source"] or "",
+                    "stage": row["stage"] or "",
+                    "content": row["content"] or "",
+                    "metadata": _json_loads(row["metadata_json"], {}),
+                    "session_id": session_id,
+                    "turn_id": row["turn_id"],
+                    "seq": row["seq"],
+                    "timestamp": row["timestamp"],
+                },
+                language,
+            )
             for row in rows
         ]
 

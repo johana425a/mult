@@ -473,6 +473,12 @@ class TurnRequestPreparer:
             ),
             "config": validated_public_config,
         }
+        from deeptutor.services.session.turn_rejection import TurnInputRequired, has_turn_input
+
+        if not has_turn_input(payload):
+            # Nothing to answer: refuse before a turn or an empty question row
+            # exists, so the conversation stays exactly as it was.
+            raise TurnInputRequired()
         reading_workspace_id = _reading_workspace_id(payload.get("reading_workspace_id"))
         reading_material_id = _reading_material_id(payload.get("reading_material_id"))
         reading_material_revision = _reading_material_revision(
@@ -990,6 +996,7 @@ class TurnRequestPreparer:
                 # copy and keep the diagnostic in the server log.
                 cancelled = isinstance(exc, asyncio.CancelledError)
                 stored_error = "Turn cancelled" if cancelled else "Turn was not started"
+                failure_code = "rejected"
                 if not cancelled:
                     import logging
 
@@ -997,16 +1004,27 @@ class TurnRequestPreparer:
                         "Turn %s was not admitted: %s", turn["id"], exc
                     )
                     try:
-                        from deeptutor.services.llm.turn_recovery import REJECTED, learner_message
+                        from deeptutor.services.llm import turn_recovery as recovery
 
-                        stored_error = learner_message(REJECTED, payload.get("language", "en"))
+                        language = payload.get("language", "en")
+                        cause = recovery.cause_of(exc)
+                        if cause:
+                            # Replays of this row carry the same named cause
+                            # the client was told about at admission.
+                            stored_error = recovery.cause_message(cause, language)
+                            failure_code = cause
+                        else:
+                            stored_error = recovery.learner_message(recovery.REJECTED, language)
                     except Exception:
                         pass
+                from deeptutor.services.llm.turn_recovery import terminal_retryable
+
                 await self.store.transition_turn(
                     turn["id"], "cancelled" if cancelled else "failed",
                     expected_status="running",
                     fencing_token=lease.fencing_token if lease is not None else None,
-                    error=stored_error, failure_code="rejected", retryable=not cancelled,
+                    error=stored_error, failure_code=failure_code,
+                    retryable=(not cancelled) and terminal_retryable(failure_code),
                 )
             if lease is not None and self.coordinator is not None:
                 with contextlib.suppress(Exception):

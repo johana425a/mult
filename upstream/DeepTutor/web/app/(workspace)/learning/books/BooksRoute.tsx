@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next'
 
 import { BookApiError, bookApi, type BookWsEvent } from '@/lib/book-api'
 import { bookErrorMessage } from '@/lib/book-errors'
+import { learnerActionNotice } from '@/lib/learner-failure'
 import type {
   Block,
   BlockType,
@@ -103,7 +104,7 @@ function BookLoadingText() {
 }
 
 function BookPageInner() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const router = useRouter()
   const routeParams = useParams<{ bookId?: string; pageId?: string }>()
   const requestedBookId = routeParams.bookId?.trim() || null
@@ -177,9 +178,8 @@ function BookPageInner() {
             // Keep the original conflict as the actionable error.
           }
         }
-        const reason = bookErrorMessage(err, t)
-        notify(t('{{action}} failed: {{reason}}', { action, reason }), {
-          tone: 'error',
+        notify(bookErrorMessage(err, t, i18n?.language), {
+          tone: 'info',
           durationMs: 8000,
         })
         console.error(`${action} failed:`, err)
@@ -196,7 +196,7 @@ function BookPageInner() {
       setCanCreateBook(data.can_create)
       setBooksError(data.unavailable_workspaces.length ? t('Some workspaces could not be loaded. Available content is shown.') : null)
     } catch {
-      setBooksError(t('Failed to load books'))
+      setBooksError(learnerActionNotice('load', i18n?.language))
     } finally {
       setLoadingBooks(false)
     }
@@ -255,11 +255,9 @@ function BookPageInner() {
         const { captures } = await bookApi.listLearningCaptures(bookId)
         setLearningCaptures(captures)
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        notify(t('Could not load learning captures: {{message}}', { message: msg }), {
-          tone: 'error',
-          durationMs: 6000,
-        })
+        // Captures are a side panel: an empty list is calm enough, and the
+        // next open loads them again. No toast while the learner reads.
+        console.warn('listLearningCaptures failed:', err)
         setLearningCaptures([])
       } finally {
         setLoadingLearningCaptures(false)
@@ -467,13 +465,10 @@ function BookPageInner() {
     // stay. Selecting nothing returns to the library and to its URL.
     void handleSelectBook(requestedBookId, requestedPageId).catch(err => {
       if (lastDeepLinkedBookId.current !== requestedBookId) return
-      notify(
-        t('{{action}} failed: {{reason}}', {
-          action: t('Open book'),
-          reason: bookErrorMessage(err, t),
-        }),
-        { tone: 'error', durationMs: 8000 }
-      )
+      notify(bookErrorMessage(err, t, i18n?.language, 'open'), {
+        tone: 'info',
+        durationMs: 8000,
+      })
       console.error('Open book failed:', err)
       void handleSelectBook(null)
     })
@@ -507,9 +502,8 @@ function BookPageInner() {
       await loadBookDetail(detail.book.id)
       await refreshBooks()
     } catch (err) {
-      const msg = bookErrorMessage(err, t)
-      notify(t('Could not resume: {{message}}', { message: msg }), {
-        tone: 'error',
+      notify(bookErrorMessage(err, t, i18n?.language, 'generate'), {
+        tone: 'info',
         durationMs: 8000,
       })
     } finally {
@@ -526,9 +520,8 @@ function BookPageInner() {
       await loadBookDetail(detail.book.id)
       await refreshBooks()
     } catch (err) {
-      const msg = bookErrorMessage(err, t)
-      notify(t('Could not pause: {{message}}', { message: msg }), {
-        tone: 'error',
+      notify(bookErrorMessage(err, t, i18n?.language, 'action'), {
+        tone: 'info',
         durationMs: 8000,
       })
     } finally {
@@ -655,9 +648,8 @@ function BookPageInner() {
           await run()
         }
       } catch (err) {
-        const msg = bookErrorMessage(err, t)
-        notify(t('Compile failed: {{message}}', { message: msg }), {
-          tone: 'error',
+        notify(bookErrorMessage(err, t, i18n?.language, 'generate'), {
+          tone: 'info',
           durationMs: 8000,
         })
         console.error('compilePage failed:', err)
@@ -742,9 +734,9 @@ function BookPageInner() {
       applyBookRevision(book_revision)
       await hydratePage(pageId)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      notify(t('Could not save your edit: {{message}}', { message: msg }), {
-        tone: 'error',
+      console.warn('saveBlockEdit failed:', err)
+      notify(bookErrorMessage(err, t, i18n?.language, 'save'), {
+        tone: 'info',
         durationMs: 8000,
       })
       if (err instanceof BookApiError && err.status === 409) {
@@ -777,9 +769,8 @@ function BookPageInner() {
       )
       applyBookRevision(book_revision)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      notify(t('Regenerate block failed: {{message}}', { message: msg }), {
-        tone: 'error',
+      notify(bookErrorMessage(err, t, i18n?.language, 'generate'), {
+        tone: 'info',
         durationMs: 8000,
       })
       console.error('regenerateBlock failed:', err)
@@ -920,9 +911,9 @@ function BookPageInner() {
       applyBookRevision(book_revision)
       await hydratePage(pageId)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      notify(t('Could not add extra practice: {{message}}', { message: msg }), {
-        tone: 'error',
+      console.warn('supplementBlock failed:', err)
+      notify(bookErrorMessage(err, t, i18n?.language, 'generate'), {
+        tone: 'info',
         durationMs: 8000,
       })
     } finally {

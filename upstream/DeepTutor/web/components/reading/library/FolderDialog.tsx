@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { Loader2 } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -86,7 +87,7 @@ export function FolderDialog({
     void saved
       .catch((caught) =>
         setError(
-          caught instanceof Error ? caught.message : t("Could not save."),
+          calmActionError(caught, "save"),
         ),
       )
       .finally(() => setWorking(false));

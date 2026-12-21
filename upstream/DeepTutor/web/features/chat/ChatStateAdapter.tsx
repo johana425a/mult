@@ -98,13 +98,22 @@ import {
 } from "@/lib/chat-idle-recovery";
 import {
   classifyTurnFailure,
+  failureInputFromEvent,
+  isSpecificSubmissionKind,
   learnerNotice,
 } from "@/lib/learner-failure";
 import {
+  REGENERATE_FINGERPRINT,
+  isDuplicateSend,
+  sendFingerprint,
+  type PendingSend,
+} from "@/lib/chat-send-guard";
+import {
   AUTO_RETRY_DELAY_MS,
   decideReconcileOutcome,
+  decideAutoRetry,
   decideStalledTurn,
-  shouldAutoRetryFailedTurn,
+  inspectFailedTail,
   withinCooldown,
 } from "@/lib/turn-recovery-policy";
 import i18n from "i18next";
@@ -1856,6 +1865,10 @@ export function ChatStateAdapterProvider({
   const autoRetriedSnapshotsRef = useRef<WeakSet<object>>(new WeakSet());
   const lastAutoRetryAtRef = useRef<Map<string, number>>(new Map());
   const autoRetryInFlightRef = useRef<Set<string>>(new Set());
+  /** The send that is still starting, to drop its double-click duplicate. */
+  const pendingSendRef = useRef<PendingSend | null>(null);
+  /** Live failures whose one silent retry waits for the network to return. */
+  const awaitingOnlineRef = useRef<Set<string>>(new Set());
   const stalledTicksRef = useRef<Map<string, number>>(new Map());
   const [autoRetryView, setAutoRetryView] = useState<{
     retrying: Record<string, boolean>;
@@ -2003,49 +2016,19 @@ export function ChatStateAdapterProvider({
           const live = stateRef.current;
           const session = live.sessions[key];
           if (!session) return;
-          const tail = session.messages[session.messages.length - 1];
-          const terminal = tail?.role === "assistant"
-            ? [...(tail.events ?? [])].reverse().find(
-                (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
-              )
-            : undefined;
-          const unsentTail = tail?.role === "user" && tail.failedSubmission === true;
-          const orphaned = tail?.role === "user" ? tail.orphanedFailedTurn : undefined;
-          const emptyReply = tail?.role === "assistant" &&
-            !hasVisibleMarkdownContent(tail.content ?? "") &&
-            !(tail.attachments ?? []).length &&
-            !(tail.events ?? []).some((event) =>
-              ["result", "tool_call", "tool_result", "wait_for_input"].includes(event.type));
           // Only a tail that visibly failed is retried, never a good answer.
-          if (!unsentTail && !orphaned && !terminal && !emptyReply) return;
-          const metadata = (terminal?.metadata ?? {}) as Record<string, unknown>;
-          const failure = unsentTail
-            ? classifyTurnFailure({ code: tail?.failedSubmissionCode || "connection_unavailable" })
-            : orphaned
-              ? classifyTurnFailure({
-                  code: orphaned.failure_code,
-                  content: orphaned.error,
-                  retryable: orphaned.retryable,
-                })
-              : classifyTurnFailure({
-                  code: metadata.error_code,
-                  reason: metadata.reason,
-                  content: terminal?.content,
-                  retryable: metadata.retryable,
-                });
-          const lastUser = [...session.messages]
-            .reverse()
-            .find((message) => message.role === "user" && message.requestSnapshot);
-          const snapshot = lastUser?.requestSnapshot;
+          const failed = inspectFailedTail(session.messages, hasVisibleMarkdownContent);
+          if (!failed) return;
+          const failure = classifyTurnFailure(failed.failureInput);
+          const snapshot = failed.snapshot as object | undefined;
           const now = Date.now();
-          const allowed = shouldAutoRetryFailedTurn({
+          const decision = decideAutoRetry({
             failureAllowsAutoRetry: failure.autoRetry,
             hasRequestSnapshot: Boolean(snapshot),
             alreadyRetried:
               Boolean(snapshot && autoRetriedSnapshotsRef.current.has(snapshot)) ||
               withinCooldown(lastAutoRetryAtRef.current.get(key), now),
-            hasPartialContent:
-              tail?.role === "assistant" && hasVisibleMarkdownContent(tail.content ?? ""),
+            hasPartialContent: failed.partial,
             isSelected: live.selectedKey === key,
             isStreaming: session.isStreaming,
             hasPendingUserInput: hasPendingAskUserInMessages(
@@ -2055,6 +2038,9 @@ export function ChatStateAdapterProvider({
             cancelled: session.status === "cancelled",
             online: typeof navigator === "undefined" || navigator.onLine !== false,
           });
+          // Offline: the same one retry runs when the browser is back online.
+          if (decision === "wait_online") awaitingOnlineRef.current.add(key);
+          const allowed = decision === "retry";
           if (!allowed || !snapshot) return;
           autoRetriedSnapshotsRef.current.add(snapshot);
           lastAutoRetryAtRef.current.set(key, now);
@@ -2071,6 +2057,19 @@ export function ChatStateAdapterProvider({
     }, AUTO_RETRY_DELAY_MS);
     retryTimersRef.current.add(timerId);
   }, [markAutoRetry]);
+
+  // Back online: run the one silent retry that waited for the network. The
+  // per-request guards in scheduleAutoRetry still apply, so this cannot loop.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => {
+      const keys = [...awaitingOnlineRef.current];
+      awaitingOnlineRef.current.clear();
+      for (const key of keys) scheduleAutoRetry(key);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [scheduleAutoRetry]);
 
   const handleRunnerEvent = useCallback(
     (runnerKey: string, event: StreamEvent) => {
@@ -2282,6 +2281,7 @@ export function ChatStateAdapterProvider({
         dispatch({ type: "STREAM_EVENT", key: effectiveKey, event });
       }
       if (terminalError) {
+        let restoredStatus: SessionRuntimeStatus | null = null;
         // Pre-flight regenerate rejections never mutate server state, so we
         // roll back the optimistic POP_LAST_ASSISTANT/STREAM_START placeholder
         // to keep the transcript in sync with the server.
@@ -2300,6 +2300,13 @@ export function ChatStateAdapterProvider({
               key: effectiveKey,
               message: stash,
             });
+            // The previous answer is back exactly as it was: a good answer
+            // must not gain a failure line because a new one was declined.
+            if (reason !== "start_turn_rejected") {
+              restoredStatus = (stash.events ?? []).some(
+                (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
+              ) ? "failed" : "completed";
+            }
             if (reason !== "start_turn_rejected" &&
                 !autoRetryInFlightRef.current.has(effectiveKey)) {
               notify(learnerNotice("regenerate_declined", i18n.language), { tone: "info" });
@@ -2313,7 +2320,7 @@ export function ChatStateAdapterProvider({
         // row was persisted either; transcript reconciliation uses the
         // client_submission_id stored on that row.
         pendingSubmissionIdsRef.current.delete(effectiveKey);
-        const status = String(
+        const status = restoredStatus ?? String(
           (event.metadata as { status?: string } | undefined)?.status ||
             "failed",
         );
@@ -2328,9 +2335,8 @@ export function ChatStateAdapterProvider({
             // cause (changed source, changed binding) is in its prose. Keep
             // the specific code when there is one, so the learner is not told
             // to resend something that cannot succeed unchanged.
-            const cause = classifyTurnFailure({ content: event.content });
-            return ["source_changed", "setup_changed", "setup_needed", "rejected"]
-              .includes(cause.kind) ? cause.code : reason || undefined;
+            const cause = classifyTurnFailure(failureInputFromEvent(event));
+            return isSpecificSubmissionKind(cause.kind) ? cause.code : reason || undefined;
           })(),
         });
         if (status === "failed" && !reason.startsWith("regenerate") &&
@@ -2889,6 +2895,30 @@ export function ChatStateAdapterProvider({
       persona?: string,
       memoryReferences?: MemoryReferencePayload,
     ) => {
+      const currentState = stateRef.current;
+      // A double click / double Enter delivers the same send twice before
+      // React re-renders; the second copy is dropped (lib/chat-send-guard.ts).
+      const sendNow = Date.now();
+      const fingerprint = sendFingerprint(content, attachments, {
+        config, notebookReferences, historyReferences, questionNotebookReferences,
+        persona, memoryReferences,
+        book: options?.bookReferences, reading: options?.readingReferences,
+        parent: options?.parentMessageId, answer: options?.masteryAnswer,
+        skip: options?.masterySkip, capability: options?.capability,
+      });
+      const replayAttempt = Boolean(
+        options?.requestSnapshotOverride || options?.retrySubmissionId,
+      );
+      if (isDuplicateSend(pendingSendRef.current, {
+        selectedKey: currentState.selectedKey,
+        fingerprint,
+        now: sendNow,
+        replay: replayAttempt,
+        frame: currentState,
+        liveStreaming: currentState.selectedKey
+          ? currentState.sessions[currentState.selectedKey]?.isStreaming === true
+          : false,
+      })) return Promise.resolve(false);
       const msgAttachments = attachments?.map((a) => ({
         type: a.type,
         filename: a.filename,
@@ -2896,11 +2926,13 @@ export function ChatStateAdapterProvider({
         url: a.url,
         mime_type: a.mime_type,
       }));
-      const currentState = stateRef.current;
       let key = currentState.selectedKey;
       if (!key) {
         key = makeDraftKey();
         dispatch({ type: "NEW_SESSION", key });
+      }
+      if (!replayAttempt) {
+        pendingSendRef.current = { key, fingerprint, at: sendNow, frame: currentState };
       }
       const session = currentState.sessions[key] ?? createSessionEntry(key);
       const replaySnapshot = options?.requestSnapshotOverride;
@@ -3405,10 +3437,21 @@ export function ChatStateAdapterProvider({
     const session = currentState.sessions[key];
     if (!session || !session.sessionId) return;
     if (session.isStreaming) return;
+    // Two clicks before a re-render would pop two replies and start two turns.
+    const regenerateNow = Date.now();
+    if (isDuplicateSend(pendingSendRef.current, {
+      selectedKey: key,
+      fingerprint: REGENERATE_FINGERPRINT,
+      now: regenerateNow,
+      frame: currentState,
+    })) return;
     const lastUser = [...session.messages]
       .reverse()
       .find((m) => m.role === "user");
     if (!lastUser) return;
+    pendingSendRef.current = {
+      key, fingerprint: REGENERATE_FINGERPRINT, at: regenerateNow, frame: currentState,
+    };
     // Snapshot the trailing assistant (if any) so we can put it back when the
     // server rejects the request. We intentionally keep events/attachments so
     // the restored bubble round-trips identically.

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, RefreshCcw, X, ScrollText } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { learnerActionErrorText } from "@/lib/learner-failure";
 import { bookApi } from "@/lib/book-api";
 import type { GenerationSummary } from "@/lib/book-types";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -52,7 +53,7 @@ export default function BookHealthBanner({
   onRecompile,
   explorationFailed = false,
 }: BookHealthBannerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [kbDrift, setKbDrift] = useState<KbDrift | null>(null);
   const [logHealth, setLogHealth] = useState<LogHealth | null>(null);
   const [generation, setGeneration] = useState<GenerationSummary | null>(null);
@@ -172,7 +173,7 @@ export default function BookHealthBanner({
       setKbDrift({ has_drift: false });
       setCanForce(false);
     } catch (err) {
-      setAcknowledgeError(err instanceof Error ? err.message : String(err));
+      setAcknowledgeError(learnerActionErrorText(err, "action", i18n?.language));
       // The refusal is about pages still owed, not a transport failure. Stale
       // detection over-marks on purpose, so offer the override rather than
       // leaving a banner nothing can clear.

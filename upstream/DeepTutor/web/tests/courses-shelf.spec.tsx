@@ -25,9 +25,8 @@ describe("courses shelf", () => {
     render(<CoursesShelf />);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "This learning account cannot use the reading surface."
-    );
+    // Calm copy (ADR 0016); the server's own sentence stays in the log.
+    expect(alert).toHaveTextContent("This didn't load just now. Try again in a moment.");
     expect(
       screen.queryByRole("button", { name: "Create your first course" })
     ).not.toBeInTheDocument();

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useEffect, useState } from "react";
 import { useEmbeddingModels } from "@/hooks/useEmbeddingModels";
@@ -109,7 +110,7 @@ export default function KbIndexVersionsSection({
         ),
       );
     } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
+      setDialogError(calmActionError(error, "action"));
     } finally {
       setConfigLoading(false);
     }
@@ -135,7 +136,7 @@ export default function KbIndexVersionsSection({
       .catch((error) => {
         if (!cancelled)
           setDialogError(
-            error instanceof Error ? error.message : String(error),
+            calmActionError(error, "action"),
           );
       })
       .finally(() => {
@@ -171,7 +172,7 @@ export default function KbIndexVersionsSection({
       );
       setModelDialogOpen(false);
     } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
+      setDialogError(calmActionError(error, "action"));
       if (isLightRag) await loadRebuildConfig();
     } finally {
       setSubmitting(false);

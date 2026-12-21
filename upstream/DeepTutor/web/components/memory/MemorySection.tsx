@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { browserStorage } from "@/shared/storage";
 import { scopedUrl } from "@/lib/workspace-scope";
@@ -315,7 +316,7 @@ export default function MemorySection({
       const data = (await res.json()) as OverviewResponse;
       setOverview(data);
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Failed to load overview");
+      setToast(calmActionError(e, "load"));
     } finally {
       setLoading(false);
     }
@@ -342,7 +343,7 @@ export default function MemorySection({
       setContent(md);
       setEditorValue(md);
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Failed to load document");
+      setToast(calmActionError(e, "load"));
     }
   }, []);
 
@@ -363,7 +364,7 @@ export default function MemorySection({
       setToast(t("Saved"));
       void loadOverview();
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Failed to save");
+      setToast(calmActionError(e, "save"));
     } finally {
       setBusy(false);
     }
@@ -417,7 +418,7 @@ export default function MemorySection({
       void loadDoc(selected.layer, selected.key);
       void loadOverview();
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Update failed");
+      setToast(calmActionError(e, "save"));
     } finally {
       setBusy(false);
     }
@@ -695,7 +696,7 @@ export function L1View({
       const data = (await res.json()) as SnapshotResponse;
       setSnapshot(data);
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "Failed to load snapshot");
+      onToast(calmActionError(e, "load"));
     } finally {
       setLoadingSnapshot(false);
     }
@@ -710,7 +711,7 @@ export function L1View({
       const data = (await res.json()) as ChangesResponse;
       setChanges(data.changes);
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "Failed to load changes");
+      onToast(calmActionError(e, "load"));
     } finally {
       setLoadingChanges(false);
     }
@@ -724,7 +725,7 @@ export function L1View({
       const data = (await res.json()) as KbQueriesResponse;
       setKbQueries(data.events);
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "Failed to load queries");
+      onToast(calmActionError(e, "load"));
     } finally {
       setLoadingQueries(false);
     }
@@ -793,7 +794,7 @@ export function L1View({
       await loadSnapshot();
       await loadChanges();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : "Refresh failed");
+      onToast(calmActionError(e, "action"));
     } finally {
       setRefreshing(false);
     }

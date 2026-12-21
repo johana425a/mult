@@ -1,0 +1,1350 @@
+"""Backend user journeys: no learner action or failure may break a chat.
+
+Drives the REAL turn runtime end to end, offline:
+
+* ``TurnApplicationService`` (what the WebSocket router calls),
+* ``TurnRuntimeManager`` (request preparer, executor, lifecycle),
+* ``SQLiteSessionStore`` on a temporary database,
+* ``MemoryCoordinator`` leases/journal and ``TurnRecoveryService``,
+* the real ``TurnEngine`` -> ``ChatOrchestrator`` recovery loop,
+
+with only the capability (a scripted fake "provider") and the environment
+lookups (workspace, model catalog, settings) replaced. Every scenario checks
+the same invariants:
+
+1. the turn reaches a terminal state and nothing is left running/queued;
+2. the next message in the same conversation works;
+3. nothing emitted or persisted for the learner contains raw exception
+   text, stack traces, HTTP codes, UPPER_SNAKE codes, English provider text
+   in a zh conversation, or i18n keys;
+4. already-streamed text is kept and never duplicated;
+5. ``retryable`` (and ``cause_code``) are correct.
+
+Heavy third-party packages that are not installed here are stubbed only when
+genuinely missing (the pattern of tests/r11/test_agent_loop_finish_settlement.py),
+and every stub and imported module is removed again in ``tearDownModule``.
+
+Run:  python -m pytest tests/test_user_journeys_backend.py -q
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import ExitStack, nullcontext
+import importlib.abc
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import types
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+DT = ROOT / "upstream" / "DeepTutor"
+PKG = DT / "deeptutor"
+
+
+# ---------------------------------------------------------------------------
+# Import stubs (only for packages that are genuinely missing)
+# ---------------------------------------------------------------------------
+
+
+class _Stub(types.ModuleType):
+    """Same contract as the agent-loop test's stub: any attribute is a class."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if name == "logger":
+            value = NS(**{level: (lambda *a, **k: None) for level in (
+                "debug", "info", "warning", "error", "exception", "critical", "trace", "success",
+            )})
+        else:
+            value = type(name, (Exception,), {})
+        setattr(self, name, value)
+        return value
+
+
+def _fastapi_shim() -> types.ModuleType:
+    """fastapi is not installed: keep HTTPException's real shape for the code under test."""
+    module = types.ModuleType("fastapi")
+
+    class HTTPException(Exception):
+        def __init__(self, status_code, detail=None, headers=None):
+            super().__init__(detail)
+            self.status_code = status_code
+            self.detail = detail
+
+    class WebSocketDisconnect(Exception):
+        pass
+
+    class APIRouter:
+        def __getattr__(self, _name):
+            return lambda *a, **k: (lambda fn: fn)
+
+    module.HTTPException = HTTPException
+    module.WebSocketDisconnect = WebSocketDisconnect
+    module.WebSocket = object
+    module.APIRouter = APIRouter
+    module.__path__ = []
+    return module
+
+
+_MAYBE_MISSING = (
+    "httpx", "litellm", "openai", "json_repair", "tiktoken", "anthropic", "aiohttp", "tenacity",
+    "loguru", "fastapi",
+)
+
+
+class _MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def __init__(self, roots):
+        self.roots = set(roots)
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split(".")[0] in self.roots:
+            return importlib.machinery.ModuleSpec(fullname, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        if spec.name == "fastapi":
+            return _fastapi_shim()
+        module = _Stub(spec.name)
+        module.__path__ = []
+        return module
+
+    def exec_module(self, module):
+        return None
+
+
+_STACK = ExitStack()
+recovery = None  # deeptutor.services.llm.turn_recovery, set in setUpModule
+
+
+def setUpModule():
+    global recovery
+    saved = {
+        key: value
+        for key, value in sys.modules.items()
+        if key.split(".")[0] in {"deeptutor", "integration", "pydantic_settings", *_MAYBE_MISSING}
+    }
+    _STACK.callback(sys.modules.update, saved)
+    _STACK.callback(
+        lambda: [
+            sys.modules.pop(key)
+            for key in list(sys.modules)
+            if key.split(".")[0] in {"deeptutor", "integration", "pydantic_settings", *_MAYBE_MISSING}
+        ]
+    )
+    missing = [name for name in _MAYBE_MISSING if importlib.util.find_spec(name) is None]
+    finder = _MissingFinder(missing)
+    sys.meta_path.append(finder)
+    _STACK.callback(lambda: sys.meta_path.remove(finder))
+    if importlib.util.find_spec("pydantic_settings") is None:
+        import pydantic
+
+        shim = types.ModuleType("pydantic_settings")
+
+        class BaseSettings(pydantic.BaseModel):
+            model_config = pydantic.ConfigDict(extra="ignore")
+
+        shim.BaseSettings = BaseSettings
+        shim.SettingsConfigDict = lambda **_: pydantic.ConfigDict(extra="ignore")
+        sys.modules["pydantic_settings"] = shim
+
+    home = _STACK.enter_context(tempfile.TemporaryDirectory())
+    _STACK.enter_context(patch.dict(os.environ, {
+        name: home for name in (
+            "DEEPTUTOR_HOME", "DEEPTUTOR_WORKSPACE_ROOT", "DEEPSTEAM_STATE_ROOT",
+            "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+        )
+    }))
+    _STACK.enter_context(patch.object(sys, "path", [str(DT), str(ROOT), *sys.path]))
+    _STACK.callback(os.chdir, Path.cwd())
+    os.chdir(home)
+
+    def stub(path, value):
+        _STACK.enter_context(patch("deeptutor." + path, return_value=value))
+
+    binding = NS(workspace_id="general")
+    stub("services.workspace.activity.acquire_activity", NS(close=lambda: None))
+    stub("services.workspace.context.get_workspace_scope", None)
+    stub("multi_user.context.get_current_user", NS(id="fixture", is_admin=True))
+    stub("multi_user.learning_access.current_learning_policy", None)
+    stub("services.workspace.get_content_workspace_service", NS(
+        session_binding=lambda _: binding,
+        general_binding=lambda: binding,
+        validate_chat_binding=lambda *_a, **_k: binding,
+        create_runtime_context=lambda **_: None,
+    ))
+    stub("services.model_selection.runtime.resolve_model_selection",
+         (NS(model="offline"), None, {"model_id": "offline"}))
+    stub("services.config.runtime_settings.load_system_settings", {})
+    stub("services.settings.interface_settings.get_enabled_optional_tools", [])
+    stub("multi_user.tool_access.allowed_optional_tools", None)
+    stub("services.storage.get_attachment_store", NS())
+    stub("services.skill.runtime.skill_manifest", "")
+    _STACK.enter_context(patch("deeptutor.services.workspace.activity.data_activity", nullcontext))
+    _STACK.enter_context(patch("deeptutor.runtime.memory_reclaim.schedule_memory_reclaim"))
+    from deeptutor.services.llm import turn_recovery
+
+    recovery = turn_recovery
+    # Instant backoff: the schedule itself is covered by test_turn_recovery.
+    _STACK.enter_context(patch.object(turn_recovery, "backoff_delay", lambda *_a, **_k: 0.0))
+    _STACK.enter_context(patch.object(turn_recovery, "MAX_ATTEMPTS", turn_recovery.MAX_ATTEMPTS))
+
+
+def tearDownModule():
+    _STACK.close()
+
+
+# ---------------------------------------------------------------------------
+# The scripted fake provider
+# ---------------------------------------------------------------------------
+
+
+class _HTTPError(Exception):
+    """Shape of an SDK HTTP error (openai/httpx style)."""
+
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def say(*chunks, delay=0.0):
+    async def step(context, bus):
+        for chunk in chunks:
+            if delay:
+                await asyncio.sleep(delay)
+            await bus.content(chunk, source="chat")
+
+    return step
+
+
+def fail(exc, *, after=()):
+    async def step(context, bus):
+        for chunk in after:
+            await bus.content(chunk, source="chat")
+        raise exc
+
+    return step
+
+
+def hang(*chunks, gate=None):
+    """Stream ``chunks`` then block until cancelled (or ``gate`` is set)."""
+
+    async def step(context, bus):
+        for chunk in chunks:
+            await bus.content(chunk, source="chat")
+        await (gate.wait() if gate is not None else asyncio.Event().wait())
+
+    return step
+
+
+class ScriptedCapability:
+    """A fake provider: one scripted step per attempt, then ``fallback``."""
+
+    def __init__(self):
+        self.steps: list = []
+        self.fallback = say("好的，", "我们继续。")
+        self.contexts: list = []
+        self.calls = 0
+
+    def script(self, *steps):
+        self.steps = list(steps)
+        self.calls = 0
+
+    async def run(self, context, bus):
+        self.contexts.append(context)
+        self.calls += 1
+        step = self.steps.pop(0) if self.steps else self.fallback
+        await step(context, bus)
+
+
+class _Registry:
+    def __init__(self, capability):
+        self.capability = capability
+
+    def get(self, name):
+        return self.capability
+
+    def list_capabilities(self):
+        return ["chat"]
+
+    def get_manifests(self):
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Learner-visible text checks
+# ---------------------------------------------------------------------------
+
+_RAW_PATTERNS = (
+    re.compile(r"Traceback|File \"|Exception|Error:|error code", re.IGNORECASE),
+    re.compile(r"\bHTTP\b|\b[1-5]\d\d\b"),
+    re.compile(r"\b[A-Z]{2,}(?:_[A-Z0-9]+)+\b"),                       # UPPER_SNAKE
+    re.compile(r"\b[a-z]+(?:_[a-z]+)*\.[a-z]+_[a-z_]+\b"),              # i18n keys
+    re.compile(r"\b[a-z]+_[a-z_]+\b"),                                  # snake codes
+    re.compile(r"sk-[A-Za-z0-9]|Bearer\s", re.IGNORECASE),
+    re.compile(r"worker|regenerate to retry|invalid_request|tool_call_id", re.IGNORECASE),
+)
+_ENGLISH_SENTENCE = re.compile(r"[A-Za-z]{3,}[ ,.;:]+[A-Za-z]{3,}")
+
+
+def learner_text_problems(text: str, language: str) -> list[str]:
+    problems = [p.pattern for p in _RAW_PATTERNS if p.search(text or "")]
+    if language.startswith("zh") and text and _ENGLISH_SENTENCE.search(text):
+        problems.append("english-in-zh")
+    return problems
+
+
+class Journey:
+    """One desktop app instance: store, coordinator, runtime and service."""
+
+    def __init__(self, db_path: Path, capability: ScriptedCapability, *, lease_ttl: float = 30.0):
+        from deeptutor.app.service import TurnApplicationService
+        from deeptutor.runtime.coordination.memory import MemoryCoordinator
+        from deeptutor.runtime.turn_engine import TurnEngine
+        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+        from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+
+        self.store = SQLiteSessionStore(db_path)
+        self.coordinator = MemoryCoordinator(lease_ttl_seconds=lease_ttl)
+        self.runtime = TurnRuntimeManager(
+            store=self.store,
+            coordinator=self.coordinator,
+            owner_id="desktop",
+            turn_engine=TurnEngine(_Registry(capability)),
+        )
+        history = NS(conversation_history=[], conversation_summary="", context_text="",
+                     token_count=0, budget=100)
+        self.runtime._create_context_builder = lambda: NS(build=AsyncMock(return_value=history))
+        self.runtime._maybe_generate_session_title = AsyncMock()
+        self.service = TurnApplicationService(
+            NS(get=lambda: self.store), NS(get=lambda _store: self.runtime), self.coordinator
+        )
+
+    async def send(self, content, *, session_id="s", language="zh", **extra):
+        _, turn = await self.service.start_turn({
+            "session_id": session_id, "language": language, "content": content,
+            "capability": "chat", "auto_route": False, **extra,
+        })
+        return turn
+
+    async def regenerate(self, session_id="s", **overrides):
+        _, turn = await self.service.regenerate_last_turn(session_id, overrides or None)
+        return turn
+
+    async def stream(self, turn_id, after_seq=0, timeout=10.0):
+        async def collect():
+            return [event async for event in self.service.subscribe_turn(turn_id, after_seq)]
+
+        return await asyncio.wait_for(collect(), timeout)
+
+    async def settle(self, turn_id, timeout=10.0):
+        execution = self.runtime._executions.get(turn_id)
+        if execution is not None and execution.task is not None:
+            await asyncio.wait({execution.task}, timeout=timeout)
+        return await self.store.get_turn(turn_id)
+
+    async def close(self):
+        await self.runtime.close(drain_timeout_seconds=2.0)
+
+
+class JourneyCase(unittest.IsolatedAsyncioTestCase):
+    language = "zh"
+
+    async def asyncSetUp(self):
+        self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("offline only")))
+        self.dir = Path(tempfile.mkdtemp(dir=Path.cwd()))
+        self.db = self.dir / "session.db"
+        self.cap = ScriptedCapability()
+        self.app = Journey(self.db, self.cap)
+        await self.app.store.create_session(session_id="s")
+        await self.app.store.update_session_preferences("s", {"language": self.language})
+
+    async def asyncTearDown(self):
+        await self.app.close()
+
+    # -- invariants ---------------------------------------------------------
+
+    def assertLearnerSafe(self, text, where, language=None):
+        problems = learner_text_problems(str(text or ""), language or self.language)
+        self.assertEqual([], problems, f"{where}: {text!r}")
+
+    def visible_texts(self, events):
+        for event in events:
+            kind = event.get("type")
+            metadata = event.get("metadata") or {}
+            if kind == "error" and metadata.get("status") == "cancelled":
+                # The chat renders a stopped turn as its own "Stopped" state;
+                # the event text is a protocol marker, not shown.
+                continue
+            if kind == "error" or (kind == "progress" and (event.get("content") or "").strip()):
+                yield f"{kind} event", event.get("content")
+            if kind == "done" and metadata.get("error"):
+                yield "done.error", metadata["error"]
+
+    @staticmethod
+    def answer_of(events):
+        return "".join(e.get("content") or "" for e in events if e.get("type") == "content")
+
+    async def assertJourneyHealthy(
+        self, turn_id, *, status, retryable=None, cause=None, answer=None, session_id="s",
+        events=None,
+    ):
+        app = self.app
+        turn = await app.settle(turn_id)
+        self.assertIsNotNone(turn, turn_id)
+        self.assertEqual(status, turn["status"], turn)
+        self.assertIsNone(await app.store.get_active_turn(session_id))
+        self.assertFalse(await app.runtime.has_live_executions())
+        self.assertIsNone(await app.coordinator.get_lease(turn_id))
+        if events is None:
+            events = await app.stream(turn_id)
+        dones = [e for e in events if e.get("type") == "done"]
+        self.assertEqual(1, len(dones), [e.get("type") for e in events])
+        done = dones[0]
+        self.assertEqual(status, (done.get("metadata") or {}).get("status"), done)
+        for where, text in self.visible_texts(events):
+            self.assertLearnerSafe(text, where)
+        terminal_errors = [
+            e for e in events if e.get("type") == "error" and (e.get("metadata") or {}).get("turn_terminal")
+        ]
+        if status == "failed":
+            self.assertTrue(terminal_errors, "a failed turn shows one calm terminal message")
+            for event in terminal_errors:
+                self.assertIs(retryable, event["metadata"].get("retryable"), event)
+            self.assertIs(retryable, done["metadata"].get("retryable"), done)
+            self.assertIs(retryable, bool(turn["retryable"]), turn)
+            self.assertLearnerSafe(turn["error"], "turns.error")
+            if cause is not None:
+                self.assertEqual(cause, terminal_errors[-1]["metadata"].get("cause_code"))
+                self.assertEqual(cause, done["metadata"].get("cause_code"))
+        elif status == "completed":
+            self.assertEqual([], terminal_errors)
+        streamed = self.answer_of(events)
+        if answer is not None:
+            self.assertEqual(answer, streamed)
+        if turn.get("assistant_message_id") is not None:
+            messages = await app.store.get_messages(session_id)
+            saved = next(m for m in messages if m["id"] == turn["assistant_message_id"])
+            # Already-streamed text is kept, exactly once.
+            self.assertEqual(streamed, saved["content"])
+        elif streamed:
+            self.fail(f"streamed text {streamed!r} was not saved")
+        return turn, events
+
+    async def assertNextSendWorks(self, session_id="s"):
+        self.cap.script(say("下一条", "回答。"))
+        turn = await self.app.send("下一个问题", session_id=session_id)
+        await self.assertJourneyHealthy(
+            turn["id"], status="completed", answer="下一条回答。", session_id=session_id
+        )
+
+
+# ---------------------------------------------------------------------------
+# Scenarios
+# ---------------------------------------------------------------------------
+
+
+class SendingTests(JourneyCase):
+    async def test_happy_path(self):
+        self.cap.script(say("你好，", "这是回答。"))
+        turn = await self.app.send("你好")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="你好，这是回答。")
+        await self.assertNextSendWorks()
+
+    async def test_double_send_with_same_submission_id_is_one_turn(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("一次", gate=gate))
+        payload = {"client_submission_id": "sub-1"}
+        first, second = await asyncio.gather(
+            self.app.send("同一条", **payload), self.app.send("同一条", **payload),
+            return_exceptions=True,
+        )
+        turns = [t for t in (first, second) if isinstance(t, dict)]
+        self.assertTrue(turns, (first, second))
+        self.assertEqual({turns[0]["id"]}, {t["id"] for t in turns})
+        for other in (first, second):
+            if not isinstance(other, dict):
+                self.assertLearnerSafe(self._rejection_text(other), "double-send rejection")
+        gate.set()
+        await self.assertJourneyHealthy(turns[0]["id"], status="completed", answer="一次")
+        users = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+        self.assertEqual(1, len(users))
+        # A third resend of the same id after completion replays, never re-runs.
+        again = await self.app.send("同一条", **payload)
+        self.assertEqual(turns[0]["id"], again["id"])
+        self.assertEqual(1, self.cap.calls)
+        await self.assertNextSendWorks()
+
+    def _rejection_text(self, exc, action="start"):
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        described = describe_rejection(exc, language=self.language, action=action)
+        return described["content"]
+
+    async def test_new_message_while_answering_is_refused_calmly(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("第一条", gate=gate))
+        first = await self.app.send("第一条问题")
+        await asyncio.sleep(0.05)
+        with self.assertRaises(Exception) as caught:
+            await self.app.send("第二条问题")
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        described = describe_rejection(caught.exception, language="zh")
+        self.assertEqual("turn_in_progress", described["metadata"]["reason"])
+        self.assertTrue(described["metadata"]["retryable"])
+        self.assertLearnerSafe(described["content"], "busy rejection")
+        gate.set()
+        await self.assertJourneyHealthy(first["id"], status="completed", answer="第一条")
+        users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+        self.assertEqual(["第一条问题"], users)
+        await self.assertNextSendWorks()
+
+    async def test_admission_failure_after_the_turn_row_exists(self):
+        store = self.app.store
+        original = store.update_session_preferences
+        calls = 0
+
+        async def flaky(session_id, update):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("MASTERY_BINDING_CHANGED: topic moved during admission")
+            return await original(session_id, update)
+
+        store.update_session_preferences = flaky
+        with self.assertRaises(RuntimeError) as caught:
+            await self.app.send("问题")
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        described = describe_rejection(caught.exception, language="zh")
+        self.assertEqual("mastery_binding_changed", described["metadata"]["cause_code"])
+        self.assertTrue(described["metadata"]["retryable"])
+        self.assertIsNone(await store.get_active_turn("s"))
+        failed = await store.list_orphaned_failed_turns("s")
+        self.assertEqual(1, len(failed))
+        for row in failed:
+            self.assertLearnerSafe(row["error"], "admission row")
+            events = [e async for e in self.app.runtime.subscribe_turn(row["id"])]
+            done = [e for e in events if e["type"] == "done"][-1]
+            self.assertEqual("mastery_binding_changed", done["metadata"].get("cause_code"))
+        await self.assertNextSendWorks()
+
+    async def test_empty_and_whitespace_messages_are_refused_without_a_turn(self):
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        for content in ("", "   \n\t  "):
+            with self.subTest(content=content):
+                with self.assertRaises(Exception) as caught:
+                    await self.app.send(content)
+                described = describe_rejection(caught.exception, language="zh")
+                self.assertEqual("input_required", described["metadata"]["cause_code"])
+                self.assertFalse(described["metadata"]["retryable"])
+                self.assertLearnerSafe(described["content"], "empty rejection")
+                self.assertIsNone(await self.app.store.get_active_turn("s"))
+        self.assertEqual([], await self.app.store.get_messages("s"))
+        self.assertEqual(0, self.cap.calls)
+        await self.assertNextSendWorks()
+
+    async def test_very_long_and_unusual_text_round_trips(self):
+        for content in (
+            "长" * 100_000,
+            "🧪🔬 emoji 👩🏽‍🔬 and ZWJ",
+            "مرحبا بالعالم \u202e RTL \u202c mixed",
+            "control\x00\x01\x07\x1b[31m chars\r\n",
+            "<script>alert(1)</script> ${x} {{y}} %s \\u0000",
+        ):
+            with self.subTest(length=len(content)):
+                self.cap.script(say("收到。"))
+                turn = await self.app.send(content)
+                await self.assertJourneyHealthy(turn["id"], status="completed", answer="收到。")
+                stored = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"][-1]
+                self.assertEqual(content, stored["content"])
+                self.assertEqual(content, self.cap.contexts[-1].user_message)
+        await self.assertNextSendWorks()
+
+    async def test_attachment_only_message_is_answered(self):
+        from deeptutor.services.session.turn_rejection import has_turn_input
+
+        payload = {"content": "", "capability": "chat",
+                   "attachments": [{"type": "image", "filename": "a.png", "base64": "aGk="}]}
+        self.assertTrue(has_turn_input(payload))
+        self.assertFalse(has_turn_input({"content": " ", "capability": "chat"}))
+        self.assertTrue(has_turn_input({"content": "", "capability": "deep_question"}))
+        self.assertTrue(has_turn_input({"content": "", "capability": "chat",
+                                        "mastery_answer": {"question_id": "q", "text": "A"}}))
+        store = NS(put=AsyncMock(return_value="/api/attachments/s/a.png"))
+        self.enterContext(patch("deeptutor.services.storage.get_attachment_store", return_value=store))
+        verify = self.enterContext(patch("integration.model_image_verification.require_verified_image_config"))
+        self.cap.script(say("这是一张图片。"))
+        turn = await self.app.send("", attachments=payload["attachments"])
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="这是一张图片。")
+        # The same image to a text-only model: calm guidance, Retry cannot help,
+        # and the learner's question stays in the conversation.
+        verify.side_effect = ValueError("当前模型未声明支持图片")
+        turn = await self.app.send("看看这张图", attachments=payload["attachments"])
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=False)
+        error = [e for e in events if e["type"] == "error"][-1]
+        self.assertEqual(recovery.learner_message("image_unsupported", "zh"), error["content"])
+        users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+        self.assertEqual("看看这张图", users[-1])
+        await self.assertNextSendWorks()
+
+
+class StopAndRegenerateTests(JourneyCase):
+    async def test_stop_mid_stream_keeps_text_then_regenerate(self):
+        self.cap.script(hang("一半的", "回答"))
+        turn = await self.app.send("讲讲细胞")
+        for _ in range(100):
+            events = await self.app.coordinator.read_events(turn["id"])
+            if self.answer_of(events) == "一半的回答":
+                break
+            await asyncio.sleep(0.01)
+        self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop-1"))
+        stopped, events = await self.assertJourneyHealthy(
+            turn["id"], status="cancelled", answer="一半的回答"
+        )
+        self.cap.script(say("完整的", "回答。"))
+        regenerated = await self.app.regenerate()
+        await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="完整的回答。")
+        assistants = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "assistant"]
+        self.assertEqual(["完整的回答。"], assistants)
+        users = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+        self.assertEqual(1, len(users))
+        await self.assertNextSendWorks()
+
+    async def test_stop_twice_and_stop_after_finish_are_harmless(self):
+        self.cap.script(hang("开始"))
+        turn = await self.app.send("问题")
+        await asyncio.sleep(0.05)
+        first = self.app.service.cancel_turn(turn["id"], command_id="a")
+        second = self.app.service.cancel_turn(turn["id"], command_id="b")
+        await asyncio.gather(first, second)
+        await self.assertJourneyHealthy(turn["id"], status="cancelled", answer="开始")
+        self.assertFalse(await self.app.service.cancel_turn(turn["id"], command_id="c"))
+        await self.assertNextSendWorks()
+
+    async def test_regenerate_twice_quickly_yields_one_answer(self):
+        self.cap.script(say("第一版。"))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="第一版。")
+        gate = asyncio.Event()
+        self.cap.script(hang("第二版。", gate=gate), say("第三版。"))
+        outcomes = await asyncio.gather(self.app.regenerate(), self.app.regenerate(),
+                                        return_exceptions=True)
+        started = [t for t in outcomes if isinstance(t, dict)]
+        refused = [t for t in outcomes if not isinstance(t, dict)]
+        self.assertEqual(1, len(started), outcomes)
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        for exc in refused:
+            described = describe_rejection(exc, language="zh", action="regenerate")
+            self.assertLearnerSafe(described["content"], "regenerate rejection")
+            self.assertTrue(described["metadata"]["retryable"])
+        gate.set()
+        await self.assertJourneyHealthy(started[0]["id"], status="completed", answer="第二版。")
+        assistants = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "assistant"]
+        self.assertEqual(["第二版。"], assistants)
+        await self.assertNextSendWorks()
+
+    async def test_failure_before_the_answer_starts_keeps_the_question(self):
+        builder = self.app.runtime._create_context_builder
+        self.app.runtime._create_context_builder = lambda: NS(
+            build=AsyncMock(side_effect=OSError("[Errno 28] No space left on device: '/data/x.db'"))
+        )
+        turn = await self.app.send("这个问题不能丢")
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+        self.assertEqual(["这个问题不能丢"], users)
+        self.app.runtime._create_context_builder = builder
+        self.cap.script(say("找回来了。"))
+        regenerated = await self.app.regenerate()
+        await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="找回来了。")
+        self.assertEqual("这个问题不能丢", self.cap.contexts[-1].user_message)
+        await self.assertNextSendWorks()
+
+    async def test_regenerate_after_failure(self):
+        self.cap.script(fail(_HTTPError("Unauthorized", 401)))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        self.cap.script(say("恢复了。"))
+        regenerated = await self.app.regenerate()
+        await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="恢复了。")
+        await self.assertNextSendWorks()
+
+
+class ProviderFailureTests(JourneyCase):
+    async def test_offline_for_several_attempts_then_back(self):
+        refused = ConnectionRefusedError(111, "Connection refused")
+        self.cap.script(fail(refused), fail(refused), fail(refused))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        self.assertEqual(3, self.cap.calls)  # bounded in-turn retries
+        # Provider back: Retry and a new message both work.
+        self.cap.script(say("恢复。"))
+        regenerated = await self.app.regenerate()
+        await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="恢复。")
+        await self.assertNextSendWorks()
+
+    async def test_offline_once_is_invisible(self):
+        self.cap.script(fail(ConnectionRefusedError(111, "Connection refused")), say("正常回答。"))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="正常回答。")
+
+    async def test_slow_provider_streams_and_timeout_mid_answer_keeps_text(self):
+        self.cap.script(say("慢", "慢地", "回答。", delay=0.05))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="慢慢地回答。")
+
+        class ReadTimeout(Exception):
+            partial_response = True
+
+        self.cap.script(fail(ReadTimeout("The read operation timed out"), after=("写到一半",)))
+        turn = await self.app.send("再问")
+        _, events = await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=True, answer="写到一半"
+        )
+        error = [e for e in events if e["type"] == "error"][-1]
+        self.assertTrue(error["metadata"].get("partial_response"))
+        await self.assertNextSendWorks()
+
+    async def test_timeout_before_output_retries_silently(self):
+        self.cap.script(fail(TimeoutError()), say("回答。"))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="回答。")
+
+    async def test_rejected_request_is_repaired_once(self):
+        self.cap.script(
+            fail(_HTTPError("Error code: 400 - invalid_request_error: tool_call_id call_1 missing", 400)),
+            say("修复后的回答。"),
+        )
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="修复后的回答。")
+        self.assertEqual(2, self.cap.calls)
+
+    async def test_rejected_forever_ends_calmly(self):
+        rejected = _HTTPError("Error code: 400 - {'error': {'code': 'INVALID_REQUEST'}}", 400)
+        self.cap.script(fail(rejected), fail(rejected), fail(rejected), fail(rejected))
+        turn = await self.app.send("问题")
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        self.assertEqual(2, self.cap.calls)  # one repaired retry, no loop
+        self.assertEqual("provider_rejected", [e for e in events if e["type"] == "error"][-1]["metadata"]["error_code"])
+        await self.assertNextSendWorks()
+
+    async def test_auth_and_quota_failures_do_not_retry(self):
+        for exc, code in (
+            (_HTTPError("Unauthorized: invalid api key sk-abcdef123456", 401), "account_sign_in_required"),
+            (_HTTPError("Insufficient Balance", 402), "model_rate_or_quota_limit"),
+            (_HTTPError("HTTP 429 quota exceeded", 429), "model_rate_or_quota_limit"),
+        ):
+            with self.subTest(code=code):
+                self.cap.script(fail(exc), say("不应运行"))
+                turn = await self.app.send("问题")
+                _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+                self.assertEqual(1, self.cap.calls)
+                self.assertEqual(code, [e for e in events if e["type"] == "error"][-1]["metadata"]["error_code"])
+                self.assertNotIn("sk-", json.dumps(events, ensure_ascii=False))
+        await self.assertNextSendWorks()
+
+    async def test_unexpected_bug_in_capability_is_calm(self):
+        self.cap.script(fail(KeyError("choices")), fail(AttributeError("'NoneType' has no attribute 'x'")))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        await self.assertNextSendWorks()
+
+    async def test_english_conversation_gets_english_copy(self):
+        self.language = "en"
+        await self.app.store.update_session_preferences("s", {"language": "en"})
+        self.cap.script(fail(_HTTPError("Unauthorized", 401)))
+        turn = await self.app.send("hello", language="en")
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        error = [e for e in events if e["type"] == "error"][-1]
+        self.assertEqual(recovery.learner_message(recovery.AUTH, "en"), error["content"])
+
+
+class NamedCauseTests(JourneyCase):
+    async def _fails_with(self, exc, cause, retryable):
+        self.cap.script(fail(exc), say("不应重试"))
+        turn = await self.app.send("问题")
+        _, events = await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=retryable, cause=cause
+        )
+        self.assertEqual(1, self.cap.calls, "a named cause is not retried inside the turn")
+        error = [e for e in events if e["type"] == "error"][-1]
+        self.assertEqual(recovery.cause_message(cause, "zh"), error["content"])
+        # Reopening the chat replays the same cause and flag from the row.
+        replay = await self.app.stream(turn["id"])
+        self.assertEqual(cause, [e for e in replay if e["type"] == "done"][-1]["metadata"].get("cause_code"))
+        await self.assertNextSendWorks()
+
+    async def test_source_changed(self):
+        from deeptutor.reading.source_revision import ReadingRevisionConflict
+
+        await self._fails_with(ReadingRevisionConflict("zh", during_execution=True),
+                               "execution_source_context_changed", False)
+
+    async def test_mastery_binding_changed(self):
+        await self._fails_with(RuntimeError("MASTERY_BINDING_CHANGED: 话题已切换"),
+                               "mastery_binding_changed", True)
+
+    async def test_input_required(self):
+        await self._fails_with(
+            ValueError("HARNESS_INPUT_REQUIRED: Enter a question or attach a readable source."),
+            "input_required", False,
+        )
+
+    async def test_surface_tool_unavailable(self):
+        await self._fails_with(
+            RuntimeError("SURFACE_TOOL_UNAVAILABLE: The selected tool could not be loaded."),
+            "surface_tool_unavailable", True,
+        )
+
+    async def test_harness_task_stalled(self):
+        class HarnessError(RuntimeError):
+            def __init__(self, code, message, status):
+                super().__init__(message)
+                self.code, self.status = code, status
+
+        await self._fails_with(
+            HarnessError("execution_task_stalled", "The task stopped responding.", 504),
+            "harness_unavailable", True,
+        )
+
+    async def test_host_terminal_error_with_a_cause_code(self):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+
+        async def host_failure(context, bus):
+            await bus.emit(StreamEvent(
+                type=StreamEventType.ERROR, source="chat",
+                content="The selected tool could not be loaded.",
+                metadata={"turn_terminal": True, "status": "failed", "error_code": "surface_tool_failed",
+                          "retryable": False, "task_id": "task-1",
+                          "execution_error": {"code": "surface_tool_failed", "message": "Traceback ..."}},
+            ))
+            await bus.result({"response": "raw", "completed": False}, source="chat")
+
+        self.cap.script(host_failure, say("不应运行"))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=True, cause="surface_tool_unavailable"
+        )
+        self.assertEqual(1, self.cap.calls)
+
+    async def test_capability_finish_rejected_from_native_loop(self):
+        from deeptutor.agents.loop import agent_loop
+
+        async def unfinished(context, bus):
+            loop = object.__new__(agent_loop.AgentLoop)
+            loop.context, loop.stream, loop.source, loop.stage = context, bus, "chat", "responding"
+            loop.pipeline = NS(_t=lambda key, default="", **_: key)
+            outcome = await loop._reject_capability_finish()
+            self.assertFalse(outcome.completed)
+            await bus.result({"response": "", "completed": False}, source="chat")
+
+        self.cap.script(unfinished, say("不应运行"))
+        turn = await self.app.send("出一道题")
+        _, events = await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=True, cause="capability_finish_rejected"
+        )
+        self.assertFalse(any("notices." in json.dumps(e, ensure_ascii=False) for e in events))
+
+
+class SessionStateTests(JourneyCase):
+    async def test_switching_mode_or_topic_while_answering(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("学习中", gate=gate))
+        turn = await self.app.send("开始学习")
+        await asyncio.sleep(0.05)
+        await self.app.store.update_session_preferences(
+            "s", {"mastery_session_mode": "review", "mastery_path_id": "other-topic"}
+        )
+        gate.set()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="学习中")
+        prefs = (await self.app.store.get_session("s"))["preferences"]
+        self.assertEqual("review", prefs["mastery_session_mode"])
+        await self.assertNextSendWorks()
+
+    async def test_answering_a_stale_or_answered_card(self):
+        self.cap.script(say("卡片。"))
+        turn = await self.app.send("问题")
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="卡片。")
+        for version in (None, 1, 99):
+            with self.subTest(version=version):
+                accepted = await self.app.service.submit_user_reply(
+                    turn["id"], "A", waiting_version=version, command_id=f"card-{version}"
+                )
+                self.assertFalse(accepted)
+        self.assertFalse(await self.app.service.submit_user_reply("no-such-turn", "A"))
+        turn = await self.app.store.get_turn(turn["id"])
+        self.assertEqual("completed", turn["status"])
+        await self.assertNextSendWorks()
+
+    @staticmethod
+    def card_then_answer():
+        async def step(context, bus):
+            from deeptutor.core.stream import StreamEvent, StreamEventType
+
+            await bus.content("请选择：", source="chat")
+            await bus.emit(StreamEvent(
+                type=StreamEventType.TOOL_RESULT, source="chat", content="",
+                metadata={"tool": "ask_user", "call_id": "card-1",
+                          "tool_metadata": {"ask_user": {"questions": [{"id": "q1", "prompt": "A/B?"}]}}},
+            ))
+            reply = await context.runtime.wait_for_user_reply()
+            await bus.content(f"你选了{(reply or {}).get('text')}。", source="chat")
+
+        return step
+
+    async def _waiting(self, turn_id):
+        for _ in range(200):
+            row = await self.app.store.get_turn(turn_id)
+            if row["status"] == "waiting_input":
+                return row
+            await asyncio.sleep(0.01)
+        self.fail("the card never parked the turn")
+
+    async def test_card_answered_from_two_windows_and_again_after(self):
+        self.cap.script(self.card_then_answer())
+        turn = await self.app.send("考考我")
+        row = await self._waiting(turn["id"])
+        version = row["state_version"]
+        self.assertFalse(await self.app.service.submit_user_reply(
+            turn["id"], "B", waiting_version=version - 1, command_id="stale"))
+        first, second = await asyncio.gather(
+            self.app.service.submit_user_reply(turn["id"], "A", waiting_version=version, command_id="w1"),
+            self.app.service.submit_user_reply(turn["id"], "B", waiting_version=version, command_id="w2"),
+        )
+        self.assertEqual([True, False], sorted([first, second], reverse=True))
+        winner = "A" if first else "B"
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer=f"请选择：你选了{winner}。")
+        self.assertFalse(await self.app.service.submit_user_reply(
+            turn["id"], "A", waiting_version=version, command_id="late"))
+        await self.assertNextSendWorks()
+
+    async def test_stop_while_a_card_waits(self):
+        self.cap.script(self.card_then_answer())
+        turn = await self.app.send("考考我")
+        await self._waiting(turn["id"])
+        self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop"))
+        await self.assertJourneyHealthy(turn["id"], status="cancelled", answer="请选择：")
+        self.assertFalse(await self.app.service.submit_user_reply(turn["id"], "A", command_id="after-stop"))
+        await self.assertNextSendWorks()
+
+    async def test_reconnecting_client_mid_turn_and_after_completion(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("第一段", "第二段", gate=gate))
+        turn = await self.app.send("问题")
+        for _ in range(100):
+            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "第一段第二段":
+                break
+            await asyncio.sleep(0.01)
+        first_seen = await self.app.coordinator.read_events(turn["id"])
+        resume_after = max(e["seq"] for e in first_seen)
+        tail = asyncio.create_task(self.app.stream(turn["id"], after_seq=resume_after))
+        whole = asyncio.create_task(self.app.stream(turn["id"]))
+        await asyncio.sleep(0.05)
+        gate.set()
+        tail_events, whole_events = await asyncio.gather(tail, whole)
+        self.assertEqual("", self.answer_of(tail_events))  # nothing repeated after resume
+        self.assertEqual(1, sum(e["type"] == "done" for e in tail_events))
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="第一段第二段",
+                                        events=whole_events)
+        # A client that reconnects after completion gets the full replay once.
+        again = await self.app.stream(turn["id"])
+        self.assertEqual("第一段第二段", self.answer_of(again))
+        self.assertEqual(1, sum(e["type"] == "done" for e in again))
+        # Session-level subscribe after completion ends at once.
+        self.assertEqual([], [e async for e in self.app.service.subscribe_session("s")])
+        await self.assertNextSendWorks()
+
+    async def test_two_windows_on_one_conversation(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("共享", gate=gate))
+        turn = await self.app.send("问题")
+        window_a = asyncio.create_task(self.app.stream(turn["id"]))
+        window_b = asyncio.create_task(
+            asyncio.wait_for(_collect(self.app.service.subscribe_session("s")), 10)
+        )
+        await asyncio.sleep(0.05)
+        with self.assertRaises(Exception):
+            await self.app.send("另一个窗口的问题")
+        gate.set()
+        events_a, events_b = await asyncio.gather(window_a, window_b)
+        self.assertEqual("共享", self.answer_of(events_a))
+        self.assertEqual("共享", self.answer_of(events_b))
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="共享", events=events_a)
+        await self.assertNextSendWorks()
+
+
+async def _collect(iterator):
+    return [item async for item in iterator]
+
+
+class RestartTests(JourneyCase):
+    async def test_app_shutdown_mid_turn_then_reopen(self):
+        self.cap.script(hang("关机前的", "文字"))
+        turn = await self.app.send("问题")
+        for _ in range(100):
+            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "关机前的文字":
+                break
+            await asyncio.sleep(0.01)
+        await self.app.runtime.close(drain_timeout_seconds=0)
+        # Reopen: a new app instance on the same database.
+        self.app = Journey(self.db, self.cap)
+        stored = await self.app.store.get_turn(turn["id"])
+        self.assertEqual("failed", stored["status"])
+        events = await self.app.stream(turn["id"])
+        _, events = await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=True, answer="关机前的文字", events=events
+        )
+        error = [e for e in events if e["type"] == "error"][-1]
+        self.assertEqual(recovery.learner_message("shutdown", "zh"), error["content"])
+        await self.assertNextSendWorks()
+
+    async def test_lease_lost_mid_turn_then_recovery_and_reopen(self):
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+        self.cap.script(hang("丢失前的", "文字"))
+        turn = await self.app.send("问题")
+        for _ in range(100):
+            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "丢失前的文字":
+                break
+            await asyncio.sleep(0.01)
+        # The worker can no longer prove ownership (Redis flake / process freeze).
+        self.app.coordinator.renew_turn = AsyncMock(return_value=None)
+        for _ in range(200):
+            if not await self.app.runtime.has_live_executions():
+                break
+            await asyncio.sleep(0.02)
+        self.assertFalse(await self.app.runtime.has_live_executions())
+        self.assertEqual("running", (await self.app.store.get_turn(turn["id"]))["status"])
+        await asyncio.sleep(0.8)  # lease expires
+        self.assertEqual(1, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
+        events = await self.app.stream(turn["id"])
+        _, events = await self.assertJourneyHealthy(
+            turn["id"], status="failed", retryable=True, events=events
+        )
+        self.assertEqual("丢失前的文字", self.answer_of(events))
+        await self.assertNextSendWorks()
+
+    async def test_process_killed_then_next_send_reclaims_the_conversation(self):
+        # A row left "running" by a killed process, with no lease anywhere.
+        await self.app.store.begin_turn("s", capability="chat", turn_id="orphan", owner_id="dead",
+                                        fencing_token=1)
+        await self.app.store.add_message("s", "user", "被打断的问题", metadata={"turn_id": "orphan"})
+        reopened = await self.app.service.check_active_turn("s")
+        self.assertEqual("recovering", reopened["status"])
+        await self.assertNextSendWorks()
+        orphan = await self.app.store.get_turn("orphan")
+        self.assertEqual("failed", orphan["status"])
+        events = await self.app.stream("orphan")
+        for where, text in self.visible_texts(events):
+            self.assertLearnerSafe(text, where)
+
+    async def test_stop_of_an_orphaned_turn_frees_the_conversation(self):
+        await self.app.store.begin_turn("s", capability="chat", turn_id="orphan", owner_id="dead",
+                                        fencing_token=1)
+        self.assertTrue(await self.app.service.cancel_turn("orphan", command_id="stop"))
+        self.assertIsNone(await self.app.store.get_active_turn("s"))
+        await self.assertNextSendWorks()
+
+
+class LegacyRowTests(JourneyCase):
+    async def test_old_rows_with_raw_provider_text_replay_calmly(self):
+        raw = ("Traceback (most recent call last): openai.BadRequestError: Error code: 400 - "
+               "{'error': {'code': 'INVALID_REQUEST', 'message': 'tool_call_id call_9'}}")
+        await self.app.store.begin_turn("s", capability="chat", turn_id="legacy", owner_id="", fencing_token=0)
+        await self.app.store.append_events("legacy", [
+            {"seq": 1, "type": "content", "source": "chat", "content": "旧的部分回答", "metadata": {}},
+            {"seq": 2, "type": "error", "source": "chat", "content": raw,
+             "metadata": {"turn_terminal": True, "status": "failed", "error_code": "SERVER",
+                          "retryable": False, "execution_error": {"code": "SERVER", "message": raw}}},
+            {"seq": 3, "type": "done", "source": "chat", "content": "",
+             "metadata": {"status": "failed", "error": raw, "retryable": False}},
+        ], fencing_token=0)
+        await self.app.store.transition_turn("legacy", "failed", expected_status="running", error=raw,
+                                             failure_code="SERVER", retryable=False)
+        for events in (await self.app.stream("legacy"), [e async for e in self.app.runtime.subscribe_turn("legacy")]):
+            for where, text in self.visible_texts(events):
+                self.assertLearnerSafe(text, where)
+            done = [e for e in events if e["type"] == "done"][-1]
+            self.assertTrue(done["metadata"]["retryable"])
+            self.assertNotIn("Traceback", json.dumps(events, ensure_ascii=False))
+        # A row with an error but no events (oldest builds).
+        await self.app.store.begin_turn("s", capability="chat", turn_id="bare", owner_id="", fencing_token=0)
+        await self.app.store.transition_turn("bare", "failed", expected_status="running", error=raw)
+        events = [e async for e in self.app.runtime.subscribe_turn("bare")]
+        self.assertEqual(["error", "done"], [e["type"] for e in events])
+        for where, text in self.visible_texts(events):
+            self.assertLearnerSafe(text, where)
+        self.assertTrue(events[-1]["metadata"]["retryable"])
+        await self.assertNextSendWorks()
+
+
+class RejectionDescriptionTests(unittest.TestCase):
+    """What the WebSocket router sends for a turn refused before it starts."""
+
+    def test_every_refusal_is_calm_structured_and_localized(self):
+        from deeptutor.reading.source_revision import ReadingRevisionConflict
+        from deeptutor.services.session.protocol import ActiveTurnConflict
+        from deeptutor.services.session.turn_rejection import TurnInputRequired, describe_rejection
+        from pydantic import BaseModel, ValidationError
+
+        class Strict(BaseModel):
+            n: int
+
+        try:
+            Strict(n="x")
+        except ValidationError as exc:
+            invalid = exc
+        cases = [
+            (ActiveTurnConflict("Session already has an active turn"), "", True),
+            (RuntimeError("Session already has an active or recovering turn"), "", True),
+            (RuntimeError("DeepSteam is preparing an update; try again after it reconnects"), "", True),
+            (RuntimeError("Conversation not found in this workspace."), "", False),
+            (ReadingRevisionConflict("zh"), "execution_source_context_changed", False),
+            (RuntimeError("MASTERY_BINDING_CHANGED: x"), "mastery_binding_changed", True),
+            (TurnInputRequired(), "input_required", False),
+            (invalid, "", False),
+            (OSError("database is locked"), "", True),
+            (KeyError("payload"), "", True),
+        ]
+        for exc, cause, retryable in cases:
+            for language in ("zh", "en", "ja"):
+                with self.subTest(exc=type(exc).__name__, language=language):
+                    described = describe_rejection(exc, language=language)
+                    metadata = described["metadata"]
+                    self.assertEqual(cause, metadata["cause_code"])
+                    self.assertIs(retryable, metadata["retryable"])
+                    self.assertIn(metadata["error_code"], {"start_turn_rejected"})
+                    self.assertEqual([], learner_text_problems(described["content"], language))
+                    self.assertNotIn(str(exc)[:12] or "\x00", described["content"])
+
+
+class RouterTests(unittest.IsolatedAsyncioTestCase):
+    """The WebSocket router keeps the socket alive and sends calm protocol errors."""
+
+    async def _drive(self, commands, turns):
+        from deeptutor.api.routers import unified_ws
+        from fastapi import WebSocketDisconnect
+
+        sent = []
+        incoming = [json.dumps(c) for c in commands]
+
+        class Socket:
+            app = NS(state=NS(application_container=NS(turns=turns)))
+
+            async def accept(self):
+                return None
+
+            async def receive_text(self):
+                await asyncio.sleep(0.01)
+                if incoming:
+                    return incoming.pop(0)
+                raise WebSocketDisconnect()
+
+            async def send_text(self, text):
+                sent.append(json.loads(text))
+
+        auth = types.ModuleType("deeptutor.api.routers.auth")
+        auth.ws_auth_failed = object()
+        auth.ws_require_auth = AsyncMock(return_value=None)
+        with patch.dict(sys.modules, {auth.__name__: auth}):
+            await unified_ws.unified_websocket(Socket())
+        return sent
+
+    async def test_refused_start_and_regenerate_send_structured_calm_errors(self):
+        from deeptutor.api.contracts.turn_protocol import PROTOCOL_VERSION
+        from deeptutor.reading.source_revision import ReadingRevisionConflict
+
+        failures = iter([
+            RuntimeError("MASTERY_BINDING_CHANGED: Traceback raw"),
+            KeyError("boom"),
+            ReadingRevisionConflict("en"),
+        ])
+
+        async def start_turn(_payload):
+            raise next(failures)
+
+        async def regenerate_last_turn(_session, overrides=None):
+            raise ValueError("Error code: 400 - INVALID_REQUEST")
+
+        turns = NS(start_turn=start_turn, regenerate_last_turn=regenerate_last_turn)
+        base = {"protocol_version": PROTOCOL_VERSION, "session_id": "s", "language": "zh"}
+        sent = await self._drive([
+            {**base, "type": "start_turn", "content": "a"},
+            {**base, "type": "start_turn", "content": "b"},
+            {**base, "type": "start_turn", "content": "c", "language": "en"},
+            {"protocol_version": PROTOCOL_VERSION, "type": "regenerate", "session_id": "s",
+             "overrides": {"language": "en"}},
+            {"protocol_version": PROTOCOL_VERSION, "type": "ping"},
+        ], turns)
+        errors = [m for m in sent if m["type"] == "protocol_error"]
+        self.assertEqual(4, len(errors), sent)
+        self.assertEqual("pong", sent[-1]["type"], "the socket stayed open")
+        expected = [
+            ("start_turn_rejected", "mastery_binding_changed", True, "zh"),
+            ("start_turn_rejected", "", True, "zh"),
+            ("start_turn_rejected", "execution_source_context_changed", False, "en"),
+            ("regenerate_rejected", "", True, "en"),
+        ]
+        for message, (code, cause, retryable, language) in zip(errors, expected):
+            self.assertEqual(code, message["error_code"])
+            self.assertEqual(
+                {"error_code": code, "cause_code": cause, "retryable": retryable},
+                {k: message["metadata"][k] for k in ("error_code", "cause_code", "retryable")},
+            )
+            self.assertEqual(message["content"], message["message"])
+            self.assertEqual([], learner_text_problems(message["content"], language), message)
+
+    async def test_failing_subscription_and_unexpected_command_error_keep_socket(self):
+        from deeptutor.api.contracts.turn_protocol import PROTOCOL_VERSION
+
+        async def subscribe_turn(_turn_id, after_seq=0):
+            raise RuntimeError("sqlite3.OperationalError: database is locked")
+            yield  # pragma: no cover
+
+        async def check_active_turn(_session):
+            raise RuntimeError("Traceback: boom")
+
+        turns = NS(subscribe_turn=subscribe_turn, check_active_turn=check_active_turn)
+        sent = await self._drive([
+            {"protocol_version": "1.0", "type": "ping"},  # a window left open across an update
+            {"protocol_version": PROTOCOL_VERSION, "type": "no_such_command"},
+            {"protocol_version": PROTOCOL_VERSION, "type": "subscribe_turn", "turn_id": "t"},
+            {"protocol_version": PROTOCOL_VERSION, "type": "check_active_turn", "session_id": "s"},
+            {"protocol_version": PROTOCOL_VERSION, "type": "ping"},
+        ], turns)
+        self.assertEqual("pong", sent[-1]["type"], sent)
+        errors = [m for m in sent if m["type"] == "protocol_error"]
+        self.assertEqual(4, len(errors), sent)
+        self.assertEqual(["client_outdated", "client_outdated"],
+                         [m["metadata"]["reason"] for m in errors[:2]])
+        self.assertEqual([False, False], [m["retryable"] for m in errors[:2]])
+        for message in errors[:2]:
+            self.assertEqual([], learner_text_problems(message["content"], "en"))
+        errors = errors[2:]
+        # Neither code is terminal for a pending message on the client.
+        self.assertEqual(["subscription_failed", "internal_error"], [m["error_code"] for m in errors])
+        for message in errors:
+            self.assertTrue(message["metadata"]["retryable"])
+            self.assertEqual([], learner_text_problems(message["content"], "en"))
+            self.assertNotIn("Traceback", message["content"])
+            self.assertNotIn("sqlite", message["content"])
+
+
+class HarnessExecutionDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    """integration/harness_execution.py: a stuck Host task ends calmly and bounded."""
+
+    def setUp(self):
+        from integration import harness_execution
+
+        self.he = harness_execution
+
+    def _client(self, pages):
+        client = self.he.ExecutionClient(transport=NS(token=lambda: "x" * 48))
+        calls = []
+
+        async def request(method, path, body=None):
+            calls.append((method, path))
+            if method == "POST" and path == "":
+                return {"task": {"id": "t1", "status": "running", "run_id": "r1"}}
+            if method == "POST":
+                return {}
+            return pages(len(calls))
+
+        client.request = request
+        return client, calls
+
+    async def _execute(self, client):
+        return await client.execute(text="q", workspace_id="w", source="learning", task_key="k",
+                                    owner="o", llm_selection={})
+
+    async def test_running_task_without_progress_ends_with_retryable_stall(self):
+        client, calls = self._client(lambda n: {"task": {"id": "t1", "status": "running", "run_id": "r1",
+                                                          "updated_at": 1}, "events": [], "next_seq": 0})
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.4"}):
+            with self.assertRaises(self.he.HarnessError) as caught:
+                await asyncio.wait_for(self._execute(client), 5)
+        self.assertEqual("execution_task_stalled", caught.exception.code)
+        self.assertIn(("POST", "/cancel-admission"), calls, "the stuck Host task is asked to stop")
+        self.assertEqual("harness_unavailable", recovery.cause_of(caught.exception))
+        self.assertTrue(recovery.CAUSE_RETRYABLE["harness_unavailable"])
+        self.assertTrue(recovery.cause_blocks_retry("harness_unavailable", caught.exception.code))
+
+    async def test_cancelling_task_is_bounded_separately(self):
+        client, _ = self._client(lambda n: {"task": {"id": "t1", "status": "cancelling", "run_id": "r1"},
+                                            "events": [], "next_seq": 0})
+        with patch.dict(os.environ, {self.he.CANCEL_SECONDS_ENV: "0.3", self.he.STALL_SECONDS_ENV: "60"}):
+            with self.assertRaises(self.he.HarnessError):
+                await asyncio.wait_for(self._execute(client), 5)
+
+    async def test_a_long_task_that_keeps_progressing_is_not_cut(self):
+        def page(n):
+            if n > 12:
+                return {"task": {"id": "t1", "status": "completed", "run_id": "r1"}, "events": [],
+                        "next_seq": n}
+            return {"task": {"id": "t1", "status": "running", "run_id": "r1"},
+                    "events": [{"seq": n, "type": "progress"}], "next_seq": n}
+
+        client, _ = self._client(page)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.4"}):
+            task = await asyncio.wait_for(self._execute(client), 10)
+        self.assertEqual("completed", task["status"])
+
+    def test_limits_are_configurable_and_default_generous(self):
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "", self.he.CANCEL_SECONDS_ENV: "nope"}):
+            self.assertGreaterEqual(self.he.stall_limit_seconds(), 600)
+            self.assertGreater(self.he.cancel_limit_seconds(), 0)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "42"}):
+            self.assertEqual(42.0, self.he.stall_limit_seconds())
+
+
+class SilentRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    """agents/loop/agent_loop.py: recovered failures stay invisible to the learner."""
+
+    def test_agent_loop_retry_shows_no_progress_line(self):
+        source = (PKG / "agents" / "loop" / "agent_loop.py").read_text("utf-8")
+        self.assertNotIn("notices.provider_retry", source)
+        self.assertNotIn("notices.capability_finish_rejected", source)
+
+    async def test_salvaged_step_failure_shows_no_raw_error(self):
+        from deeptutor.agents.loop import agent_loop
+
+        progress = []
+
+        class Stream:
+            async def progress(self, content, **kwargs):
+                progress.append(content)
+
+        loop = object.__new__(agent_loop.AgentLoop)
+        loop.context, loop.stream, loop.source, loop.stage = NS(language="zh"), Stream(), "chat", "responding"
+        loop.pipeline = NS(
+            _t=lambda key, default="", **_: default,
+            _capability_finish_instruction=lambda *_: "",
+            _capability_settle_finish=AsyncMock(return_value=True),
+            _finish_exhausted_instruction=lambda: "finish now",
+            loop_max_tokens=1024,
+        )
+        loop._call_llm = AsyncMock(return_value=agent_loop.LLMCallResult(text="整理好的回答。"))
+        loop._finalize_finish = AsyncMock(return_value=agent_loop.LoopOutcome("整理好的回答。", True))
+        loop._clean = lambda text: text
+        outcome = await loop._forced_finish(
+            [{"role": "user", "content": "q"}], agent_loop.AgentLoopState(),
+            reason="error", error="Error code: 502 - {'code': 'INVALID_REQUEST', 'message': 'sk-x'}",
+        )
+        self.assertTrue(outcome.completed)
+        self.assertFalse(any("502" in text or "INVALID" in text for text in progress), progress)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

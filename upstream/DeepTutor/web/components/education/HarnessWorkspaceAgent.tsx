@@ -1,5 +1,7 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
+import { LearnerFacingError } from "@/lib/learner-failure";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -151,7 +153,7 @@ export function HarnessWorkspaceAgent() {
         setApprovals(value.pending_approvals || [])
         timer = setTimeout(poll, activeStatus(value.session.status) || value.pending_approvals?.length ? 900 : 3000)
       } catch (failure) {
-        if (!stopped && eventGeneration.current === current) { setError(failure instanceof Error ? failure.message : standaloneCopy("The workspace service is currently unavailable.")); timer = setTimeout(poll, 4000) }
+        if (!stopped && eventGeneration.current === current) { setError(calmActionError(failure, "action")); timer = setTimeout(poll, 4000) }
       }
     }
     void poll()
@@ -162,7 +164,7 @@ export function HarnessWorkspaceAgent() {
     if (actionPending.current) return
     actionPending.current = true
     setBusy(action); setError(''); setNotice('')
-    try { await work() } catch (failure) { setError(failure instanceof Error ? failure.message : standaloneCopy("The operation did not finish.")) }
+    try { await work() } catch (failure) { setError(calmActionError(failure, "action")) }
     finally { actionPending.current = false; setBusy('') }
   }
   const chooseFolder = () => act('folder', async () => { const selectedPath = await pickWorkspaceDirectory(); if (selectedPath) { setPath(selectedPath); if (!name.trim()) setName(folderName(selectedPath)); setCreating(true) } })
@@ -187,7 +189,7 @@ export function HarnessWorkspaceAgent() {
     if (!list.workspaces.some(item => item.id === registered.id)) throw new Error(`The folder is registered, but the workspace could not be loaded. Retry: ${registered.path}`)
     if (list.workspaces.find(item => item.id === registered.id)?.archived) {
       const restored = await manageWorkspace(registered.id, { archived: false })
-      if (restored.workspace.archived) throw new Error(standaloneCopy("The workspace has not been restored. Retry under Removed workspaces."))
+      if (restored.workspace.archived) throw new LearnerFacingError(standaloneCopy("The workspace has not been restored. Retry under Removed workspaces."))
       list.workspaces = list.workspaces.map(item => item.id === registered.id ? { ...item, archived: restored.workspace.archived, title: restored.workspace.title || restored.workspace.name, path: restored.workspace.path } : item)
     }
     const history = await api.sessions(registered.id)
@@ -210,7 +212,7 @@ export function HarnessWorkspaceAgent() {
   const create = (event: FormEvent) => {
     event.preventDefault()
     void act('create', async () => {
-      if (!path.trim()) throw new Error(standaloneCopy("Select an existing local folder first."))
+      if (!path.trim()) throw new LearnerFacingError(standaloneCopy("Select an existing local folder first."))
       const result = await registerFolder(path.trim(), name.trim() || folderName(path))
       await refresh(); setWorkspaceId(result.id); setCreating(false); setPath(''); setName('')
       setNotice(`Using folder: ${result.path}`)
@@ -260,7 +262,7 @@ export function HarnessWorkspaceAgent() {
       setManagement(null)
       setNotice(mode === 'rename' ? `Workspace renamed: ${updated.title}` : 'Workspace moved to Removed workspaces. Files and sessions were preserved; you can restore it anytime.')
     } catch (failure) {
-      setManagementError(failure instanceof Error ? failure.message : 'The workspace update did not finish.')
+      setManagementError(calmActionError(failure, "save"))
     }
   })
   const restoreWorkspace = (workspace: HarnessWorkspace) => act('restore', async () => {

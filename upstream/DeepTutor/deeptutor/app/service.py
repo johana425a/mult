@@ -266,6 +266,13 @@ class TurnApplicationService:
                     "error_code": str(turn.get("failure_code") or ""),
                     "retryable": bool(turn.get("retryable")),
                 }
+                if status == "failed":
+                    from deeptutor.services.llm.turn_recovery import normalize_cause, terminal_retryable
+
+                    metadata["retryable"] = terminal_retryable(metadata["error_code"])
+                    cause = normalize_cause(metadata["error_code"])
+                    if cause:
+                        metadata["cause_code"] = cause
                 yield {
                     "type": "done",
                     "source": "turn_application",
@@ -489,13 +496,16 @@ class TurnApplicationService:
             "waiting_input",
         }:
             return False
-        error = "The worker executing this turn was lost; resend your answer as a new message"
-        metadata = {
-            "turn_terminal": True,
-            "status": "failed",
-            "error_code": "worker_lost",
-            "retryable": True,
-        }
+        # Shown to the learner when the chat reopens: calm, localized copy.
+        from deeptutor.services.llm.turn_recovery import worker_lost_failure
+
+        language = "en"
+        with contextlib.suppress(Exception):
+            session = await store.get_session(str(turn.get("session_id") or ""))
+            language = str(((session or {}).get("preferences") or {}).get("language") or "en")
+        failure = worker_lost_failure(language)
+        error = failure["content"]
+        metadata = failure["metadata"]
         reap_event: dict[str, Any] = {
             "type": "error",
             "source": "turn_recovery",
@@ -532,6 +542,9 @@ class TurnApplicationService:
             )
         except Exception:
             return False
+        from deeptutor.services.session.recovered_answer import save_recovered_answer
+
+        await save_recovered_answer(store, turn_id)
         for event in (reap_event, done_event):
             with contextlib.suppress(Exception):
                 await self.coordinator.publish_event(turn_id, event)

@@ -29,7 +29,7 @@ function createBackgroundJobs(React, jsx, api, tr, Modal) {
     const count = (jobs || []).filter(active).length;
     const status = {
       running:t('Running','运行中'), stopping:t('Stopping','停止中'),
-      completed:t('Completed','已完成'), failed:t('Failed','失败'), killed:t('Stopped','已停止'),
+      completed:t('Completed','已完成'), failed:t('Did not finish','未完成'), killed:t('Stopped','已停止'),
     };
     useEffect(() => () => {
       stopping.current?.abort();
@@ -159,11 +159,11 @@ function createBackgroundJobs(React, jsx, api, tr, Modal) {
       return h('li',{key:job.id,'data-job-id':job.id,style:{display:'grid',gap:5,padding:'11px 0',borderTop:line}},
         h('div',{style:row},
           h('span',{style:{flex:'1 1 140px',fontSize:13,fontWeight:600,overflowWrap:'anywhere'}},name),
-          h('span',{style:{fontWeight:550,fontSize:12,color:job.status==='failed'?danger:working?accent:muted}},status[job.status]),
+          h('span',{style:{fontWeight:550,fontSize:12,color:working?accent:muted}},status[job.status]),
           job.can_cancel && job.status==='running' && button(pending===job.id?t('Stopping…','正在停止…'):t('Stop','停止'),
             ()=>void stop(job),!!pending||offline,{'aria-label':t('Stop ','停止 ')+name,'data-stop-job':job.id})),
         h('div',{style:note},details.filter(Boolean).join(' · ')),
-        preview && h('div',{style:{...note,fontVariantNumeric:'tabular-nums',color:job.status==='failed'?danger:undefined}},
+        preview && h('div',{style:{...note,fontVariantNumeric:'tabular-nums',color:undefined}},
           zh ? preview.replace(/ (\w+)$/, (all,word)=>({passed:' 项通过',failed:' 项失败',skipped:' 项跳过',errors:' 个错误',error:' 个错误'}[word]||all)) : preview));
     }
     return h(React.Fragment,null,toggle,h(Modal,{
