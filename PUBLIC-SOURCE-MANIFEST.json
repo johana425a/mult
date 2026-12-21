@@ -12,13 +12,31 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12211,
+  "file_count": 12214,
   "files": [
     {
       "path": ".gitattributes",
       "bytes": 349,
       "sha256": "544946ee01f953fb2a7348009eefba0e455c07dd6a893c62c6741368c0ee9ae5",
       "git_blob_sha": "684f76a28c3b9344cdc84b2d01c483ca076b085c"
+    },
+    {
+      "path": ".github/ci/windows_build.py",
+      "bytes": 36324,
+      "sha256": "c2cfa814b5ed34f51de7f046a5500c331c0d05b9baf81c55b9b42442acf403e9",
+      "git_blob_sha": "283bb5ebbf337941373edb4679040a643d856ea0"
+    },
+    {
+      "path": ".github/ci/windows_smoke.ps1",
+      "bytes": 15383,
+      "sha256": "c5ec3712dc047a4bd58b8c2979a20213c45a26f7143963f40c3728c08c6f5c57",
+      "git_blob_sha": "1e72630ee2f3965501d566e55628c90c06ecd0b5"
+    },
+    {
+      "path": ".github/workflows/windows-installer.yml",
+      "bytes": 7971,
+      "sha256": "ed8936237f248efe2510095e24f5096b697ce79ec2df24c84be5b58972f0ec19",
+      "git_blob_sha": "f4991cdd0e1e48807c556e666c986b02e8b95619"
     },
     {
       "path": ".gitignore",
@@ -526,9 +544,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 1736,
-      "sha256": "d1df249e6bfc03dde06b5ac133d7f10b2a33bb3d2e783f4fe9f566d3a346d28b",
-      "git_blob_sha": "820cb25dc4fbb7e11d9738af66efdb9a82934482"
+      "bytes": 4924,
+      "sha256": "b788203987152b2e589daa17a09e1ed26647e78011218ba3d04b20608e4c5e25",
+      "git_blob_sha": "7b4616d5f385cdcfd34d75b98a38e52b1cf5e019"
     },
     {
       "path": "docs/review-guide.md",
@@ -694,9 +712,9 @@
     },
     {
       "path": "installer/competition_self_check.py",
-      "bytes": 3960,
-      "sha256": "041f40e853f23d5a075905172d2ca8079ec2bf0ad3a2afea9ea350c269117b2a",
-      "git_blob_sha": "b33c024e4337b25128fb4fb86694ed048e7457f9"
+      "bytes": 3966,
+      "sha256": "4e9d6c97801705b2ec136e68a06854a500c1760b4adbd9a75fc2b61e26738f6f",
+      "git_blob_sha": "89132ee030dca785ce309d4f7cac56344fbe4d88"
     },
     {
       "path": "installer/deepsteam-start.html",
@@ -862,9 +880,9 @@
     },
     {
       "path": "installer/prepare_install.py",
-      "bytes": 14091,
-      "sha256": "3b9c4a6675ddf041993a12cd71a27856358e7e6747579a0b6b25d26035136b38",
-      "git_blob_sha": "b30acf65bdedaf15f3b0a94246746387ececb016"
+      "bytes": 14332,
+      "sha256": "235b71b05473e36a77acfdc3bb48eea2df70a2cb71d7b1d568f9eebc295abbb2",
+      "git_blob_sha": "1e8372b9fe0b7cdf97a1f1d94d28e2e07340b352"
     },
     {
       "path": "installer/prepare_r4_components.py",
@@ -5740,9 +5758,9 @@
     },
     {
       "path": "scripts/deeptutor_frontend_build.py",
-      "bytes": 5357,
-      "sha256": "433c129c7fe2fb70eb42e091657c26cfff6effe461cded62c44ebdd10761daa5",
-      "git_blob_sha": "a17071f2025df1dd6028267ee01cb26d379bb1c4"
+      "bytes": 5653,
+      "sha256": "99cf1e5e693dbf00c210fc983da0d962149ac2aa53157149c1ddc2a32d8eb055",
+      "git_blob_sha": "d6d1cba64dcfe2c8e3ac00aec8a55ebaf80355f2"
     },
     {
       "path": "scripts/deeptutor_runtime.py",

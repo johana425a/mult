@@ -258,9 +258,12 @@ def main():
     def document_tool_lane():
         # Connection setup must work before a user chooses any teaching model.
         # Document parsing has a separate, installation-owned offline runtime.
+        # MinerU is optional. The worker script is ordinary program code in every
+        # package; the runtime is required only when this payload shipped it.
         mineru_python = ROOT / 'runtime/mineru/python.exe'
         mineru_worker = ROOT / 'scripts/mineru_document_worker.py'
-        if mineru_python.is_file() or mineru_worker.is_file():
+        mineru_shipped = any(row['path'] == 'runtime/mineru/python.exe' for row in files)
+        if mineru_shipped or mineru_python.is_file():
             if not mineru_python.is_file() or not mineru_worker.is_file():
                 raise RuntimeError('Local document tool runtime is incomplete; repair this installation.')
             runner.run([mineru_python, '-I', '-B', str(mineru_worker), '--health'],
