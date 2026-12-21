@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { memo, useState } from "react";
 import {
   Check,
@@ -52,7 +53,7 @@ export const PartnerDraftCard = memo(function PartnerDraftCard({
       setEditing(false);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : t("Failed to create partner"),
+        calmActionError(err, "create"),
       );
     } finally {
       setCreating(false);

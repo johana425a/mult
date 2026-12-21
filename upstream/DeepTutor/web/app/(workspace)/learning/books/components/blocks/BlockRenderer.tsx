@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  AlertTriangle,
+  Info,
   Loader2,
   Pencil,
   RefreshCw,
@@ -12,6 +12,7 @@ import {
   Replace,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { learnerActionNotice } from "@/lib/learner-failure";
 import type { Block, BlockType, QuizAttempt } from "@/lib/book-types";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -101,7 +102,7 @@ export default function BlockRenderer({
   currentPageId,
   bookLanguage,
 }: BlockRendererProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [showTypeMenu, setShowTypeMenu] = useState(false);
   const [editingBody, setEditingBody] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -124,28 +125,25 @@ export default function BlockRenderer({
     );
   }
   if (block.status === "error") {
-    const failure = block.metadata?.failure as
-      | { kind?: string; message?: string; retryable?: boolean }
-      | undefined;
+    // Calm, never raw (ADR 0016): the block simply hasn't been written yet,
+    // and Retry writes it again. The failure kind and server text stay in
+    // the block's metadata for diagnostics only.
     return (
-      <div className="rounded-2xl border border-rose-300/60 bg-rose-50 px-4 py-3 text-sm text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100">
+      <div
+        data-block-incomplete="true"
+        className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 text-sm text-[var(--foreground)]"
+      >
         <div className="mb-1 flex items-center gap-2 font-medium">
-          <AlertTriangle className="h-4 w-4" />
-          {t("{{type}} block failed", { type: t(block.type) })}
+          <Info className="h-4 w-4 text-[var(--muted-foreground)]" />
+          {t(block.type)}
         </div>
-        {failure?.kind && (
-          <div className="mb-1 text-[11px] uppercase tracking-wider opacity-70">
-            {failure.kind}
-            {failure.retryable === false ? ` · ${t("not retryable")}` : ""}
-          </div>
-        )}
-        <div className="text-xs opacity-80">
-          {block.error || failure?.message || t("Unknown error")}
+        <div className="text-xs text-[var(--muted-foreground)]">
+          {learnerActionNotice("generate", i18n?.language)}
         </div>
         {onRegenerate && (
           <button
             onClick={() => onRegenerate(block)}
-            className="mt-2 inline-flex rounded-md border border-rose-400/60 bg-white/40 px-2 py-1 text-xs font-medium hover:bg-white/60 dark:bg-white/10"
+            className="mt-2 inline-flex rounded-md border border-[var(--border)] px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
           >
             {t("Retry")}
           </button>

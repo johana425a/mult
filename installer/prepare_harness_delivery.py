@@ -36,7 +36,7 @@ PUBLIC_DEPENDENCY_EXAMPLES = {
 }
 REVIEWED_DEPENDENCY_EXAMPLES_USED = set()
 OVERLAY_COMPONENTS = {'harness', 'desktop_runtime', 'desktop_source', 'portal', 'harness_bridge'}
-OVERLAY_FILES = {'scripts/harness_runtime.py', 'scripts/desktop_runtime.py', 'scripts/portal_runtime.py',
+OVERLAY_FILES = {*build.LIFECYCLE_FILES,
                  'scripts/installation_identity.py',
                  'integration/harness_bridge.py',
                  'installer/Start-DeepSteam.ps1', 'installer/Stop-DeepSteam.ps1',
@@ -54,6 +54,17 @@ def scan_public(source, target):
             matches = []
         if matches:
             raise RuntimeError('Credential-pattern review required: ' + target + ' (' + ', '.join(matches) + ')')
+
+
+def check_lifecycle_inventory(paths):
+    """Explicit --file selections must also include their launch dependencies."""
+    names = set(paths)
+    if names.intersection(build.LIFECYCLE_FILES) and build.LIFECYCLE_HELPER not in names:
+        raise RuntimeError('Missing lifecycle dependency: ' + build.LIFECYCLE_HELPER)
+    if 'scripts/portal_runtime.py' in names:
+        missing = set(build.COORDINATED_LAUNCHERS) - names
+        if missing:
+            raise RuntimeError('Missing coordinated launchers: ' + ', '.join(sorted(missing)))
 
 
 def write_new(path, value):
@@ -161,6 +172,7 @@ def main():
         if name in OVERLAY_FILES and not any(item['path'] == name for item in overlay):
             overlay.append(row)
     overlay = sorted(overlay, key=lambda row: row['path'])
+    check_lifecycle_inventory(row['path'] for row in overlay)
     if len({row['path'] for row in overlay}) != len(overlay):
         raise RuntimeError('Duplicate public overlay targets')
     overlay_descriptor = write_new(build.helpers.workspace_path(args.overlay_output), {

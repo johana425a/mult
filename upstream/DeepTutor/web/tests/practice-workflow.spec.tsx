@@ -95,7 +95,7 @@ it("keeps a failed save retryable with the same submission ID", async () => {
   fireEvent.click(await screen.findByRole("radio", { name: "B Atlantic" }));
   fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
   fireEvent.click(await screen.findByRole("button", { name: "Mastered · Next question" }));
-  await screen.findByText("Network interrupted");
+  await screen.findByText("This step didn't finish this time. Try once more.");
   expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Mastered · Next question" }));
   await screen.findByText("Practice complete");
@@ -186,7 +186,7 @@ it("keeps a successful preview available when import saving fails", async () => 
     target: { files: [new File(["q,a"], "questions.csv")] },
   });
   fireEvent.click(await screen.findByRole("button", { name: "Confirm import" }));
-  await screen.findByText("Save unavailable");
+  await screen.findByText("This step didn't finish this time. Try once more.");
   expect(onImported).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Confirm import" }));
   await waitFor(() => expect(onImported).toHaveBeenCalledOnce());

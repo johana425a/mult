@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useRef } from "react";
 
 import {
@@ -77,9 +78,7 @@ export function YouTubeReadingPlayer({
       .catch((caught) => {
         if (!cancelled) {
           onError(
-            caught instanceof Error
-              ? caught.message
-              : "YouTube playback failed.",
+            calmActionError(caught, "action"),
           );
         }
       });

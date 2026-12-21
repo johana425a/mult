@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   Fragment,
   useCallback,
@@ -235,9 +236,7 @@ export function TextUnitView({
       } catch (loadError) {
         if (!cancelled) {
           setError(
-            loadError instanceof Error
-              ? loadError.message
-              : t("Could not load this section."),
+            calmActionError(loadError, "load"),
           );
         }
       } finally {

@@ -1,47 +1,28 @@
-# ADR-0006: Source footers are generated from retrieval, never from the model
+# ADR-0006：出典の注記は検索結果から生成し、モデルには書かせない
 
-- Status: accepted
-- Date: 2026-11-22
-- Scope: mastery teaching cards
+- 状態：承認済み
+- 日付：2026-11-22
+- 対象：習熟度の解説カード
 
-## Context
+## 背景
 
-Generated cards cited textbook line numbers that did not support the text:
+カードが別の節の行番号を引用したり、教材にない補足説明にも出典があるかのように表示したりすることがありました。
 
-```text
-Example reference, lines 10–15
-```
+## 決定
 
-The cited lines belonged to a different section. Some cards added their
-own source labels to explanations that the document did not support.
+出典の注記を作成できるのは `teaching_sources(workspace_root, teaching_text)` だけとします。この関数は検索で得たチャンクの位置情報を返し、引用範囲外の説明はモデルによる補足で、別途確認が必要であることを末尾に示します。
 
-## Decision
+`mastery_reteach` は `source_footer` 引数を受け付けなくなりました。`mastery_explain` は、モデルが書いた行番号の引用を最終的な本文から取り除き、カードの注記を参照するよう示します。`teaching_sources` は、繰り返し出現する回数より先に、検索語のうち何種類を含むかで候補を順位付けします。これにより、具体的な手順を説明した節が一般的な節より下位になることを防ぎます。
 
-Only `teaching_sources(workspace_root, teaching_text)` may produce a source
-footer. It returns the real chunk locator and appends:
+## 影響
 
-```text
-以上为检索命中；未列出的行号或教材外程序属于模型补充，需另行核对。
-```
+- 新しいカードは、モデルの記憶ではなく検索で得たチャンクを引用します。
+- 検索で確認できなかった内容は、モデルによる補足であることを明示します。
+- 会話に残っている古いカードは書き換えません。移行が必要な場合は、別の明示的な操作として行います。
+- 注記はチャンク単位です。目的の文が一行でも、前後を含む行の範囲が表示される場合があります。
 
-`mastery_reteach` no longer accepts a `source_footer` argument.
-`mastery_explain` removes model-written line-number citations from final prose
-and points to the card footer. `teaching_sources` ranks candidates by distinct
-query-term coverage before repeat count, so an exact recipe section is not
-outranked by a generic section.
+## 採用しなかった案
 
-## Consequences
-
-- New cards cite retrieval chunks, not model memory.
-- Uncovered content is explicitly a model supplement.
-- Old transcript cards are not rewritten; migration would be a separate,
-  explicit operation.
-- Chunk locators can still be broader than a single line (for example,
-  one sentence inside a paragraph); this is a precision limitation, not
-  fabricated provenance.
-
-## Alternatives rejected
-
-- Trust model-written footers: produced verifiably wrong citations.
-- Strip all citations: loses useful traceability.
-- Rewrite old messages: mixes generated history with a new provenance pass.
+- モデルが書いた注記を信頼する案：検証可能な誤った引用を生みました。
+- 引用をすべて削除する案：有用な追跡の手がかりが失われます。
+- 古いメッセージを書き換える案：生成済みの履歴と新しい出典の処理が混在します。

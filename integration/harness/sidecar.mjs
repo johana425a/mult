@@ -2,7 +2,7 @@
 import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createHost, COMMIT } from './host.mjs';
 import { requestCredential } from './credentials.mjs';
 import { convertRequest, failureInfo, openAiResponse } from './protocol.mjs';
@@ -14,6 +14,8 @@ import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// A new process has a fresh in-memory route table even on the same port.
+const instanceId = randomUUID();
 const profile = process.env.DEEPSTEAM_HARNESS_PROFILE;
 const tokenFile = process.env.DEEPSTEAM_HARNESS_TOKEN_FILE;
 if (!profile || !tokenFile || !process.env.DEEPSTEAM_HARNESS_PYTHON) throw new Error('Missing isolated Harness deployment settings');
@@ -41,8 +43,8 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
   documentHelper: join(dirname(dirname(here)), 'scripts', 'workspace_document_reader.py'),
   chromium: process.env.DEEPSTEAM_CHROMIUM,
   protectedPaths: deploymentProtectedPaths(dirname(dirname(here)), process.env.DEEPSTEAM_STATE_ROOT, tokenFile),
-  async resolveWorkspaceRoute(llm_selection = null) {
-    const selected = await rpc('/api/harness/internal/workspace-provider', { llm_selection });
+  async resolveWorkspaceRoute(llm_selection = null, signal) {
+    const selected = await rpc('/api/harness/internal/workspace-provider', { llm_selection }, signal);
     return { provider: selected.provider, model: selected.model, route_id: selected.route_id,
       base_url: selected.base_url, vision_verified: selected.vision_verified, vision_supported: selected.vision_supported,
       context_window: selected.context_window, max_output_tokens: selected.max_output_tokens,
@@ -88,7 +90,7 @@ function accountView(state) {
 }
 async function route(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
-  if (path === '/health' && req.method === 'GET') return json(res, { healthy: !closing, protocol: 2, implementation: 'official-harness-plugins', version: '0.2.1-alpha.2', source_commit: COMMIT, port, active: ['cordis', 'deepseek-account-platform', 'llm-deepseek-account', 'llm-deepseek-api-key', 'llm-pi-ai', 'agent-loop', 'session-persistence-jsonl', 'workspace-files-search-shell', 'authorized-tasks', 'durable-execution-tasks', 'source-ledger', 'lazy-capabilities', 'tool-web', 'web-fetch-http', 'web-search-deepseek', 'user-questions', 'tool-ask-user', 'plan-mode', 'tool-present', 'workspace-changes'] });
+  if (path === '/health' && req.method === 'GET') return json(res, { healthy: !closing, instance_id: instanceId, protocol: 2, implementation: 'official-harness-plugins', version: '0.2.1-alpha.2', source_commit: COMMIT, port, active: ['cordis', 'deepseek-account-platform', 'llm-deepseek-account', 'llm-deepseek-api-key', 'llm-pi-ai', 'agent-loop', 'session-persistence-jsonl', 'workspace-files-search-shell', 'authorized-tasks', 'durable-execution-tasks', 'source-ledger', 'lazy-capabilities', 'tool-web', 'web-fetch-http', 'web-search-deepseek', 'user-questions', 'tool-ask-user', 'plan-mode', 'tool-present', 'workspace-changes'] });
   if (req.headers.origin !== undefined) return json(res, { error: { code: 'BROWSER_ORIGIN_DENIED', message: 'Use the local application gateway' } }, 403);
   let selected;
   const presented = bearer(req);
@@ -173,14 +175,14 @@ async function route(req, res) {
     if (path === '/probe' && req.method === 'POST') {
       if (!['account', 'apikey'].includes(body.route) || !modelCatalog.some(model => model.id === body.model)) return json(res, { ok: false, code: 'INVALID_MODEL' }, 400);
       if (body.route === 'apikey' && (typeof body.api_key !== 'string' || !body.api_key.trim())) return json(res, { ok: false, code: 'MISSING_CREDENTIAL' }, 400);
-      const options = { provider: body.route === 'account' ? 'deepseek-account' : 'deepseek-official', model: body.model, messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with OK.' }] }], maxTokens: 32, reasoningEffort: 'off', signal: controller.signal };
+      const options = { provider: body.route === 'account' ? 'deepseek-account' : 'deepseek-official', model: body.model, messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with OK.' }] }], maxTokens: 32, reasoningEffort: 'off', signal: host.requestSignal(body.route, controller.signal) };
       let answer = ''; let failure; let vision = { verified: false };
       await requestCredential.run({ apiKey: body.api_key }, async () => {
         for await (const chunk of ctx.llm.stream(options)) { if (chunk.type === 'text-delta') answer += chunk.text; if (chunk.type === 'finish' && ['error', 'aborted'].includes(chunk.reason.kind)) failure = failureInfo(chunk.reason.failure); }
         if (!failure && answer && body.verify_vision !== false && modelCatalog.find(model => model.id === body.model)?.vision) {
-          try { vision = await visionProbe(options.provider, body.model, controller.signal); }
+          try { vision = await visionProbe(options.provider, body.model, options.signal); }
           catch { vision = { verified: false, error_code: 'VISION_PROBE_FAILED' }; }
-          if (vision.error_code === 'ACCOUNT_TOKEN_INVALID') failure = { code: vision.error_code, status: 401 };
+          if (['ACCOUNT_SIGN_IN_REQUIRED','ACCOUNT_TOKEN_INVALID'].includes(vision.error_code)) failure = { code: vision.error_code, status: 401 };
         }
       });
       return json(res, failure ? { ok: false, code: failure.code, error: failure, vision_verified: false } : { ok: Boolean(answer), route: body.route, model: body.model, vision_verified: vision.verified, vision_error_code: vision.error_code, vision_test: vision.test });
@@ -190,8 +192,9 @@ async function route(req, res) {
       if (!selected || (body.model !== selected.route_id && body.model !== selected.model)) return json(res, { error: { code: 'UNKNOWN_ROUTE' } }, 404);
       const secret = selected.route === 'apikey' ? await rpc('/api/harness/internal/secret', { secret_ref: selected.secret_ref, route_id: selected.route_id }, controller.signal) : {};
       const provider = selected.route === 'account' ? 'deepseek-account' : 'deepseek-official';
+      const signal = host.requestSignal(selected.route, controller.signal);
       const converted = await convertRequest({ ...body, provider, model: selected.model }, ctx);
-      return await requestCredential.run({ apiKey: secret.api_key }, () => openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal: controller.signal }, res, Boolean(body.stream)));
+      return await requestCredential.run({ apiKey: secret.api_key }, () => openAiResponse(ctx, { ...converted, provider, model: selected.model, publicModel: body.model, signal }, res, Boolean(body.stream)));
     }
     if (path === '/shutdown' && req.method === 'POST') { json(res, { stopping: true }); setImmediate(shutdown); return; }
     return json(res, { error: { code: 'NOT_FOUND' } }, 404);

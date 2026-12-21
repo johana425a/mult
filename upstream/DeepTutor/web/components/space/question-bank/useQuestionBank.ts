@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notify } from "@/lib/notifications";
 import {
@@ -209,7 +210,7 @@ export function useQuestionBank(
       });
     } catch (err) {
       if (seq !== requestSeq.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       if (seq === requestSeq.current) {
         loadedOnce.current = true;
@@ -267,7 +268,7 @@ export function useQuestionBank(
       await action();
       return true;
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), {
+      notify(calmActionError(err, "action"), {
         tone: "error",
       });
       return false;

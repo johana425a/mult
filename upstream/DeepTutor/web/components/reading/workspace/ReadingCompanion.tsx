@@ -111,6 +111,7 @@ export function ReadingCompanion({
     state,
     submitUserReply,
     regenerateLastMessage,
+    resendLastMessage,
     deleteTurn,
     editMessage,
     switchBranch,
@@ -459,6 +460,10 @@ export function ReadingCompanion({
             language={state.language}
             onCopyAssistantMessage={copyAssistantMessage}
             onRegenerateMessage={regenerateLastMessage}
+            canResendLastTurn={state.lastTurnFailed}
+            onResendLastTurn={resendLastMessage}
+            autoRetriedFailure={state.autoRetriedFailure}
+            retryingSilently={state.retryingSilently}
             onDeleteTurn={deleteTurn}
             selectedBranches={state.selectedBranches}
             onEditMessage={editMessage}

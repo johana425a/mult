@@ -1,20 +1,19 @@
-# Release workflow
+# リリースの手順
 
-Two loops, deliberately separate.
+二つの手順を、意図的に分けて運用します。
 
-## Fast loop — daily fixes
+## 短い手順　日々の修正
 
 ```text
 edit critical files
--> scripts/dev_refresh.ps1 -Restart
+-> sync the test build and restart the test instance
 -> browser / Playwright / error-test
 -> commit
 ```
 
-This loop never builds the 1.5 GB installer. It updates the running install and
-the frontend mirror only.
+この手順では、1.5 GB のインストーラーは作成しません。更新するのは、動作中のインストール環境とフロントエンドのミラーだけです。
 
-`scripts/smoke_gate.ps1` is the pre-commit floor:
+`scripts/smoke_gate.ps1` は、コミット前に最低限満たすべき確認です。
 
 ```text
 py_compile
@@ -22,9 +21,9 @@ source/mirror gate
 optional Vitest (-WithFrontend)
 ```
 
-## Release loop — only when shipping
+## リリースの手順　配布するときだけ
 
-Run only after:
+次の条件をすべて満たした後にだけ実行します。
 
 ```text
 working tree is clean
@@ -32,7 +31,7 @@ the relevant error-test report passed
 version identity is agreed
 ```
 
-Then:
+その後、次の順に進めます。
 
 ```text
 build frontend
@@ -44,11 +43,10 @@ build frontend
 -> rebuild outer ZIP
 ```
 
-A release artifact is not evidence that the running install changed; verify the
-served bundle separately.
+リリースの生成物は、動作中のインストール環境が変わったことの証拠にはなりません。配信されているバンドルを別に確認してください。
 
-## Versioning
+## バージョン管理
 
-- A behavior fix can ship in the running install without a new installer.
-- An installer rebuild is a release event: bump identity, rebuild, clean-install.
-- Do not present a previous installer as containing the current fix.
+- 動作の修正は、新しいインストーラーを作らずに、動作中のインストール環境へ反映できます。
+- インストーラーの再作成はリリースとして扱います。識別情報を更新し、再作成し、何もない状態からインストールし直します。
+- 以前のインストーラーを、現在の修正を含むものとして示さないでください。

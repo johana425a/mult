@@ -1,5 +1,11 @@
 'use client';
 
+import {
+  CLASSROOM_RETRY_DELAY_MS,
+  classroomFailureRetryable,
+  classroomProgressMark,
+  shouldRetryClassroomRequest,
+} from './classroom-retry';
 import { sampleInteractiveState } from '@/lib/interactive/chat-observation';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
@@ -362,6 +368,18 @@ export function resumeSoftClosingSessionWithoutMessage(
     softCloseDeadline: undefined,
     updatedAt: nextChatUpdatedAt(session, now),
   };
+}
+
+/**
+ * DeepSteam: the classroom dialogue never shows raw transport, HTTP or
+ * provider text ("Error: Pi chat request failed: 502"). Only messages written
+ * for the learner pass through; everything else becomes the calm
+ * interrupted-discussion line. This is the one owner of that mapping here.
+ */
+export function learnerChatErrorMessage(error: unknown, t: (key: string) => string): string {
+  const learnerFacing = [t('chat.elementReference.whiteboardChanged')];
+  if (error instanceof Error && learnerFacing.includes(error.message)) return error.message;
+  return t('chat.error.streamInterrupted');
 }
 
 export type PiSingleRequestOutcome =
@@ -1710,6 +1728,57 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
   }, [softPauseSession]);
 
   /**
+   * DeepSteam: run one classroom dialogue request, retrying it once, silently,
+   * when it failed before anything reached the screen and the failure is
+   * likely to pass (components/chat/classroom-retry.ts). Anything else is
+   * rethrown to the caller's calm error line.
+   */
+  const runWithClassroomRetry = useCallback(
+    async (
+      sessionId: string,
+      controller: AbortController,
+      run: (onAccepted: (response: Response) => void) => Promise<void>,
+      onAccepted?: (response: Response) => void,
+    ): Promise<void> => {
+      const mark = () =>
+        classroomProgressMark(sessionsRef.current.find((s) => s.id === sessionId));
+      for (let attempts = 0; ; attempts += 1) {
+        let accepted = false;
+        const before = mark();
+        try {
+          await run((response) => {
+            accepted = true;
+            onAccepted?.(response);
+          });
+          return;
+        } catch (error) {
+          const retry = shouldRetryClassroomRequest({
+            retryable: classroomFailureRetryable(
+              error,
+              learnerChatErrorMessage(error, t) !== t('chat.error.streamInterrupted'),
+            ),
+            accepted,
+            before,
+            after: mark(),
+            superseded: controller.signal.aborted || abortControllerRef.current !== controller,
+            online: typeof navigator === 'undefined' || navigator.onLine !== false,
+            attempts,
+          });
+          if (!retry) throw error;
+          log.warn('[ChatArea] Retrying classroom request once:', error);
+          // Drop the failed attempt's stream buffer without aborting the request.
+          await retireLiveRequestResources(null, sessionId, buffersRef.current);
+          await new Promise((resolve) => setTimeout(resolve, CLASSROOM_RETRY_DELAY_MS));
+          if (controller.signal.aborted || abortControllerRef.current !== controller) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+        }
+      }
+    },
+    [t],
+  );
+
+  /**
    * Resume a soft-paused session by re-calling /chat with existing messages.
    * The director will pick the next agent to continue the topic.
    */
@@ -1736,7 +1805,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
             ? useSettingsStore.getState().selectedAgentIds
             : session.config.agentIds;
 
-        await runAgentLoopFn(
+        await runWithClassroomRetry(sessionId, controller, (onAccepted) => runAgentLoopFn(
           sessionId,
           {
             messages: session.messages,
@@ -1757,17 +1826,15 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
           },
           controller,
           session.type,
-        );
+          onAccepted,
+        ));
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           log.info('[ChatArea] Resume aborted');
           return;
         }
         log.error('[ChatArea] Resume error:', error);
-        clearLiveSessionAfterError(
-          sessionId,
-          `Error: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        clearLiveSessionAfterError(sessionId, learnerChatErrorMessage(error, t));
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
@@ -1776,7 +1843,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         }
       }
     },
-    [clearLiveSessionAfterError, runAgentLoopFn],
+    [clearLiveSessionAfterError, runAgentLoopFn, runWithClassroomRetry, t],
   );
 
   /**
@@ -1943,7 +2010,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         const userProfileState = useUserProfileStore.getState();
         const mc = getCurrentModelConfig();
 
-        await runAgentLoopFn(
+        await runWithClassroomRetry(sessionId!, controller, (onAccepted) => runAgentLoopFn(
           sessionId!,
           {
             messages: sessionMessages,
@@ -1965,8 +2032,8 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
           },
           controller,
           sessionType,
-          options.onResponseAccepted,
-        );
+          onAccepted,
+        ), options.onResponseAccepted);
       } catch (error) {
         // Ignore AbortError — it's intentional (user interrupted)
         if (error instanceof DOMException && error.name === 'AbortError') {
@@ -1975,10 +2042,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         }
 
         log.error('[ChatArea] Error:', error);
-        clearLiveSessionAfterError(
-          sessionId!,
-          `Error: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        clearLiveSessionAfterError(sessionId!, learnerChatErrorMessage(error, t));
       } finally {
         // Only clean up if this is still the active controller (avoid race with interrupt)
         if (abortControllerRef.current === controller) {
@@ -1996,6 +2060,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
       claimSoftCloseRegistration,
       retireActiveLiveRequest,
       runAgentLoopFn,
+      runWithClassroomRetry,
       t,
     ],
   );

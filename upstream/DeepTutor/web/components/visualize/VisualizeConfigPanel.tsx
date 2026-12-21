@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -59,7 +60,7 @@ export default memo(function VisualizeConfigPanel({
       setCatalog(await listVisualizers());
       setCatalogError("");
     } catch (error) {
-      setCatalogError(error instanceof Error ? error.message : String(error));
+      setCatalogError(calmActionError(error, "action"));
     }
   }, []);
 
@@ -89,7 +90,7 @@ export default memo(function VisualizeConfigPanel({
       await action();
       await refreshCatalog();
     } catch (error) {
-      setCatalogError(error instanceof Error ? error.message : String(error));
+      setCatalogError(calmActionError(error, "action"));
     } finally {
       setBusy("");
     }

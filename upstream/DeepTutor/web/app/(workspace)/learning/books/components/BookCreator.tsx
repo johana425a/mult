@@ -4,6 +4,7 @@ import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronUp, Database, Loader2, Pencil, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
 import type { TopicSourceInput } from '@/lib/learning-api'
@@ -93,7 +94,7 @@ export default function BookCreator({
   onConfirmProposal,
   confirmLoading = false,
 }: BookCreatorProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
   const [intent, setIntent] = useState('')
   const [language, setLanguage] = useState<string>('en')
@@ -139,7 +140,7 @@ export default function BookCreator({
     setSourceError('')
     try {
       if (sourceMode === 'materials' && !candidates.some(item => selected.has(item.key))) {
-        throw new Error(t('Choose at least one source below. Workspace files can be selected directly without uploading.'))
+        throw new LearnerFacingError(t('Choose at least one source below. Workspace files can be selected directly without uploading.'))
       }
       const source_refs = sourceMode === 'general' ? [] : await Promise.all(
         candidates.filter(item => selected.has(item.key)).map(hydrateTopicSource)
@@ -160,7 +161,7 @@ export default function BookCreator({
         fallback_language: appLanguage,
       })
     } catch (err) {
-      setSourceError(err instanceof Error ? err.message : String(err))
+      setSourceError(learnerActionErrorText(err, 'create', i18n?.language))
     } finally {
       setPreparing(false)
     }

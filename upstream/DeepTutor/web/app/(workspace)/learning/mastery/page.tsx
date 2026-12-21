@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   Suspense,
   useCallback,
@@ -52,9 +53,7 @@ function MasteryPathRoute() {
       if (result.unavailable_workspaces.length) setError(t("Some workspaces could not be loaded. Available content is shown."));
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("The atlas could not be loaded."),
+        calmActionError(reason, "load"),
       );
     } finally {
       setLoading(false);

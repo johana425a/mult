@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { safeServiceError } from "@/lib/deepsteam-transport";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -76,7 +77,7 @@ export default function KbLinkedFoldersSection({
       if (err instanceof DOMException && err.name === "AbortError") {
         message = t("Timed out loading linked folders. Click retry.");
       } else {
-        message = err instanceof Error ? err.message : String(err);
+        message = calmActionError(err, "action");
       }
       setLoadError(message);
       setError(message);
@@ -130,7 +131,7 @@ export default function KbLinkedFoldersSection({
       await onUnlinkFolder(folder.id);
       setFolders((current) => current.filter((item) => item.id !== folder.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setUnlinkingId(null);
     }
@@ -159,7 +160,7 @@ export default function KbLinkedFoldersSection({
         observedSyncTaskRef.current = result.task_id;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSyncingId(null);
       if (!queued) setActiveSyncFolderId(null);

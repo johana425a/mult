@@ -415,16 +415,16 @@ describe('ChatWorkspace smoke', () => {
     })
     view.rerender(<ChatWorkspace />)
 
-    const banner = screen.getByRole('alert')
-    expect(banner).toHaveAttribute('data-submission-error', 'true')
-    expect(banner).toHaveTextContent(
-      "Couldn't reach the server. Please check your connection and retry."
-    )
+    const banner = document.querySelector('[data-submission-error="true"]')
+    expect(banner).not.toBeNull()
+    // One calm line from lib/learner-failure.ts, never a connection error.
+    expect(banner).toHaveTextContent("Your message hasn't been sent yet; its text is kept.")
+    expect(banner).not.toHaveTextContent("Couldn't reach the server")
     // The unsent row renders as part of the transcript, marked by its flag.
     expect(fixture.listProps?.messages.at(-1)?.failedSubmission).toBe(true)
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Resend' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
     })
     expect(fixture.adapter.resendLastMessage).toHaveBeenCalledTimes(1)
 
@@ -432,10 +432,10 @@ describe('ChatWorkspace smoke', () => {
     // and offers no resend that would drop the missing context.
     applyState({ submissionNeedsReview: true })
     view.rerender(<ChatWorkspace />)
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(document.querySelector('[data-submission-error="true"]')).toHaveTextContent(
       'Message text was saved, but its attachments or settings could not be restored. Copy it and send again.'
     )
-    expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
     view.unmount()
   })
 

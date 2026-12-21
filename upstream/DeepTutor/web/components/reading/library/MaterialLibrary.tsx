@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   LearningEmptyState,
   LearningErrorState,
@@ -99,9 +100,7 @@ export function MaterialLibraryPage() {
       }
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? caught.message
-          : t("Could not load your library.")
+        calmActionError(caught, "load")
       );
     } finally {
       setLoading(false);
@@ -613,9 +612,7 @@ function AssignDialog({
                     .then(onAssigned)
                     .catch(caught =>
                       setError(
-                        caught instanceof Error
-                          ? caught.message
-                          : t("Save failed.")
+                        calmActionError(caught, "save")
                       )
                     )
                     .finally(() => setWorking(""));
@@ -725,9 +722,7 @@ function DeleteMaterialDialog({
                 .then(onDeleted)
                 .catch(caught =>
                   setError(
-                    caught instanceof Error
-                      ? caught.message
-                      : t("Delete failed")
+                    calmActionError(caught, "delete")
                   )
                 )
                 .finally(() => setWorking(false));

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { readingCollectionRoute, readingSessionRoute } from "@/lib/learning-routes";
 
 import { useRouter } from "next/navigation";
@@ -106,9 +107,7 @@ export function useReadingWorkspace(
       .catch((caught) => {
         if (!cancelled)
           setError(
-            caught instanceof Error
-              ? caught.message
-              : t("This collection could not be opened."),
+            calmActionError(caught, "open"),
           );
       })
       .finally(() => {
@@ -358,9 +357,7 @@ export function useReadingWorkspace(
         });
       } catch (caught) {
         setNotice(
-          caught instanceof Error
-            ? caught.message
-            : t("That bookmark could not be saved."),
+          calmActionError(caught, "save"),
         );
       }
     },
@@ -378,9 +375,7 @@ export function useReadingWorkspace(
         });
       } catch (caught) {
         setNotice(
-          caught instanceof Error
-            ? caught.message
-            : t("That bookmark could not be removed."),
+          calmActionError(caught, "delete"),
         );
       }
     },
@@ -403,9 +398,7 @@ export function useReadingWorkspace(
         // Without this the tab click is a no-op with no explanation, which is
         // indistinguishable from the click not registering at all.
         setNotice(
-          caught instanceof Error
-            ? caught.message
-            : t("This material could not be opened."),
+          calmActionError(caught, "open"),
         );
       }
     },
@@ -500,9 +493,7 @@ export function useReadingWorkspace(
       setNotice(t("Notes organized, each one citing where it came from."));
     } catch (caught) {
       setNotice(
-        caught instanceof Error
-          ? caught.message
-          : t("Could not organize notes."),
+        calmActionError(caught, "generate"),
       );
     }
   }, [t, workspace]);
@@ -519,9 +510,7 @@ export function useReadingWorkspace(
         setNotice(t("Mastery Path created. Open Learning Space to begin."));
       } catch (caught) {
         setNotice(
-          caught instanceof Error
-            ? caught.message
-            : t("Mastery Path creation failed."),
+          calmActionError(caught, "create"),
         );
         throw caught;
       }

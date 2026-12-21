@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { FeaturePage, PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -52,7 +53,7 @@ export default function CoWriterHomePage() {
       const docs = await listCoWriterDocuments();
       setDocuments(docs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -75,7 +76,7 @@ export default function CoWriterHomePage() {
         notifyCoWriterChanged();
         router.push(scopedUrl(`/co-writer/${document.id}`, workspaceId));
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         setCreating(false);
       }
     },
@@ -93,7 +94,7 @@ export default function CoWriterHomePage() {
         notifyCoWriterChanged();
         router.push(scopedUrl(`/co-writer/${document.id}`, workspaceId));
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
         setImporting(false);
       }
     },
@@ -111,7 +112,7 @@ export default function CoWriterHomePage() {
         setPendingDeleteId(null);
         notifyCoWriterChanged();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       } finally {
         setDeletingId(null);
       }

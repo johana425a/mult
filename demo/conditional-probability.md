@@ -1,40 +1,40 @@
-# Conditional probability and new information
+# 条件付き確率と新しい情報
 
-This is a prepared example assisted by Codex for software demonstrations. It is not a textbook quotation, an official examination question, or a live classroom model response. It may be adapted for demonstrations.
+このデモ用の例題は Codex の支援を受けて作成しました。教材からの引用、実際の試験問題、授業中に生成された回答には該当しません。デモの目的に合わせて変更できます。
 
-## Learning goals
+## 学習の目標
 
-1. Explain which group is represented by the denominator of P(A|B).
-2. Calculate conditional probabilities from a count table and distinguish P(A|B) from P(B|A).
-3. Explain why new information changes the comparison group.
+1. 条件付き確率 P(A|B) の分母がどの集団を表すか説明できる。
+2. 人数の表を使って P(A|B) と P(B|A) を計算できる。
+3. 新しい情報を得ると、比較する集団がなぜ変わるか説明できる。
 
-## Example
+## 例題
 
-A community has 100 members. Forty know Python, thirty know photography, and eighteen know both.
+あるサークルの会員は 100 人です。Python を使える人は 40 人、写真撮影が得意な人は 30 人、両方に当てはまる人は 18 人います。
 
-| | Knows photography | Does not know photography | Total |
+| | 写真撮影が得意 | 写真撮影が得意ではない | 計 |
 | --- | ---: | ---: | ---: |
-| Knows Python | 18 | 22 | 40 |
-| Does not know Python | 12 | 48 | 60 |
-| Total | 30 | 70 | 100 |
+| Python を使える | 18 | 22 | 40 |
+| Python を使えない | 12 | 48 | 60 |
+| 計 | 30 | 70 | 100 |
 
-For a randomly selected member, the probability of knowing Python is 40/100 = 0.4.
+会員全員から無作為に 1 人を選ぶと、その人が Python を使える確率は 40/100 = 0.4 です。
 
-If the member is known to know photography, the relevant group contains thirty members. Eighteen of them know Python. Therefore P(Python|photography) = 18/30 = 0.6.
+選んだ人が写真撮影を得意とすることが分かると、候補は 30 人に絞られます。そのうち Python を使える人は 18 人なので、P(Python を使える | 写真撮影が得意) = 18/30 = 0.6 です。
 
-The definition is P(A|B) = P(A and B)/P(B), provided P(B) > 0.
+一般に P(B) > 0 のとき、P(A|B) = P(A∩B)/P(B) と定義します。
 
-If the condition is reversed, the relevant group contains forty members who know Python. Eighteen know photography, so P(photography|Python) = 18/40 = 0.45.
+条件を入れ替えると、候補は Python を使える 40 人です。このうち写真撮影が得意な人は 18 人なので、P(写真撮影が得意 | Python を使える) = 18/40 = 0.45 です。
 
-## Common misunderstanding
+## 間違えやすい点
 
-The numerators are the same, but the denominators represent different known conditions. The condition and conclusion cannot generally be exchanged. New information changes the comparison group; it does not change the members' skills.
+どちらの計算でも分子は 18 です。分母は、先に分かっている条件によって変わります。新しい情報が加わると、会員の技能は同じでも、比較の対象となる集団が変わります。
 
-## Check your understanding
+## 確認問題
 
-1. Given that a randomly selected member does not know Python, what is the probability that the member knows photography? Explain why the denominator is sixty.
-2. Explain why 18/100 is not the probability of knowing Python given knowledge of photography, and provide the correct calculation.
+1. 選んだ会員が Python を使えないと分かったとき、写真撮影が得意である確率を求めましょう。分母が 60 になる理由も説明してください。
+2. 写真撮影が得意だと分かっている人が Python を使える確率を、18/100 と計算できないのはなぜでしょうか。正しい計算も示してください。
 
-## Teacher reference
+## 指導者用の解説
 
-Do not reveal this section before the learner answers. The first result is 12/60 = 0.2. The second fraction, 18/100, is the joint probability of both skills; the requested conditional probability is 18/30 = 0.6.
+学習者が回答してから解説を示します。第 1 問は 12/60 = 0.2 です。第 2 問の 18/100 は、全員の中で両方の条件を満たす確率です。求める条件付き確率は 18/30 = 0.6 です。

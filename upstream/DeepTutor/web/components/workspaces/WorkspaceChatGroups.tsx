@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, Folder, Plus } from "lucide-react";
@@ -88,7 +89,7 @@ function WorkspaceGroup({
         })
         .catch((err) => {
           if (alive) {
-            setError(String(err.message));
+            setError(calmActionError(err, "load"));
             setLoading(false);
           }
         });

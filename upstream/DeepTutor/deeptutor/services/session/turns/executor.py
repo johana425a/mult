@@ -65,6 +65,141 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _is_reply_card(event: StreamEvent) -> bool:
+    # This build sends interactive cards as tool results. The legacy
+    # WAIT_FOR_INPUT event uses StreamBus.submit_input and a separate queue.
+    if event.type != StreamEventType.TOOL_RESULT:
+        return False
+    metadata = event.metadata or {}
+    details = metadata.get("tool_metadata")
+    return (
+        metadata.get("tool") in ("ask_user", "workspace_export")
+        and isinstance(details, dict)
+        and bool(details.get("ask_user"))
+    )
+
+
+def _restore_prior_images(attachments, prior_images, resolved_model) -> int:
+    """Attach only replayable history. Return the number of unsent images."""
+    if not prior_images:
+        return 0
+    capabilities = (resolved_model or {}).get("capabilities") or {}
+    if not (capabilities.get("vision") is True or capabilities.get("vision_verified") is True):
+        return len(prior_images)
+    from deeptutor.core.context import Attachment
+
+    attachments.extend(Attachment(**record) for record in prior_images)
+    return 0
+
+
+def _learner_safe_terminal(event: StreamEvent, language: str, *, partial: bool) -> StreamEvent:
+    """Replace a terminal error's raw text with calm, retryable copy.
+
+    The orchestrator already does this for capability failures; this is the
+    last gate before anything is shown or persisted, so a raw provider string
+    from any other producer can never reach the learner.
+    """
+    if event.type != StreamEventType.ERROR or not (event.metadata or {}).get("turn_terminal"):
+        return event
+    from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+
+    content, metadata, changed = sanitize_terminal_error(
+        event.content, event.metadata, language, partial=partial
+    )
+    if changed:
+        logger.warning(
+            "Terminal error rewritten for the learner (code=%s): %s",
+            metadata.get("error_code"),
+            str(event.content or "")[:2000],
+        )
+        event.content = content
+        event.metadata = metadata
+    return event
+
+
+class _ImageInputUnsupported(ValueError):
+    """The selected model cannot take this turn's images (Retry cannot help)."""
+
+
+def _learner_failure(exc: BaseException, language: str, *, partial: bool) -> tuple[str, str]:
+    """Calm text and failure code for an exception that escaped the engine."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    if isinstance(exc, _ImageInputUnsupported):
+        return recovery.learner_message("image_unsupported", language), recovery.IMAGE_UNSUPPORTED_CODE
+    cause = recovery.cause_of(exc)
+    if cause:
+        return recovery.cause_message(cause, language), cause
+    kind = recovery.classify_failure(exc)
+    code = str(getattr(exc, "error_code", "") or "") or recovery.failure_code_for(kind)
+    return recovery.learner_message(kind, language, partial=partial), code
+
+
+def _terminal_metadata(status: str, failure_code: str, retryable: bool) -> dict[str, Any]:
+    """Terminal ERROR/DONE metadata with an explicit cause and retry flag."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    metadata: dict[str, Any] = {"status": status, "error_code": failure_code, "retryable": retryable}
+    if status == "failed":
+        cause = recovery.normalize_cause(failure_code)
+        if cause:
+            metadata["cause_code"] = cause
+        metadata["retryable"] = recovery.terminal_retryable(failure_code, cause)
+    return metadata
+
+
+def _terminal_retry_flags(
+    assistant_events: list[dict[str, Any]], *, partial: bool = False, code: str = ""
+) -> dict[str, Any]:
+    """``auto_retry``/``side_effects`` for a failed turn (empty when a regenerate is safe).
+
+    An explicit flag on the turn's terminal error wins; otherwise an action in
+    the turn's events (tool call/result, posted question) or answer text the
+    learner already reads means a client must not regenerate by itself.
+    """
+    try:
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        for event in reversed(assistant_events):
+            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+            if event.get("type") == StreamEventType.ERROR.value and metadata.get("turn_terminal"):
+                if "auto_retry" in metadata:
+                    return {
+                        key: metadata[key]
+                        for key in recovery.TERMINAL_RETRY_KEYS
+                        if key in metadata
+                    }
+                code = code or str(metadata.get("error_code") or "")
+                break
+        flags = recovery.auto_retry_flags_from_events(assistant_events, code=code)
+        if not flags and partial:
+            flags = recovery.auto_retry_flags(side_effects=False, visible_output=True)
+        return flags
+    except Exception:
+        # Never let flag bookkeeping stop a terminal write. Without proof that
+        # a regenerate is safe, say it is not.
+        logger.debug("Cannot derive retry flags", exc_info=True)
+        return {"auto_retry": False, "side_effects": True}
+
+
+async def _insert_turn_message(store, persisted_ids, **row):
+    """Keep the committed id even when Stop races a worker-thread insert."""
+    async def insert():
+        message_id = await store.add_message(**row)
+        persisted_ids[f"{row['role']}_message_id"] = message_id
+        return message_id
+
+    pending = asyncio.create_task(insert())
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        # SQLite can still commit after its coroutine is cancelled. Join
+        # that exact write before deciding whether to save a partial answer.
+        with contextlib.suppress(Exception):
+            await pending
+        raise
+
+
 class TurnExecutor:
     if TYPE_CHECKING:
         store: SessionStoreProtocol
@@ -136,6 +271,78 @@ class TurnExecutor:
             ui_language: str,
         ) -> None: ...
 
+    async def _finish_interrupted_turn(
+        self,
+        execution: _TurnExecution,
+        *,
+        status: str,
+        error: str,
+        failure_code: str,
+        retryable: bool,
+        persisted_ids: dict[str, int | str],
+        usage_summary: dict[str, Any] | None = None,
+        retry_flags: dict[str, Any] | None = None,
+    ) -> None:
+        """Commit the outcome even if the event stream or journal is unavailable."""
+        if execution.lease_lost:
+            return
+        with contextlib.suppress(Exception):
+            await self._flush_buffered_events(execution)
+        transitioned = False
+        write_failed = False
+        for delay in (0.0, 0.2, 0.5, 1.0):
+            # A busy store must not leave the turn "running": that would
+            # block every later message in this conversation.
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                transitioned = await self._transition_execution(
+                    execution, status, error, failure_code=failure_code, retryable=retryable
+                )
+            except Exception:
+                write_failed = True
+                logger.warning(
+                    "Terminal write for turn %s failed; retrying", execution.turn_id, exc_info=True
+                )
+                continue
+            write_failed = False
+            break
+        if write_failed:
+            logger.error("Turn %s could not be marked %s after retries", execution.turn_id, status)
+        if not transitioned:
+            # Another owner or a previously committed answer won the race.
+            # Do not contradict it with a second terminal stream.
+            return
+        metadata = _terminal_metadata(status, failure_code, retryable)
+        if status == "failed" and retry_flags:
+            metadata.update(retry_flags)
+        error_event = StreamEvent(
+            type=StreamEventType.ERROR,
+            source=execution.capability,
+            content=error,
+            metadata={"turn_terminal": True, **metadata},
+        )
+        done_event = StreamEvent(
+            type=StreamEventType.DONE,
+            source=execution.capability,
+            metadata={**metadata, **persisted_ids},
+        )
+        if usage_summary:
+            done_event.metadata["usage_summary"] = usage_summary
+        for event in (error_event, done_event):
+            try:
+                await self._publish_live_event(execution, event)
+            except Exception:
+                if event is error_event:
+                    done_event.metadata["error"] = error
+                logger.warning(
+                    "Cannot deliver %s for turn %s", event.type, execution.turn_id, exc_info=True
+                )
+        # DONE normally flushes the entire prefix. Retry a transient journal
+        # failure, or persist ERROR if the coordinator could not publish DONE.
+        with contextlib.suppress(Exception):
+            await self._flush_buffered_events(execution)
+
     @workspace_writer
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
@@ -148,8 +355,90 @@ class TurnExecutor:
         attachment_records = []
         assistant_events: list[dict[str, Any]] = []
         assistant_content = ""
+        persisted_ids: dict[str, int | str] = {}
+        if payload.get("regenerate") and payload.get("regenerated_from_message_id") is not None:
+            persisted_ids["user_message_id"] = payload["regenerated_from_message_id"]
+
         provider_response_state: dict[str, Any] | None = None
         context: UnifiedContext | None = None
+        pending_done_event: StreamEvent | None = None
+        branch_parent_explicit = False
+        branch_parent_id: int | None = None
+
+        def _assistant_parent() -> dict[str, Any]:
+            # Both new turns and regenerations carry the saved question id.
+            # A partial answer must follow that question even when another
+            # branch was written more recently. Keep opaque ids intact.
+            if "user_message_id" in persisted_ids:
+                return {"parent_message_id": persisted_ids["user_message_id"]}
+            if branch_parent_explicit:
+                return {"parent_message_id": branch_parent_id}
+            return {}
+
+        async def _save_question_if_missing() -> None:
+            """Keep the learner's question when the turn ends before saving it.
+
+            Every terminal message says "your question is saved"; a failure or
+            Stop during context assembly happens before the normal insert, so
+            save the question here (without its derived context) instead.
+            """
+            if (
+                not bool(payload.get("persist_user_message", True))
+                or payload.get("regenerate")
+                or "user_message_id" in persisted_ids
+            ):
+                return
+            content = str(payload.get("content", "") or "")
+            metadata: dict[str, Any] = {}
+            try:
+                metadata.update(
+                    _request_snapshot_metadata(
+                        payload=payload,
+                        content=content,
+                        capability=capability_name,
+                        config=dict(payload.get("config", {}) or {}),
+                        attachments=[],
+                        notebook_references=payload.get("notebook_references", []) or [],
+                        history_references=payload.get("history_references", []) or [],
+                        partner_group_references=_partner_group_references(
+                            payload.get("partner_group_references")
+                        ),
+                        question_notebook_references=payload.get("question_notebook_references", [])
+                        or [],
+                        book_references=payload.get("book_references", []) or [],
+                        reading_references=_reading_references(payload.get("reading_references")),
+                        persona=str(payload.get("persona") or ""),
+                        memory_references=_extract_memory_references(payload),
+                        llm_selection=payload.get("llm_selection"),
+                    )
+                )
+            except Exception:
+                logger.debug("Request snapshot unavailable for turn %s", turn_id, exc_info=True)
+            metadata["turn_id"] = turn_id
+            parent_kwargs: dict[str, Any] = (
+                {"parent_message_id": branch_parent_id} if branch_parent_explicit else {}
+            )
+            await _insert_turn_message(
+                self.store,
+                persisted_ids,
+                session_id=session_id,
+                role="user",
+                content=content,
+                capability=capability_name,
+                metadata=metadata,
+                **parent_kwargs,
+            )
+
+        def _reported_usage() -> dict[str, Any] | None:
+            if context is None:
+                return None
+            usage = (
+                ((pending_done_event.metadata or {}).get("usage_summary") if pending_done_event else None)
+                or context.metadata.get("usage_summary")
+                or getattr(context.runtime, "usage_summary", None)
+            )
+            return dict(usage) if isinstance(usage, dict) and usage else None
+
         # Per-round content segments + retracted call_ids: every chat-loop
         # round's text is captured live and kept, commentary written before a
         # tool call included. Only a round a capability retracted is dropped
@@ -169,36 +458,68 @@ class TurnExecutor:
         # cards. Deduped by URL across the turn's SOURCES events.
         generated_attachments: list[dict[str, Any]] = []
         seen_artifact_urls: set[str] = set()
-        stream_done_sent = False
+        terminal_committed = False
         resolved_model: dict[str, Any] | None = None
         llm_scope_token: Token[LLMConfig | None] | None = None
         reset_active_llm_selection: Callable[[Token[LLMConfig | None] | None], None] | None = None
-        # One queue per turn for ``ask_user`` style pause-resume.
-        # Created here (BEFORE the orchestrator runs) so the pipeline can
-        # await on the awaitable we publish into ``context.metadata``.
-        # Cleaned up unconditionally in the outer ``finally``.
-        reply_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        # Keep a slot while the runner is alive. Each distinct pause gets a
+        # new queue so a delivery already in flight cannot reach the next card.
+        reply_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=1)
         self._reply_queues[turn_id] = reply_queue
+        pause_lock = asyncio.Lock()
+        parked_version: int | None = None
+
+        async def _park_for_reply() -> int:
+            # The consumer publishing the card can race the agent's waiter.
+            # Commit one pause before the client gets an actionable card.
+            nonlocal parked_version, reply_queue
+            async with pause_lock:
+                if parked_version is not None:
+                    return parked_version
+                # Another connection can observe the commit before this
+                # coroutine resumes. Arm delivery first and never re-open it.
+                if self._reply_queues.get(turn_id) is not reply_queue:
+                    raise asyncio.CancelledError
+                reply_queue = asyncio.Queue(maxsize=1)
+                self._reply_queues[turn_id] = reply_queue
+                execution.awaiting_user_reply = True
+                try:
+                    parked = await self.store.transition_turn(
+                        execution.turn_id,
+                        "waiting_input",
+                        expected_status="running",
+                        fencing_token=(
+                            execution.lease.fencing_token if execution.lease is not None else None
+                        ),
+                    )
+                    waiting = await self.store.get_turn(turn_id) if parked else None
+                    if not waiting or waiting.get("status") != "waiting_input":
+                        execution.lease_lost = self.coordinator is not None
+                        raise asyncio.CancelledError
+                    # Both the waiter and the rendered card use this exact
+                    # committed pause, including on WebSocket replay.
+                    parked_version = waiting["state_version"]
+                    return parked_version
+                finally:
+                    if parked_version is None:
+                        execution.awaiting_user_reply = False
 
         async def _wait_for_user_reply() -> dict[str, Any] | None:
-            # Publish the pause so a turn that wants the same mastery path can
-            # tell "busy generating" apart from "parked, learner walked away".
-            entered_waiting = await self.store.transition_turn(
-                execution.turn_id,
-                "waiting_input",
-                expected_status="running",
-                fencing_token=(
-                    execution.lease.fencing_token if execution.lease is not None else None
-                ),
-            )
-            if not entered_waiting:
-                execution.lease_lost = self.coordinator is not None
-                raise asyncio.CancelledError
-            execution.awaiting_user_reply = True
+            nonlocal parked_version
+            # Another Harness view can settle this card while the database
+            # is still committing its pause. Join that write before undoing it.
+            parking = asyncio.create_task(_park_for_reply())
             try:
+                await asyncio.shield(parking)
                 return await reply_queue.get()
             finally:
+                if not parking.done():
+                    await asyncio.gather(parking, return_exceptions=True)
                 execution.awaiting_user_reply = False
+                parked_version = None
+                # Discard a reply accepted just before an external settlement.
+                if not reply_queue.empty():
+                    reply_queue.get_nowait()
                 # Restore the active execution state before the loop resumes or
                 # the outer cancellation handler performs its terminal CAS.
                 # A stale fencing token is rejected by the repository.
@@ -271,7 +592,6 @@ class TurnExecutor:
             # store auto-appends to the latest message in the session.
             branch_parent_explicit = "parent_message_id" in payload
             branch_parent_raw = payload.get("parent_message_id")
-            branch_parent_id: int | None
             if branch_parent_explicit:
                 try:
                     branch_parent_id = (
@@ -282,6 +602,16 @@ class TurnExecutor:
                     branch_parent_explicit = False
             else:
                 branch_parent_id = None
+            # DeepSteam: never read sibling branches into a prompt, image list
+            # or attachment inventory. Keep the storage parent separate because
+            # a regenerate answers the existing user row, not its predecessor.
+            history_leaf, history_branch = branch_parent_id, None
+            resolve_history = getattr(self.store, "resolve_turn_history", None)
+            if callable(resolve_history):
+                history_leaf, history_branch = await resolve_history(
+                    session_id, parent=branch_parent_id, pinned=branch_parent_explicit,
+                    regenerate_from=payload.get("regenerated_from_message_id") if is_regenerate else None,
+                )
             notebook_references = payload.get("notebook_references", []) or []
             history_references = payload.get("history_references", []) or []
             partner_group_references = _partner_group_references(
@@ -491,29 +821,28 @@ class TurnExecutor:
             # Text attachments are not repeated here — the source inventory's
             # historical walk already serves them. Selection tutoring is
             # deliberately isolated from conversation context.
+            # Keep stored transcripts intact while ensuring an in-chat course
+            # change cannot reattach the old topic's images, files or summary.
+            history_store = self.store
+            if workspace_mode == WORKSPACE_MODE_MASTERY:
+                from integration.mastery_history import topic_history
+
+                history_store = await topic_history(
+                    self.store, session_id, history_leaf, _mastery_path_id(payload.get("mastery_path_id"))
+                )
+            prior_images = []
             if not selection_tutor_context:
                 from deeptutor.services.session.source_inventory import (
                     collect_prior_image_attachments,
                 )
 
                 prior_images = await collect_prior_image_attachments(
-                    self.store,
+                    history_store,
                     session_id=session_id,
-                    leaf_message_id=branch_parent_id,
+                    leaf_message_id=history_leaf,
                     exclude_urls={
                         str(r.get("url") or "") for r in attachment_records if r.get("url")
                     },
-                )
-                attachments.extend(
-                    Attachment(
-                        type="image",
-                        url=rec["url"],
-                        base64="",
-                        filename=rec.get("filename", ""),
-                        mime_type=rec.get("mime_type", ""),
-                        id=rec.get("id", ""),
-                    )
-                    for rec in prior_images
                 )
 
             sidebar_system_context = ""
@@ -529,7 +858,7 @@ class TurnExecutor:
             # sidebar context and must not be copied into chat history.
             if followup_question_context:
                 existing_messages = await self.store.get_messages_for_context(
-                    session_id, leaf_message_id=branch_parent_id
+                    session_id, leaf_message_id=history_leaf
                 )
                 if not existing_messages:
                     await self.store.add_message(
@@ -549,7 +878,7 @@ class TurnExecutor:
                 llm_config = frozen_config
                 llm_scope_token = set_scoped_llm_config(llm_config)
             else:
-                llm_config, _, current_model = resolve_model_selection(
+                llm_config, concrete_selection, current_model = resolve_model_selection(
                     payload.get("_resolved_llm_selection") or payload.get("llm_selection"))
                 saved_model = payload.get("_resolved_model") or {}
                 if any(saved_model.get(key) != current_model.get(key) for key in
@@ -559,11 +888,30 @@ class TurnExecutor:
             resolved_model = payload.get("_resolved_model") or resolved_model_snapshot(llm_config, payload.get("llm_selection"))
             if any(getattr(item, 'type', None) == 'image' for item in attachments):
                 from integration.model_image_verification import require_verified_image_config
-                require_verified_image_config(llm_config, payload.get('language', 'en'))
+                try:
+                    require_verified_image_config(llm_config, payload.get('language', 'en'))
+                except ValueError as exc:
+                    raise _ImageInputUnsupported(str(exc)) from exc
+            # A model change must not make a text-only follow-up impossible
+            # solely because an earlier message had an image. Preserve the
+            # original records, and always validate newly selected images.
+            skipped_images = _restore_prior_images(attachments, prior_images, resolved_model)
+            if skipped_images:
+                notice = (
+                    "当前模型仅接收文本。本轮未重新发送历史图片，原图仍保留在会话中。"
+                    if str(payload.get("language") or "").lower().startswith("zh")
+                    else "Earlier images remain in this chat but were not sent to this text-only model."
+                )
+                await self._publish_live_event(execution, StreamEvent(
+                    type=StreamEventType.PROGRESS, source="model", content=notice,
+                    metadata={"prior_images_skipped": skipped_images},
+                ))
             await self._publish_live_event(execution, StreamEvent(
                 type=StreamEventType.PROGRESS, source="model", content="",
                 metadata={"resolved_model": resolved_model}))
             builder = self._create_context_builder()
+            if history_store is not self.store:
+                builder.store = history_store
 
             async def _emit_context_event(event: StreamEvent) -> None:
                 if event.source in {"context", "context_builder"}:
@@ -575,7 +923,7 @@ class TurnExecutor:
                 llm_config=llm_config,
                 language=payload.get("language", "en"),
                 on_event=_emit_context_event,
-                leaf_message_id=branch_parent_id,
+                leaf_message_id=history_leaf,
             )
             memory_store = get_memory_store()
             memory_context = memory_store.read_l3_concat() if memory_references else ""
@@ -650,12 +998,12 @@ class TurnExecutor:
                 # the same lineage the inventory builder uses, so we agree
                 # on what "turn N" means for the historical labels.
                 current_turn_ordinal = (
-                    await _count_branch_user_turns(self.store, session_id, branch_parent_id) + 1
+                    await _count_branch_user_turns(history_store, session_id, history_leaf) + 1
                 )
                 inventory = await build_inventory(
-                    self.store,
+                    history_store,
                     session_id=session_id,
-                    leaf_message_id=branch_parent_id,
+                    leaf_message_id=history_leaf,
                     current_turn_ordinal=current_turn_ordinal,
                     fresh_attachment_records=attachment_records,
                     fresh_notebook_records=resolved_notebook_records,
@@ -876,7 +1224,6 @@ class TurnExecutor:
             # SQLite returns integer rowids; PocketBase returns its string
             # record ids. Both are opaque to this layer — they only flow into
             # ``parent_message_id`` chaining and the DONE reconcile metadata.
-            new_user_message_id: int | str | None = None
             if persist_user_message:
                 # Pass parent explicitly only when the FE pinned it (covers
                 # both branched edits with a positive id and root edits
@@ -884,7 +1231,8 @@ class TurnExecutor:
                 parent_kwargs: dict[str, Any] = (
                     {"parent_message_id": branch_parent_id} if branch_parent_explicit else {}
                 )
-                new_user_message_id = await self.store.add_message(
+                await _insert_turn_message(
+                    self.store, persisted_ids,
                     session_id=session_id,
                     role="user",
                     content=raw_user_content,
@@ -925,6 +1273,11 @@ class TurnExecutor:
                 )
                 source_manifest_text += task_context
 
+            if skipped_images:
+                effective_user_message = (
+                    "[Earlier images are unavailable to this model. Do not infer their visual content.]\n\n"
+                    + effective_user_message
+                )
             context = UnifiedContext(
                 session_id=session_id,
                 user_message=effective_user_message,
@@ -964,6 +1317,7 @@ class TurnExecutor:
                     "conversation_context_text": conversation_context_text,
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
+                    "_harness_history_branch": history_branch,
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
                     "question_followup_context": followup_question_context or {},
@@ -1013,6 +1367,14 @@ class TurnExecutor:
                     "memory_context": memory_context,
                     "active_persona": active_persona,
                     "llm_selection": payload.get("llm_selection") or {},
+                    "_harness_web_search": payload.get("_harness_web_search"),
+                    "_harness_workspace_access": payload.get("workspace_access"),
+                    # DeepSteam: retain the admitted account even when two
+                    # catalog profiles have identical public model metadata.
+                    "_resolved_llm_selection": (
+                        payload.get("_resolved_llm_selection") if frozen_config is not None
+                        else concrete_selection
+                    ) or {},
                     "llm_model": str(getattr(llm_config, "model", "") or ""),
                     "llm_provider": str(getattr(llm_config, "provider_name", "") or ""),
                     "llm_reasoning_effort": str(getattr(llm_config, "reasoning_effort", "") or ""),
@@ -1032,7 +1394,6 @@ class TurnExecutor:
                 },
             )
 
-            pending_done_event: StreamEvent | None = None
             async for event in self.turn_engine.execute(context):
                 if event.type == StreamEventType.SESSION:
                     continue
@@ -1047,6 +1408,14 @@ class TurnExecutor:
                             "capability_route": dict(capability_route),
                         }
                     continue
+                if _is_reply_card(event):
+                    event.metadata = {**event.metadata, "waiting_version": await _park_for_reply()}
+                if event.type == StreamEventType.ERROR:
+                    event = _learner_safe_terminal(
+                        event,
+                        str(payload.get("language", "en") or "en"),
+                        partial=bool(_persisted_answer().strip()),
+                    )
                 payload_event = await self._publish_live_event(execution, event)
                 if payload_event.get("type") not in {"done", "session"}:
                     # Cards and tool calls render between runs of answer
@@ -1087,6 +1456,12 @@ class TurnExecutor:
             if usage_summary and assistant_provider_metadata is not None:
                 assistant_provider_metadata["usage_summary"] = usage_summary
 
+            # Preserve the orchestrator's full accounting when available.
+            # Some Harness hosts only report totals on the final task.
+            usage_summary = _reported_usage()
+            if isinstance(usage_summary, dict) and usage_summary and assistant_provider_metadata is not None:
+                assistant_provider_metadata["usage_summary"] = usage_summary
+
             # A mastery turn may have changed which path it is on
             # (``mastery_switch`` / ``mastery_leave``). The conversation's
             # stored preference already followed it; tell the open client too,
@@ -1122,59 +1497,33 @@ class TurnExecutor:
                 _persisted_answer(),
                 str(payload.get("language", "en") or "en"),
             )
+            # A failed turn whose actions already ran (or whose answer is
+            # partly shown) records that a client must not regenerate it by
+            # itself; the row keeps it for a reload, the DONE for a reconnect.
+            retry_flags: dict[str, Any] = {}
+            if any(
+                event.get("type") == StreamEventType.ERROR.value
+                and (event.get("metadata") or {}).get("turn_terminal")
+                and (event.get("metadata") or {}).get("status") != "cancelled"
+                for event in assistant_events
+            ):
+                retry_flags = _terminal_retry_flags(
+                    assistant_events, partial=bool(assistant_content.strip())
+                )
+            if retry_flags and assistant_provider_metadata is not None:
+                assistant_provider_metadata.update(retry_flags)
 
-            # Assistant continues the same branch as the user message it
-            # answers. If we just persisted a new user row we chain off
-            # that; if we did not (regenerate path) and the caller pinned a
-            # parent, we use it; otherwise we let the store auto-append
-            # (legacy behavior).
-            if new_user_message_id is not None:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=new_user_message_id,
-                    metadata=assistant_provider_metadata,
-                )
-            elif branch_parent_explicit:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=branch_parent_id,
-                    metadata=assistant_provider_metadata,
-                )
-            elif is_regenerate and payload.get("regenerated_from_message_id") is not None:
-                # Regenerate reuses the saved user row. PocketBase ids are
-                # strings, so they cannot travel through the SQLite-only
-                # parent_message_id request field, but the assistant still
-                # needs an explicit link to hide an older failed attempt.
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=payload["regenerated_from_message_id"],
-                    metadata=assistant_provider_metadata,
-                )
-            else:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    metadata=assistant_provider_metadata,
-                )
+            assistant_message_id = await _insert_turn_message(
+                self.store, persisted_ids,
+                session_id=session_id,
+                role="assistant",
+                content=assistant_content,
+                capability=capability_name,
+                events=[],
+                attachments=generated_attachments or None,
+                metadata=assistant_provider_metadata,
+                **_assistant_parent(),
+            )
             await self.store.link_turn_message(turn_id, assistant_message_id)
             turn_status, turn_error = _resolve_turn_outcome(
                 assistant_events,
@@ -1195,29 +1544,23 @@ class TurnExecutor:
             if failure_code:
                 pending_done_event.metadata["error_code"] = failure_code
             pending_done_event.metadata["resolved_model"] = resolved_model
-            usage_summary = (context.metadata or {}).get("usage_summary") or getattr(
-                context.runtime, "usage_summary", None
-            )
             if isinstance(usage_summary, dict) and usage_summary:
                 pending_done_event.metadata["usage_summary"] = usage_summary
-            if retryable:
+            if turn_status == "failed":
+                # A failed turn always says explicitly whether Retry can help,
+                # and which named cause (if any) ended it.
+                terminal = _terminal_metadata(turn_status, failure_code, retryable)
+                retryable = bool(terminal["retryable"])
+                pending_done_event.metadata["retryable"] = retryable
+                if "cause_code" in terminal:
+                    pending_done_event.metadata["cause_code"] = terminal["cause_code"]
+                pending_done_event.metadata.update(retry_flags)
+            elif retryable:
                 pending_done_event.metadata["retryable"] = True
             # Attach the persisted row ids so the frontend can reconcile its
             # optimistic (negative) message ids with a targeted in-place swap
             # instead of refetching and re-rendering the whole session.
-            accepted_user_message_id = new_user_message_id
-            if accepted_user_message_id is None and is_regenerate:
-                accepted_user_message_id = payload.get("regenerated_from_message_id")
-            persisted_ids = {
-                key: value
-                for key, value in (
-                    ("user_message_id", accepted_user_message_id),
-                    ("assistant_message_id", assistant_message_id),
-                )
-                if value
-            }
-            if persisted_ids:
-                pending_done_event.metadata = {**pending_done_event.metadata, **persisted_ids}
+            pending_done_event.metadata.update(persisted_ids)
             # Commit all non-terminal events and the terminal row before DONE
             # becomes visible. The DONE envelope itself is then appended and
             # synchronously flushed, so a reconnect can never observe a
@@ -1233,8 +1576,8 @@ class TurnExecutor:
             if not transitioned:
                 execution.lease_lost = True
                 raise asyncio.CancelledError
+            terminal_committed = True
             await self._publish_live_event(execution, pending_done_event)
-            stream_done_sent = True
             await self._flush_buffered_events(execution)
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
@@ -1281,36 +1624,28 @@ class TurnExecutor:
             # targeted in-place swap is unreachable).
             await self._flush_buffered_events(execution)
         except asyncio.CancelledError:
+            if terminal_committed:
+                # A late Stop during DONE delivery or title generation cannot
+                # change a committed answer into a cancellation.
+                with contextlib.suppress(Exception):
+                    await self._flush_buffered_events(execution)
+                raise
             if execution.lease_lost:
                 # The owner can no longer prove it holds the fencing token.
                 # Do not publish or persist anything else; leader recovery
                 # preserves the shared stream and writes worker_lost.
                 raise
             terminal_status = "failed" if execution.shutdown_requested else "cancelled"
-            terminal_error = (
-                "Server shutdown interrupted this turn"
-                if execution.shutdown_requested
-                else "Turn cancelled"
-            )
+            if execution.shutdown_requested:
+                from deeptutor.services.llm.turn_recovery import learner_message
+
+                terminal_error = learner_message(
+                    "shutdown", str(payload.get("language", "en") or "en")
+                )
+            else:
+                terminal_error = "Turn cancelled"
             failure_code = "server_shutdown" if execution.shutdown_requested else ""
             retryable = execution.shutdown_requested
-            if not stream_done_sent:
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.ERROR,
-                        source=capability_name,
-                        content=terminal_error,
-                        metadata={
-                            "turn_terminal": True,
-                            "status": terminal_status,
-                            "error_code": failure_code,
-                            "retryable": retryable,
-                        },
-                    ),
-                )
-            with contextlib.suppress(Exception):
-                await self._flush_buffered_events(execution)
             # Best-effort: persist what the turn already produced (streamed
             # answer text, trace events, generated files) so cancelling a
             # turn does not erase visible work — files the model created are
@@ -1318,8 +1653,12 @@ class TurnExecutor:
             # we are already unwinding a cancellation. Every step is
             # suppressed separately so the status update below always runs —
             # a turn left "running" gets mislabelled as a restart orphan.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(_save_question_if_missing())
             partial_content = _persisted_answer()
-            if partial_content or generated_attachments or assistant_events:
+            usage_summary = _reported_usage()
+            assistant_message_id = persisted_ids.get("assistant_message_id")
+            if assistant_message_id is None and (partial_content or generated_attachments or assistant_events):
                 with contextlib.suppress(Exception):
                     assistant_message_id = await asyncio.shield(
                         self.store.add_message(
@@ -1332,6 +1671,7 @@ class TurnExecutor:
                             metadata=(
                                 {
                                     **({"resolved_model": resolved_model} if resolved_model else {}),
+                                    **({"usage_summary": usage_summary} if usage_summary else {}),
                                     **(
                                         {"provider_response_state": provider_response_state}
                                         if provider_response_state
@@ -1345,127 +1685,109 @@ class TurnExecutor:
                                 }
                                 or None
                             ),
+                            **_assistant_parent(),
                         )
                     )
-                    with contextlib.suppress(Exception):
-                        await asyncio.shield(
-                            self.store.link_turn_message(turn_id, assistant_message_id)
-                        )
-            transitioned = False
-            with contextlib.suppress(Exception):
-                transitioned = await self._transition_execution(
+            if assistant_message_id is not None:
+                persisted_ids["assistant_message_id"] = assistant_message_id
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(
+                        self.store.link_turn_message(turn_id, assistant_message_id)
+                    )
+            try:
+                await self._finish_interrupted_turn(
                     execution,
-                    terminal_status,
-                    terminal_error,
+                    status=terminal_status,
+                    error=terminal_error,
                     failure_code=failure_code,
                     retryable=retryable,
-                )
-            if not stream_done_sent and transitioned:
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.DONE,
-                        source=capability_name,
-                        metadata={
-                            "status": terminal_status,
-                            "error_code": failure_code,
-                            "retryable": retryable,
-                        },
+                    persisted_ids=persisted_ids,
+                    usage_summary=usage_summary,
+                    retry_flags=_terminal_retry_flags(
+                        assistant_events, partial=bool(partial_content.strip()), code=failure_code
                     ),
                 )
-                stream_done_sent = True
-                with contextlib.suppress(Exception):
-                    await self._flush_buffered_events(execution)
+            except Exception:
+                logger.exception("Cannot commit cancellation for turn %s", turn_id)
             raise
         except Exception as exc:
-            failure_code = str(getattr(exc, "error_code", "") or "")
-            retryable_attr = getattr(exc, "retryable", None)
-            retryable = retryable_attr if isinstance(retryable_attr, bool) else False
-            error_text = str(exc)
-            type_name = type(exc).__name__
-            if not failure_code and (
-                "InternalServerError" in type_name
-                or "Error code: 502" in error_text
-                or "status_code=502" in error_text
-            ):
-                rejected = (
-                    "INVALID_REQUEST" in error_text
-                    or "invalid_request" in error_text.lower()
-                )
-                if rejected:
-                    failure_code = "provider_rejected"
-                    retryable = False
-                    error_text = (
-                        "The model provider rejected this request as invalid. "
-                        "Retrying the same request will not help; start a new "
-                        "conversation or include this session id in a report."
-                    )
-                else:
-                    failure_code = "provider_unavailable"
-                    retryable = True
-                    error_text = (
-                        "The model provider did not complete this request. "
-                        "Check the connection and account status, then retry."
-                    )
-            resolved_failure_code = failure_code or "internal_error"
-            resolved_retryable = retryable if failure_code else True
-            if stream_done_sent:
+            if terminal_committed:
                 logger.error(
                     "Post-stream persistence for turn %s failed: %s",
                     turn_id,
                     exc,
                     exc_info=True,
                 )
-                # Suppress each step separately: a flush failure must not
-                # also skip the status update, or the turn stays "running"
-                # forever and gets mislabelled as a server-restart orphan.
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
-                with contextlib.suppress(Exception):
-                    await self._transition_execution(
-                        execution,
-                        "failed",
-                        error_text,
-                        failure_code=resolved_failure_code,
-                        retryable=resolved_retryable,
-                    )
+            elif execution.lease_lost:
+                # Same rule as the cancellation path: an owner that can no
+                # longer prove its fencing token writes nothing (no question,
+                # no answer row, no link). Leader recovery owns the outcome.
+                logger.error(
+                    "Turn %s failed after its lease was lost; leaving it to recovery: %s",
+                    turn_id,
+                    exc,
+                    exc_info=True,
+                )
             else:
+                # Full diagnostic for the server log; the learner gets calm,
+                # retryable copy and keeps whatever answer already streamed.
                 logger.error("Turn %s failed: %s", turn_id, exc, exc_info=True)
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.ERROR,
-                        source=capability_name,
-                        content=str(exc),
-                        metadata={
-                            "turn_terminal": True,
-                            "status": "failed",
-                            "error_code": resolved_failure_code,
-                            "retryable": resolved_retryable,
-                        },
-                    ),
-                )
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.DONE,
-                        source=capability_name,
-                        metadata={
-                            "status": "failed",
-                            "error_code": resolved_failure_code,
-                            "retryable": resolved_retryable,
-                        },
-                    ),
-                )
                 with contextlib.suppress(Exception):
-                    await self._flush_buffered_events(execution)
-                await self._transition_execution(
-                    execution,
-                    "failed",
-                    str(exc),
-                    failure_code=resolved_failure_code,
-                    retryable=resolved_retryable,
+                    await asyncio.shield(_save_question_if_missing())
+                partial_content = ""
+                with contextlib.suppress(Exception):
+                    partial_content = _persisted_answer()
+                learner_error, failure_code = _learner_failure(
+                    exc,
+                    str(payload.get("language", "en") or "en"),
+                    partial=bool(partial_content.strip()),
                 )
+                from deeptutor.services.llm.turn_recovery import terminal_retryable
+                usage_summary = None
+                with contextlib.suppress(Exception):
+                    usage_summary = _reported_usage()
+                if persisted_ids.get("assistant_message_id") is None and (
+                    partial_content or generated_attachments
+                ):
+                    with contextlib.suppress(Exception):
+                        message_id = await asyncio.shield(
+                            self.store.add_message(
+                                session_id=session_id,
+                                role="assistant",
+                                content=partial_content,
+                                capability=capability_name,
+                                events=[],
+                                attachments=generated_attachments or None,
+                                metadata=(
+                                    {
+                                        **({"resolved_model": resolved_model} if resolved_model else {}),
+                                        **({"usage_summary": usage_summary} if usage_summary else {}),
+                                    }
+                                    or None
+                                ),
+                                **_assistant_parent(),
+                            )
+                        )
+                        persisted_ids["assistant_message_id"] = message_id
+                        with contextlib.suppress(Exception):
+                            await asyncio.shield(self.store.link_turn_message(turn_id, message_id))
+                try:
+                    await self._finish_interrupted_turn(
+                        execution,
+                        status="failed",
+                        error=learner_error,
+                        failure_code=failure_code,
+                        retryable=terminal_retryable(failure_code),
+                        persisted_ids=persisted_ids,
+                        usage_summary=usage_summary,
+                        retry_flags=_terminal_retry_flags(
+                            assistant_events, partial=bool(partial_content.strip()), code=failure_code
+                        ),
+                    )
+                except Exception:
+                    logger.exception("Cannot commit failure for turn %s", turn_id)
         finally:
             resource_scope.close()
             if llm_scope_token is not None and reset_active_llm_selection is not None:

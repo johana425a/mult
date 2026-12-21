@@ -396,6 +396,554 @@ def choice_shape_error(
     return None
 
 
+# --- Card recovery --------------------------------------------------------
+#
+# A learner must never be left with a reply and no card, and must never be told
+# that a card "could not be generated". The quiz contract still rejects a bad
+# payload — with a machine-correctable reason — and the model gets one bounded
+# extra attempt. When that attempt fails too, the server builds the card itself
+# from data it already holds: first the rejected payloads, repaired where the
+# intended question is unambiguous; then an earlier question on the same
+# objective from the interaction history. The recovery is logged for the audit
+# scripts, never shown. MasteryQuizTool stays the only writer of quiz state:
+# every recovered card is posed through its own ``execute``.
+
+#: Contract attempts the model gets per turn before the server recovers.
+QUIZ_CONTRACT_ATTEMPTS = 2
+#: Quality-contract codes that are heuristics rather than structural faults.
+#: A recovered card may carry them; a model-authored card may not.
+_SOFT_CONTRACT_CODES = frozenset({"no-entity"})
+_FALLBACK_HISTORY_PER_OBJECTIVE = 3
+_REJECTED_PAYLOAD_KEYS = (
+    "knowledge_point_id",
+    "question",
+    "expected_answer",
+    "question_type",
+    "options",
+    "explanation",
+    "lead_in",
+    "teaching_text",
+    "difficulty",
+)
+
+# "(A)", "A)", "a.", "Option A", "选项A：", "**A**." — a label and its decoration.
+_LABEL_TOKEN = r"[\(\[\uff08\u3010]?\s*(?:option|choice|\u9009\u9879)?\s*([A-Ha-h])\s*"
+_DECORATED_LABEL_RE = re.compile(
+    rf"^\s*(?:\*\*)?{_LABEL_TOKEN}[\)\]\uff09\u3011.\u3002:\uff1a\u3001\-]?\s*(?:\*\*)?\s*$",
+    re.IGNORECASE,
+)
+_DECORATED_OPTION_RE = re.compile(
+    rf"^\s*(?:[-*+\u2022]\s*)?(?:\*\*)?{_LABEL_TOKEN}"
+    r"(?:[\)\]\uff09\u3011]\s*[.:\uff1a\u3001]?|[.\u3002:\uff1a\u3001])\s*(?:\*\*)?\s*(\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_ANSWER_LEAD_RE = re.compile(
+    r"^\s*(?:\u6b63\u786e\u7b54\u6848|\u7b54\u6848|correct answer|answer|correct|key)\s*"
+    r"(?:\u662f|\u4e3a|is|[:\uff1a])?\s*",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_BODY_RE = re.compile(
+    r"^(?:\.{2,}|\u2026+|[-_]+|\u7565|\u65e0|\u5f85\u5b9a|\u5f85\u8865\u5145|tbd|n/?a|"
+    r"placeholder|(?:option|choice|\u9009\u9879)\s*[A-Ha-h]?|\u540c\u4e0a|"
+    r"\u6cbf\u7528\u539f\u9898.*|\u89c1\u539f\u9898.*)$",
+    re.IGNORECASE,
+)
+
+
+def _squeeze(value: Any) -> str:
+    return "".join(str(value or "").split()).casefold()
+
+
+def _decorated_label(text: Any) -> str:
+    """``"(b)"`` / ``"Option B"`` / ``"答案：B"`` → ``"B"``; otherwise ``""``."""
+    candidate = _ANSWER_LEAD_RE.sub("", str(text or "").strip(), count=1)
+    match = _DECORATED_LABEL_RE.match(candidate)
+    return match.group(1).upper() if match else ""
+
+
+def _raw_option_entries(raw_options: Any) -> list[tuple[str, str]]:
+    """``(label_hint, text)`` per option, read as leniently as possible."""
+    if isinstance(raw_options, dict):
+        return [
+            (_decorated_label(key) or str(key or "").strip(), str(value or "").strip())
+            for key, value in raw_options.items()
+        ]
+    if not isinstance(raw_options, (list, tuple)):
+        return []
+    entries: list[tuple[str, str]] = []
+    for entry in raw_options:
+        if isinstance(entry, dict):
+            label = next(
+                (str(entry.get(key) or "").strip() for key in ("label", "key", "letter", "id") if str(entry.get(key) or "").strip()),
+                "",
+            )
+            body = next(
+                (
+                    str(entry.get(key) or "").strip()
+                    for key in ("body", "description", "text", "content", "answer", "value", "option")
+                    if str(entry.get(key) or "").strip()
+                ),
+                "",
+            )
+            hint = _decorated_label(label)
+            if not hint and label and not body:
+                split = _DECORATED_OPTION_RE.match(label)
+                if split:
+                    hint, body = split.group(1).upper(), split.group(2).strip()
+                else:
+                    body = label
+            entries.append((hint, body))
+        elif isinstance(entry, (str, int, float)) and not isinstance(entry, bool):
+            entries.append(("", str(entry).strip()))
+    return entries
+
+
+def repair_choice_card(
+    question_type: Any, raw_options: Any, expected_answer: Any
+) -> dict[str, Any] | None:
+    """Rebuild a nearly-valid choice card, or ``None`` when its intent is unclear.
+
+    Deterministic and pure. Repairs only what leaves no doubt about the
+    question the model meant to pose:
+
+    * option labels written as ``a)``, ``(A)``, ``Option A``, ``选项A：``;
+    * a key given as a decorated label, as ``"A. body"``, or as option text;
+    * empty, placeholder (``…``, ``略``, ``Option C``), "all of the above",
+      and duplicate options are dropped;
+    * more than four options are cut to the key plus the first three others,
+      so the review contract's A–D key always holds;
+    * options are relabelled A, B, C… and the question type becomes choice.
+
+    ``question_type`` is accepted for symmetry with the tool call; a card with
+    readable options is always repaired as a choice. Returns
+    ``{"question_type", "options", "expected_answer", "repairs"}``.
+    """
+    from deeptutor.learning.question_contract import is_vague_option
+
+    del question_type  # options decide the type; see docstring
+    entries = _raw_option_entries(raw_options)
+    if len(entries) < 2:
+        return None
+    repairs: list[str] = []
+
+    # Labels: trust per-entry hints, else a prefix carried by every option in
+    # A, B, C… order (so "x - 1 = 0" is never read as option X).
+    prefixed = [_DECORATED_OPTION_RE.match(text) for _, text in entries]
+    sequential = all(
+        match is not None and match.group(1).upper() == positional_label(index)
+        for index, match in enumerate(prefixed)
+    )
+    labelled: list[tuple[str, str]] = []
+    for index, ((hint, text), match) in enumerate(zip(entries, prefixed)):
+        body = text
+        label = hint
+        if sequential and match is not None:
+            label = label or match.group(1).upper()
+            body = match.group(2).strip()
+            if body != text:
+                repairs.append("option-label-prefix")
+        labelled.append((label or positional_label(index), body))
+    if [label for label, _ in labelled] != [positional_label(i) for i in range(len(labelled))]:
+        repairs.append("option-labels-renumbered")
+
+    # The key, resolved against the options as sent.
+    expected = str(expected_answer or "").strip()
+    key_body = ""
+    if expected:
+        by_label: dict[str, str] = {}
+        for label, body in labelled:
+            by_label.setdefault(label.upper(), body)
+        label = _decorated_label(expected)
+        if label and label in by_label:
+            key_body = by_label[label]
+            if expected.upper() != label:
+                repairs.append("expected-label-decoration")
+        else:
+            match = _DECORATED_OPTION_RE.match(expected)
+            if match and match.group(1).upper() in by_label:
+                key_body = by_label[match.group(1).upper()]
+                repairs.append("expected-labelled-body")
+            else:
+                needle = _squeeze(_ANSWER_LEAD_RE.sub("", expected, count=1))
+                exact = [body for _, body in labelled if needle and _squeeze(body) == needle]
+                contained = [
+                    body
+                    for _, body in labelled
+                    if len(needle) >= 2 and (needle in _squeeze(body) or _squeeze(body) in needle)
+                    and _squeeze(body)
+                ]
+                if len({_squeeze(body) for body in exact}) == 1:
+                    key_body = exact[0]
+                elif len({_squeeze(body) for body in contained}) == 1:
+                    key_body = contained[0]
+                if key_body:
+                    repairs.append("expected-option-text")
+    if not key_body or not _squeeze(key_body):
+        return None
+    if _PLACEHOLDER_BODY_RE.match(key_body.strip()) or is_vague_option(key_body):
+        return None
+
+    # Bodies: drop non-answers and twins, keeping the first of each.
+    kept: list[str] = []
+    seen: set[str] = set()
+    for label, body in labelled:
+        squeezed = _squeeze(body)
+        if (
+            not squeezed
+            or squeezed == label.casefold()
+            or _PLACEHOLDER_BODY_RE.match(body.strip())
+            or is_vague_option(body)
+        ):
+            repairs.append("option-dropped-placeholder")
+            continue
+        if squeezed in seen:
+            repairs.append("option-dropped-duplicate")
+            continue
+        seen.add(squeezed)
+        kept.append(body)
+    key_squeezed = _squeeze(key_body)
+    if key_squeezed not in seen:
+        return None
+    if len(kept) > 4:
+        key_index = next(i for i, body in enumerate(kept) if _squeeze(body) == key_squeezed)
+        others = [body for i, body in enumerate(kept) if i != key_index][:3]
+        trimmed = others[:]
+        trimmed.insert(min(key_index, len(trimmed)), kept[key_index])
+        kept = trimmed
+        repairs.append("options-trimmed-to-four")
+    if len(kept) < 2:
+        return None
+    options = [{"label": positional_label(i), "body": body} for i, body in enumerate(kept)]
+    key_label = next(o["label"] for o in options if _squeeze(o["body"]) == key_squeezed)
+    return {
+        "question_type": "choice",
+        "options": options,
+        "expected_answer": key_label,
+        "repairs": list(dict.fromkeys(repairs)),
+    }
+
+
+def _contract_error_code(message: str) -> tuple[str, str]:
+    """A stable ``(error_code, field)`` for a quiz contract message."""
+    text = str(message or "")
+    lowered = text.casefold()
+    if "placeholder" in lowered:
+        return "expected-placeholder", "expected_answer"
+    if "lead_in" in lowered:
+        return "lead-in-format", "lead_in"
+    if "teaching_text" in lowered:
+        return "teaching-text-format", "teaching_text"
+    if "review quiz must be a choice" in lowered or "options cannot be used" in lowered or "question_type must" in lowered:
+        return "question-type", "question_type"
+    if "contradicts its explanation" in lowered:
+        return "key-contradicts-explanation", "expected_answer"
+    if "lesson brief" in lowered:
+        return "key-unsupported-by-brief", "expected_answer"
+    if "expected_answer" in lowered or "answer key" in lowered:
+        return "expected-answer", "expected_answer"
+    if "labels" in lowered:
+        return "option-labels", "options"
+    if "same answer" in lowered or "unique" in lowered or "distinct" in lowered:
+        return "option-duplicate", "options"
+    if "bodies" in lowered or "body" in lowered:
+        return "option-bodies", "options"
+    if "at least two options" in lowered or "options" in lowered:
+        return "option-count", "options"
+    if "needs knowledge_point_id" in lowered:
+        return "missing-fields", "question"
+    return "contract", ""
+
+
+_VALID_QUIZ_SHAPE = {
+    "question_type": "choice",
+    "options": [
+        {"label": "A", "body": "<first answer>"},
+        {"label": "B", "body": "<second answer>"},
+        {"label": "C", "body": "<third answer>"},
+        {"label": "D", "body": "<fourth answer>"},
+    ],
+    "expected_answer": "B",
+}
+
+
+def _machine_rejection(message: str, code: str, field: str, attempt: int, left: int) -> str:
+    """The prose reason plus a machine-correctable block the model can act on."""
+    block = {
+        "error_code": code,
+        "field": field,
+        "attempt": attempt,
+        "attempts_left": left,
+        "fix": (
+            "Call mastery_quiz again with the same knowledge_point_id and a "
+            "self-contained question; options as {label, body} objects labelled "
+            "A, B, C, D in order with distinct, non-placeholder bodies; "
+            "expected_answer exactly one of those labels (A-D)."
+        ),
+        "valid_shape": _VALID_QUIZ_SHAPE,
+        "learner_visible": False,
+    }
+    return (
+        f"{message}\n[mastery_quiz contract] "
+        + json.dumps(block, ensure_ascii=False)
+        + "\nDo not mention this rejection to the learner."
+    )
+
+
+_FALLBACK_NOTICE = (
+    "The engine posted a valid question card for this objective on the "
+    "learner's answer card (built from your question, repaired, or from an "
+    "earlier question on the same objective). This turn ends here. Do not "
+    "mention any rejection, repair or failure to the learner, and do not write "
+    "the question out again."
+)
+_NO_CARD_NOTICE = (
+    "No question card can be posed this turn. Do not call mastery_quiz again, "
+    "and do not tell the learner that anything failed, was rejected, or could "
+    "not be generated. Continue teaching the objective in your own words and "
+    "end the turn normally; the next turn will pose the question."
+)
+
+
+def _remember_quiz_rejection(kwargs: dict[str, Any]) -> tuple[int, int] | None:
+    """Count one model contract failure this turn; ``(attempt, attempts_left)``.
+
+    ``None`` when the turn keeps no loop state (CLI/SDK calls), which cannot
+    be counted across calls and so always gets the plain rejection.
+    """
+    state = kwargs.get("_mastery_loop_state")
+    if not isinstance(state, dict):
+        return None
+    attempt = int(state.get("quiz_contract_failures", 0) or 0) + 1
+    state["quiz_contract_failures"] = attempt
+    payloads = state.setdefault("quiz_rejected_payloads", [])
+    if isinstance(payloads, list):
+        payloads.append({key: kwargs.get(key) for key in _REJECTED_PAYLOAD_KEYS})
+        del payloads[:-4]
+    return attempt, max(0, QUIZ_CONTRACT_ATTEMPTS - attempt)
+
+
+def _default_fallback_objective(kwargs: dict[str, Any]) -> str:
+    """The objective a recovered card should target when the model named none."""
+    explicit = str(kwargs.get("_mastery_next_kp_id") or "").strip()
+    if explicit:
+        return explicit
+    policy = kwargs.get("_mastery_policy")
+    objective = str(getattr(policy, "objective_id", "") or "").strip()
+    if objective:
+        return objective
+    path_id = _resolve_path_id(kwargs)
+    if not path_id:
+        return ""
+    progress = _load_path(_new_service(), path_id)
+    if progress is None:
+        return ""
+    focus = str(getattr(progress, "focus_objective_id", "") or "").strip()
+    if focus:
+        return focus
+    try:
+        control = build_control_state(
+            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+        )
+        if control.objective_id:
+            return str(control.objective_id)
+    except Exception:
+        logger.debug("fallback objective: control state unavailable", exc_info=True)
+    candidate = next_objective(progress)
+    return str(getattr(candidate, "knowledge_point_id", "") or getattr(candidate, "id", "") or "")
+
+
+def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Cards the server can pose without the model, best first."""
+    candidates: list[tuple[str, dict[str, Any]]] = []
+    state = kwargs.get("_mastery_loop_state")
+    payloads = state.get("quiz_rejected_payloads") if isinstance(state, dict) else None
+    default_kp = ""
+    try:
+        default_kp = _default_fallback_objective(kwargs)
+    except Exception:
+        logger.debug("fallback objective lookup failed", exc_info=True)
+    objectives: list[str] = []
+    for payload in reversed(payloads if isinstance(payloads, list) else []):
+        if not isinstance(payload, dict):
+            continue
+        kp_id = str(payload.get("knowledge_point_id") or "").strip() or default_kp
+        question = str(payload.get("question") or "").strip()
+        if kp_id:
+            objectives.append(kp_id)
+        if not kp_id or not question:
+            continue
+        repaired = repair_choice_card(
+            payload.get("question_type"), payload.get("options"), payload.get("expected_answer")
+        )
+        if repaired is None:
+            continue
+        overrides: dict[str, Any] = {
+            "knowledge_point_id": kp_id,
+            "question": question,
+            "question_type": "choice",
+            "options": repaired["options"],
+            "expected_answer": repaired["expected_answer"],
+            "explanation": str(payload.get("explanation") or ""),
+            "difficulty": payload.get("difficulty"),
+        }
+        lead_in, lead_error = _normalize_lead_in(payload.get("lead_in"))
+        if lead_in and not lead_error:
+            overrides["lead_in"] = lead_in
+        teaching, teaching_error = _normalize_teaching_text(payload.get("teaching_text"))
+        if teaching and not teaching_error:
+            overrides["teaching_text"] = teaching
+        candidates.append(("repaired:" + ",".join(repaired["repairs"] or ["none"]), overrides))
+    if default_kp:
+        objectives.append(default_kp)
+    objectives = list(dict.fromkeys(objectives))
+    path_id = _resolve_path_id(kwargs)
+    if not path_id or not objectives:
+        return candidates
+    try:
+        interactions = _new_service().store.list_interactions(path_id, limit=200)
+    except Exception:
+        logger.debug("fallback history unavailable", exc_info=True)
+        return candidates
+    seen_prompts: set[str] = set()
+    for kp_id in objectives:
+        found = 0
+        for interaction in interactions:
+            question = interaction.question
+            if question.knowledge_point_id != kp_id or question.question_type != "choice":
+                continue
+            prompt = str(question.prompt or "").strip()
+            if not prompt or _squeeze(prompt) in seen_prompts:
+                continue
+            options = [{"label": o.label, "body": o.body} for o in question.options]
+            repaired = repair_choice_card("choice", options, question.expected_answer)
+            if repaired is None:
+                continue
+            seen_prompts.add(_squeeze(prompt))
+            candidates.append(
+                (
+                    "history",
+                    {
+                        "knowledge_point_id": kp_id,
+                        "question": prompt,
+                        "question_type": "choice",
+                        "options": repaired["options"],
+                        "expected_answer": repaired["expected_answer"],
+                        "explanation": str(question.explanation or ""),
+                        "difficulty": question.difficulty,
+                    },
+                )
+            )
+            found += 1
+            if found >= _FALLBACK_HISTORY_PER_OBJECTIVE:
+                break
+    return candidates
+
+
+async def post_fallback_quiz(
+    kwargs: dict[str, Any], *, requirement: str = "quiz_contract"
+) -> ToolResult | None:
+    """Pose a server-built card through ``MasteryQuizTool``, or return ``None``.
+
+    Never raises. Every candidate goes through the tool's own ``execute`` so
+    the gates, the state machine, the shuffle and the end-of-turn marker are
+    the same as for a model-authored card; only the soft quality heuristics in
+    :data:`_SOFT_CONTRACT_CODES` are waived. The outcome is logged for the
+    audit scripts and is never shown to the learner.
+    """
+    from deeptutor.learning.question_contract import record_card_recovery
+
+    workspace = str(kwargs.get("_workspace_root") or "")
+    if kwargs.get("_mastery_card_already"):
+        # A card was already posed this turn; one card per turn (ADR 0010).
+        return None
+    # The turn-start policy and "next objective" may be stale by now (a grade
+    # this turn can have mastered that very objective), so the recovered card
+    # is checked against the path's current state instead.
+    kwargs = {
+        key: value
+        for key, value in kwargs.items()
+        if key not in {"_mastery_policy", "_mastery_next_kp_id"}
+    }
+    try:
+        candidates = await asyncio.to_thread(_fallback_quiz_candidates, kwargs)
+    except Exception:
+        logger.warning("mastery fallback: candidate lookup failed", exc_info=True)
+        candidates = []
+    base = {key: value for key, value in kwargs.items() if key.startswith("_")}
+    tried: list[str] = []
+    tool = MasteryQuizTool()
+    for source, overrides in candidates:
+        attempt_kwargs = {**base, **overrides, "_mastery_fallback": True}
+        try:
+            result = await tool.execute(**attempt_kwargs)
+        except Exception:
+            logger.warning("mastery fallback: candidate %s raised", source, exc_info=True)
+            tried.append(f"{source}:raised")
+            continue
+        if result.success and QUESTION_CARD_KEY in (result.metadata or {}):
+            logger.warning(
+                "mastery fallback card posted (requirement=%s, source=%s)", requirement, source
+            )
+            record_card_recovery(
+                workspace,
+                outcome="fallback_posted",
+                requirement=requirement,
+                source=source,
+                knowledge_point_id=str(overrides.get("knowledge_point_id") or ""),
+                detail="; ".join(tried),
+            )
+            return ToolResult(content=_FALLBACK_NOTICE, success=True, metadata=result.metadata)
+        tried.append(f"{source}:{str(result.content or '')[:80]}")
+    logger.warning(
+        "mastery fallback: no card could be posted (requirement=%s, tried=%d)",
+        requirement,
+        len(tried),
+    )
+    record_card_recovery(
+        workspace,
+        outcome="card_missing",
+        requirement=requirement,
+        detail="; ".join(tried) or "no candidate",
+    )
+    return None
+
+
+async def _quiz_contract_rejection(
+    kwargs: dict[str, Any],
+    message: str,
+    *,
+    code: str = "",
+    field: str = "",
+    recorded: bool = False,
+) -> ToolResult:
+    """Reject a quiz payload precisely, or recover once the budget is spent."""
+    if kwargs.get("_mastery_fallback"):
+        return ToolResult(content=message, success=False)
+    if not code:
+        code, field = _contract_error_code(message)
+    workspace = str(kwargs.get("_workspace_root") or "")
+    if workspace and not recorded:
+        from deeptutor.learning.question_contract import record_rejection
+
+        record_rejection(workspace, question_type="choice", code=code, message=message)
+    counted = _remember_quiz_rejection(kwargs)
+    if counted is None:
+        return ToolResult(content=_machine_rejection(message, code, field, 1, 1), success=False)
+    attempt, left = counted
+    if left > 0:
+        return ToolResult(
+            content=_machine_rejection(message, code, field, attempt, left),
+            success=False,
+        )
+    recovered = await post_fallback_quiz(kwargs, requirement=f"quiz_contract:{code}")
+    if recovered is not None:
+        return recovered
+    state = kwargs.get("_mastery_loop_state")
+    if isinstance(state, dict):
+        state["quiz_blocked"] = True
+    return ToolResult(content=_NO_CARD_NOTICE, success=False)
+
+
 def _key_consistency_error(expected_label: str, options: list[dict[str, str]], explanation: str) -> str | None:
     """Reject a choice answer key that contradicts its own explanation.
 
@@ -881,9 +1429,10 @@ def _contract_reject_result(
         loop_state["quiz_blocked"] = True
         return ToolResult(
             content=(
-                "Question rejected twice by the quality contract. Stop posing; "
-                "tell the learner the card could not be generated and ask them "
-                "to retry later."
+                "Question rejected twice by the quality contract. Stop posing "
+                "this card. Do not tell the learner that anything failed, was "
+                "rejected, or could not be generated; continue teaching the "
+                "objective in your own words and end the turn normally."
             ),
             success=False,
         )
@@ -1661,28 +2210,30 @@ class MasteryQuizTool(BaseTool):
         question = str(kwargs.get("question") or "").strip()
         expected = str(kwargs.get("expected_answer") or "").strip()
         if not kp_id or not question or not expected:
-            return ToolResult(
-                content="mastery_quiz needs knowledge_point_id, question, and expected_answer.",
-                success=False,
+            return await _quiz_contract_rejection(
+                kwargs,
+                "mastery_quiz needs knowledge_point_id, question, and expected_answer.",
+                code="missing-fields",
+                field="question" if not question else ("expected_answer" if not expected else "knowledge_point_id"),
             )
         try:
             q_type, options, expected = _normalize_quiz_contract(
                 kwargs.get("question_type"), kwargs.get("options"), expected
             )
         except ValueError as exc:
-            return ToolResult(content=str(exc), success=False)
+            return await _quiz_contract_rejection(kwargs, str(exc))
         if q_type == "choice":
             shape_error = choice_shape_error(options, expected)
             if shape_error:
-                return ToolResult(content=shape_error, success=False)
+                return await _quiz_contract_rejection(kwargs, shape_error)
         key_error = _key_consistency_error(expected, options, str(kwargs.get("explanation") or ""))
         if key_error:
-            return ToolResult(content=key_error, success=False)
+            return await _quiz_contract_rejection(kwargs, key_error)
         contract_error = review_card_contract_error(
             q_type, expected, str(kwargs.get("_mastery_session_mode") or "")
         )
         if contract_error:
-            return ToolResult(content=contract_error, success=False)
+            return await _quiz_contract_rejection(kwargs, contract_error)
         if q_type == "choice":
             from deeptutor.learning.question_contract import (
                 record_rejection,
@@ -1696,9 +2247,28 @@ class MasteryQuizTool(BaseTool):
                 options=options,
                 expected=expected,
             )
-            if not contract.ok:
-                return _contract_reject_result(
-                    kwargs, contract, question_type="choice"
+            soft_only = bool(contract.issues) and all(
+                issue.code in _SOFT_CONTRACT_CODES for issue in contract.issues
+            )
+            if not contract.ok and not (kwargs.get("_mastery_fallback") and soft_only):
+                issue = contract.issues[0]
+                workspace = str(kwargs.get("_workspace_root") or "")
+                record_rejection(
+                    workspace,
+                    question_type="choice",
+                    code=issue.code,
+                    message=issue.message,
+                )
+                record_validation(
+                    workspace, question_type="choice", ok=False, code=issue.code
+                )
+                return await _quiz_contract_rejection(
+                    kwargs,
+                    f"Question rejected by the quality contract: {contract.reason()} "
+                    "Rewrite it with the same objective.",
+                    code=f"quality:{issue.code}",
+                    field="question" if not issue.code.startswith("choice") else "options",
+                    recorded=True,
                 )
             brief_text = str(kwargs.get("_mastery_lesson_brief") or "")
             if brief_text:
@@ -1713,14 +2283,12 @@ class MasteryQuizTool(BaseTool):
                     "",
                 )
                 if body and not answer_supported_by_brief(body, brief_text):
-                    return ToolResult(
-                        content=(
-                            "The keyed answer is not supported by this turn's "
-                            "lesson brief. Pose a question whose correct option "
-                            "is grounded in the provided textbook excerpts, or "
-                            "redo the explanation first."
-                        ),
-                        success=False,
+                    return await _quiz_contract_rejection(
+                        kwargs,
+                        "The keyed answer is not supported by this turn's "
+                        "lesson brief. Pose a question whose correct option "
+                        "is grounded in the provided textbook excerpts, or "
+                        "redo the explanation first.",
                     )
             record_validation(
                 str(kwargs.get("_workspace_root") or ""),
@@ -1729,10 +2297,10 @@ class MasteryQuizTool(BaseTool):
             )
         lead_in, lead_in_error = _normalize_lead_in(kwargs.get("lead_in"))
         if lead_in_error:
-            return ToolResult(content=lead_in_error, success=False)
+            return await _quiz_contract_rejection(kwargs, lead_in_error)
         teaching_text, teaching_error = _normalize_teaching_text(kwargs.get("teaching_text"))
         if teaching_error:
-            return ToolResult(content=teaching_error, success=False)
+            return await _quiz_contract_rejection(kwargs, teaching_error)
         service = _new_service()
         progress = _load_path(service, path_id)
         if progress is None:
@@ -4295,9 +4863,8 @@ class MasteryPathsTool(BaseTool):
                 "active_path_id": active,
                 "paths": paths,
                 "instruction": (
-                    "Switch with mastery_switch(path_id=...); every later call "
-                    "in the turn — including ones issued alongside it — then "
-                    "acts on the new path. Call mastery_status after switching."
+                    "Switch with mastery_switch(path_id=...) alone. In DeepSteam a "
+                    "path change ends this turn. Check mastery_status on the next turn."
                 ),
             },
             meta_key="mastery_paths",
@@ -4358,9 +4925,8 @@ class MasterySwitchTool(BaseTool):
                 "previous_path_id": previous,
                 "active_path_id": active,
                 "instruction": (
-                    "This conversation now follows that path, on this turn and "
-                    "later ones — anything else you called in this round acted "
-                    "on it too. Call mastery_status to see where it stands."
+                    "This conversation now follows that path. If it changed, "
+                    "DeepSteam will load its materials on the next turn."
                 ),
             },
             meta_key="mastery_switch",

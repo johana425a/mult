@@ -1,23 +1,14 @@
-# HANDOFF — mastery hardening, 2026-12-12
+# 引き継ぎ資料（HANDOFF）　習熟度学習の強化、2026年12月12日
 
-This repository is the source checkout for the DeepSteam / DeepTutor work.
-This document records the handoff for the next maintainer.
+この文書には、習熟度学習の保守に必要な実装状況、検証手順、引き継ぎ時点の課題を記載します。
 
-## Branch state at handoff
+## 対象範囲
 
-```text
-branch: main
-remote: https://github.com/johana425a/mult
-last local commit before handoff: e85b2185 Serialize the browser card audit
-```
+この記録は `main` ブランチに統合した習熟度学習の変更を対象にしています。検証用の実行環境とデータベースは各自で用意してください。
 
-The runtime, user data, test databases, reports, and installer artifacts were
-never committed and are not part of this repository.
+## 修正していた内容
 
-## What was being fixed
-
-The work converged the Guided Learning / mastery path from a chat-first agent
-surface into a learning system with explicit contracts:
+この作業では、ガイド付き学習（Guided Learning）と習熟度の学習経路を、会話を中心としたエージェントの画面から、明示的な取り決めを持つ学習システムへとまとめました。
 
 ```text
 P0 single source of truth
@@ -28,7 +19,7 @@ P4 contract / integration / browser / fault-injection tests
 P5 observation: card drift, failure taxonomy, one-command health check
 ```
 
-## Decisions (ADRs)
+## 決定事項（ADR）
 
 ```text
 docs/adr-0010-mastery-journey-state-machine.md
@@ -39,17 +30,17 @@ docs/adr-0014-schema-version.md
 docs/adr-0015-submission-replay.md
 ```
 
-Read these before changing the mastery surface. The short version:
+習熟度学習の画面を変更する前に、これらを読んでください。要点は次のとおりです。
 
-- the journey is one explicit state machine;
-- the snapshot owns the open card, `turn_events` only renders history;
-- legacy non-choice review cards are retired on the next explicit action;
-- schema state is the `mastery_schema_migrations` ledger;
-- a submission id replay returns the original turn; failed/cancelled may retry.
+- 学習の流れは、明示的な一つの状態機械です。
+- 開いているカードはスナップショットが担当し、`turn_events` は履歴の表示だけを行います。
+- 選択式でない旧形式の復習カードは、次の明示的な操作で廃止します。
+- スキーマの状態は `mastery_schema_migrations` の記録台帳で管理します。
+- 同じ送信 ID の再送には元のターンを返します。失敗または取り消しになったターンは再試行できます。
 
-## Key implementation points
+## 実装の要点
 
-### Open card
+### 開いているカード
 
 ```text
 MasteryStudy passes pendingQuestion.question_id to ChatMessageList
@@ -57,11 +48,9 @@ ChatMessageList suppresses the event card with the same id
 MasteryStudy renders the snapshot card (data-testid=mastery-pending-fallback)
 ```
 
-The fallback card carries `data-mastery-question-id`; the
-`pendingAlreadyRendered` query excludes the fallback itself so it cannot hide
-its own card.
+代替のカードは `data-mastery-question-id` を持ちます。`pendingAlreadyRendered` のクエリは代替のカード自身を対象から外すため、代替のカードが自分自身を隠してしまうことはありません。
 
-### Content contract
+### 内容の取り決め
 
 ```text
 review mode requires question_type=choice
@@ -70,10 +59,9 @@ expected_answer must be a single A-D label present in the option labels
 placeholders are rejected
 ```
 
-Implemented in `capabilities/mastery/tools.py`:
-`review_card_contract_error`, `choice_shape_error`.
+`capabilities/mastery/tools.py` の `review_card_contract_error` と `choice_shape_error` で実装しています。
 
-### Submission idempotency
+### 送信の冪等性
 
 ```text
 masteryAnswer / masterySkip now receive a client_submission_id
@@ -83,15 +71,15 @@ BEGIN IMMEDIATE + busy_timeout serializes the reserve
 failed/cancelled turns may start a new turn; completed/running replay returns it
 ```
 
-### Legacy cards
+### 旧形式のカード
 
 ```text
 review + non-choice pending gets invalid_reason=legacy_non_choice_review_card
-UI shows "这张复习卡是旧格式，不能作答。 [跳过并重卡并继续]"
+UI shows an explanation and offers to skip and request a new card.
 skip?mode=review resets control_state to review_due in the same transaction
 ```
 
-## Maintenance scripts
+## 保守用のスクリプト
 
 ```text
 scripts/verify_runtime_identity.py   module path, hashes, frontend build, schema ledger
@@ -101,15 +89,9 @@ scripts/audit_attempt_idempotency.py orphan reservations, duplicate attempts
 scripts/mastery_health.py            one command for tests + identity + audits
 ```
 
-Run from the repository root with the packaged runtime Python:
+検証用のアプリと使い捨ての作業スペースを用意し、リポジトリのルートから実行します。[保守手順書](docs/mastery-maintenance.md) の冒頭に、同梱の Python と検証用データベースを指定するコマンドがあります。
 
-```powershell
-& "<DeepSteam>\runtime\python\python.exe" scripts\mastery_health.py `
-  --db "<workspace>\.deeptutor\data\user\workspace\learning\mastery\mastery.sqlite3" `
-  --history "<workspace>\.deeptutor\data\user\chat_history.db"
-```
-
-At handoff the health check passed:
+引き継ぎ時点で、状態の確認は次のとおり合格しました。
 
 ```text
 control tests                49
@@ -120,34 +102,33 @@ idempotency                  PASS
 failure taxonomy             PASS
 ```
 
-## Browser checks
+## ブラウザーでの確認
 
 ```text
 tests/mastery-card.audit.ts
 ```
 
-Requires a live session with an open card:
+テスト用セッションで回答待ちのカードを開きます。依存パッケージを準備した後、リポジトリのルートで次のコマンドを実行します。
 
 ```powershell
-$env:MASTERY_AUDIT_URL="http://127.0.0.1:3792/learning/mastery/<path>/sessions/<session>?dt_workspace=<ws>"
-npx playwright test tests/mastery-card.audit.ts --project=ui-audit
+$env:MASTERY_AUDIT_URL = Read-Host "検証用セッションのローカル URL"
+Push-Location -LiteralPath ".\upstream\DeepTutor\web"
+try {
+    node .\node_modules\@playwright\test\cli.js test tests/mastery-card.audit.ts --project=ui-audit
+} finally { Pop-Location }
 ```
 
-Verified at handoff: the snapshot card stays visible for 10 seconds and the
-current question id appears once.
+引き継ぎ時点で、スナップショットのカードが 10 秒間表示され続け、現在の質問 ID が一度だけ現れることを確認しました。
 
-## Known issues / residual risk
+## 既知の問題と残っているリスク
 
 ```text
 1. A model that fails the question contract twice can end a turn without a card.
    The learner sees a reply with no question. A user-visible retry closure is
    still missing.
-2. provider_rejected can still happen; the UI shows a localized message and retry is
-   disabled, but the turn is lost.
-3. Historical orphan reservations exist in workspaces.
-   They do not block use; audit reports them.
-4. Manual verification can change learning state and preferences.
-   Use a disposable workspace for each run.
+2. provider_rejected の後で再試行できず、処理が中断することがありました。
+3. 監査では、ターンにひも付いていない過去の予約を報告します。既存の予約は動作を妨げません。
+4. 手動検証によって学習状態や設定が変わる場合があります。検証には使い捨ての作業スペースを使用してください。
 5. HTTP/WebSocket concurrent replay was not exercised. Service-level replay,
    concurrency, cross-connection reserve, live lease, expired lease, CAS loss,
    soft-delete and double-click were covered by unit/integration/manual tests.
@@ -156,13 +137,11 @@ current question id appears once.
    obtained by the error-test subagent instead.
 ```
 
-## Test data policy
+## テストデータの方針
 
-No `chat_history.db`, `mastery.sqlite3`, workspace content, reports, screenshots,
-installer ZIPs, model settings, or credentials were committed. Prepare a
-disposable workspace before running the audits.
+監査用の作業スペースには合成データを使ってください。会話履歴、学習データベース、作業スペースの内容、報告書、スクリーンショット、モデル設定、認証情報は公開対象に含めません。
 
-## Verification contract for future work
+## 今後の作業の検証の取り決め
 
 ```text
 PASS / FAIL / NOT RUN / BLOCKED only
@@ -173,16 +152,7 @@ raw i18n keys or raw provider errors shown to the learner are FAIL
 NOT RUN is never PASS
 ```
 
-## Cleanup performed at handoff
-
-```text
-removed the accidental "=ro" file
-added this HANDOFF.md
-committed all intended source/docs/tests
-pushed main to origin
-```
-
-If the repository is resumed, start with:
+## 保守を再開するときの参照先
 
 ```text
 docs/mastery-index.md
@@ -190,3 +160,12 @@ docs/mastery-maintenance.md
 docs/adr-0010..0015
 scripts/mastery_health.py
 ```
+
+## 2026年12月21日の更新（r11.7）
+
+上記の既知の問題 1 と 2 には、ソースで対処しました。
+
+1. 質問の取り決めに二度違反したモデルが、カードのないままターンを終えることはなくなりました。`post_fallback_quiz` がカードを修復するか以前のカードを再利用し、`settle_finish` がそれを届けます（`capabilities/mastery/loop.py`、`tools.py`。テストは `tests/r11/test_mastery_card_recovery.py`）。
+2. `provider_rejected` の場合は修復した内容で一度だけ再試行し、それでも失敗した場合は落ち着いた文言を表示して、再試行できる状態でターンを終えます（`services/llm/turn_recovery.py`、`tests/test_turn_recovery.py`）。
+
+どちらも固定データの段階での証拠にとどまります。インストール済みのバンドル、実際の接続先、ブラウザーでの一連の操作については、引き続き `error-test` による受け入れの実行が必要です。

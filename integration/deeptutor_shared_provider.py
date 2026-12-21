@@ -133,8 +133,15 @@ def install_routes(app, root=None, token_loader=None, resolver=None,
     @app.get('/api/contest/internal/workspaces')
     async def shared_workspace_catalog(request: Request):
         authenticate(request)
+        def read_catalog():
+            # Harness checks this before starting a turn and again before tools.
+            # The migration worker reads its own catalog directly, not via HTTP.
+            service = workspace_service()
+            service.assert_available()
+            return service.list_workspaces(include_previous_paths=True)
+
         try:
-            return {'workspaces': await asyncio.to_thread(lambda: workspace_service().list_workspaces())}
+            return {'workspaces': await asyncio.to_thread(read_catalog)}
         except Exception:
             raise HTTPException(409, {'code': 'workspace_catalog_unavailable',
                 'message': 'The workspace directory is temporarily unavailable. Retry shortly.'}) from None

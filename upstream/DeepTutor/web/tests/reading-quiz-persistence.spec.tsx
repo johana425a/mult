@@ -80,7 +80,7 @@ it("keeps a failed answer retryable without showing a successful grade", async (
   fireEvent.click(await screen.findByRole("button", { name: "Quiz me" }));
   const answer = await screen.findByRole("button", { name: "B. Atlantic" });
   fireEvent.click(answer);
-  await waitFor(() => expect(onError).toHaveBeenCalledWith("Save failed"));
+  await waitFor(() => expect(onError).toHaveBeenCalledWith("This wasn't saved just now; your changes are still here. Try saving again."));
   expect(screen.queryByText("Correct")).not.toBeInTheDocument();
   expect(answer).toHaveAttribute("aria-pressed", "false");
   expect(answer).not.toBeDisabled();

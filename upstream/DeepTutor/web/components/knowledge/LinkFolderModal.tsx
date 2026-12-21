@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { FolderSync } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -41,7 +42,7 @@ export default function LinkFolderModal({
       await onSubmit(value);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSubmitting(false);
     }

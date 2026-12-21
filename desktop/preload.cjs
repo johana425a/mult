@@ -109,10 +109,11 @@ function renderStartupServices() {
   }
   const phase = document.getElementById('startup-phase-label');
   if (phase && startupStage === 'starting') phase.textContent = `准备中 · ${ready}/${names.length}`;
-  if (startupDetailTimer === null && !failed && !servicesDone && !startupMotionQuery?.matches) {
+  const rotate = startupTipsReady && !document.hidden && !failed && !servicesDone && !startupMotionQuery?.matches;
+  if (startupDetailTimer === null && rotate) {
     startupDetailTimer = window.setInterval(() => { startupDetailTick += 1; renderStartupServices(); }, 2600);
   }
-  if (startupDetailTimer !== null && (failed || servicesDone)) { window.clearInterval(startupDetailTimer); startupDetailTimer = null; }
+  if (startupDetailTimer !== null && !rotate) { window.clearInterval(startupDetailTimer); startupDetailTimer = null; }
 }
 ipcRenderer.on('deepsteam:startup-services', (_event, states) => {
   if (!states || typeof states !== 'object') return;
@@ -133,10 +134,15 @@ window.addEventListener('DOMContentLoaded', () => {
   if (!isStartupDocument()) return;
   startupTipsReady = true;
   startupMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
-  startupMotionQuery?.addEventListener('change', updateStartupTips);
-  document.addEventListener('visibilitychange', updateStartupTips);
-  window.addEventListener('pagehide', stopStartupTips, { once: true });
-  updateStartupTips();
+  const updateTimers = () => { updateStartupTips(); renderStartupServices(); };
+  startupMotionQuery?.addEventListener('change', updateTimers);
+  document.addEventListener('visibilitychange', updateTimers);
+  window.addEventListener('pagehide', () => {
+    startupTipsReady = false;
+    stopStartupTips();
+    renderStartupServices();
+  }, { once: true });
+  updateTimers();
   const retry = document.getElementById('startup-retry');
   const logs = document.getElementById('startup-logs');
   retry?.addEventListener('click', async () => {

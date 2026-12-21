@@ -1,14 +1,12 @@
-# ADR 0009: micro-drill coverage queue
+# ADR 0009：ポイント別の補習を順番に網羅するキュー
 
-## Context
+## 背景
 
-A qualitative answer can miss several rubric points. The assess card exposes
-`drill_point` (singular); “只补这个错点” therefore drills one point and leaves
-the rest unaddressed with no progress record.
+記述式の回答では、採点基準の複数のポイントを取りこぼすことがあります。評価カードが公開するのは `drill_point`（単数）だけです。そのため、一つの誤答に絞る機能では一つのポイントだけを練習し、残りのポイントは対応されないまま、進捗の記録も残りませんでした。
 
-## Decision
+## 決定
 
-`mastery_assess` writes every wrong/partial rubric point into a durable queue:
+`mastery_assess` は、誤答または部分正解となった採点基準のポイントをすべて、永続的なキューに書き込みます。
 
 ```text
 micro_drill_queue: [
@@ -16,27 +14,22 @@ micro_drill_queue: [
 ]
 ```
 
-The queue lives in `LearningProgress`; it is practice state, not mastery state.
+キューは `LearningProgress` に保存します。これは練習の状態であり、習熟度の状態ではありません。
 
-- `mastery_micro_drill` takes the first uncovered point and returns one practice
-  card.
-- `mastery_micro_drill_result` marks that point covered; it must not write
-  mastery, pending, focus, or review.
-- The card shows `1/N`; after the last point it shows a coverage summary.
-- Priority order: definition/concept, mechanism/causality, calculation,
-  expression/omission.
-- Legacy `drill_point` / `drill_question` stay readable; they seed a one-item
-  queue when the new list is absent.
+- `mastery_micro_drill` は、まだ網羅していない最初のポイントを取り出し、練習カードを一枚返します。
+- `mastery_micro_drill_result` は、そのポイントを網羅済みにします。習熟度、保留中の質問、フォーカス、復習の情報を書き込んではいけません。
+- カードには `1/N` を表示し、最後のポイントの後には網羅の結果をまとめて表示します。
+- 優先順位は、定義・概念、仕組み・因果関係、計算、表現・記述漏れの順です。
+- 旧形式の `drill_point` と `drill_question` は引き続き読み取れます。新しい一覧がない場合は、これらから 1 件だけのキューを作成します。
 
-## Consequences
+## 影響
 
-- Coverage is explicit and resumable across turns.
-- One card per turn remains the rule; the queue advances instead of batching.
-- A future migration can drop `drill_point` once old state ages out.
+- どこまで網羅したかが明確になり、ターンをまたいで再開できます。
+- 1 ターンにカード 1 枚という規則は変わりません。複数をまとめて出すのではなく、キューを進めます。
+- 古い状態が使われなくなった後、将来の移行で `drill_point` を削除できます。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- Put several questions in one card: one submit button, poor mobile layout, no
-  per-point state.
-- Let the model choose a point each turn: it can repeat or skip.
-- Store the queue in loop state: it disappears at turn end.
+- 一枚のカードに複数の問題を入れる案：送信ボタンが一つしかなく、スマートフォンでのレイアウトが悪くなり、ポイントごとの状態も持てません。
+- 毎ターン、モデルにポイントを選ばせる案：同じポイントを繰り返したり、飛ばしたりする可能性があります。
+- キューをループの状態に保存する案：ターンの終わりに消えてしまいます。

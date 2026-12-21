@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
@@ -487,7 +488,7 @@ export default function CreateKbModal({
       });
       setProbe(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setProbing(false);
     }
@@ -508,7 +509,7 @@ export default function CreateKbModal({
       });
       setServerProbe(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setServerProbing(false);
     }
@@ -533,7 +534,7 @@ export default function CreateKbModal({
       });
       setWeKnoraProbe(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setWeKnoraProbing(false);
     }
@@ -595,7 +596,7 @@ export default function CreateKbModal({
       }
       handleClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSubmitting(false);
     }

@@ -5,6 +5,7 @@ import { masterySessionRoute as existingMasterySessionRoute } from "@/lib/learni
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { LearnerFacingError, learnerErrorText } from "@/lib/learner-failure";
 
 import {
   useChatStateAdapter,
@@ -48,7 +49,7 @@ export function useMasteryStudySession(
   requestedMode: MasteryMode = "study",
 ) {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     state,
     newSession,
@@ -89,11 +90,8 @@ export function useMasteryStudySession(
       })
       .catch((reason: unknown) => {
         if (!active) return;
-        setTopicError(
-          reason instanceof Error
-            ? reason.message
-            : t("The learning map could not be loaded"),
-        );
+        // Never show the transport's text (HTTP details, English logs).
+        setTopicError(t("The learning map could not be loaded"));
       });
     return () => {
       active = false;
@@ -192,7 +190,7 @@ export function useMasteryStudySession(
             (candidate) => candidate.session_id === routeSessionId,
           )
         ) {
-          throw new Error(
+          throw new LearnerFacingError(
             t(
               "This session belongs to a different topic. Open a session from this topic instead.",
             ),
@@ -222,10 +220,7 @@ export function useMasteryStudySession(
         if (controller.signal.aborted) return;
         setSessionResolution({
           routeKey,
-          error:
-            reason instanceof Error
-              ? reason.message
-              : t("This learning session could not be opened"),
+          error: learnerErrorText(reason, "session_open", i18n?.language),
         });
       });
   }, [

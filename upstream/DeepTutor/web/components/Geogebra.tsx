@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -189,7 +190,8 @@ const Geogebra: React.FC<GeogebraProps> = ({
         applet.inject(containerIdRef.current);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          console.warn("GeoGebra load failed:", err);
+          setError(calmActionError(err, "load"));
           setLoading(false);
         }
       }
@@ -215,15 +217,15 @@ const Geogebra: React.FC<GeogebraProps> = ({
         </div>
       ) : null}
       {error ? (
-        <div className="p-4 text-sm text-[var(--destructive,#dc2626)]">
-          {t("Failed to load GeoGebra")}: {error}
+        <div className="p-4 text-sm text-[var(--muted-foreground)]">
+          {error}
         </div>
       ) : (
         <>
           {commandErrors.length > 0 ? (
             <div
-              role="alert"
-              className="border-b border-[var(--border)] bg-[var(--destructive,#dc2626)]/5 px-3 py-2 text-[12px] leading-relaxed text-[var(--destructive,#dc2626)]"
+              role="status"
+              className="border-b border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2 text-[12px] leading-relaxed text-[var(--muted-foreground)]"
             >
               <span className="font-medium">
                 {t("GeoGebra rejected {{count}} command(s)", {

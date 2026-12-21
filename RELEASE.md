@@ -1,79 +1,48 @@
-# DeepSteam r11.6.8 settings source update
+# DeepSteam デスクトップ版　2026年12月21日の統合更新（r11.7）
 
-Source version: `2026.10.19-r11.6-settings`.
-Package label: `r11.6.8`.
-Source base: public commit `c36bc600da99869bf6fc66205c652dcd98acebf6`.
+`2026.12.21-r11.7` は、`main` で進めていた習熟度学習の強化（r11.6.9〜r11.6.17 と 12 月の引き継ぎ作業）と、同日に公開したデスクトップ版の修正を一本にまとめた版です。さらに「どんな使い方をしても会話が途切れず、学習者にエラーを見せない」ことを目標に、会話の各経路を見直しました。
 
-This snapshot brings the public tree up to the October 19 r11.6 settings build
-and includes the subsequent local repairs:
+## 会話が途切れないようにした点
 
-- Archived-workspace cleanup: reading materials, reading collections and books
-  can be deleted from the account-wide library without restoring the workspace
-  first. Other writes to an archived workspace remain blocked.
-- Review closure: an independent correct review of an objective now closes every
-  older active error record for that objective, so `recent failure` and its
-  +20 risk contribution do not persist after a successful review. A later
-  qualitative pass does the same.
-- Installer and package metadata for the `r11.6.8` handoff, including the split
-  release assets and checksums.
+- **モデル側の失敗**　一時的な通信の失敗や応答の遅れは、画面に出さずに最大 2 回まで自動で再試行します。モデルの提供元がリクエストを拒否した場合は、履歴の不整合や対応していない画像などを直したうえで 1 回だけ送り直します。それでも答えられない場合は、途中までの回答を残し、落ち着いた一文と「再試行」を表示します。
+- **出題カード**　モデルが 2 回続けて正しい形式の問題を作れなかった場合は、ほぼ正しい問題を自動で整えるか、同じ目標の以前の問題を使って、必ず答えられるカードで終わります。
+- **接続と再開**　接続が切れても自動で再接続し、送信待ちのメッセージは同じ送信 ID で一度だけ送り直します。オフラインのときは回線が戻ってから再試行します。応答の開始が止まった場合や、アプリの終了・強制終了の後に開き直した場合も、途中までの回答を保存し、次のメッセージを送れる状態に戻します。
+- **表示**　エラーコード、例外の文面、英語の提供元メッセージ、翻訳キーを学習者に表示しません。失敗時の文言は `web/lib/learner-failure.ts` が一元管理します（[ADR 0016](docs/adr-0016-learner-failure-owner.md)）。赤いエラー通知は廃止し、教材・書籍・作業スペースの各画面も同じ方針にそろえました。
+- **Harness の処理**　進まなくなった Host のタスクは一定時間（既定 15 分、`DEEPSTEAM_HARNESS_STALL_SECONDS` で変更可）で停止し、再試行できる状態で終わらせます。
+- **教室（OpenMAIC）**　一時的な通信の失敗は 1 回だけ自動で送り直します。
 
-Verification performed for this source update: installer self-test passed with
-184913 files, full payload CRC passed 184913/184913, the two changed runtime
-files match the regenerated payload manifest, and the review-closure rule was
-tested on an in-memory copy of a real mastery state (active errors 2 → 0; hinted
-and non-review answers unchanged). This is not a claim of a new-PC cold install
-or complete end-to-end acceptance. The dated record is in
-[PROJECT-LOG.md](PROJECT-LOG.md).
+## 確認した範囲
 
-The 4 GB installer is published as split release assets, not as a Git object.
-The older r11.1 notes below retain their original scope.
+実際の利用を想定した場面（二重送信、回答中の送信、停止と再生成、モードや主題の途中切り替え、オフラインからの復帰、提供元の遅延・拒否・認証切れ、空や長大な入力、古いカードへの回答、複数ウィンドウ、終了後の再開など）を、バックエンド 48 件、Harness 連携 44 件、画面側 43 件のテストで再現し、すべて合格しています。いずれも模擬の提供元とテスト用データベースによる確認です。インストール済みのアプリ、実際のモデル、Windows での新しいインストーラーのビルドでは確認していません。現在配布中の r11.6.8 のインストーラーには、これらの変更は含まれません。
 
----
+## 以前の更新：2026年12月21日のデスクトップ版（r11.6）
 
-# DeepSteam r11.1 source update
+`2026.12.21-r11.6` は、[r11.6.8 公開時点のソース](https://github.com/johana425a/mult/commit/aef2c257f523c12860e93092483e822e2dcc753f) に、その後のデスクトップ版の修正を反映したものです。並行して開発が進んだ `main` とは別のブランチで管理しています。
 
-Source version: `2026.10.17-r11.1-review`.
-Paired installed version: `2026.10.17-r11.1-review-local`.
-Current paired OpenMAIC build: `RcB4EAVNrNtSnX1ppnha5`.
+## 会話を再開するとき
 
-The review patch starts from public commit `74b0d40c8907258f3920430b7e5a1b8e93226565`.
-It repairs admission/cancellation/rebinding, teacher inheritance, immutable file
-delivery, source pagination and scoped identity, extension/repair transactions,
-upgrade ownership and acceptance gates. Actual model tests also found and fixed
-workspace-local archive access and Windows attachment staging length. Read the
-[item-by-item review disposition](docs/review-remediation.md) before treating any
-normal-path result as proof of unattended long-running reliability.
+- 回答を再生成するときは、対象の発言までの履歴を使います。以前の回答やその後のやり取りが新しい回答に紛れ込むのを防ぎます。
+- 接続が切れた場合は、処理の識別子と状態を照合します。入力や承認を待っている処理、完了した処理、中止された処理を区別し、重複した実行や古い通知による上書きを防ぎます。
+- モデルの選択や推論の設定を、該当する会話の処理に引き継ぎます。失敗時には再試行の判断に必要な情報を残します。
 
-This publication incorporates the Harness migration and the subsequent October 17 experience fixes. It is based on the existing `standalone-2026-10-16` history. No new installer, desktop distribution ZIP, or removable-drive package is produced by this source update.
+詳しい手順は[会話の分岐と中断したタスクの復旧](docs/chat-control-followup.md)をご覧ください。
 
-## Shared execution
+## 作業を任せるとき
 
-All five interactive entry points use Harness for model/tool turns. Surface adapters retain teaching operations, route actual context and source references, freeze the selected model, map native sessions, and expose progress, questions, cancellation, completion, and structured failures. Ordinary file tasks no longer require a DeepSteam agent to delegate to a second general-purpose agent loop.
+- 作業フォルダーの指定と、コマンドやデスクトップの操作を許可する手続きを分けました。確認への回答が別の処理に渡らないよう、対象の作業スペースと処理を照合します。
+- バックグラウンド処理の一覧、進捗、停止と完了後のファイルの受け取りを改善しました。
+- 複数の画面から同じ処理を参照したときの応答の受け渡しと、終了時に残る処理の扱いを修正しました。
 
-Document skills resolve the bundled Python/Node environment. Execution failures preserve useful diagnostics. Generated files must exist, be nonempty, and parse before becoming attachments; links survive recorded session recovery. MD, Word, PDF, XLSX, and PPTX were exercised with the actual configured model. Plugin and staged-repair lifecycle checks used deterministic decisions with real tools and files.
+## 教材と動画を扱うとき
 
-## Preserved standalone repairs
+- 読書用の資料を登録した後の一覧更新と、作業スペースを切り替えた際の表示を修正しました。
+- 動画サービスのセッションが失効した際の表示、再ログイン、ログアウト、字幕の取り込みとプレーヤーの更新を改善しました。
+- 同じ学習目標の復習で独力で正解すると、以前の誤答が解消される処理を引き継いでいます。
 
-- Bilibili account/session integration, avatar/sign-out state, backend subtitles, local playback and timestamp/rate controls are retained. Bilibili and YouTube are the primary supported video targets; no claim of complete support for every domestic platform is made.
-- Desktop transport, immersive reading, current launcher/installer source, and uninstall ownership/integrity handling remain included.
-- Gold spiral icons, localized installation behavior, and retained user-data settings are preserved in the paired local installation. The public source keeps English defaults.
+## 収録範囲と確認方法
 
-## Subsequent experience fixes
+今回の公開物には、変更したプログラム、依存関係の固定情報、画面更新用のスクリプト、オフラインで実行できるテストが含まれます。確認の手順は[利用ガイド](GUIDE.md)と[回帰テスト](tests/r11/README.md)にまとめています。
 
-- Restore the public Harness pipeline result contract so Partner answers persist after streaming and reopening.
-- Retain sidebar state within the correct workspace/account scope; reject stale responses after unmount, workspace change, or authentication invalidation.
-- Resolve trusted persisted source IDs and publish verified original-image references through the existing immutable file service.
-- Repair formula/table/diagram layout, classroom return navigation, video-export lifecycle, and trusted user-initiated fullscreen.
-- Refill bounded classroom content prefetch before narration when the buffered result is already complete. At most two content jobs run concurrently; order, failure and cancellation remain enforced.
+一部の画面修正には、対応するビルドの生成済みファイルが必要です。別のビルドに適用する前に、対象と置換位置が一致することを確認してください。クリーンな環境からのインストーラーの再構築、実アカウントでの全機能の動作、新しい端末へのインストールは今回の確認範囲に含まれません。
 
-A same-source real-model classroom pair measured 659.803 s before and 593.053 s after, with nine versus six slide pages. This is one observation, with different generated outlines, not a stable speed guarantee. Sparse pages and occasional layout retries remain.
-
-## Validation and remaining work
-
-[Validation](docs/validation.md) records 15 real-model execution cases, 31 parsed artifacts and 22 successful downloads, plus follow-up experience tests. [Project status](docs/project-status.md) explicitly retains pending video-follow checks, task-board dragging, provider-dependent services, long-run performance, and remaining classroom layout issues.
-
-The public-source manifest is regenerated from this publication. Older runtime verification reports in `installer/` are historical component checks, not proof of a new r11 installer. The local upgrade and rebuilt OpenMAIC have been tested; a complete clean-checkout native installer rebuild is still unproven. See [source provenance](docs/source-provenance.md).
-
-For independent review, use this commit's source, [review guide](docs/review-guide.md)
-and [remediation record](docs/review-remediation.md). The supplied review was acted
-on; its model/author identity and a fresh external approval of these fixes are not asserted.
+[変更履歴](PROJECT-LOG.md)　｜　[ソースの由来](docs/source-provenance.md)　｜　[収録ファイルの一覧](PUBLIC-SOURCE-MANIFEST.json)

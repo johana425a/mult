@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
@@ -62,7 +63,7 @@ export function EditTopicRouteDialog({
     try {
       onSaved(await updateMasteryTopicMap(topic.path_id, draft.modules));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t("Save failed"));
+      setError(calmActionError(reason, "save"));
     } finally {
       setBusy(false);
     }

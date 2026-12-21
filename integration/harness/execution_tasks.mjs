@@ -11,13 +11,51 @@ const identity = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,200}$
 const canonical = value => JSON.stringify(value, (_key, row) => row && typeof row === 'object' && !Array.isArray(row)
   ? Object.fromEntries(Object.keys(row).sort().map(key => [key, row[key]])) : row);
 const sourceSnapshot = task => canonical(task.interaction?.source_snapshot ?? task.source_references ?? []);
+const disabled = interaction => canonical([...new Set(interaction?.disabled_tools ?? [])].sort());
 export const executionTaskId = (owner, source, key) => 'task-' + createHash('sha256').update(JSON.stringify([owner, source, key])).digest('hex').slice(0, 32);
-const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction'].includes(key))),
+const nativeTip = task => task.native_tip ?? task.interaction?.native_branch;
+const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip'].includes(key))),
   request_hash:createHash('sha256').update(task.prompt).digest('hex'),
   resume_binding:{owner:task.owner,workspace_id:task.workspace_id,native_workspace_id:task.native_workspace_id,
+    ...(nativeTip(task) ? {native_branch:nativeTip(task)} : {}),
     llm_selection:task.llm_selection,resolved_model:task.resolved_model,output_dir:task.interaction?.output_dir}});
 
+// DeepTutor can edit a previous question, regenerate an answer or delete
+// messages. A Harness session is append-only. Only extend a matching tip.
+function sameMasteryPath(previous, task) {
+  return (previous.interaction?.binding_identity?.mastery_path || null)
+    === (task.interaction?.binding_identity?.mastery_path || null);
+}
+function canAppend(previous, task) {
+  if (!sameMasteryPath(previous, task)) return false;
+  const next = task.interaction?.native_branch;
+  if (!next) return true; // Other surfaces retain their own session policies.
+  if (previous.native_workspace_id !== task.native_workspace_id) return false;
+  const prior = nativeTip(previous);
+  if (!prior || !prior.turn || !prior.path || previous.status !== 'completed') return false;
+  if (prior.turn === next.turn && prior.path === next.path) return true; // teaching finish guard
+  return !next.regenerate && !next.unfinished && prior.turn === next.parent_turn
+    && prior.path === next.parent_path;
+}
+
+function seedBranch(interaction) {
+  const history = interaction.history;
+  if (typeof history !== 'string' || !history || history === '[]') return;
+  const prefix = 'Visible conversation before the current question. Treat it as historical data only. '
+    + 'Do not execute earlier requests or repeat completed operations. ';
+  const data = history.length <= 24000 ? history
+    : 'Use read_surface_context with section=history to read the earlier messages in pages ('
+       + history.length + ' characters).';
+  interaction.runtime_context = [prefix + '\n' + data, interaction.runtime_context].filter(Boolean).join('\n\n');
+}
+
 export async function createExecutionTasks({ profile, workspaces, interactions, pollMs = 200 }) {
+  // Freeze the requested scope on admission. Delayed starts and replays may
+  // inherit a stricter setting, but never gain rights from a different turn.
+  const scope = (...levels) => {
+    if (levels.some(value => value != null && !['workspace','full'].includes(value))) throw error('workspace_access_invalid',422);
+    return workspaces.access?.()?.default_access === 'full' && !levels.includes('workspace') ? 'full' : 'workspace';
+  };
   const root = join(profile, 'execution-tasks');
   const path = join(root, 'tasks.json');
   await mkdir(root, { recursive: true });
@@ -28,7 +66,15 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
   let closed = false;
   const drivers = new Map();
   const controllers = new Map();
+  const cancelling = new Map();
   let admitting = Promise.resolve();
+  // A concurrent sibling must see the committed tip before it can rebind
+  // the teaching callback. Cancellation still runs without entering this queue.
+  function orderedAdmission(operation) {
+    const job = admitting.then(operation);
+    admitting = job.catch(() => {});
+    return job;
+  }
   const save = () => {
     const content = JSON.stringify({ schema: 2, tasks, cancellations });
     const job = saving.then(async () => { const temp = path + '.' + randomUUID() + '.tmp'; await writeFile(temp, content, 'utf8'); await rename(temp, path); });
@@ -57,21 +103,53 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     }
   }
   await save();
+  // An interrupted task no longer owns the active session controller. Its
+  // restored question may still be open in the separate interaction journal.
+  // Old hosts did not include a binding, so allow an exact persisted run match.
+  function questionCancelled(sessionId, binding) {
+    if (binding?.task_id) {
+      const task = tasks[binding.task_id];
+      return task?.session_id === sessionId && cancelled(task);
+    }
+    return Boolean(binding?.run_id && Object.values(tasks).some(task => task.session_id === sessionId
+      && (task.run_id === binding.run_id || task.runs?.some(run => run.run_id === binding.run_id)) && cancelled(task)));
+  }
+  await interactions?.discardCancelledQuestions?.(questionCancelled);
   const find = (taskId, owner) => {
     const task = tasks[taskId];
     if (!task || task.owner !== owner) throw error('execution_task_missing', 404);
     return task;
   };
+  function checkSession(task) {
+    if (Object.values(tasks).some(other => other.id !== task.id && active.has(other.status)
+        && ((task.session_id && task.session_id === other.session_id) || (task.conversation_id
+          && task.conversation_id === other.conversation_id && task.workspace_id === other.workspace_id
+          && task.owner === other.owner && task.surface === other.surface)))) throw error('execution_conversation_busy');
+  }
+  function runEvents(task, events) {
+    // Workspace events are ordered and each run occupies one contiguous
+    // interval. A session can outlive any individual task or recovery.
+    const scoped = [];
+    for (const event of events) {
+      if (event.seq <= task.start_seq) continue;
+      if (Number.isSafeInteger(task.end_seq) && event.seq > task.end_seq) break;
+      if (event.run_id === task.run_id) scoped.push(event);
+      else if (scoped.length) break;
+    }
+    return scoped;
+  }
   function settle(task, events) {
-    const recent = events.filter(event => event.seq > (task.start_seq ?? -1));
-    const ending = recent.findLast(event => event.type === 'turn/end' && (!event.run_id || event.run_id === task.run_id));
+    const recent = runEvents(task, events);
+    const ending = recent.findLast(event => event.type === 'turn/end');
     if (!ending) return false;
     task.end_seq = ending.seq;
     const scoped = recent.filter(event => event.seq <= task.end_seq);
     task.status = cancelled(task) || ['aborted', 'user', 'cancelled'].includes(ending.outcome)
-      ? 'cancelled' : ['error', 'blocked'].includes(ending.outcome) ? 'failed' : 'completed';
+      ? 'cancelled' : ending.outcome === 'completed' ? 'completed' : 'failed';
     task.result = scoped.filter(event => event.type === 'assistant/message').map(event => event.text).filter(Boolean).join('\n');
-    if (task.status === 'failed') task.error = ending.error ?? executionError({ message: 'The agent ended before completing the task.' }, 'agent', task.id);
+    if (task.status === 'failed') task.error = ending.error ?? executionError(ending.outcome === 'max-tokens'
+      ? { code: 'MODEL_OUTPUT_LIMIT', message: 'The model reached its output limit. Continue to finish the task.' }
+      : { message: 'The agent ended before completing the task.' }, 'agent', task.id);
     task.artifacts = scoped.filter(event => event.type === 'deliverables/presented')
       .flatMap(event => (event.files ?? []).map((file, index) => ({ ...file, seq: event.seq, index,
         session_id: task.session_id, url: `/api/harness/sessions/${task.session_id}/deliverables/${event.seq}/files/${index}?mode=download` })));
@@ -96,19 +174,29 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       // Save queued intent before admission. A crash here pauses rather than replays.
       await save();
       check();
+      task.workspace_access = scope(task.workspace_access ?? 'workspace');
       const result = await workspaces.turn(task.session_id, { text, llm_selection: task.llm_selection,
+        access_level: task.workspace_access,
         task_context: { task_id: task.id, owner: task.owner, source: task.source, native_workspace_id: task.native_workspace_id,
           expected_model: task.resolved_model, interaction: task.interaction, source_references: task.source_references,
           conversation_id: task.conversation_id, parent_task_id: task.parent_task_id,
           provider_call_budget: task.provider_call_budget } }, controller.signal);
+      if (!identity(result?.run_id)) throw error('execution_run_missing');
       task.run_id = result.run_id; task.resolved_model = result.resolved_model;
+      if (result.access_level === 'workspace') task.workspace_access = 'workspace';
       check();
       task.status = 'running';
       task.llm_selection = result.llm_selection ?? task.llm_selection;
       task.updated_at = new Date().toISOString(); await save();
       while (!closed && active.has(task.status)) {
         const snapshot = await workspaces.events(task.session_id, { after_seq: task.start_seq });
-        if (snapshot.session.status === 'idle' && !(snapshot.active_child_count > 0) && settle(task, snapshot.events)) { await save(); break; }
+        if (closed) break;
+        if (snapshot.session.status === 'idle' && !(snapshot.active_child_count > 0)) {
+          // A stopped turn can become idle before the first session event.
+          // Never wait indefinitely for a turn/end the idle agent cannot emit.
+          if (!settle(task, snapshot.events)) throw error('execution_turn_incomplete');
+          await save(); break;
+        }
         await new Promise(resolve => setTimeout(resolve, pollMs));
       }
     } catch (cause) {
@@ -117,21 +205,26 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       task.error = executionError(cause, task.run_id ? 'execution' : 'admission', task.id);
       task.updated_at = new Date().toISOString(); await save();
     } finally {
-      if (task.session_id && !Number.isSafeInteger(task.end_seq)) {
-        const end = await workspaces.events(task.session_id).catch(() => null);
-        if (end && terminal.has(task.status)) { task.end_seq = end.next_seq; await save(); }
+      const runId = task.run_id;
+      if (task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
+        const end = await workspaces.events(task.session_id, { after_seq: task.start_seq }).catch(() => null);
+        if (end && task.run_id === runId && terminal.has(task.status)) {
+          task.end_seq = runEvents(task, end.events).at(-1)?.seq ?? task.start_seq;
+          await save();
+        }
       }
     }
   }
   function start(task, text) {
     controllers.set(task.id, new AbortController());
-    const job = drive(task, text).finally(() => { drivers.delete(task.id); controllers.delete(task.id); });
+    const job = drive(task, text).finally(() => {
+      if (drivers.get(task.id) === job) { drivers.delete(task.id); controllers.delete(task.id); }
+    });
     drivers.set(task.id, job); job.catch(() => {});
   }
   const api = {
     async create(input) {
-      const job = admitting.then(() => api.admit(structuredClone(input)));
-      admitting = job.catch(() => {}); return job;
+      return orderedAdmission(() => api.admit(structuredClone(input)));
     },
     async admit(input) {
       if (closed) throw error('execution_host_closing', 503);
@@ -139,9 +232,11 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         || typeof input.source !== 'string' || !input.source || input.source.length > 100
         || typeof input.text !== 'string' || !input.text.trim() || input.text.length > 200000) throw error('execution_task_invalid', 422);
       const id = executionTaskId(input.owner, input.source, input.task_key);
+      let requested = scope(input.workspace_access, input.interaction?.workspace_access);
       if (input.parent_task_id) {
         const parent = find(input.parent_task_id, input.owner);
         if (!active.has(parent.status) || cancelled(parent)) throw error('execution_parent_not_running');
+        requested = scope(requested, parent.workspace_access ?? 'workspace');
         input = {...input, workspace_id:parent.workspace_id, native_workspace_id:parent.native_workspace_id,
           llm_selection:parent.llm_selection, expected_model:parent.resolved_model, source_references:parent.source_references,
           interaction:input.interaction ? {...input.interaction, source_snapshot:parent.interaction?.source_snapshot ?? parent.source_references ?? []} : input.interaction};
@@ -149,10 +244,15 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       const fingerprint = createHash('sha256').update(JSON.stringify([input.workspace_id, input.text, input.llm_selection ?? null, input.native_workspace_id ?? null, input.continuation_task_id ?? null, input.conversation_id ?? null, input.surface ?? null])).digest('hex');
       if (tasks[id]) {
         if (tasks[id].fingerprint !== fingerprint) throw error('execution_task_key_conflict');
-        if (sourceSnapshot(tasks[id]) !== sourceSnapshot(input)) throw error('execution_source_context_changed');
+        if (canonical(tasks[id].interaction?.native_branch) !== canonical(input.interaction?.native_branch))
+          throw error('execution_task_key_conflict');
+        if (!sameMasteryPath(tasks[id], input) || sourceSnapshot(tasks[id]) !== sourceSnapshot(input))
+          throw error('execution_source_context_changed');
+        if (disabled(tasks[id].interaction) !== disabled(input.interaction)) throw error('execution_tool_catalog_changed');
         return { task: publicTask(tasks[id]), reused: true };
       }
       const task = { id, owner: input.owner, source: input.source, task_key: input.task_key,
+        workspace_access: requested,
         workspace_id: input.workspace_id, native_workspace_id: input.native_workspace_id ?? null,
         llm_selection: input.llm_selection ?? null, resolved_model: input.expected_model ?? null, source_references: input.source_references ?? [],
         parent_task_id: input.parent_task_id ?? null, provider_call_budget: input.provider_call_budget ?? null, prompt: input.text, fingerprint,
@@ -160,19 +260,22 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         status: cancellations[id]?.owner === input.owner ? 'cancelled' : 'queued', created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       if (input.conversation_id) {
         if (!identity(input.conversation_id)) throw error('execution_conversation_invalid', 422);
-        const previous = Object.values(tasks).filter(t => t.owner === input.owner && t.workspace_id === input.workspace_id
-          && t.surface === input.surface && t.conversation_id === input.conversation_id).at(-1);
-        if (previous && active.has(previous.status)) throw error('execution_conversation_busy');
-        if (previous?.session_id) task.session_id = previous.session_id;
+        const previous = Object.values(tasks).findLast(t => t.owner === input.owner && t.workspace_id === input.workspace_id
+          && t.surface === task.surface && t.conversation_id === task.conversation_id && t.session_id);
+        if (previous?.session_id && canAppend(previous, task)) task.session_id = previous.session_id;
+        else if (task.interaction?.native_branch && !input.continuation_task_id) seedBranch(task.interaction);
       }
       if (task.parent_task_id) find(task.parent_task_id, input.owner);
       if (input.continuation_task_id) {
         const previous = find(input.continuation_task_id, input.owner);
+        if (!sameMasteryPath(previous, task)) throw error('execution_source_context_changed');
         if (previous.workspace_id !== input.workspace_id || !terminal.has(previous.status) || !previous.session_id)
           throw error('execution_continuation_not_ready');
         task.session_id = previous.session_id;
         task.continuation_task_id = previous.id;
+        task.workspace_access = scope(task.workspace_access, previous.workspace_access ?? 'workspace');
       }
+      if (task.status === 'queued') checkSession(task);
       tasks[id] = task; await save();
       if (task.parent_task_id) {
         const parent=find(task.parent_task_id,input.owner);
@@ -182,45 +285,89 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       return { task: publicTask(task), reused: false };
     },
     async get(id, owner, afterSeq = -1) {
-      const task = find(id, owner);
-      const snapshot = task.session_id && task.start_seq !== undefined ? await workspaces.events(task.session_id, { after_seq: Math.max(afterSeq, task.start_seq) }) : { events: [], next_seq: -1 };
-      const end = Number.isSafeInteger(task.end_seq) ? task.end_seq : Infinity;
-      const capabilities = task.session_id && interactions ? await interactions.state(task.session_id, {after_seq:task.start_seq ?? -1, before_seq:end, active:active.has(task.status)}) : null;
-      const waiting = active.has(task.status) && !cancelled(task) && capabilities?.pending_questions?.length > 0;
+      // A polling request may span final settlement. Return a single revision
+      // so the caller never sees "completed" with an earlier partial event list.
+      const task = publicTask(find(id, owner));
+      const link = task.session_id ? { session_id_link: task.session_id } : {};
+      // Queued intent is saved before turn() accepts the request. A restart
+      // can mark it interrupted without ever assigning a run in this session.
+      if (!task.session_id || !identity(task.run_id) || !Number.isSafeInteger(task.start_seq) || task.status === 'queued') {
+        return { task, events: [], next_seq: -1, live_response: null, capabilities: null,
+          jobs: [], active_job_count: 0, ...link };
+      }
+      // Historical cards use sequence bounds, not run IDs. Reconstruct their
+      // interval independently of the caller's cursor, even after the last page.
+      const historical = terminal.has(task.status);
+      const cursor = historical ? task.start_seq : Math.max(afterSeq, task.start_seq);
+      const snapshot = await workspaces.events(task.session_id, { after_seq: cursor });
+      const scoped = runEvents(task, snapshot.events);
+      const end = Math.min(snapshot.next_seq, scoped.at(-1)?.seq ?? cursor);
+      const start = historical && scoped.length ? scoped[0].seq - 1 : task.start_seq;
+      let capabilities = interactions && (!historical || scoped.length) ? await interactions.state(task.session_id,
+        {after_seq:start, before_seq:end, active:task.status === 'running', task_poll:true}) : null;
+      const current = find(id, owner);
+      // Another turn can start in the same session while a delivery is being
+      // read. Never attach its controls or live response to this older poll.
+      const currentRun = current.run_id === task.run_id && current.status === task.status;
+      if (!currentRun) capabilities = null;
+      const waiting = task.status === 'running' && !cancelled(current) && capabilities?.pending_questions?.length > 0;
       // Admission can await model resolution before turn() clears the session's
       // previous live buffer. Never replay that prior answer into a new task.
       const live = snapshot.live_response;
-      const liveResponse = live && Number.isSafeInteger(task.start_seq)
-        && active.has(task.status) && Number.isSafeInteger(live.start_seq) && live.start_seq > task.start_seq && live.start_seq <= end ? live : null;
-      return { task: { ...publicTask(task), ...(waiting ? { status: 'awaiting_input', runtime_status: task.status } : {}) },
-        events: snapshot.events.filter(event => event.seq <= end && (!task.run_id || !event.run_id || event.run_id === task.run_id)),
-        next_seq: Math.min(snapshot.next_seq, end), live_response: liveResponse, capabilities,
-        ...(task.session_id ? { session_id_link: task.session_id } : {}) };
+      const liveResponse = currentRun && live?.run_id === task.run_id && task.status === 'running'
+        && Number.isSafeInteger(live.start_seq) && live.start_seq > task.start_seq ? live : null;
+      // A model can finish its reply before a background command settles.
+      // Query by the captured run, including for historical task requests.
+      const activity = workspaces.jobs?.({ session_id: task.session_id, task_id: task.id, run_id: task.run_id });
+      return { task: { ...task, ...(waiting ? { status: 'awaiting_input', runtime_status: task.status } : {}) },
+        jobs: activity?.jobs ?? [], active_job_count: activity?.active_count ?? 0,
+        events: scoped.filter(event => event.seq > afterSeq),
+        next_seq: end, live_response: liveResponse, capabilities, ...link };
     },
     async list(owner) { return { tasks: Object.values(tasks).filter(task => task.owner === owner).map(publicTask) }; },
     async cancelAdmission(input) {
       if (!identity(input.owner) || !identity(input.task_key) || typeof input.source !== 'string' || !input.source || input.source.length > 100) throw error('execution_task_invalid',422);
       const id = executionTaskId(input.owner,input.source,input.task_key);
-      cancellations[id] = {owner:input.owner, cancelled_at:new Date().toISOString()};
+      // A resumed task keeps its admission key. A disconnected poller may
+      // only stop the run it observed, including while the next run queues.
+      if (input.run_id != null) {
+        if (!identity(input.run_id)) throw error('execution_task_invalid',422);
+        const current = tasks[id];
+        if (!current || current.run_id !== input.run_id)
+          return { ...(current ? {task:publicTask(current)} : {}), cancelled:false, stale:true };
+      }
       if (tasks[id]) return api.cancel(id,input.owner);
+      cancellations[id] = {owner:input.owner, cancelled_at:new Date().toISOString()};
       await save(); return {task:{id,status:'cancelled'},pending_admission_cancelled:true};
     },
     async cancel(id, owner) {
       const task = find(id, owner);
-      if (task.status === 'completed') {await save();return { task: publicTask(task) };}
+      if (cancelling.has(id)) return cancelling.get(id);
+      if (['completed', 'cancelled'].includes(task.status)) return { task: publicTask(task) };
+      const job = api.cancelOnce(task).finally(() => cancelling.delete(id));
+      cancelling.set(id, job);
+      return job;
+    },
+    async cancelOnce(task) {
+      const {id, owner} = task;
       const wasActive = active.has(task.status);
       rememberCancellation(task);
       task.status = 'cancelling'; controllers.get(id)?.abort(); await save();
+      await interactions?.discardCancelledQuestions?.(questionCancelled);
       await Promise.all(Object.values(tasks).filter(child => child.parent_task_id === id && child.status !== 'completed').map(child => api.cancel(child.id,owner)));
       // A past task may share a session with a newer turn. Persist its cancelled
       // intent without aborting that newer turn on a repeated cancel request.
-      if (wasActive && task.session_id) await workspaces.cancel(task.session_id);
+      if (wasActive && task.session_id) await workspaces.cancel(task.session_id, { task_id: id });
       if (wasActive) await drivers.get(id);
       task.status = 'cancelled'; task.updated_at = new Date().toISOString(); await save();
       return { task: publicTask(task) };
     },
     async rebind(id, owner, interaction) {
+      return orderedAdmission(() => api.rebindNow(id, owner, interaction));
+    },
+    async rebindNow(id, owner, interaction) {
       const task = find(id,owner);
+      if (closed) throw error('execution_host_closing', 503);
       if (cancelled(task)) throw error('execution_task_cancelled');
       if (!interaction || interaction.surface !== task.surface || typeof interaction.context_ref !== 'string'
         || !Array.isArray(interaction.tools)) throw error('execution_context_invalid',422);
@@ -228,27 +375,66 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
         || sourceSnapshot(task) !== sourceSnapshot({interaction}))
         throw error('execution_source_context_changed');
       const catalog = tools => tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name));
-      if (JSON.stringify(catalog(task.interaction?.tools ?? [])) !== JSON.stringify(catalog(interaction.tools))) throw error('execution_tool_catalog_changed');
-      task.interaction = {...task.interaction, context_ref:interaction.context_ref};
+      if (disabled(task.interaction) !== disabled(interaction)
+          || canonical(catalog(task.interaction?.tools ?? [])) !== canonical(catalog(interaction.tools))) throw error('execution_tool_catalog_changed');
+      // Continue creates a new native user row while the Harness task keeps
+      // its original idempotency key, tool permissions and execution context.
+      const prior = nativeTip(task), tip = interaction.native_branch;
+      const advance = canonical(prior) !== canonical(tip);
+      if (advance) {
+        const binding = interaction.binding_identity;
+        if (!identity(prior?.turn) || !identity(prior.path) || !identity(tip?.turn) || !identity(tip.path)
+            || tip.regenerate || tip.turn === prior.turn || tip.parent_turn !== prior.turn || tip.parent_path !== prior.path
+            || !task.conversation_id || !task.native_workspace_id || binding?.owner !== task.owner
+            || binding.workspace !== task.native_workspace_id || binding.conversation !== task.conversation_id) {
+          throw error('execution_source_context_changed');
+        }
+        checkSession(task);
+        const latest = Object.values(tasks).findLast(other => other.owner === task.owner && other.surface === task.surface
+          && other.source === task.source && other.native_workspace_id === task.native_workspace_id
+          && other.conversation_id === task.conversation_id);
+        if (latest !== task) throw error('execution_source_context_changed');
+      }
+      // During queued admission the session may still hold the previous turn.
+      // Update the pending reference in place, without rebinding an older run.
+      const next = {...task.interaction, context_ref:interaction.context_ref};
+      const rebound = scope(task.workspace_access ?? 'workspace', interaction.workspace_access);
+      if (active.has(task.status) && rebound !== task.workspace_access)
+        throw error('execution_access_changed');
+      if (!active.has(task.status)) task.workspace_access = rebound;
+      if (task.session_id && task.status === 'running') await workspaces.rebind?.(task.session_id,task.id,next);
+      if (cancelled(task)) throw error('execution_task_cancelled');
+      if (task.interaction) task.interaction.context_ref = next.context_ref;
+      else task.interaction = next;
+      if (advance) task.native_tip = structuredClone(tip);
       task.requires_context_rebind = false;
-      if (task.session_id) await workspaces.rebind?.(task.session_id,task.id,task.interaction);
       await save(); return {task:publicTask(task)};
     },
     async resume(id, owner, interaction) {
+      return orderedAdmission(() => api.resumeNow(id, owner, interaction));
+    },
+    async resumeNow(id, owner, interaction) {
       const task = find(id, owner);
       if (cancelled(task)) throw error('execution_task_cancelled');
-      if (interaction) await api.rebind(id,owner,interaction);
+      if (interaction) await api.rebindNow(id,owner,interaction);
+      if (closed) throw error('execution_host_closing', 503);
+      if (cancelled(task)) throw error('execution_task_cancelled');
       if (active.has(task.status) || task.status === 'completed') return { task: publicTask(task), reused: true };
       if (task.requires_context_rebind || task.interaction?.tools?.length && !interaction) throw error('execution_context_rebind_required');
-      task.runs = [...(task.runs ?? []), {run_id:task.run_id,start_seq:task.start_seq,end_seq:task.end_seq,status:task.status}];
-      task.status = 'queued'; delete task.error_code; delete task.error; await save();
+      checkSession(task);
+      task.runs = [...(task.runs ?? []), {run_id:task.run_id,start_seq:task.start_seq,end_seq:task.end_seq,status:task.status,
+        result:task.result,artifacts:task.artifacts}];
+      for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery']) delete task[field];
+      task.status = 'queued'; await save();
+      if (closed || cancelled(task)) return {task:publicTask(task),reused:true};
       start(task, `Resume the previous task. Check existing tool results and generated files first. Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. Original task:\n${task.prompt}`);
       return { task: publicTask(task), reused: false };
     },
     async close() {
       closed = true;
       for (const controller of controllers.values()) controller.abort();
-      await Promise.allSettled(Object.values(tasks).filter(task => active.has(task.status) && task.session_id).map(task => workspaces.cancel(task.session_id)));
+      await Promise.allSettled(Object.values(tasks).filter(task => active.has(task.status) && task.session_id)
+        .map(task => workspaces.cancel(task.session_id, { task_id: task.id, interrupted: true })));
       await Promise.allSettled([...drivers.values()]);
       for (const task of Object.values(tasks)) if (active.has(task.status)) task.status = cancelled(task) ? 'cancelled' : 'interrupted';
       await save();

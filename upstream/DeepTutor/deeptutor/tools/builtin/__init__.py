@@ -934,7 +934,9 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        source_index = kwargs.get("source_index")
+        # DeepSteam: a private bound index wins even if it is empty. Legacy
+        # direct callers such as the context explorer pass source_index.
+        source_index = kwargs.get("_source_index", kwargs.get("source_index"))
         if not isinstance(source_index, dict) or not source_index:
             return ToolResult(
                 content=("Error: no attached sources are available for this turn."),

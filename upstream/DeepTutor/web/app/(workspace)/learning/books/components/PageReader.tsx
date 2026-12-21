@@ -17,6 +17,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { learnerActionNotice } from "@/lib/learner-failure";
 import { ActivityHeader } from "@/components/activity";
 import type { Block, BlockType, Page, QuizAttempt } from "@/lib/book-types";
 import {
@@ -145,7 +146,7 @@ export default function PageReader({
   onToggleBookmark,
   onCaptureSelection,
 }: PageReaderProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const pathname = usePathname();
   const [showInsertMenu, setShowInsertMenu] = useState(false);
   /** The chapter outline starts parked so it never covers the prose unasked. */
@@ -617,22 +618,16 @@ export default function PageReader({
                 </div>
                 <div className="space-y-1.5 text-xs opacity-90">
                   {failedBlocks.slice(0, 5).map((block) => {
-                    const failure = block.metadata?.failure as
-                      | { kind?: string; message?: string }
-                      | undefined;
                     return (
                       <div
                         key={block.id}
                         className="flex flex-wrap items-center gap-2"
                       >
                         <code className="rounded bg-white/50 px-1.5 py-0.5 dark:bg-white/10">
-                          {block.type}
+                          {t(block.type)}
                         </code>
                         <span>
-                          {failure?.kind || t("error")}:{" "}
-                          {block.error ||
-                            failure?.message ||
-                            t("Unknown error")}
+                          {learnerActionNotice("generate", i18n?.language)}
                         </span>
                         {onRegenerateBlock && (
                           <button

@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
@@ -43,7 +44,7 @@ export function ReviewHome() {
           : ''
       )
     } catch (err) {
-      if (request === sequence.current) setError(err instanceof Error ? err.message : String(err))
+      if (request === sequence.current) setError(calmActionError(err, "action"))
     }
   }, [scope, t])
   useEffect(() => {
@@ -76,7 +77,7 @@ export function ReviewHome() {
         void refresh()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(calmActionError(err, "action"))
     } finally {
       setStarting(false)
     }

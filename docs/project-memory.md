@@ -1,21 +1,15 @@
-# Project memory
+# プロジェクトの記録
 
-Last updated: 2026-11-23
+公開版を保守するための作業手順と設計上の決定事項をまとめます。個人の作業環境や学習履歴は記録しません。
 
-This file holds durable context that should survive a new session. Keep it short:
-stable preferences, commands, and decisions. Put current bugs in the tracker or
-the latest test report, not here.
+## 検証と変更管理
 
-## How the learner works
+- Git のコミットは利用者の承認後に行います。明示的な依頼なしにプッシュしません。
+- 実行中のバンドル、API、データベース、ブラウザーで結果を検証します。
+- 検証は `error-test` 担当に依頼し、[検証手順](error-test-protocol.md) に従って未実施の経路を明記します。
+- テストには合成データを入れた使い捨ての作業スペースを使います。
 
-- Wants the actual result, not a plan or a refusal.
-- Confirms before a Git commit; do not push unless explicitly asked.
-- Wants evidence from the running bundle, API, DB, and browser, not source-only claims.
-- Tests are delegated to the `error-test` subagent using the `error-test` skill.
-- Partial coverage must be reported as `NOT RUN` or `PARTIAL`; never as `PASS`.
-- Test workspaces are disposable; never modify real learning data to make a test pass.
-
-## Product shape
+## 製品の構成
 
 ```text
 DeepSteam desktop app
@@ -27,36 +21,36 @@ DeepSteam desktop app
   chat history in chat_history.db
 ```
 
-## Commands
+## コマンド
 
 ```powershell
-# fast dev loop
-powershell -File .\scripts\dev_refresh.ps1 -Restart
+# リポジトリのルートから検証用のインストール先を指定します。
+$app = (Resolve-Path -LiteralPath (Read-Host "検証用のインストール先")).ProviderPath
+& .\scripts\smoke_gate.ps1 -AppRoot $app
 
-# pre-commit gate
-powershell -File .\scripts\smoke_gate.ps1
-
-# test workspace reset
-python .\scripts\reset_test_workspace.py `
-  --workspace ".\fixtures\workspace"
-
-# token usage
-python .\scripts\token_usage_report.py --top 10
+# 検証用に作成した合成データの使用量を集計します。
+python .\scripts\token_usage_report.py --path .\tests\artifacts\usage.json --top 10
 ```
 
-## Durable decisions
+テスト用の作業スペースを初期化する場合は、合成データ専用のフォルダーを用意してください。次のコマンドは会話を削除し、回答待ちの状態を初期化します。
 
-- `mastery_status` compact: modules are summaries; only the current module carries KPs.
-- `ask-hint` cache key: path + kp:anchor + progress.version + prompt_version.
-- Review→study hands off with `mastery_review_handoff`; study must explain before quiz.
-- Main journey: `首页 → 个性化学习 → 复习到期/精通之路 → 复习 → 学习 → 讲解 → 选择题 → 判分 → 答错讲解 → micro → 复述 → 小章问答 → 看板`. See `docs/adr-0010-mastery-journey-state-machine.md`.
-- Cards may be marked posted only after the tool succeeds; `loop.py` assembles kwargs and never invents posted state.
-- No fill-in-the-blank type. Long answers use explicit rubrics.
-- A refused quiz clears `quiz_requested` so the finish guard does not loop.
-- Playwright uses system Edge when the bundled Chromium is absent.
-- `AGENTS.md` is the rule layer; `docs/error-test-protocol.md` is the test procedure.
+```powershell
+python .\scripts\reset_test_workspace.py --workspace .\tests\artifacts\sample-workspace
+```
 
-## Where to look
+## 長期的な決定事項
+
+- `mastery_status` は簡潔にします。モジュールは要約だけを持ち、現在のモジュールだけが KP を持ちます。
+- `ask-hint` のキャッシュキーは、path + kp:anchor + progress.version + prompt_version です。
+- 復習から学習への引き継ぎには `mastery_review_handoff` を使います。学習では、小テストの前に必ず説明を行います。
+- 主な流れは、個別学習、復習、解説、選択問題、採点、誤答時の補習、言い換え、章末の記述問題、進捗確認です。[ADR 0010](adr-0010-mastery-journey-state-machine.md) を参照してください。
+- カードを投稿済みとして記録できるのは、ツールが成功した後だけです。`loop.py` は kwargs を組み立てるだけで、投稿済みの状態を勝手に作りません。
+- 穴埋め式の問題はありません。長い回答には明示的な採点基準を使います。
+- 小テストが拒否された場合は `quiz_requested` を消去し、終了ガードが繰り返されないようにします。
+- 同梱の Chromium がない場合、Playwright はシステムの Edge を使います。
+- ルールは `AGENTS.md` に、テストの手順は `docs/error-test-protocol.md` にまとめています。
+
+## 参照先
 
 ```text
 docs/adr-*.md                     decision records
@@ -64,5 +58,4 @@ docs/error-test-protocol.md       acceptance procedure
 docs/failure-taxonomy.md          P1/P2/P3
 docs/release-workflow.md          fast loop vs installer
 tests/mvp/                        API/DB checkers
-docs/error-test-protocol.md
 ```

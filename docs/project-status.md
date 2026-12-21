@@ -1,75 +1,72 @@
-# Project status: October 18, 2026
+# デスクトップ版の対応状況と残る課題
 
-The r11.5 competition candidate freezes the current features and dependency
-versions. It includes the video revision and quiz-plan repairs in the common
-regression suite, recoverable Windows reading-directory publication, a shared
-feature profile, and expanded release evidence requirements. Both UIs are rebuilt
-from the candidate source; the desktop ASAR and both Python source mirrors are
-checked against it. This candidate has not passed complete live UI journeys,
-two-hour mixed use, or second-PC installation lifecycle acceptance. Historical
-results below are not results for this candidate. No live installation or user
-records are replaced by the source preparation.
+## 2026 年 12 月 21 日の統合版（r11.7）
 
-Candidate packaging also excludes the installation-specific storage selector and
-previous uninstall inventory. Shipping either could point a different PC at the
-builder's data location or preserve obsolete ownership records. Release identity
-files are now included in the source/runtime binding checks.
+`main` とデスクトップ版を統合し、会話が途切れない・エラーを見せないための修正を加えました。内容は [RELEASE.md](../RELEASE.md) をご覧ください。残る課題は次のとおりです。
 
-Fresh-state background testing found a missing classroom dependency closure and
-a startup result that reported success after its child exited. The stage now
-includes the pinned dependency closure; the launcher returns failure on child
-exit or startup timeout. Locale initialization now renders visible feedback,
-offers retry on load failure and preserves an already mounted workspace while
-changing language. The initial reproduction and post-fix tests are retained
-separately. These fixes still require the final candidate's complete UI regression.
+- インストール済みのアプリ、実際のモデル、ブラウザーでの操作による受け入れ確認（AGENTS.md の「error-test」）は未実施です。
+- 新しいインストーラーは作成していません。クリーンな環境からの再構築は引き続き未確認です。
+- `tests/release/test_mastery_harness_boundary.py` は統合前から現在の動作と合っておらず、書き直しが必要です。
+- 一部の進捗表示（ツールの失敗通知など）は、表示言語を切り替えても英語のままです。
 
-The subsequent r11.4 source update includes the accepted provider-ID, bounded
-recovery and stable transcript-scroll repairs. The [release gate](release-gate.md)
-now requires regression, real account inference, exact candidate installation
-and native fullscreen acceptance. A background test cannot satisfy the native
-gate. New source/test changes invalidate earlier receipts, and candidate builds
-are not releases. Previously delivered r11.4 archives remain historical artifacts;
-they are not retrospectively certified by this new gate.
+## 2026 年 12 月 21 日の公開ソース
 
-The current source combines the r11 execution migration with subsequent experience fixes. This ledger retains known limits rather than treating a deployed patch as universal acceptance. Detailed private logs and screenshots are not published.
+`2026.12.21-r11.6` では、r11.6 系のデスクトップ版に加えた修正を公開しています。会話中の操作や中断後の復旧は[チャット操作とタスクの復旧](chat-control-followup.md)、Harness との連携や動画視聴に関する変更は[チャットと動画の修正記録](harness-chat-repair.md)をご覧ください。公開範囲とビルド上の制約は[ソースの由来](source-provenance.md)に記載しています。
 
-The r11.3 [second-review ledger](second-review-remediation.md) addresses ten
-remaining boundary defects and a gateway mismatch found by actual model checks.
-It supersedes broad cancellation/recovery/maintenance claims in the historical
-[r11.1 ledger](review-remediation.md) with specific tested guarantees. The current
-layout refinement is retained. Upgrades do not control or restart the native client.
+以下は、2026 年 10 月 18 日までの各段階で確認した事実と、その時点で残っていた課題です。検証した版や条件が異なるため、今回の公開ソースの受け入れ判定とは分けて参照してください。個別の詳細ログや画面の記録は公開していません。
 
-The r11.2 [installer theme update](installer-theme.md) aligns native maintenance
-windows with the existing dark application palette and is retained in r11.3.
-The second architecture review examined commit `9a8dba5`; r11.3 is its subsequent
-remediation, with the exact tested source fingerprints recorded separately.
+## 過去の候補版とレビュー対応
 
-| Issue group | Included change | Recorded status |
+### r11.5 の候補版
+
+機能と依存パッケージのバージョンを固定しました。動画関連の変更と小テストの計画処理の修正を共通の回帰テストに組み込み、Windows で読書用ディレクトリの公開処理が中断した場合に復旧できるようにしました。機能の設定も共通化し、公開の判定に必要な検証記録を拡充しました。
+
+両方の画面を候補版のソースからビルドし直し、デスクトップの ASAR と 2 か所に配備する Python ソースをその内容と照合しました。実画面を通した一連の操作、複数機能を交えた 2 時間の使用、別のパソコンでのインストールから削除までの受け入れ検証は完了していません。公開準備で既存のインストールや利用者の記録を置き換えることはありません。
+
+配布物からは、各インストール固有の保存先設定と以前のアンインストール用ファイル一覧を除外しました。これにより、別のパソコンで作成時の保存先を参照したり、古いファイルの所有情報を引き継いだりするのを防ぎます。ソースと実行環境の対応を確認する際には、リリースの識別情報を記したファイルも照合します。
+
+初期状態からのバックグラウンド試験で、授業機能に必要な依存物の不足と、子プロセスの終了後に起動成功を報告する問題を確認しました。指定バージョンの依存物を一式そろえ、子プロセスの終了時や起動待ちの時間切れには失敗を返すよう修正しました。言語設定の初期化中は進行状況を表示し、読み込みに失敗した場合は再試行できます。言語を切り替えても表示中のワークスペースを保持します。初回の再現記録と修正後の試験結果は別々に保存しました。最終候補の画面全体を通した回帰確認が残ります。
+
+### r11.4 の公開条件
+
+モデル提供サービスの識別子、試行回数に上限を設けた復旧処理、字幕スクロールの安定化に関する修正を取り込みました。[リリース判定基準](release-gate.md)では、回帰テスト、実際のアカウントによるモデルの呼び出し、配布候補そのもののインストール、デスクトップ画面での全画面表示の確認を求めています。
+
+バックグラウンド試験だけでは画面上の確認条件を満たせません。ソースやテストの変更後には改めて検証記録が必要です。候補版は公開判定前の段階にあり、以前配布した r11.4 のアーカイブにも新基準を遡って適用していません。
+
+### r11.3 と r11.2 の変更
+
+r11.3 の[第 2 回レビュー対応記録](second-review-remediation.md)には、コンポーネント間に残った不具合 10 件と、実際のモデルを使った確認で見つかったゲートウェイの不整合への対応を記載しています。キャンセル、復旧、保守については、[r11.1 の記録](review-remediation.md)の総括よりも、第 2 回の記録で実際に確認した条件を優先してください。レイアウトの追加修正は保持しています。更新処理からデスクトップクライアントを操作したり再起動したりしません。
+
+r11.2 の[インストーラーの外観変更](installer-theme.md)では保守用ウィンドウをアプリのダークテーマに合わせました。r11.3 もこの変更を引き継いでいます。第 2 回レビューの対象はコミット `9a8dba5` で、その後に対応したのが r11.3 です。試験したソースを特定するハッシュ値は別途記録しました。
+
+## 課題ごとの変更と当時の検証結果
+
+| 対象と管理番号 | 対応内容 | 確認した範囲と制約 |
 | --- | --- | --- |
-| Startup and launcher (001-002) | Correct stale junction inventory and read the validated release identity | Startup passed; final launcher footer screenshot not obtained |
-| Answer history and recovery (003-004, 024) | Keep Harness metadata, turn-scoped replay and canonical public RESULT persistence | Real Partner answer survived refresh; contract and stream regressions passed |
-| Provider catalog (005) | Repair configured-service catalog loading | Loader checked; unconfigured providers have no live acceptance |
-| Classroom layout (006, 016) | Preserve tables, formulas, labels, charts and readable pagination | Targeted regressions passed; sparse pages and some fragmented layouts remain |
-| Reading/import (007-010) | Large PDF indexing, page persistence and current-page question scope | Real large import and navigation checked; indexing is not full OCR/understanding |
-| Source tree (011) | Repair nested source-directory scrolling | Native check passed |
-| Personalized learning (012-013, 019) | Visible teaching, blank-answer handling, text-source classification and collapsed internal mastery details | Focused native flows checked; mastery is not inferred from generated output |
-| Classroom access/configuration (014-015) | Repair blank embedded view and video/model controls | Relevant native flow checked; auxiliary model services still require configuration |
-| Navigation/export (017-018) | Return to workbench; video-export progress/cancel/recovery/download | Actual video rendered and opened; unified embedded/standalone export store remains pending |
-| Notebook scope (020) | Preserve notebook workspace while navigating | Native flow checked |
-| Source IDs and image references (021-022) | Resolve trusted persisted aliases and publish verified source previews | Actual source previews and cache reuse passed; old broken historical links not rewritten |
-| Fullscreen (023) | Permit trusted user-initiated application fullscreen | Native classroom and actual exported-video checks passed |
-| Sidebar continuity (025) | Retain account/workspace-scoped in-memory views; reject stale responses | Eight regressions and background route checks passed; final native retest deferred |
-| Classroom prefetch (026) | Refill ready work before narration, bounded to two content calls | Eight scheduler checks and one real paired run passed; performance distribution unmeasured |
+| 起動とランチャー（001–002） | 古いジャンクション一覧を修正し、検証済みのリリース識別情報を参照 | 起動に成功。ランチャー下部の最終画面は未撮影 |
+| 回答履歴と復旧（003–004、024） | Harness の付加情報を保存し、ターン単位で再生。公開形式の `RESULT` を永続化 | 実際の Partner の回答が再読み込み後も残り、受け渡しと逐次出力の回帰テストも通過 |
+| サービス一覧（005） | 設定済みのモデル提供サービスの一覧読み込みを修正 | 読み込みを確認。未設定サービスの実動作は未検証 |
+| 授業のレイアウト（006、016） | 表、数式、ラベル、グラフを残し、改ページを調整 | 個別の回帰テストは通過。内容の少ないページや細切れのレイアウトが一部残る |
+| 読書と取り込み（007–010） | 大容量 PDF の索引、閲覧ページの保存、質問時の参照範囲を修正 | 大容量ファイルの取り込みとページ移動を確認。全文の OCR と読解は未確認 |
+| 資料ツリー（011） | 階層の深い資料フォルダーのスクロールを修正 | 実画面で確認 |
+| 個別学習（012–013、019） | 指導内容の表示、空欄回答の扱い、テキスト資料の分類、習熟度の内部情報の折りたたみを修正 | 対象の操作を実画面で確認。生成内容だけでは習熟を判定しない |
+| 授業画面と設定（014–015） | 埋め込み画面が空白になる問題と動画・モデルの設定操作を修正 | 実画面で対象操作を確認。補助モデルのサービスには別途設定が必要 |
+| 画面遷移と書き出し（017–018） | 作業画面への復帰、動画書き出しの進捗、キャンセル、復旧、ダウンロードを修正 | 動画の描画と再生を確認。埋め込み版と単体版の保存先の統合は保留 |
+| ノートの参照範囲（020） | 画面移動中もノートのワークスペースを保持 | 実画面で確認 |
+| 出典の識別子と画像参照（021–022） | 信頼できる保存済みの別名を解決し、検証済みの原資料のプレビューを表示 | 実際のプレビューとキャッシュの再利用を確認。過去のリンク切れは未変更 |
+| 全画面表示（023） | 利用者が画面で直接行った信頼できる操作による全画面表示を許可 | 授業画面と実際に書き出した動画で確認 |
+| サイドバーの保持（025） | アカウントとワークスペースごとに表示状態をメモリに保持し、古い応答を破棄 | 回帰テスト 8 件とバックグラウンドでの画面遷移確認を通過。最終版の実画面での再確認は保留 |
+| 授業の先読み（026） | 読み上げ前に次の教材を補充し、同時に処理する教材の要求を 2 件に制限 | スケジューラーの試験 8 件と実際のモデルによる比較 1 組を実施。所要時間の分布は未測定 |
 
-## Remaining validation and work
+## 引き続き確認する項目
 
-- Repeat classroom timing across more sources; reduce sparse pages and avoid unnecessary layout retries without dropping content.
-- Complete subtitle auto-follow/highlight coverage and sustained playback checks. Keep account/session and subtitle-fetch status separate.
-- Recheck task-board drag interactions; button-based changes passed but one drag attempt failed without a confirmed cause.
-- Exercise a whole-book course workflow beyond indexing and selected-page reading.
-- Test configured search, RAG, speech and image providers independently; model chat authorization does not configure them automatically.
-- Expand extension/self-repair acceptance beyond the isolated sample and the exact version tested.
-- Reconcile embedded and standalone export-store behavior and the remaining PPT formula horizontal-stretch case.
-- Recover remaining compiled-only native frontend fixes into canonical source and demonstrate a full clean installer build.
+- 資料の種類を増やして授業生成の所要時間を測り、内容を省かずに余白の多いページと不要なレイアウトの再試行を減らす。
+- 字幕の自動追従、強調表示、連続再生を確認する。アカウントやセッションの状態と字幕の取得状況は別々に記録する。
+- タスクボードのドラッグを再確認する。ボタンによる変更は成功したものの、ドラッグに 1 回失敗し、原因を特定できていない。
+- 索引作成と指定ページの読書に続き、書籍全体を使って講座を進める一連の操作を試す。
+- 検索、検索拡張生成（RAG）、音声、画像のサービスをそれぞれ設定し、動作を確かめる。チャット用モデルの認証だけでは設定は完了しない。
+- 拡張機能と自己修復を、隔離環境で試した事例やバージョン以外でも検証する。
+- 埋め込み版と単体版の書き出し先の動作をそろえ、PowerPoint の一部の数式が横に伸びる問題を解消する。
+- コンパイル済みのファイルにしか残っていない画面修正を元のソースへ戻し、新規チェックアウトからの完全なインストーラー構築を実証する。
 
-The latest background phase did not control or restart the native client. Previous native observations and new background checks are labeled separately. The current repository publication updates code and records; it does not change installed user data or distribute a new binary.
+当時の最終バックグラウンド試験では、デスクトップクライアントの操作や再起動は行っていません。それ以前の実画面での観測とは分けて記載しています。今回の公開対象はソースと関連記録で、利用者の保存データの変更や新たなバイナリの配布は含みません。

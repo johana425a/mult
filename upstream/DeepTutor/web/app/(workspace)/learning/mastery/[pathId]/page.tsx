@@ -107,12 +107,9 @@ export default function MasteryTopicPage() {
       const next = await fetchMasteryTopic(pathId, { cache: "no-store" });
       setTopic(next);
       setError(null);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t("The map could not be loaded"),
-      );
+    } catch {
+      // Never relay the transport's text (HTTP status, English log prose).
+      setError(t("The map could not be loaded"));
     } finally {
       setLoading(false);
     }

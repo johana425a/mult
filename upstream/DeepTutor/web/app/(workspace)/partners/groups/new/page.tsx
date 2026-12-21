@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { FeaturePage, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -68,7 +69,7 @@ export default function NewPartnerGroupPage() {
       });
       router.push(`/partners/groups/${encodeURIComponent(group.group_id)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Create failed"));
+      setError(calmActionError(err, "create"));
       setCreating(false);
     }
   };

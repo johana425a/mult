@@ -272,6 +272,31 @@ class MeasuredStream:
         await self.close()
 
 
+async def create_with_request_repair(create: Any, kwargs: dict[str, Any]) -> Any:
+    """Call ``create``; after an invalid-request rejection retry once, repaired.
+
+    The rejection arrives as the HTTP response to ``create`` itself, before any
+    stream chunk exists, so the retry can never duplicate visible output. Only
+    a request that actually changed is resent.
+    """
+    try:
+        return await create(**kwargs)
+    except Exception as exc:
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        if not recovery.is_rejected_request(exc):
+            raise
+        repaired, changes = recovery.repair_request(kwargs, recovery.failure_text(exc))
+        if not changes:
+            raise
+        logging.getLogger(__name__).warning(
+            "Provider rejected the request; retrying once with repairs %s: %s",
+            changes,
+            recovery.failure_text(exc)[:1000],
+        )
+        return await create(**repaired)
+
+
 def instrument_client(client: Any, *, model: str = "", provider: str = "") -> Any:
     create = client.chat.completions.create
 
@@ -281,7 +306,7 @@ def instrument_client(client: Any, *, model: str = "", provider: str = "") -> An
         )
         token = measurement_active.set(True)
         try:
-            result = await create(**kwargs)
+            result = await create_with_request_repair(create, kwargs)
             if kwargs.get("stream"):
                 return MeasuredStream(result, meter)
             meter.finish(result)

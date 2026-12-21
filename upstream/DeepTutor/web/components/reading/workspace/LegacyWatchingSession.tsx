@@ -1,4 +1,5 @@
 "use client";
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -15,7 +16,7 @@ export default function LegacyWatchingSession({ sessionId }: { sessionId: string
     migrateWatchingSession(sessionId).then(session => {
       if (!cancelled) router.replace(sessionRoute({ ...session, message_count: session.messages.length, last_message: session.messages.at(-1)?.content ?? "" }), { scroll: false });
     }).catch(caught => {
-      if (!cancelled) setError(caught instanceof Error ? caught.message : t("Could not load this section."));
+      if (!cancelled) setError(calmActionError(caught, "load"));
     });
     return () => { cancelled = true; };
   }, [sessionId, router, retry, t]);

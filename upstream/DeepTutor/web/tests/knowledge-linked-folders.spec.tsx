@@ -166,7 +166,7 @@ it("shows a retry action when the linked-folder list fails to load", async () =>
   );
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Folder service unavailable",
+    "This step didn't finish this time. Try once more.",
   );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 

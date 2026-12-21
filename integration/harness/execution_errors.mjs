@@ -9,12 +9,18 @@ export function safeMessage(value) {
     .slice(0, 2400);
 }
 
+// Failures that a later attempt can succeed at with the same request. The
+// native turn runtime decides how often to retry; this only labels them.
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE', 'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'MODEL_OVERLOADED',
+  'model_connection_interrupted', 'execution_connection_interrupted']);
+
 export function executionError(cause, phase = 'execution', traceId = randomUUID()) {
   const inner = cause?.failure ?? cause?.error ?? cause ?? {};
   const code = /^[A-Za-z0-9_.:-]{1,100}$/.test(inner.code ?? '') ? inner.code : 'EXECUTION_FAILED';
   return { code, phase, message: safeMessage(inner.message ?? String(cause)), trace_id: traceId,
-    retryable: ['ECONNRESET', 'ETIMEDOUT', 'MODEL_OVERLOADED'].includes(code)
-      || code === 'SERVER' && /HTTP (429|502|503|504)\b/.test(inner.message || ''),
+    retryable: inner.retryable === true || TRANSIENT_CODES.has(code)
+      || code === 'SERVER' && /HTTP (408|429|500|502|503|504)\b/.test(inner.message || ''),
     ...(Number.isInteger(inner.exit_code) ? { exit_code: inner.exit_code } : {}) };
 }
 
@@ -26,7 +32,7 @@ export function reasoningDeclaration(route) {
   const normalized = ({ none: 'off', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high',
     xhigh: 'xhigh', max: 'xhigh' })[effort] ?? effort;
   const levels = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-  if (!effort || normalized === 'off') return { reasoningEfforts: false };
+  if (!effort || normalized === 'off' || effort === 'adaptive') return { reasoningEfforts: false };
   if (!levels.has(normalized)) throw Object.assign(new Error(`Unsupported reasoning effort: ${effort}`), { code: 'UNSUPPORTED_REASONING_EFFORT' });
   // Only advertise the selected level. A null mapping passes pi-ai's own
   // loose config path but fails Harness profile validation on the next load.
@@ -35,5 +41,11 @@ export function reasoningDeclaration(route) {
 
 export function harnessReasoning(route) {
   const value = route?.resolved_model?.reasoning_effort;
-  return value === 'none' ? 'off' : value === 'max' ? 'xhigh' : value;
+  if (['deepseek-account', 'deepseek-official'].includes(route?.provider)) {
+    return value === 'none' ? 'off' : value;
+  }
+  // Pi-ai does not accept even "off" when the exact route was registered
+  // without reasoning levels. The frozen execution endpoint owns those flags.
+  if (['none', 'off', 'adaptive'].includes(value)) return undefined;
+  return value === 'max' ? 'xhigh' : value;
 }

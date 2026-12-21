@@ -1,23 +1,19 @@
-# Mastery control plane
+# 習熟度学習の制御層
 
-Status: active
-Date: 2026-11-25
-Scope: `mastery_path` study, review, wrong-answer repair, micro drill, restate,
-chapter test, module close-out, next module.
+状態：有効
+日付：2026-11-25
+対象：`mastery_path` の学習、復習、誤答の補習、micro ドリル、言い換え、章末テスト、モジュールのまとめ、次のモジュール。
 
-This document is the single architecture anchor for the control-plane work. Read
-it before changing mastery state, tools, or close-out UI. Update its **Current
-phase** and **Next slice** at the end of every round.
+この文書は、制御層の作業についての唯一の設計上の基準です。習熟度学習の状態、ツール、まとめの画面を変更する前に読んでください。毎回の作業の終わりに、**現在の段階**と**次の作業単位**を更新します。
 
-## 1. Decision
+## 1. 決定事項
 
 ```text
 Program owns state and transition.
 Model owns content only: explain, ask, judge against a rubric.
 ```
 
-The model never chooses the mode, the card type, whether a point is mastered, or
-which objective comes next. It receives a snapshot with one allowed action.
+モデルが、モード、カードの種類、ある項目を習得済みとするかどうか、次にどの学習目標に進むかを選ぶことはありません。モデルは、許可された操作が一つだけ記されたスナップショットを受け取ります。
 
 ```text
 MasteryState
@@ -30,50 +26,46 @@ MasteryState
   summary
 ```
 
-Frontend reads the same snapshot. It must not compose `mode + next + pending +
-module_summary` on its own.
+フロントエンドも同じスナップショットを読み取ります。フロントエンドが独自に `mode + next + pending +
+module_summary` を組み合わせてはいけません。
 
-## 2. States and owners
+## 2. 状態と担当
 
-| state_id | meaning | owner | allowed action |
+| state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
-| `review_due` | A due point waits to be re-tested | control plane from review queue | `quiz` |
-| `study_explain` | New material must be taught before grading | control plane, card posted by explain tool | `explain` |
-| `study_quiz` | One choice question is open | control plane + `PendingQuestion` | `quiz` |
-| `wrong_reteach` | Last answer was wrong; teach before retry | control plane, card posted by reteach | `reteach` |
-| `micro_drill` | Wrong-point queue is being cleared | control plane + micro queue | `micro_drill` |
-| `study_restate` | Learner restates the point | control plane, card `kind=restate` | `restate` |
-| `chapter_test` | Formal long-answer test | control plane, card `kind=chapter_test` | `chapter_test` |
-| `module_summary` | Module passed; close-out card is pending acknowledgement | control plane + `module_summary` | `ack_summary` |
-| `next_module` | Summary acknowledged; next module may start | control plane | `start_module` |
+| `review_due` | 期限が来た項目が再テストを待っています | 復習キューに基づく制御層 | `quiz` |
+| `study_explain` | 採点の前に新しい内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
+| `study_quiz` | 選択問題が一つ開いています | 制御層 + `PendingQuestion` | `quiz` |
+| `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に教え直します | 制御層。カードは reteach が投稿します | `reteach` |
+| `micro_drill` | 誤答した項目のキューを解消しています | 制御層 + micro キュー | `micro_drill` |
+| `study_restate` | 学習者が項目を自分の言葉で言い換えます | 制御層。カードは `kind=restate` | `restate` |
+| `chapter_test` | 記述式の正式なテスト | 制御層。カードは `kind=chapter_test` | `chapter_test` |
+| `module_summary` | モジュールに合格し、まとめのカードが確認を待っています | 制御層 + `module_summary` | `ack_summary` |
+| `next_module` | まとめが確認され、次のモジュールを開始できます | 制御層 | `start_module` |
 
-Only this table decides which state is current. Existing flags
-(`review_handoff`, `pending_assess_kind`, `next_kp_required`, `explain_requested`,
-`quiz_requested`) are **derived inputs** until they are folded into the snapshot,
-not independent owners.
+現在の状態を決めるのはこの表だけです。既存のフラグ（`review_handoff`、`pending_assess_kind`、`next_kp_required`、`explain_requested`、`quiz_requested`）は、スナップショットに統合されるまでは**派生した入力**であり、独立した担当ではありません。
 
-## 3. Transition table
+## 3. 遷移表
 
-| from | event | to | guard |
+| 遷移元 | イベント | 遷移先 | 条件 |
 | --- | --- | --- | --- |
-| `review_due` | quiz correct | `study_restate` or `mastered` by type | gate for type passes |
-| `review_due` | quiz wrong | `wrong_reteach` | wrong recorded |
-| `study_explain` | explain posted | `study_quiz` | card success only |
-| `study_quiz` | correct | `study_restate` | quiz graded |
-| `study_quiz` | wrong | `wrong_reteach` | wrong recorded |
-| `wrong_reteach` | reteach posted | `micro_drill` | card success only |
-| `micro_drill` | all points covered | `study_quiz` | covered == total |
-| `study_restate` | assess pass | `mastered` | rubric pass |
-| `study_restate` | assess fail | `study_explain` | rubric fail |
-| `chapter_test` | assess pass | `module_summary` if module complete | all module KPs mastered |
-| `chapter_test` | assess fail | `study_explain` | named weak point |
-| `module_summary` | ack done/review/continue | `next_module` or `review_due` | ack persisted |
-| `next_module` | module switched | `study_explain` | next module exists |
+| `review_due` | quiz に正答 | 種類に応じて `study_restate` または `mastered` | 種類ごとの判定に合格 |
+| `review_due` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
+| `study_explain` | explain を投稿 | `study_quiz` | カードの投稿に成功した場合のみ |
+| `study_quiz` | 正答 | `study_restate` | quiz を採点済み |
+| `study_quiz` | 誤答 | `wrong_reteach` | 誤答を記録済み |
+| `wrong_reteach` | reteach を投稿 | `micro_drill` | カードの投稿に成功した場合のみ |
+| `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total |
+| `study_restate` | assess に合格 | `mastered` | 採点基準に合格 |
+| `study_restate` | assess に不合格 | `study_explain` | 採点基準に不合格 |
+| `chapter_test` | assess に合格 | モジュールが完了していれば `module_summary` | モジュールのすべての KP を習得済み |
+| `chapter_test` | assess に不合格 | `study_explain` | 弱点を特定済み |
+| `module_summary` | done/review/continue を確認 | `next_module` または `review_due` | 確認を保存済み |
+| `next_module` | モジュールを切り替え | `study_explain` | 次のモジュールが存在 |
 
-Any event not listed is illegal and must return the current `next_action`
-without changing state.
+表にないイベントはすべて不正です。その場合は状態を変えずに、現在の `next_action` を返す必要があります。
 
-## 4. Invariants
+## 4. 不変条件
 
 ```text
 1. A memory objective never requires explain.
@@ -88,7 +80,7 @@ without changing state.
 10. Frontend reads the snapshot; it does not infer a state from several fields.
 ```
 
-## 5. Refusal shape
+## 5. 拒否時の形式
 
 ```json
 {
@@ -100,10 +92,9 @@ without changing state.
 }
 ```
 
-The model gets `next_action` and one tool. It does not get a list of all tools
-when the state admits only one.
+モデルが受け取るのは `next_action` と一つのツールです。状態が一つの操作しか認めないときに、すべてのツールの一覧を渡すことはありません。
 
-## 6. Close-out card
+## 6. まとめのカード
 
 ```text
 state_id = module_summary
@@ -113,10 +104,9 @@ actions  = done | review | continue
 owner    = POST /progress/{id}/module-summary/action
 ```
 
-`continue`, `review`, and `done` are API actions. They never send a chat
-message and never call a model.
+`continue`、`review`、`done` は API の操作です。チャットのメッセージを送ることも、モデルを呼び出すこともありません。
 
-## 7. Context discipline
+## 7. コンテキストの扱い方
 
 ```text
 Per round: read this file + docs/project-memory.md first.
@@ -127,7 +117,7 @@ Only current snapshot, current objective, and needed source snippets.
 NOT RUN is not PASS.
 ```
 
-## 8. Current phase
+## 8. 現在の段階
 
 ```text
 P0-P2: DONE
@@ -155,12 +145,10 @@ P5 narrow mastery turn PASS live.
 - state surface + 1 call/round budget active
 ```
 
-- review -> wrong -> wrong_reteach PASS in one spec
-- extending to reteach -> micro fails before quiz: the deterministic tool
-  process loads no path (DEEPTUTOR_HOME/PathService mismatch)
-- core transitions already pass separately on the live session
-- no business code changed; fixture rebuild needed
-```
+- 一つの spec の中で review -> wrong -> wrong_reteach が PASS しました。
+- reteach -> micro まで延長すると、quiz の前に失敗します。決定的に動作するツールのプロセスが path を一つも読み込まないためです（DEEPTUTOR_HOME と PathService の不一致）。
+- 中核となる遷移は、実際のセッションで個別にはすでに合格しています。
+- 業務コードは変更していません。固定データの再構築が必要です。
 
 ## 9. Next slice
 
@@ -170,13 +158,13 @@ check the blocked-quiz turn now ends gracefully instead of FINISH_REJECTED.
 ```
 
 
-## 9b. Textbook corpus and lesson brief
+## 9b. 教科書のコーパスと授業の要約
 
 ```text
 P6 corpus: PASS
 - split files become documents/chapters/chunks
 - base64 images stripped; chunks capped at 1200 chars
-- multi-document workspace indexing verified
+- document, chapter and chunk boundaries verified using a workspace
 
 P7 brief: PASS
 - objective -> 3-8 excerpts across files/chapters
@@ -195,7 +183,7 @@ Tests: corpus 4/4, lesson brief 7/7, teaching structure 3/3,
 control plane 31/31.
 ```
 
-## 10. Non-goals
+## 10. 対象外とすること
 
 ```text
 No full rewrite.

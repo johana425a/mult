@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -37,7 +38,7 @@ export default function SessionHandoffPage() {
       setHandoff(await createSessionHandoff(publicOrigin.trim()));
     } catch (err) {
       setHandoff(null);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -49,7 +50,7 @@ export default function SessionHandoffPage() {
       await copyText(handoff.handoff_url);
       setCopied(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     }
   }, [handoff]);
 

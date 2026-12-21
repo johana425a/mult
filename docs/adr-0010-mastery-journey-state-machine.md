@@ -1,50 +1,44 @@
-# ADR 0010: The mastery journey is one explicit state machine
+# ADR 0010：習熟までの学習の流れを一つの明示的な状態機械で扱う
 
-- Status: accepted
-- Date: 2026-11-24
-- Scope: mastery study, review, wrong-answer repair, micro drill, restate, chapter test
+- 状態：承認済み
+- 日付：2026-11-24
+- 対象：習熟度の学習、復習、誤答の補習、ポイント別の補習、言い換え、章末テスト
 
-## Context
+## 背景
 
-The learner's daily journey is fixed:
+習熟度学習で想定する操作の順序を示します。
 
 ```text
-首页 → 个性化学习 →「该做的事：复习到期」或「精通之路知识点」
-→ 先复习，后学习
-→ 讲解 → 一道选择题 → 判分
-→ 答错：立即讲解 → 错点补救 1/6→6/6 → 再练
-→ 复述题
-→ 小章结束：正式问答题
-→ 看板：掌握度 / 下次复习 / 当前步骤
-→ 完成一小章结束
+ホーム → 個別学習 → 期限を迎えた復習または学習目標を選択
+→ 復習 → 学習
+→ 解説 → 選択問題を一問出題 → 採点
+→ 誤答時はすぐに解説 → ポイントごとの補習 → 再練習
+→ 言い換え問題
+→ 小章末の記述問題
+→ 進捗画面で習熟度、次回の復習、現在の段階を確認
+→ 小章を完了
 ```
 
-Repeated regressions came from the same state being written by several owners:
-`loop.py` marked an explanation as requested before the tool ran; review-mode
-refusal then blocked the study-mode retry and the turn failed with
-`CAPABILITY_FINISH_REJECTED`. Similar duplication existed between structured
-feedback and the legacy remediation prompt, and between URL, chat route, and
-session storage for diagnostics.
+同じ状態を複数の管理元が書き込んでいたことが、不具合の再発を繰り返し招いていました。`loop.py` はツールの実行前に解説を要求済みとして記録していました。その後、復習モードでの拒否によって学習モードでの再試行が妨げられ、ターンが `CAPABILITY_FINISH_REJECTED` で失敗しました。構造化されたフィードバックと旧来の補習用プロンプトの間や、診断用の URL、チャットのルート、セッションの保存領域の間にも、同様の重複がありました。
 
-## Decision
+## 決定
 
-The journey has one explicit state machine. A state is persisted or derived in
-exactly one owner; a card is marked posted only after its tool succeeds.
+学習の流れを一つの明示的な状態機械で扱います。各状態の保存または導出は、ちょうど一つの管理元が行います。カードを提示済みとして記録するのは、そのツールが成功した後だけです。
 
-### States
+### 状態
 
-| State | Meaning | Owner |
+| 状態 | 意味 | 管理元 |
 | --- | --- | --- |
-| `review_due` | A due knowledge point is waiting to be re-tested | `mastery_status.next` |
-| `study_explain` | New material must be taught before any grading | `MasteryExplainTool` |
-| `study_quiz` | One choice question is open | `MasteryQuizTool` + `PendingQuestion` |
-| `wrong_reteach` | The last answer was wrong; teach before retry | `MasteryReteachTool` |
-| `micro_drill` | Wrong-point queue is being cleared | `MasteryMicroDrillTool` / `MasteryMicroDrillResultTool` |
-| `study_restate` | Learner restates the point in their own words | `MasteryExplainTool` (`kind=restate`) + `MasteryAssessTool` |
-| `chapter_test` | Formal long-answer test at chapter end | `MasteryExplainTool` (`kind=chapter_test`) + `MasteryAssessTool` |
-| `mastered` | Gate passed; schedule next review | `MasteryGradeTool` / `MasteryAssessTool` |
+| `review_due` | 復習期限が来た知識ポイントが再テストを待っています | `mastery_status.next` |
+| `study_explain` | 採点の前に新しい内容を解説する必要があります | `MasteryExplainTool` |
+| `study_quiz` | 選択問題が一つ出題中です | `MasteryQuizTool` + `PendingQuestion` |
+| `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に解説します | `MasteryReteachTool` |
+| `micro_drill` | 誤答ポイントのキューを順に解消しています | `MasteryMicroDrillTool` / `MasteryMicroDrillResultTool` |
+| `study_restate` | 学習者がポイントを自分の言葉で言い換えます | `MasteryExplainTool` (`kind=restate`) + `MasteryAssessTool` |
+| `chapter_test` | 章の終わりに行う記述式の正式なテストです | `MasteryExplainTool` (`kind=chapter_test`) + `MasteryAssessTool` |
+| `mastered` | 基準を満たしました。次の復習を予定します | `MasteryGradeTool` / `MasteryAssessTool` |
 
-### Transitions
+### 遷移
 
 ```text
 review_due --quiz correct--> mastered
@@ -62,7 +56,7 @@ chapter_test --fail----------> study_explain (named point)
 mastered --------------------> next due date
 ```
 
-### Guards
+### 制約
 
 ```text
 1. No grading before a teaching card in study. A refused teaching call must not
@@ -74,7 +68,7 @@ mastered --------------------> next due date
 6. Chapter test is long-answer with an explicit rubric; no fill-in-the-blank.
 ```
 
-### Single-owner map
+### 管理元の対応表
 
 ```text
 mode            capabilities/mastery/binding.py + mastery_mode
@@ -89,17 +83,16 @@ finish guard    capabilities/mastery/loop.py (reads state, never invents it)
 board           learning dashboard reads path state; no write path
 ```
 
-## Consequences
+## 影響
 
-- The finish guard can no longer demand a card that a refused call never posted.
-- Review→study retries are allowed.
-- A repeated card call is idempotent and returns the same payload.
-- The board has no separate mastery copy; it renders path state.
-- A regression test must walk the whole journey, not one card.
+- 拒否された呼び出しが提示していないカードを、終了時の検査が要求することはなくなります。
+- 復習から学習に移った後の再試行を認めます。
+- 同じカードを繰り返し呼び出しても結果は変わらず、同じ内容を返します。
+- 学習状況の画面は習熟度の情報を別に持たず、学習経路の状態を表示します。
+- 回帰テストでは、カード一枚ではなく学習の流れ全体をたどる必要があります。
 
-## Rejected alternatives
+## 採用しなかった案
 
-- Keep pre-marking calls and special-case every refusal: the flag graph keeps
-  growing and the next mode adds another leak.
-- Let the model decide the next state in prose: unverifiable and non-idempotent.
-- Put mastery numbers in a second board store: the two copies drift.
+- 事前に記録する呼び出しを残し、拒否のたびに個別の対応を加える案：フラグの関係が増え続け、次のモードを追加すると別の漏れが生じます。
+- 次の状態をモデルに文章で決めさせる案：検証できず、同じ呼び出しで同じ結果になる保証もありません。
+- 習熟度の数値を学習状況の画面用に別の保存領域に置く案：二つの情報が次第に食い違います。

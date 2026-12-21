@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -98,9 +99,7 @@ export function CreateTopicWizard({
       onCreated(await createMasteryTopic(payload));
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? reason.message
-          : t("Creation failed. Please retry."),
+        calmActionError(reason, "create"),
       );
     } finally {
       setBusy(false);

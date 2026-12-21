@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -66,7 +67,7 @@ export default function KbWebSourcesSection({
       if (err instanceof DOMException && err.name === "AbortError") {
         setError("Timed out loading web sources. Click retry.");
       } else {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     } finally {
       clearTimeout(timeout);
@@ -99,7 +100,7 @@ export default function KbWebSourcesSection({
       setShowForm(false);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSubmitting(false);
     }
@@ -111,7 +112,7 @@ export default function KbWebSourcesSection({
       await removeWebSource(kbName, id);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     }
   };
 
@@ -122,7 +123,7 @@ export default function KbWebSourcesSection({
       await syncWebSources(kbName);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSyncing(false);
     }
@@ -135,7 +136,7 @@ export default function KbWebSourcesSection({
       await action();
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setBusySource(null);
     }

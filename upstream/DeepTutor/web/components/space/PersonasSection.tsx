@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
@@ -77,7 +78,7 @@ export default function PersonasSection() {
       const items = await listPersonas({ force: true });
       setPersonas(items);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -129,7 +130,7 @@ export default function PersonasSection() {
           ? {
               ...prev,
               saving: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -163,7 +164,7 @@ export default function PersonasSection() {
           ? {
               ...prev,
               loading: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -210,7 +211,7 @@ export default function PersonasSection() {
           ? {
               ...prev,
               saving: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -225,7 +226,7 @@ export default function PersonasSection() {
         await deletePersona(name);
         await load();
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setErrorMsg(calmActionError(err, "action"));
       } finally {
         setDeleting(null);
       }

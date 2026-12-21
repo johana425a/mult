@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { resourceUsage } from "@/lib/workspaces-api";
@@ -109,7 +110,7 @@ export default function SkillsSection() {
       setSkills(items);
       setTagVocab(tags);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -189,7 +190,7 @@ export default function SkillsSection() {
           ? {
               ...prev,
               saving: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -223,7 +224,7 @@ export default function SkillsSection() {
           ? {
               ...prev,
               loading: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -272,7 +273,7 @@ export default function SkillsSection() {
           ? {
               ...prev,
               saving: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: calmActionError(err, "action"),
             }
           : prev,
       );
@@ -290,7 +291,7 @@ export default function SkillsSection() {
         await deleteSkill(name);
         await load();
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setErrorMsg(calmActionError(err, "action"));
       } finally {
         setDeleting(null);
       }
@@ -347,7 +348,7 @@ export default function SkillsSection() {
       setTagVocab(next);
       setNewTagDraft("");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(calmActionError(err, "action"));
     }
   }, [newTagDraft]);
 
@@ -366,7 +367,7 @@ export default function SkillsSection() {
       await load();
       setRenamingTag(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(calmActionError(err, "action"));
     }
   }, [filterTag, load, renamingTag]);
 
@@ -378,7 +379,7 @@ export default function SkillsSection() {
         if (filterTag === tag) setFilterTag("all");
         await load();
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setErrorMsg(calmActionError(err, "action"));
       }
     },
     [filterTag, load, t],

@@ -5,6 +5,7 @@
 // L2 surface owns it. The backend resolver does the lookup; this page
 // is just the redirect shim.
 
+import { calmActionError } from "@/lib/learner-copy";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -54,7 +55,7 @@ function ResolveInner() {
         );
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : t("Resolver failed"));
+        setError(calmActionError(e, "action"));
       }
     })();
     return () => {

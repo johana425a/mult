@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Link from 'next/link'
@@ -20,7 +21,7 @@ export function SystemWorkspaceSnapshot() {
     try {
       setSnapshot(await getSystemWorkspaceSnapshot())
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(calmActionError(err, "load"))
     } finally {
       setBusy(false)
     }

@@ -368,24 +368,39 @@ class ReadingIngestionService:
     ) -> MaterialRecord:
         request = parse_bilibili_url(record.source_url)
         media = await self._bilibili_loader(record.source_url, preferred_languages)
+        return await asyncio.to_thread(self._commit_bilibili, record, request, media)
+
+    def _commit_bilibili(
+        self, record: MaterialRecord, request: BilibiliRequest, media: BilibiliMedia
+    ) -> MaterialRecord:
+        from deeptutor.services.workspace.activity import data_activity
+
+        # The desktop import runs in another worker with its own ReadingStore.
+        # Verify and install under the same source lock after all network I/O.
+        with data_activity(), self.reading_store.ingestion_lock(record.material_id):
+            return self._store_bilibili(record, request, media)
+
+    def _store_bilibili(
+        self, record: MaterialRecord, request: BilibiliRequest, media: BilibiliMedia
+    ) -> MaterialRecord:
         segments = [row for row in media.segments if row.text.strip()]
         chapters = [row for row in media.chapters if row.text.strip()]
-        if not segments:
-            # A later anonymous metadata refresh must not erase captions read
-            # in the user's authenticated desktop session for this exact CID.
-            try:
-                existing = self.reading_store.manifest(record.material_id)
-                evidence = self.reading_store.bilibili_source_evidence(record.material_id)
-                if (existing.source_type == "bilibili_authenticated_subtitles"
-                        and existing.source_url == request.canonical_url
-                        and evidence.get("cid") == media.cid and evidence.get("page") == media.page_number):
-                    return self.catalog.upsert_material(content_id=record.content_id,
-                        material_id=record.material_id, filename=existing.filename, title=media.title,
-                        source_kind=SourceKind.BILIBILI, source_url=record.source_url, mime="text/vtt",
-                        render_mode="video", cover_url=media.cover_url,
-                        duration_seconds=media.duration_seconds, status=IngestionStatus.READY)
-            except (ReadingError, OSError, ValueError, TypeError):
-                pass
+        filename = f"bilibili-{request.bvid}-p{media.page_number}.vtt"
+        # Public tracks can be shorter or use a different language. Only an
+        # explicit desktop refresh should replace a verified track for this CID.
+        try:
+            existing = self.reading_store.manifest(record.material_id)
+            evidence = self.reading_store.bilibili_source_evidence(record.material_id)
+        except (ReadingError, OSError, ValueError, TypeError):
+            existing = None
+        if (existing is not None and existing.source_type == "bilibili_authenticated_subtitles"
+                and existing.source_url == request.canonical_url
+                and evidence.get("cid") == media.cid and evidence.get("page") == media.page_number):
+            return self.catalog.upsert_material(content_id=record.content_id,
+                material_id=record.material_id, filename=filename, title=media.title,
+                source_kind=SourceKind.BILIBILI, source_url=record.source_url, mime="text/vtt",
+                render_mode="video", cover_url=media.cover_url,
+                duration_seconds=media.duration_seconds, status=IngestionStatus.READY)
         if segments:
             stored_segments = segments
             extractor = "bilibili-subtitles"
@@ -412,7 +427,6 @@ class ReadingIngestionService:
             extractor = "bilibili-no-subtitles"
             outline_titles = [_clock(request.entry_time_seconds)]
 
-        filename = f"bilibili-{request.bvid}-p{media.page_number}.vtt"
         self.reading_store.ingest_units(
             record.material_id,
             filename=filename,

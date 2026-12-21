@@ -148,8 +148,8 @@
     "endQA": "End Q&A",
     "softClosing": "Continue discussion",
     "error": {
-      "emptyAgentResponses": "Agents returned empty responses; discussion stopped. Try again or check your model settings.",
-      "streamInterrupted": "Stream ended unexpectedly; discussion didn't complete. Please try again."
+      "emptyAgentResponses": "The discussion got no reply this time, so it paused. Send another message to continue.",
+      "streamInterrupted": "The discussion was cut off before it finished. Send another message to continue."
     },
     "elementReference": {
       "whiteboardChanged": "The referenced whiteboard element has changed or is no longer available. Select it again or remove the reference before sending.",

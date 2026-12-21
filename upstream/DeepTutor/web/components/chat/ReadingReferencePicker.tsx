@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useMemo, useState } from "react";
 import { BookMarked, Check, ChevronRight, Loader2, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -91,11 +92,7 @@ export default function ReadingReferencePicker({
       .catch((cause: unknown) => {
         if (!mounted) return;
         setMaterials([]);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : t("Unable to load reading materials."),
-        );
+        setError(calmActionError(cause, "load"));
       })
       .finally(() => {
         if (mounted) setLoadingMaterials(false);
@@ -121,11 +118,7 @@ export default function ReadingReferencePicker({
       })
       .catch((cause: unknown) => {
         if (!mounted) return;
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : t("Unable to load reading sections."),
-        );
+        setError(calmActionError(cause, "load"));
       })
       .finally(() => {
         if (mounted) setLoadingDetail(false);

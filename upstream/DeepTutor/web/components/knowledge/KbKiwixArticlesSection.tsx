@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -29,7 +30,7 @@ export default function KbKiwixArticlesSection({ kb }: { kb: KnowledgeBase }) {
       setSearched(true);
     } catch (cause) {
       setResults([]);
-      setError(cause instanceof Error ? cause.message : t("Kiwix search failed"));
+      setError(calmActionError(cause, "action"));
     } finally {
       setSearching(false);
     }
@@ -46,7 +47,7 @@ export default function KbKiwixArticlesSection({ kb }: { kb: KnowledgeBase }) {
       });
       router.push(readingCollectionRoute(result.workspace.workspace_id));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("Could not open Kiwix article"));
+      setError(calmActionError(cause, "open"));
     } finally {
       setOpeningPath("");
     }

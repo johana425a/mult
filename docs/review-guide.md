@@ -1,22 +1,26 @@
-# Independent architecture review
+# アーキテクチャを検証するための手引き
 
-Review the code at one fixed commit, not only the README or acceptance claims. The intended design is one Harness loop for chat, personalized learning, immersive reading, OpenMAIC workbench and classroom dialogue, with each surface retaining its domain services.
+対象のコミットを 1 つに固定し、README や検証報告に書かれた内容を実装と照合してください。設計上はチャット、個別学習、集中読書、OpenMAIC の作業画面、授業中の対話の 5 か所で Harness の実行ループを共有します。教材や授業などに固有の処理は各画面のサービスが担います。
 
-Start with [architecture and entry points](architecture.md), [real and deterministic validation](validation.md), [known open work](project-status.md), and [build coverage](source-provenance.md). The sanitized machine-readable record is [acceptance-summary.json](../reports/r11/acceptance-summary.json).
+まず[構成と実装箇所](architecture.md)、[実際のモデルと条件を固定した試験の記録](validation.md)、[未解決の課題](project-status.md)、[ビルド範囲](source-provenance.md)を確認します。個人情報を除いた検証結果は [acceptance-summary.json](../reports/r11/acceptance-summary.json) でも参照できます。
 
-Prioritize these questions:
+## 優先して確認する項目
 
-1. Does any interactive route still enter a second general agent loop, silently change model, or lose configured tools?
-2. Are model/reasoning/configuration snapshots stable for a turn? Do adapter errors preserve actionable details?
-3. Can session, workspace, owner or source identities be confused across entry points, reconnects or concurrent requests?
-4. Do cancellation, model failure, disconnect and restart avoid false success, duplicate tool execution and duplicate file writes?
-5. Can transcript paging or source adaptation truncate content while claiming whole-source completion?
-6. Do attachment checks and file-scoped links preserve source identity and prevent access outside the admitted owner/workspace?
-7. Does Partner persistence receive one authoritative result while streaming, failures and cancellation preserve their original meaning?
-8. Do extension installation and repair retain version/ownership records, verify staged changes, and permit actual rollback without overwriting a live core?
-9. Does bounded prefetch preserve ordering, failure and cancellation without exceeding the intended concurrency? Do sidebar snapshots clear across auth/workspace changes?
-10. Are distribution and source-rebuild claims supported by the available source, manifests and actual tests?
+1. **対話の経路**　別の汎用エージェントの実行ループを余分に起動する経路、通知なしにモデルを切り替える経路、設定済みのツールを利用できなくする経路が残っていないか。
+2. **モデルと設定**　1 ターンを通じてモデル、推論パラメーター、構成が固定されているか。アダプターで問題が起きた際、原因の特定と対処に必要な情報が残るか。
+3. **識別子の管理**　入口の切り替え、再接続、同時リクエストの際にセッション、ワークスペース、所有者、資料を取り違えないか。
+4. **中断と復旧**　キャンセル、モデルの失敗、通信の切断、再起動が起きたときに、誤って成功を報告したり、ツールの実行やファイルの書き込みを重複させたりしないか。
+5. **資料の読み取り範囲**　字幕のページ取得や資料形式の変換で内容が欠けたまま、全文の処理が完了したと報告する可能性がないか。
+6. **添付ファイルの権限**　検証とファイルごとのリンク発行を経ても出典を追跡できるか。受け付け時に確認した所有者とワークスペースの範囲を越えるアクセスを防げるか。
+7. **回答の保存**　Partner が保存する正式な結果は 1 件に定まるか。逐次出力、失敗、キャンセルの意味は維持されるか。
+8. **拡張と修復**　バージョンと所有範囲を記録し、有効化の前に変更を検証するか。稼働中の中核部分を上書きせずに元の状態へ戻せるか。
+9. **先読みと画面の状態**　同時実行数の上限を守り、結果の順序や失敗、キャンセルを正しく処理するか。認証状態やワークスペースが変わった際に以前のサイドバーの状態を破棄するか。
+10. **配布と再ビルド**　公開されているソース、ファイル一覧、実際の試験結果から、配布物の内容や再ビルドに関する説明を裏付けられるか。
 
-For each finding give the file and line, concrete trigger, observed or inferred impact, and a minimal verification/fix proposal. Separate confirmed defects, already-fixed observations, untested risks and optional improvements. Tool registration, fixture success and source indexing are not end-to-end acceptance or proof of learning completeness.
+## 指摘の記録方法
 
-The repository contains no model credentials, private user records or full retained textbook fixtures. Optional retained-draft tests require the reviewer's own consented fixtures. Do not request private account data to substitute for a reproducible synthetic case.
+指摘ごとにファイル名と行番号、具体的な発生条件、観測した影響または推定される影響、最小限の検証方法と修正案を記載します。確認済みの不具合、修正済みの事象、未検証のリスク、任意の改善案を区別してください。
+
+ツールが登録されていること、固定した試験データで成功したこと、資料の索引ができたことから判断できる範囲は限られます。一連の操作が最後まで成功するか、学習対象を漏れなく扱えているかは別途確かめます。
+
+このリポジトリにはモデルの認証情報、非公開の利用記録、教科書の全文を使った試験データは含まれません。保存済みの下書きを使う任意の試験には、利用の許諾を得たデータを用意してください。再現用の合成データを用意できる場合、個人のアカウント情報を求める必要はありません。

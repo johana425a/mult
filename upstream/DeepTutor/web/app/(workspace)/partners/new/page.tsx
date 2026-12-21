@@ -7,6 +7,7 @@
  * partner's Channels tab.
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -163,7 +164,7 @@ export default function NewPartnerPage() {
       // (any provisioning misses are visible on the Configure tab's library).
       router.push(`/partners/${result.partner_id}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("Create failed"));
+      setError(calmActionError(e, "create"));
       setCreating(false);
     }
   };

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -321,7 +322,7 @@ export default function MemoryWorkbench({
       setToast(t("Saved"));
       void loadLines();
     } catch (e) {
-      setToast(e instanceof Error ? e.message : t("Save failed"));
+      setToast(calmActionError(e, "save"));
     } finally {
       setSaving(false);
     }

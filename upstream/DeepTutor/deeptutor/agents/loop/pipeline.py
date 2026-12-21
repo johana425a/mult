@@ -23,6 +23,7 @@ silently takes a tool away. A loop that wants a narrower surface overrides
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -1064,6 +1065,71 @@ class AgenticLoopPipeline:
                 return content
         return ""
 
+    async def _deliver_settled_cards(self, context: UnifiedContext, stream: Any) -> None:
+        """Publish cards a capability posted while settling a finish.
+
+        ``settle_finish`` has no stream, so a server-built card would otherwise
+        exist only in storage and the turn would end on a question the learner
+        cannot see. Each card goes out once, paired like a dispatched tool.
+        """
+        metadata = getattr(context, "metadata", None)
+        cards = metadata.pop("_settled_cards", None) if isinstance(metadata, dict) else None
+        for index, card in enumerate(cards if isinstance(cards, list) else []):
+            if not isinstance(card, dict) or not isinstance(card.get("metadata"), dict):
+                continue
+            name = str(card.get("tool_name") or "mastery_quiz")
+            trace = {
+                "call_id": f"settled-card-{getattr(context, 'session_id', '')}-{index}",
+                "tool_call_id": f"settled-{index}",
+                "tool_name": name,
+                "call_kind": "tool_planning",
+                "trace_role": "tool",
+                "trace_group": "tool_call",
+            }
+            try:
+                await stream.tool_call(
+                    name, {}, source=self.event_source, stage="executing",
+                    metadata={**trace, "trace_kind": "tool_call", "call_state": "running"},
+                )
+                await stream.tool_result(
+                    name, str(card.get("content") or ""), source=self.event_source, stage="executing",
+                    metadata={**trace, "trace_kind": "tool_result", "call_state": "complete",
+                              "tool_metadata": dict(card["metadata"])},
+                )
+            except Exception:
+                logger.warning("Could not publish a settled card; the snapshot card still shows it", exc_info=True)
+
+    async def _capability_settle_finish(self, context: UnifiedContext) -> bool:
+        """Let a finish-guard capability resolve an unmet requirement itself.
+
+        Consulted where the loop would otherwise fail the turn with a rejected
+        finish, and once at each ordinary finish. A capability that defines
+        ``settle_finish`` may complete the required step server-side (mastery
+        poses a fallback question card) or waive it for this turn; returning
+        ``True`` means it accepts the finish, so the learner keeps the answer
+        instead of seeing a "retry the turn" error. Capabilities without the
+        hook keep the old reject behaviour. A hook failure is logged and
+        treated as "not settled" for that capability only.
+        """
+        settled = False
+        for cap in self._active_loop_capabilities(context):
+            hook = getattr(cap, "settle_finish", None)
+            if not callable(hook):
+                continue
+            try:
+                outcome = hook(context)
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+            except Exception:
+                logger.warning(
+                    "finish settlement failed for capability %s",
+                    getattr(cap, "name", "?"),
+                    exc_info=True,
+                )
+                continue
+            settled = settled or bool(outcome)
+        return settled
+
     def _capability_tool_round_output_policy(
         self,
         context: UnifiedContext,
@@ -1520,6 +1586,14 @@ class AgenticLoopPipeline:
             sandbox_user_id=self._current_user_id(),
         )
         task_dir = Path(runtime_workspace.output_dir) if runtime_workspace is not None else task_dir
+        if tool_name == "consult_subagent":
+            # Only the connected capability may bind a backend or workspace.
+            kwargs.pop("_subagent", None)
+        if tool_name == "read_source":
+            # DeepSteam: Harness can read this turn's sources without the
+            # explorer pre-pass. Only server-bound indices may reach the tool.
+            for key in ("source_index", "_source_index", "_mastery_path_id"):
+                kwargs.pop(key, None)
         if tool_name == "execute_workspace_task" and runtime_workspace is not None:
             kwargs["_harness_task"] = {
                 "workspace_id": runtime_workspace.workspace_id,
@@ -1608,6 +1682,12 @@ class AgenticLoopPipeline:
             kwargs["language"] = context.language or "en"
         for cap in self._active_loop_capabilities(context):
             kwargs = cap.augment_kwargs(tool_name, kwargs, context)
+        if tool_name == "read_source":
+            # Mastery can supply its own (even empty) topic-scoped index.
+            # Keep the index private so tool-call traces expose just the id.
+            kwargs["_source_index"] = kwargs.pop(
+                "source_index", context.metadata.get("source_index") or {}
+            )
         return kwargs
 
     def _retrieve_trace_metadata(

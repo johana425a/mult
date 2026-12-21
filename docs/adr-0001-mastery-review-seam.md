@@ -1,26 +1,24 @@
-# ADR 0001: One seam for starting a mastery review
+# ADR 0001：習熟度の復習を開始する処理を一か所にまとめる
 
-- Status: accepted
-- Date: 2026-11-21
-- Applies to: `web/lib/mastery-review-start.ts`
+- 状態：承認済み
+- 日付：2026-11-21
+- 対象：`web/lib/mastery-review-start.ts`
 
-## Context
+## 背景
 
-Starting a review used to exist in several places:
+これまで、復習を開始する処理が複数の場所にありました。
 
-- the mastery page's `startReview`;
-- `ReviewTrail`'s button handler;
-- two pending-prompt consumers;
-- two storage keys (`mastery_opening`, `mastery_path`);
-- direct URL, draft, focus, and session writes from UI code.
+- 習熟度ページの `startReview`
+- `ReviewTrail` のボタンのハンドラー
+- 保留中のプロンプトを処理する二つの箇所
+- 二つの保存キー（`mastery_opening`、`mastery_path`）
+- 画面のコードから直接行う URL、下書き、フォーカス、セッションへの書き込み
 
-The result was duplicated prompts, old-session reuse, wrong objectives, and
-fixes that looked correct in source but never reached the running bundle.
+その結果、プロンプトの重複、古いセッションの再利用、誤った学習目標が発生しました。また、ソースコード上は正しく見える修正が、実行中のバンドルに反映されないこともありました。
 
-## Decision
+## 決定
 
-`startMasteryReview({ pathId, objectiveId, objectiveName, workspaceId })` is the
-only entry point for starting a mastery review. It owns this ordering:
+`startMasteryReview({ pathId, objectiveId, objectiveName, workspaceId })` を、習熟度の復習を開始する唯一の入り口とします。このモジュールが次の順序を管理します。
 
 ```text
 opening prompt
@@ -29,29 +27,21 @@ opening prompt
 → navigate to a fresh review draft
 ```
 
-`workspaceId` lets a review card that belongs to another workspace use that
-workspace's route, focus, and skip calls instead of the active one.
+`workspaceId` を指定すると、別のワークスペースに属する復習カードでも、使用中のワークスペースではなくそのワークスペースのルート、フォーカス、スキップの呼び出しを使えます。
 
-Callers know only the inputs. The module exposes optional `ports` so the
-ordering can be tested without a browser, network, or live model.
+呼び出し側が知るのは入力だけです。このモジュールは任意の `ports` を公開しており、ブラウザー、ネットワーク、実際のモデルを使わずに処理の順序をテストできます。
 
-Chat sending itself stays inside `ChatStateAdapter.sendMessage`. The page and
-the review module do not call it directly; they hand off through the opening
-prompt and the fresh draft, which is the existing chat contract.
+チャットの送信処理は引き続き `ChatStateAdapter.sendMessage` の中で行います。ページと復習モジュールはこれを直接呼び出しません。既存のチャットの取り決めに従い、開始時のプロンプトと新しい下書きを通じて処理を引き渡します。
 
-## Consequences
+## 影響
 
-- A second review implementation is a defect, not a style issue.
-- Tests assert `prompt → skip → focus → navigate`, one navigation per click.
-- A build must prove the served chunk contains the new module; source alone is
-  not evidence.
-- `scripts/verify_frontend_sync.py` checks the critical seam files before a
-  build.
+- 復習の実装が二つ目に存在することは、書き方の問題ではなく不具合として扱います。
+- テストでは `prompt → skip → focus → navigate` の順序と、1 回のクリックにつき画面遷移が 1 回であることを確認します。
+- ビルドでは、配信されるチャンクに新しいモジュールが含まれることを示す必要があります。ソースコードだけでは根拠になりません。
+- `scripts/verify_frontend_sync.py` は、ビルドの前に重要な境界のファイルを確認します。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- Keep the logic in `page.tsx` and `ReviewTrail` separately: already caused
-  divergence.
-- Add a second pending-prompt key: already caused duplicate sends.
-- Let the page create sessions with bare URLs: already resumed the previous
-  session instead of a fresh draft.
+- `page.tsx` と `ReviewTrail` にそれぞれ処理を残す案：すでに両者の動作の食い違いを招きました。
+- 保留中のプロンプト用に二つ目のキーを追加する案：すでに重複した送信を招きました。
+- ページが URL だけでセッションを作成する案：新しい下書きではなく、前のセッションを再開してしまいました。
