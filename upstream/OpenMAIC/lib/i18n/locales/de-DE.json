@@ -67,6 +67,16 @@
     "video": "Video exportieren",
     "videoDesc": "Eigenständiges Hyperframes-Projekt (als MP4 rendern)",
     "videoNoScenes": "Keine Szenen zum Exportieren verfügbar.",
+    "videoScope": "Zu exportierende Szenen",
+    "videoAllScenes": "Alle Szenen",
+    "videoCurrentScene": "Aktuelle Szene",
+    "videoCancel": "Rendern abbrechen",
+    "videoCancelling": "Rendern wird gestoppt ...",
+    "videoCancelled": "Rendern abgebrochen. Das Klassenzimmer bleibt erhalten.",
+    "videoCancelFailed": "Der Abbruch konnte nicht bestätigt werden. Öffne den Dialog erneut, um die Verbindung wiederherzustellen, und versuche es noch einmal.",
+    "videoResuming": "Verbindung zur bestehenden Videoaufgabe wird wiederhergestellt ...",
+    "videoDownloadAgain": "Fertiges Video herunterladen",
+    "videoFrameCount": "Erfasste Frames: {{count}}",
     "videoCompiling": "Video-Zeitleiste wird zusammengestellt...",
     "videoRendering": "Folien werden gerendert und Ressourcen gesammelt...",
     "videoPackaging": "Videoprojekt wird gepackt...",
@@ -172,7 +182,7 @@
       "pageLabel": "Seite {{n}}",
       "currentPage": "Aktuell",
       "jumpToLine": "Zu dieser Zeile springen",
-      "jumpUnavailable": "Für diese Zeile ist kein Sprung verfügbar"
+      "jumpUnavailable": "Zu dieser Zeile kann nicht gesprungen werden"
     },
     "badge": {
       "qa": "Q&A",
@@ -230,6 +240,10 @@
     "stopListening": "Aufnahme beenden"
   },
   "stage": {
+    "endClassroom": "Unterricht beenden",
+    "endingClassroom": "Unterricht wird beendet ...",
+    "endClassroomHint": "Fortschritt speichern und dieses Klassenzimmer verlassen",
+    "returnToDeepSteam": "Zurück zum DeepSteam-Arbeitsbereich",
     "currentScene": "Aktuelle Szene",
     "generating": "Wird generiert...",
     "paused": "Pausiert",
@@ -256,7 +270,7 @@
       "slide": "Folie",
       "quiz": "Quiz",
       "interactive": "Interaktiv",
-      "pbl": "Projektbasiertes Lernen"
+      "pbl": "Projektlernen"
     },
     "text": {
       "toolbar": "Textwerkzeuge",
@@ -1085,7 +1099,7 @@
     "sceneTypeSlide": "Folie",
     "sceneTypeQuiz": "Quiz",
     "sceneTypeInteractive": "Interaktiv",
-    "sceneTypePbl": "Projektbasiertes Lernen",
+    "sceneTypePbl": "Projektlernen",
     "sceneDescriptionPlaceholder": "Zweck und Inhalt dieser Szene kurz beschreiben",
     "quizQuestionCount": "Anzahl der Fragen",
     "quizDifficulty": "Schwierigkeitsgrad",

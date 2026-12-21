@@ -207,10 +207,10 @@ export default function NetworkSettingsPage() {
 
   if (isDeepSteamDesktopLocation()) return (
     <div data-tour="tour-network">
-      <SettingsPageHeader title="Desktop connection" description="DeepSteam manages internal communication automatically. Open the desktop app to get started." />
+      <SettingsPageHeader title={t("Desktop connection")} description={t("DeepSteam manages internal communication automatically. Open the desktop app to get started.")} />
       <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 text-sm leading-relaxed">
-        <p>No website address, port or network adapter settings are required. Manage model accounts and API connections in Connect model and Models & services.</p>
-        <p className="mt-2 text-[var(--muted-foreground)]">If a connection fails, reopen DeepSteam. Internal services run only on the current computer.</p>
+        <p>{t("No website address, port or network adapter settings are required. Manage model accounts and API connections in Connect model and Models & services.")}</p>
+        <p className="mt-2 text-[var(--muted-foreground)]">{t("If a connection fails, reopen DeepSteam. Internal services run only on the current computer.")}</p>
       </div>
       <div className="mt-5"><RuntimeHealthCard snapshot={runtime} onRefresh={runtime.refresh} /></div>
     </div>

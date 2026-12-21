@@ -1774,7 +1774,7 @@ function TraceLoadingRow() {
   const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2 py-1 pl-1 text-xs text-[var(--muted-foreground)]">
-      <span className="size-1.5 animate-pulse rounded-full bg-[var(--muted-foreground)]" />
+      <span className="dt-dot-live size-1.5 rounded-full bg-[var(--muted-foreground)]" />
       {t("Loading the full trace…")}
     </div>
   );

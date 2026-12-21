@@ -200,6 +200,7 @@ namespace DeepSteamInstaller
         // Zip offsets are relative to the payload segment, never to the PE file.
         private static readonly byte[] TrailerMagic = Encoding.ASCII.GetBytes("DeepSteamZip64v1");
         private static bool payloadHashVerified;
+        private static PayloadSummary validatedSummary;
         private static readonly string[] Required = {
             "installer/Install-DeepSteam.ps1", "installer/Start-DeepSteam.ps1", "installer/Stop-DeepSteam.ps1"
         };
@@ -251,18 +252,47 @@ namespace DeepSteamInstaller
             catch { file.Dispose(); throw; }
         }
 
+        // SHA256.Create() selects the managed implementation on .NET Framework.
+        // The CNG provider computes the identical digest with the operating
+        // system's (hardware-accelerated) implementation, several times faster.
+        internal static SHA256 CreateSha256()
+        {
+            try { return new SHA256Cng(); }
+            catch (PlatformNotSupportedException) { }
+            catch (CryptographicException) { }
+            return SHA256.Create();
+        }
+
         internal static byte[] HashWithProgress(Stream stream, Action<int> progress)
         {
-            byte[] buffer = new byte[1024 * 1024]; long complete = 0, total = stream.Length - stream.Position;
+            // Two buffers: the next block is read while the current one is
+            // hashed. Blocks are still hashed strictly in order, so the digest
+            // is the same as a sequential read; only disk wait time overlaps.
+            byte[] current = new byte[1024 * 1024], next = new byte[1024 * 1024];
+            long complete = 0, total = stream.Length - stream.Position;
             int last = -1;
-            using (SHA256 sha = SHA256.Create())
+            IAsyncResult pending = null;
+            using (SHA256 sha = CreateSha256())
             {
-                int read;
-                while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+                try
                 {
-                    sha.TransformBlock(buffer, 0, read, buffer, 0); complete += read;
-                    int value = total == 0 ? 100 : (int)(complete * 100 / total);
-                    if (progress != null && value != last) { last = value; progress(value); }
+                    int read = stream.Read(current, 0, current.Length);
+                    while (read != 0)
+                    {
+                        pending = stream.BeginRead(next, 0, next.Length, null, null);
+                        sha.TransformBlock(current, 0, read, current, 0); complete += read;
+                        int value = total == 0 ? 100 : (int)(complete * 100 / total);
+                        if (progress != null && value != last) { last = value; progress(value); }
+                        IAsyncResult finished = pending; pending = null;
+                        read = stream.EndRead(finished);
+                        byte[] swap = current; current = next; next = swap;
+                    }
+                }
+                finally
+                {
+                    // A cancelled check must not leave a read running on a
+                    // stream that the caller is about to close.
+                    if (pending != null) { try { stream.EndRead(pending); } catch (IOException) { } catch (ObjectDisposedException) { } }
                 }
                 sha.TransformFinalBlock(new byte[0], 0, 0); return sha.Hash;
             }
@@ -330,6 +360,13 @@ namespace DeepSteamInstaller
 
         internal static PayloadSummary Validate(Action<int> progress = null)
         {
+            // The payload bytes are hashed once per process (payloadHashVerified);
+            // their central directory then gives the same answer every time.
+            if (validatedSummary != null)
+            {
+                if (progress != null) progress(100);
+                return new PayloadSummary { Files = validatedSummary.Files, Bytes = validatedSummary.Bytes };
+            }
             PayloadSummary summary = new PayloadSummary();
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (Stream stream = Open(progress))
@@ -347,6 +384,7 @@ namespace DeepSteamInstaller
             foreach (string required in Required)
                 if (!names.Contains(required)) throw new InvalidDataException("安装包缺少 " + required);
             if (summary.Files == 0) throw new InvalidDataException("安装包为空。");
+            validatedSummary = new PayloadSummary { Files = summary.Files, Bytes = summary.Bytes };
             return summary;
         }
         internal static void ValidateInstalledManifest(string root)
@@ -361,7 +399,7 @@ namespace DeepSteamInstaller
                 if (manifest == null || manifest.Length > 64 * 1024 * 1024) throw new IOException("安装包缺少公开文件清单。");
                 string expected;
                 using (Stream input = manifest.Open())
-                using (SHA256 sha = SHA256.Create()) expected = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
+                using (SHA256 sha = CreateSha256()) expected = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
                 if (UninstallRegistration.Sha(Path.Combine(root, "installer", "payload-manifest.json")) != expected)
                     throw new IOException("安装目录清单与当前安装包不一致。");
             }
@@ -397,6 +435,64 @@ namespace DeepSteamInstaller
             return @"\\?\" + absolute;
         }
 
+        // Files at least this large get their final length reserved before the
+        // copy, so NTFS allocates them once instead of growing them per write.
+        private const long PreallocateBytes = 1024 * 1024;
+        // Receipt of files whose decompressed bytes matched payload-manifest.json
+        // while this run wrote them. installer/prepare_install.py reads it, skips
+        // re-reading those files only if their size and write time are unchanged,
+        // and deletes it. It lives in runtime\temp, which uninstall never owns.
+        internal const string ExtractReceipt = @"runtime\temp\extract-verified.tsv";
+        internal const string ExtractReceiptHeader = "DeepSteam extract receipt v1";
+
+        // name -> { bytes, sha256 } from the payload's own manifest, plus the
+        // manifest's SHA-256. Null when it is missing or unreadable; then no
+        // receipt is written and every file is hashed after extraction.
+        private static Dictionary<string, string[]> ReadManifestRows(ZipArchive zip, out string manifestSha)
+        {
+            manifestSha = null;
+            try
+            {
+                ZipArchiveEntry manifest = zip.GetEntry("installer/payload-manifest.json");
+                if (manifest == null || manifest.Length > 64 * 1024 * 1024) return null;
+                byte[] bytes;
+                using (Stream input = manifest.Open())
+                using (MemoryStream copy = new MemoryStream((int)manifest.Length))
+                { input.CopyTo(copy); bytes = copy.ToArray(); }
+                using (SHA256 sha = CreateSha256()) manifestSha = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                Assembly assembly = Assembly.Load("System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35");
+                Type type = assembly.GetType("System.Web.Script.Serialization.JavaScriptSerializer", true);
+                object serializer = Activator.CreateInstance(type);
+                type.GetProperty("MaxJsonLength").SetValue(serializer, 64 * 1024 * 1024, null);
+                Dictionary<string, object> data = (Dictionary<string, object>)type.GetMethod("DeserializeObject")
+                    .Invoke(serializer, new object[] { new UTF8Encoding(false).GetString(bytes) });
+                Dictionary<string, string[]> rows = new Dictionary<string, string[]>(StringComparer.Ordinal);
+                foreach (object raw in (object[])data["files"])
+                {
+                    Dictionary<string, object> row = (Dictionary<string, object>)raw;
+                    string sha = (row["sha256"] as string ?? "").ToLowerInvariant();
+                    if (!Regex.IsMatch(sha, "^[a-f0-9]{64}$")) return null;
+                    rows[(string)row["path"]] = new string[] { Convert.ToInt64(row["bytes"]).ToString(System.Globalization.CultureInfo.InvariantCulture), sha };
+                }
+                return rows;
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException) throw;
+                manifestSha = null; return null;
+            }
+        }
+
+        // Exact-path removal of an earlier run's receipt; never a folder or a link.
+        private static void RemoveExtractReceipt(string root)
+        {
+            string path = Extended(Path.Combine(root, ExtractReceipt));
+            if (!File.Exists(path)) return;
+            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new IOException("安装位置含文件链接，请选择新的普通文件夹。");
+            File.Delete(path);
+        }
+
         internal static void Extract(string root, Action<string> log, Action<int> progress, Func<bool> cancelled)
         {
             PayloadSummary summary = Validate();
@@ -404,54 +500,162 @@ namespace DeepSteamInstaller
             string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             int completed = 0;
             int skipped = 0;
-            byte[] buffer = new byte[128 * 1024];
-            using (Stream stream = Open())
-            using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read, false))
+            long bytesDone = 0;
+            int lastPercent = -1;
+            // One reusable 1 MiB buffer. Deflate returns small blocks; they are
+            // gathered here so each file is written with few, large writes.
+            byte[] buffer = new byte[1024 * 1024];
+            // Folders are checked for links and created once, when first reached,
+            // instead of re-walking every ancestor for each file. All of them are
+            // checked again before extraction is reported complete.
+            HashSet<string> folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Only files written and checked by this run may ever be listed.
+            RemoveExtractReceipt(root);
+            StringBuilder receipt = null;
+            string manifestSha = null;
+            Dictionary<string, string[]> expectedRows = null;
+            SHA256 fileHash = null;
+            Action<long> report = delegate(long inFlight)
             {
-                foreach (ZipArchiveEntry entry in zip.Entries)
+                // Completed work in this phase: half by files, half by bytes, so
+                // neither many tiny files nor one large file stalls the bar.
+                double fileShare = summary.Files == 0 ? 1 : (double)completed / summary.Files;
+                double byteShare = summary.Bytes == 0 ? fileShare : (double)(bytesDone + inFlight) / summary.Bytes;
+                int percent = Math.Max(0, Math.Min(100, (int)((fileShare + byteShare) * 50)));
+                if (percent != lastPercent) { lastPercent = percent; progress(percent); }
+            };
+            try
+            {
+                using (Stream stream = Open())
+                using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read, false))
                 {
-                    if (cancelled()) throw new OperationCanceledException();
-                    string relative = EntryPath(entry.FullName).Replace('/', Path.DirectorySeparatorChar);
-                    string target = Path.GetFullPath(Path.Combine(root, relative));
-                    if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("安装文件路径超出了所选文件夹。");
-                    string folder = relative.EndsWith(Path.DirectorySeparatorChar.ToString()) ? target : Path.GetDirectoryName(target);
-                    EnsureNoReparsePoint(folder);
-                    Directory.CreateDirectory(Extended(folder));
-                    if (relative.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
-                    string extendedTarget = Extended(target);
-                    if (File.Exists(extendedTarget))
+                    expectedRows = ReadManifestRows(zip, out manifestSha);
+                    if (expectedRows != null)
                     {
-                        if ((File.GetAttributes(extendedTarget) & FileAttributes.ReparsePoint) != 0)
-                            throw new IOException("安装位置含文件链接，请选择新的普通文件夹。");
-                        // Never overwrite a prior installation's local edits or user data.
-                        skipped++;
+                        receipt = new StringBuilder(ExtractReceiptHeader).Append('\t').Append(manifestSha).Append('\n');
+                        fileHash = CreateSha256();
                     }
-                    else
+                    foreach (ZipArchiveEntry entry in zip.Entries)
                     {
-                        string temporary = Extended(target + ".deepsteam-" + Guid.NewGuid().ToString("N") + ".tmp");
-                        try
+                        if (cancelled()) throw new OperationCanceledException();
+                        string relative = EntryPath(entry.FullName).Replace('/', Path.DirectorySeparatorChar);
+                        string target = Path.GetFullPath(Path.Combine(root, relative));
+                        if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("安装文件路径超出了所选文件夹。");
+                        string folder = relative.EndsWith(Path.DirectorySeparatorChar.ToString()) ? target : Path.GetDirectoryName(target);
+                        PrepareFolder(folder.TrimEnd(Path.DirectorySeparatorChar), folders);
+                        if (relative.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
+                        string extendedTarget = Extended(target);
+                        if (File.Exists(extendedTarget))
                         {
-                            using (Stream input = entry.Open())
-                            using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                            {
-                                int read;
-                                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                                {
-                                    if (cancelled()) throw new OperationCanceledException();
-                                    output.Write(buffer, 0, read);
-                                }
-                                if (output.Length != entry.Length) throw new InvalidDataException("解压文件长度与清单不一致，请重新获取安装包。");
-                            }
-                            File.Move(temporary, extendedTarget);
+                            if ((File.GetAttributes(extendedTarget) & FileAttributes.ReparsePoint) != 0)
+                                throw new IOException("安装位置含文件链接，请选择新的普通文件夹。");
+                            // Never overwrite a prior installation's local edits or user data.
+                            skipped++;
+                            bytesDone += entry.Length;
                         }
-                        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+                        else
+                        {
+                            string temporary = Extended(target + ".deepsteam-" + Guid.NewGuid().ToString("N") + ".tmp");
+                            bool placed = false;
+                            string[] row = null;
+                            bool hashing = expectedRows != null && expectedRows.TryGetValue(entry.FullName, out row) &&
+                                row[0] == entry.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            if (hashing) fileHash.Initialize();
+                            try
+                            {
+                                long expected = entry.Length, written = 0;
+                                using (Stream input = entry.Open())
+                                using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                                {
+                                    if (expected >= PreallocateBytes) output.SetLength(expected);
+                                    int filled = 0, read;
+                                    do
+                                    {
+                                        read = input.Read(buffer, filled, buffer.Length - filled);
+                                        if (read > 0)
+                                        {
+                                            filled += read; written += read;
+                                            if (written > expected) throw new InvalidDataException("解压文件长度与清单不一致，请重新获取安装包。");
+                                        }
+                                        if (filled > 0 && (read == 0 || filled == buffer.Length))
+                                        {
+                                            if (cancelled()) throw new OperationCanceledException();
+                                            if (hashing) fileHash.TransformBlock(buffer, 0, filled, null, 0);
+                                            output.Write(buffer, 0, filled); filled = 0;
+                                            if (expected >= PreallocateBytes) report(written);
+                                        }
+                                    }
+                                    while (read > 0);
+                                    // Count the decompressed bytes themselves: a reserved
+                                    // length must never stand in for missing data.
+                                    if (written != expected || output.Length != expected) throw new InvalidDataException("解压文件长度与清单不一致，请重新获取安装包。");
+                                    if (hashing)
+                                    {
+                                        // The bytes being written must match the manifest before
+                                        // the file is moved into place.
+                                        fileHash.TransformFinalBlock(new byte[0], 0, 0);
+                                        if (BitConverter.ToString(fileHash.Hash).Replace("-", "").ToLowerInvariant() != row[1])
+                                            throw new InvalidDataException("安装包完整性校验失败，请重新获取完整安装文件。");
+                                    }
+                                }
+                                File.Move(temporary, extendedTarget);
+                                placed = true;
+                            }
+                            finally { if (!placed && File.Exists(temporary)) File.Delete(temporary); }
+                            if (hashing)
+                                receipt.Append(UninstallRegistration.B64(entry.FullName)).Append('\t').Append(row[0]).Append('\t')
+                                    .Append(File.GetLastWriteTimeUtc(extendedTarget).ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture))
+                                    .Append('\t').Append(row[1]).Append('\n');
+                            bytesDone += entry.Length;
+                        }
+                        completed++;
+                        if (completed % 50 == 0 || completed == summary.Files || entry.Length >= PreallocateBytes) report(0);
                     }
-                    completed++;
-                    if (completed % 50 == 0 || completed == summary.Files) progress(completed * 35 / summary.Files);
                 }
             }
+            finally { if (fileHash != null) fileHash.Dispose(); }
+            // Final link check over every folder used by this run, so a link that
+            // appeared while files were being written is still reported.
+            foreach (string folder in folders)
+                if (IsReparseFolder(folder)) throw new IOException("安装目录不可经过符号链接或目录联接，请选择普通文件夹。");
+            if (receipt != null)
+            {
+                string receiptPath = Path.Combine(root, ExtractReceipt);
+                PrepareFolder(Path.GetDirectoryName(receiptPath), folders);
+                string temporaryReceipt = Extended(receiptPath + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    File.WriteAllBytes(temporaryReceipt, new UTF8Encoding(false).GetBytes(receipt.ToString()));
+                    File.Move(temporaryReceipt, Extended(receiptPath));
+                }
+                finally { if (File.Exists(temporaryReceipt)) File.Delete(temporaryReceipt); }
+            }
             log("Application files are ready: " + completed + " files" + (skipped > 0 ? "; existing files preserved: " + skipped + "." : "."));
+        }
+
+        private static bool IsReparseFolder(string path)
+        {
+            DirectoryInfo info = new DirectoryInfo(Extended(path));
+            return info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0;
+        }
+
+        // Same rule as EnsureNoReparsePoint: neither the folder nor any ancestor
+        // may be a link. Ancestors already checked in this run are not walked again.
+        private static void PrepareFolder(string folder, HashSet<string> verified)
+        {
+            if (verified.Contains(folder)) return;
+            List<string> chain = new List<string>();
+            string current = folder;
+            while (!String.IsNullOrEmpty(current) && !verified.Contains(current))
+            {
+                chain.Add(current);
+                current = Path.GetDirectoryName(current);
+            }
+            for (int i = chain.Count - 1; i >= 0; i--)
+                if (IsReparseFolder(chain[i])) throw new IOException("安装目录不可经过符号链接或目录联接，请选择普通文件夹。");
+            Directory.CreateDirectory(Extended(folder));
+            foreach (string checkedFolder in chain) verified.Add(checkedFolder);
         }
     }
 
@@ -463,6 +667,11 @@ namespace DeepSteamInstaller
         private readonly long start;
         private readonly long length;
         private long position;
+        // ZipArchive hops over each local header's name and extra fields with a
+        // short forward Seek. Reading those few bytes through FileStream's buffer
+        // avoids repositioning the file, which discards and re-reads that buffer.
+        private const int ShortSkip = 64 * 1024;
+        private byte[] skipBuffer;
 
         internal PayloadSegmentStream(FileStream source, long offset, long count)
         {
@@ -504,6 +713,19 @@ namespace DeepSteamInstaller
             else throw new ArgumentException("Unknown seek origin.");
             if (target < 0 || target > length) throw new IOException("Read exceeds the installer payload boundary.");
             long absolute = checked(start + target);
+            long skip = target - position;
+            if (skip > 0 && skip <= ShortSkip && file.Position == checked(start + position))
+            {
+                byte[] scratch = skipBuffer ?? (skipBuffer = new byte[16 * 1024]);
+                while (skip > 0)
+                {
+                    int read = file.Read(scratch, 0, (int)Math.Min(skip, scratch.Length));
+                    if (read <= 0) throw new EndOfStreamException("安装包被截断。");
+                    skip -= read;
+                }
+                position = target;
+                return position;
+            }
             if (file.Position != absolute) file.Position = absolute;
             position = target;
             return position;
@@ -630,15 +852,25 @@ namespace DeepSteamInstaller
         internal static readonly Color Destructive = Color.FromArgb(212, 74, 60);
         internal static readonly Color DestructiveInk = Color.White;
         internal static readonly Color Line = Color.FromArgb(60, 51, 41);
+        // Progress ramp ends, matching desktop/starting.html (#9a5a33 to #f2b178).
+        internal static readonly Color ProgressStart = Color.FromArgb(154, 90, 51);
+        internal static readonly Color ProgressEnd = Color.FromArgb(242, 177, 120);
         private static readonly bool motionEnabled = ReadMotion();
         internal static bool Motion { get { return motionEnabled && !SystemInformation.HighContrast; } }
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
+        // SPI_GETCLIENTAREAANIMATION ("Show animations in Windows"). If it
+        // cannot be read, setup stays static rather than guessing.
         private static bool ReadMotion()
         {
-            int enabled;
-            return SystemParametersInfo(0x1042, 0, out enabled, 0) && enabled != 0;
+            try
+            {
+                int enabled;
+                return SystemParametersInfo(0x1042, 0, out enabled, 0) && enabled != 0;
+            }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
         }
 
         [DllImport("dwmapi.dll")]
@@ -674,6 +906,7 @@ namespace DeepSteamInstaller
             return Math.Abs(target - next) < 0.003 ? target : next;
         }
         internal static double EaseOutCubic(double t) { t = Math.Max(0, Math.Min(1, t)); return 1 - Math.Pow(1 - t, 3); }
+        internal static double EaseInOut(double t) { t = Math.Max(0, Math.Min(1, t)); return t * t * (3 - 2 * t); }
 
         internal static GraphicsPath Round(RectangleF bounds, float radius)
         {
@@ -874,18 +1107,27 @@ namespace DeepSteamInstaller
         private readonly SetupMotion motion;
         internal double Phase;
         internal bool Failed;
+        // While work runs, a soft highlight travels along the filled part. It is
+        // drawn only when the owner's frame timer repaints; the bar itself never
+        // starts a timer for it.
+        internal bool Busy;
         internal int Value
         {
             get { return value; }
             set
             {
                 this.value = value;
-                // Forward progress glides; a reset or a non-animated system snaps.
-                if (!SetupTheme.Motion || value < shown || style == ProgressBarStyle.Marquee) { shown = value; Invalidate(); }
+                // Forward progress glides; a reset, a hidden window or a
+                // non-animated system snaps.
+                Form owner = FindForm();
+                bool hidden = owner != null && owner.WindowState == FormWindowState.Minimized;
+                if (!SetupTheme.Motion || hidden || value < shown || style == ProgressBarStyle.Marquee) { shown = value; Invalidate(); }
                 else motion.Kick();
             }
         }
         internal ProgressBarStyle Style { get { return style; } set { style = value; Invalidate(); } }
+        // Shows the current value at once (used by the offscreen preview).
+        internal void Snap() { shown = value; Invalidate(); }
         private bool Step() { shown = SetupTheme.Approach(shown, value, 0.14); Invalidate(); return shown != value; }
         protected override void Dispose(bool disposing) { if (disposing) motion.Dispose(); base.Dispose(disposing); }
         internal SetupProgress()
@@ -915,12 +1157,49 @@ namespace DeepSteamInstaller
                 {
                     RectangleF area = new RectangleF(left, 0, Math.Max(1, width), Height);
                     using (GraphicsPath bar = SetupTheme.Round(area, Height / 2F))
-                    using (Brush accent = new SolidBrush(Failed ? SetupTheme.Destructive : SetupTheme.Accent))
                     {
-                        e.Graphics.FillPath(accent, bar);
+                        if (Failed)
+                            using (Brush failed = new SolidBrush(SetupTheme.Destructive)) e.Graphics.FillPath(failed, bar);
+                        else
+                        {
+                            // Same warm ramp as the startup page: deep copper into
+                            // the accent, warming toward gold at the leading edge.
+                            RectangleF ramp = new RectangleF(area.X - 1, 0, area.Width + 2, Math.Max(1, Height));
+                            using (LinearGradientBrush fill = new LinearGradientBrush(ramp, SetupTheme.ProgressStart, SetupTheme.ProgressEnd, LinearGradientMode.Horizontal))
+                            {
+                                ColorBlend blend = new ColorBlend(3);
+                                blend.Colors = new Color[] { SetupTheme.ProgressStart, SetupTheme.Accent, SetupTheme.ProgressEnd };
+                                blend.Positions = new float[] { 0F, 0.62F, 1F };
+                                fill.InterpolationColors = blend;
+                                e.Graphics.FillPath(fill, bar);
+                            }
+                            if (Busy && SetupTheme.Motion && style != ProgressBarStyle.Marquee && width > Height * 4)
+                                PaintSheen(e.Graphics, bar, area);
+                        }
                     }
                 }
                 e.Graphics.ResetClip();
+            }
+        }
+        private void PaintSheen(Graphics g, GraphicsPath bar, RectangleF area)
+        {
+            // A narrow light band crosses the filled part every 1.8 seconds.
+            float band = Math.Max(Height * 8F, 56F * g.DpiX / 96F);
+            double cycle = (Phase % 1.8) / 1.8;
+            float x = area.X - band + (float)(SetupTheme.EaseInOut(cycle) * (area.Width + band * 2));
+            RectangleF light = new RectangleF(x, 0, band, Math.Max(1, Height));
+            using (LinearGradientBrush brush = new LinearGradientBrush(light, Color.FromArgb(0, 255, 236, 210), Color.FromArgb(0, 255, 236, 210), LinearGradientMode.Horizontal))
+            {
+                ColorBlend blend = new ColorBlend(3);
+                blend.Colors = new Color[] { Color.FromArgb(0, 255, 236, 210), Color.FromArgb(92, 255, 236, 210), Color.FromArgb(0, 255, 236, 210) };
+                blend.Positions = new float[] { 0F, 0.5F, 1F };
+                brush.InterpolationColors = blend;
+                using (Region previous = g.Clip)
+                {
+                    g.SetClip(bar, CombineMode.Intersect);
+                    g.FillRectangle(brush, light);
+                    g.Clip = previous;
+                }
             }
         }
     }
@@ -997,34 +1276,69 @@ namespace DeepSteamInstaller
         // DeepSteam 2026-10-16 mark: the phyllotaxis dot mark replaces the orbit rings.
         // It blooms out of its center point on open; while setup works the
         // divergence angle drifts, so the spiral turns into a slow kaleidoscope.
+        // During installation the dots light up from the centre outward in
+        // step with measured progress, and a faint ring marks the frontier.
         internal double Phase;
         internal bool Busy;
+        // Overall installation progress 0..1, or below 0 when no install runs.
+        internal double Progress = -1;
         private double morph;
+        private double lit = -1;
+        private double finish;
         private const int Dots = 170;
         private const double Golden = 137.50776405;
-        internal bool Settled { get { return morph <= 0.0001 && (!SetupTheme.Motion || Phase >= 1.9); } }
+        private readonly Font eyebrowFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+        private readonly Font wordmarkFont = new Font("Georgia", 34F, FontStyle.Regular);
+        private readonly Font taglineFont = new Font("Microsoft YaHei UI", 11F);
+        private readonly SolidBrush dotBrush = new SolidBrush(Color.Transparent);
+        internal bool Settled
+        {
+            get
+            {
+                bool progressSettled = Progress < 0 ? lit < 0 : Math.Abs(lit - Progress) < 0.002 && (Progress < 1 || finish >= 1);
+                return morph <= 0.0001 && progressSettled && (!SetupTheme.Motion || Phase >= 1.9);
+            }
+        }
         internal SetupHero()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             AccessibleName = "DeepSteam 金色圆点旋涡标志";
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { eyebrowFont.Dispose(); wordmarkFont.Dispose(); taglineFont.Dispose(); dotBrush.Dispose(); }
+            base.Dispose(disposing);
+        }
+        private float paintedScale;
+        // Frame updates repaint only the mark, never the wordmark text beside it.
+        internal void InvalidateMark()
+        {
+            float scale = paintedScale;
+            if (scale <= 0) { Invalidate(); return; }
+            if (Width < 530 * scale) return;
+            int reach = (int)Math.Ceiling(60 * scale * 1.35F) + 2;
+            int cx = (int)(Width - 92 * scale), cy = (int)(64 * scale);
+            Invalidate(new Rectangle(cx - reach, Math.Max(0, cy - reach), reach * 2, reach * 2));
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
             float scale = g.DpiX / 96F;
+            paintedScale = scale;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Font eyebrow = new Font("Segoe UI", 8.5F, FontStyle.Bold))
-            using (Font wordmark = new Font("Georgia", 34F, FontStyle.Regular))
-            using (Font tagline = new Font("Microsoft YaHei UI", 11F))
-            {
-                TextRenderer.DrawText(g, "D E E P S T E A M   /   D E S K T O P", eyebrow, new Point(0, (int)(5 * scale)), SetupTheme.Muted);
-                TextRenderer.DrawText(g, "DeepSteam", wordmark, new Point(-3, (int)(24 * scale)), SetupTheme.Ink);
-                TextRenderer.DrawText(g, "让好奇心持续生长", tagline, new Point(0, (int)(89 * scale)), SetupTheme.Muted);
-            }
+            TextRenderer.DrawText(g, "D E E P S T E A M   /   D E S K T O P", eyebrowFont, new Point(0, (int)(5 * scale)), SetupTheme.Muted);
+            TextRenderer.DrawText(g, "DeepSteam", wordmarkFont, new Point(-3, (int)(24 * scale)), SetupTheme.Ink);
+            TextRenderer.DrawText(g, "让好奇心持续生长", taglineFont, new Point(0, (int)(89 * scale)), SetupTheme.Muted);
             if (Width < 530 * scale) return;
             bool motion = SetupTheme.Motion;
             morph = motion ? SetupTheme.Approach(morph, Busy ? 1 : 0, 0.035) : 0;
+            // Lit share follows measured progress with easing; without motion it
+            // jumps straight to the measured value.
+            if (Progress < 0) lit = -1;
+            else if (!motion || lit < 0 || Progress < lit) lit = Progress;
+            else lit = SetupTheme.Approach(lit, Progress, 0.06);
+            finish = lit >= 0.999 && Progress >= 1 ? (motion ? SetupTheme.Approach(finish, 1, 0.05) : 1) : 0;
             double bloom = motion ? SetupTheme.EaseOutCubic(Phase / 1.8) : 1;
             double cycle = Math.Sin(Math.PI * Math.Max(0, Phase - 1.8) / 9.0);
             double drift = morph * 0.8 * cycle * cycle;               // extra degrees per dot index
@@ -1037,14 +1351,16 @@ namespace DeepSteamInstaller
                 haloPath.AddEllipse(-h, -h, 2 * h, 2 * h);
                 using (PathGradientBrush halo = new PathGradientBrush(haloPath))
                 {
-                    halo.CenterColor = Color.FromArgb((int)(70 * bloom), 242, 178, 106);
+                    // The halo warms as the install advances and swells once at completion.
+                    double warmth = lit < 0 ? 0 : 0.35 * lit + 0.45 * Math.Sin(Math.PI * finish);
+                    halo.CenterColor = Color.FromArgb((int)Math.Min(255, 70 * bloom * (1 + warmth)), 242, 178, 106);
                     halo.SurroundColors = new[] { Color.FromArgb(0, 224, 122, 69) };
                     halo.FocusScales = new PointF(0.05F, 0.05F);
                     g.FillEllipse(halo, -h, -h, 2 * h, 2 * h);
                 }
             }
             g.RotateTransform(spin);
-            Color inner = Color.FromArgb(255, 241, 214), outer = Color.FromArgb(110, 67, 48);
+            Color inner = Color.FromArgb(255, 241, 214), outer = Color.FromArgb(110, 67, 48), spark = Color.FromArgb(255, 236, 200);
             float step = (float)(radius / Math.Sqrt(Dots));
             for (int k = Dots; k >= 1; k--)
             {
@@ -1053,13 +1369,35 @@ namespace DeepSteamInstaller
                 float r = (float)(step * Math.Sqrt(k) * bloom);
                 float size = (float)((1.3 + 2.4 * Math.Sqrt(t)) * scale * (0.4 + 0.6 * bloom));
                 Color c = t < 0.45 ? SetupTheme.Mix(inner, SetupTheme.Accent, t / 0.45) : SetupTheme.Mix(SetupTheme.Accent, outer, (t - 0.45) / 0.55);
-                int alpha = (int)(255 * Math.Min(1, (1 - t) / 0.22 + 0.15) * Math.Min(1, bloom * 1.6));
-                using (Brush dot = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c)))
-                    g.FillEllipse(dot, (float)Math.Cos(angle) * r - size / 2, (float)Math.Sin(angle) * r - size / 2, size, size);
+                double alphaShare = Math.Min(1, (1 - t) / 0.22 + 0.15) * Math.Min(1, bloom * 1.6);
+                if (lit >= 0)
+                {
+                    // Dots inside the lit share glow warmer; the frontier dots get
+                    // a soft spark; dots still ahead rest at reduced strength.
+                    double edge = (lit * 1.06 - t) / 0.06;
+                    double on = Math.Max(0, Math.Min(1, edge));
+                    double frontier = Math.Max(0, 1 - Math.Abs(edge - 0.5) * 1.6);
+                    // Lit dots return to the mark's own colours, so a finished
+                    // install ends on the familiar mark after a brief swell.
+                    c = SetupTheme.Mix(c, spark, 0.5 * frontier + 0.3 * Math.Sin(Math.PI * finish));
+                    size *= (float)(1 + 0.22 * frontier);
+                    alphaShare *= 0.38 + 0.62 * Math.Max(on, frontier);
+                }
+                int alpha = (int)(255 * alphaShare);
+                dotBrush.Color = Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c);
+                g.FillEllipse(dotBrush, (float)Math.Cos(angle) * r - size / 2, (float)Math.Sin(angle) * r - size / 2, size, size);
             }
             g.ResetTransform();
             g.TranslateTransform(cx, cy);
-            float pulse = (float)(1 + morph * 0.18 * Math.Sin(Phase * 2.2));
+            if (lit > 0.01 && lit < 0.999)
+            {
+                // Frontier ring at the radius the lit dots have reached.
+                float ring = (float)(step * Math.Sqrt(Math.Max(1, lit * Dots)) * bloom) + 2 * scale;
+                int ringAlpha = (int)(46 + (motion ? 18 * Math.Sin(Phase * 2.4) : 0));
+                using (Pen pen = new Pen(Color.FromArgb(ringAlpha, 242, 178, 106), 1.2F * scale))
+                    g.DrawEllipse(pen, -ring, -ring, ring * 2, ring * 2);
+            }
+            float pulse = (float)(1 + morph * 0.18 * Math.Sin(Phase * 2.2) + 0.25 * Math.Sin(Math.PI * finish));
             using (GraphicsPath corePath = new GraphicsPath())
             {
                 float glow = 13 * scale * pulse;
@@ -1071,8 +1409,8 @@ namespace DeepSteamInstaller
                     g.FillEllipse(core, -glow, -glow, 2 * glow, 2 * glow);
                 }
             }
-            using (Brush center = new SolidBrush(Color.FromArgb(255, 255, 250, 240)))
-                g.FillEllipse(center, -2.6F * scale * pulse, -2.6F * scale * pulse, 5.2F * scale * pulse, 5.2F * scale * pulse);
+            dotBrush.Color = Color.FromArgb(255, 255, 250, 240);
+            g.FillEllipse(dotBrush, -2.6F * scale * pulse, -2.6F * scale * pulse, 5.2F * scale * pulse, 5.2F * scale * pulse);
             g.ResetTransform();
         }
     }
@@ -1099,6 +1437,13 @@ namespace DeepSteamInstaller
         private readonly Panel detailsPanel = new Panel();
         private readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer();
         private readonly Stopwatch motionClock = new Stopwatch();
+        // Text fades use their own clock: motionClock restarts per operation.
+        private readonly Stopwatch fadeClock = Stopwatch.StartNew();
+        private readonly List<TextFade> fades = new List<TextFade>();
+        private double idleSince;
+        // Install phases as shares of the whole run, used only for the mark's
+        // fill: payload check, extraction, file check, runtime setup, finishing.
+        private static readonly double[] StageStart = { 0, 0.10, 0.55, 0.72, 0.97, 1 };
         private readonly string[] tips = { "连接你选择的模型，围绕问题展开学习。", "打开资料文件夹，从自己的教材和文档开始学习。", "在同一工作区中继续对话、练习和复习。", "如需了解处理情况，可展开操作详情。" };
         private int tipIndex = -1;
         private readonly BackgroundWorker worker = new BackgroundWorker();
@@ -1336,19 +1681,33 @@ namespace DeepSteamInstaller
             animation.Interval = 16;
             animation.Tick += delegate
             {
-                if (!Visible || WindowState == FormWindowState.Minimized) return;
+                // Painting only: the worker thread never waits for a frame.
+                if (!Visible || WindowState == FormWindowState.Minimized) { PauseAnimation(); return; }
                 double elapsed = motionClock.Elapsed.TotalSeconds;
+                bool fading = false;
                 if (SetupTheme.Motion)
                 {
                     hero.Phase = progress.Phase = elapsed;
                     hero.Busy = busy;
-                    hero.Invalidate();
-                    if (progress.Style == ProgressBarStyle.Marquee) progress.Invalidate();
+                    hero.InvalidateMark();
+                    progress.Busy = busy;
+                    if (progress.Style == ProgressBarStyle.Marquee || busy) progress.Invalidate();
                     int next = (int)(elapsed / 4.2) % tips.Length;
                     if (busy && next != tipIndex) { tipIndex = next; tip.Text = tips[next]; }
+                    double now = fadeClock.Elapsed.TotalSeconds;
+                    foreach (TextFade fade in fades) fading |= fade.Step(now);
                 }
-                if (!busy && elapsed > 2.4 && hero.Settled) animation.Stop();
+                if (!busy && progress.Busy) { progress.Busy = false; progress.Invalidate(); }
+                // Idle: stop once everything has settled, and in any case a few
+                // seconds after work ended (fades snap to their final colour).
+                if (!busy && ((elapsed > 2.4 && hero.Settled && !fading) || fadeClock.Elapsed.TotalSeconds - idleSince > 8)) PauseAnimation();
             };
+            fades.Add(new TextFade(phaseLabel, this));
+            fades.Add(new TextFade(state, this));
+            fades.Add(new TextFade(tip, this));
+            // A minimized window costs nothing: the frame timer stops and resumes
+            // only when the window is restored.
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) PauseAnimation(); else ResumeAnimation(); };
             FormClosed += delegate { animation.Stop(); animation.Dispose(); };
             worker.WorkerSupportsCancellation = true;
             worker.DoWork += DoWork;
@@ -1363,7 +1722,7 @@ namespace DeepSteamInstaller
                 Size = new Size(Math.Min(Width, safeWidth), Math.Min(Height, safeHeight));
                 Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2);
                 motionClock.Start();
-                if (SetupTheme.Motion) animation.Start();
+                ResumeAnimation();
                 UpdateButtons();
                 if (IsComplete(directory.Text)) { phaseLabel.Text = "已安装，可直接使用"; state.Text = "DeepSteam 已安装，打开软件即可继续学习。"; }
                 if (startupAction == "--launch") BeginService(false);
@@ -1371,6 +1730,89 @@ namespace DeepSteamInstaller
             };
             UpdateButtons();
             ResumeLayout(true);
+        }
+
+        internal void ResumeAnimation()
+        {
+            if (!SetupTheme.Motion || IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            // Installation frames run at about 30 fps; the opening bloom and
+            // the final settle use the full 60 fps.
+            int interval = busy ? 33 : 16;
+            if (animation.Interval != interval) animation.Interval = interval;
+            if (!animation.Enabled)
+            {
+                if (!busy) idleSince = fadeClock.Elapsed.TotalSeconds;
+                animation.Start();
+            }
+        }
+
+        private void PauseAnimation()
+        {
+            animation.Stop();
+            foreach (TextFade fade in fades) fade.Finish();
+        }
+
+        // Maps a measured phase percentage onto the mark's overall fill. The
+        // fill never moves backwards within one installation.
+        private void SetOverall(int stage, int percent)
+        {
+            double from = StageStart[stage], to = StageStart[stage + 1];
+            double value = from + (to - from) * Math.Max(0, Math.Min(100, percent)) / 100.0;
+            if (value > hero.Progress) hero.Progress = value;
+            if (!SetupTheme.Motion) hero.InvalidateMark();
+        }
+
+        // Short fade-in for status text that changes between phases. Colour set
+        // by the form (for example the error colour) becomes the fade target.
+        private sealed class TextFade
+        {
+            private readonly Label label;
+            private readonly InstallerForm owner;
+            private Color target;
+            private string shownText;
+            private double started = -1;
+            private bool applying;
+            internal TextFade(Label value, InstallerForm form)
+            {
+                label = value; owner = form; target = value.ForeColor; shownText = value.Text;
+                label.ForeColorChanged += delegate
+                {
+                    if (applying) return;
+                    target = label.ForeColor;
+                    // Keep a running fade on its curve toward the new colour.
+                    if (started >= 0) Step(owner.fadeClock.Elapsed.TotalSeconds);
+                };
+                label.TextChanged += delegate
+                {
+                    if (label.Text == shownText) return;
+                    shownText = label.Text;
+                    if (!SetupTheme.Motion || !label.IsHandleCreated || owner.WindowState == FormWindowState.Minimized) return;
+                    started = owner.fadeClock.Elapsed.TotalSeconds;
+                    Apply(0);
+                    owner.ResumeAnimation();
+                };
+            }
+            internal bool Step(double now)
+            {
+                if (started < 0) return false;
+                double t = (now - started) / 0.32;
+                if (t >= 1) { Finish(); return false; }
+                Apply(SetupTheme.EaseOutCubic(t));
+                return true;
+            }
+            internal void Finish()
+            {
+                if (started < 0) return;
+                started = -1;
+                Apply(1);
+            }
+            private void Apply(double amount)
+            {
+                Color back = label.Parent == null ? SetupTheme.Panel : label.Parent.BackColor;
+                applying = true;
+                try { label.ForeColor = amount >= 1 ? target : SetupTheme.Mix(SetupTheme.Mix(back, target, 0.18), target, amount); }
+                finally { applying = false; }
+            }
         }
 
         private static void ConfigureButton(Button button, string text, int width)
@@ -1507,8 +1949,10 @@ namespace DeepSteamInstaller
             phaseLabel.Text = isInstall ? "正在校验安装包" : action == "stop" ? "正在停止" : "准备启动";
             state.Text = isInstall ? "正在校验安装包完整性，通过后开始解压。" : action == "stop" ? "正在安全停止本地服务，请稍候。" : "正在检查运行环境并打开软件窗口。";
             tipIndex = -1;
+            if (isInstall) { hero.Progress = 0; hero.InvalidateMark(); }
+            progress.Busy = true;
             motionClock.Restart();
-            if (SetupTheme.Motion) animation.Start();
+            ResumeAnimation();
             UpdateButtons();
             worker.RunWorkerAsync(new Operation { Action = action, Root = operationRoot, Shortcuts = shortcuts.Checked });
         }
@@ -1521,7 +1965,7 @@ namespace DeepSteamInstaller
                 Log("Installation directory: " + op.Root);
                 PayloadSummary summary = Package.Validate(delegate(int value) {
                     if (cancelled) throw new OperationCanceledException();
-                    UI(delegate { progress.Value = value; progressValue.Text = value + "%"; phaseLabel.Text = "正在校验安装包"; });
+                    UI(delegate { progress.Value = value; progressValue.Text = value + "%"; phaseLabel.Text = "正在校验安装包"; SetOverall(0, value); });
                 });
                 Package.EnsureDiskSpace(op.Root, summary.Bytes);
                 Directory.CreateDirectory(op.Root);
@@ -1533,7 +1977,7 @@ namespace DeepSteamInstaller
                 SetStatus("正在核对已解压文件的完整性。百分比按本阶段已核对的文件数计算。", true);
                 RunScript(op.Root, "Install-DeepSteam.ps1", true);
                 if (cancelled) throw new OperationCanceledException();
-                UI(delegate { phaseLabel.Text = "正在登记卸载和快捷方式"; progressValue.Text = "最后一步"; progress.Style = ProgressBarStyle.Continuous; });
+                UI(delegate { phaseLabel.Text = "正在登记卸载和快捷方式"; progressValue.Text = "最后一步"; progress.Style = ProgressBarStyle.Continuous; SetOverall(4, 0); });
                 File.WriteAllText(Path.Combine(op.Root, Program.InstalledMarker), "DeepSteam " + Program.Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
                 if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) File.Delete(Path.Combine(op.Root, Program.InstallingMarker));
                 UninstallRegistration.Register(op.Root);
@@ -1614,7 +2058,11 @@ namespace DeepSteamInstaller
         {
             bool wasInstall = installing;
             busy = installing = false;
-            animation.Stop();
+            progress.Busy = false;
+            idleSince = fadeClock.Elapsed.TotalSeconds;
+            // The mark finishes its current motion and settles; the frame timer
+            // then stops itself (see the Tick handler).
+            ResumeAnimation();
             progress.Style = ProgressBarStyle.Continuous;
             if (cancelled || e.Error is OperationCanceledException)
             {
@@ -1629,6 +2077,7 @@ namespace DeepSteamInstaller
             {
                 progress.Value = 100;
                 string action = e.Result as string;
+                if (action == "install") { hero.Progress = 1; hero.InvalidateMark(); }
                 state.Text = action == "install" ? "DeepSteam 安装完成，打开软件即可开始学习。" : action == "stop" ? "本地服务已停止，需要时可从桌面重新打开 DeepSteam。" : "DeepSteam 窗口已打开，后续启动进度将在软件中显示。";
                 phaseLabel.Text = action == "install" ? "安装完成" : action == "stop" ? "已安全停止" : "软件窗口已打开";
                 progressValue.Text = "100%";
@@ -1659,19 +2108,20 @@ namespace DeepSteamInstaller
 
         private void SetProgress(int value)
         {
-            UI(delegate { progress.Style = ProgressBarStyle.Continuous; progress.Value = Math.Max(0, Math.Min(100, value)); progressValue.Text = progress.Value + "%"; phaseLabel.Text = "正在解压"; });
+            UI(delegate { progress.Style = ProgressBarStyle.Continuous; progress.Value = Math.Max(0, Math.Min(100, value)); progressValue.Text = progress.Value + "%"; phaseLabel.Text = "正在解压"; SetOverall(1, progress.Value); });
         }
 
         private void SetStatus(string message, bool indeterminate)
         {
-            UI(delegate { state.Text = message; phaseLabel.Text = indeterminate ? "正在校验文件" : "正在解压"; progress.Value = 0; progressValue.Text = "0%"; progress.Style = ProgressBarStyle.Continuous; });
+            UI(delegate { state.Text = message; phaseLabel.Text = indeterminate ? "正在校验文件" : "正在解压"; progress.Value = 0; progressValue.Text = "0%"; progress.Style = ProgressBarStyle.Continuous; SetOverall(indeterminate ? 2 : 1, 0); });
         }
 
         private void ReceiveInstallProgress(string line)
         {
             string phase; int percent;
             if (!InstallProgress.TryParse(line, out phase, out percent)) return;
-            UI(delegate { phaseLabel.Text = phase; progress.Style = ProgressBarStyle.Continuous; progress.Value = percent; progressValue.Text = percent + "%"; });
+            bool runtime = line.StartsWith("Runtime:", StringComparison.Ordinal);
+            UI(delegate { phaseLabel.Text = phase; progress.Style = ProgressBarStyle.Continuous; progress.Value = percent; progressValue.Text = percent + "%"; SetOverall(runtime ? 3 : 2, percent); });
         }
 
         private void ShowError(string message)
@@ -1794,7 +2244,7 @@ namespace DeepSteamInstaller
         {
             PlainPath(path);
             using (FileStream input = new FileStream(Package.Extended(path), FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan))
-            using (SHA256 sha = SHA256.Create())
+            using (SHA256 sha = Package.CreateSha256())
             {
                 byte[] buffer = hashBuffer ?? (hashBuffer = new byte[64 * 1024]); int count;
                 while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
@@ -2401,7 +2851,7 @@ namespace DeepSteamInstaller
         }
         private static string BytesHash(byte[] bytes)
         {
-            using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            using (SHA256 sha = Package.CreateSha256()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
         private static string JournalSnapshotPath(string journalPath, string name)
         {

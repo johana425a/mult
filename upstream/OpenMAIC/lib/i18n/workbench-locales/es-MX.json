@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "No se pudo cargar la lista de skills",
+    "contentLoadFailed": "No se pudo cargar el contenido completo de la habilidad",
     "settings": {
       "menuLabel": "Ajustes de skills",
       "title": "Ajustes de skills",
@@ -82,16 +83,22 @@
       "stage-dsl": "Estructura del documento del aula",
       "deep-interactive": "Interactivo profundo",
       "deep-research": "Investigación profunda",
+      "fact-check": "Verificación de datos",
+      "feynman-learning": "Aprendizaje Feynman",
       "k12-core-literacy-planning": "Diseño educativo por competencias clave",
+      "learning-to-learn": "Aprender a aprender",
       "lecture-style": "Clase magistral",
       "page-clone": "Clonar página",
       "pptx-import": "Importar PPT",
       "pro-editing": "Edición profesional",
       "slide-craft": "Diseño de página",
       "slide-dsl": "Modelo de datos de página",
+      "social-emotional-learning": "Aprendizaje socioemocional (SEL)",
+      "spiral-curriculum": "Diseño de currículo en espiral",
       "stage-design": "Diseño del aula",
       "style-clone": "Clonar estilo del deck",
       "teacher-style-clone": "Estilo del docente",
+      "understanding-by-design": "Comprensión mediante el diseño (UbD)",
       "vocational": "Formación profesional",
       "workshop-style": "Taller interactivo"
     }
