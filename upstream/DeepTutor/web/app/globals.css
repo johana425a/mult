@@ -358,7 +358,7 @@
   [role="option"],
   [role="radio"],
   [role="switch"] {
-    transition-property: background-color, color, border-color, box-shadow, opacity;
+    transition-property: background-color, color, border-color, box-shadow, opacity, scale, translate;
     transition-duration: var(--motion-fast);
     transition-timing-function: var(--motion-ease);
   }
@@ -1722,4 +1722,166 @@ a[href^="#dt-locator-"]:hover {
 .watching-surface[data-browsing] .watching-mobile-tabs {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* ─── DeepSteam UI polish (2026-12-21) ────────────────────────────────────
+   Small, GPU-friendly finishing layer. Rules here only use opacity and the
+   individual `scale` / `translate` properties, so they compose with any
+   Tailwind or inline `transform` (drag offsets, -translate-y-1/2 anchors)
+   instead of replacing it, never animate layout, and never write scroll
+   position (ADR-0004). Every motion is switched off under reduced motion at
+   the end of this block. */
+:root {
+  --ds-dur-1: 120ms;
+  --ds-dur-2: 180ms;
+  --ds-dur-3: 240ms;
+  --ds-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ds-press-scale: 0.96;
+  --ds-elev-1: 0 1px 2px rgb(40 28 18 / 0.05);
+  --ds-elev-2: 0 1px 2px rgb(40 28 18 / 0.05), 0 10px 24px -14px rgb(40 28 18 / 0.22);
+}
+:root.dark,
+:root.theme-glass {
+  --ds-elev-1: 0 1px 2px rgb(0 0 0 / 0.3);
+  --ds-elev-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 30px -16px rgb(0 0 0 / 0.7);
+}
+
+/* Theme switches cross-fade the large surfaces instead of snapping. Zero
+   specificity, so any component transition still wins. */
+:where(body, aside, main, header, nav) {
+  transition-property: background-color, color, border-color;
+  transition-duration: var(--ds-dur-3);
+  transition-timing-function: var(--ds-ease-standard);
+}
+
+/* Press feedback for compact controls (icon buttons, pills, tabs) that do
+   not already carry their own. `scale` composes with existing transforms. */
+:where(
+    button[class*="inline-flex"],
+    button[class*="inline-grid"],
+    [role="tab"]
+  ):where([class*="rounded"]):where(
+    :active:not(:disabled):not([aria-disabled="true"]):not(.dt-interactive):not(.dt-page-action):not(.ds-segmented-option):not([class*="active:scale"]):not([class*="w-full"])
+  ) {
+  scale: var(--ds-press-scale);
+}
+
+/* Keyboard focus stays visible on controls that strip the outline without
+   providing a focus style of their own. */
+:is(button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"])[class*="outline-none"]:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus:bg"]):not([class*="focus-visible:bg"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+:is([role="menuitem"], [role="option"])[class*="outline-none"]:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Typography rhythm: balanced headings, no orphaned last words in prose. */
+:where(main) :where(h1, h2, h3) {
+  text-wrap: balance;
+}
+:where(.md-renderer, .prose) :where(p, li, blockquote) {
+  text-wrap: pretty;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Chat: a message fades in once, when its container mounts. Opacity only:
+   a translate would shift the rects ADR-0004's single anchor pass measures,
+   and keyed containers never remount while tokens stream in. */
+[data-chat-message-role] {
+  animation: ds-fade-in var(--ds-dur-3) var(--ds-ease-out) both;
+}
+
+/* The user's bubble gets a hairline edge so it reads on every palette. */
+[data-turn-bubble="true"] {
+  box-shadow:
+    inset 0 0 0 1px var(--ds-hair, color-mix(in srgb, var(--border) 60%, transparent)),
+    var(--ds-elev-1);
+}
+
+/* Composer: the focus glow eases in rather than snapping. */
+[class*="ChatComposer_surface"] {
+  transition-property: background-color, color, border-color, box-shadow;
+  transition-duration: var(--ds-dur-2);
+  transition-timing-function: var(--ds-ease-out);
+}
+
+/* Menus and listboxes without an entry animation of their own. */
+:where([role="menu"], [role="listbox"]):not([class*="animate-"]):not([class*="ds-"]):not([class*="dt-"]) {
+  animation: ds-fade-scale-in var(--ds-dur-1) var(--ds-ease-out) both;
+}
+
+/* Sidebar: the active row carries a small brand indicator that grows in
+   when the selection lands on it. */
+aside .group\/nav > a.bg-\[var\(--accent\)\] {
+  position: relative;
+}
+aside .group\/nav > a.bg-\[var\(--accent\)\]::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: calc(50% - 7px);
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--primary);
+  pointer-events: none;
+  animation: ds-indicator-in var(--ds-dur-3) var(--ds-ease-out) both;
+}
+
+/* Empty skeleton blocks get a light sweep on top of their pulse. */
+:where(div.animate-pulse:empty:not(.rounded-full)) {
+  position: relative;
+  overflow: hidden;
+}
+div.animate-pulse:empty:not(.rounded-full)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  translate: -100% 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--background) 45%, transparent),
+    transparent
+  );
+  pointer-events: none;
+  animation: ds-skeleton-sweep 1.6s var(--ds-ease-standard) infinite;
+}
+
+@keyframes ds-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ds-fade-scale-in {
+  from { opacity: 0; scale: 0.98; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes ds-indicator-in {
+  from { opacity: 0; scale: 1 0.3; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes ds-skeleton-sweep {
+  from { translate: -100% 0; }
+  to { translate: 100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-message-role],
+  :where([role="menu"], [role="listbox"]),
+  aside .group\/nav > a.bg-\[var\(--accent\)\]::before {
+    animation: none !important;
+  }
+  div.animate-pulse:empty:not(.rounded-full)::after {
+    display: none;
+  }
+  :where(button, [role="tab"]):active,
+  main :is(a, button)[class*="bg-[var(--card)]"]:hover {
+    scale: none !important;
+    translate: none !important;
+  }
 }

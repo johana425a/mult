@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "تعذّر تحميل قائمة المهارات",
+    "contentLoadFailed": "تعذّر تحميل محتوى المهارة كاملًا",
     "settings": {
       "menuLabel": "إعدادات المهارات",
       "title": "إعدادات المهارات",
@@ -82,16 +83,22 @@
       "stage-dsl": "بنية مستند الدرس",
       "deep-interactive": "تفاعل معمّق",
       "deep-research": "بحث معمّق",
+      "fact-check": "التحقق من الحقائق",
+      "feynman-learning": "التعلّم بطريقة فاينمان",
       "k12-core-literacy-planning": "تصميم الكفاءات الأساسية للتعليم العام",
+      "learning-to-learn": "تعلّم كيف تتعلّم",
       "lecture-style": "محاضرة احترافية",
       "page-clone": "استنساخ صفحة",
       "pptx-import": "استيراد PPT",
       "pro-editing": "تحرير احترافي",
       "slide-craft": "تصميم الصفحة",
       "slide-dsl": "بنية بيانات الصفحة",
+      "social-emotional-learning": "التعلّم الاجتماعي العاطفي (SEL)",
+      "spiral-curriculum": "تصميم المنهج الحلزوني",
       "stage-design": "تصميم الدرس",
       "style-clone": "استنساخ نمط العرض",
       "teacher-style-clone": "أسلوب المعلّم",
+      "understanding-by-design": "الفهم عبر التصميم (UbD)",
       "vocational": "تدريب مهني",
       "workshop-style": "ورشة تفاعلية"
     }

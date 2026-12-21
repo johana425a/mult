@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "Skill 清單載入失敗",
+    "contentLoadFailed": "無法載入技能全文",
     "settings": {
       "menuLabel": "skill 設定",
       "title": "skill 設定",
@@ -80,18 +81,24 @@
       "curriculum-planner": "系列課規劃",
       "zone-of-proximal-development": "習題課（最近發展區）",
       "stage-dsl": "課堂文件結構",
-      "deep-interactive": "深度交互",
+      "deep-interactive": "深度互動",
       "deep-research": "深度調研",
+      "fact-check": "事實查核",
+      "feynman-learning": "費曼學習法",
       "k12-core-literacy-planning": "核心素養教學設計",
+      "learning-to-learn": "學會學習（Learning to Learn）",
       "lecture-style": "大師講授",
       "page-clone": "頁面複刻",
       "pptx-import": "PPT 匯入",
       "pro-editing": "專業編輯",
       "slide-craft": "頁面設計",
       "slide-dsl": "頁面資料結構",
+      "social-emotional-learning": "社會情緒學習（SEL）",
+      "spiral-curriculum": "螺旋式課程設計",
       "stage-design": "課堂設計",
       "style-clone": "名師複刻",
       "teacher-style-clone": "名師風格",
+      "understanding-by-design": "重理解的課程設計（UbD）",
       "vocational": "職業實訓",
       "workshop-style": "互動工作坊"
     }
