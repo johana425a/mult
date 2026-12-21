@@ -16,6 +16,7 @@ import {
   Wand2,
 } from "lucide-react";
 import type { HistoryEntry } from "@/hooks/useKnowledgeHistory";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface KbUpdateHistoryProps {
   entries: HistoryEntry[];
@@ -95,7 +96,7 @@ export default function KbUpdateHistory({
                     {entry.label}
                   </span>
                   <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
-                    {new Date(entry.completedAt).toLocaleString('en-US')}
+                    {new Date(entry.completedAt).toLocaleString(interfaceLocale())}
                     {durationMs > 0 && ` · ${formatDuration(durationMs)}`}
                   </span>
                 </span>

@@ -563,21 +563,31 @@ function AssignDialog({
     return (
       <AddMaterialsDialog
         mode="create"
+        // The new collection starts with this material already chosen.
+        initialItems={[{
+          key: `library:${material.material_id}`,
+          kind: "library",
+          label: material.title,
+          material,
+          decision: "reuse",
+        }]}
         onClose={() => setCreating(false)}
         onDone={({ workspace }) => {
           if (!workspace) {
             setCreating(false);
             return;
           }
+          // The collection exists either way; when the material is already
+          // in it, the follow-up assignment is a no-op, so open it regardless.
           void addReadingWorkspaceMaterial(
             workspace.workspace_id,
             material.material_id,
             true
           )
+            .catch(() => {})
             .then(() =>
               router.push(readingCollectionRoute(workspace.workspace_id))
-            )
-            .catch(() => setCreating(false));
+            );
         }}
       />
     );

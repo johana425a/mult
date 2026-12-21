@@ -27,6 +27,7 @@ import { useWorkspaceChatActions } from "@/hooks/useWorkspaceChatActions";
 import {
   hasPendingAskUser,
   REPLY_SENT_AS_NEW_MESSAGE,
+  keptReplyNotice,
 } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
 import { setReadingViewport } from "@/lib/reading-turn-state";
@@ -60,6 +61,7 @@ export function ReadingComposer({
     state,
     sendMessage,
     submitUserReply,
+    takeReplyRefusal,
     cancelStreamingTurn,
     setKBs,
     setLLMSelection,
@@ -123,6 +125,14 @@ export function ReadingComposer({
       if (awaitingUserReply && submission.content.trim()) {
         void submitUserReply({ text: submission.content }).then((sent) => {
           if (sent) return;
+          // Still waiting (a permission review, a newer question, a Stop on
+          // its way): the text was meant for it, so it goes back in the box.
+          const kept = keptReplyNotice(takeReplyRefusal());
+          if (kept) {
+            notify(t(kept), { tone: "info" });
+            replyInputRef.current?.(submission.content);
+            return;
+          }
           notify(t(REPLY_SENT_AS_NEW_MESSAGE));
           sendAsNewMessage();
         }).catch(() => {
@@ -141,6 +151,7 @@ export function ReadingComposer({
       selection,
       sendMessage,
       submitUserReply,
+      takeReplyRefusal,
       replyInputRef,
       t,
     ],

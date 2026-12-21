@@ -19,6 +19,13 @@ import {
 } from "@/lib/stream";
 import { hasRenderableCallTrace } from "@/features/chat/trace/selectors";
 import type { StreamEvent } from "@/features/chat/model/protocol";
+import {
+  PERMISSION_CARD_SOURCE_MARKER,
+  isPermissionQuestion,
+  permissionCardState,
+  permissionOptionsValid,
+  type PermissionReview,
+} from "@/components/chat/home/permission-card";
 
 /**
  * v3 ``ask_user`` payload. Mirrors ``deeptutor.tools.ask_user.AskUserPayload``.
@@ -50,6 +57,11 @@ export interface AskUserQuestion {
 export interface AskUserPayload {
   intro: string | null;
   questions: AskUserQuestion[];
+  /** Terminal/desktop permission cards only: the server's bound review of
+   *  the command, and whether the raw and rendered options are exactly the
+   *  Host's (see permission-card.ts). */
+  permission_review?: PermissionReview | null;
+  permission_options_valid?: boolean;
 }
 
 export interface AskUserAnswer {
@@ -80,6 +92,26 @@ export interface AskUserCardData {
    * has never seen.
    */
   streaming?: boolean;
+  /**
+   * The server's waiting-state version and the turn this card was rendered
+   * for. An answer carries both, so it can only settle this very question:
+   * a later question in the same turn can reuse the same ids and labels.
+   */
+  waitingVersion?: number;
+  waitingTurn?: string;
+}
+
+/** The waiting receipt a dispatched ``ask_user`` result carries. */
+function waitingReceipt(
+  event: StreamEvent,
+): { waitingVersion?: number; waitingTurn?: string } {
+  const version = (event.metadata as Record<string, unknown> | undefined)?.waiting_version;
+  return {
+    ...(Number.isSafeInteger(version) && (version as number) > 0
+      ? { waitingVersion: version as number }
+      : {}),
+    ...(event.turn_id ? { waitingTurn: event.turn_id } : {}),
+  };
 }
 
 /**
@@ -152,6 +184,7 @@ export function extractAskUserPayload(
     payload: AskUserPayload;
     toolCallId: string | null;
     streaming?: boolean;
+    receipt?: { waitingVersion?: number; waitingTurn?: string };
   } | null = null;
   let resolution: {
     toolCallId: string | null;
@@ -172,6 +205,7 @@ export function extractAskUserPayload(
         toolCallId:
           (event as { tool_call_id?: string }).tool_call_id ??
           (typeof meta.tool_call_id === "string" ? meta.tool_call_id : null),
+        receipt: waitingReceipt(event),
       };
       resolution = null;
       continue;
@@ -239,6 +273,7 @@ export function extractAskUserPayload(
 
   return {
     payload: latest.payload,
+    ...(latest.receipt ?? {}),
     answers: null,
     resolved: false,
     streaming: latest.streaming ?? false,
@@ -570,7 +605,7 @@ export function extractMessageSegments(
       if (draftSegment && draftSegment.kind === "ask_user") {
         segments[draftIdx] = {
           ...draftSegment,
-          data: { payload: normalised, answers: null, resolved: false },
+          data: { payload: normalised, ...waitingReceipt(event), answers: null, resolved: false },
           toolCallId,
         };
         if (callKey !== null) draftsByCall.delete(callKey);
@@ -584,7 +619,7 @@ export function extractMessageSegments(
       const idx = segments.length;
       segments.push({
         kind: "ask_user",
-        data: { payload: normalised, answers: null, resolved: false },
+        data: { payload: normalised, ...waitingReceipt(event), answers: null, resolved: false },
         toolCallId,
         key: `a${seq++}`,
       });
@@ -946,6 +981,19 @@ function normaliseAskUserPayload(
         ? displayText((obj.intro as string).trim())
         : null;
     if (questions.length === 0 && !(allowNoQuestions && intro)) return null;
+    if (questions.some(isPermissionQuestion)) {
+      // The review proof comes only from the server's own result, never
+      // from Markdown, text deltas or the preceding tool call.
+      return {
+        intro,
+        questions,
+        permission_review:
+          obj.permission_review && typeof obj.permission_review === "object"
+            ? (obj.permission_review as PermissionReview)
+            : null,
+        permission_options_valid: permissionOptionsValid(obj.questions, questions),
+      };
+    }
     return { intro, questions };
   }
 
@@ -997,6 +1045,8 @@ export const AskUserOptions = memo(function AskUserOptions({
   onSubmit: (payload: {
     text?: string;
     answers?: Array<{ questionId: string; text: string }>;
+    waiting_version?: number;
+    waiting_turn_id?: string;
   }) => void | boolean | Promise<void | boolean>;
   /** When true, the resolved Q&A card renders with an inline toggle so
    * the user can hide / show the question + answer summary. Off by default:
@@ -1007,6 +1057,30 @@ export const AskUserOptions = memo(function AskUserOptions({
   /** Only honoured when ``collapsible`` is true. */
   defaultCollapsed?: boolean;
 }) {
+  // Bind every answer to the question this card was rendered for. The
+  // adapter refuses it (and the card reopens) once a newer question waits.
+  const waitingVersion = data.waitingVersion;
+  const waitingTurn = data.waitingTurn;
+  const submitForThisCard = useCallback(
+    (answer: { text?: string; answers?: Array<{ questionId: string; text: string }> }) =>
+      onSubmit(
+        waitingVersion
+          ? { ...answer, waiting_version: waitingVersion, waiting_turn_id: waitingTurn }
+          : answer,
+      ),
+    [onSubmit, waitingVersion, waitingTurn],
+  );
+  if (!data.resolved && data.payload.questions.some(isPermissionQuestion)) {
+    // A fresh card (and fresh selection state) for every new review.
+    const key = JSON.stringify([
+      data.waitingTurn ?? null,
+      data.waitingVersion ?? null,
+      data.payload.questions,
+      data.payload.permission_review ?? null,
+      data.payload.permission_options_valid ?? false,
+    ]);
+    return <PermissionCard key={key} data={data} onSubmit={submitForThisCard} />;
+  }
   if (data.resolved) {
     return (
       <ResolvedAskUserCard
@@ -1020,12 +1094,120 @@ export const AskUserOptions = memo(function AskUserOptions({
   return (
     <InteractiveAskUserCard
       payload={data.payload}
-      onSubmit={onSubmit}
+      onSubmit={submitForThisCard}
       streaming={data.streaming ?? false}
     />
   );
 });
 AskUserOptions.displayName = "AskUserOptions";
+
+// ---------- permission review ----------
+
+/**
+ * A terminal or desktop permission review in ordinary chat. One choice, no
+ * free text and none of the generic card's number shortcuts. Approval is
+ * only offered for a verified, versioned card; denial always is, and Skip
+ * answers as a denial on the server.
+ */
+const PermissionCard = memo(function PermissionCard({
+  data,
+  onSubmit,
+}: {
+  data: AskUserCardData;
+  onSubmit: (payload: {
+    text?: string;
+    answers?: Array<{ questionId: string; text: string }>;
+  }) => void | boolean | Promise<void | boolean>;
+}) {
+  const { t } = useTranslation();
+  const card = permissionCardState({
+    questions: data.payload.questions,
+    optionsValid: data.payload.permission_options_valid === true,
+    review: data.payload.permission_review,
+    waitingVersion: data.waitingVersion,
+    waitingTurn: data.waitingTurn,
+  });
+  const [choice, setChoice] = useState<number | null>(null);
+  const inFlight = useRef(false);
+  const { sending, failed, failureMessage, submit } = useCardSubmission(onSubmit);
+  const locked = Boolean(data.streaming) || sending;
+  if (!card) return null;
+  const question = card.question as AskUserQuestion;
+  const canSubmit = choice !== null && card.allowed(choice);
+  const reply = async (skip: boolean) => {
+    if (locked || inFlight.current || (!skip && !canSubmit)) return;
+    inFlight.current = true;
+    const text = skip ? "" : question.options[choice as number].label;
+    try {
+      await submit({ text, answers: [{ questionId: question.id, text }] });
+    } finally {
+      inFlight.current = false;
+      setChoice(null);
+    }
+  };
+  const button =
+    "rounded-md border border-[var(--border)] px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50";
+  return (
+    <section
+      className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3"
+      aria-label={question.header || question.prompt}
+      data-deepsteam-consent={PERMISSION_CARD_SOURCE_MARKER}
+    >
+      <p className="text-sm font-medium">{question.prompt}</p>
+      {card.command ? (
+        <pre
+          tabIndex={0}
+          className="mt-2 rounded-md bg-[var(--muted)] p-2 text-xs"
+          style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "45vh", overflow: "auto" }}
+        >
+          {card.command}
+        </pre>
+      ) : null}
+      {!card.canAllow && !data.streaming ? (
+        <p role="status" className="mt-2 text-sm text-[var(--muted-foreground)]">
+          {t("The complete request could not be verified. Deny or skip it and request it again.")}
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-col gap-1">
+        {question.options.slice(0, card.visibleOptions).map(({ label }, index) => (
+          <button
+            key={index}
+            type="button"
+            disabled={locked || !card.allowed(index)}
+            aria-pressed={choice === index}
+            onClick={() => setChoice(index)}
+            className={
+              button + " text-left" +
+              (choice === index ? " bg-[var(--primary)] text-[var(--primary-foreground)]" : "")
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {failed ? (
+        <p role="status" className="mt-2 text-sm text-[var(--muted-foreground)]">
+          {t(failureMessage ?? REPLY_NOT_DELIVERED)}
+        </p>
+      ) : null}
+      {sending ? <p role="status" className="mt-2 text-sm">{t("Sending your answers…")}</p> : null}
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" className={button} disabled={locked} onClick={() => void reply(true)}>
+          {t("Skip")}
+        </button>
+        <button
+          type="button"
+          className={button + " bg-[var(--primary)] text-[var(--primary-foreground)]"}
+          disabled={locked || !canSubmit}
+          onClick={() => void reply(false)}
+        >
+          {t("Submit")}
+        </button>
+      </div>
+    </section>
+  );
+});
+PermissionCard.displayName = "PermissionCard";
 
 // ---------- interactive mode ----------
 

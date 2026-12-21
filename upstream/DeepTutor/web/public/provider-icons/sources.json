@@ -131,6 +131,76 @@
       "url": "https://opper.ai/images/icon-light.png",
       "sha256": "c2b8011772dd1ca9299200a30dc915c5a2d636a1b4ba4a3c4c54234be438f70b",
       "source": "Official website asset"
+    },
+    "baichuan-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/baichuan-color.svg",
+      "sha256": "7d49311206402734850ed9dc112759780429bb363dcee31eccb5a92f428532a6",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "cerebras-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/cerebras-color.svg",
+      "sha256": "355c2225284cd06c9cf4246110b60cb21bc86039872981e1be6bb82deec2ffa7",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "deepinfra-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/deepinfra-color.svg",
+      "sha256": "bfc78853fe658f6446651d03218f3e809215fd7cb3bce841a6526de383286544",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "fireworks-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/fireworks-color.svg",
+      "sha256": "f1c4782b86bc03a36323fd68ad6cc376c6b2ebe57b701cc958ebd6b8d37effd6",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "github.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/github.svg",
+      "sha256": "1bd763b5d53ab1618e0afce72aacffc7e93d1249c395f713b3b055c087526625",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "huggingface-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/huggingface-color.svg",
+      "sha256": "5d39d66bb6c9b026d3cb5de7bd9978dad3906570df2aca8f00078a6f8a3d0f5e",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "hunyuan-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/hunyuan-color.svg",
+      "sha256": "510e7bb438506b5aadfaf8b9551d1606efd5b4171161a64a64204c72a453658a",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "nebius.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/nebius.svg",
+      "sha256": "4213ea25ec4c782688a7dafdad4bb828096151639077001c4df9c10a315f1af1",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "sambanova-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/sambanova-color.svg",
+      "sha256": "411ab881318738b7689e5fc6c4e0879a22913aabb9bc2125e3fc03f24e3214d5",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "together-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/together-color.svg",
+      "sha256": "27ccaf118a431c386b88418a34a4346afd9638dde10e3f2295db2eec1fa5898a",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "upstage-color.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/upstage-color.svg",
+      "sha256": "206e23f9143cd308998cddae36b674651d7435eebc357c596dacb2b39228a485",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "vercel.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/vercel.svg",
+      "sha256": "4874d52d8b2ce7c309cbd10c424fee123b2c9483e76d76ad0dca41794483eb24",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "xai.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/xai.svg",
+      "sha256": "89eb7de9f0d02a41cfecd9109e253d7fd3529e27467dee4254faa67f3ac21451",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
+    },
+    "zai.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/zai.svg",
+      "sha256": "e748cb5108ce37b116d7a5ba97d37e0ae97eadf6849b0de11afb248e244a01e1",
+      "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
     }
   },
   "chinese_names": {

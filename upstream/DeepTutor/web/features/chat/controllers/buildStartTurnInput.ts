@@ -69,7 +69,7 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     invalid("Timed media position must be non-negative");
   }
 
-  return buildStartTurn({
+  const command = buildStartTurn({
     ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
     content: input.content,
     ...(input.clientSubmissionId ? { client_submission_id: input.clientSubmissionId } : {}),
@@ -122,6 +122,11 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     auto_route: input.autoRoute ?? null,
     ...(input.capabilityOnce ? { capability_once: true } : {}),
   });
+  // Not in the generated protocol types yet; the server bounds it
+  // (request_preparer: workspace_access) and records it on the turn.
+  return input.workspaceAccess
+    ? ({ ...command, workspace_access: input.workspaceAccess } as StartTurnCommand)
+    : command;
 }
 
 /** Temporary positional adapter for callers migrated in Task 14. */

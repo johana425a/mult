@@ -120,6 +120,28 @@ import {
 } from "@/lib/turn-recovery-policy";
 import i18n from "i18next";
 import {
+  CHAT_CONTROLS_SOURCE_MARKER,
+  WAITING_PERMISSION,
+  gateUserReply,
+  isMirroredControlAction,
+  listedTurnStatus,
+  mergeChangedControls,
+  needsSingleDelivery,
+  regenerateReceiptMatches,
+  regenerateTarget,
+  regenerationReplaced,
+  restoreDisplacedAnswer,
+  selectReplyBranch,
+  waitingVersionOf,
+  type RegenerateReceipt,
+} from "@/features/chat/model/chat-controls";
+import {
+  draftAccess,
+  rememberSubmissionAccess,
+  type WorkspaceAccess,
+} from "@/lib/workspace-access-views";
+import { hasOptionalToolScope } from "@/lib/chat-tool-scope";
+import {
   normalizeBookReferences,
   type BookReferencePayload,
 } from "@/lib/book-references";
@@ -180,6 +202,9 @@ export interface SendMessageOptions {
    *  engine) without switching the conversation's own mode. Recorded in the
    *  turn's snapshot, so a regenerate runs in it again. */
   capability?: string;
+  /** The optional tools the chat page confirmed for this turn (they win
+   *  over the session's copy, which can trail a settings read). */
+  chatToolSelection?: string[];
 }
 
 /** Per-conversation narrowing of the workspace's skill and MCP selections.
@@ -335,6 +360,8 @@ export interface MessageRequestSnapshot {
   watchingTurnFields?: { timed_media_id?: string; timed_media_viewport?: { time_seconds: number } };
   /** `capability` ran for this turn only (see SendMessageOptions.capability). */
   capabilityOnce?: boolean;
+  /** Computer access the first send carried; retries can only narrow it. */
+  workspaceAccess?: WorkspaceAccess;
 }
 
 export interface ReadingSelectionSnapshot {
@@ -439,8 +466,24 @@ type Action =
     }
   | { type: "SET_SUBMISSION_PERSISTENCE"; key: string; submissionId: string; saved: boolean }
   | { type: "POP_LAST_ASSISTANT"; key: string }
-  | { type: "RESTORE_ASSISTANT"; key: string; message: MessageItem }
-  | { type: "STREAM_START"; key: string; startedAt: number }
+  | {
+      type: "RESTORE_ASSISTANT";
+      key: string;
+      message: MessageItem;
+      /** Where a displaced branch answer stood, and the question's branch
+       *  choice before its regeneration selected the new reply. */
+      restoreAt?: number;
+      priorChoice?: number;
+    }
+  /** Hide the rendered answer a branch regeneration replaces. */
+  | { type: "DISPLACE_BRANCH_ANSWER"; key: string; answer: MessageItem }
+  | {
+      type: "STREAM_START";
+      key: string;
+      startedAt: number;
+      /** The question a regenerated reply answers (not the flat tail). */
+      replyParent?: number | null;
+    }
   | { type: "STREAM_TOUCH"; key: string }
   | { type: "STREAM_EVENT"; key: string; event: StreamEvent }
   | {
@@ -550,8 +593,21 @@ function createSessionEntry(
   };
 }
 
-function draftFailedSubmissionKey(): string {
-  return `draft:${activeWorkspaceId() || "general"}`;
+/** Unsent first turns are stored per workspace: the explicit one when the
+ *  draft names it (the URL can still name the previous workspace). */
+function draftFailedSubmissionKey(workspaceId?: string | null): string {
+  return `draft:${workspaceId || activeWorkspaceId() || "general"}`;
+}
+
+/** Records of one workspace's draft key. Older records filed under the
+ *  wrong workspace stay intact but are never shown in this one. */
+function draftFailedSubmissions(workspaceId?: string | null): FailedSubmissionRecord[] {
+  const key = draftFailedSubmissionKey(workspaceId);
+  return readFailedSubmissions(key).filter((record) => {
+    const snapshot = record.requestSnapshot as { workspaceId?: string | null } | null;
+    return snapshot?.workspaceId === undefined ||
+      draftFailedSubmissionKey(snapshot.workspaceId) === key;
+  });
 }
 
 function restoredFailedMessage(
@@ -859,27 +915,43 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // silently lose their last reply.
       const session = state.sessions[action.key];
       if (!session) return state;
-      const messages = [...session.messages];
       // Admission and transport failures can attach an error to the
       // optimistic placeholder before rollback. It is still the retry's
-      // bubble, so discard it rather than leaving two assistant rows.
-      const placeholder = messages[messages.length - 1];
-      if (
-        placeholder?.role === "assistant" &&
-        typeof placeholder.id === "number" &&
-        placeholder.id < 0
-      ) {
-        messages.pop();
-      }
-      messages.push(action.message);
+      // bubble, so discard it rather than leaving two assistant rows. A
+      // displaced branch answer goes back to where it stood, and the branch
+      // choice that pointed at the placeholder is undone.
+      const restored = restoreDisplacedAnswer(
+        session.messages,
+        session.selectedBranches,
+        {
+          message: action.message,
+          restoreAt: action.restoreAt,
+          priorChoice: action.priorChoice,
+        },
+      );
       return {
         ...state,
         sessions: {
           ...state.sessions,
           [action.key]: {
             ...session,
-            messages,
+            messages: restored.messages,
+            selectedBranches: restored.selectedBranches,
             updatedAt: Date.now(),
+          },
+        },
+      };
+    }
+    case "DISPLACE_BRANCH_ANSWER": {
+      const session = state.sessions[action.key];
+      if (!session) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: {
+            ...session,
+            messages: session.messages.filter((message) => message !== action.answer),
           },
         },
       };
@@ -903,6 +975,12 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // sits at the tip 鈥?this is normally the user row just added by
       // ADD_USER_MSG (possibly an optimistic negative id during an edit).
       const tip = unflagged.length > 0 ? unflagged[unflagged.length - 1] : null;
+      const replyId = nextOptimisticId();
+      const replyParent =
+        action.replyParent !== undefined ? action.replyParent : tip?.id ?? null;
+      const selectedBranches = action.replyParent !== undefined
+        ? selectReplyBranch(session.selectedBranches, unflagged, action.replyParent, replyId)
+        : session.selectedBranches;
       return {
         ...state,
         sessions: {
@@ -916,10 +994,11 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             // makes the transport drop the new turn's reply and done frames.
             activeTurnId: null,
             lastSeq: 0,
+            selectedBranches,
             messages: [
               ...unflagged,
               {
-                id: nextOptimisticId(),
+                id: replyId,
                 role: "assistant",
                 content: "",
                 rawContent: "",
@@ -927,7 +1006,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
                 // Include connection and provider latency before the first frame (#1435).
                 trace: { started_at: action.startedAt },
                 capability: session.activeCapability || "",
-                parentMessageId: tip?.id ?? null,
+                parentMessageId: replyParent,
               },
             ],
             updatedAt: Date.now(),
@@ -1553,6 +1632,9 @@ const POST_DONE_DISCONNECT_DELAY_MS = 15_000;
  * with no second chance, and the cost is one list fetch per turn.
  */
 const POST_DONE_TITLE_REFRESH_MS = 5_000;
+/** A background refresh right after a turn settles waits for the settled
+ *  state to render; a refresh is dropped while the turn still reads live. */
+const SETTLED_REFRESH_DELAY_MS = 250;
 
 interface ChatContextValue {
   state: ChatState;
@@ -1602,8 +1684,16 @@ interface ChatContextValue {
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          /** The waiting-state version and turn the answering card was
+           *  rendered for (a later question can look identical). */
+          waiting_version?: number;
+          waiting_turn_id?: string;
         },
   ) => Promise<boolean>;
+  /** Why the last submitUserReply returned false, read once (null if it
+   *  did not refuse): the composer keeps text meant for a card it could not
+   *  answer instead of sending it as a new message. */
+  takeReplyRefusal: () => ReplyRefusal | null;
   regenerateLastMessage: () => void;
   /** Re-send the last user message after a failed turn, preserving the
    *  original request snapshot (attachments, capability, tools, KB, etc.)
@@ -1852,30 +1942,108 @@ function asReadingSelection(
   };
 }
 
+export type ReplyRefusal =
+  | "no_question"
+  | "stopping"
+  | "stale_card"
+  | "answered"
+  | "permission_review";
+
+/** The waiting version of the question on a conversation's visible tip. */
+function waitingVersionForView(
+  view: { messages: MessageItem[]; selectedBranches: Record<string, number>; activeTurnId: string | null } | undefined,
+  checkPermission = false,
+): number | null {
+  if (!view?.activeTurnId) return null;
+  const tip = buildVisiblePath(view.messages, view.selectedBranches).messages.at(-1);
+  return waitingVersionOf(tip?.events, view.activeTurnId, checkPermission);
+}
+
+/** One turn's connection and what this tab knows about that turn. */
+interface TurnRunner {
+  key: string;
+  client: UnifiedTurnClient;
+  replyCommand?: {
+    fingerprint: string;
+    commandId: string;
+    /** The in-flight delivery; a second click joins it. */
+    pending?: Promise<boolean> | null;
+  };
+  /** The server turn this connection follows (set by its first event). */
+  turn: string | null;
+  /** Turns this connection followed before; their late events are dropped. */
+  retiredTurns: Set<string>;
+  /** A start/regenerate is waiting for its SESSION event. */
+  starting?: boolean;
+  /** That start actually left this tab. */
+  sent?: boolean;
+  /** Stop was pressed before the server named the turn. */
+  cancelOnStart?: boolean;
+  /** Stop is waiting for its acknowledgement. */
+  stopping?: boolean;
+  /** One idempotency key for every delivery of this turn's Stop. */
+  cancelId?: string;
+  /** DONE arrived; the socket lingers only for the generated title. */
+  completed?: boolean;
+  /** The title when DONE arrived; a later rename wins over a late title. */
+  oldTitle?: string;
+  /** The draft key this connection started under (before SESSION moved it). */
+  initialKey: string;
+  /** A regeneration resumed after reconnect waits for this proof. */
+  checkReceipt?: RegenerateReceipt | null;
+}
+
+/** A subscription names the turn this connection follows from now on, so a
+ *  stale resume cursor cannot make it adopt an older turn's replay. */
+function followSubscribedTurn(runner: TurnRunner, command: ClientCommand): void {
+  const record = command as unknown as { type?: string; turn_id?: unknown };
+  if (record.type !== "subscribe_turn" && record.type !== "resume_from") return;
+  if (typeof record.turn_id !== "string" || !record.turn_id) return;
+  if (runner.turn === record.turn_id) return;
+  if (runner.turn) runner.retiredTurns.add(runner.turn);
+  runner.retiredTurns.delete(record.turn_id);
+  runner.turn = record.turn_id;
+  runner.client.setResumeState(record.turn_id, 0);
+}
+
+
 export function ChatStateAdapterProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatchAction] = useReducer(reducer, initialState);
   const stateRef = useRef(initialState);
+  // A single React batch can create a chat, configure it and send. Mirror
+  // selection and configuration actions into the ref at once, so the send
+  // reads them (see MIRRORED_CONTROL_ACTIONS). Message actions are not
+  // mirrored; the layout effect below catches the ref up after render.
+  const dispatch = useCallback((action: Action) => {
+    if (isMirroredControlAction(action.type)) {
+      stateRef.current = reducer(stateRef.current, action);
+    }
+    dispatchAction(action);
+  }, []);
+  // The state as last rendered: an answer belongs to the question the
+  // learner saw, which can trail the live ref by one event.
+  const renderedStateRef = useRef(state);
+  renderedStateRef.current = state;
+  const replyRefusalRef = useRef<ReplyRefusal | null>(null);
   const runtimeGeneration = useRef(0);
-  const runnersRef = useRef<
-    Map<
-      string,
-      {
-        key: string;
-        client: UnifiedTurnClient;
-        replyCommand?: { fingerprint: string; commandId: string };
-      }
-    >
-  >(new Map());
+  // Bumped by every explicit navigation. A transcript read that finishes
+  // after a newer navigation must not select its conversation.
+  const navigationRef = useRef(0);
+  const runnersRef = useRef<Map<string, TurnRunner>>(new Map());
   const draftCounterRef = useRef(0);
   const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   // Tracks in-flight regenerate requests so we can restore the popped
   // assistant message if the server rejects the request (e.g. ``regenerate_busy``
   // or ``nothing_to_regenerate``). Keyed by session entry key.
   const pendingRegenerateRef = useRef<Map<string, MessageItem>>(new Map());
+  /** Where each displaced branch answer stood (see DISPLACE_BRANCH_ANSWER). */
+  const displacedPlacementRef = useRef<
+    Map<string, { restoreAt: number; priorChoice?: number; question: number | null }>
+  >(new Map());
   const pendingResendRef = useRef<Map<string, MessageItem>>(new Map());
   const pendingSubmissionIdsRef = useRef<
     Map<string, { storageKey: string; sourceStorageKey?: string; submissionId: string; visibleSubmissionIds: string[] }>
@@ -1925,12 +2093,29 @@ export function ChatStateAdapterProvider({
   // ``loadSession`` in source order) can trigger a server refresh after
   // a turn finishes without taking a stale closure of ``loadSession``.
   const loadSessionRef = useRef<
-    ((sessionId: string) => Promise<MessageItem[] | undefined>) | null
+    ((
+      sessionId: string,
+      options?: { signal?: AbortSignal; revalidate?: boolean },
+    ) => Promise<MessageItem[] | undefined>) | null
   >(null);
+
+  // Declared here, assigned once their callbacks exist (they need the
+  // runner helpers, which in turn need handleRunnerEvent).
+  const recoverInterruptedRef = useRef<
+    ((record: TurnRunner, confirmed?: boolean) => void) | null
+  >(null);
+  const requestStopRef = useRef<((record: TurnRunner, turnId: string) => void) | null>(null);
 
   useLayoutEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  // Lets the desktop verifier and scripts/patch_chat_controls.py recognise a
+  // build that contains these controls in source.
+  useEffect(() => {
+    (globalThis as Record<string, unknown>).__deepSteamChatControls =
+      CHAT_CONTROLS_SOURCE_MARKER;
+  }, []);
 
   useEffect(() => {
     if (!state.selectedKey) return;
@@ -2102,14 +2287,45 @@ export function ChatStateAdapterProvider({
   }, [scheduleAutoRetry]);
 
   const handleRunnerEvent = useCallback(
-    (runnerKey: string, event: StreamEvent) => {
-      const runner = runnersRef.current.get(runnerKey);
-      const effectiveKey = runner?.key || runnerKey;
+    (record: TurnRunner, event: StreamEvent) => {
+      const effectiveKey = record.key;
+      // A retired connection (its turn ended, or it was replaced) can never
+      // act on a later turn. A finished socket stays open briefly for the
+      // post-turn metadata of its own turn; that is all it may still deliver.
+      const lateMeta = runnersRef.current.get(record.key) !== record;
+      if (lateMeta && !(
+        record.completed &&
+        event.type === "session_meta" &&
+        (!event.turn_id || event.turn_id === record.turn)
+      )) return;
+      if (record.checkReceipt) {
+        // A regeneration resumed after a reconnect. Another window may have
+        // taken the slot: nothing, a queued Stop included, is forwarded until
+        // the SESSION receipt proves this is our request.
+        if (!regenerateReceiptMatches(event, record.checkReceipt)) {
+          recoverInterruptedRef.current?.(record);
+          return;
+        }
+        record.checkReceipt = null;
+      }
+      if (event.turn_id) {
+        if (record.retiredTurns.has(event.turn_id)) return;
+        if (record.turn && event.turn_id !== record.turn) return;
+        record.turn = event.turn_id;
+        record.starting = false;
+        if (record.cancelOnStart && event.type !== "done") {
+          requestStopRef.current?.(record, event.turn_id);
+        }
+      }
       // Reading tools ask the reader to act (scroll to a locator, show a mark
       // they just made) by tagging their result metadata. Re-broadcast it as a
       // DOM event so the reader pane can listen without the chat knowing it
-      // exists 鈥?the same pattern the visualize prompt bridge uses.
-      forwardReaderAction(event);
+      // exists 鈥?the same pattern the visualize prompt bridge uses. Only for
+      // the conversation on screen: a hidden stream must not move the reader.
+      const selectedKey = stateRef.current.selectedKey;
+      if (selectedKey === effectiveKey || selectedKey === record.initialKey) {
+        forwardReaderAction(event);
+      }
       if (event.type === "session") {
         const sessionId =
           (event.metadata as { session_id?: string } | undefined)?.session_id ||
@@ -2189,6 +2405,11 @@ export function ChatStateAdapterProvider({
           });
         }
         const title = String(meta?.title || "").trim();
+        // A late title never overwrites a rename made after the turn ended.
+        if (title && lateMeta &&
+            stateRef.current.sessions[effectiveKey]?.sessionTitle !== record.oldTitle) {
+          return;
+        }
         if (title) {
           dispatch({
             type: "SET_SESSION_TITLE",
@@ -2233,6 +2454,23 @@ export function ChatStateAdapterProvider({
         });
         if (status === "failed") scheduleAutoRetry(effectiveKey);
         else if (status === "completed") markAutoRetry(effectiveKey, "retried", false);
+        // A regenerated answer became the question's selected branch; keep
+        // that choice on the server too, so a reload shows the same answer.
+        const replacedQuestion = displacedPlacementRef.current.get(effectiveKey)?.question;
+        const replacementId = (event.metadata as { assistant_message_id?: unknown } | undefined)
+          ?.assistant_message_id;
+        if (replacedQuestion != null && typeof replacementId === "number") {
+          window.setTimeout(() => {
+            const session = stateRef.current.sessions[effectiveKey];
+            if (!session?.sessionId ||
+                session.selectedBranches[String(replacedQuestion)] !== replacementId) return;
+            updateBranchSelection(
+              session.sessionId,
+              persistedBranchSelections(session.selectedBranches),
+            ).catch(() => undefined);
+          }, 0);
+        }
+        displacedPlacementRef.current.delete(effectiveKey);
         pendingRegenerateRef.current.delete(effectiveKey);
         pendingResendRef.current.delete(effectiveKey);
         const runner = runnersRef.current.get(effectiveKey);
@@ -2243,6 +2481,8 @@ export function ChatStateAdapterProvider({
         // the title model can take a couple of seconds 鈥?disconnecting
         // synchronously on ``done`` would race that publish.
         if (runner) {
+          runner.completed = true;
+          runner.oldTitle = stateRef.current.sessions[effectiveKey]?.sessionTitle ?? "";
           runnersRef.current.delete(effectiveKey);
           window.setTimeout(() => {
             runner.client.disconnect();
@@ -2292,21 +2532,30 @@ export function ChatStateAdapterProvider({
           }
         } else if (status === "completed") {
           // Older backend without ids on ``done`` 鈥?fall back to a refetch.
+          // A background refresh: it must not take focus from a chat the
+          // learner opened meanwhile, nor undo a control changed since.
           const finishedSession = stateRef.current.sessions[effectiveKey];
           const sessionId = finishedSession?.sessionId;
           if (sessionId) {
-            loadSessionRef.current?.(sessionId).catch(() => {
-              /* non-fatal 鈥?local state remains usable */
-            });
+            window.setTimeout(() => {
+              loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
+                /* non-fatal 鈥?local state remains usable */
+              });
+            }, SETTLED_REFRESH_DELAY_MS);
           }
         }
         return;
       }
-      const terminalError = event.type === "error" &&
-        Boolean((event.metadata as { turn_terminal?: boolean } | undefined)?.turn_terminal);
-      const reason = terminalError
-        ? String((event.metadata as { reason?: string } | undefined)?.reason || "")
-        : "";
+      const eventReason = String(
+        (event.metadata as { reason?: string } | undefined)?.reason || "",
+      );
+      // A protocol error while a start is still unanswered (no turn yet) has
+      // no DONE behind it: it ends the start like an admission rejection.
+      const startLost = event.type === "error" && event.source === "transport" &&
+        eventReason === "internal_error" && Boolean(record.starting) && !record.turn;
+      const terminalError = startLost || (event.type === "error" &&
+        Boolean((event.metadata as { turn_terminal?: boolean } | undefined)?.turn_terminal));
+      const reason = terminalError ? (startLost ? "start_turn_rejected" : eventReason) : "";
       const submissionRejected = new Set([
         "start_turn_rejected", "invalid_command", "invalid_json",
         "unsupported_protocol_version", "unknown_message_type",
@@ -2331,10 +2580,14 @@ export function ChatStateAdapterProvider({
             pendingRegenerateRef.current.get(effectiveKey) ??
             pendingResendRef.current.get(effectiveKey);
           if (stash) {
+            const placement = displacedPlacementRef.current.get(effectiveKey);
             dispatch({
               type: "RESTORE_ASSISTANT",
               key: effectiveKey,
               message: stash,
+              ...(placement
+                ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice }
+                : {}),
             });
             // The previous answer is back exactly as it was: a good answer
             // must not gain a failure line because a new one was declined.
@@ -2375,13 +2628,21 @@ export function ChatStateAdapterProvider({
             return isSpecificSubmissionKind(cause.kind) ? cause.code : reason || undefined;
           })(),
         });
+        displacedPlacementRef.current.delete(effectiveKey);
+        if (event.source === "transport") {
+          // A protocol rejection has no sequenced DONE. Retire this
+          // connection now, so a reconnect cannot resend the command the
+          // server explicitly rejected from its outbox.
+          runnersRef.current.delete(effectiveKey);
+          record.client.disconnect();
+        }
         if (status === "failed" && !reason.startsWith("regenerate") &&
             reason !== "nothing_to_regenerate") {
           scheduleAutoRetry(effectiveKey);
         }
       }
     },
-    [moveRunner, scheduleAutoRetry, markAutoRetry],
+    [moveRunner, scheduleAutoRetry, markAutoRetry, dispatch],
   );
 
   const ensureRunner = useCallback(
@@ -2389,21 +2650,24 @@ export function ChatStateAdapterProvider({
       const existing = runnersRef.current.get(key);
       if (existing) {
         const session = stateRef.current.sessions[key];
-        if (session) {
+        // Never point a connection at a turn other than the one it follows.
+        if (session && (!existing.turn || !session.activeTurnId ||
+            session.activeTurnId === existing.turn)) {
           existing.client.setResumeState(session.activeTurnId, session.lastSeq);
         }
         if (!existing.client.connected) existing.client.connect();
         return existing;
       }
-      const record: {
-        key: string;
-        client: UnifiedTurnClient;
-        replyCommand?: { fingerprint: string; commandId: string };
-      } = {
+      const record: TurnRunner = {
         key,
+        initialKey: key,
+        // Learned from the first event: a stored turn id can be stale.
+        turn: null,
+        retiredTurns: new Set(),
         client: new UnifiedTurnClient(
-          (event) => handleRunnerEvent(record.key, event),
+          (event) => handleRunnerEvent(record, event),
           () => {
+            if (runnersRef.current.get(record.key) !== record) return;
             const session = stateRef.current.sessions[record.key];
             if (session?.isStreaming) {
               if (
@@ -2439,14 +2703,178 @@ export function ChatStateAdapterProvider({
     [handleRunnerEvent, scheduleAutoRetry],
   );
 
+  /** Computer access for a start, narrowed to what the visible selectors and
+   *  the stored draft (when this start replays one) allow right now. */
+  const narrowStartAccess = useCallback(
+    (key: string, command: ClientCommand): ClientCommand => {
+      const record = command as unknown as Record<string, unknown>;
+      if (record.type === "regenerate") {
+        const overrides = (record.overrides ?? {}) as Record<string, unknown>;
+        return {
+          ...record,
+          overrides: {
+            ...overrides,
+            workspace_access: draftAccess(overrides.workspace_access ?? "full"),
+          },
+        } as unknown as ClientCommand;
+      }
+      const id = typeof record.client_submission_id === "string"
+        ? record.client_submission_id
+        : undefined;
+      const pending = pendingSubmissionIdsRef.current.get(key);
+      const storageKey = id && id === pending?.submissionId ? pending.storageKey : null;
+      const stored = storageKey
+        ? readFailedSubmissions(storageKey).find((row) => row.submissionId === id)
+        : undefined;
+      const storedAccess = (stored?.requestSnapshot as MessageRequestSnapshot | undefined)
+        ?.workspaceAccess;
+      const level = rememberSubmissionAccess(
+        id,
+        draftAccess(record.workspace_access, storageKey ? { named: true, access: storedAccess } : undefined),
+      );
+      if (storageKey && stored && storedAccess === "full" && level !== "full") {
+        // Persist a reduction made while connecting, so a reload cannot
+        // widen the draft again. Never resurrect a cleared draft.
+        storeFailedSubmission(storageKey, {
+          content: stored.content,
+          capability: stored.capability,
+          requestSnapshot: {
+            ...(stored.requestSnapshot as MessageRequestSnapshot),
+            workspaceAccess: level,
+          },
+          submissionId: id,
+        });
+      }
+      return { ...record, workspace_access: level } as unknown as ClientCommand;
+    },
+    [],
+  );
+
+  /** End a start that cannot be resumed after its connection dropped. The
+   *  displaced answer comes back; the transcript is re-read in the background
+   *  and shows whatever the server actually did. No toast: the turn's calm
+   *  line (or the restored answer) is the whole story. */
+  const recoverInterrupted = useCallback((record: TurnRunner, confirmed = false) => {
+    if (runnersRef.current.get(record.key) !== record) return;
+    const key = record.key;
+    const sessionId = stateRef.current.sessions[key]?.sessionId ?? null;
+    runnersRef.current.delete(key);
+    record.client.disconnect();
+    const stash = pendingRegenerateRef.current.get(key);
+    const placement = displacedPlacementRef.current.get(key);
+    pendingRegenerateRef.current.delete(key);
+    pendingResendRef.current.delete(key);
+    displacedPlacementRef.current.delete(key);
+    const unsent = !stash && pendingSubmissionIdsRef.current.has(key);
+    pendingSubmissionIdsRef.current.delete(key);
+    if (stash) {
+      const stashFailed = (stash.events ?? []).some(
+        (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
+      );
+      dispatch({ type: "STREAM_END", key, status: stashFailed ? "failed" : "completed" });
+      dispatch({
+        type: "RESTORE_ASSISTANT",
+        key,
+        message: stash,
+        ...(placement ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice } : {}),
+      });
+    } else {
+      dispatch({
+        type: "STREAM_END",
+        key,
+        status: confirmed ? "completed" : "failed",
+        ...(confirmed ? {} : {
+          submissionFailed: unsent,
+          failureCode: "connection_lost",
+          // Whether the server ran it is unknown: never repeat it silently.
+          recovery: { auto_retry: false as const },
+        }),
+      });
+    }
+    if (sessionId) {
+      window.setTimeout(() => {
+        if (runnersRef.current.has(key)) return;
+        loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => undefined);
+      }, SETTLED_REFRESH_DELAY_MS);
+    }
+  }, [dispatch]);
+  recoverInterruptedRef.current = recoverInterrupted;
+
+  /** Send a start the server cannot deduplicate (a regeneration, or a start
+   *  without a submission receipt) exactly once. After a reconnect, ask the
+   *  server which turn owns it instead of replaying it. */
+  const sendOnce = useCallback((record: TurnRunner, original: ClientCommand) => {
+    let command = original as unknown as Record<string, unknown>;
+    let requestId: string | undefined;
+    if (command.type === "regenerate") {
+      // Two windows can regenerate the same answer; the question alone
+      // cannot prove which request owns a turn found after reconnecting.
+      try {
+        requestId = globalThis.crypto?.randomUUID?.();
+      } catch {
+        requestId = undefined;
+      }
+      if (requestId) {
+        command = {
+          ...command,
+          overrides: {
+            ...((command.overrides ?? {}) as Record<string, unknown>),
+            regeneration_request_id: requestId,
+          },
+        };
+      }
+    }
+    const unsubscribe = record.client.onConnectionState((connection) => {
+      if (connection !== "connected") return;
+      unsubscribe();
+      if (record.turn || record.client.cursorTurnId ||
+          runnersRef.current.get(record.key) !== record) return;
+      const question = displacedPlacementRef.current.get(record.key)?.question;
+      const sessionId = stateRef.current.sessions[record.key]?.sessionId;
+      if (command.type !== "regenerate" || question == null || !requestId || !sessionId) {
+        recoverInterrupted(record);
+        return;
+      }
+      const priorAnswer = ((command.overrides ?? {}) as { target_assistant_id?: number })
+        .target_assistant_id;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      getSession(sessionId, controller.signal).then((snapshot) => {
+        if (runnersRef.current.get(record.key) !== record || record.turn) return;
+        const row = snapshot.active_turns?.[0] as { turn_id?: string; id?: string } | undefined;
+        const turnId = row?.turn_id || row?.id;
+        const snapshotId = (snapshot as { session_id?: string }).session_id;
+        if (!turnId || (snapshotId && snapshotId !== sessionId)) {
+          recoverInterrupted(
+            record,
+            regenerationReplaced(
+              (snapshot.messages ?? []) as Array<{ id?: unknown; role?: unknown; parent_message_id?: unknown }>,
+              priorAnswer,
+              question,
+            ),
+          );
+          return;
+        }
+        record.checkReceipt = { turn: turnId, question, requestId: requestId! };
+        record.client.setResumeState(turnId, 0);
+        record.client.send(buildResumeTurn({ turnId, afterSeq: 0 }));
+      }).catch(() => recoverInterrupted(record)).finally(() => clearTimeout(timeout));
+    });
+    record.client.send(command as unknown as ClientCommand, { durable: false });
+  }, [recoverInterrupted]);
+
   const sendThroughRunner = useCallback(
     function dispatchToRunner(
       key: string,
       msg: ChatMessage | ClientCommand,
-      options: { awaitAck?: boolean; attempt?: number } = {},
+      options: { awaitAck?: boolean; attempt?: number; owner?: TurnRunner } = {},
     ): Promise<boolean> {
       const attempt = options.attempt ?? 0;
       if (attempt > 0 && !stateRef.current.sessions[key]?.isStreaming) {
+        return Promise.resolve(false);
+      }
+      // A Stop before the connection opened retired this start's retries.
+      if (options.owner && runnersRef.current.get(key) !== options.owner) {
         return Promise.resolve(false);
       }
       const runner = ensureRunner(key);
@@ -2455,9 +2883,50 @@ export function ChatStateAdapterProvider({
       if (options.awaitAck) {
         return runner.client.sendAwaitingAck(msg as ClientCommand);
       }
+      const type = (msg as { type?: string }).type;
+      const start = type === "start_turn" || type === "message" || type === "regenerate";
+      let command = msg as ClientCommand;
+      followSubscribedTurn(runner, command);
+      if (start && attempt === 0) {
+        // A new turn on this connection. The previous turn's late events
+        // (a DONE after a Stop, say) must never end or fill this one.
+        if (runner.turn) runner.retiredTurns.add(runner.turn);
+        runner.turn = null;
+        runner.completed = false;
+        runner.cancelOnStart = false;
+        runner.stopping = false;
+        runner.cancelId = undefined;
+        runner.checkReceipt = null;
+        runner.sent = false;
+        runner.client.setResumeState(null, 0);
+      }
+      // Narrow on every attempt: a selector can change while connecting.
+      if (start) command = narrowStartAccess(key, command);
+      if (start && attempt === 0) {
+        const submissionId = (command as { client_submission_id?: string }).client_submission_id;
+        if (type === "start_turn" && submissionId) {
+          // The outbox retransmits a keyed start after a reconnect. Recheck
+          // its access just before that flush; never widen it.
+          const unsubscribe = runner.client.onConnectionState((connection) => {
+            if (runner.turn || runner.client.cursorTurnId ||
+                runnersRef.current.get(runner.key) !== runner) {
+              unsubscribe();
+              return;
+            }
+            if (connection !== "connected") return;
+            runner.client.rewritePending((queued) =>
+              queued.type === "start_turn" &&
+              (queued as { client_submission_id?: string }).client_submission_id === submissionId
+                ? narrowStartAccess(runner.key, queued)
+                : queued);
+          });
+        }
+      }
+      if (start) runner.starting = true;
       if (!runner.client.connected) {
         if (attempt >= SUBMIT_CONNECT_RETRY_LIMIT) {
           console.error("WebSocket failed to connect after retries");
+          runner.starting = false;
           dispatch({
             type: "STREAM_END",
             key,
@@ -2476,17 +2945,54 @@ export function ChatStateAdapterProvider({
           const timerId = setTimeout(() => {
             retryTimersRef.current.delete(timerId);
             resolve(
-              dispatchToRunner(key, msg, { ...options, attempt: attempt + 1 }),
+              dispatchToRunner(key, command, { ...options, owner: runner, attempt: attempt + 1 }),
             );
           }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
           retryTimersRef.current.add(timerId);
         });
       }
-      runner.client.send(msg);
+      if (start) {
+        runner.sent = true;
+        if (needsSingleDelivery(command as { type?: string })) {
+          sendOnce(runner, command);
+          return Promise.resolve(true);
+        }
+      }
+      runner.client.send(command);
       return Promise.resolve(true);
     },
-    [ensureRunner, scheduleAutoRetry],
+    [ensureRunner, scheduleAutoRetry, narrowStartAccess, sendOnce, dispatch],
   );
+
+  /** Stop a turn the server named, acknowledged and idempotent: every
+   *  delivery (also after a reconnect) carries the same command id. */
+  const requestStop = useCallback((record: TurnRunner, turnId: string) => {
+    if (runnersRef.current.get(record.key) !== record || record.stopping || !turnId) return;
+    record.stopping = true;
+    record.cancelOnStart = false;
+    record.cancelId ??= newCommandId();
+    if (!record.client.connected) record.client.connect();
+    record.client.sendAwaitingAck({
+      type: "cancel_turn",
+      turn_id: turnId,
+      command_id: record.cancelId,
+      protocol_version: "2.0",
+    } as unknown as ClientCommand).then((accepted) => {
+      if (accepted || runnersRef.current.get(record.key) !== record) return;
+      // Declined: the turn may already be over. Re-read its stream for DONE.
+      record.stopping = false;
+      record.client.send(buildResumeTurn({
+        turnId,
+        afterSeq: stateRef.current.sessions[record.key]?.lastSeq || 0,
+      }));
+    }).catch(() => {
+      // Unconfirmed. The HTTP cancel sent with it still stops the session's
+      // turns, and the learner already sees the turn stopped: stay quiet,
+      // and let a second Stop try again.
+      if (runnersRef.current.get(record.key) === record) record.stopping = false;
+    });
+  }, []);
+  requestStopRef.current = requestStop;
 
   /** Select a session we already hold in memory, if we do.
    *
@@ -2497,6 +3003,7 @@ export function ChatStateAdapterProvider({
   const showCachedSession = useCallback((sessionId: string) => {
     const cached = stateRef.current.sessions[sessionId];
     if (!cached?.messages.length) return false;
+    navigationRef.current += 1;
     dispatch({ type: "SELECT_SESSION", key: sessionId });
     return true;
   }, []);
@@ -2607,15 +3114,41 @@ export function ChatStateAdapterProvider({
     [],
   );
 
+  /** This tab follows a live (or starting) turn of the conversation. */
+  const ownsStream = useCallback((key: string) => {
+    const runner = runnersRef.current.get(key);
+    if (!runner) return false;
+    const session = stateRef.current.sessions[key];
+    return Boolean(session?.isStreaming || session?.activeTurnId);
+  }, []);
+
   const loadSession = useCallback(
     async (
       sessionId: string,
       options?: { signal?: AbortSignal; revalidate?: boolean },
     ) => {
       const generation = runtimeGeneration.current;
+      // An explicit open takes a navigation ticket; a newer navigation (or
+      // a new chat) while this read runs means it must not take focus.
+      const ticket = options?.revalidate ? null : ++navigationRef.current;
+      const modelRevision = modelSaveVersions.current.get(sessionId);
+      const modelPending = modelSaveQueues.current.has(sessionId);
+      const controlsAtRead = stateRef.current.sessions[sessionId];
+      const messagesAtRead = controlsAtRead?.messages;
       const session = await getSession(sessionId, options?.signal);
       if (options?.signal?.aborted || generation !== runtimeGeneration.current) return;
+      if (ticket !== null && navigationRef.current !== ticket) return;
       const key = session.session_id || session.id;
+      // A background refresh is stale once the transcript moved on locally.
+      if (options?.revalidate && messagesAtRead !== stateRef.current.sessions[key]?.messages) {
+        return;
+      }
+      // This tab already streams the conversation: show it, never replace
+      // the live transcript with an older snapshot.
+      if (ownsStream(key)) {
+        if (!options?.revalidate) dispatch({ type: "SELECT_SESSION", key });
+        return;
+      }
       const activeTurn = Array.isArray(session.active_turns)
         ? session.active_turns[0]
         : undefined;
@@ -2644,13 +3177,24 @@ export function ChatStateAdapterProvider({
       // (crash, restart) would otherwise open the conversation into a
       // permanent "answering" state: Stop instead of Send, with no stream to
       // stop and no way back except starting a new conversation.
-      const loadedStatus = resolveLoadedRunStatus(
-        (session.status as SessionRuntimeStatus | undefined) ||
-          (activeTurn ? "running" : "idle"),
-        Number(session.updated_at) > 0 ? Number(session.updated_at) * 1000 : 0,
-        Date.now(),
-        readStoredChatResponseTimeout() * 1000,
-      );
+      // A turn the server still lists is live whatever its timestamp says
+      // (the coordinator forgets turns it no longer owns); a parked question
+      // keeps waiting for its answer.
+      const listedStatus = listedTurnStatus({
+        hasActiveTurn: Boolean(activeTurn),
+        activeTurnStatus: (activeTurn as { status?: string } | undefined)?.status,
+        sessionStatus: session.status,
+      });
+      const loadedStatus: SessionRuntimeStatus = listedStatus === "running"
+        ? "running"
+        : listedStatus === "waiting_input"
+          ? ("waiting_input" as SessionRuntimeStatus)
+          : resolveLoadedRunStatus(
+              (session.status as SessionRuntimeStatus | undefined) || "idle",
+              Number(session.updated_at) > 0 ? Number(session.updated_at) * 1000 : 0,
+              Date.now(),
+              readStoredChatResponseTimeout() * 1000,
+            );
       // Restore every pending submission. A matching client_submission_id on
       // a persisted user row is the only evidence that this particular send
       // was accepted; equal text from another tab is not enough.
@@ -2660,7 +3204,7 @@ export function ChatStateAdapterProvider({
       // before its session-binding event reached the browser. Reconcile that
       // still-unbound draft by submission ID when opening its real history.
       // Equal text, other drafts and genuinely unsent messages remain intact.
-      const unboundDraftKey = draftFailedSubmissionKey();
+      const unboundDraftKey = draftFailedSubmissionKey(session.preferences?.workspace_id);
       for (const draftRecord of readFailedSubmissions(unboundDraftKey)) {
         if (serverContainsFailedSubmission(session.messages ?? [], draftRecord)) {
           clearFailedSubmission(unboundDraftKey, draftRecord.submissionId);
@@ -2685,7 +3229,7 @@ export function ChatStateAdapterProvider({
           }
         }
       }
-      dispatch({
+      const loaded: Action & SessionSnapshot = {
         type: options?.revalidate ? "REVALIDATE_SESSION" : "LOAD_SESSION",
         key,
         sessionId: key,
@@ -2707,7 +3251,13 @@ export function ChatStateAdapterProvider({
         knowledgeBases: Array.isArray(session.preferences?.knowledge_bases)
           ? session.preferences.knowledge_bases
           : [],
-        llmSelection: asLLMSelection(session.preferences?.llm_selection),
+        // A model choice saved (or changed) while this read ran is newer
+        // than the snapshot.
+        llmSelection:
+          modelPending || modelSaveQueues.current.has(key) ||
+          modelSaveVersions.current.get(key) !== modelRevision
+            ? stateRef.current.sessions[key]?.llmSelection ?? null
+            : asLLMSelection(session.preferences?.llm_selection),
         masteryPathId:
           typeof session.preferences?.mastery_path_id === "string"
             ? session.preferences.mastery_path_id
@@ -2739,7 +3289,14 @@ export function ChatStateAdapterProvider({
         selectedBranches: normalizeSelectedBranches(
           session.preferences?.selected_branches,
         ),
-      });
+      };
+      // Controls the learner changed during the read keep their new value.
+      const merged = mergeChangedControls(
+        loaded,
+        controlsAtRead,
+        stateRef.current.sessions[key],
+      );
+      dispatch(merged);
       const activeTurnId = activeTurn?.turn_id || activeTurn?.id || "";
       if (activeTurnId && loadedStatus === "running") {
         // Reached on a revalidate too, when the turn is live on the server but
@@ -2751,7 +3308,8 @@ export function ChatStateAdapterProvider({
           turn_id: activeTurnId,
           after_seq: 0,
         });
-      } else if (activeTurnId && String(session.status || "") === "waiting_input") {
+      } else if (activeTurnId && (listedStatus === "waiting_input" ||
+          String(session.status || "") === "waiting_input")) {
         // A parked turn still owns the conversation's lease, and its ask_user
         // card only lives in the live event stream: nothing about the pause is
         // persisted as a message until the turn settles. Without a
@@ -2764,16 +3322,22 @@ export function ChatStateAdapterProvider({
         const resumeKey = `${key}:${activeTurnId}`;
         if (!resumedParkedTurnsRef.current.has(resumeKey)) {
           resumedParkedTurnsRef.current.add(resumeKey);
-          ensureRunner(key).client.send({
+          const parked = ensureRunner(key);
+          const subscribe = {
             type: "subscribe_turn",
             turn_id: activeTurnId,
             after_seq: 0,
-          });
+          } as unknown as ClientCommand;
+          followSubscribedTurn(parked, subscribe);
+          parked.client.send(subscribe);
         }
       }
+      // Subscribed first, then mirrored: an immediate send targets this
+      // conversation without the new socket also resuming the turn above.
+      stateRef.current = reducer(stateRef.current, merged);
       return messages;
     },
-    [ensureRunner, hydrateMessages, sendThroughRunner],
+    [ensureRunner, hydrateMessages, sendThroughRunner, ownsStream, dispatch],
   );
 
   useLayoutEffect(() => {
@@ -2828,7 +3392,7 @@ export function ChatStateAdapterProvider({
     dispatch({
       type: "ENSURE_DRAFT_SESSION",
       key: makeDraftKey(),
-      failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
+      failedRecords: draftFailedSubmissions(),
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2972,6 +3536,13 @@ export function ChatStateAdapterProvider({
       }
       const session = currentState.sessions[key] ?? createSessionEntry(key);
       const replaySnapshot = options?.requestSnapshotOverride;
+      // A draft's unsent turn belongs to the workspace it was written in.
+      // Never replay it into a new chat of another workspace.
+      if (replaySnapshot && !session.sessionId && replaySnapshot.workspaceId !== undefined &&
+          draftFailedSubmissionKey(replaySnapshot.workspaceId) !==
+            draftFailedSubmissionKey(session.workspaceId)) {
+        return Promise.resolve(false);
+      }
       if (!replaySnapshot) markAutoRetry(key, "retried", false);
       const exactReplay = Boolean(options?.retrySubmissionId && replaySnapshot);
       const effectiveCapability =
@@ -2986,7 +3557,7 @@ export function ChatStateAdapterProvider({
         exactReplay ? (replaySnapshot?.workspaceMode ?? null) :
         replaySnapshot?.workspaceMode ?? session.workspaceMode;
       const effectiveTools =
-        replaySnapshot?.enabledTools ?? session.enabledTools;
+        replaySnapshot?.enabledTools ?? options?.chatToolSelection ?? session.enabledTools;
       const effectiveKnowledgeBases =
         replaySnapshot?.knowledgeBases ?? session.knowledgeBases;
       const effectiveLLMSelection =
@@ -3096,7 +3667,24 @@ export function ChatStateAdapterProvider({
       const effectiveTimedMediaId = replaySnapshot?.timedMediaId;
       const effectiveWatchingTurnFields = replaySnapshot?.watchingTurnFields ??
         (effectiveTimedMediaId ? { timed_media_id: effectiveTimedMediaId } : {});
+      // Unsent first turns are filed under the draft's own workspace.
+      const submissionStorageKey =
+        session.sessionId ?? draftFailedSubmissionKey(session.workspaceId);
+      // Computer access is fixed at the first send; a replay can only narrow
+      // it (its stored record must still grant it, too).
+      const storedReplayAccess = options?.retrySubmissionId
+        ? (readFailedSubmissions(submissionStorageKey)
+            .find((row) => row.submissionId === options.retrySubmissionId)
+            ?.requestSnapshot as MessageRequestSnapshot | undefined)?.workspaceAccess
+        : undefined;
+      const workspaceAccess = replaySnapshot
+        ? draftAccess(
+            replaySnapshot.workspaceAccess,
+            options?.retrySubmissionId ? { named: true, access: storedReplayAccess } : undefined,
+          )
+        : draftAccess("full");
       const requestSnapshot: MessageRequestSnapshot = replaySnapshot ?? {
+        workspaceAccess,
         resourceSelection: {skills:[...effectiveResources.skills],mcp:[...effectiveResources.mcp]},
         content,
         capability: effectiveCapability,
@@ -3226,7 +3814,6 @@ export function ChatStateAdapterProvider({
           : undefined;
       // Persist before attempting the socket, including a first turn that
       // has no server session yet. Replays reuse their original identity.
-      const submissionStorageKey = session.sessionId ?? draftFailedSubmissionKey();
       if (persistSubmission && submissionId) {
         const saved = storeFailedSubmission(submissionStorageKey, {
           content,
@@ -3261,7 +3848,10 @@ export function ChatStateAdapterProvider({
         buildStartTurnInput({
         content,
         clientSubmissionId: submissionId,
-        tools: effectiveTools,
+        // While the page's tool settings are unread, the backend resolves
+        // them within the scope carried in the config.
+        tools: hasOptionalToolScope(finalTurnConfig) ? null : effectiveTools,
+        workspaceAccess,
         capability: effectiveCapability,
         workspaceMode: effectiveWorkspaceMode ?? "",
         knowledgeBases: effectiveKnowledgeBases,
@@ -3394,9 +3984,17 @@ export function ChatStateAdapterProvider({
       ).catch(() => undefined);
     }
     if (runner) {
-      if (runner.client.connected && turnId) {
-        runner.client.send({ type: "cancel_turn", turn_id: turnId });
+      const turn = runner.turn || turnId;
+      if (turn) {
+        // Acknowledged and idempotent; survives a reconnect.
+        requestStop(runner, turn);
+      } else if (runner.sent) {
+        // The start left this tab but the server has not named its turn
+        // yet. Stop it the moment it does (see handleRunnerEvent).
+        runner.cancelOnStart = true;
       } else {
+        // Nothing left this tab: retire only this start's connection and
+        // its pending connection retries.
         runner.client.disconnect();
         runnersRef.current.delete(key);
       }
@@ -3414,7 +4012,7 @@ export function ChatStateAdapterProvider({
         submissionFailed: Boolean(pendingSubmission && !turnId),
       });
     }
-  }, []);
+  }, [requestStop]);
 
   const submitUserReply = useCallback(
     async (
@@ -3423,11 +4021,20 @@ export function ChatStateAdapterProvider({
         | {
             text?: string;
             answers?: Array<{ questionId: string; text: string }>;
+            /** The waiting-state version and turn the answering card was
+             *  rendered for (a later question can look identical). */
+            waiting_version?: number;
+            waiting_turn_id?: string;
           },
     ): Promise<boolean> => {
       const currentState = stateRef.current;
       const key = currentState.selectedKey;
-      if (!key) return false;
+      const refuse = (reason: ReplyRefusal) => {
+        replyRefusalRef.current = reason;
+        return false;
+      };
+      replyRefusalRef.current = null;
+      if (!key) return refuse("no_question");
       const session = currentState.sessions[key];
       const turnId = session?.activeTurnId;
       const pendingAskUser = session
@@ -3437,8 +4044,25 @@ export function ChatStateAdapterProvider({
       // silent long enough for the socket to reconnect, so allow submission
       // whenever the unresolved card and active turn id are still present.
       if (!session || !turnId || (!session.isStreaming && !pendingAskUser)) {
-        return false;
+        return refuse("no_question");
       }
+      const existingRunner = runnersRef.current.get(key);
+      // A Stop is on its way: an answer must not race it.
+      if (existingRunner?.stopping || existingRunner?.cancelOnStart) return refuse("stopping");
+      // The answer is bound to the question the learner saw (the rendered
+      // state), and that question must still be the one waiting now.
+      const rendered = ensureSelectedSession(renderedStateRef.current);
+      const structured = typeof reply === "string" ? null : reply;
+      if (rendered.key !== key || rendered.activeTurnId !== turnId) return refuse("stale_card");
+      const gate = gateUserReply({
+        activeTurnId: turnId,
+        liveVersion: waitingVersionForView(session),
+        livePermission: waitingVersionForView(session, true) === WAITING_PERMISSION,
+        cardVersion: structured?.waiting_version ?? waitingVersionForView(rendered),
+        cardTurnId: structured?.waiting_turn_id ?? null,
+        hasAnswers: Boolean(structured?.answers?.length),
+      });
+      if (!gate.ok) return refuse(gate.reason);
       const message: import("@/features/chat/model/protocol").SubmitUserReplyMessage =
         {
           type: "submit_user_reply",
@@ -3450,21 +4074,43 @@ export function ChatStateAdapterProvider({
         if (typeof reply.text === "string") message.text = reply.text;
         if (Array.isArray(reply.answers)) message.answers = reply.answers;
       }
+      if (gate.waitingVersion !== null) {
+        (message as Record<string, unknown>).waiting_version = gate.waitingVersion;
+      }
       const runner = ensureRunner(key);
       const fingerprint = JSON.stringify([
         message, pendingAskUserKeyInMessages(session.messages, turnId),
       ]);
       // Retrying an unconfirmed answer reuses its idempotency key. The server
       // may already have accepted it even if its ACK was lost (#1648).
+      // One delivery at a time: a second click joins the first, a different
+      // answer waits its turn (the card re-enables when this settles).
+      if (runner.replyCommand?.pending) {
+        return runner.replyCommand.fingerprint === fingerprint
+          ? runner.replyCommand.pending
+          : refuse("stale_card");
+      }
       const commandId = runner.replyCommand?.fingerprint === fingerprint
         ? runner.replyCommand.commandId
         : newCommandId();
-      runner.replyCommand = { fingerprint, commandId };
       message.command_id = commandId;
-      return sendThroughRunner(key, message, { awaitAck: true });
+      const delivery: NonNullable<TurnRunner["replyCommand"]> = { fingerprint, commandId };
+      runner.replyCommand = delivery;
+      delivery.pending = sendThroughRunner(key, message, { awaitAck: true });
+      try {
+        return await delivery.pending;
+      } finally {
+        delivery.pending = null;
+      }
     },
     [ensureRunner, sendThroughRunner],
   );
+
+  const takeReplyRefusal = useCallback(() => {
+    const reason = replyRefusalRef.current;
+    replyRefusalRef.current = null;
+    return reason;
+  }, []);
 
   const regenerateLastMessage = useCallback((replaySnapshot = false) => {
     const currentState = stateRef.current;
@@ -3481,32 +4127,54 @@ export function ChatStateAdapterProvider({
       now: regenerateNow,
       frame: currentState,
     })) return;
-    const lastUser = [...session.messages]
-      .reverse()
-      .find((m) => m.role === "user");
-    if (!lastUser) return;
+    // The flat list holds every sibling: regenerate the answer the learner
+    // is looking at (the rendered tip), not the row appended last.
+    const target = regenerateTarget(
+      session.messages,
+      buildVisiblePath(session.messages, session.selectedBranches).messages,
+    );
+    if (!target) return;
     pendingSendRef.current = {
       key, fingerprint: REGENERATE_FINGERPRINT, at: regenerateNow, frame: currentState,
     };
-    // Snapshot the trailing assistant (if any) so we can put it back when the
-    // server rejects the request. We intentionally keep events/attachments so
-    // the restored bubble round-trips identically.
-    const lastMessage = session.messages[session.messages.length - 1];
-    if (lastMessage && lastMessage.role === "assistant") {
-      pendingRegenerateRef.current.set(key, { ...lastMessage });
+    // A fresh regeneration answers with the conversation's current language
+    // and model selector (null included); a replay uses the saved request.
+    const overrides: Record<string, unknown> = replaySnapshot
+      ? { replay_snapshot: true }
+      : {
+          language: session.replyLanguageOverride ?? readStoredResponseLanguage(),
+          llm_selection: session.llmSelection ?? null,
+        };
+    const question = typeof target.question.id === "number" ? target.question.id : null;
+    if (target.answer) {
+      // The server replaces exactly this answer (never a newer sibling).
+      if (target.targetAssistantId) overrides.target_assistant_id = target.targetAssistantId;
+      // Kept with events and attachments so a rejection restores it exactly,
+      // at its place and with the branch choice it had.
+      pendingRegenerateRef.current.set(key, { ...target.answer });
+      const priorChoice = question == null ? undefined : session.selectedBranches[String(question)];
+      displacedPlacementRef.current.set(key, {
+        restoreAt: target.restoreAt,
+        ...(priorChoice !== undefined ? { priorChoice } : {}),
+        question,
+      });
+      dispatch({ type: "DISPLACE_BRANCH_ANSWER", key, answer: target.answer });
     } else {
       pendingRegenerateRef.current.delete(key);
+      displacedPlacementRef.current.set(key, { restoreAt: -1, question });
     }
-    dispatch({ type: "POP_LAST_ASSISTANT", key });
-    dispatch({ type: "STREAM_START", key, startedAt: Date.now() / 1000 });
-    sendThroughRunner(key, {
+    dispatch({
+      type: "STREAM_START",
+      key,
+      startedAt: Date.now() / 1000,
+      replyParent: question,
+    });
+    void sendThroughRunner(key, {
       type: "regenerate",
       session_id: session.sessionId,
-      overrides: replaySnapshot
-        ? { replay_snapshot: true }
-        : { language: readStoredResponseLanguage() },
+      overrides,
     });
-  }, [sendThroughRunner]);
+  }, [sendThroughRunner, dispatch]);
 
   /** Re-read a transcript Resend could not read, once: on the next `online`
    *  event or after RESEND_RECHECK_DELAY_MS, whichever comes first, and only
@@ -3895,13 +4563,17 @@ export function ChatStateAdapterProvider({
   const newSession = useCallback(
     (configuration?: SessionConfiguration) => {
       const key = makeDraftKey();
+      navigationRef.current += 1;
       dispatch({ type: "NEW_SESSION", key, configuration });
       // The provider stays mounted while /chat pages come and go. Restore
-      // unsent first turns every time a page creates a fresh draft, too.
+      // unsent first turns every time a page creates a fresh draft, too,
+      // from the draft's own workspace.
       dispatch({
         type: "ENSURE_DRAFT_SESSION",
         key,
-        failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
+        failedRecords: draftFailedSubmissions(
+          configuration?.workspaceId ?? stateRef.current.sessions[key]?.workspaceId,
+        ),
       });
       return key;
     },
@@ -3948,6 +4620,8 @@ export function ChatStateAdapterProvider({
         return;
       }
       if (!original || generation !== runtimeGeneration.current) return;
+      // The learner may have opened another conversation meanwhile.
+      if (stateRef.current.selectedKey !== key) return;
       const parentId = original.parentMessageId ?? null;
       sendMessage(
         trimmed,
@@ -4057,6 +4731,7 @@ export function ChatStateAdapterProvider({
       sendMessage,
       cancelStreamingTurn,
       submitUserReply,
+      takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
       deleteTurn,
@@ -4089,6 +4764,7 @@ export function ChatStateAdapterProvider({
       sendMessage,
       cancelStreamingTurn,
       submitUserReply,
+      takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
       deleteTurn,

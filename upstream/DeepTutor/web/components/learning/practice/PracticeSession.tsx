@@ -17,6 +17,7 @@ import {
   type PracticeRef,
   type PracticeRating,
 } from '@/lib/practice-api'
+import { interfaceLocale } from '@/lib/datetime'
 
 const RATINGS: { value: PracticeRating; label: string; description: string }[] = [
   { value: 'again', label: 'Again', description: 'Practice again this round' },
@@ -86,7 +87,7 @@ export function PracticeSession({
           )}
           {nextDue && (
             <p className="mt-2 text-xs text-muted-foreground">
-              {t('Next review: {{date}}', { date: new Date(nextDue * 1000).toLocaleDateString('en-US') })}
+              {t('Next review: {{date}}', { date: new Date(nextDue * 1000).toLocaleDateString(interfaceLocale()) })}
             </p>
           )}
           <button

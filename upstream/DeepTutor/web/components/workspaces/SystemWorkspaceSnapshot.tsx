@@ -9,6 +9,7 @@ import {
   getSystemWorkspaceSnapshot,
   type SystemWorkspaceSnapshot as Snapshot,
 } from '@/lib/workspaces-api'
+import { interfaceLocale } from '@/lib/datetime'
 
 export function SystemWorkspaceSnapshot() {
   const { t } = useTranslation()
@@ -53,7 +54,7 @@ export function SystemWorkspaceSnapshot() {
       {snapshot && (
         <div className="mt-4 space-y-3 text-xs">
           <p className="text-[var(--muted-foreground)]">
-            {t('Snapshot updated {{time}}', { time: new Date(snapshot.generated_at).toLocaleString('en-US') })}
+            {t('Snapshot updated {{time}}', { time: new Date(snapshot.generated_at).toLocaleString(interfaceLocale()) })}
           </p>
           {Object.entries(snapshot.models).map(([service, settings]) => (
             <div key={service} className="rounded-lg bg-[color-mix(in_srgb,var(--muted)_40%,transparent)] p-3">

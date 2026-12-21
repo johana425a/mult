@@ -62,6 +62,26 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   volcengine_speech: { file: "volcengine-color.svg" },
   xiaomi_mimo: { file: "xiaomimimo.svg", mono: true },
   zhipu: { file: "zhipu-color.svg" },
+  // Regional and worldwide providers registered by the backend (2026-10-15).
+  siliconflow_global: { file: "siliconcloud-color.svg" },
+  moonshot_global: { file: "moonshot.svg", mono: true },
+  dashscope_intl: { file: "bailian-color.svg" },
+  dashscope_us: { file: "bailian-color.svg" },
+  zai_global: { file: "zai.svg", mono: true },
+  minimax_cn: { file: "minimax-color.svg" },
+  xai: { file: "xai.svg", mono: true },
+  upstage: { file: "upstage-color.svg" },
+  hunyuan: { file: "hunyuan-color.svg" },
+  baichuan: { file: "baichuan-color.svg" },
+  together: { file: "together-color.svg" },
+  fireworks: { file: "fireworks-color.svg" },
+  deepinfra: { file: "deepinfra-color.svg" },
+  cerebras: { file: "cerebras-color.svg" },
+  sambanova: { file: "sambanova-color.svg" },
+  huggingface: { file: "huggingface-color.svg" },
+  nebius: { file: "nebius.svg", mono: true },
+  vercel_ai_gateway: { file: "vercel.svg", mono: true },
+  github_models: { file: "github.svg", mono: true },
 };
 
 const PROVIDER_ALIASES: Readonly<Record<string, string>> = {

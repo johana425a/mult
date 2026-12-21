@@ -1,3 +1,5 @@
+import { interfaceLocale } from "@/lib/datetime";
+
 /**
  * Shared English time helpers for sidebar / session lists.
  *
@@ -38,7 +40,7 @@ export function getDayGroupKey(timestamp: number): DayGroupKey {
 
 export function formatRelativeTime(timestamp: number, _locale: string): string {
   const diffSeconds = Math.round(timestamp - Date.now() / 1000);
-  const formatter = new Intl.RelativeTimeFormat('en-US', {
+  const formatter = new Intl.RelativeTimeFormat(interfaceLocale(), {
     numeric: "auto",
   });
   const abs = Math.abs(diffSeconds);

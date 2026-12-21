@@ -12,6 +12,7 @@ import {
   type PracticeAnalytics,
   type PracticeMetric,
 } from "@/lib/practice-api";
+import { interfaceLocale } from "@/lib/datetime";
 
 const METRICS: { key: PracticeMetric; label: string; color: string }[] = [
   { key: "questions", label: "New questions", color: "#4f70d9" },
@@ -26,9 +27,9 @@ const SOURCES: Record<string, string> = {
   partner_chat: "Partner Chat",
   import: "Imported",
 };
-const number = (value: number) => value.toLocaleString('en-US');
+const number = (value: number) => value.toLocaleString(interfaceLocale());
 const dateLabel = (date: string) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: "short", day: "numeric" });
+  new Date(`${date}T12:00:00`).toLocaleDateString(interfaceLocale(), { month: "short", day: "numeric" });
 
 export function PracticeInsights({ courseId, revision, workspaceId }: { courseId: string; revision: number; workspaceId?: string }) {
   const { t } = useTranslation();

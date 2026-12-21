@@ -90,8 +90,16 @@ import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
   hasPendingAskUser,
   hasPendingUserCard,
+  keptReplyNotice,
   REPLY_SENT_AS_NEW_MESSAGE,
 } from "@/lib/ask-user-state";
+import {
+  CHAT_PAGE_SOURCE_MARKER,
+  OPTIONAL_TOOL_SCOPE_KEY,
+  initialToolReadState,
+  readToolSettings,
+  toolScopeForSend,
+} from "@/lib/chat-tool-scope";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
 import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
@@ -282,9 +290,10 @@ export default function ChatWorkspace() {
     setPersonaSelection,
     setResourceSelection,
     setReplyLanguageOverride,
-    sendMessage,
+    sendMessage: sendMessageFromAdapter,
     cancelStreamingTurn,
     submitUserReply,
+    takeReplyRefusal,
     regenerateLastMessage,
     resendLastMessage,
     deleteTurn,
@@ -660,6 +669,33 @@ export default function ChatWorkspace() {
       ) ?? getChatCapability(state.activeCapability),
     [capabilities, state.activeCapability],
   );
+  // The optional tools a turn may use, decided at send time from the last
+  // settings read (see lib/chat-tool-scope.ts). A pending or failed read
+  // never widens the turn to every tool and never drops an explicit OFF.
+  const toolReadRef = useRef(initialToolReadState());
+  const allowedToolsRef = useRef(activeCap.allowedTools as readonly string[]);
+  allowedToolsRef.current = activeCap.allowedTools as readonly string[];
+  const sendMessage = useCallback(
+    (...args: Parameters<typeof sendMessageFromAdapter>) => {
+      const [content, files, config, notebooks, history, options, ...rest] = args;
+      if (options?.requestSnapshotOverride) return sendMessageFromAdapter(...args);
+      const scope = toolScopeForSend(toolReadRef.current, allowedToolsRef.current);
+      return scope.kind === "scope"
+        ? sendMessageFromAdapter(
+            content, files, { ...(config ?? {}), [OPTIONAL_TOOL_SCOPE_KEY]: scope.scope },
+            notebooks, history, options, ...rest,
+          )
+        : sendMessageFromAdapter(
+            content, files, config, notebooks, history,
+            { ...(options ?? {}), chatToolSelection: scope.tools }, ...rest,
+          );
+    },
+    [sendMessageFromAdapter],
+  );
+  // Lets scripts/patch_chat_controls.py recognise a source build.
+  useEffect(() => {
+    (globalThis as Record<string, unknown>).__deepSteamChatPage = CHAT_PAGE_SOURCE_MARKER;
+  }, []);
   const isQuizMode = activeCap.value === "deep_question";
   const isVisualizeMode = activeCap.value === "visualize";
   const isResearchMode = activeCap.value === "deep_research";
@@ -1273,12 +1309,14 @@ export default function ChatWorkspace() {
 
   const refreshUserEnabledTools = useCallback(
     async (options?: { force?: boolean }) => {
-      try {
-        const list = await getEnabledOptionalTools({ force: options?.force });
-        setUserEnabledTools(list);
-      } catch {
-        setUserEnabledTools([]);
-      }
+      // Two attempts (the second forced). A failure keeps the last settings:
+      // it neither enables every tool nor silently turns them all off.
+      const list = await readToolSettings(
+        toolReadRef.current,
+        (read) => getEnabledOptionalTools(read),
+        options,
+      );
+      if (list) setUserEnabledTools(list);
     },
     [],
   );
@@ -1334,7 +1372,10 @@ export default function ChatWorkspace() {
       const valid = intent.tools.filter((t): t is ToolName =>
         ALL_TOOLS.some((d) => d.name === t),
       );
-      if (valid.length) setTools(Array.from(new Set(valid)));
+      // Only within the learner's own tool settings, once they are known.
+      if (valid.length && userEnabledTools !== null) {
+        setTools(Array.from(new Set(valid)).filter((name) => userEnabledTools.includes(name)));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCapabilityCatalogLoading]);
@@ -1450,12 +1491,13 @@ export default function ChatWorkspace() {
       // Per-capability tool selection now derives from the user's saved
       // settings (/settings#tools) intersected with the capability's
       // allow-list.
-      const baseline =
-        userEnabledTools === null ? cap.allowedTools : userEnabledTools;
-      const enabledToolsForCap = baseline.filter((tool) =>
-        cap.allowedTools.includes(tool as ToolName),
-      );
-      setTools(enabledToolsForCap);
+      // Unknown settings never enable every tool of the new mode; the send
+      // carries a scope the server resolves instead (chat-tool-scope.ts).
+      if (userEnabledTools !== null) {
+        setTools(userEnabledTools.filter((tool) =>
+          cap.allowedTools.includes(tool as ToolName),
+        ));
+      }
       // Switching capability invalidates any prior config confirmation —
       // the new capability has its own form that needs explicit confirm.
       setCapabilityConfigConfirmed(false);
@@ -1872,6 +1914,15 @@ export default function ChatWorkspace() {
           prefillInputRef.current?.(content);
           return;
         }
+        // Refused while the question is still there (a permission review only
+        // its buttons can settle, a newer question, a Stop on its way): the
+        // text was meant for that question, so keep it in the box.
+        const kept = keptReplyNotice(takeReplyRefusal());
+        if (kept) {
+          notify(t(kept), { tone: "info" });
+          prefillInputRef.current?.(content);
+          return;
+        }
         // Refused: the turn that asked is gone. Do NOT stop here. The
         // composer has already cleared the box, so returning discarded what
         // they typed — while the error told them to "send a new message",
@@ -2052,6 +2103,7 @@ export default function ChatWorkspace() {
       selectedPartnerGroup,
       selectedPartner,
       submitUserReply,
+      takeReplyRefusal,
       t,
       visualizeConfig,
     ],

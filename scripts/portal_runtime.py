@@ -148,8 +148,13 @@ def recorded_processes():
                 continue
             try:
                 process = psutil.Process(entry['pid'])
-                if (abs(process.create_time() - entry['created']) > 0.01
-                        or not command_in_install(process.cmdline()[1:], ROOT)):
+                if abs(process.create_time() - entry['created']) > 0.01:
+                    # The recorded process is gone and Windows reused its PID.
+                    # Report it as stopped so startup fails fast instead of
+                    # waiting out the whole readiness deadline.
+                    stopped.add(port)
+                    continue
+                if not command_in_install(process.cmdline()[1:], ROOT):
                     continue
                 if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
                     stopped.add(port)
@@ -214,8 +219,9 @@ def wait_for_startup(timeout=STARTUP_TIMEOUT, cancelled=None):
             return {'ready': False, 'reason': 'unverified_listener', 'missing': missing}
         if startup_ready(last) and not missing:
             return {'ready': True, 'reason': 'ready', 'missing': []}
-        if stopped & {item['port'] for item in missing}:
-            return {'ready': False, 'reason': 'service_exited', 'missing': missing}
+        exited = stopped & {item['port'] for item in missing}
+        if exited:
+            return {'ready': False, 'reason': 'service_exited', 'missing': missing, 'exited': sorted(exited)}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return {'ready': False, 'reason': 'timeout', 'missing': missing}

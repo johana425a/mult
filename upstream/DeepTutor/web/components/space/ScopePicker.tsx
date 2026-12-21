@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatRelativeTime } from "@/lib/relative-time";
 import type { SelectGroup, SelectionUnit } from "@/lib/chat-import";
+import { interfaceLocale } from "@/lib/datetime";
 
 /**
  * Unit-level scope picker shared by the import wizard and "Edit scope". The
@@ -29,7 +30,7 @@ export interface ScopePickerProps {
 function formatDay(key: string, _lang: string): string {
   const d = new Date(`${key}T00:00:00`);
   if (Number.isNaN(d.getTime())) return key;
-  return d.toLocaleDateString('en-US', {
+  return d.toLocaleDateString(interfaceLocale(), {
     year: "numeric",
     month: "short",
     day: "numeric",

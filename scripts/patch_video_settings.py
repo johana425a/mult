@@ -1,4 +1,15 @@
-"""Apply the DeepSteam desktop controls to the pinned, partial r11.6 web tree."""
+"""Apply the DeepSteam desktop controls to the pinned, partial r11.6 web tree.
+
+The same behaviour is part of the web source: the Bilibili controls refresh the
+open material in place (components/reading/workspace/BilibiliSubtitleControls),
+the reading provider supports cancellable background refreshes that never undo
+annotation edits (context/ReadingContext), and the DeepSeek Harness settings
+describe the built-in service (components/settings/SubagentSettingsEditor,
+features/settings/navigation/settings-nav). A frontend built from that source
+carries SOURCE_MARKERS; for such a build this script changes nothing and exits
+0 ("already included"), with or without --check. Only the pinned older bundle
+is patched.
+"""
 import hashlib
 import json
 import os
@@ -8,8 +19,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONT = ROOT / json.loads((ROOT/'runtime/native-frontend.json').read_text('utf8'))['root']
-CHUNKS = FRONT / '.next-contest/static/chunks'
 FILES = {
     '4389.7a182d92a1133388.js': '20609cbbd99b81593c4dae62d138d67319baf6a9d2156aa674bd4f67e662e8e6',
     '6549-af8b82254ba0c0b9.js': '4c83f9dec2fd7137ae1b679d5e6be657d8cc0bec8f75686df1be473759187f5e',
@@ -17,6 +26,15 @@ FILES = {
     '6509-816a6fa1ca79d4c4.js': 'c25ef28ed6ff9daad9a563a8d47b4f9290b01ee1d4605549238d87f96c8f59c5',
 }
 MARKER = '/* DeepSteam native service and reading controls v1 */'
+# Literals a build from the current web source carries (each in some chunk):
+# the Bilibili controls root, the reading provider's refresh option, and the
+# Harness settings copy.
+SOURCE_MARKERS = (
+    'deepsteam-reading-controls-v1',
+    'refreshSignal',
+    'This check makes no inference request.',
+    'Check the built-in Harness service and delegation settings.',
+)
 
 # In the pinned ReadingProvider, p is the navigation sequence, t the current
 # material, d its loading flag, and n/u the setters for material and marks.
@@ -184,12 +202,41 @@ def patch(name, value):
     return value if MARKER in value else MARKER + '\n' + value
 
 
-if __name__ == '__main__':
-    if not CHUNKS.resolve().is_relative_to((ROOT/'runtime/native-frontends').resolve()):
+def frontend_chunks(root=ROOT):
+    front = root / json.loads((root/'runtime/native-frontend.json').read_text('utf-8-sig'))['root']
+    candidates = [front / name / 'static/chunks' for name in ('.next-contest', '.next-contest-native', '.next')]
+    chunks = next((path for path in candidates if path.is_dir()), candidates[0])
+    if not chunks.resolve().is_relative_to((root/'runtime/native-frontends').resolve()):
         raise RuntimeError('Unexpected frontend')
+    return chunks
+
+
+def source_build_includes(chunks):
+    """True when every source marker appears in some chunk of this build."""
+    missing = set(SOURCE_MARKERS)
+    for path in sorted(Path(chunks).rglob('*.js')):
+        if not missing:
+            break
+        try:
+            text = path.read_text('utf8', errors='ignore')
+        except OSError:
+            continue
+        missing = {marker for marker in missing if marker not in text}
+    return not missing
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    chunks = frontend_chunks(ROOT)
+    if source_build_includes(chunks):
+        print('Reading and Harness settings controls already included in this build')
+        return 0
+    if not any((chunks/name).is_file() for name in FILES):
+        raise SystemExit('Unexpected frontend build: neither the source controls nor the pinned bundle were found. '
+                         'Rebuild the frontend from source.')
     pending = []
     for name, digest in FILES.items():
-        path = CHUNKS/name
+        path = chunks/name
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest and not data.startswith(MARKER.encode()):
             raise ValueError('Unexpected bundle version for '+name)
@@ -197,7 +244,7 @@ if __name__ == '__main__':
         subprocess.run([str(ROOT/'runtime/node/node.exe'), '--check'], input=updated, check=True)
         if updated != data:
             pending.append((path, data, updated))
-    if '--check' in sys.argv and pending:
+    if '--check' in argv and pending:
         raise SystemExit('Frontend controls have not been applied')
     for path, original, data in pending:
         if path.read_bytes() != original:
@@ -206,3 +253,8 @@ if __name__ == '__main__':
             output.write(data)
         os.replace(output.name, path)
     print('Checked',len(FILES),'chunks. Updated',len(pending))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -38,6 +38,7 @@ import {
   type Layer,
   type MemoryGraph,
 } from "@/lib/memory-graph";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface ViewState {
   scale: number;
@@ -517,7 +518,7 @@ function GraphView({
                   dominantBaseline="central"
                   style={{ userSelect: "none" }}
                 >
-                  {c.count.toLocaleString('en-US')}{" "}
+                  {c.count.toLocaleString(interfaceLocale())}{" "}
                   {c.layer === "L2" ? t("facts") : t("traces")}
                 </text>
               </g>
