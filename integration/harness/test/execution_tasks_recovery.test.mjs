@@ -20,7 +20,9 @@ async function fixture({ stuck = false, hangCancel = false, cancelGraceMs = 120 
   const sessions = new Map(), turns = [], cancels = [];
   const workspaces = {
     async createSession() { const id = 'session-' + (sessions.size + 1); sessions.set(id, { events: [], status: 'idle' }); return { session: { id } }; },
+    gate: null, // when set, the next events() call waits on it (a slow Host read)
     async events(id, { after_seq = -1 } = {}) {
+      if (workspaces.gate) { const wait = workspaces.gate; workspaces.gate = null; await wait; }
       const s = sessions.get(id);
       return { session: { status: s.status }, events: s.events.filter(e => e.seq > after_seq), next_seq: s.events.length - 1 };
     },
@@ -174,5 +176,38 @@ test('the next message after a passing failure keeps the same Host session; a re
     assert.equal(refused.error.retryable, false);
     const { task: third } = await f.tasks.create({ ...f.request, task_key: 'three', ...branch('t3', 't2') });
     assert.equal(third.session_id ?? null, null, 'a refused request gets a fresh session');
+  } finally { await f.tasks.close(); }
+});
+
+test('Continue after a Stop that gave up waiting: the old driver cannot cancel the resumed run', async () => {
+  const f = await fixture({ stuck: true });
+  try {
+    const first = await f.running('one');
+    // The next Host read hangs, as on a slow or stuck Host.
+    let fail; const slow = new Promise((_, reject) => { fail = reject; }); slow.catch(() => {});
+    f.workspaces.gate = slow;
+    await until(() => f.workspaces.gate === null, 'driver inside the slow read');
+    const outcome = await f.tasks.cancel(first.id, 'learner', { stop_reason: TURN_FAILED_STOP, run_id: first.run_id });
+    assert.equal(outcome.task.status, 'failed', 'Stop gave up waiting and closed the task locally');
+    // The stuck run ends on the Host; the learner presses Continue.
+    f.sessions.get(first.session_id).status = 'idle';
+    const resumed = await f.tasks.resume(first.id, 'learner');
+    assert.equal(resumed.reused, false);
+    await until(() => f.turns.length === 2, 'resumed turn admitted');
+    const running = await until(async () => { const t = (await f.tasks.get(first.id, 'learner')).task; return t.status === 'running' && t; });
+    assert.equal(running.run_id, 'run-2');
+    // The old driver's slow read finally fails.
+    fail(Object.assign(new Error('host read timed out'), { code: 'host_timeout' }));
+    await delay(60);
+    const during = (await f.tasks.get(first.id, 'learner')).task;
+    assert.equal(during.status, 'running', 'the resumed run is not cancelled by the old driver');
+    assert.equal(during.run_id, 'run-2');
+    assert.equal(during.end_seq, undefined, 'the old driver does not rewrite the new run bounds');
+    f.workspaces.finish(first.session_id, 'completed', 'resumed answer');
+    const done = await until(async () => { const t = (await f.tasks.get(first.id, 'learner')).task; return t.status === 'completed' && t; }, 'resumed run completes');
+    assert.equal(done.result, 'resumed answer');
+    assert.equal(done.error, undefined);
+    await delay(60);
+    assert.equal((await f.tasks.get(first.id, 'learner')).task.status, 'completed');
   } finally { await f.tasks.close(); }
 });

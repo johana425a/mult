@@ -5,17 +5,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { STEP_RETRY_POLICY, stepRetryPolicy } from '../step_retry.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { STEP_RETRY_POLICY, STEP_RETRY_ROUTES, loadStepRetryPlugin, noStepRetryPolicy, routeRetryPolicy, stepRetryPolicy } from '../step_retry.mjs';
 
 const here = new URL('../', import.meta.url);
 const source = await readFile(new URL('host.mjs', here), 'utf8');
+const workspaces = await readFile(new URL('workspaces.mjs', here), 'utf8');
 
-test('the official step-retry plugin is mounted and both DeepSeek routes use the policy', () => {
-  assert.match(source, /import \* as LlmRetry from '@deepseek-ai\/dsh-llm-retry';/);
-  assert.match(source, /await ctx\.plugin\(LlmRetry\);/);
-  assert.match(source, /ctx\.plugin\(AccountLlm, \{[^}]*retryPolicy: stepRetryPolicy\(\) \}\)/);
-  assert.match(source, /ctx\.plugin\(ApiKeyLlm, \{[^}]*retryPolicy: stepRetryPolicy\(\) \}\)/);
-  assert.doesNotMatch(source, /AccountLlm, \{[^}]*maxRetries: 0/);
+test('the official step-retry plugin is mounted optionally and only the DeepSeek routes retry', () => {
+  // A static import would stop the Host from starting if the package were absent.
+  assert.doesNotMatch(source, /import \* as LlmRetry from '@deepseek-ai\/dsh-llm-retry'/);
+  assert.match(source, /const LlmRetry = await loadStepRetryPlugin\(/);
+  assert.match(source, /if \(LlmRetry\) \{\s*try \{ await ctx\.plugin\(LlmRetry\); \}/);
+  assert.match(source, /ctx\.plugin\(AccountLlm, \{[^}]*retryPolicy: routeRetryPolicy\('deepseek-account'\) \}\)/);
+  assert.match(source, /ctx\.plugin\(ApiKeyLlm, \{[^}]*retryPolicy: routeRetryPolicy\('deepseek-official'\) \}\)/);
+  // Every pi-ai route added at run time carries an explicit policy.
+  assert.match(source, /retryPolicy: routeRetryPolicy\(provider\)/);
+  assert.match(workspaces, /retryPolicy: routeRetryPolicy\(provider\)/);
+  assert.doesNotMatch(workspaces, /maxRetries: route\.model\.startsWith/);
+});
+
+test('a retried attempt is projected with its live stream so the bridge can take its text back', () => {
+  assert.match(workspaces, /if \(event\.type === 'assistant\/attempt'\) return \{ \.\.\.base, turn: data\.turn, step: data\.step,\s*stream_id: liveResponses\.get\(sessionId\)\?\.findLast\(item => item\.start_seq <= event\.seq\)\?\.id \};/);
+  // Each live record says what it streams; only assistant calls are answers.
+  assert.match(workspaces, /purpose: payload\.purpose \?\? 'assistant'/);
+});
+
+test('policy per route: account and API key retry, every other route is explicitly 0', () => {
+  assert.deepEqual([...STEP_RETRY_ROUTES].sort(), ['deepseek-account', 'deepseek-official']);
+  for (const provider of STEP_RETRY_ROUTES) assert.deepEqual(routeRetryPolicy(provider), stepRetryPolicy());
+  for (const provider of ['deepsteam-workspace-0123456789abcdef0123', 'deepsteam-custom', 'openai', 'anthropic', '', undefined]) {
+    const policy = routeRetryPolicy(provider);
+    assert.deepEqual(policy, { mode: 'normal', maxRetries: 0 }, String(provider));
+    assert.deepEqual(noStepRetryPolicy(), policy);
+  }
+});
+
+test('the Host starts without step retry when the plugin package is missing or broken', async () => {
+  const warnings = [];
+  const logger = { warn: (...args) => warnings.push(args.join(' ')) };
+  const missing = await loadStepRetryPlugin({ logger,
+    load: async () => { throw Object.assign(new Error("Cannot find package '@deepseek-ai/dsh-llm-retry'"), { code: 'ERR_MODULE_NOT_FOUND' }); } });
+  assert.equal(missing, null);
+  assert.match(warnings.at(-1), /continuing without it \(ERR_MODULE_NOT_FOUND\)/);
+  assert.equal(await loadStepRetryPlugin({ logger, load: async () => ({}) }), null, 'a package without apply() is not mounted');
+  const plugin = { name: 'llm-retry', apply() {} };
+  assert.equal(await loadStepRetryPlugin({ logger, load: async () => plugin }), plugin);
+  // Loading the Host module itself does not need the package (checked with
+  // stub runtime packages and the retry package made unresolvable).
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL('./support/host_without_retry.mjs', import.meta.url))],
+    { encoding: 'utf8', timeout: 30000 });
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stdout, /HOST_MODULE_LOADED/);
+  assert.match(child.stdout, /RETRY_PLUGIN=null/);
 });
 
 test('the plugin package is part of the pinned runtime', async () => {

@@ -195,7 +195,15 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
   }
   async function drive(task, text) {
     const controller = controllers.get(task.id);
-    const check = () => { if (closed || cancelled(task)) controller.abort(); controller.signal.throwIfAborted(); };
+    // Continue can start a new driver on the same task while this one is
+    // still inside a slow Host call (Stop stopped waiting for it). From then
+    // on this driver owns nothing: it must not settle, fail or cancel the
+    // resumed run, nor rewrite its sequence bounds.
+    const superseded = () => controllers.get(task.id) !== controller;
+    const check = () => {
+      if (superseded()) throw error('execution_driver_superseded');
+      if (closed || cancelled(task)) controller.abort(); controller.signal.throwIfAborted();
+    };
     try {
       if (closed || task.status !== 'queued') return;
       if (!task.session_id) {
@@ -218,6 +226,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           expected_model: task.resolved_model, interaction: task.interaction, source_references: task.source_references,
           conversation_id: task.conversation_id, parent_task_id: task.parent_task_id,
           provider_call_budget: task.provider_call_budget } }, controller.signal);
+      if (superseded()) throw error('execution_driver_superseded');
       if (!identity(result?.run_id)) throw error('execution_run_missing');
       task.run_id = result.run_id; task.resolved_model = result.resolved_model;
       if (result.access_level === 'workspace') task.workspace_access = 'workspace';
@@ -234,6 +243,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           if (Date.now() >= stopDeadline) { controller.abort(); controller.signal.throwIfAborted(); }
         }
         const snapshot = await workspaces.events(task.session_id, { after_seq: task.start_seq });
+        if (superseded()) return;
         if (closed) break;
         if (snapshot.session.status === 'idle' && !(snapshot.active_child_count > 0)) {
           // A stopped turn can become idle before the first session event.
@@ -242,8 +252,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           await save(); break;
         }
         await new Promise(resolve => setTimeout(resolve, pollMs));
+        if (superseded()) return;
       }
     } catch (cause) {
+      if (superseded()) return; // a newer driver owns the task now
       if (terminal.has(task.status) && task.status !== 'interrupted') {
         // Stop already closed this task locally; a late driver failure must
         // not rewrite the outcome the learner was shown.
@@ -259,9 +271,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       task.updated_at = new Date().toISOString(); await save();
     } finally {
       const runId = task.run_id;
-      if (task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
+      if (!superseded() && task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
         const end = await workspaces.events(task.session_id, { after_seq: task.start_seq }).catch(() => null);
-        if (end && task.run_id === runId && terminal.has(task.status)) {
+        if (end && !superseded() && task.run_id === runId && terminal.has(task.status)) {
           task.end_seq = runEvents(task, end.events).at(-1)?.seq ?? task.start_seq;
           await save();
         }
@@ -269,6 +281,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     }
   }
   function start(task, text) {
+    // A driver that Stop stopped waiting for may still be running. Abort it
+    // and take ownership; it bails out at its next step (see drive()).
+    controllers.get(task.id)?.abort();
     controllers.set(task.id, new AbortController());
     const job = drive(task, text).finally(() => {
       if (drivers.get(task.id) === job) { drivers.delete(task.id); controllers.delete(task.id); }

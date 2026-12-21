@@ -130,5 +130,115 @@ class RepairCheckEnvironmentTests(unittest.TestCase):
         self.assertEqual(env, {'PATH': '/bin', 'SystemRoot': 'C:/Windows', 'TEMP': '/t', 'PYTHONUTF8': '1'})
 
 
+class BrowserFallbackTests(unittest.TestCase):
+    """Start-DeepSteam.ps1 without a desktop component opens a browser page.
+
+    A portal that a desktop window started refuses the browser's writes, so the
+    fallback must never open a page that cannot save anything. psutil and real
+    processes are replaced; nothing is started or stopped.
+    """
+
+    def setUp(self):
+        import types
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        fake = types.ModuleType('psutil')
+
+        class NoSuchProcess(Exception):
+            pass
+
+        class AccessDenied(Exception):
+            pass
+
+        self.alive = {}
+
+        def process(pid):
+            if pid not in self.alive:
+                raise NoSuchProcess(pid)
+            return types.SimpleNamespace(create_time=lambda: self.alive[pid])
+
+        fake.NoSuchProcess, fake.AccessDenied, fake.Process = NoSuchProcess, AccessDenied, process
+        self.enterContext(patch.dict(sys.modules, {'psutil': fake}))
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import portal_runtime
+        self.runtime = portal_runtime
+        root = Path(self.folder.name)
+        self.storage = type('Storage', (), {'process_root': root,
+                                            'prepare': lambda _self, *folders: [Path(f).mkdir(parents=True, exist_ok=True) for f in folders]})()
+        self.enterContext(patch.object(portal_runtime, 'STORAGE', self.storage))
+        self.enterContext(patch.object(portal_runtime, 'STATE', root / 'portal-process.json'))
+        self.portal_running = True
+        self.enterContext(patch.object(portal_runtime, '_portal_process',
+                                       side_effect=lambda **_: object() if self.portal_running else None))
+        self.stopped = []
+        self.enterContext(patch.object(portal_runtime, 'stop_portal', side_effect=self._stop))
+        self.started = []
+        self.enterContext(patch.object(portal_runtime, 'start_services', side_effect=self._start))
+        self.enterContext(patch.dict(os.environ, {'DEEPSTEAM_DESKTOP_LAUNCH': ''}))
+
+    def _stop(self):
+        self.stopped.append(True)
+        self.portal_running = False
+        self.runtime.STATE.unlink(missing_ok=True)
+
+    def _start(self):
+        self.started.append(os.environ.get('DEEPSTEAM_DESKTOP_LAUNCH'))
+        if not self.portal_running:
+            self.runtime.STATE.write_text(json.dumps({'pid': 77, 'created': 77.0}), 'utf-8')
+            self.portal_running = True
+        return {'services': [], 'startup': {'ready': True, 'reason': 'ready'}}
+
+    def portal_from_desktop(self, launch='b' * 32, *, window_pid=4242, window_started=1_700_000_000.0):
+        self.runtime.STATE.write_text(json.dumps({'pid': 77, 'created': 77.0, 'desktop_launch': launch}), 'utf-8')
+        claims = self.storage.process_root / 'desktop-claims'
+        claims.mkdir(exist_ok=True)
+        claim = f'{window_pid}-{int((window_started + 1.5) * 1000)}'
+        (claims / (claim + '.json')).write_text(json.dumps({'claim': claim, 'launch': launch, 'processes': []}), 'utf-8')
+        return window_pid, window_started
+
+    def test_open_desktop_window_keeps_its_portal_and_no_page_is_opened(self):
+        pid, started = self.portal_from_desktop()
+        self.alive[pid] = started
+        self.assertEqual(self.runtime.desktop_portal_owner(), 'desktop_open')
+        report = self.runtime.start_for_browser()
+        self.assertIs(report['browser'], False)
+        self.assertEqual(self.stopped, [])
+        self.assertEqual(self.started, [])
+        with patch.object(self.runtime, 'print', create=True):
+            self.assertEqual(self.runtime.main(['start-browser']), self.runtime.DESKTOP_WINDOW_OPEN)
+
+    def test_portal_left_by_a_closed_window_is_replaced_by_one_the_browser_can_use(self):
+        self.portal_from_desktop()  # the window process is gone
+        self.assertEqual(self.runtime.desktop_portal_owner(), 'orphaned')
+        report = self.runtime.start_for_browser()
+        self.assertIs(report['browser'], True)
+        self.assertEqual(self.stopped, [True])
+        self.assertEqual(self.started, [None], 'the new portal is not tied to a desktop launch')
+        self.assertEqual(self.runtime.desktop_portal_owner(), 'none')
+
+    def test_a_reused_pid_is_not_mistaken_for_the_window(self):
+        pid, started = self.portal_from_desktop()
+        self.alive[pid] = started + 3600  # a later, unrelated process
+        self.assertEqual(self.runtime.desktop_portal_owner(), 'orphaned')
+
+    def test_headless_portal_is_reused_as_before(self):
+        self.runtime.STATE.write_text(json.dumps({'pid': 77, 'created': 77.0}), 'utf-8')
+        self.assertEqual(self.runtime.desktop_portal_owner(), 'none')
+        report = self.runtime.start_for_browser()
+        self.assertIs(report['browser'], True)
+        self.assertEqual(self.stopped, [])
+        with patch.object(self.runtime, 'print', create=True):
+            self.assertEqual(self.runtime.main(['start-browser']), 0)
+
+    def test_launcher_uses_the_browser_action_and_stays_windows_powershell_5_compatible(self):
+        source = (ROOT / 'installer' / 'Start-DeepSteam.ps1').read_bytes()
+        self.assertTrue(source.isascii(), 'a BOM-less script must stay ASCII for Windows PowerShell 5.1')
+        text = source.decode()
+        self.assertIn("portal_runtime.py') start-browser", text)
+        self.assertIn('if ($startExit -eq 3)', text)
+        for newer in ('??', '?.', '&&', '||'):
+            self.assertNotIn(newer, text)
+
+
 if __name__ == '__main__':
     unittest.main()

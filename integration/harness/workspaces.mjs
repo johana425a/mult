@@ -43,6 +43,7 @@ import { installRepairTools } from './repairs.mjs';
 import { createOperationReceipts } from './operation_receipts.mjs';
 import { createImmutableDeliveries, deliveryKey } from './immutable_deliveries.mjs';
 import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permission_policy.mjs';
+import { routeRetryPolicy } from './step_retry.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 export const ACCESS_LEVELS = ['workspace', 'full'];
@@ -443,7 +444,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     const run = callback => route?.runWithCredentials ? route.runWithCredentials(callback) : callback();
     const iterator = run(() => next()[Symbol.asyncIterator]());
     const live = payload.purpose !== 'compaction' && payload.sessionId && runRoutes.has(payload.sessionId)
-      ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, text: '', finished: false,
+      ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, purpose: payload.purpose ?? 'assistant', text: '', finished: false,
           start_seq: ctx.agents.get(payload.sessionId)?.session.seq ?? 0, started_at: new Date().toISOString() } : null;
     if (live) liveResponses.set(payload.sessionId, [...(liveResponses.get(payload.sessionId) ?? []).slice(-49), live]);
     try {
@@ -1193,11 +1194,11 @@ export async function createWorkspaceAdapter(ctx, options) {
       options.configureWorkspaceProvider(provider, {
         displayName: 'Selected workspace model', apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', api: 'openai-completions', baseURL: route.base_url,
         models: [{ id: route.model, name: route.model, contextWindow: route.context_window ?? 65536, maxTokens: route.max_output_tokens ?? 8192, input: routeSupportsImages(route) ? ['text', 'image'] : ['text'], ...reasoningDeclaration(route) }],
-        // The frozen execution endpoint owns pre-output recovery. Stacking an
-        // outer retry here would multiply three attempts into nine and could
-        // replay a partially delivered stream. Legacy direct endpoints retain
-        // their existing provider retry policy.
-        timeoutMs: 180000, retryPolicy: { mode: 'normal', maxRetries: route.model.startsWith('dsexec_') ? 0 : 2 }
+        // The frozen execution endpoint and the Python bridge own pre-output
+        // recovery. A step retry here would multiply attempts and replay a
+        // partially delivered stream (direct endpoints included), so custom
+        // routes never retry a step (step_retry.mjs).
+        timeoutMs: 180000, retryPolicy: routeRetryPolicy(provider)
       });
       customRoutes.set(provider, true);
     }
@@ -1221,6 +1222,11 @@ export async function createWorkspaceAdapter(ctx, options) {
         ...(data.usage ? { usage: data.usage } : {}),
         stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     }
+    // A model attempt that failed and was retried (step retry). Its streamed
+    // text was never committed; the bridge retracts that live stream so the
+    // learner sees only the retried answer, once.
+    if (event.type === 'assistant/attempt') return { ...base, turn: data.turn, step: data.step,
+      stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     if (event.type === 'tool/call') return { ...base, tool_name: data.name, call_id: data.callId, call_seq: event.seq, arguments: jsonArgs(data.arguments) };
     if (event.type === 'tool/result') {
       const call = toolCallFor(session, data.message.toolCallId, event);
