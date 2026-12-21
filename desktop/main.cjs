@@ -13,6 +13,7 @@ const { SCHEME, PRIVILEGES, SERVICES, applicationOrigin, forwardRequest, socketU
 const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('./storage-migration.cjs');
 const { createBilibiliBridge } = require('./bilibili.cjs');
 const { createEmbeddedMediaBridge } = require('./embedded-media.cjs');
+const { createUiToken, publishUiToken } = require('./ui-token.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
@@ -122,7 +123,7 @@ function failureCode(error) {
 
 function recordStartupFailure(phase, error, port = null) {
   // Never persist stderr, arbitrary error messages, URLs, or stack traces.
-  if (!['service_start', 'page_open', 'owned_cleanup', 'asset_cache', 'video_observer'].includes(phase)) return;
+  if (!['service_start', 'page_open', 'owned_cleanup', 'asset_cache', 'video_observer', 'ui_token'].includes(phase)) return;
   const entry = { timestamp: new Date().toISOString(), phase, port: port === 3792 ? port : null, code: failureCode(error) };
   try { fs.appendFileSync(path.join(projectLogs, 'desktop', 'startup-events.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8'); } catch {}
 }
@@ -249,6 +250,23 @@ async function migrateApplicationStorage() {
   } finally { storageMigrationAbort = null; session.defaultSession.protocol.unhandle('http'); }
 }
 
+// One value per launch (ADR-0017). It is written to the protected state
+// folder before the first portal request leaves this process, and the portal
+// compares each request with that file. It never reaches the renderer.
+const desktopUiToken = createUiToken();
+let uiTokenPublished = false;
+let uiTokenFailureRecorded = false;
+function currentUiToken() {
+  if (!uiTokenPublished) {
+    try { publishUiToken(stateRoot, desktopUiToken); uiTokenPublished = true; }
+    catch (error) {
+      if (!uiTokenFailureRecorded) recordStartupFailure('ui_token', error);
+      uiTokenFailureRecorded = true;
+    }
+  }
+  return desktopUiToken;
+}
+
 function installApplicationTransport() {
   const fetchOwnedService = sessionFetcher(session.defaultSession);
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['deepsteam://*/*'] }, (details, callback) => {
@@ -257,7 +275,7 @@ function installApplicationTransport() {
   protocol.handle(SCHEME, async request => {
     const origin = applicationOrigin(request.url);
     if (origin && new URL(request.url).pathname === MIGRATION_PATH && request.method === 'GET') return new Response(MIGRATION_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
-    const response=await forwardRequest(request, fetchOwnedService);
+    const response=await forwardRequest(request, fetchOwnedService, { uiToken: currentUiToken });
     if(request.url==='deepsteam://app/connect')recordCaptionEvent('app_document_response',{status:response.status});
     return response;
   });

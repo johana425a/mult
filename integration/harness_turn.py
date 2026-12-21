@@ -701,7 +701,8 @@ def _surface_catalog(pipeline, context):
     if grants is not None and 'ask_user' not in grants:
         disabled.add('ask_user_question')
     if not pipeline._exec_enabled or (grants is not None and 'exec' not in grants):
-        disabled.update(('exec', 'pwsh'))
+        # ADR-0017: repair checks and extension installs run code too.
+        disabled.update(('exec', 'pwsh', 'manage_repair', 'manage_extension'))
 
     # These actions already belong to Harness. Calling them back through the
     # teaching bridge would create a nested task or a second approval surface.
@@ -805,6 +806,45 @@ def _permission_options_valid(question):
             and tuple(option.get('label') for option in options) in _PERMISSION_OPTIONS.get(question.get('id'), ()))
 
 
+# DeepTutor's card shortens prompts over this length; the complete text is
+# streamed above the card instead, so nothing the learner approves is hidden.
+_PROMPT_DISPLAY_LIMIT = 800
+# A command longer than the Host accepts for a turn is not shown for approval.
+_DETAIL_LIMIT = 200000
+_REVIEW_LIMIT = 8000
+
+
+def _permission_view(question, language='en'):
+    """How one permission question is shown, or ``None`` if it cannot be.
+
+    Long prompts are shortened on the card and streamed in full above it; a
+    terminal card whose command is missing still asks (it never declines for
+    the learner), but carries no command proof.
+    """
+    if not _permission_options_valid(question):
+        return None
+    prompt = question.get('question') or question.get('prompt')
+    detail = question.get('detail')
+    zh = str(language or '').lower().startswith('zh')
+    if not isinstance(prompt, str) or not prompt.strip():
+        prompt = ('是否允许下面的操作？' if zh else 'Allow the action below?') if detail else (
+            '是否允许这项操作？' if zh else 'Allow this action?')
+    if detail is not None and (not isinstance(detail, str) or not detail.strip()):
+        detail = None
+    if detail is not None and len(detail) > _DETAIL_LIMIT:
+        return None
+    details = []
+    shown = prompt.strip()
+    if len(shown) > _PROMPT_DISPLAY_LIMIT:
+        details.append(shown)
+        shown = shown[:_PROMPT_DISPLAY_LIMIT - 40].rstrip() + ('…（完整内容见上方）' if zh else '… (full text above)')
+    if detail:
+        details.append(detail)
+    # The card's persisted command proof keeps its earlier size bound; a longer
+    # command is still streamed in full right above the card.
+    return {'prompt': shown, 'details': details, 'bound': bool(detail) and len(detail) <= _REVIEW_LIMIT}
+
+
 def _permission_reply(question, card_id, raw):
     # A typed sentence, a skipped question, a previous card, or a batched
     # response cannot stand in for a choice on this one-use review card.
@@ -820,6 +860,36 @@ def _permission_reply(question, card_id, raw):
             or raw.get('text') not in (None, '', label)):
         return {'cancel': True}
     return {'answers': [{'id': question['id'], 'selected': [label]}]}
+
+
+# A Host error that the in-turn recovery and Continue must not paper over:
+# the task was replaced, or its model, sources or tools changed.
+_BRIDGE_PASSTHROUGH_CODES = frozenset({
+    'execution_run_changed', 'model_configuration_changed', 'execution_source_context_changed',
+    'execution_tool_catalog_changed', 'execution_task_cancelled', 'execution_access_changed',
+    'workspace_access_invalid'})
+_CODE_PREFIX = re.compile(r'^([A-Z][A-Z0-9_]{3,79}):')
+
+
+def _failed_task_view(admitted, exc):
+    """The terminal view of a Host task whose turn failed on this side.
+
+    ``None`` keeps the original exception: there was no admitted task, or the
+    failure is one whose own handling (source changed, run replaced) applies.
+    """
+    if not isinstance(admitted, dict) or not admitted.get('id'):
+        return None
+    if type(exc).__name__ == 'ReadingRevisionConflict':
+        return None
+    code = getattr(exc, 'code', None)
+    if not isinstance(code, str) or not code:
+        match = _CODE_PREFIX.match(str(exc))
+        code = match.group(1).lower() if match else 'execution_turn_failed'
+    if code.lower() in _BRIDGE_PASSTHROUGH_CODES:
+        return None
+    return {**admitted, 'status': 'failed', 'bridge_failure': True, 'error_code': code,
+            'error': {'code': code, 'retryable': True,
+                      'message': 'The task stopped before it finished. Continue to resume it.'}}
 
 
 def _unstreamed_suffix(final, streamed):
@@ -948,7 +1018,8 @@ async def run_pipeline(pipeline, context, stream):
     from deeptutor.agents.loop.agent_loop import LoopOutcome
     from deeptutor.multi_user.context import get_current_user
     from deeptutor.core.stream import StreamEvent, StreamEventType
-    from integration.harness_execution import ExecutionClient, selection_for_config, stable_task_key, TERMINAL, _resume_command
+    from integration.harness_execution import (ExecutionClient, selection_for_config, stable_task_key, TERMINAL,
+                                               _resume_command, _transport_failure)
     from deeptutor.services.model_selection.runtime import resolved_model_snapshot
     if not await asyncio.to_thread(execution_available):
         raise RuntimeError('HARNESS_UNAVAILABLE: The shared execution service is not running. Start the DeepSteam runtime and retry this turn.')
@@ -1071,6 +1142,32 @@ async def run_pipeline(pipeline, context, stream):
         raw_id = str(raw_id)
         owner_round = stream_rounds.setdefault(raw_id, round_no)
         return raw_id if owner_round == round_no else f'{raw_id}#r{round_no}'
+    # A provider step that fails mid-stream is retried by the Host with a new
+    # live stream that carries the whole answer again. The failed attempt
+    # commits no assistant/message, so its partial text must be taken back
+    # out of the reply, or the learner reads the start of the answer twice.
+    committed_streams = set()
+    retracted_streams = set()
+    last_live = {}
+
+    async def retract_attempt(key):
+        if key in committed_streams or key in retracted_streams:
+            return
+        retracted_streams.add(key)
+        planning_buffers.pop(key, None)
+        planning_raw.pop(key, None)
+        if key in visible:
+            await stream.progress('', source=pipeline.event_source, stage='responding',
+                metadata={'call_id': key, 'call_kind': 'agent_loop_round',
+                    'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
+                    'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
+                    'execution_engine': 'harness'})
+            del visible[key]
+        if entry.get('last_stream_id') == key:
+            if visible:
+                entry['last_stream_id'] = next(reversed(visible))
+            else:
+                entry.pop('last_stream_id', None)
     # A finish guard is not a request to hide normal teaching. Mastery streams
     # its explanation before posting a question; only private protocol surfaces
     # explicitly declare buffers_visible_output.
@@ -1089,7 +1186,7 @@ async def run_pipeline(pipeline, context, stream):
 
     async def emit_text(stream_id, text):
         nonlocal planning_seen
-        if buffer_answer or not text or entry.get('mastery_changed'):
+        if buffer_answer or not text or entry.get('mastery_changed') or stream_id in retracted_streams:
             return
         if _is_compaction_summary(text):
             entry['compaction_seen'] = True
@@ -1165,7 +1262,16 @@ async def run_pipeline(pipeline, context, stream):
                 # assistant message has not been polled yet.
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = False
-            await emit_text(stream_key(response['id']), answer)
+            key = stream_key(response['id'])
+            previous = last_live.get('key')
+            if (previous and previous != key and last_live.get('run_id') == response.get('run_id')
+                    and response.get('purpose', 'assistant') == 'assistant'
+                    and previous not in committed_streams):
+                # A newer model call began before the earlier one committed a
+                # message: the earlier one was a failed, retried attempt.
+                await retract_attempt(previous)
+            last_live.update(key=key, run_id=response.get('run_id'))
+            await emit_text(key, answer)
 
     async def on_question(record):
         from deeptutor.agents.loop.pipeline import _normalise_user_reply
@@ -1173,39 +1279,51 @@ async def run_pipeline(pipeline, context, stream):
             # Non-interactive native surfaces have no way to answer an open
             # card. Release the Host waiter without manufacturing consent.
             return {'cancel': True}
+        language = getattr(context, 'language', 'en')
         replies = []
         questions = record.get('questions', [])
-        permission_card = None
-        if any(q.get('id') in _PERMISSION_IDS for q in questions):
-            if len(questions) != 1:
+        # Each permission question is its own one-use card, asked in turn;
+        # ordinary questions keep their batches of four. Nothing is declined
+        # on the learner's behalf because a record holds several questions.
+        segments, pending = [], []
+        for index, question in enumerate(questions):
+            if question.get('id') in _PERMISSION_IDS:
+                if pending:
+                    segments.append((pending[0][0], [q for _, q in pending]))
+                    pending = []
+                segments.append((index, [question]))
+                continue
+            pending.append((index, question))
+            if len(pending) == 4:
+                segments.append((pending[0][0], [q for _, q in pending]))
+                pending = []
+        if pending:
+            segments.append((pending[0][0], [q for _, q in pending]))
+        for start, batch in segments:
+            permission = _permission_view(batch[0], language) if batch[0].get('id') in _PERMISSION_IDS else None
+            if batch[0].get('id') in _PERMISSION_IDS and permission is None:
+                # Unknown grant options: their meaning cannot be shown safely.
                 return {'cancel': True}
-            question = questions[0]
-            prompt = question.get('question') or question.get('prompt')
-            detail = question.get('detail')
-            # DeepTutor does not render a detail field and shortens prompts
-            # over 800 characters. The complete command is streamed below.
-            if (not _permission_options_valid(question)
-                    or not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 800
-                    or (question['id'] == 'terminal_permission' and not detail)
-                    or (detail is not None and (not isinstance(detail, str) or not detail.strip() or len(detail) > 8000))):
-                return {'cancel': True}
-            permission_card = question['id'] + '_' + uuid.uuid4().hex
-        for start in range(0, len(questions), 4):
-            batch = questions[start:start+4]
+            permission_card = batch[0]['id'] + '_' + uuid.uuid4().hex if permission else None
             captured = []
             # Keep a command's opening Markdown fence on a fresh line even
             # when the model has already streamed a sentence without a break.
             prefix = '\n\n' if permission_card and visible else ''
-            details = [(record['id'] + ':' + q['id'], prefix + q['detail']) for q in batch if q.get('detail')]
+            if permission:
+                details = [(record['id'] + ':' + batch[0]['id'] + (':' + str(n) if n else ''), prefix + text)
+                           for n, text in enumerate(permission['details'])]
+            else:
+                details = [(record['id'] + ':' + q['id'], prefix + q['detail']) for q in batch if q.get('detail')]
             card_id = record['id'] + ':' + str(start)
             try:
                 await _invoke(entry, 'ask_user', {'questions':[
-                    {'id':permission_card or q['id'], 'prompt':q.get('question') or q.get('prompt'),
+                    {'id':permission_card or q['id'],
+                     'prompt':permission['prompt'] if permission else q.get('question') or q.get('prompt'),
                      'header':q.get('header'), 'options':q.get('options', []),
                      'multi_select':bool(q.get('multiSelect')), 'allow_free_text':permission_card is None} for q in batch]},
                     card_id, capture=captured, question_details=details,
                     review={'question_id': permission_card, 'detail': batch[0]['detail']}
-                    if permission_card and batch[0]['id'] == 'terminal_permission' else None)
+                    if permission and batch[0]['id'] == 'terminal_permission' and permission['bound'] else None)
             except asyncio.CancelledError as exc:
                 # Another Harness view settled this card. Retire only its UI
                 # marker, without inserting an answer into the transcript.
@@ -1218,7 +1336,11 @@ async def run_pipeline(pipeline, context, stream):
             if not captured or captured[0] is None:
                 return {'cancel': True}
             if permission_card:
-                return _permission_reply(batch[0], permission_card, captured[0])
+                answer = _permission_reply(batch[0], permission_card, captured[0])
+                if answer.get('cancel'):
+                    return answer
+                replies.extend(answer['answers'])
+                continue
             text, answers = _normalise_user_reply(captured[0])
             by_id = {a['questionId']:a['text'] for a in answers or []}
             for q in batch:
@@ -1254,6 +1376,10 @@ async def run_pipeline(pipeline, context, stream):
                                       for part in summary)
                 compaction_summary = str(summary)
             return
+        if typ in {'tool/call', 'tool/result'} and last_live.get('key'):
+            # A tool call proves the latest model call committed its step; it
+            # was not a failed attempt, so its text stays.
+            committed_streams.add(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
@@ -1290,8 +1416,13 @@ async def run_pipeline(pipeline, context, stream):
                     metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
                 await stream.progress('', source=pipeline.event_source, stage='executing',
                     metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
+        elif typ == 'assistant/attempt':
+            # The Host's own record of a failed attempt that it retried.
+            if event.get('stream_id'):
+                await retract_attempt(stream_key(event['stream_id']))
         elif typ == 'assistant/message':
             stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
+            committed_streams.add(stream_id)
             _record_usage(pipeline, event, expected_model, stream_id, usage_totals, seen=usage_seen,
                 key=_usage_key(event, stream_id, (entry.get('harness_task') or {}).get('id')))
             # Stop can arrive while the next tool or model request is running.
@@ -1312,39 +1443,61 @@ async def run_pipeline(pipeline, context, stream):
                 messages_in_task.append((raw, answer))
             await emit_text(stream_id, answer)
         elif typ == 'deliverables/presented':
-            from deeptutor.services.workspace import get_content_workspace_service
-            service = get_content_workspace_service()
-            binding = service.binding_by_id(context.runtime.workspace.workspace_id)
-            items = []
-            for item in event.get('files', []):
-                # Host validates a private immutable snapshot. Copy that exact
-                # revision into this turn's authorized delivery folder, including
-                # when the user requested an output outside the workspace.
-                path = Path(item.get('snapshot_path') or '').resolve()
-                if not item.get('delivery_id') or not item.get('snapshot_path'):
-                    raise ValueError('DELIVERY_SNAPSHOT_REQUIRED: Present this file again to create a verified attachment.')
-                metadata = await asyncio.to_thread(validate_file, path)
-                if metadata['sha256'] != item.get('sha256') or metadata['size_bytes'] != item.get('size_bytes'):
-                    raise ValueError('DELIVERY_SNAPSHOT_CHANGED: The verified output bytes do not match.')
-                # A compact workspace-local staging location avoids stacking a
-                # full turn path, hash and UUID temporary suffix on Windows.
-                # The authored output stays in the user's requested directory.
-                target = Path(binding.root) / 'outputs' / '.harness-deliveries' / metadata['sha256'] / Path(item['filename']).name
-                if not target.resolve().is_relative_to(Path(binding.root).resolve()):
-                    raise ValueError('DELIVERY_SCOPE_CHANGED: The current output directory is unavailable.')
-                def stage_snapshot():
-                    from scripts.repair_bundle import atomic
-                    data = path.read_bytes()
-                    if hashlib.sha256(data).hexdigest() != metadata['sha256']:
-                        raise ValueError('DELIVERY_SNAPSHOT_CHANGED')
-                    atomic(target, data)
-                await asyncio.to_thread(stage_snapshot)
-                items.append({'path': target.relative_to(binding.root).as_posix()})
-            if items:
-                # Dispatch owns native tool_result metadata and attachment cards.
-                # Calling the low-level executor alone silently drops that UI
-                # contract even though the Host has validated the actual file.
-                await _invoke(entry, 'workspace_present', {'items':items}, 'harness-delivery-' + str(event['seq']))
+            try:
+                await present_deliverables(event)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # A file the Host already wrote stays where it is. Failing to
+                # attach its card must never end the learner's conversation.
+                logger.warning('Harness delivery at seq %s was not attached (%s: %s)',
+                               event.get('seq'), type(exc).__name__, str(exc)[:300])
+
+    async def present_deliverables(event):
+        from deeptutor.services.workspace import get_content_workspace_service
+        service = get_content_workspace_service()
+        binding = service.binding_by_id(context.runtime.workspace.workspace_id)
+
+        async def stage(item):
+            # Host validates a private immutable snapshot. Copy that exact
+            # revision into this turn's authorized delivery folder, including
+            # when the user requested an output outside the workspace.
+            path = Path(item.get('snapshot_path') or '').resolve()
+            if not item.get('delivery_id') or not item.get('snapshot_path'):
+                raise ValueError('DELIVERY_SNAPSHOT_REQUIRED: Present this file again to create a verified attachment.')
+            metadata = await asyncio.to_thread(validate_file, path)
+            if metadata['sha256'] != item.get('sha256') or metadata['size_bytes'] != item.get('size_bytes'):
+                raise ValueError('DELIVERY_SNAPSHOT_CHANGED: The verified output bytes do not match.')
+            # A compact workspace-local staging location avoids stacking a
+            # full turn path, hash and UUID temporary suffix on Windows.
+            # The authored output stays in the user's requested directory.
+            target = Path(binding.root) / 'outputs' / '.harness-deliveries' / metadata['sha256'] / Path(item['filename']).name
+            if not target.resolve().is_relative_to(Path(binding.root).resolve()):
+                raise ValueError('DELIVERY_SCOPE_CHANGED: The current output directory is unavailable.')
+            def stage_snapshot():
+                from scripts.repair_bundle import atomic
+                data = path.read_bytes()
+                if hashlib.sha256(data).hexdigest() != metadata['sha256']:
+                    raise ValueError('DELIVERY_SNAPSHOT_CHANGED')
+                atomic(target, data)
+            await asyncio.to_thread(stage_snapshot)
+            return {'path': target.relative_to(binding.root).as_posix()}
+
+        items = []
+        for item in event.get('files', []):
+            try:
+                items.append(await stage(item))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # One unverifiable file is skipped; the others still attach.
+                logger.warning('Harness delivery file at seq %s skipped (%s: %s)',
+                               event.get('seq'), type(exc).__name__, str(exc)[:300])
+        if items:
+            # Dispatch owns native tool_result metadata and attachment cards.
+            # Calling the low-level executor alone silently drops that UI
+            # contract even though the Host has validated the actual file.
+            await _invoke(entry, 'workspace_present', {'items':items}, 'harness-delivery-' + str(event['seq']))
 
     def on_task(value):
         # Only retire a disconnected predecessor after a successful rebind.
@@ -1379,21 +1532,42 @@ async def run_pipeline(pipeline, context, stream):
         previous = None  # The last completed round: (task, final, why another round ran).
         for correction in range(2):
             round_no = correction
+            last_live.clear()  # a retried attempt is detected within one round only
             entry.pop('harness_task', None)
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
-            task = await ExecutionClient().execute(text=text, workspace_id=context.runtime.workspace.workspace_id,
-                source=surface, task_key=stable_task_key(context.session_id, turn_id, text),
-                llm_selection=selection, owner=owner, on_event=on_event, conversation_id=context.session_id or None,
-                surface=surface, interaction=interaction, on_live=on_live, on_question=on_question,
-                on_task=on_task, resume=correction == 0 and not (branch or {}).get('regenerate')
-                    and _resume_command(context.user_message),
-                source_references=context.metadata.get('source_references', []),
-                expected_model=expected_model, workspace_access=workspace_access)
-            entry['harness_task'] = task
+            try:
+                task = await ExecutionClient().execute(text=text, workspace_id=context.runtime.workspace.workspace_id,
+                    source=surface, task_key=stable_task_key(context.session_id, turn_id, text),
+                    llm_selection=selection, owner=owner, on_event=on_event, conversation_id=context.session_id or None,
+                    surface=surface, interaction=interaction, on_live=on_live, on_question=on_question,
+                    on_task=on_task, resume=correction == 0 and not (branch or {}).get('regenerate')
+                        and _resume_command(context.user_message),
+                    source_references=context.metadata.get('source_references', []),
+                    expected_model=expected_model, workspace_access=workspace_access)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # Once a Host task exists, a failure on this side (a lost poll,
+                # an answer that could not be posted, a stalled task) ends the
+                # turn like a failed Host task: calm, with the task id, so the
+                # in-turn recovery and the learner's Continue resume that same
+                # task instead of starting over or hitting a busy conversation.
+                task = _failed_task_view(entry.get('harness_task'), exc)
+                if task is None:
+                    raise
+                if not _transport_failure(exc):
+                    # execute() ended this task as a resumable failure. Only a
+                    # Host we could not reach keeps its live teaching context
+                    # for a reattach.
+                    entry['harness_task'] = task
+                logger.warning('Harness turn bridge failed (session=%s turn=%s task=%s): %s: %s',
+                               context.session_id, turn_id, task['id'], type(exc).__name__, str(exc)[:500])
+            else:
+                entry['harness_task'] = task
             # Some Hosts only report aggregate task usage. Prefer the individual
             # messages whenever available so a terminal poll cannot count twice.
-            if (usage_totals.get('total_calls', 0) == prior_calls
+            if (usage_totals.get('total_calls', 0) == prior_calls and not task.get('bridge_failure')
                     and not _task_usage_reported(usage_seen, task['id'])):
                 _record_usage(pipeline, task, expected_model, task['id'], usage_totals, seen=usage_seen,
                     key=(str(task['id']), 'task', 'aggregate'))

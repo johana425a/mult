@@ -89,6 +89,21 @@ def redact_command(command):
     return result
 
 
+# A check is a program the model chose. It sees no API keys, tokens, proxy
+# credentials or DeepSteam settings, only what locates the system (ADR-0017).
+CHECK_ENV_KEYS = frozenset({
+    'systemroot', 'windir', 'comspec', 'pathext', 'path', 'temp', 'tmp', 'userprofile', 'homedrive', 'homepath',
+    'home', 'lang', 'lc_all', 'os', 'processor_architecture', 'number_of_processors', 'programdata', 'programfiles',
+    'programfiles(x86)', 'commonprogramfiles', 'localappdata', 'appdata'})
+
+
+def check_environment(source=None):
+    source = os.environ if source is None else source
+    env = {key: value for key, value in source.items() if key.lower() in CHECK_ENV_KEYS and isinstance(value, str)}
+    env['PYTHONUTF8'] = '1'
+    return env
+
+
 def services_stopped():
     for port in (3791, 3792, 3793, 3794, 3795, 3796, 8011):
         with socket.socket() as probe:
@@ -198,7 +213,7 @@ def run(args, *, offline=False):
         command = args.get('command')
         if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
             raise ValueError('Provide an actual validation command, with arguments as a list.')
-        result = subprocess.run(command, cwd=folder / 'staged', capture_output=True,
+        result = subprocess.run(command, cwd=folder / 'staged', capture_output=True, env=check_environment(),
             timeout=min(600, int(args.get('timeout', 120))), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
             encoding='utf-8', errors='replace')
         record['validation'] = {'syntax': 'passed', 'command_check': 'passed' if result.returncode == 0 else 'failed',

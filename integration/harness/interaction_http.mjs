@@ -10,8 +10,9 @@ export async function interactionRequest(surface, method, path, query, body, sig
   if (match && method === 'GET') return { value: await surface.state(id(match[1]), {panel_poll:query?.get('poll') === '1'}) };
   match = /^\/sessions\/([^/]+)\/questions\/([^/]+)$/.exec(path);
   if (match && method === 'POST') {
-    fields(body, ['answers', 'cancel']);
+    fields(body, ['answers', 'cancel', 'nonce']);
     if (body.cancel !== undefined && body.cancel !== true || body.cancel === true && body.answers !== undefined) fail('QUESTION_ANSWER_INVALID');
+    if (body.nonce !== undefined && (typeof body.nonce !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(body.nonce))) fail('QUESTION_ANSWER_INVALID');
     return { value: await surface.answer(id(match[1]), id(match[2]), body) };
   }
   match = /^\/sessions\/([^/]+)\/plan$/.exec(path);

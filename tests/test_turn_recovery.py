@@ -854,6 +854,41 @@ class ModelAdapterFailureTests(ProviderBaseTests):
                     self.assertNotIn("HTTP", ctx.exception.details["message"])
                 self.assertEqual(count, expected_calls)
 
+    async def test_retry_after_is_honoured_within_a_bound(self):
+        from types import SimpleNamespace as NS
+
+        class RateLimited(RuntimeError):
+            def __init__(self, retry_after):
+                super().__init__("HTTP 429 Too Many Requests: rate limit")
+                self.retry_after = retry_after
+
+        for retry_after, expected_calls, expected_sleep in ((1.5, 2, 1.5), ("2", 2, 2.0), (90, 1, None)):
+            count = 0
+            slept = []
+
+            async def request(_content, _reasoning):
+                nonlocal count
+                count += 1
+                if count == 1:
+                    raise RateLimited(retry_after)
+                return NS(finish_reason="stop", content="ok")
+
+            async def sleep(seconds):
+                slept.append(seconds)
+
+            with self.subTest(retry_after=retry_after), patch.object(self.failures.asyncio, "sleep", sleep):
+                if expected_calls == 2:
+                    result = await self.failures.invoke_with_recovery(request, delays=(0.1, 0.1))
+                    self.assertEqual(result.content, "ok")
+                    self.assertEqual(slept, [expected_sleep])
+                else:
+                    # A provider asking for minutes ends the attempt calmly;
+                    # the learner is not kept waiting behind a long sleep.
+                    with self.assertRaises(self.failures.ModelExecutionFailure):
+                        await self.failures.invoke_with_recovery(request, delays=(0.1, 0.1))
+                    self.assertEqual(slept, [])
+                self.assertEqual(count, expected_calls)
+
     async def test_rejection_inside_502_is_labelled_a_request_problem(self):
         details = self.failures.failure_details(RuntimeError("Error code: 502 - {'code': 'INVALID_REQUEST'}"))
         self.assertEqual((details["code"], details["retryable"]), ("model_request_rejected", False))

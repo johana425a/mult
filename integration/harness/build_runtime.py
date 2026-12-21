@@ -14,6 +14,10 @@ for path in DESTINATION.rglob("*"):
 RUNTIME_SOURCE_FILES = ("package.json", "package-lock.json", "sidecar.mjs", "host.mjs", "workspaces.mjs", "workspace_http.mjs", "workspace_management.mjs", "execution_tasks.mjs", "execution_errors.mjs", "operation_receipts.mjs", "immutable_deliveries.mjs", "capabilities.mjs", "interaction_surfaces.mjs", "interaction_http.mjs", "public_web_fetch.mjs", "task_ledger.mjs", "documents.mjs", "credentials.mjs", "protocol.mjs", "credential_store.py", "surface_tools.mjs", "extensions.mjs", "repairs.mjs", "deployment_policy.mjs", "README.md", "pinned-source-build.json")
 RUNTIME_SOURCE_FILES += ("configuration_transaction.mjs",)
 RUNTIME_SOURCE_FILES += ("workspace_jobs.mjs", "background_windows.mjs")
+# ADR-0017: the single owner of host approvals, imported by several modules.
+RUNTIME_SOURCE_FILES += ("permission_policy.mjs",)
+# Imported by host.mjs: provider step retries with Retry-After.
+RUNTIME_SOURCE_FILES += ("step_retry.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)

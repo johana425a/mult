@@ -12,9 +12,10 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { readFile, writeFile, mkdir, rename, stat } from 'node:fs/promises';
 import { join, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { checkedTaskPath, checkedWorkspacePath } from './workspaces.mjs';
 import { requestCredential } from './credentials.mjs';
+import { HOST_PERMISSION_IDS, MODEL_QUESTION_TOOLS, RESERVED_QUESTION_REASON, planModeDenial, reservedQuestionIds } from './permission_policy.mjs';
 
 const PLAN_READ_TOOLS = new Set(['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status',
   'catalog_workspace', 'read_task_progress', 'load_workspace_dependencies', 'load_harness_tools', 'glob', 'grep',
@@ -57,8 +58,9 @@ export async function createInteractionSurfaces(ctx, options) {
   } catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
   // Authorization is valid only while the original tool invocation waits.
   // Never turn a late approval into an ordinary user follow-up.
-  const consent = record => record.questions?.some(q =>
-    q.id === 'terminal_permission' || q.id === 'desktop_permission');
+  const consent = record => record.questions?.some(q => HOST_PERMISSION_IDS.includes(q.id));
+  const nonceMatches = (expected, given) => typeof expected === 'string' && typeof given === 'string'
+    && expected.length === given.length && timingSafeEqual(Buffer.from(expected), Buffer.from(given));
   for (const question of Object.values(journal.questions)) {
     if (question.status === 'open') question.status = 'continued';
     if (question.status === 'continued' && consent(question)) question.status = 'cancelled';
@@ -154,12 +156,18 @@ export async function createInteractionSurfaces(ctx, options) {
     if (exec.agent && planActive(exec.agent) && !PLAN_READ_TOOLS.has(exec.name)) {
       return { kind: 'deny', reason: 'Plan mode is read-only. Present the plan with exit_plan_mode and wait for explicit user approval before executing this tool.' };
     }
+    const planDenied = exec.agent && planActive(exec.agent) && planModeDenial(exec.name, exec.arguments);
+    if (planDenied) return { kind: 'deny', reason: planDenied };
+    // A model question can never look like the host's own approval card.
+    if (MODEL_QUESTION_TOOLS.has(exec.name) && reservedQuestionIds(exec.arguments?.questions).length) {
+      return { kind: 'deny', reason: RESERVED_QUESTION_REASON };
+    }
     return next();
   }, { prepend: true });
   ctx.on('tools/execute', async (exec, next) => {
     // An exact-action approval may wait for minutes, while the user enters
     // plan mode. Recheck the current official plan state at the final boundary.
-    if (exec.agent && planActive(exec.agent) && !PLAN_READ_TOOLS.has(exec.name)) {
+    if (exec.agent && planActive(exec.agent) && (!PLAN_READ_TOOLS.has(exec.name) || planModeDenial(exec.name, exec.arguments))) {
       throw error('PLAN_MODE_READ_ONLY', 403);
     }
     return next();
@@ -172,13 +180,23 @@ export async function createInteractionSurfaces(ctx, options) {
       ?? agent.session.snapshotEvents().findLast(event => event.type === 'tool/call')?.data.callId;
     if (!callId) throw error('QUESTION_IDENTITY_MISSING');
     if (!Array.isArray(request.questions) || request.questions.length < 1 || request.questions.length > 16) throw error('QUESTION_BATCH_INVALID', 422);
-    const seq = agent.session.snapshotEvents().findLast(event => event.type === 'tool/call' && event.data.callId === callId)?.seq ?? agent.session.seq;
+    const call = agent.session.snapshotEvents().findLast(event => event.type === 'tool/call' && event.data.callId === callId);
+    const seq = call?.seq ?? agent.session.seq;
+    // DeepSteam 2026-12-21 (ADR-0017): ids ending in "permission" belong to
+    // the host. A question tool call can never use them (its arguments are
+    // also refused in tools/pre-execute); a host card has exactly one.
+    const hostPermission = reservedQuestionIds(request.questions).length > 0;
+    if (hostPermission && (MODEL_QUESTION_TOOLS.has(call?.data?.name) || request.questions.length !== 1
+        || !HOST_PERMISSION_IDS.includes(request.questions[0]?.id))) throw error('QUESTION_ID_RESERVED', 422);
     let record = Object.values(journal.questions).find(item => item.session_id === agent.id && item.call_id === callId
       && item.seq === seq && item.status === 'continued');
     record ??= { id: 'question_' + randomUUID().replaceAll('-', ''), session_id: agent.id,
       seq,
       call_id: callId, tool_name: request.questions.some(item => item.intent?.kind === 'plan-review') ? 'exit_plan_mode' : 'ask_user_question',
-      questions: clone(request.questions), status: 'open', created_at: now() };
+      questions: clone(request.questions), status: 'open', created_at: now(),
+      // The answer to a host card must echo this value, which only reaches
+      // the desktop UI and the authenticated service path with the card.
+      ...(hostPermission ? { host_permission: true, answer_nonce: randomUUID().replaceAll('-', '') } : {}) };
     record.binding ??= options.workspaces.questionBinding?.(agent.id, seq);
     journal.questions[record.id] = record; record.status = 'open';
     if (stopped(record)) record.status = 'cancelled';
@@ -301,6 +319,10 @@ export async function createInteractionSurfaces(ctx, options) {
       const answer = input.cancel === true ? null : validateAnswers(record.questions, input.answers);
       const live = liveQuestions.get(questionId);
       if (!live && consent(record)) throw error('QUESTION_STALE');
+      // Declining never needs the card's nonce. Granting always does.
+      if (input.cancel !== true && (consent(record) || record.host_permission) && !nonceMatches(record.answer_nonce, input.nonce)) {
+        throw error('QUESTION_NONCE_INVALID', 409);
+      }
       if (input.cancel === true) {
         const previous = clone(record);
         record.status = 'cancelled'; record.updated_at = now();

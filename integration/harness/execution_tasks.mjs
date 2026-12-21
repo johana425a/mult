@@ -32,7 +32,13 @@ function canAppend(previous, task) {
   if (!next) return true; // Other surfaces retain their own session policies.
   if (previous.native_workspace_id !== task.native_workspace_id) return false;
   const prior = nativeTip(previous);
-  if (!prior || !prior.turn || !prior.path || previous.status !== 'completed') return false;
+  // A turn that failed for a passing reason (connection, busy provider, a
+  // failure on the learning side) keeps its session: the next message sees
+  // the tool results and files it already produced. A refused request (too
+  // long, invalid) starts a fresh session seeded with the visible history.
+  const settled = previous.status === 'completed'
+    || (previous.status === 'failed' && previous.error?.retryable === true);
+  if (!prior || !prior.turn || !prior.path || !settled) return false;
   if (prior.turn === next.turn && prior.path === next.path) return true; // teaching finish guard
   return !next.regenerate && !next.unfinished && prior.turn === next.parent_turn
     && prior.path === next.parent_path;
@@ -49,7 +55,19 @@ function seedBranch(interaction) {
   interaction.runtime_context = [prefix + '\n' + data, interaction.runtime_context].filter(Boolean).join('\n\n');
 }
 
-export async function createExecutionTasks({ profile, workspaces, interactions, pollMs = 200 }) {
+// Stop must always free the conversation. A healthy Host settles a stopped
+// turn within a second or two; after this grace the task is closed locally
+// even if the Host never reports idle, so a new message is never blocked.
+export const DEFAULT_CANCEL_GRACE_MS = 5000;
+const settleWithin = (promise, ms) => Promise.race([Promise.resolve(promise).catch(() => {}),
+  new Promise(resolve => setTimeout(resolve, ms))]);
+// The bridge stops a task whose turn failed on the DeepTutor side (a lost
+// delivery, an answer that could not be posted). That is not the learner's
+// Stop: the task ends as failed, keeps its session, and Continue resumes it.
+export const TURN_FAILED_STOP = 'turn_failed';
+
+export async function createExecutionTasks({ profile, workspaces, interactions, pollMs = 200,
+  cancelGraceMs = DEFAULT_CANCEL_GRACE_MS }) {
   // Freeze the requested scope on admission. Delayed starts and replays may
   // inherit a stricter setting, but never gain rights from a different turn.
   const scope = (...levels) => {
@@ -88,12 +106,30 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     return Boolean(task.cancel_requested_at || ['cancelling','cancelled'].includes(task.status)
       || cancellations[task.id]?.owner === task.owner || cancelled(tasks[task.parent_task_id], seen));
   }
+  // Only the learner (or a cancelled parent) cancels. A bridge failure stop
+  // passes through 'cancelling' but must end as a resumable failure.
+  function userCancelled(task, seen = new Set()) {
+    if (!task || seen.has(task.id)) return false;
+    seen.add(task.id);
+    return Boolean(task.cancel_requested_at || task.status === 'cancelled'
+      || (task.status === 'cancelling' && !task.stop_failure)
+      || cancellations[task.id]?.owner === task.owner || userCancelled(tasks[task.parent_task_id], seen));
+  }
+  const stopped = task => task.stop_failure && !userCancelled(task) ? 'failed' : 'cancelled';
+  function failedByBridge(task) {
+    task.status = 'failed';
+    task.error_code = task.stop_failure;
+    task.error = executionError({ code: task.stop_failure, retryable: true,
+      message: 'The turn could not finish on the learning side. Continue to resume the saved task.' }, 'execution', task.id);
+  }
   function rememberCancellation(task) {
     task.cancel_requested_at ??= cancellations[task.id]?.cancelled_at ?? new Date().toISOString();
     cancellations[task.id] = {owner:task.owner, cancelled_at:task.cancel_requested_at};
   }
   for (const task of Object.values(tasks)) {
-    if (cancelled(task) && task.status !== 'completed') {
+    if (task.stop_failure && !userCancelled(task) && ['cancelling', 'failed'].includes(task.status)) {
+      if (task.status !== 'failed') { failedByBridge(task); task.updated_at = new Date().toISOString(); }
+    } else if (cancelled(task) && task.status !== 'completed') {
       if (task.status !== 'cancelled') task.updated_at = new Date().toISOString();
       rememberCancellation(task); task.status = 'cancelled';
     } else if (active.has(task.status)) {
@@ -145,9 +181,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     task.end_seq = ending.seq;
     const scoped = recent.filter(event => event.seq <= task.end_seq);
     task.status = cancelled(task) || ['aborted', 'user', 'cancelled'].includes(ending.outcome)
-      ? 'cancelled' : ending.outcome === 'completed' ? 'completed' : 'failed';
+      ? stopped(task) : ending.outcome === 'completed' ? 'completed' : 'failed';
     task.result = scoped.filter(event => event.type === 'assistant/message').map(event => event.text).filter(Boolean).join('\n');
-    if (task.status === 'failed') task.error = ending.error ?? executionError(ending.outcome === 'max-tokens'
+    if (task.status === 'failed' && task.stop_failure && cancelled(task)) failedByBridge(task);
+    else if (task.status === 'failed') task.error = ending.error ?? executionError(ending.outcome === 'max-tokens'
       ? { code: 'MODEL_OUTPUT_LIMIT', message: 'The model reached its output limit. Continue to finish the task.' }
       : { message: 'The agent ended before completing the task.' }, 'agent', task.id);
     task.artifacts = scoped.filter(event => event.type === 'deliverables/presented')
@@ -158,7 +195,15 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
   }
   async function drive(task, text) {
     const controller = controllers.get(task.id);
-    const check = () => { if (closed || cancelled(task)) controller.abort(); controller.signal.throwIfAborted(); };
+    // Continue can start a new driver on the same task while this one is
+    // still inside a slow Host call (Stop stopped waiting for it). From then
+    // on this driver owns nothing: it must not settle, fail or cancel the
+    // resumed run, nor rewrite its sequence bounds.
+    const superseded = () => controllers.get(task.id) !== controller;
+    const check = () => {
+      if (superseded()) throw error('execution_driver_superseded');
+      if (closed || cancelled(task)) controller.abort(); controller.signal.throwIfAborted();
+    };
     try {
       if (closed || task.status !== 'queued') return;
       if (!task.session_id) {
@@ -181,6 +226,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           expected_model: task.resolved_model, interaction: task.interaction, source_references: task.source_references,
           conversation_id: task.conversation_id, parent_task_id: task.parent_task_id,
           provider_call_budget: task.provider_call_budget } }, controller.signal);
+      if (superseded()) throw error('execution_driver_superseded');
       if (!identity(result?.run_id)) throw error('execution_run_missing');
       task.run_id = result.run_id; task.resolved_model = result.resolved_model;
       if (result.access_level === 'workspace') task.workspace_access = 'workspace';
@@ -188,8 +234,16 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       task.status = 'running';
       task.llm_selection = result.llm_selection ?? task.llm_selection;
       task.updated_at = new Date().toISOString(); await save();
+      let stopDeadline = null;
       while (!closed && active.has(task.status)) {
+        if (controller.signal.aborted || task.status === 'cancelling') {
+          // Give the Host a short grace to record turn/end, then stop waiting
+          // for it. A stuck Host must never keep the conversation locked.
+          stopDeadline ??= Date.now() + cancelGraceMs;
+          if (Date.now() >= stopDeadline) { controller.abort(); controller.signal.throwIfAborted(); }
+        }
         const snapshot = await workspaces.events(task.session_id, { after_seq: task.start_seq });
+        if (superseded()) return;
         if (closed) break;
         if (snapshot.session.status === 'idle' && !(snapshot.active_child_count > 0)) {
           // A stopped turn can become idle before the first session event.
@@ -198,17 +252,28 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
           await save(); break;
         }
         await new Promise(resolve => setTimeout(resolve, pollMs));
+        if (superseded()) return;
       }
     } catch (cause) {
-      task.status = cancelled(task) ? 'cancelled' : closed ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
-      task.error_code = /^[A-Za-z0-9_]{1,80}$/.test(cause.code ?? '') ? cause.code : 'execution_interrupted';
-      task.error = executionError(cause, task.run_id ? 'execution' : 'admission', task.id);
+      if (superseded()) return; // a newer driver owns the task now
+      if (terminal.has(task.status) && task.status !== 'interrupted') {
+        // Stop already closed this task locally; a late driver failure must
+        // not rewrite the outcome the learner was shown.
+        task.updated_at = new Date().toISOString(); await save();
+        return;
+      }
+      task.status = cancelled(task) ? stopped(task) : closed ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
+      if (task.status === 'failed' && task.stop_failure) failedByBridge(task);
+      else {
+        task.error_code = /^[A-Za-z0-9_]{1,80}$/.test(cause.code ?? '') ? cause.code : 'execution_interrupted';
+        task.error = executionError(cause, task.run_id ? 'execution' : 'admission', task.id);
+      }
       task.updated_at = new Date().toISOString(); await save();
     } finally {
       const runId = task.run_id;
-      if (task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
+      if (!superseded() && task.session_id && runId && !Number.isSafeInteger(task.end_seq) && terminal.has(task.status)) {
         const end = await workspaces.events(task.session_id, { after_seq: task.start_seq }).catch(() => null);
-        if (end && task.run_id === runId && terminal.has(task.status)) {
+        if (end && !superseded() && task.run_id === runId && terminal.has(task.status)) {
           task.end_seq = runEvents(task, end.events).at(-1)?.seq ?? task.start_seq;
           await save();
         }
@@ -216,6 +281,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     }
   }
   function start(task, text) {
+    // A driver that Stop stopped waiting for may still be running. Abort it
+    // and take ownership; it bails out at its next step (see drive()).
+    controllers.get(task.id)?.abort();
     controllers.set(task.id, new AbortController());
     const job = drive(task, text).finally(() => {
       if (drivers.get(task.id) === job) { drivers.delete(task.id); controllers.delete(task.id); }
@@ -340,26 +408,50 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       cancellations[id] = {owner:input.owner, cancelled_at:new Date().toISOString()};
       await save(); return {task:{id,status:'cancelled'},pending_admission_cancelled:true};
     },
-    async cancel(id, owner) {
+    async cancel(id, owner, options) {
       const task = find(id, owner);
-      if (cancelling.has(id)) return cancelling.get(id);
+      // The HTTP route forwards its optional body object here. Only the
+      // bridge's own failure stop is recognised; anything else is a Stop.
+      if (options?.stop_reason === TURN_FAILED_STOP) return api.stopFailed(task, options.run_id);
+      if (cancelling.has(id) && !task.stop_failure) return cancelling.get(id);
       if (['completed', 'cancelled'].includes(task.status)) return { task: publicTask(task) };
+      // A learner's Stop overrides an in-flight failure stop: same teardown,
+      // but the outcome is 'cancelled'.
+      if (cancelling.has(id)) {
+        rememberCancellation(task);
+        delete task.stop_failure; await save();
+        await cancelling.get(id);
+        return { task: publicTask(task) };
+      }
       const job = api.cancelOnce(task).finally(() => cancelling.delete(id));
       cancelling.set(id, job);
       return job;
     },
-    async cancelOnce(task) {
+    async stopFailed(task, runId) {
+      const {id} = task;
+      if (runId != null && (!identity(runId) || task.run_id !== runId)) return { task: publicTask(task), stale: true };
+      if (cancelling.has(id)) return cancelling.get(id);
+      if (terminal.has(task.status) || cancelled(task)) return { task: publicTask(task) };
+      task.stop_failure = 'execution_turn_failed';
+      const job = api.cancelOnce(task, { failure: true }).finally(() => cancelling.delete(id));
+      cancelling.set(id, job);
+      return job;
+    },
+    async cancelOnce(task, { failure = false } = {}) {
       const {id, owner} = task;
       const wasActive = active.has(task.status);
-      rememberCancellation(task);
+      if (!failure) rememberCancellation(task);
       task.status = 'cancelling'; controllers.get(id)?.abort(); await save();
       await interactions?.discardCancelledQuestions?.(questionCancelled);
       await Promise.all(Object.values(tasks).filter(child => child.parent_task_id === id && child.status !== 'completed').map(child => api.cancel(child.id,owner)));
       // A past task may share a session with a newer turn. Persist its cancelled
       // intent without aborting that newer turn on a repeated cancel request.
-      if (wasActive && task.session_id) await workspaces.cancel(task.session_id, { task_id: id });
-      if (wasActive) await drivers.get(id);
-      task.status = 'cancelled'; task.updated_at = new Date().toISOString(); await save();
+      // Both waits are bounded: Stop always frees the conversation.
+      if (wasActive && task.session_id) await settleWithin(workspaces.cancel(task.session_id, { task_id: id }), cancelGraceMs);
+      if (wasActive) await settleWithin(drivers.get(id), cancelGraceMs + 1000);
+      if (stopped(task) === 'failed') failedByBridge(task);
+      else task.status = 'cancelled';
+      task.updated_at = new Date().toISOString(); await save();
       return { task: publicTask(task) };
     },
     async rebind(id, owner, interaction) {
@@ -424,7 +516,7 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       checkSession(task);
       task.runs = [...(task.runs ?? []), {run_id:task.run_id,start_seq:task.start_seq,end_seq:task.end_seq,status:task.status,
         result:task.result,artifacts:task.artifacts}];
-      for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery']) delete task[field];
+      for (const field of ['error_code','error','run_id','start_seq','end_seq','result','artifacts','recovery','stop_failure']) delete task[field];
       task.status = 'queued'; await save();
       if (closed || cancelled(task)) return {task:publicTask(task),reused:true};
       start(task, `Resume the previous task. Check existing tool results and generated files first. Avoid repeating writes, submissions, or commands that already completed. Handle only unfinished work. Original task:\n${task.prompt}`);
@@ -433,9 +525,10 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     async close() {
       closed = true;
       for (const controller of controllers.values()) controller.abort();
-      await Promise.allSettled(Object.values(tasks).filter(task => active.has(task.status) && task.session_id)
-        .map(task => workspaces.cancel(task.session_id, { task_id: task.id, interrupted: true })));
-      await Promise.allSettled([...drivers.values()]);
+      // Shutdown is bounded like Stop: a stuck Host cannot hold the app open.
+      await settleWithin(Promise.allSettled(Object.values(tasks).filter(task => active.has(task.status) && task.session_id)
+        .map(task => workspaces.cancel(task.session_id, { task_id: task.id, interrupted: true }))), cancelGraceMs);
+      await settleWithin(Promise.allSettled([...drivers.values()]), cancelGraceMs + 1000);
       for (const task of Object.values(tasks)) if (active.has(task.status)) task.status = cancelled(task) ? 'cancelled' : 'interrupted';
       await save();
     },
@@ -456,6 +549,11 @@ export async function executionTaskRequest(tasks, method, path, query, body) {
     const after = Number(query.get('after_seq') ?? -1);
     if (!Number.isSafeInteger(after) || after < -1) throw error('execution_cursor_invalid', 422);
     return tasks.get(match[1], owner, after);
+  }
+  if (method === 'POST' && match[2] === 'cancel') {
+    const stop = body.interaction && typeof body.interaction === 'object' ? body.interaction : null;
+    return tasks.cancel(match[1], owner, stop?.stop_reason === TURN_FAILED_STOP
+      ? { stop_reason: TURN_FAILED_STOP, run_id: stop.run_id } : undefined);
   }
   if (method === 'POST' && match[2]) return tasks[match[2]](match[1], owner, body.interaction);
   throw error('execution_method_invalid', 405);

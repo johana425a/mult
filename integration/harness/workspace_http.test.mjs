@@ -18,7 +18,7 @@ test('HTTP dispatch passes only selected directory, task and exact approval iden
   await workspaceRequest(adapter, 'POST', '/sessions/session_fixture/turn', query, { text: 'Read fixture' });
   await workspaceRequest(adapter, 'POST', '/sessions/session_fixture/cancel', query, {});
   await workspaceRequest(adapter, 'POST', '/approvals/approval_fixture', query, { session_id: 'session_fixture', decision: 'allow' });
-  assert.deepEqual(calls[2], ['events', 'session_fixture', { after_seq: 7 }]);
+  assert.deepEqual(calls[2], ['events', 'session_fixture', { after_seq: 7, include_jobs: true }]);
   assert.deepEqual(calls.at(-1), ['approve', { approval_id: 'approval_fixture', session_id: 'session_fixture', decision: 'allow' }]);
 });
 
@@ -72,7 +72,7 @@ test('invalid event cursor and identity fail without dispatch', async () => {
 test('first event poll accepts the minus-one sentinel and includes event zero', async () => {
   const { adapter, calls } = fixture();
   await workspaceRequest(adapter, 'GET', '/sessions/session_fixture/events', new URLSearchParams('after_seq=-1'), {});
-  assert.deepEqual(calls[0], ['events', 'session_fixture', { after_seq: -1 }]);
+  assert.deepEqual(calls[0], ['events', 'session_fixture', { after_seq: -1, include_jobs: true }]);
 });
 
 test('adapter cancellation and stale errors propagate as failures', async () => {

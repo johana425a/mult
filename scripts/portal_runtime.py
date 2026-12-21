@@ -279,6 +279,86 @@ def stop_portal():
     STATE.unlink(missing_ok=True)
 
 
+# Exit code of ``start-browser`` when the desktop window that owns the running
+# portal is still open: the browser cannot write to that portal (ADR-0017), so
+# the launcher points the learner to the window instead of opening a page.
+DESKTOP_WINDOW_OPEN = 3
+
+
+def _desktop_alive(launch):
+    """True when the desktop window that started ``launch`` is still running.
+
+    The desktop records ``<main pid>-<start ms>`` as its claim, together with
+    the launch value it gave its services, and removes the claim on a clean
+    exit. A claim whose process is gone (or whose PID was reused by a later
+    process) belongs to a window that crashed.
+    """
+    import psutil
+    folder = STORAGE.process_root / 'desktop-claims'
+    try:
+        journals = list(folder.glob('*.json'))
+    except OSError:
+        return False
+    for journal in journals:
+        try:
+            value = json.loads(journal.read_text('utf-8'))
+            if not isinstance(value, dict) or value.get('launch') != launch:
+                continue
+            pid, started_ms = (int(part) for part in str(value.get('claim', '')).split('-', 1))
+            created = psutil.Process(pid).create_time()
+        except (OSError, ValueError, TypeError, psutil.NoSuchProcess):
+            continue
+        except psutil.AccessDenied:
+            return True  # cannot prove the window is gone; never stop its portal
+        # The claim is taken while the window process starts.
+        if -2 <= started_ms / 1000 - created <= 600:
+            return True
+    return False
+
+
+def desktop_portal_owner():
+    """'none', 'desktop_open' or 'orphaned' for the running portal.
+
+    A portal started by the desktop accepts writes only from that window's
+    renderer (portal/desktop_auth.py). A browser can use only a portal that
+    this launcher started, or one whose desktop window has closed.
+    """
+    if _portal_process() is None:
+        return 'none'
+    rows = process_rows(STATE)
+    launch = rows[0].get('desktop_launch') if rows else None
+    if not launch:
+        return 'none'
+    return 'desktop_open' if _desktop_alive(launch) else 'orphaned'
+
+
+@serialized(lambda: (STORAGE, STORAGE.process_root / 'services.lock'))
+def _release_orphaned_desktop_portal():
+    if desktop_portal_owner() != 'orphaned':
+        return False
+    stop_portal()
+    return True
+
+
+def start_for_browser():
+    """Services for the browser fallback of Start-DeepSteam.ps1.
+
+    A portal left by a closed desktop window is replaced by one this launcher
+    owns (only the portal; other services keep running). While the window is
+    open its portal is left alone and the launcher sends the learner there.
+    """
+    # Whatever started this launcher, the portal it starts is not a desktop's.
+    os.environ.pop('DEEPSTEAM_DESKTOP_LAUNCH', None)
+    if desktop_portal_owner() == 'desktop_open':
+        return {'startup': {'ready': True, 'reason': 'desktop_window_open'}, 'browser': False}
+    _release_orphaned_desktop_portal()
+    report = start_services()
+    if desktop_portal_owner() == 'desktop_open':
+        # A desktop window started in the meantime and owns the portal.
+        return {**report, 'startup': {'ready': True, 'reason': 'desktop_window_open'}, 'browser': False}
+    return {**report, 'browser': True}
+
+
 def _timing(service, phase, started, origin, exit_code=None):
     """Only bounded, public stage identifiers and monotonic durations."""
     return {'service': service, 'phase': phase,
@@ -448,11 +528,11 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['start', 'stop', 'status', 'start-portal', 'stop-portal'])
+    parser.add_argument('action', choices=['start', 'start-browser', 'stop', 'status', 'start-portal', 'stop-portal'])
     action = parser.parse_args(argv).action
-    if action == 'start':
+    if action in ('start', 'start-browser'):
         try:
-            report = start_services()
+            report = start_for_browser() if action == 'start-browser' else start_services()
         except KeyboardInterrupt:
             report = {'startup': {'ready': False, 'reason': 'cancelled'}}
             print(json.dumps(report, ensure_ascii=False))
@@ -462,6 +542,8 @@ def main(argv=None):
             print(json.dumps({'startup': {'ready': False, 'reason': 'startup_check_failed'}}, ensure_ascii=False))
             return 1
         print(json.dumps(report, ensure_ascii=False, indent=2))
+        if report.get('browser') is False:
+            return DESKTOP_WINDOW_OPEN
         return 0 if report['startup']['ready'] else 130 if report['startup']['reason'] == 'cancelled' else 1
     if action == 'status':
         print(json.dumps(status(), ensure_ascii=False, indent=2))

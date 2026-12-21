@@ -129,3 +129,39 @@ test('missing custom-scheme Origin is supplied from trusted initiator and spoofe
   assert.equal(applicationHeaders({...details,initiatorOrigin:undefined,requestHeaders:{Origin:'deepsteam://app'}},owner).cancel,true);
   assert.equal(applicationHeaders({...details,webContentsId:8},owner).cancel,true);
 });
+
+test('only the main process adds the per-launch UI value, and only for the portal (ADR-0017)', async () => {
+  const token = 'T'.repeat(43);
+  const seen = [];
+  const fetcher = async (target, init) => { seen.push([target, new Headers(init.headers).get('x-deepsteam-ui-token')]); return new Response('ok'); };
+  // A renderer header is never forwarded: it cannot choose or replay a value.
+  const forged = { Origin: 'deepsteam://app', 'X-DeepSteam-UI-Token': 'F'.repeat(43) };
+  await forwardRequest(new Request('deepsteam://portal/api/harness/workspace-access', { method: 'POST', body: '{}', headers: forged }), fetcher, { uiToken: token });
+  await forwardRequest(new Request('deepsteam://app/api/v1/chat', { method: 'POST', body: '{}', headers: forged }), fetcher, { uiToken: token });
+  await forwardRequest(new Request('deepsteam://portal/api/status', { headers: forged }), fetcher);
+  await forwardRequest(new Request('deepsteam://portal/api/status'), fetcher, { uiToken: () => token });
+  assert.deepEqual(seen, [
+    ['http://127.0.0.1:3791/api/harness/workspace-access', token],
+    ['http://127.0.0.1:3792/api/v1/chat', null],
+    ['http://127.0.0.1:3791/api/status', null],
+    ['http://127.0.0.1:3791/api/status', token]]);
+});
+
+test('the UI value is random per launch and published only in the protected state folder', () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const { createUiToken, publishUiToken, uiTokenPath } = require('./ui-token.cjs');
+  const first = createUiToken(), second = createUiToken();
+  assert.match(first, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(first, second);
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-token-'));
+  const target = publishUiToken(state, first);
+  assert.equal(target, uiTokenPath(state));
+  assert.equal(target, path.join(state, 'runtime', 'harness-state', 'desktop-ui-token'));
+  assert.equal(fs.readFileSync(target, 'utf8'), first);
+  publishUiToken(state, second);
+  assert.equal(fs.readFileSync(target, 'utf8'), second);
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), ['desktop-ui-token']);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(target).mode & 0o077, 0);
+  assert.throws(() => publishUiToken(state, 'short'), { code: 'UI_TOKEN_INVALID' });
+  fs.rmSync(state, { recursive: true, force: true });
+});
