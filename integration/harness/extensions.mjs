@@ -70,11 +70,16 @@ export async function installExtensionTools(ctx,options) {
     if(source.protocol!=='https:'||source.hostname!=='github.com'||source.username||source.password)throw new Error('Record the inspected GitHub repository URL.');
     const destination=join(root,'mcp',args.id,args.version+'-'+randomUUID());await mkdir(destination,{recursive:true});
     const npm=join(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
-    const npmrc=join(root,'npmrc');await writeFile(npmrc,'registry=https://registry.npmjs.org/\n','utf8');
+    const registryUrl='https://registry.npmjs.org/';
+    const npmrc=join(root,'npmrc');await writeFile(npmrc,'registry='+registryUrl+'\n','utf8');
     const result=await new Promise((accept,reject)=>{
       const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>['systemroot','windir','comspec','pathext','temp','tmp','userprofile'].includes(key.toLowerCase())));
       env.PATH=dirname(process.execPath)+';'+join(process.env.SystemRoot||'C:\\Windows','System32');env.npm_config_cache=join(root,'npm-cache');
-      const child=spawn(process.execPath,[npm,'install','--prefix',destination,'--save-exact','--ignore-scripts','--no-audit','--no-fund','--userconfig',npmrc,args.package+'@'+args.version],{windowsHide:true,stdio:['ignore','pipe','pipe'],env,signal:exec.signal});
+      // Resolve scoped packages independently of machine and workspace npmrc files.
+      const child=spawn(process.execPath,[npm,'install','--prefix',destination,'--save-exact','--ignore-scripts',
+        '--no-audit','--no-fund','--userconfig',npmrc,'--globalconfig',join(destination,'.npmrc-global'),
+        '--registry',registryUrl,args.package+'@'+args.version],
+        {cwd:destination,windowsHide:true,stdio:['ignore','pipe','pipe'],env,signal:exec.signal});
       let stdout='',stderr='';const timer=setTimeout(()=>child.kill(),180000);
       child.stdout.on('data',p=>{stdout=(stdout+p).slice(-12000);});child.stderr.on('data',p=>{stderr=(stderr+p).slice(-12000);});
       child.on('error',reject);child.on('close',code=>{clearTimeout(timer);if(code!==0)reject(new Error(stderr||stdout||'Package installation failed'));else accept({exit_code:code,output:stdout});});

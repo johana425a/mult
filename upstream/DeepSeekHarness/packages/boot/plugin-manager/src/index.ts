@@ -24,7 +24,7 @@ import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm,
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, type ParsedInstallSpec } from './install-spec.ts'
-import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
+import { attributeFailure, normalizeRegistry, OFFICIAL_NPM_REGISTRY, registryPlan } from './registry.ts'
 import { writePluginEnabled } from './patch.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
@@ -52,7 +52,7 @@ export interface Config {
   githubConnectionTimeoutMs?: number
   /** Maximum time one captured package run may print nothing before the manager terminates it, in milliseconds. */
   idleTimeoutMs?: number
-  /** The registry lookups and installations ask first, as an http(s) URL; absent, the one pnpm's own configuration names. */
+  /** The first registry for package lookups and installation. Defaults to npm's official registry. */
   registry?: string
   /**
    * Registries asked in turn, as http(s) URLs, while the one before is unreachable or holds no copy of the package.
@@ -184,8 +184,8 @@ export class PluginManager extends TypertRemoteService {
     inspectTimeoutMs: z.number().step(1).min(1000).default(20000),
     githubConnectionTimeoutMs: z.number().step(1).min(1000).default(5000),
     idleTimeoutMs: z.number().step(1).min(1000).default(600000),
-    registry: z.string().pattern(REGISTRY_URL),
-    fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([NPMMIRROR_REGISTRY]),
+    registry: z.string().pattern(REGISTRY_URL).default(OFFICIAL_NPM_REGISTRY),
+    fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([]),
   })
   /** Management bundles remain protected if their files become unreadable. */
   private readonly managementBundles = new Set<string>()
@@ -217,7 +217,7 @@ export class PluginManager extends TypertRemoteService {
     this.idleTimeoutMs = (config as Required<Config>).idleTimeoutMs
     this.pnpmCommand = (config as Required<Config>).pnpmCommand
     this.configuredRegistries = {
-      registry: config.registry === undefined ? null : normalizeRegistry(config.registry),
+      registry: normalizeRegistry((config as Required<Config>).registry),
       fallbackRegistries: (config as Required<Config>).fallbackRegistries.map(normalizeRegistry),
     }
     ctx.effect(() => async () => {

@@ -133,10 +133,10 @@ const SERVICE_ROLES: ServiceRole[] = [
   {
     key: 'pluginRegistryProbe',
     pkg: 'client-ui-plugin-manager',
-    title: 'Host registry response comparison',
+    title: 'Official npm connectivity check',
     mode: 'core',
-    consumers: ['client-ui-plugin-manager'],
-    note: 'Races public registry responses on the Host; the Client owns the initial registry recommendation.',
+    consumers: ['api-remotes'],
+    note: 'Optional Host check for the official npm registry. The plugin dialog does not probe registries.',
   },
   {
     key: 'pluginManager',

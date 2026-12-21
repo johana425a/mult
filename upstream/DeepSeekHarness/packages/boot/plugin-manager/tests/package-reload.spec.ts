@@ -177,6 +177,7 @@ it('publishes a newly installed enabled bundle before its private bare plugin st
   expect(ctx.pluginPackages.packageOf('addon', parentURL)).toBeUndefined()
   mockPnpm(dir, trace, (args) => {
     expect(args.slice(0, 2)).toEqual(['add', 'addon'])
+    expect(args).toContain('--registry=https://registry.npmjs.org/')
     installFiles(dir, 1)
   })
 

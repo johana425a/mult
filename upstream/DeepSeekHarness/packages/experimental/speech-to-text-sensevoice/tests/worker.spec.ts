@@ -31,14 +31,14 @@ async function fixture(overrides: Partial<Config> = {}) {
   return { root, worker, spawn, ctx }
 }
 
-async function prepare(worker: SenseVoiceWorker): Promise<void> {
+async function prepare(worker: SenseVoiceWorker, options?: Parameters<SenseVoiceWorker['prepare']>[0]): Promise<void> {
   const ready = Promise.withResolvers<undefined>()
   const unsubscribe = worker.subscribe(() => {
     const state = worker.snapshot()
     if (state.phase === 'ready') ready.resolve(undefined)
     if (state.phase === 'failed') ready.reject(new Error(state.message))
   })
-  try { worker.prepare(); await ready.promise } finally { unsubscribe() }
+  try { worker.prepare(options); await ready.promise } finally { unsubscribe() }
 }
 
 const audio = new Uint8Array([1, 2])
@@ -64,10 +64,9 @@ it('keeps one worker warm across recordings and joins its exit on disposal', asy
 })
 
 it('pins a manual source to one preparation without changing deployment defaults', async () => {
-  const { worker } = await fixture()
+  const { worker } = await fixture({ modelOrigins: ['https://huggingface.co', 'https://hf-mirror.com'] })
   expect(worker.downloadSources).toEqual(['https://huggingface.co', 'https://hf-mirror.com'])
-  worker.prepare({ downloadSource: 'https://hf-mirror.com' })
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') })
+  await prepare(worker, { downloadSource: 'https://hf-mirror.com' })
   expect(prepareRuntime).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ modelOrigin: 'https://hf-mirror.com' }),
     expect.any(AbortSignal), expect.any(Function))
 })
@@ -83,7 +82,8 @@ it('rejects unadvertised sources and preserves private and offline deployments',
 })
 
 it('joins matching requests and refuses to change the source of active preparation', async () => {
-  const { worker } = await fixture(), entered = Promise.withResolvers<undefined>()
+  const { worker } = await fixture({ modelOrigins: ['https://huggingface.co', 'https://hf-mirror.com'] })
+  const entered = Promise.withResolvers<undefined>()
   vi.mocked(prepareRuntime).mockImplementation(async (_ctx, _config, signal) => {
     entered.resolve(undefined)
     await new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(new Error('preparation cancelled')) }, { once: true }) })

@@ -144,11 +144,23 @@ it('rejects cached files changed before the final verification stage', async () 
   })).rejects.toThrow('verification failed')
 })
 
-it('downloads missing assets from the first responsive mirror and reuses verified files without probes', async () => {
+it('uses only the official origin by default, even when a file is unavailable', async () => {
+  const { root, fetcher } = await fixture()
+  fetcher.mockResolvedValue(new Response(null, { status: 503 }))
+  await expect(prepareRuntime(new Context(), Config({ dataRoot: root }), new AbortController().signal)).rejects.toMatchObject({
+    download: { source: 'https://huggingface.co', reason: 'http', status: 503 },
+  })
+  expect(fetcher.mock.calls.map(([url, init]) => [new URL(url).origin, init?.method ?? 'GET']))
+    .toEqual([['https://huggingface.co', 'GET']])
+})
+
+const modelOrigins = ['https://huggingface.co', 'https://hf-mirror.com']
+
+it('downloads missing assets from the first configured responsive mirror and reuses verified files without probes', async () => {
   const { root, fetcher } = await fixture()
   fetcher.mockImplementation(async (url, init) => init?.method === 'HEAD'
     ? new Response(null, { status: url.startsWith('https://hf-mirror.com/') ? 200 : 503 }) : new Response(bytes))
-  const config = Config({ dataRoot: root })
+  const config = Config({ dataRoot: root, modelOrigins })
   await prepareRuntime(new Context(), config, new AbortController().signal)
   const downloads = fetcher.mock.calls.filter(([, init]) => init?.method !== 'HEAD').map(([url]) => url)
   expect(downloads).toEqual(['model.int8.onnx', 'tokens.txt', 'silero_vad.onnx']
@@ -167,7 +179,7 @@ it.each(['http', 'network', 'integrity'] as const)('falls back after a %s failur
     if (reason === 'network') throw new TypeError('fetch failed')
     return reason === 'http' ? new Response('unavailable', { status: 503 }) : new Response('corrupt')
   })
-  const paths = await prepareRuntime(new Context(), Config({ dataRoot: root }), new AbortController().signal)
+  const paths = await prepareRuntime(new Context(), Config({ dataRoot: root, modelOrigins }), new AbortController().signal)
   expect(await readFile(paths.model)).toEqual(bytes)
   const downloads = fetcher.mock.calls.filter(([, init]) => init?.method !== 'HEAD').map(([url]) => new URL(url).origin)
   expect(downloads).toEqual(['https://hf-mirror.com', 'https://huggingface.co',
@@ -177,7 +189,7 @@ it.each(['http', 'network', 'integrity'] as const)('falls back after a %s failur
 it.each(['EACCES', 'unclassified'])('does not switch sources for a local publication failure (%s)', async (code) => {
   const { root, fetcher } = await fixture()
   vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error('cannot publish'), { code }))
-  await expect(prepareRuntime(new Context(), Config({ dataRoot: root }), new AbortController().signal)).rejects.toMatchObject({
+  await expect(prepareRuntime(new Context(), Config({ dataRoot: root, modelOrigins }), new AbortController().signal)).rejects.toMatchObject({
     download: { reason: code === 'EACCES' ? 'storage' : 'unknown' },
   })
   expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'HEAD')).toHaveLength(1)
@@ -189,14 +201,14 @@ it('does not switch sources after cancellation during a download', async () => {
     if (init?.method === 'HEAD') return new Response(null)
     abort.abort(reason); throw reason
   })
-  await expect(prepareRuntime(new Context(), Config({ dataRoot: root }), abort.signal)).rejects.toBe(reason)
+  await expect(prepareRuntime(new Context(), Config({ dataRoot: root, modelOrigins }), abort.signal)).rejects.toBe(reason)
   expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'HEAD')).toHaveLength(1)
 })
 
 it('reports the final source when every download fails', async () => {
   const { root, fetcher } = await fixture()
   fetcher.mockResolvedValue(new Response(null, { status: 503 }))
-  await expect(prepareRuntime(new Context(), Config({ dataRoot: root }), new AbortController().signal)).rejects.toMatchObject({
+  await expect(prepareRuntime(new Context(), Config({ dataRoot: root, modelOrigins }), new AbortController().signal)).rejects.toMatchObject({
     download: { source: 'https://hf-mirror.com', reason: 'http', status: 503 },
   })
   expect(fetcher.mock.calls.filter(([, init]) => init?.method !== 'HEAD')).toHaveLength(2)

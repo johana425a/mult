@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12039,
+  "file_count": 12044,
   "files": [
     {
       "path": ".gitattributes",
@@ -105,6 +105,12 @@
       "git_blob_sha": "8e1857f9611523aa84fbae56afe33c1f51996627"
     },
     {
+      "path": "desktop/.npmrc",
+      "bytes": 65,
+      "sha256": "4380e04fa3bad922cb7ca4ccbb9a66c11a256ac6589637dec0697d6b63f4c584",
+      "git_blob_sha": "2b398c3e42b0603b32f224a0a1216fbb636f1e7a"
+    },
+    {
       "path": "desktop/bilibili-presentation.cjs",
       "bytes": 1278,
       "sha256": "00f5eba1ef81b2ce316c290a5fef96785640cb700b717b7752e73a310111b24d",
@@ -190,9 +196,9 @@
     },
     {
       "path": "desktop/starting.html",
-      "bytes": 93043,
-      "sha256": "a31a1c79a9d1d8718703bc5d92e33ff953b7abf6c658cb0d935f85991ad8b6c7",
-      "git_blob_sha": "0de1f1ad8637b25089c8461a3e9d1bb09d5a1bc6"
+      "bytes": 93040,
+      "sha256": "94fc385164f7c24c9a491c7eb98f89625098aebd325dc9fd7d366a57c005c825",
+      "git_blob_sha": "1abaf7401d331b3e3effdd45c78be39b7bb53ec4"
     },
     {
       "path": "desktop/startup.test.cjs",
@@ -340,9 +346,9 @@
     },
     {
       "path": "docs/source-provenance.md",
-      "bytes": 6970,
-      "sha256": "a199f3e811f4aec5c6f3c597cd4720b3ebf2b264f7292c23b68a57652a682a71",
-      "git_blob_sha": "932ea62dae2fcd416e3510dc546900353a8ab2c0"
+      "bytes": 7867,
+      "sha256": "1b34e4d30abb1cbb95af2b7b4e85305784020ff8454084ee127b531cbd40be1f",
+      "git_blob_sha": "bcd1062e5f0f8a89ff77354c980a088babc84640"
     },
     {
       "path": "docs/standalone-localization.md",
@@ -490,9 +496,9 @@
     },
     {
       "path": "installer/deepsteam-start.html",
-      "bytes": 525,
-      "sha256": "69d8a129c22d70d885ecf6b87932ff82eb86415b2071fc50629c7027a56823fd",
-      "git_blob_sha": "9ed979f39bf96164d24a2a7a20e457685519d179"
+      "bytes": 522,
+      "sha256": "201075d20bbc93ab538c64717eae22d515f8d587d741185155e3c28dd921a984",
+      "git_blob_sha": "b4ce05829c7d0f0301b0a49944d0dd861581dc4a"
     },
     {
       "path": "installer/deploy_harness_overlay.py",
@@ -574,9 +580,9 @@
     },
     {
       "path": "installer/mineru_runtime.py",
-      "bytes": 27127,
-      "sha256": "e87c06f7d890d4fde0bce82c951638b7be561753b1cda7fdfdcd2df7f2371cc3",
-      "git_blob_sha": "3837a7c343a4c7fbf06a29592f21fc0b10a899fe"
+      "bytes": 27842,
+      "sha256": "61a640a7e7882a5510e832b1cf327204958326efd9cd9e458d332bf5f69adfec",
+      "git_blob_sha": "c0fecf399e4696ea959b7279f1b28d1e5aeb1125"
     },
     {
       "path": "installer/native_backend_probe.py",
@@ -849,6 +855,12 @@
       "git_blob_sha": "dc611c79c6ec1c55dd1cd60eeddcd8777a4b4fce"
     },
     {
+      "path": "integration/harness/.npmrc",
+      "bytes": 65,
+      "sha256": "4380e04fa3bad922cb7ca4ccbb9a66c11a256ac6589637dec0697d6b63f4c584",
+      "git_blob_sha": "2b398c3e42b0603b32f224a0a1216fbb636f1e7a"
+    },
+    {
       "path": "integration/harness/DEEPSEEK-HARNESS-LICENSE.txt",
       "bytes": 1065,
       "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
@@ -940,9 +952,9 @@
     },
     {
       "path": "integration/harness/extensions.mjs",
-      "bytes": 10144,
-      "sha256": "98909d4a5e8eeb2e43b1ee01f74a06ba1385526cb36f628e962e78afec2abb16",
-      "git_blob_sha": "2cbfc2d335a36f0bf88e6c5b3893df8d3aa2ef59"
+      "bytes": 10389,
+      "sha256": "88226d89c96164ee9594e85f9a5ab906229e36b0203187bc225d89b17b5f719b",
+      "git_blob_sha": "3181c8931aa1d486b6d0882bab4c158666a70f70"
     },
     {
       "path": "integration/harness/host.mjs",
@@ -1012,9 +1024,9 @@
     },
     {
       "path": "integration/harness/sidecar.mjs",
-      "bytes": 17263,
-      "sha256": "bc80f673c759c8b8d4b1451776ce2327a365dbd0301156581c0f60b48c698a2f",
-      "git_blob_sha": "9707202eee95ddb0ffc507287d4686135d76b534"
+      "bytes": 17302,
+      "sha256": "0c17a9660b53dff5febd05d026689223e9be22853947f5f3e6f6ef333dda37d3",
+      "git_blob_sha": "9c1a315a049deb1f9d60ebae3acaf459152fafd6"
     },
     {
       "path": "integration/harness/surface_tools.mjs",
@@ -5380,9 +5392,9 @@
     },
     {
       "path": "scripts/deeptutor_runtime.py",
-      "bytes": 15702,
-      "sha256": "3c2480b2c107272473a4ff1cc22de6075b9a5762e8c05a0fb93a98701421a3e7",
-      "git_blob_sha": "639df0aeb28c6bc97c398d36609fc4c313735804"
+      "bytes": 16512,
+      "sha256": "6f1a0da40220dfda5236f582a4276e2791da1fca52506f7631877796d5ea00b3",
+      "git_blob_sha": "30f22c7c2d6a006190ffccf6d179a11a763a10c1"
     },
     {
       "path": "scripts/desktop_runtime.py",
@@ -5452,15 +5464,15 @@
     },
     {
       "path": "scripts/openmaic_runtime.py",
-      "bytes": 9750,
-      "sha256": "582c4d2765a200408fb63f65333eef9bc8fd5b5852fdd91d665c24d6f8857ed6",
-      "git_blob_sha": "8852c163ff4fc1ba2e1f42554731c602be6bff70"
+      "bytes": 10010,
+      "sha256": "5dc4583056c601be4e5b7d7de049b5a9447694eb6899f3396f327579ba8508eb",
+      "git_blob_sha": "0c2c7d8f3718d338c7c1eaa484b7be104fd873f7"
     },
     {
       "path": "scripts/package_handoff.py",
-      "bytes": 13543,
-      "sha256": "1363aa01de3d0f8f4fb325526f538ff29ae51f8aa322500fc9f31858c25d4e2a",
-      "git_blob_sha": "86d3a499dd5c22e3d7abb5e17e8e94ba8ff7ca27"
+      "bytes": 13518,
+      "sha256": "7fb8c845edb10a8a8c0affe36752ad60d44a23f8fc9aaa4021909381478e9f06",
+      "git_blob_sha": "ca79ffa0d90523b3fbb32edd684b984a3a2abefb"
     },
     {
       "path": "scripts/patch_chat_consent.py",
@@ -5731,6 +5743,12 @@
       "bytes": 12379,
       "sha256": "7892db89468922f7d3041e5411683d1668177ac1ed109f118e10b3a3e847eb0a",
       "git_blob_sha": "d632ea3570be731ff8797c5ce05b8054907f1a19"
+    },
+    {
+      "path": "tests/official-npm-sources.test.mjs",
+      "bytes": 4189,
+      "sha256": "c028b7c943081a31affda20686486a6e2f5f53b9ac3c264dbd59d03468849855",
+      "git_blob_sha": "4719a2d260aa41b1da03dfd8d2bcd47ea836e8d6"
     },
     {
       "path": "tests/portable_unified_model_contract.py",
@@ -6489,6 +6507,12 @@
       "git_blob_sha": "d49354642e414b63e1c738693e2a24d40c18ebfe"
     },
     {
+      "path": "tests/test_official_pip_sources.py",
+      "bytes": 3213,
+      "sha256": "170d4c46f8595236c8312bc8aab6108373cf99d8d77eeb444b3fc52a37a990ed",
+      "git_blob_sha": "fba3acbe58a7c96fd4f472107ddfe6815f37ab82"
+    },
+    {
       "path": "tests/test_openmaic_document_extract.py",
       "bytes": 5731,
       "sha256": "219e681844868773d5b955d0977c5dfcd4d9c67e074864cb26331819a86b4696",
@@ -6790,9 +6814,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/SOURCE-PROVENANCE.json",
-      "bytes": 566,
-      "sha256": "932421c15424045fdbe88eec85588d61aaf479805d4c72a0a90b16897b241cc6",
-      "git_blob_sha": "303f55f3c583413de44196d9b88b2a5d5e32ede8"
+      "bytes": 677,
+      "sha256": "03f3afcd8eb1340a39098a48768be506262fa139c43a860e9ae7d23be3b5a446",
+      "git_blob_sha": "07ea2de34bc24d3a42f6b99b23e3474c6c794f2e"
     },
     {
       "path": "upstream/DeepSeekHarness/THIRD_PARTY_NOTICES.md",
@@ -11329,9 +11353,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/README.md",
-      "bytes": 25102,
-      "sha256": "5162ebff54bff5d61b2188e97e31ce4213d81b8fe1abbc672cc20211d307857c",
-      "git_blob_sha": "c98601a3423a667f1210a8e2fee71455248e1cec"
+      "bytes": 25019,
+      "sha256": "1820e326d8192c3ea342ce1ee6c1c3fcbc81a806b5227bf07183895de9d64ba9",
+      "git_blob_sha": "98db111f148798abe7e76025227e36b954407c0c"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/package.json",
@@ -11359,9 +11383,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/src/index.ts",
-      "bytes": 48545,
-      "sha256": "18c28a6cd1b7b0d43663395a32390d01858ebce3405e51b8b1032692f8dc7682",
-      "git_blob_sha": "cc4db943eb941e1a2e58c33c34910f47c03a2dde"
+      "bytes": 48521,
+      "sha256": "068590cb6143953b448285bfa4d56f02db7f3e5a38a9ac32f9bc8035d56ece1a",
+      "git_blob_sha": "ea03471bf7ba18ecae50270379270ff5b3679f28"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/src/install-failure.ts",
@@ -11395,9 +11419,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/src/registry.ts",
-      "bytes": 5437,
-      "sha256": "0a653419b34607bffc5b758549abad6c030077568417a9169ba7ccfadb03a7c9",
-      "git_blob_sha": "92f67daab7fc3543ed7b8fb7ebbf8c8079452265"
+      "bytes": 5415,
+      "sha256": "f269af3e00b73d478a8ddc43514b935adeb2f85d204d9a99cfdc59974eed8ea4",
+      "git_blob_sha": "61928d8fcfc77afb394818d79c66ed9743b60566"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/src/run-tree.ts",
@@ -11461,9 +11485,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/tests/package-reload.spec.ts",
-      "bytes": 24038,
-      "sha256": "e6943dd44e1e868842f90932e338be7db61e30e1de4a2478e62bda984acb0d93",
-      "git_blob_sha": "d83aab3be3a882254b31028a961fe37e152e9f77"
+      "bytes": 24107,
+      "sha256": "78791561cfe9743a33938225db5e216aa3aa454fd67fbc7bc35045d0f5a634c9",
+      "git_blob_sha": "f465aa2eda731dac50192890624d243d4fe52701"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/tests/patch.spec.ts",
@@ -11473,9 +11497,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/tests/registry.spec.ts",
-      "bytes": 6364,
-      "sha256": "aeb0b1843b587f9173e5e8d80c5e7275b079c1f063159bfc5607a308a3d4ce03",
-      "git_blob_sha": "b5159342e821b0abca3da64fc12fe6402b37a565"
+      "bytes": 6710,
+      "sha256": "c11225fd091bb61c56dd20fd2ccabb3183fffeb34442a5c9e77634127b64417e",
+      "git_blob_sha": "ab61ed2bf7930f26efcf7b74ddf03346f5ced989"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/boot/plugin-manager/tests/run-tree.spec.ts",
@@ -15607,9 +15631,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/README.md",
-      "bytes": 28050,
-      "sha256": "3c3239aaebc89bebe0babb5009c8661ac8b63f0bb991e6223aa3d56f777b2265",
-      "git_blob_sha": "a983313ac1a111627ff1a6a50a887fad2a6a4500"
+      "bytes": 27528,
+      "sha256": "99e9e6f838be258c042b74399962bf513c788b920c1329ab1929319d687dff68",
+      "git_blob_sha": "4e4845fd3cc30887c1b58537215a66e7fe554ff0"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/package.json",
@@ -15649,9 +15673,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/src/client/index.ts",
-      "bytes": 7038,
-      "sha256": "913455d3a3d8a0ed1d1ba7b53d0314b9c8a7afa1f6f5bd66f4418e089fdcb466",
-      "git_blob_sha": "76802768f93f260dc4e4afd0b6df10bbef184e91"
+      "bytes": 7008,
+      "sha256": "4f9cd8eb5a57b9caf8599ca910bca358285345f5b74b654788834e8512a71417",
+      "git_blob_sha": "b4e448ba661170bfc083e84d070cfde946ceac5c"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/src/client/locales.ts",
@@ -15661,9 +15685,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/src/client/manager-store.ts",
-      "bytes": 59852,
-      "sha256": "cb7d0e9cd4b77b78681a9b115e0ede28057a304c200647075e8dc327f186ebd5",
-      "git_blob_sha": "9dedb29b36c8dc573446c7d6cb7e9979fcea41b4"
+      "bytes": 59052,
+      "sha256": "febb7e73bae92ef26e5409ab41d52e39b533221fa72d0f91ac279fed0d2eb9bd",
+      "git_blob_sha": "20c402e73f070e7705bf91eec4ae1924fe3c0383"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/src/client/navigation-store.ts",
@@ -15697,9 +15721,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/src/index.ts",
-      "bytes": 3631,
-      "sha256": "2c495cb8e45c2a581c0ca2263b8731993fd14fb851bff04a33f4fde218c7e336",
-      "git_blob_sha": "2956ba1018ce29a0c7f76a31979d21ea42809ec0"
+      "bytes": 2840,
+      "sha256": "80a61d9e742f07c53907a9f209152193b980961e5b9cd5d11106808f5c7f9988",
+      "git_blob_sha": "979324aee7d4275dd7a183255a10a256a6f27b81"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/client/ui-plugin-manager/tsconfig.client.json",
@@ -24307,9 +24331,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/client-ui-voice-input/README.md",
-      "bytes": 5930,
-      "sha256": "f1ec7fbe888b10f9b61594792f4fe0db0bc26c45310b1b5198b20a259a616ed6",
-      "git_blob_sha": "356b2ce3b745eaeb1b4c329ef78da1fbd8a602a1"
+      "bytes": 5737,
+      "sha256": "03b9c7c69cee935f26e7fa3937593f51bc1c4ba8aac7be3e34e0f5326358144a",
+      "git_blob_sha": "458c5607133d96c1e5442237d84ad2b9a7f94f64"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/client-ui-voice-input/locale/en.json",
@@ -26839,9 +26863,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/README.md",
-      "bytes": 6318,
-      "sha256": "f0d98161e21494f02a8fbba649e3d47ee6f2db95fe9a2c8c7201b345a2b9a47f",
-      "git_blob_sha": "d72d7e8038a6a5170d84ae37c647b912e5decf33"
+      "bytes": 6077,
+      "sha256": "59a2bb9088be962b4e211e9987519052dd4b862df58dd92b83eb60f4b8c2b861",
+      "git_blob_sha": "9cadc719df86d9b123753992f943f2d461791942"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/locale/en.json",
@@ -26869,9 +26893,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/src/config.ts",
-      "bytes": 4155,
-      "sha256": "9fb6ae8c84acd5e7c6b9b34f45415e7a7cf1b597d72f354e73a3a3d1cd15dd53",
-      "git_blob_sha": "938d557310b7f36a27bd3e02957a5d75a1ff7d4d"
+      "bytes": 4130,
+      "sha256": "007217f95e50d8b4e0685943fb06e235b62a7b49dc387b6005f6a73e9796cc48",
+      "git_blob_sha": "f032820c15525fb23d937315fc9b1a1ff8554e69"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/src/download-error.ts",
@@ -26935,9 +26959,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/tests/installer.spec.ts",
-      "bytes": 12314,
-      "sha256": "090542a5c0508ddf2715fbc7f25e3f33a5d54904fe2fc02d283af3ada63569aa",
-      "git_blob_sha": "c6059e06a5f7994df647cc001568124ed4be2006"
+      "bytes": 13036,
+      "sha256": "c843b0ad9d98d92cdce6a7bc51df24a7b7907ea3f50161548500bafe693fa90e",
+      "git_blob_sha": "10c5eb3fb5b34c404a602a3cf3dd343a4e13d282"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/tests/local.e2e.ts",
@@ -26989,9 +27013,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/tests/worker.spec.ts",
-      "bytes": 25509,
-      "sha256": "3500d864a10119c8c44de2daefd045752d410ecc0c16fc01be3786b93aac034f",
-      "git_blob_sha": "5ee007e489fe112527b216f9b212407848420677"
+      "bytes": 25646,
+      "sha256": "9b1252b7c1aa0af378a0cb1addc987288eb215df8410903724f1fc98f4a359cb",
+      "git_blob_sha": "1800a8f8bfa43ccc083f67f7b8e916fe30fa894a"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/speech-to-text-sensevoice/tsconfig.json",
@@ -28855,9 +28879,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/packages/extensions/tool-cordis/src/api-catalog.ts",
-      "bytes": 599971,
-      "sha256": "f373b22fca28ff877a1aa727276dc17a16d36e7bcf51bf1bf30103a0b14f9c59",
-      "git_blob_sha": "cac34cc69229f38640b0b0e326436845481fe956"
+      "bytes": 599812,
+      "sha256": "01499d793f65b2d3e577a448ac3f955b044d3dbb8825c334daed449f855fdff9",
+      "git_blob_sha": "9720c27b3189834d0e15d3b9ac304b155babedb1"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/extensions/tool-cordis/src/config.ts",
@@ -41761,9 +41785,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/scripts/gen-doc-graphs.ts",
-      "bytes": 80074,
-      "sha256": "ecea491f99b6284059cfc446432cf942581eef32fe8ebdec4fa6bd1cd8163069",
-      "git_blob_sha": "e161b0452c07ebfe700fc51e0dee8600db4cef93"
+      "bytes": 80057,
+      "sha256": "9d8024e54b6503b660b7343312ff2c59d72bc647061e358bce5ea04e0252d58c",
+      "git_blob_sha": "c01c8cd1ab19de4c7ccf407d0679fbdac1ea6d00"
     },
     {
       "path": "upstream/DeepSeekHarness/scripts/gen-module-graph.ts",
@@ -43315,9 +43339,9 @@
     },
     {
       "path": "upstream/DeepSeekHarness/scripts/wine-windows-gates.sh",
-      "bytes": 12962,
-      "sha256": "8b2027bb88f9d4218f94d9e031c654122905fddb64e28afaa88154fee75f2692",
-      "git_blob_sha": "1ba5d259e76f46a82729a2dd889f387c32f4fdc6"
+      "bytes": 12842,
+      "sha256": "c2a3d64d1f8510af8bbeef4c05b3cd897da8b0272af43e558b00310119889d69",
+      "git_blob_sha": "e6159992a34dc9c86a1fa93d53cb509f7304b178"
     },
     {
       "path": "upstream/DeepSeekHarness/tsconfig.base.client.json",
@@ -51840,6 +51864,12 @@
       "git_blob_sha": "a9f6cf040c2449df598ec7bcc1825bb0ee32cb9c"
     },
     {
+      "path": "upstream/DeepTutor/web/.npmrc",
+      "bytes": 65,
+      "sha256": "4380e04fa3bad922cb7ca4ccbb9a66c11a256ac6589637dec0697d6b63f4c584",
+      "git_blob_sha": "2b398c3e42b0603b32f224a0a1216fbb636f1e7a"
+    },
+    {
       "path": "upstream/DeepTutor/web/.prettierignore",
       "bytes": 394,
       "sha256": "efc64ffca6ec009ea9a31e121ccc890f3a396f73c95bce4974420398c29255e1",
@@ -60343,9 +60373,9 @@
     },
     {
       "path": "upstream/OpenMAIC/README.md",
-      "bytes": 56344,
-      "sha256": "774f392b7179a95aaa023cd37f0f9f2ff41f4afc1aa72d03c1aba3215a8f3faf",
-      "git_blob_sha": "7bd0d798c983d98e89e3e4d5e89ca7449e045ffb"
+      "bytes": 56331,
+      "sha256": "3626f31a69b5fe843e499fc93932de96af15f1869cd41791fcc3cb45a5d2c901",
+      "git_blob_sha": "f01f827d5ae8b7ec7c2ee0094ad49e66ad763395"
     },
     {
       "path": "upstream/OpenMAIC/SECURITY.md",

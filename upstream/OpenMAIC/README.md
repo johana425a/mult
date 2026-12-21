@@ -329,7 +329,7 @@ cp .env.example .env.local
 docker compose up --build
 ```
 
-#### Slow-network / China build acceleration
+#### Official package sources
 
 Docker builds support two optional build arguments. Both are empty by default,
 so the standard command above keeps using the upstream Alpine and npm
@@ -346,7 +346,7 @@ With Docker Compose:
 
 ```bash
 ALPINE_MIRROR=dl-cdn.alpinelinux.org \
-NPM_REGISTRY=https://registry.npmjs.org \
+NPM_REGISTRY=https://registry.npmjs.org/ \
 docker compose up --build
 ```
 
@@ -355,7 +355,7 @@ For a direct image build:
 ```bash
 docker build \
   --build-arg ALPINE_MIRROR=dl-cdn.alpinelinux.org \
-  --build-arg NPM_REGISTRY=https://registry.npmjs.org \
+  --build-arg NPM_REGISTRY=https://registry.npmjs.org/ \
   -t openmaic:local .
 ```
 

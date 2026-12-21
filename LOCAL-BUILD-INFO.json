@@ -5,7 +5,7 @@
   "source_repository": "https://github.com/johana425a/mult",
   "source_base_commit": "aef2c257f523c12860e93092483e822e2dcc753f",
   "source_manifest": "PUBLIC-SOURCE-MANIFEST.json",
-  "source_manifest_sha256": "cba2c3e51a459a6fbfec75d104ab09d4001daef398b0eaf3ea4ba48818c8db39",
+  "source_manifest_sha256": "49af21eb87fe1198fb59ef483c9f63e9830e32ca714890434e435cf0ad279463",
   "paired_installed_version": "2026.10.19-r11.6-settings",
   "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
   "default_interface_language": "en",
