@@ -894,6 +894,10 @@ else {
     language = detectStartupLanguage();
     if (bootProblem) {
       makeWindow();
+      // No services and no tray on this path: a login autostart
+      // (--background) would otherwise leave an invisible process. The
+      // learner sees what is wrong and can quit from the window.
+      if (startInBackground) showMainWindow();
       await startStartup();
       return;
     }

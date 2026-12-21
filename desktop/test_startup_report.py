@@ -51,6 +51,9 @@ def fake_psutil(alive=None, listeners=(), names=None, commands=None):
 
     module.NoSuchProcess, module.AccessDenied, module.Process = NoSuchProcess, AccessDenied, Process
     module.STATUS_ZOMBIE = "zombie"
+    # The same surface as desktop/test_runtime.py's stand-in: without a real
+    # psutil this module is installed for the whole test session.
+    module.wait_procs = lambda procs, timeout=None: ([], [])
     module.net_connections = lambda kind="inet": [
         SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(ip="127.0.0.1", port=port), pid=pid)
         for port, pid in listeners]

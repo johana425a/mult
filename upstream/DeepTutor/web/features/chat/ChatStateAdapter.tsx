@@ -123,6 +123,8 @@ import i18n from "i18next";
 import {
   CHAT_CONTROLS_SOURCE_MARKER,
   WAITING_PERMISSION,
+  addStartWatch,
+  clearStartWatches,
   gateUserReply,
   isMirroredControlAction,
   listedTurnStatus,
@@ -132,9 +134,12 @@ import {
   regenerateTarget,
   regenerationReplaced,
   restoreDisplacedAnswer,
+  retiredStartAction,
   selectReplyBranch,
+  supersedesUnnamedStart,
   waitingVersionOf,
   type RegenerateReceipt,
+  type StartWatchHolder,
 } from "@/features/chat/model/chat-controls";
 import {
   draftAccess,
@@ -1973,11 +1978,13 @@ function waitingVersionForView(
 }
 
 /** One turn's connection and what this tab knows about that turn. */
-interface TurnRunner {
+interface TurnRunner extends StartWatchHolder {
   key: string;
   client: UnifiedTurnClient;
   replyCommand?: {
     fingerprint: string;
+    /** The question the delivery answers (pendingAskUserKeyInMessages). */
+    question?: string | null;
     commandId: string;
     /** The in-flight delivery; a second click joins it. */
     pending?: Promise<boolean> | null;
@@ -2004,6 +2011,37 @@ interface TurnRunner {
   initialKey: string;
   /** A regeneration resumed after reconnect waits for this proof. */
   checkReceipt?: RegenerateReceipt | null;
+  /** The receipt (client_submission_id) of the start this connection sent. */
+  startId?: string | null;
+  /** A newer start replaced this one before the server named its turn. The
+   *  connection only stops that turn and closes; nothing reaches the view. */
+  retired?: boolean;
+  /** The retired start's Stop has been sent. */
+  stopSent?: boolean;
+}
+
+/** How long a retired start's connection waits for its turn to be named,
+ *  stopped and finished before it simply closes. */
+const RETIRED_START_LINGER_MS = 5 * 60_000;
+
+/** A start superseded before the server named its turn: stop that turn the
+ *  moment it is named, close once it is over, and show none of it. */
+function settleRetiredStart(record: TurnRunner, event: StreamEvent): void {
+  const action = retiredStartAction(record, event);
+  if (action === "close") {
+    record.client.disconnect();
+    return;
+  }
+  if (action !== "cancel" || !event.turn_id) return;
+  record.turn = event.turn_id;
+  record.stopSent = true;
+  record.cancelId ??= newCommandId();
+  record.client.sendAwaitingAck({
+    type: "cancel_turn",
+    turn_id: event.turn_id,
+    command_id: record.cancelId,
+    protocol_version: "2.0",
+  } as unknown as ClientCommand).catch(() => false);
 }
 
 /** A subscription names the turn this connection follows from now on, so a
@@ -2047,6 +2085,8 @@ export function ChatStateAdapterProvider({
   // after a newer navigation must not select its conversation.
   const navigationRef = useRef(0);
   const runnersRef = useRef<Map<string, TurnRunner>>(new Map());
+  /** Starts superseded before they were named; closed on unmount. */
+  const retiredRunnersRef = useRef<Set<TurnRunner>>(new Set());
   const draftCounterRef = useRef(0);
   const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   // Tracks in-flight regenerate requests so we can restore the popped
@@ -2155,6 +2195,8 @@ export function ChatStateAdapterProvider({
       runtimeGeneration.current += 1;
       runnersRef.current.forEach(({ client }) => client.disconnect());
       runnersRef.current.clear();
+      retiredRunnersRef.current.forEach(({ client }) => client.disconnect());
+      retiredRunnersRef.current.clear();
       retryTimersRef.current.forEach((id) => clearTimeout(id));
       retryTimersRef.current.clear();
       resendRecheckRef.current.forEach((cancel) => cancel());
@@ -2301,6 +2343,10 @@ export function ChatStateAdapterProvider({
 
   const handleRunnerEvent = useCallback(
     (record: TurnRunner, event: StreamEvent) => {
+      if (record.retired) {
+        settleRetiredStart(record, event);
+        return;
+      }
       const effectiveKey = record.key;
       // A retired connection (its turn ended, or it was replaced) can never
       // act on a later turn. A finished socket stays open briefly for the
@@ -2326,6 +2372,8 @@ export function ChatStateAdapterProvider({
         if (record.turn && event.turn_id !== record.turn) return;
         record.turn = event.turn_id;
         record.starting = false;
+        // The start is named: its reconnect checks are over.
+        clearStartWatches(record);
         if (record.cancelOnStart && event.type !== "done") {
           requestStopRef.current?.(record, event.turn_id);
         }
@@ -2772,6 +2820,7 @@ export function ChatStateAdapterProvider({
     const key = record.key;
     const sessionId = stateRef.current.sessions[key]?.sessionId ?? null;
     runnersRef.current.delete(key);
+    clearStartWatches(record);
     record.client.disconnect();
     const stash = pendingRegenerateRef.current.get(key);
     const placement = displacedPlacementRef.current.get(key);
@@ -2813,6 +2862,31 @@ export function ChatStateAdapterProvider({
   }, [dispatch]);
   recoverInterruptedRef.current = recoverInterrupted;
 
+  /** Take a start the server has not named off this conversation. Its
+   *  connection stays open only to stop that turn once named (see
+   *  settleRetiredStart); a fresh connection carries the next start. */
+  const retireStart = useCallback((record: TurnRunner) => {
+    if (runnersRef.current.get(record.key) === record) {
+      runnersRef.current.delete(record.key);
+    }
+    record.retired = true;
+    record.starting = false;
+    record.cancelOnStart = false;
+    clearStartWatches(record);
+    if (!record.sent) {
+      // Nothing left this tab: there is no turn to stop.
+      record.client.disconnect();
+      return;
+    }
+    retiredRunnersRef.current.add(record);
+    const timerId = setTimeout(() => {
+      retryTimersRef.current.delete(timerId);
+      retiredRunnersRef.current.delete(record);
+      record.client.disconnect();
+    }, RETIRED_START_LINGER_MS);
+    retryTimersRef.current.add(timerId);
+  }, []);
+
   /** Send a start the server cannot deduplicate (a regeneration, or a start
    *  without a submission receipt) exactly once. After a reconnect, ask the
    *  server which turn owns it instead of replaying it. */
@@ -2837,10 +2911,13 @@ export function ChatStateAdapterProvider({
         };
       }
     }
+    // Removed once the turn is named or a new start begins (see
+    // clearStartWatches), so it never acts on a later start.
+    let stopWatching = () => {};
     const unsubscribe = record.client.onConnectionState((connection) => {
       if (connection !== "connected") return;
-      unsubscribe();
-      if (record.turn || record.client.cursorTurnId ||
+      stopWatching();
+      if (record.retired || record.turn || record.client.cursorTurnId ||
           runnersRef.current.get(record.key) !== record) return;
       const question = displacedPlacementRef.current.get(record.key)?.question;
       const sessionId = stateRef.current.sessions[record.key]?.sessionId;
@@ -2873,6 +2950,7 @@ export function ChatStateAdapterProvider({
         record.client.send(buildResumeTurn({ turnId, afterSeq: 0 }));
       }).catch(() => recoverInterrupted(record)).finally(() => clearTimeout(timeout));
     });
+    stopWatching = addStartWatch(record, unsubscribe);
     record.client.send(command as unknown as ClientCommand, { durable: false });
   }, [recoverInterrupted]);
 
@@ -2890,14 +2968,28 @@ export function ChatStateAdapterProvider({
       if (options.owner && runnersRef.current.get(key) !== options.owner) {
         return Promise.resolve(false);
       }
+      const type = (msg as { type?: string }).type;
+      const start = !options.awaitAck &&
+        (type === "start_turn" || type === "message" || type === "regenerate");
+      const nextStartId =
+        (msg as { client_submission_id?: unknown }).client_submission_id;
+      if (start && attempt === 0) {
+        // An earlier start the server has not named yet (Stop pressed before
+        // its SESSION, say) must not hand its turn to this one.
+        const previous = runnersRef.current.get(key);
+        if (previous && supersedesUnnamedStart(
+          previous,
+          typeof nextStartId === "string" ? nextStartId : null,
+        )) {
+          retireStart(previous);
+        }
+      }
       const runner = ensureRunner(key);
       // The transport owns reconnection and queues durable replies. Local
       // connection retries must not end this already-running turn (#1648).
       if (options.awaitAck) {
         return runner.client.sendAwaitingAck(msg as ClientCommand);
       }
-      const type = (msg as { type?: string }).type;
-      const start = type === "start_turn" || type === "message" || type === "regenerate";
       let command = msg as ClientCommand;
       followSubscribedTurn(runner, command);
       if (start && attempt === 0) {
@@ -2911,6 +3003,10 @@ export function ChatStateAdapterProvider({
         runner.cancelId = undefined;
         runner.checkReceipt = null;
         runner.sent = false;
+        runner.stopSent = false;
+        runner.startId = typeof nextStartId === "string" ? nextStartId : null;
+        // The previous start's reconnect checks must not act on this one.
+        clearStartWatches(runner);
         runner.client.setResumeState(null, 0);
       }
       // Narrow on every attempt: a selector can change while connecting.
@@ -2920,10 +3016,11 @@ export function ChatStateAdapterProvider({
         if (type === "start_turn" && submissionId) {
           // The outbox retransmits a keyed start after a reconnect. Recheck
           // its access just before that flush; never widen it.
+          let stopWatching = () => {};
           const unsubscribe = runner.client.onConnectionState((connection) => {
             if (runner.turn || runner.client.cursorTurnId ||
                 runnersRef.current.get(runner.key) !== runner) {
-              unsubscribe();
+              stopWatching();
               return;
             }
             if (connection !== "connected") return;
@@ -2933,6 +3030,7 @@ export function ChatStateAdapterProvider({
                 ? narrowStartAccess(runner.key, queued)
                 : queued);
           });
+          stopWatching = addStartWatch(runner, unsubscribe);
         }
       }
       if (start) runner.starting = true;
@@ -2974,7 +3072,7 @@ export function ChatStateAdapterProvider({
       runner.client.send(command);
       return Promise.resolve(true);
     },
-    [ensureRunner, scheduleAutoRetry, narrowStartAccess, sendOnce, dispatch],
+    [ensureRunner, retireStart, scheduleAutoRetry, narrowStartAccess, sendOnce, dispatch],
   );
 
   /** Stop a turn the server named, acknowledged and idempotent: every
@@ -3554,6 +3652,8 @@ export function ChatStateAdapterProvider({
       if (replaySnapshot && !session.sessionId && replaySnapshot.workspaceId !== undefined &&
           draftFailedSubmissionKey(replaySnapshot.workspaceId) !==
             draftFailedSubmissionKey(session.workspaceId)) {
+        // Say why nothing was sent, so Resend never looks like a dead button.
+        notify(learnerNotice("draft_other_workspace", i18n.language), { tone: "info" });
         return Promise.resolve(false);
       }
       if (!replaySnapshot) markAutoRetry(key, "retried", false);
@@ -4073,14 +4173,15 @@ export function ChatStateAdapterProvider({
         (message as Record<string, unknown>).waiting_version = gate.waitingVersion;
       }
       const runner = ensureRunner(key);
-      const fingerprint = JSON.stringify([
-        message, pendingAskUserKeyInMessages(session.messages, turnId),
-      ]);
+      const question = pendingAskUserKeyInMessages(session.messages, turnId);
+      const fingerprint = JSON.stringify([message, question]);
       // Retrying an unconfirmed answer reuses its idempotency key. The server
       // may already have accepted it even if its ACK was lost (#1648).
       // One delivery at a time: a second click joins the first, a different
       // answer waits its turn (the card re-enables when this settles).
-      if (runner.replyCommand?.pending) {
+      // A delivery for an earlier question does not hold up this one: the
+      // server already settled that question and asked the next.
+      if (runner.replyCommand?.pending && runner.replyCommand.question === question) {
         return runner.replyCommand.fingerprint === fingerprint
           ? runner.replyCommand.pending
           : refuse("stale_card");
@@ -4089,7 +4190,7 @@ export function ChatStateAdapterProvider({
         ? runner.replyCommand.commandId
         : newCommandId();
       message.command_id = commandId;
-      const delivery: NonNullable<TurnRunner["replyCommand"]> = { fingerprint, commandId };
+      const delivery: NonNullable<TurnRunner["replyCommand"]> = { fingerprint, question, commandId };
       runner.replyCommand = delivery;
       delivery.pending = sendThroughRunner(key, message, { awaitAck: true });
       try {

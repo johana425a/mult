@@ -74,7 +74,7 @@ ANCHORS = {
     "v1 one reply delivery at a time, never racing a Stop": (
         "features/chat/ChatStateAdapter.tsx",
         ['if (existingRunner?.stopping || existingRunner?.cancelOnStart) return refuse("stopping");',
-         "if (runner.replyCommand?.pending) {"]),
+         "if (runner.replyCommand?.pending && runner.replyCommand.question === question) {"]),
     "v2 control actions mirrored; changed controls survive a read": (
         "features/chat/ChatStateAdapter.tsx",
         ["if (isMirroredControlAction(action.type)) {", "const merged = mergeChangedControls(",

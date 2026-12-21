@@ -48,6 +48,8 @@ vi.mock("@/features/chat/ChatStateAdapter", () => ({
     state: chat.state,
     sendMessage: chat.sendMessage,
     submitUserReply: chat.submitUserReply,
+    // Why the last reply was refused (none here: the turn that asked is gone).
+    takeReplyRefusal: () => null,
     cancelStreamingTurn: () => undefined,
     setKBs: () => undefined,
     setLLMSelection: () => undefined,

@@ -25,6 +25,9 @@ export interface PermissionQuestionLike {
   allow_free_text?: boolean;
   allowFreeText?: boolean;
   options?: PermissionOptionLike[];
+  /** Server-only marker (ADR 0017): set by ask_user only on the Host's own
+   *  approval card, never on a question the model wrote. */
+  host_permission?: unknown;
 }
 
 export interface PermissionReview {
@@ -57,7 +60,9 @@ export function isTerminalPermission(question: { id: string }): boolean {
 
 /**
  * The general card parser trims labels and drops malformed entries. Check the
- * server's raw question list and what will actually be rendered.
+ * server's raw question list and what will actually be rendered. The raw
+ * question must carry the server's host_permission marker: the model chooses
+ * ask_user ids and labels, so those alone cannot prove a Host card.
  */
 export function permissionOptionsValid(
   raw: unknown,
@@ -67,6 +72,7 @@ export function permissionOptionsValid(
   const original = raw[0] as PermissionQuestionLike | null;
   const question = parsed[0];
   if (!original || typeof original !== "object" || original.id !== question.id ||
+      original.host_permission !== true ||
       original.multi_select || original.multiSelect || original.allow_free_text !== false ||
       original.allowFreeText || !Array.isArray(original.options)) {
     return false;

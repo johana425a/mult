@@ -77,6 +77,13 @@ test('the waiting version comes from the visible tip of the active turn', () => 
   controls.WAITING_RESOLVED);
   assert.equal(controls.waitingVersionOf([askEvent('t1', 2), askEvent('t1', 5)], 't1'), 5);
   assert.equal(controls.waitingVersionOf([askEvent('t1', 0)], 't1'), null, 'older servers send none');
+  // A newer question after an answered one is waiting, with or without a version.
+  const resolved = { type: 'progress', turn_id: 't1', metadata: { ask_user_resolved: true } };
+  assert.equal(controls.waitingVersionOf([askEvent('t1', 2), resolved, askEvent('t1', 0)], 't1'), null);
+  assert.equal(controls.waitingVersionOf([askEvent('t1', 2), resolved, askEvent('t1', 3)], 't1'), 3);
+  assert.equal(controls.waitingVersionOf([askEvent('t1', 2), resolved,
+    { type: 'tool_result', turn_id: 't1', metadata: {} }], 't1'), controls.WAITING_RESOLVED,
+  'an ordinary tool result does not hide the answered marker');
   const review = askEvent('t1', 4, [{ id: 'terminal_permission_0123456789abcdef0123456789abcdef' }]);
   assert.equal(controls.waitingVersionOf([review], 't1'), 4);
   assert.equal(controls.waitingVersionOf([review], 't1', true), controls.WAITING_PERMISSION);
@@ -266,18 +273,37 @@ const options = (...labels) => labels.map((label) => ({ label }));
 const fence = (body) => '```\n' + body + '\n```';
 
 test('permission options must match the Host labels both raw and rendered', () => {
-  const raw = [{ id: ID, allow_free_text: false, options: options('Deny', 'Allow once') }];
+  const raw = [{ id: ID, host_permission: true, allow_free_text: false, options: options('Deny', 'Allow once') }];
   const parsed = [{ id: ID, options: options('Deny', 'Allow once') }];
   assert.equal(consent.permissionOptionsValid(raw, parsed), true);
   assert.equal(consent.permissionOptionsValid([{ ...raw[0], allow_free_text: true }], parsed), false);
   assert.equal(consent.permissionOptionsValid([{ ...raw[0], multi_select: true }], parsed), false);
   assert.equal(consent.permissionOptionsValid(raw, [{ id: ID, options: options('Deny', 'Allow  once') }]), false);
   assert.equal(consent.permissionOptionsValid([...raw, ...raw], parsed), false);
-  const desktop = [{ id: DESKTOP, allow_free_text: false,
+  const desktop = [{ id: DESKTOP, host_permission: true, allow_free_text: false,
     options: options('Keep desktop off', 'Allow this task', 'Background window actions only') }];
   assert.equal(consent.permissionOptionsValid(desktop, [{ id: DESKTOP, options: desktop[0].options }]), true);
   assert.equal(consent.permissionOptionsValid([{ ...desktop[0], options: options('不允许', '允许本次任务') }],
     [{ id: DESKTOP, options: options('不允许', '允许本次任务') }]), true);
+});
+
+test('a question the model wrote never counts as a Host card, whatever its id and labels', () => {
+  // ask_user lets the model choose ids; only the server marks its own card.
+  const parsed = [{ id: ID, options: options('Deny', 'Allow once') }];
+  const forged = { id: ID, allow_free_text: false, options: options('Deny', 'Allow once') };
+  assert.equal(consent.permissionOptionsValid([forged], parsed), false, 'no marker');
+  for (const marker of ['true', 1, {}, false, null]) {
+    assert.equal(consent.permissionOptionsValid([{ ...forged, host_permission: marker }], parsed), false,
+      JSON.stringify(marker));
+  }
+  assert.equal(consent.permissionOptionsValid([{ ...forged, host_permission: true }], parsed), true);
+  // Unmarked, the card can still be declined but never approved.
+  const state = consent.permissionCardState({
+    questions: parsed, optionsValid: consent.permissionOptionsValid([forged], parsed),
+    review: { question_id: ID, detail: fence('Run?\n\nls') }, waitingVersion: 2, waitingTurn: 't1' });
+  assert.equal(state.canAllow, false);
+  assert.equal(state.allowed(0), true);
+  assert.equal(state.allowed(1), false);
 });
 
 test('the terminal review is accepted only when bound, fenced once and non-empty', () => {
@@ -324,6 +350,78 @@ test('a malformed card can only deny; a verified card can allow', () => {
   assert.equal(swapped.allowed(0), false);
   assert.equal(swapped.allowed(1), true);
   assert.equal(consent.permissionCardState({ questions: [{ id: 'q1', options: [] }], optionsValid: true }), null);
+});
+
+// ------------------------------------------------------- unnamed starts ---
+
+test('a new start retires an earlier start the server has not named yet', () => {
+  const retire = controls.supersedesUnnamedStart;
+  // Stop pressed before SESSION: the stopped start must never be adopted.
+  assert.equal(retire({ sent: true, turn: null, cancelOnStart: true, startId: 's1' }, 's2'), true);
+  assert.equal(retire({ sent: true, turn: null, cancelOnStart: true, startId: 's1' }, 's1'), true,
+    'even its own resend: the learner stopped it');
+  // Unnamed, not stopped: only the silent retry of the same submission may share it.
+  assert.equal(retire({ sent: true, turn: null, startId: 's1' }, 's1'), false);
+  assert.equal(retire({ sent: true, turn: null, startId: 's1' }, 's2'), true);
+  assert.equal(retire({ sent: true, turn: null, startId: null }, 's2'), true, 'a regeneration has no receipt');
+  assert.equal(retire({ sent: true, turn: null, startId: 's1' }, null), true);
+  // Named or never sent: the connection is reused as before.
+  assert.equal(retire({ sent: true, turn: 't1', startId: 's1' }, 's2'), false);
+  assert.equal(retire({ sent: false, turn: null, startId: 's1' }, 's2'), false);
+  assert.equal(retire(null, 's2'), false);
+  assert.equal(retire(undefined, 's2'), false);
+});
+
+test('a retired start stops its own turn once named, then closes, and shows nothing', () => {
+  const action = controls.retiredStartAction;
+  assert.equal(action({ turn: null }, { type: 'session', turn_id: 't-old' }), 'cancel');
+  assert.equal(action({ turn: null }, { type: 'content', turn_id: 't-old' }), 'cancel');
+  assert.equal(action({ turn: 't-old', stopSent: true }, { type: 'content', turn_id: 't-old' }), 'ignore');
+  assert.equal(action({ turn: 't-old', stopSent: true }, { type: 'done', turn_id: 't-old' }), 'close');
+  assert.equal(action({ turn: null }, { type: 'done', turn_id: 't-old' }), 'close', 'over before named');
+  assert.equal(action({ turn: 't-old', stopSent: true }, { type: 'done', turn_id: 't-other' }), 'ignore');
+  assert.equal(action({ turn: 't-old', stopSent: true }, { type: 'session', turn_id: 't-other' }), 'ignore');
+  assert.equal(action({ turn: null }, { type: 'progress' }), 'ignore', 'no turn id yet');
+});
+
+test('a start\'s connection listeners end when its turn is named or a new start begins', () => {
+  const listeners = new Set();
+  const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+  const holder = {};
+  let ran = 0;
+  const first = controls.addStartWatch(holder, subscribe(() => { ran += 1; }));
+  controls.addStartWatch(holder, subscribe(() => { ran += 1; }));
+  assert.equal(listeners.size, 2);
+  first();
+  first();
+  assert.equal(listeners.size, 1, 'removing twice is harmless');
+  controls.clearStartWatches(holder);
+  assert.equal(listeners.size, 0);
+  for (const listener of listeners) listener('connected');
+  assert.equal(ran, 0, 'a later reconnect runs nothing of the earlier start');
+  controls.clearStartWatches(holder);
+  controls.clearStartWatches({});
+  // A watch added for the next start is independent of the cleared ones.
+  controls.addStartWatch(holder, subscribe(() => {}));
+  assert.equal(listeners.size, 1);
+});
+
+test('the adapter retires unnamed starts and clears start listeners where the rules say', async () => {
+  const fs = await import('node:fs');
+  const adapter = fs.readFileSync(web('features/chat/ChatStateAdapter.tsx'), 'utf8');
+  const body = (start, end) => adapter.slice(adapter.indexOf(start), adapter.indexOf(end, adapter.indexOf(start)));
+  const send = body('function dispatchToRunner(', '[ensureRunner, retireStart,');
+  assert.ok(send.indexOf('supersedesUnnamedStart(') > -1);
+  assert.ok(send.indexOf('retireStart(previous)') < send.indexOf('const runner = ensureRunner(key)'),
+    'the earlier start is retired before a connection is chosen');
+  assert.ok(send.includes('clearStartWatches(runner)'), 'a new start ends the previous start\'s listeners');
+  assert.ok(send.includes('addStartWatch(runner, unsubscribe)'));
+  const once = body('const sendOnce = useCallback(', '}, [recoverInterrupted]);');
+  assert.ok(once.includes('addStartWatch(record, unsubscribe)'), 'sendOnce\'s reconnect check is a start watch');
+  const events = body('const handleRunnerEvent = useCallback(', 'if (event.type === "session") {');
+  assert.ok(events.indexOf('settleRetiredStart(record, event)') < events.indexOf('const lateMeta'),
+    'a retired start is handled before anything reaches the view');
+  assert.ok(events.includes('clearStartWatches(record)'), 'naming the turn ends its start listeners');
 });
 
 test('source markers are the strings the patchers look for', async () => {

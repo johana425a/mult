@@ -137,18 +137,19 @@ export function waitingVersionOf(
     if (event?.turn_id !== activeTurnId) continue;
     const meta = event.metadata ?? {};
     if (meta.ask_user_resolved) return WAITING_RESOLVED;
-    if (checkPermission && event.type === "tool_result") {
-      const tool = meta.tool_metadata as Record<string, unknown> | undefined;
-      const ask = tool?.ask_user as { questions?: unknown } | undefined;
-      if (Array.isArray(ask?.questions) &&
-          ask.questions.some((q) => isPermissionQuestionId((q as { id?: unknown })?.id))) {
-        return WAITING_PERMISSION;
-      }
+    if (event.type !== "tool_result") continue;
+    const tool = meta.tool_metadata as Record<string, unknown> | undefined;
+    const ask = tool?.ask_user as { questions?: unknown } | undefined;
+    const asks = Array.isArray(ask?.questions);
+    if (checkPermission && asks &&
+        (ask!.questions as unknown[]).some((q) => isPermissionQuestionId((q as { id?: unknown })?.id))) {
+      return WAITING_PERMISSION;
     }
     const version = meta.waiting_version;
-    if (event.type === "tool_result" && Number.isSafeInteger(version) && (version as number) > 0) {
-      return version as number;
-    }
+    if (Number.isSafeInteger(version) && (version as number) > 0) return version as number;
+    // A newer question without a version (an older server) is still the
+    // one waiting: never look past it to the previous question's answer.
+    if (asks) return null;
   }
   return null;
 }
@@ -344,4 +345,79 @@ export function needsSingleDelivery(command: {
   if (command.type === "regenerate") return true;
   if (command.type !== "start_turn" && command.type !== "message") return false;
   return !command.client_submission_id || command.persist_user_message === false;
+}
+
+/* --------------------------------------------------- unnamed starts --- */
+
+/** What the adapter knows about the start a connection last sent. */
+export interface UnnamedStartState {
+  /** The start actually left this tab. */
+  sent?: boolean;
+  /** The turn the server named for it (its SESSION event). */
+  turn: string | null;
+  /** Stop was pressed before the server named the turn. */
+  cancelOnStart?: boolean;
+  /** The receipt of that start (client_submission_id), when it had one. */
+  startId?: string | null;
+}
+
+/**
+ * A new start must not share a connection with an earlier start the server
+ * has not named yet: that start's SESSION would be adopted as the new turn
+ * and its answer would stream under the new message. Such a connection is
+ * retired (it still stops its own turn once named) and the new start opens a
+ * fresh one. The only start that may stay is the silent retry of the same
+ * submission: the server deduplicates it into the turn already running.
+ */
+export function supersedesUnnamedStart(
+  previous: UnnamedStartState | null | undefined,
+  nextStartId: string | null | undefined,
+): boolean {
+  if (!previous) return false;
+  if (previous.cancelOnStart) return true;
+  if (!previous.sent || previous.turn) return false;
+  return !(nextStartId && previous.startId && nextStartId === previous.startId);
+}
+
+/**
+ * What a retired start's connection does with an event: stop the turn the
+ * server names for it (unless that turn already ended), close once the turn
+ * is over, and never show anything.
+ */
+export function retiredStartAction(
+  record: { turn: string | null; stopSent?: boolean },
+  event: { type?: string; turn_id?: string | null },
+): "cancel" | "close" | "ignore" {
+  if (event.type === "done" && (!record.turn || !event.turn_id || event.turn_id === record.turn)) {
+    return "close";
+  }
+  if (!event.turn_id || record.stopSent) return "ignore";
+  if (record.turn && event.turn_id !== record.turn) return "ignore";
+  return "cancel";
+}
+
+/**
+ * Connection-state listeners that belong to one start (its reconnect check,
+ * its access re-narrowing). They end when the server names that start's turn
+ * or a new start begins, so a reused connection never runs them for a later
+ * start.
+ */
+export interface StartWatchHolder {
+  startWatches?: Set<() => void>;
+}
+
+export function addStartWatch(holder: StartWatchHolder, unsubscribe: () => void): () => void {
+  const watches = (holder.startWatches ??= new Set());
+  const remove = () => {
+    if (!watches.delete(remove)) return;
+    unsubscribe();
+  };
+  watches.add(remove);
+  return remove;
+}
+
+export function clearStartWatches(holder: StartWatchHolder): void {
+  const watches = holder.startWatches;
+  if (!watches?.size) return;
+  for (const remove of [...watches]) remove();
 }
