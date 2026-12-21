@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
-      "bytes": 14376,
-      "sha256": "7206468f05b72e1dcc774487f6677026826d0a9bc26cfa07de967ef5356c63ab",
-      "git_blob_sha": "e18101fa85e7d0aab11c31925af36296e45b03eb"
+      "bytes": 15383,
+      "sha256": "c5ec3712dc047a4bd58b8c2979a20213c45a26f7143963f40c3728c08c6f5c57",
+      "git_blob_sha": "1e72630ee2f3965501d566e55628c90c06ecd0b5"
     },
     {
       "path": ".github/workflows/windows-installer.yml",
