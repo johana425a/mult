@@ -503,7 +503,10 @@ def cmd_classroom(args) -> None:
                'elapsed_seconds': round(time.monotonic() - started, 1),
                'builder': 'pnpm run build with scripts/openmaic_runtime.py environment (CI)',
                'sharp_native_libs': sharp, 'generated_entry_modification': policy,
-               'output_roots': ['runtime/openmaic-standalone/.next/']}
+               # .next/node_modules holds Turbopack's links to external packages, so the
+               # receipt lists the compiled server/static trees plus the files beside them.
+               'output_roots': ['runtime/openmaic-standalone/.next/server/',
+                                'runtime/openmaic-standalone/.next/static/']}
     write_json(workspace / 'ci-receipts' / 'classroom.json', receipt)
     log(f'OpenMAIC {build_id}: {len(unique)} pnpm links recorded')
     pack(workspace, out / 'component-classroom.zip', list(unique.values()))
@@ -627,7 +630,7 @@ def cmd_package(args) -> None:
     tracked = harness / 'dependency-manifest.json'
     if generated.read_bytes() != tracked.read_bytes():
         log('NOTE: regenerated Harness dependency-manifest.json differs from the tracked copy:')
-        run(['git', '--no-pager', 'diff', '--no-index', '--stat', tracked, generated], check=False)
+        run(['git', '--no-pager', 'diff', '--no-index', '--ignore-cr-at-eol', '-U0', tracked, generated], check=False)
     # 4. Video renderer: production dependencies from its npm lock file.
     render = SOURCE / 'upstream/OpenMAIC/render-service'
     npm_ci(node, render, '--omit=dev')
@@ -659,7 +662,12 @@ def cmd_package(args) -> None:
     create_links(stage, links)
     for name in ('frontend', 'classroom'):
         receipt = json.loads((stage / 'ci-receipts' / (name + '.json')).read_text('utf-8'))
-        extra = ['runtime/openmaic-standalone/server.js'] if name == 'classroom' else []
+        extra = []
+        if name == 'classroom':
+            compiled = stage / 'runtime/openmaic-standalone/.next'
+            extra = ['runtime/openmaic-standalone/server.js'] + [
+                'runtime/openmaic-standalone/.next/' + entry.name for entry in os.scandir(lp(compiled))
+                if entry.is_file(follow_symlinks=False)]
         receipt['outputs'] = outputs_for(stage, receipt['output_roots'], extra)
         receipts.append(receipt)
     shutil.rmtree(stage / 'ci-receipts')
