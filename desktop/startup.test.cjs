@@ -535,7 +535,7 @@ function reportFor(fixture, index, body) {
 
 test('a failed start shows which service and port failed, the cause and one fix, never the raw error', async () => {
   let report = '';
-  const fixture = await desktopFixture({ files: { 'startup-report.json': () => report } });
+  const fixture = await desktopFixture({ systemLanguages: ['zh'], files: { 'startup-report.json': () => report } });
   assert.equal(fixture.children[0].args[6], '--attempt');
   assert.match(fixture.children[0].args[7], /^[0-9a-f]{16}$/);
   report = reportFor(fixture, 0, { reason: 'port_in_use', ok: false, services: [{ service: 'portal', port: 3791, state: 'port_in_use', holder: 'node.exe', holder_kind: 'other' }], codes: [], log: 'Traceback sk-secret C:\\Users\\me' });
@@ -556,7 +556,7 @@ test('a failed start shows which service and port failed, the cause and one fix,
 
 test('a stale report from another attempt is never shown as this failure', async () => {
   let report = '';
-  const fixture = await desktopFixture({ files: { 'startup-report.json': () => report } });
+  const fixture = await desktopFixture({ systemLanguages: ['zh'], files: { 'startup-report.json': () => report } });
   report = JSON.stringify({ version: 1, claim: fixture.children[0].args[5], attempt: 'ffffffffffffffff', reason: 'disk_full', services: [] });
   await startServices(fixture, 1);
   const [failure] = sentOn(fixture, 'deepsteam:startup-failure');
@@ -574,9 +574,20 @@ test('startup wording follows the saved app language before the Windows language
   assert.equal(sentOn(saved, 'deepsteam:startup-copy')[0].language, 'en');
 });
 
+test('startup and failure wording default to English without a supported system language', async () => {
+  for (const systemLanguages of [[], ['fr-FR', 'de-DE']]) {
+    const fixture = await desktopFixture({ systemLanguages });
+    const [copy] = sentOn(fixture, 'deepsteam:startup-copy');
+    assert.equal(copy.language, 'en');
+    assert.equal(copy.retry, 'Try again');
+    await startServices(fixture, 1);
+    assert.equal(sentOn(fixture, 'deepsteam:startup-failure')[0].title, 'The learning services could not start');
+  }
+});
+
 test('a missing Python runtime or install folder opens the calm screen instead of throwing', async () => {
   for (const [options, title] of [[{ noPython: true }, '缺少程序文件'], [{ noInstall: true }, '找不到 DeepSteam 的安装文件'], [{ readOnlyState: true }, 'DeepSteam 无法使用数据文件夹']]) {
-    const fixture = await desktopFixture(options);
+    const fixture = await desktopFixture({ ...options, systemLanguages: ['zh'] });
     await flush();
     assert.equal(fixture.children.length, 0, 'no service is started');
     assert.equal(stages(fixture).at(-1), 'error-services');
@@ -675,7 +686,7 @@ function closeEvent() { const event = { prevented: false, preventDefault() { eve
 
 test('the first close asks once, remembers "keep running", and the tray menu can change it', async () => {
   const tray = { menus: [] };
-  const fixture = await desktopFixture({ tray, closeResponse: 0 });
+  const fixture = await desktopFixture({ systemLanguages: ['zh'], tray, closeResponse: 0 });
   await startServices(fixture);
   const first = closeEvent();
   fixture.window.emit('close', first); await flush(); await flush();

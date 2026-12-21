@@ -250,9 +250,9 @@
     },
     {
       "path": "desktop/startup.test.cjs",
-      "bytes": 42477,
-      "sha256": "f90969d4e354bcb5714df7dcd894adabdcac64bd2e9b483c2cdcc6a9645840e3",
-      "git_blob_sha": "f354aee77efb0af57ac2c4ed22347a5bd0b6654d"
+      "bytes": 43116,
+      "sha256": "edc4e2c1364608bbd5cc1da2171d987a78d3910262f11a51d92e9a18ba99aae0",
+      "git_blob_sha": "1a19ea21964857295f5bccfa099a656a8b28984f"
     },
     {
       "path": "desktop/storage-migration.cjs",
