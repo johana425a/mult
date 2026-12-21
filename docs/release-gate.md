@@ -1,101 +1,61 @@
-# Regression and release acceptance
+# 回帰試験とリリースの判定手順
 
-The supported release flow now fails closed. An installer build is an
-**unreleased candidate**, even when Windows self-test succeeds. Only
-`installer/release_gate.py promote` creates a reviewed delivery directory.
-There is no skip, force, or reuse-old-success switch.
+Windows の自己診断に合格したインストーラーも、判定が完了するまでは**未公開の候補版**として扱います。配布用ディレクトリを作成する手段は `installer/release_gate.py promote` に限ります。検査の省略、強制承認、以前の合格結果の流用はできません。
 
-The gate binds one run to the exact installer/payload SHA-256, source and test
-tree, version, and run identity. Evidence expires after 24 hours. Editing source,
-tests, artifacts or evidence invalidates acceptance. Existing release folders
-are never overwritten. This is protection against accidental unverified release;
-it is not a signature or security boundary against someone editing the gate.
+各試験には、インストーラーと配布内容の SHA-256、ソースとテストの構成、バージョン、実行 ID をひも付けます。判定に使える記録の有効期間は 24 時間です。ソース、テスト、成果物、記録のいずれかが変わると判定は無効になります。既存の配布先は上書きしません。この仕組みは未検証の版を誤って配布する事故を防ぐためのものです。電子署名や判定プログラム自体の改ざん対策は別途必要です。
 
-## Required coverage
+## 必須の検査
 
-| Group | Automatic checks | Evidence boundary |
+| 対象 | 確認する内容 | 判定に使う記録と制約 |
 | --- | --- | --- |
-| Model adapters | Provider-specific tool IDs, original stream/nonstream IDs, bounded transient recovery, no retry after output, auth/error/cancel handling | Synthetic transport cases |
-| Real accounts | gpt-6.1-sol, DeepSeek Flash and DeepSeek Pro; plain answer plus read-tool-result-answer, fixed high effort | Actual configured providers; unavailable accounts fail |
-| Answers | Streaming deduplication, authoritative result, persistence filter, failures cannot become successful answers | Real application boundary, synthetic Harness responses |
-| Personalized learning | Lesson before quiz, terminal card, unsuccessful card, SQLite wrong/correct attempts and reopen, stale writers, rollback, original source images and source identity | Temporary records; never user mastery |
-| Reading and quizzes | Caption revision identity, five noncoding question types, malformed-plan repair, bounded Windows rename retry and recovery after failed rollback | Real file operations with injected faults; synthetic plans are labeled |
-| Classroom | Fresh generation-package compilation, bounded prefetch/cancel, compact pages preserving exact text/formulas/images/tables, quiz normalization/rejection, runnable interaction and stable scene identity | Actual generation code with synthetic model output; not a new full cloud classroom |
-| Workspace | Retained first paint, scope/account isolation, late response rejection | React/JSDOM |
-| Fullscreen scroll | Stable scrollport across three sizes and 21 offsets, final cue, observer cleanup, native fullscreen permission policy | Deterministic geometry, not native visual acceptance |
-| Installed candidate | Windows self-test, cold install without launch, every payload file hash, junctions, source binding | New isolated installation only |
-| Native fullscreen | Enter, scroll down/up, last cue, resize, exit, reopen, no oscillation; recording and reviewer required | Required separate native-client acceptance |
-| Gate itself | Failures, skips, no assertions, timeout, missing cases, wrong model, stale source/evidence/artifact, output collision, positive synthetic promotion | No real installer distributed by these tests |
-| Core journeys | Full reading, video, learning, classroom and file delivery UI flows; three configured models; three consecutive primary rounds including cold start and reopen | Actual product and real model calls; backend-only output is insufficient |
-| Recovery and continuous use | Eleven fault cases and at least two hours of mixed use with resource samples, artifact binding and actual actions | A sleep loop or synthetic responses cannot pass |
-| Installation lifecycle | First use, r11.4 upgrade, continued use, uninstall, reinstall and retained data on a different Windows x64 PC | Local empty-directory installation is insufficient |
-| Visible features | One shared profile for navigation and direct routes; core features cannot be disabled; retained features and manuals match tested scope | Untested peripheral features are not automatically marked usable |
+| モデル接続 | 提供元別のツール ID、ストリームの有無にかかわらず元の ID を維持すること、一時障害の再試行上限、出力後の再試行禁止、認証、エラー、中止 | 通信を模擬したテスト |
+| 実際のモデル | gpt-6.1-sol、DeepSeek Flash、DeepSeek Pro で推論強度を高に固定し、通常の回答と、読み取りツールの結果を使った回答を確認 | 設定済みのサービスを実際に呼び出す。利用できない場合は不合格 |
+| 回答 | 重複出力の除去、確定結果の採用、保存対象の選別、失敗を成功として記録しないこと | アプリの実装と模擬した Harness 応答を組み合わせる |
+| 個別学習 | 出題前の解説、完了時と失敗時のカード、正誤履歴の SQLite 保存と再読込、古い状態からの書き込み、ロールバック、原資料の画像と識別情報 | 一時データを使用し、利用者の習得度には反映しない |
+| 閲覧と小テスト | 字幕の改訂識別、プログラミングを除く 5 形式の出題、不正な計画の修正、Windows での名前変更の再試行上限、復元失敗後の回復 | 実際のファイル操作に障害を注入し、模擬計画にはその旨を明記 |
+| 授業 | 生成パッケージの再ビルド、先読みの上限と中止、本文・数式・画像・表を保った紙面調整、設問の正規化と却下、対話操作、場面 ID の維持 | 生成コードに模擬出力を入力する。クラウドでの授業全体の新規生成は別途確認 |
+| ワークスペース | 初回描画の維持、対象範囲とアカウントの分離、遅延応答の排除 | React と JSDOM を使用 |
+| 全画面スクロール | 3 種類の画面サイズと 21 か所の位置で表示領域の安定性、最後の字幕、監視処理の解放、全画面表示の許可条件を確認 | 固定した座標による試験。実機での目視確認も必要 |
+| 候補版の導入 | Windows の自己診断、起動を伴わない新規導入、全ファイルのハッシュ、ジャンクション、ソースとの対応 | 隔離した新規のインストール先を使う |
+| アプリの全画面表示 | 開始、上下のスクロール、最後の字幕、サイズ変更、解除、再表示、表示位置の振動の有無 | 実際のクライアントの録画と確認者による判定が必要 |
+| 判定処理 | 失敗、省略、検証項目がゼロ、時間切れ、項目の欠落、モデル違い、ソース・記録・成果物の失効、出力先の重複、模擬データでの配布承認 | 実際のインストーラーは配布しない |
+| 主要操作 | 閲覧、動画、学習、授業、ファイル受け渡しを 3 モデルで画面から確認。主モデルは初回起動と再読込を含めて 3 回連続で合格 | 実製品と実際のモデルを使い、画面操作の結果を記録 |
+| 障害復旧と連続使用 | 11 種類の障害と 2 時間以上の複合操作。資源使用量、対象成果物、操作内容を記録 | 待機のみの処理や模擬応答は対象外 |
+| 導入から再導入まで | 別の Windows x64 環境で初回利用、r11.4 からの更新、継続利用、削除、再導入、保存データを確認 | 同一環境の空ディレクトリへの導入だけでは不足 |
+| 公開機能 | ナビゲーションと直接アクセスで設定を共有し、主要機能の無効化を防ぐ。公開機能と説明書を試験範囲に合わせる | 未検証の周辺機能は利用確認済みとしない |
 
-No checks impose a textbook page cap or remove content to improve speed.
-Other providers receive the common adapter contract checks, but these must not
-be described as successful real calls to unconfigured accounts.
+速度改善のために教材のページ数を制限したり、内容を削除したりしません。他のモデル提供元にも共通の接続仕様を検査します。未設定のアカウントでの呼び出し成功を示すものではありません。
 
-## Background regression command
+## バックグラウンドでの回帰試験
 
-Use a source checkout and a fresh output directory outside it. Python needs the
-DeepTutor dependency versions; Node must support TypeScript stripping. Explicit
-dependency reuse selects libraries, not an older application implementation.
+ソースを取得し、その外側に新しい出力先を用意します。Python は DeepTutor が指定する依存バージョンに合わせ、Node.js は TypeScript の型を除去できる版を使います。再利用の対象は依存ライブラリに限ります。
+
+次の例では `$stage` に検証用のアプリ、`$web` にウェブの依存関係、`$generation` に授業生成パッケージ、`$output` に未使用の出力先を指定します。ソースのルートで実行してください。
 
 ```powershell
-$env:DEEPSTEAM_PYTHON_DEPENDENCIES = 'D:\staged-app\runtime\deeptutor-packages'
-$env:DEEPSTEAM_WEB_TEST_DEPENDENCIES = 'D:\web-dependencies\package.json'
-$env:DEEPSTEAM_GENERATION_DEPENDENCIES = 'D:\classroom-dependencies\packages\@openmaic\generation'
-& 'D:\staged-app\runtime\python\python.exe' -B installer\run_release_regressions.py --out 'D:\acceptance\source-check-001' --node 'D:\staged-app\runtime\node\node.exe'
+$env:DEEPSTEAM_PYTHON_DEPENDENCIES = Join-Path $stage 'runtime\deeptutor-packages'
+$env:DEEPSTEAM_WEB_TEST_DEPENDENCIES = Join-Path $web 'package.json'
+$env:DEEPSTEAM_GENERATION_DEPENDENCIES = $generation
+$python = Join-Path $stage 'runtime\python\python.exe'
+$node = Join-Path $stage 'runtime\node\node.exe'
+& $python -B installer\run_release_regressions.py --out $output --node $node
 ```
 
-The runner always recompiles the current generation sources in its fresh output
-directory. A supplied old `DEEPSTEAM_GENERATION_DIST` cannot bypass compilation.
-Every group must execute assertions and exit successfully. Logs and timings are
-retained. Selected historical review scripts alone cannot certify a release.
+現行の生成コードは毎回、新しい出力先でコンパイルします。以前の `DEEPSTEAM_GENERATION_DIST` を指定しても省略できません。全グループで検証項目を実行し、正常終了する必要があります。ログと所要時間を保存します。過去の個別の審査スクリプトだけでは配布を承認できません。
 
-## Candidate and delivery commands
+## 候補版の作成から配布まで
 
-1. Synchronize program changes into a complete staged runtime. The builder checks
-   every application source family, both Python copies, the actual desktop ASAR,
-   and complete fresh frontend/classroom build inventories. Each build receipt
-   must match source before and after compilation. Dependencies remain pinned,
-   reused dependencies; this is not a dependency-free rebuild claim.
-2. Build with `build_standalone_release.py --runtime-root <staged-app>
-   --candidate-only --source-root <checkout> --out <new-folder.candidate>`.
-   Installer self-test creates `acceptance/context.json` only on success.
-3. Run `run_release_regressions.py --run <acceptance> --out <acceptance>` with
-   the same source and dependencies. It runs all required groups.
-4. Run `accept_installed_candidate.py --run <acceptance>`. The new install is
-   retained at `<acceptance>/isolated-install`; it is not launched. Use a short
-   candidate path because the Windows installer limits target path length.
-5. Run the installed Python with `tests/release/live_models.py --source-root
-   <checkout> --runtime-root <isolated-install> --account-root <authorized-local-app>
-   --out <acceptance> --run <acceptance>`. Account grants are used locally; they
-   are not copied into the install, test profile, receipts or release.
-6. Perform native fullscreen acceptance on this candidate when desktop operation
-   is allowed. `record_native_acceptance.py` requires a recording and a completed
-   observation JSON containing the candidate `binding`, `reviewer`, `product:
-   DeepSteam`, `evidence_class: native-ui`, every step from `NATIVE_STEPS`, at
-   least 30 `samples`, and `max_scroll_drift_px` between zero and one. Do not
-   create a passing observation from browser or geometry tests.
-7. Record actual competition journeys, recovery, mixed use, feature coverage,
-   and second-PC lifecycle evidence using the cases in `competition_acceptance.py`.
-   Synthetic policy fixtures are tests of rejection rules, not product receipts.
-8. `release_gate.py check --run <acceptance>` lists every missing or failed gate.
-   `release_gate.py promote --run <acceptance> --out <new-delivery-directory>`
-   rechecks, copies and rehashes every artifact, checks again, then renames the
-   temporary output. A failed copy remains under `.unreleased-*` for diagnosis.
+1. 変更を検証用の実行環境全体に反映します。ビルダーが全系統のソース、両方の Python コピー、実際のデスクトップ用 ASAR、再ビルドした画面と授業機能の全ファイルを照合します。各ビルド記録はコンパイル前後のソースと一致する必要があります。固定した依存関係は再利用します。
+2. `build_standalone_release.py --runtime-root <staged-app> --candidate-only --source-root <checkout> --out <new-folder.candidate>` を実行します。インストーラーの自己診断に成功すると `acceptance/context.json` が生成されます。
+3. 同じソースと依存関係で `run_release_regressions.py --run <acceptance> --out <acceptance>` を実行し、必須グループをすべて検査します。
+4. `accept_installed_candidate.py --run <acceptance>` を実行します。新しい導入先 `<acceptance>/isolated-install` は起動せずに残します。Windows インストーラーのパス長制限を考慮して短いパスを使います。
+5. 導入した Python で `tests/release/live_models.py --source-root <checkout> --runtime-root <isolated-install> --account-root <authorized-local-app> --out <acceptance> --run <acceptance>` を実行します。アカウントの権限は検証環境内だけで利用し、導入先、試験用プロファイル、検証記録、配布物にはコピーしません。
+6. デスクトップ操作が許可された環境で、同じ候補版の全画面表示を検査します。`record_native_acceptance.py` には録画と観察結果の JSON が必要です。候補版の `binding`、確認者 `reviewer`、`product` に `DeepSteam`、`evidence_class` に `native-ui`、`NATIVE_STEPS` の全手順、30 件以上の `samples`、0 以上 1 以下の `max_scroll_drift_px` を記録します。ブラウザーや座標の試験結果は実機の観察記録に転用できません。
+7. `competition_acceptance.py` の項目に従い、主要操作、復旧、複合操作、機能の検査範囲、別環境での導入から再導入までを記録します。模擬データは却下条件のテスト専用です。
+8. `release_gate.py check --run <acceptance>` で未実施と不合格の項目を確認します。`release_gate.py promote --run <acceptance> --out <new-delivery-directory>` は再検査後に全成果物をコピーし、ハッシュを再計算してから最終確認を行い、一時出力の名前を変更します。コピーに失敗した場合は調査用に `.unreleased-*` を残します。
 
-If a group fails, fix it and create a fresh run. A code change also requires a
-new synchronized candidate. Source-only review ZIPs are not binary releases and
-continue to use the existing source handoff tools.
+不合格の項目を修正した後は、新しい試験を開始してください。コードを変更した場合、変更を反映した候補版も作り直します。ソース審査用の ZIP には従来のソース引き渡しツールを使います。
 
-The legacy document binary build/share commands are retired. The installed
-`release-build.cmd` requires an explicit source checkout and only builds a
-candidate. Historical one-off scripts and already delivered archives are not
-retroactively certified by this gate.
+旧文書版のバイナリ作成・共有コマンドは廃止しました。導入済みの `release-build.cmd` にはソースの取得先を明示する必要があり、作成できるのは候補版だけです。過去の単発スクリプトや配布済みのアーカイブが遡って認定されることはありません。
 
-Current desktop restrictions do not waive native acceptance. Background work
-can pass its own groups while the final release remains blocked. No software
-gate can guarantee that a remote model provider will never later return 502;
-the gate catches reproducible integration failures and verifies recovery bounds.
+デスクトップ操作に制限がある場合も実機確認は必須です。バックグラウンド試験に合格しても、残りの検査が完了するまで配布を保留します。判定では再現可能な連携障害と復旧の上限を確認します。外部のモデル提供元が将来 HTTP 502 を返す可能性は残ります。

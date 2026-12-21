@@ -15,6 +15,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_paths import node_executable
+from runtime_lifecycle import process_rows, record_child, serialized, terminate_owned
 from storage_paths import select_storage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,13 +79,16 @@ def environment() -> dict[str, str]:
     return env
 
 
-def owned_process() -> psutil.Process | None:
+def owned_process(*, strict=False) -> psutil.Process | None:
     try:
-        saved = json.loads(STATE.read_text(encoding="utf-8"))
-        process = psutil.Process(saved["pid"])
-        if abs(process.create_time() - saved["created"]) > 0.1:
+        rows = process_rows(STATE, strict=strict)
+        if not rows:
             return None
-        command = " ".join(process.cmdline()).lower()
+        saved = rows[0]
+        process = psutil.Process(saved["pid"])
+        if abs(process.create_time() - saved["created"]) > 0.01:
+            return None
+        command = [arg.lower() for arg in process.cmdline()]
         source_command = str(NEXT).lower() in command and "3793" in command
         standalone_command = str(STANDALONE / "server.js").lower() in command
         if not (source_command or standalone_command):
@@ -92,7 +96,7 @@ def owned_process() -> psutil.Process | None:
         if Path(process.exe()).resolve() != NODE.resolve():
             return None
         return process
-    except (OSError, ValueError, KeyError, psutil.Error):
+    except psutil.NoSuchProcess:
         return None
 
 
@@ -116,10 +120,10 @@ def status() -> dict:
     return result
 
 
-def start(dev: bool = False) -> dict:
-    current = status()
-    if current["running"]:
-        return current
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
+def start(dev: bool = False, *, coordinated=False) -> dict:
+    if owned_process():
+        return {"registered": True} if coordinated else status()
     with socket.socket() as check:
         try:
             check.bind(("127.0.0.1", 3793))
@@ -141,8 +145,9 @@ def start(dev: bool = False) -> dict:
          (STORAGE.logs / "openmaic.stderr.log").open("ab") as stderr:
         process = subprocess.Popen(args, cwd=cwd, env=environment(), stdout=stdout, stderr=stderr,
                                    stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
-    created = psutil.Process(process.pid).create_time()
-    STATE.write_text(json.dumps({"pid": process.pid, "created": created, "mode": mode}, indent=2), encoding="utf-8")
+    record_child(STATE, process, mode=mode)
+    if coordinated:
+        return {"registered": True}
     for _ in range(15):
         time.sleep(1)
         current = status()
@@ -153,25 +158,19 @@ def start(dev: bool = False) -> dict:
             return current
     # A zero exit status must mean a healthy service, not merely a spawned PID.
     # Stop only the verified child; do not leave an unresponsive startup behind.
-    stop()
+    _stop()
     raise RuntimeError("Classroom startup timed out. Retry after checking logs/openmaic.stderr.log; saved classrooms are retained.")
 
 
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
 def stop() -> dict:
-    process = owned_process()
+    return _stop()
+
+
+def _stop():
+    process = owned_process(strict=True)
     if process:
-        children = process.children(recursive=True)
-        for item in children + [process]:
-            try:
-                item.terminate()
-            except psutil.NoSuchProcess:
-                pass
-        _, alive = psutil.wait_procs(children + [process], timeout=5)
-        for item in alive:
-            try:
-                item.kill()
-            except psutil.NoSuchProcess:
-                pass
+        terminate_owned(process)
         STATE.unlink(missing_ok=True)
     return status()
 
@@ -197,9 +196,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["start", "stop", "status", "build"])
     parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--coordinated", action="store_true")
     options = parser.parse_args()
     try:
-        output = (start(options.dev) if options.command == "start" else stop() if options.command == "stop"
+        output = (start(options.dev, coordinated=options.coordinated) if options.command == "start" else stop() if options.command == "stop"
                   else build() if options.command == "build" else status())
         print(json.dumps(output, ensure_ascii=False, indent=2))
     except Exception as error:

@@ -504,6 +504,33 @@ async def _reject_if_args_missing(
     }
 
 
+# Backport of HKUDS/DeepTutor 636f522b4316b7be28e4ecf0e9ba470cb5672831.
+# Include the v1.7.7 assessment fields and DeepSteam's local tool bindings.
+# Adapters can still declare unrelated prefixed names such as "_id".
+RESERVED_ARGUMENT_NAMES = frozenset({
+    "_allowed_dir", "_assessment_lock", "_assessment_outcome", "_assessment_refusal",
+    "_attached_kb_names", "_bind_active_mode", "_bind_active_path", "_bind_lesson_objective",
+    "_claim_assessment_preparation", "_comment_on_grade_first", "_creation_context",
+    "_cron_in_context", "_cron_owner", "_db_path", "_end_turn_on_card", "_grade_recorded",
+    "_harness_task", "_inspected_image_hashes", "_language", "_learner_message",
+    "_mastery_path_id", "_mastery_session_mode", "_mastery_source_context",
+    "_note_document_id", "_note_read_state", "_partner_authoring_context",
+    "_partner_group_context", "_present_mastery_sources", "_profile_recorded",
+    "_requested_visualizer", "_research_registry", "_revision_request_id",
+    "_sandbox_code_workdir", "_sandbox_env", "_sandbox_internal_root", "_sandbox_mounts",
+    "_sandbox_source_dir", "_sandbox_user_id", "_sandbox_workdir", "_session_id",
+    "_solve_session_id", "_source_index", "_subagent", "_teaching_delivery", "_tool_loader",
+    "_tutoring_path_id", "_turn_id", "_visualize_context", "_visualizer_registry",
+    "_vision_supported", "_vault_path", "_working_brief", "_workspace_dir", "_workspace_id",
+    "_workspace_root",
+})
+
+
+def _drop_server_owned_args(tool_args: dict[str, Any]) -> dict[str, Any]:
+    """Only the trusted runtime can supply turn, learner and workspace bindings."""
+    return {key: value for key, value in tool_args.items() if key not in RESERVED_ARGUMENT_NAMES}
+
+
 def _prepare_tool_args(
     tool_calls: list[dict[str, Any]],
     context: UnifiedContext,
@@ -511,11 +538,7 @@ def _prepare_tool_args(
     *,
     registry: ToolLookup | None = None,
 ) -> tuple[list[tuple[str, str, dict[str, Any]]], list[dict[str, Any]]]:
-    """Bind each call's execution args, keeping the model's originals.
-
-    The originals are what a deferred re-bind starts from, so re-binding is
-    exactly as idempotent as the first bind (see :data:`PAUSE_LAST_TOOLS`).
-    """
+    """Preserve only client-owned arguments for deferred tool rebinding."""
     prepared: list[tuple[str, str, dict[str, Any]]] = []
     raw_args: list[dict[str, Any]] = []
     for tc in tool_calls:
@@ -528,6 +551,8 @@ def _prepare_tool_args(
         )
         if not isinstance(tool_args, dict):
             tool_args = {}
+        tool_args = _drop_server_owned_args(tool_args)
+        raw_args.append(dict(tool_args))
         canonical_name, resolved_args = _resolve_tool_request(registry, tool_name, tool_args)
         exec_args = (
             kwarg_augmenter(canonical_name, resolved_args, context)
@@ -535,7 +560,6 @@ def _prepare_tool_args(
             else resolved_args
         )
         prepared.append((tool_call_id, tool_name, exec_args))
-        raw_args.append(dict(tool_args))
     return prepared, raw_args
 
 

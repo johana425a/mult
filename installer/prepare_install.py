@@ -62,7 +62,10 @@ def main():
     if desktop_harness:
         required = (desktop, harness, ROOT / 'runtime/desktop/resources/app/main.cjs',
                     ROOT / 'runtime/desktop/resources/app/preload.cjs',
-                    ROOT / 'scripts/harness_runtime.py', ROOT / 'scripts/desktop_runtime.py')
+                    ROOT / 'scripts/harness_runtime.py', ROOT / 'scripts/desktop_runtime.py',
+                    ROOT / 'scripts/runtime_lifecycle.py', ROOT / 'scripts/portal_runtime.py',
+                    ROOT / 'scripts/deeptutor_runtime.py', ROOT / 'scripts/openmaic_runtime.py',
+                    ROOT / 'scripts/render_runtime.py')
         if not all(path.is_file() for path in required):
             raise RuntimeError('Desktop/Harness package is incomplete; no account login was attempted')
         node_version = subprocess.check_output([str(node), '--version'], text=True).strip()

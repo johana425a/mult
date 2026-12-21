@@ -215,7 +215,13 @@ class MasteryLoopCapability:
             # one wakes the explore_context pre-pass (see the class docstring).
             # The tutor calls this tool on its own schedule instead.
             updated = dict(kwargs)
-            updated["source_index"] = context.metadata.get("mastery_topic_source_index") or {}
+            # A mastery chat may have an attachment manifest instead of a topic
+            # manifest. Only use indices built by the server for this turn.
+            updated["source_index"] = (
+                context.metadata.get("mastery_topic_source_index")
+                or context.metadata.get("source_index")
+                or {}
+            )
             updated['_mastery_path_id'] = path_id
             return updated
         if tool_name in MASTERY_TOOL_NAMES:

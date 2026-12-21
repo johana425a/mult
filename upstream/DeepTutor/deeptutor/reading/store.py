@@ -26,7 +26,7 @@ that produced the corrupted-notebook reports.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace as dataclass_replace
 import hashlib
 import json
@@ -60,7 +60,11 @@ from deeptutor.reading.models import (
 )
 from deeptutor.services.file_io import atomic_write_text as _atomic_write
 from deeptutor.services.path_service import get_path_service
-from deeptutor.reading.directory_commit import publish as _publish_material, recover as _recover_material
+from deeptutor.reading.directory_commit import (
+    publication_lock,
+    publish as _publish_material,
+    recover as _recover_material,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +210,9 @@ class ReadingStore:
         if not db_path.is_file():
             return None
         try:
-            with sqlite3.connect(db_path, timeout=30) as conn:
+            # DeepSteam: the SQLite context manager ends a transaction but
+            # keeps the file handle open, blocking workspace moves on Windows.
+            with closing(sqlite3.connect(db_path, timeout=30)) as conn:
                 conn.row_factory = sqlite3.Row
                 return conn.execute(
                     "SELECT * FROM reading_materials WHERE material_id = ?",
@@ -248,6 +254,20 @@ class ReadingStore:
                 lock = threading.RLock()
                 self._locks[lock_id] = lock
         with lock:
+            yield
+
+    @contextmanager
+    def ingestion_lock(self, material_id: str) -> Iterator[None]:
+        """Serialize competing source revisions across request-local stores."""
+        with self._locked(material_id), publication_lock(self._dir(material_id) / UNITS_DIR):
+            yield
+
+    @contextmanager
+    def _state_lock(self, material_id: str) -> Iterator[None]:
+        # All catalog aliases carry their state in the same content directory.
+        # Keep edits available while a new transcript is being staged. Only
+        # its final state copy and swap need to wait for an in-flight edit.
+        with self._locked(material_id), publication_lock(self._dir(material_id) / ANNOTATIONS_DIR):
             yield
 
     # -- ingest -----------------------------------------------------------
@@ -667,7 +687,7 @@ class ReadingStore:
             raise ReadingError(f"{render_mode} materials require playable source bytes")
 
         display_name = (filename or "material").strip() or "material"
-        with self._locked(material_id):
+        with self.ingestion_lock(material_id):
             existing = self._load_manifest(content_id)
             material_dir = self._dir(material_id)
             stage_dir = self.root / f".{material_id}.{uuid.uuid4().hex[:8]}.staging"
@@ -738,6 +758,7 @@ class ReadingStore:
                     and self._same_revision_content(material_dir, stage_dir)):
                 shutil.rmtree(stage_dir)
                 return self.manifest(material_id)
+            archive_annotations = None
             if existing is not None and material_dir.is_dir():
                 previous_revisions = material_dir / REVISIONS_DIR
                 if previous_revisions.is_dir():
@@ -757,29 +778,21 @@ class ReadingStore:
                         source_dir = material_dir / dirname
                         if source_dir.is_dir():
                             shutil.copytree(source_dir, revision_dir / dirname)
-                    # Preserve the pre-migration annotations alongside the
-                    # old revision so the previous state survives for audit.
-                    annotations_state = material_dir / ANNOTATIONS_DIR
-                    if annotations_state.is_dir():
-                        shutil.copytree(annotations_state, revision_dir / ANNOTATIONS_DIR)
-            for state_name in (ANNOTATIONS_NAME, POSITION_NAME):
-                source_state = material_dir / state_name
-                if source_state.is_file():
-                    shutil.copy2(source_state, stage_dir / state_name)
-            for state_dir in (ANNOTATIONS_DIR, POSITIONS_DIR, BOOKMARKS_DIR):
-                source_state_dir = material_dir / state_dir
-                if source_state_dir.is_dir():
-                    shutil.copytree(
-                        source_state_dir,
-                        stage_dir / state_dir,
-                        dirs_exist_ok=True,
-                    )
-            # Re-anchor selectors against the new revision's text while the
-            # material directory is still staged. A failure here leaves the
-            # original annotations untouched and the swap still proceeds.
-            if existing is not None:
-                self._reanchor_annotations(stage_dir, manifest.revision)
-            _publish_material(material_dir, stage_dir, backup_dir)
+                    archive_annotations = revision_dir / ANNOTATIONS_DIR
+            with self._state_lock(material_id):
+                if archive_annotations is not None and (material_dir / ANNOTATIONS_DIR).is_dir():
+                    shutil.copytree(material_dir / ANNOTATIONS_DIR, archive_annotations)
+                for state_name in (ANNOTATIONS_NAME, POSITION_NAME):
+                    source_state = material_dir / state_name
+                    if source_state.is_file():
+                        shutil.copy2(source_state, stage_dir / state_name)
+                for state_dir in (ANNOTATIONS_DIR, POSITIONS_DIR, BOOKMARKS_DIR):
+                    source_state_dir = material_dir / state_dir
+                    if source_state_dir.is_dir():
+                        shutil.copytree(source_state_dir, stage_dir / state_dir, dirs_exist_ok=True)
+                if existing is not None:
+                    self._reanchor_annotations(stage_dir, manifest.revision, clean_units)
+                _publish_material(material_dir, stage_dir, backup_dir)
             return self.manifest(material_id)
 
     @staticmethod
@@ -886,8 +899,9 @@ class ReadingStore:
         resolved_id = self._validate_id(material_id)
         with self._locked(resolved_id):
             material_dir = self._dir(resolved_id)
-            _recover_material(material_dir)
-            data = _read_json(material_dir / MANIFEST_NAME)
+            with publication_lock(material_dir):
+                _recover_material(material_dir)
+                data = _read_json(material_dir / MANIFEST_NAME)
         if not isinstance(data, dict):
             return None
         manifest = MaterialManifest.from_dict(data)
@@ -1078,6 +1092,19 @@ class ReadingStore:
     def iter_units(self, material_id: str) -> Iterator[tuple[int, str]]:
         """Stream every unit in order — for search and export."""
         manifest = self.manifest(material_id)
+        if manifest.render_mode in {"video", "audio"} and manifest.unit == "segment":
+            # DeepSteam captions can have 20,000 timed units. Resolve the
+            # catalog alias and manifest once, not four SQLite opens per cue.
+            directory = self._dir(material_id)
+            for locator in range(1, manifest.unit_count + 1):
+                try:
+                    text = self._unit_file(directory, locator).read_text(encoding="utf-8")
+                except FileNotFoundError:
+                    text = ""  # Keep the single-unit read contract.
+                except OSError as exc:
+                    raise ReadingError(f"could not read segment {locator} ({exc})") from exc
+                yield locator, text
+            return
         for locator in range(1, manifest.unit_count + 1):
             yield locator, self.unit_text(material_id, locator)
 
@@ -1188,18 +1215,18 @@ class ReadingStore:
 
     def save_position(self, material_id: str, position: ReadingPosition) -> ReadingPosition:
         """Validate and atomically persist a material viewport."""
-        manifest = self.manifest(material_id)
-        if not 1 <= position.locator <= manifest.unit_count:
-            raise ReadingError(
-                f"{manifest.unit} {position.locator} is out of range — "
-                f"this material has {manifest.unit_count}."
-            )
         if len(position.source_anchor) > 4096:
             raise ReadingError("source anchor is too long")
         if not 0.0 <= position.percentage <= 1.0:
             raise ReadingError("position percentage must be between 0 and 1")
-        stored = dataclass_replace(position, updated_at=time.time())
-        with self._locked(material_id):
+        with self._state_lock(material_id):
+            manifest = self.manifest(material_id)
+            if not 1 <= position.locator <= manifest.unit_count:
+                raise ReadingError(
+                    f"{manifest.unit} {position.locator} is out of range — "
+                    f"this material has {manifest.unit_count}."
+                )
+            stored = dataclass_replace(position, updated_at=time.time())
             _atomic_write(
                 self._state_path(material_id, POSITIONS_DIR),
                 json.dumps(stored.to_dict(), ensure_ascii=False, indent=2),
@@ -1322,6 +1349,7 @@ class ReadingStore:
         self,
         stage_dir: Path,
         new_revision: int,
+        staged_units: Sequence[str] | None = None,
     ) -> None:
         """Re-anchor selectors after a revision upgrade.
 
@@ -1339,7 +1367,14 @@ class ReadingStore:
 
         new_unit_texts: dict[int, str] = {}
         units_dir = stage_dir / UNITS_DIR
-        if units_dir.is_dir():
+        if staged_units is not None:
+            # Match write_text's platform translation, then read_text's
+            # universal newlines, including cues with embedded line breaks.
+            new_unit_texts = {
+                index: text.replace("\n", os.linesep).replace("\r\n", "\n").replace("\r", "\n")
+                for index, text in enumerate(staged_units, 1)
+            }
+        elif units_dir.is_dir():
             for unit_file in sorted(units_dir.iterdir()):
                 if unit_file.suffix == ".txt":
                     locator = int(unit_file.stem)
@@ -1425,6 +1460,12 @@ class ReadingStore:
         Read-modify-write under the material lock, so two rapid highlights from
         the same reader cannot clobber each other.
         """
+        if self.manifest(material_id).render_mode in {"video", "audio"}:
+            with self._state_lock(material_id):
+                return self._save_annotation(material_id, annotation)
+        return self._save_annotation(material_id, annotation)
+
+    def _save_annotation(self, material_id: str, annotation: Annotation) -> Annotation:
         manifest = self.manifest(material_id)
         if not 1 <= annotation.locator <= manifest.unit_count:
             raise ReadingError(
@@ -1550,16 +1591,16 @@ class ReadingStore:
         when the page is already bookmarked is the existing bookmark, not a
         second identical row in the list.
         """
-        manifest = self.manifest(material_id)
         target = int(locator)
-        if not 1 <= target <= manifest.unit_count:
-            raise ReadingError(
-                f"{manifest.unit} {target} is out of range — "
-                f"this material has {manifest.unit_count}."
-            )
         trimmed = str(label or "").strip()[:200]
         anchor_value = str(source_anchor or "")[:4096]
-        with self._locked(material_id):
+        with self._state_lock(material_id):
+            manifest = self.manifest(material_id)
+            if not 1 <= target <= manifest.unit_count:
+                raise ReadingError(
+                    f"{manifest.unit} {target} is out of range — "
+                    f"this material has {manifest.unit_count}."
+                )
             existing = self.bookmarks(material_id)
             for row in existing:
                 if row.locator == target:
@@ -1583,7 +1624,7 @@ class ReadingStore:
         target = str(bookmark_id or "").strip()
         if not target:
             return False
-        with self._locked(material_id):
+        with self._state_lock(material_id):
             existing = self.bookmarks(material_id)
             remaining = [row for row in existing if row.bookmark_id != target]
             if len(remaining) == len(existing):
@@ -1602,7 +1643,7 @@ class ReadingStore:
         target = str(annotation_id or "").strip()
         if not target:
             return False
-        with self._locked(material_id):
+        with self._state_lock(material_id):
             existing = self.annotations(material_id)
             remaining = [row for row in existing if row.annotation_id != target]
             if len(remaining) == len(existing):

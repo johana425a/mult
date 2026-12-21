@@ -1,27 +1,17 @@
-# DeepSteam source and portable distribution
+# DeepSteam のソースコードとポータブル版
 
-Current source version: `2026.10.17-r11-harness-core`.
+**GitHub から取得できる ZIP にはソースコードが入っています。** 展開しただけでは DeepSteam を起動できません。Python と Node.js の実行環境、ネイティブライブラリ、ビルド済みの画面表示用ファイル、文書解析用の追加モデルは含まれていません。今回のソース公開によって、以前に配布したインストーラーやポータブル版が更新されることはありません。
 
-The GitHub **Download ZIP** button downloads source code. It does not produce a
-ready-to-run portable application and does not include Python/Node runtimes,
-native dependencies, built frontend assets or optional document model weights.
+## Windows で利用する場合
 
-A separately packaged Windows distribution must include its matching installer,
-payload and dependency notices. Its bundled runtime can avoid requiring a separate
-Python/Node installation, but users still configure their own model connection.
-Application and platform credentials are never copied from the publisher.
+実行環境を同梱した配布版では、通常は Python や Node.js を別途導入する必要はありません。起動後にご自身のモデル接続を設定してください。アプリや外部サービスの認証情報は配布物に含まれません。
 
-The root portable setup/start/stop helpers are retained source for a fully staged
-distribution. Do not run them expecting a plain source checkout to become a complete
-installation. Runtime dependency links and integrity manifests must be regenerated
-from the actual payload; historical file/link counts are not current guarantees.
+インストール済みのアプリを更新または削除する場合は、インストーラーが提供する手順を使ってください。利用者が明示的に削除を選ばない限り、ユーザーデータは保持されます。
 
-This update publishes source and records only. It does not replace previously
-distributed installer/portable archives. See [release notes](RELEASE.md),
-[user/source guide](GUIDE.md), [validation](docs/validation.md), and
-[build coverage](docs/source-provenance.md) before building or sharing a binary.
+## 配布物を作成する場合
 
-Keep user-selected accounts, documents, workspaces, chat history and learning
-records outside a public program payload. Use the installer-owned upgrade and
-uninstall flows for an installed copy, preserving user data unless its owner
-explicitly selects removal.
+リポジトリ直下の `Setup-DeepSteam-Portable.ps1`、`Start-DeepSteam.cmd`、`Stop-DeepSteam.cmd` は、実行環境と必要なファイルを配置済みの配布版で使うスクリプトです。ソースコードだけの状態で実行しても、必要な構成要素はそろいません。
+
+1. [リリースノート](RELEASE.md)、[利用・開発ガイド](GUIDE.md)、[ソースの由来・収録範囲](docs/source-provenance.md)で、ビルドに必要なものと再現できる範囲を確認します。
+2. Windows のインストーラーには、同じ版のデータファイルと依存ライブラリのライセンス表示を添付します。アカウント情報、文書、ワークスペース、会話履歴、学習記録は配布物から除外してください。
+3. 配布するファイルに合わせて実行時の依存関係を示すリンクと整合性確認用のマニフェストを再生成します。ファイル数やリンク数は版によって変わります。[検証手順](docs/validation.md)に従い、完成した配布物を検証してください。

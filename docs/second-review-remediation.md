@@ -1,100 +1,52 @@
-# r11.3 second architecture review remediation
+# r11.3 アーキテクチャ審査への対応（第 2 回）
 
-The existing five-entry Harness execution architecture is retained. This revision
-addresses the ten concrete remaining findings in the user-supplied second review
-of commit `90282a2f9f237efec1d97e8838e829eb9d1062f3`. The review file SHA-256 is
-`492fb780d73aabc1d20f228ce3218e0346c604335622e6083fc9488d6becc6a4`.
-The report's accompanying independent evidence archive was not supplied locally;
-the checks described here were run separately on Windows.
+5 つの入口から Harness を使う構成を維持し、コミット `90282a2f9f237efec1d97e8838e829eb9d1062f3` に対する第 2 回審査で残った 10 件に対応しました。審査文書の SHA-256 は `492fb780d73aabc1d20f228ce3218e0346c604335622e6083fc9488d6becc6a4` です。審査に付随する独立検証のアーカイブは入手できなかったため、ここに記した試験は Windows で別途実施しました。
 
-| Finding | Implemented behavior | Verified boundary |
+| 指摘 | 対応 | 検証範囲 |
 | --- | --- | --- |
-| T1: cancellation survives restart | Persist cancel intent and parent cancellation; reject rebind/resume of cancelled tasks; repeated cancellation of an older task does not cancel a newer turn sharing its session. | Queued, running, cancelling, failed and interrupted fixtures, legacy parents, restart and retry. Completed side effects are not undone. |
-| O7: child questions reach the original interface | A child without native question tools can return `request_parent_input`; the parent publishes the envelope through `ask_user` or `cue_user`. Old generic questions are transferred and their hidden waiters cancelled without fabricated answers. | Adapter checks cover both surfaces, multiple questions, repeated HTTP callbacks and reconnect. Actual model checks separately exercise native question events. |
-| N1: record operation identity | Record receipts include owner, workspace, task, agent and call, with argument fingerprints. Legacy identities are conversation scoped. | Same-call IDs across different tasks remain distinct; exact retries reuse records; conflicting arguments fail; archive/summary/mastery remain separate. |
-| L1: cold ledger concurrency | Single-flight loading and serialized complete read/modify/write operations. | Concurrent 2, 10 and 100-source cold starts preserve all sources after reopening. |
-| L2: extraction-version evidence | Source keys bind owner, scope, source ID, revision and SHA. Prior evidence remains archived and is excluded from current completeness. | Same bytes with a changed extraction revision cannot inherit completion or summaries. |
-| T2: source binding on recovery | Freeze current material/source and workspace-grant identity, recheck native teaching calls, and reject changed snapshots on rebind. | Same-snapshot connection changes work; source revisions, changed source lists and changed/revoked grants fail. |
-| U1: protected upgrade paths | Validate change/protection/journal overlap before staging and before target writes; validate results before success status. | Equal, ancestor, descendant and case/separator variants; changed protected bytes; real process-death recovery. |
-| R1: credential log handling | Redact entire credential header values, structured nested fields and known command arguments. | Synthetic multi-cookie and authorization fields in successful/failed checks and command logs. Arbitrary unknown secrets in free text are not claimed detectable. |
-| G1: artifact acceptance | Require nonblank, case-owned source markers and format parsers. HTTP acceptance requires independently received bytes and a corresponding HTTP receipt. | Empty/blank/wrong markers, wrong bytes, same source/download file and incomplete manifests are rejected. Local-only verification is labeled separately. |
-| G2: complete-suite acceptance | Each run has one source fingerprint/toolchain/run ID and unique logs; selected checks never certify the full expected suite. Source changes during a run invalidate acceptance. | Missing, duplicate, unknown, mixed-run, mixed-source, skipped and failed cases cannot produce full acceptance. |
+| T1 再起動後の中止状態 | 中止要求と親タスクの中止を保存し、中止済みタスクの再接続と再開を拒否する。古いタスクの中止を繰り返しても同一セッションの新しいターンには影響させない | 待機中、実行中、中止処理中、失敗、中断の各状態、旧形式の親、再起動と再試行。完了した操作の効果は元に戻らない |
+| O7 子タスクからの質問 | 質問ツールのない子は `request_parent_input` を返し、親が `ask_user` または `cue_user` を介して元の画面に質問を届ける。旧形式の質問を引き継ぎ、回答を捏造せずに裏での待機を解除する | 両方の画面、複数の質問、HTTP コールバックの重複、再接続。アプリ側の質問イベントは実際のモデルでも別途検査 |
+| N1 記録操作の識別 | 操作記録に所有者、ワークスペース、タスク、エージェント、呼び出し、引数の識別用ハッシュを含める。旧形式の ID は会話単位で扱う | タスクが違えば同じ呼び出し ID を区別し、同じ要求の再試行では記録を再利用する。引数の競合は拒否。会話の保存、要約、習得度は個別に管理 |
+| L1 初回読み込み時の競合 | 同時に発生した初回読み込みを 1 回にまとめ、読み取りから変更、書き込みまでを直列化する | 2 件、10 件、100 件の資料を同時に開き、再読込後もすべての資料が残ることを確認 |
+| L2 抽出処理の版管理 | 資料のキーに所有者、対象範囲、資料 ID、版、SHA を含める。以前の記録を保存しつつ、現行版の処理率から除外する | 元のバイト列が同じでも抽出処理の版が変われば完了状態や要約を引き継がない |
+| T2 復旧時の資料の照合 | 対象教材、出典、ワークスペースの権限を固定し、授業の呼び出し時に再確認する。再接続時に状態が変わっていれば拒否する | 同じ状態での接続変更は許可。資料の改訂、参照一覧の変更、権限の変更と失効は拒否 |
+| U1 更新時の保護パス | 変更先、保護対象、処理記録の重複を事前準備と書き込みの直前に検査する。成功を記録する前に変更結果を検証する | 完全一致、親子関係、大文字・小文字や区切り文字の差、保護対象の改変、プロセス強制終了後の復旧 |
+| R1 認証情報のログ対策 | 認証ヘッダーの値全体、入れ子のフィールド、既知のコマンド引数を伏せる | 成功時と失敗時の検査記録やコマンドログで、複数の Cookie と認証情報を模擬。自由記述に含まれる未知の秘密情報をすべて検出できる保証はない |
+| G1 成果物の合否判定 | ケース固有の空白でない出典マーカーと形式別の解析を必須とする。HTTP 試験では独立に受信したバイト列と対応する HTTP 記録を照合する | 空、空白だけ、誤った出典、内容違い、元ファイルと取得ファイルに同じパスを指定した場合、不完全な一覧は不合格。ローカル検査は別に表示 |
+| G2 全試験の合否判定 | 1 回の実行にソースの識別用ハッシュ、ツール一式、実行 ID、固有ログをひも付ける。実行中にソースが変われば結果を無効にする | 欠落、重複、未定義、別実行や別ソースの混入、省略、失敗がある場合や、選択した項目だけでの全体合格は認めない |
 
-## Additional findings from actual model checks
+## 実際のモデルで見つかった追加の問題
 
-The first real learning-record test caught an omitted gateway allowlist field:
-the record tool supplied its new operation identity but the intermediate gateway
-rejected it. The route now forwards that authenticated field, with a test of the
-actual request parser and route function that also rejects unknown fields. The
-failed real run is retained and is not relabeled successful because its chat
-turn ended normally.
+学習記録の初回試験では、新しい操作 ID がゲートウェイの許可リストに含まれておらず、記録ツールの要求が拒否されました。認証済みのフィールドを転送するよう修正し、実際の要求解析と経路処理を通して未知のフィールドを拒否できることも確認しました。会話は正常に終わりましたが、記録の試験は失敗として残しました。
 
-A transient preflight failure for `todo_write` was misleadingly described as a
-protected-path denial. The original cause was discarded by the old catch and
-cannot be reconstructed. Non-path preflight failures now retain their actual
-sanitized code/message. A successful later call does not prove every possible
-transient service error has been eliminated.
+`todo_write` の事前検査で一時的な障害が発生した際、保護パスへのアクセス拒否と誤って表示されました。旧処理が元の例外を破棄していたため、原因の復元はできません。修正後は、パス以外の障害について、機密情報を除いた実際のエラーコードとメッセージを保持します。後続の呼び出しは成功しましたが、一時的なサービス障害は引き続き起こり得ます。
 
-## Evidence and limits
+## 当時の試験結果と制約
 
-The final fixed-source run `5f50e1f81e174c7ca3453d8281be8ede` passed all eleven
-expected groups in 252.537 seconds (sum of group wall times), with source
-fingerprint `1a906a6756d234b87fdfe6a68e28b7fb6cd9cb07635429d9e22f4317e757c88b`.
-An earlier run rejected its total result when files changed during execution.
-The production OpenMAIC build completed in 351.047 seconds, build ID
-`dryxwUSkkn1IOtHk46iU8`.
+修正後の実行 `5f50e1f81e174c7ca3453d8281be8ede` は、予定した 11 グループすべてに合格しました。各グループの経過時間の合計は 252.537 秒、ソースの識別用ハッシュは `1a906a6756d234b87fdfe6a68e28b7fb6cd9cb07635429d9e22f4317e757c88b` です。先行試験では途中でファイルが変わったため、総合判定を無効としました。OpenMAIC の本番ビルドには 351.047 秒かかり、ビルド ID は `dryxwUSkkn1IOtHk46iU8` でした。
 
-Actual checks used the configured GPT-6.1-Sol model with high reasoning through
-the installed entry adapters. They did not use a fixture model or operate the
-desktop interface. Times below are single-run endpoint wall times, not latency
-guarantees.
+以下の試験では、導入済みの各入口から GPT-6.1-Sol を高い推論強度で呼び出しました。デスクトップ画面は操作していません。時間は各経路で 1 回ずつ測定した値で、応答時間を保証するものではありません。
 
-| Entry and action | Actual outcome | Seconds |
+| 入口と操作 | 実際の結果 | 秒 |
 | --- | --- | ---: |
-| Chat: MD, Word and PDF | All three files generated, parsed and independently downloaded | 178.612 |
-| Chat: edit the same Word | New version delivered; old download still has its original bytes | 55.863 |
-| Chat: task list | Two actual calls changed one item from in-progress to completed | 32.035 |
-| Learning: first summary after gateway fix | Saved and read back | 33.372 |
-| Learning: second distinct summary | Saved under a different record identity | 56.326 |
-| Learning: after service restart | Read both, append once to the first, second unchanged | 47.632 |
-| Reading: 30 Bilibili subtitle segments | Two source pages read; source-grounded MD delivered and downloaded | 288.348 |
-| Workbench: ask and answer | Native question event; answer after service restart | 66.850 + 10.628 |
-| Classroom: teacher question and answer | Child request transferred through native cue; answer after service restart | 107.088 + 44.241 |
+| チャットで MD、Word、PDF を生成 | 3 ファイルを生成、解析し、それぞれダウンロード | 178.612 |
+| 同じ Word を編集 | 新しい版を取得し、旧リンクは元の内容を維持 | 55.863 |
+| チャットでタスクを管理 | 2 回の呼び出しで 1 項目を進行中から完了へ変更 | 32.035 |
+| ゲートウェイ修正後の最初の学習要約 | 保存して再読込 | 33.372 |
+| 2 件目の学習要約 | 別の記録 ID で保存 | 56.326 |
+| サービス再起動後の学習記録 | 両方を読み、最初の記録に 1 回追記。2 件目は維持 | 47.632 |
+| 閲覧画面で Bilibili の字幕 30 区間を参照 | 2 ページに分けて取得し、出典に基づく MD を生成してダウンロード | 288.348 |
+| 作業画面での質問と回答 | アプリの質問イベントを確認し、サービス再起動後に回答 | 66.850 ＋ 10.628 |
+| 授業での教師の質問と回答 | 子の要求をアプリの通知経由で伝え、サービス再起動後に回答 | 107.088 ＋ 44.241 |
 
-Five actual HTTP file downloads passed independent byte/hash and format checks.
-The original Word has a heading, two-column table, bullets and a PAGE footer.
-The Chinese PDF text and rendered first page were checked. The reading document
-uses the first and last returned segment start times; an unavailable last-segment
-end time was not invented. Learning records retain `mastery_asserted: false`.
-The initial learning run took 103.027 seconds and failed record acceptance before
-the gateway patch; its normal conversational completion is not a success result.
+HTTP 経由の実際のダウンロード 5 件が独立したバイト列、ハッシュ、形式の検査に合格しました。元の Word には見出し、2 列の表、箇条書き、PAGE フィールド付きのフッターがあります。PDF のテキストと 1 ページ目の描画も確認しました。閲覧資料には最初と最後に取得した区間の開始時刻を使い、取得できなかった最終区間の終了時刻は補っていません。学習記録の `mastery_asserted` は `false` のままです。ゲートウェイ修正前の初回試験は 103.027 秒で会話を終了しましたが、記録の判定は不合格でした。
 
-The local r11.3 activation and subsequent three-file gateway/diagnostic update
-passed byte checks, preserved eleven data roots, checked six HTTP services and
-validated the installed uninstall entry. Native desktop process sets were
-unchanged during each activation. Only managed backend services were restarted.
+r11.3 の適用時と、その後のゲートウェイ・診断関連 3 ファイルの更新時に、バイト列の一致、11 か所のデータ保護、6 件の HTTP サービス、アンインストール登録を確認しました。再起動したのは管理対象のバックエンドサービスだけで、デスクトップのプロセス構成は変わっていません。
 
-The Windows suite uses deterministic model decisions with actual filesystem,
-subprocess and persistence operations. Its eleven groups are distinct from the
-configured-model HTTP/WebSocket/SSE acceptance. Additional isolated checks use
-a 420-character Chinese/space path, an exclusive Windows file lock and a real
-junction escaping the target root. C# checks terminate the process at six
-ownership-refresh points and exercise six disposable uninstall cases.
+Windows の 11 グループはモデルの判断を固定し、実際のファイル操作、子プロセス、永続化を使う試験です。設定済みモデルによる HTTP、WebSocket、SSE の受け入れ試験とは別に集計しました。追加の隔離試験では、非 ASCII 文字と空白を含む 420 文字のパス、Windows の排他的ファイルロック、対象ルート外を指す実際のジャンクションを使いました。C# の検査では、所有権を更新する 6 か所でプロセスを終了し、使い捨ての環境で 6 件の削除試験を行いました。
 
-The production OpenMAIC build includes its real build TypeScript check. The
-installer/uninstaller retains the current dark palette, Chinese labels and gold
-particle icon. A rollback transaction verifies installed file/tree hashes and
-eleven protected data roots; ownership refresh and the installed uninstall entry
-are checked. The native client is not restarted or controlled.
+OpenMAIC の本番ビルドには TypeScript の型検査を含めました。インストーラーとアンインストーラーの暗色の配色、既存の表示ラベル、金色の粒子を使ったアイコンを維持しました。ロールバック処理でファイルとディレクトリのハッシュ、11 か所の保護対象、所有権の更新、削除用の登録を確認しました。
 
-Measured outcomes and their exact tested source fingerprint are in
-`reports/r11/second-review-acceptance.json`. Private raw events, receipt files,
-account material and downloads are retained locally, not published. The public
-source snapshot may include subsequent documentation and manifest changes; its
-production-source byte/canonical hashes are paired separately with installed
-outputs. The complete native installer has not been rebuilt from a clean checkout.
+[第 2 回審査の試験報告](../reports/r11/second-review-acceptance.json)に当時の測定値と対象ソースの識別用ハッシュを記載しています。生のイベント、処理記録、アカウント情報、取得ファイルは公開対象外です。公開ソースにはその後の文書や一覧の更新が含まれる場合があります。実装部分については実バイト列と正規化後のハッシュを導入済みの出力と別途照合しています。新規に取得したソースからのインストーラー全体の再構築は未確認です。
 
-This work does not certify unrestricted self-repair, arbitrary Skill directory
-crash recovery, multi-account OS isolation, every model provider, full textbook
-understanding, or long unattended operation. The real user installation was not
-uninstalled. No desktop or removable-drive distribution archive was replaced.
+任意の自動修復やスキルディレクトリの障害復旧、複数アカウント間の OS レベルの分離、すべてのモデル提供元、教材全体の理解、長時間の無人運転は保証範囲外です。運用中のアプリを削除したり、デスクトップ用や外部記憶媒体用の配布アーカイブを置き換えたりしていません。

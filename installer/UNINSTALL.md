@@ -1,74 +1,44 @@
-# Uninstalling DeepSteam and preserving data
+# DeepSteam のアンインストールとデータの保護
 
-Open **Settings > General > Uninstall DeepSteam** to display the confirmation
-window. Opening or canceling that window does not stop the main application or
-delete files. The window displays the version, location, and retention options.
+「設定」→「一般」→「DeepSteam をアンインストール」を選ぶと、バージョン、インストール先、データの保持方法を確認する画面が開きます。この画面を開いたりキャンセルしたりするだけで、アプリが終了したりファイルが削除されたりすることはありません。
 
-The **DeepSteam Learning Agent** entry in Windows **Installed apps**, the
-**Uninstall DeepSteam** shortcut in the installation-specific Start menu folder,
-and **Uninstall-DeepSteam.exe** open the same confirmation window. Administrator
-privileges and the original `.payload.dat` are not required.
+次のいずれからも同じ確認画面が開きます。管理者権限と元の `.payload.dat` は不要です。
 
-Confirming uninstall first closes the desktop and background services belonging
-to this installation, then removes registered program files that have not been
-modified. It never stops unrelated programs by port number.
+- Windows の「インストールされているアプリ」にある「DeepSteam Learning Agent」
+- スタートメニューのインストール先ごとのフォルダーにある「DeepSteam をアンインストール」
+- インストール先の `Uninstall-DeepSteam.exe`
 
-Learning records, model connections, imported files, and registered workspaces
-are preserved by default. The entire installation directory is not recursively
-deleted: new user files, modified program files, and unregistered directories
-remain. Reinstall into a new program folder and reconnect preserved data.
+アンインストールを確定すると、このインストールに属するデスクトップアプリとバックグラウンドサービスを終了し、登録済みのプログラムファイルのうち変更されていないものを削除します。ポート番号だけで無関係のプログラムを停止することはありません。
 
-**Also remove application records, settings, and cache** is unchecked by default.
-Selecting it removes only application data that can be safely identified. Imported
-files and workspaces registered through Harness or the native learning service
-remain protected. An overlapping data directory may be retained in full.
+## 保持されるデータ
 
-An external `DeepSteam-Data` directory is eligible for optional cleanup only when
-this installation explicitly bound it and its ownership marker matches. Data
-owned by another installation and unrelated directories are not automatically
-removed or taken over.
+初期設定では、学習記録、モデルの接続設定、取り込んだファイル、登録済みのワークスペースを保持します。インストール先を一括削除せず、新たに作成したファイル、変更されたプログラムファイル、未登録のディレクトリを残します。再インストール時は新しいプログラムフォルダーを指定し、保存済みのデータに再接続してください。
 
-Running processes, persistent file locks, altered manifests, unknown workspace
-registrations, and linked paths can prevent removal. The application reports the
-remaining items and preserves its retry entry. Close the programs using those
-files, then retry. Incomplete uninstallation is never reported as complete.
+「アプリの記録、設定、キャッシュも削除する」は初期状態ではオフです。選択しても、安全に特定できるアプリのデータだけを削除します。取り込んだファイルや、Harness または学習サービスに登録したワークスペースは保護されます。保存先が重なる場合は、データディレクトリ全体が残ることがあります。
 
-## Installation registration
+外部の `DeepSteam-Data` を削除できるのは、このインストールに明示的に関連付けられ、所有者を示すマーカーが一致する場合だけです。他のインストールに属するデータや無関係のディレクトリを自動で削除したり、その管理を引き継いだりしません。
 
-The installer and uninstaller are compiled from `DeepSteamSetup.cs`. Completing
-installation creates a file manifest, unique installation identity, per-user
-Windows registration, and Start menu entry. The small installer is copied as
-`Uninstall-DeepSteam.exe`.
+実行中のプロセス、解除されないファイルロック、変更された管理台帳、確認できないワークスペース登録、リンクを含むパスが原因で削除できない場合があります。その場合は残った項目を表示し、再試行するための起動項目を残します。ファイルを使用中のプログラムを閉じて、再度実行してください。処理が終わるまで完了とは表示されません。
 
-To rebuild registration for the same full payload, use its matching EXE and
-payload file:
+## アンインストール情報の登録
+
+インストーラーとアンインストーラーは `DeepSteamSetup.cs` からコンパイルします。インストールの完了時に、ファイル管理台帳とインストール固有の識別子を作成し、Windows のユーザー別登録とスタートメニューへの追加を行います。小型のインストーラーを `Uninstall-DeepSteam.exe` としてコピーします。
+
+同じ完全版パッケージから登録を再構築する場合は、そのパッケージと対になる実行ファイルとペイロードファイルを使います。
 
 ```text
 DeepSteam-Setup-VERSION-x64.exe --register-uninstall "INSTALL_DIRECTORY"
 ```
 
-The installed `installer/payload-manifest.json` must match the manifest in the
-verified payload. A completion marker alone does not grant deletion authority.
-An existing registration is verified before any change; altered manifests are
-not overwritten.
+インストール先の `installer/payload-manifest.json` は、検証済みペイロード内の管理台帳と一致する必要があります。完了マーカーだけでは削除を許可しません。登録済みの場合は変更前に内容を確認し、変更された台帳は上書きしません。
 
-## Incremental updates
+## 差分更新
 
-A program-only update must use `--refresh-uninstall` and a reviewed update receipt,
-rather than registering an outdated payload manifest and omitting new files.
-The updater must remain outside the installation directory. It does not need
-another copy of document models, databases, or the public release package.
+プログラムのみを更新するときは、新しいファイルが登録から漏れないよう、`--refresh-uninstall` と確認済みの更新記録を使います。更新プログラムはインストール先の外に置いてください。文書解析モデル、データベース、公開パッケージを再度コピーする必要はありません。
 
-The `deepsteam-uninstall-update-v1` receipt binds the installation root, identity,
-previous Windows-anchored manifest hash, target version, and updater hash. Its
-`files` list contains only reviewed deployed program files with relative paths,
-lengths, and hashes. Existing public file ownership, installation identity, and
-data roots are retained.
+`deepsteam-uninstall-update-v1` 形式の更新記録には、インストール先のルート、識別子、Windows に登録された更新前の管理台帳のハッシュ、更新先のバージョン、更新プログラムのハッシュを関連付けます。`files` には配置を確認したプログラムファイルだけを相対パス、バイト数、ハッシュとともに記載します。既存の管理対象ファイル、インストール識別子、データの保存先は引き継がれます。
 
-The updater does not scan arbitrary directories to claim ownership. Every
-addition or replacement must appear in the reviewed receipt and match the actual
-file. Data, credentials, workspaces, escaping paths, and reparse points are
-rejected. Unregistered user files and unreviewed changes remain protected.
+更新プログラムは無関係なディレクトリを走査して管理対象に加えることはありません。追加または置換するすべてのファイルは確認済みの更新記録に記載し、実物と一致させる必要があります。データ、認証情報、ワークスペース、指定範囲の外に出るパス、再解析ポイントは受け付けません。未登録の利用者ファイルや確認対象外の変更は保護されます。
 
 ```text
 DeepSteam-Local-Update.exe --check-uninstall-update "INSTALL_DIRECTORY" "RECEIPT.json" "RECEIPT_SHA256" "EXTERNAL_PREFLIGHT_REPORT.json"
@@ -76,41 +46,22 @@ DeepSteam-Local-Update.exe --refresh-uninstall "INSTALL_DIRECTORY" "RECEIPT.json
 DeepSteam-Local-Update.exe --check-uninstall "INSTALL_DIRECTORY" "EXTERNAL_VERIFICATION_REPORT.json"
 ```
 
-The first command only checks inputs. The second updates the small launcher,
-uninstaller, completion version, merged ownership manifest, and Windows entries.
-It neither stops services nor modifies learning data. Failure recovery restores
-small entries and registration when possible, without duplicating the program
-directory or database. The third command verifies registration and shortcut
-targets without uninstalling. Both the process exit status and report `passed`
-field must indicate success.
+1. 最初のコマンドは入力だけを検証します。
+2. 次のコマンドはランチャー、アンインストーラー、完了マーカーのバージョン、統合した管理台帳、Windows の登録情報を更新します。サービスの停止や学習データの変更は行いません。失敗時には、プログラムディレクトリやデータベースの複製を作らずに、可能な範囲で小型の実行ファイルと登録情報を復元します。
+3. 最後のコマンドは、アンインストールを実行せずに登録とショートカットの参照先を検証します。
 
-Verify that the Windows entry, uninstall window, and installation marker report
-the same version after updating. The installed launch and stop routes rely on
-the program and completion marker, rather than requiring the old payload to match
-the newly deployed version or reinstalling automatically.
+各コマンドの終了コードと報告書の `passed` の両方で成功を確認してください。更新後は Windows の登録項目、アンインストールの確認画面、インストール完了マーカーに同じバージョンが表示されることも確認します。起動と停止にはインストール済みのプログラムと完了マーカーを使います。旧ペイロードと更新後のバージョンの一致は求めず、自動で再インストールすることもありません。
 
-To bind a previously configured external data directory without deleting or
-copying data:
+設定済みの外部データディレクトリを、データの削除やコピーをせずに関連付ける場合は次のコマンドを使います。
 
 ```text
 DeepSteam.exe --bind-uninstall-data "INSTALL_DIRECTORY" "DEDICATED_DeepSteam-Data_DIRECTORY"
 ```
 
-This checks `deepsteam-storage.json` and accepts only a dedicated directory named
-`DeepSteam-Data`. Never publish `.deepsteam-uninstall-*`, data ownership markers,
-or developer Windows registration. Each recipient installation creates its own.
+`deepsteam-storage.json` の内容を照合し、`DeepSteam-Data` という名前の専用ディレクトリだけを受け付けます。`.deepsteam-uninstall-*`、データの所有者を示すマーカー、Windows の登録情報は、各インストール時に生成するため公開しないでください。
 
-## Verification scope
+## 検証範囲
 
-Installer tests cover path policy, altered manifests, false ownership markers,
-same-prefix paths, bounded lock retries, external data ownership, modified file
-retention, workspace protection, and directory junctions. Isolated miniature
-EXE/payload installations exercise the real WinForms uninstall button with
-default retention and optional application data cleanup. They include both
-Harness-registered and native database-registered workspaces.
+インストーラーの試験では、パスの制約、管理台帳の変更、誤った所有者マーカー、先頭部分が同じパス、ロック時の再試行上限、外部データの所有者、変更済みファイルの保持、ワークスペースの保護、ディレクトリジャンクションを確認しました。隔離した小規模な実行ファイルとペイロードの組み合わせを実際にインストールし、WinForms のアンインストールボタンから、初期設定でのデータ保持と任意のデータ削除の両方を試験しました。Harness に登録したワークスペースと、学習サービスのデータベースに登録したワークスペースの両方を対象にしています。
 
-Incremental-update fixtures cover preflight side effects, identity and version
-checks, rejection of private paths, retention of previous ownership, and recovery
-after update locks. These tests do not uninstall a production installation,
-authorize accounts, call real models, or use paid services. Real service shutdown
-and deployment checks must be confirmed in the matching integration report.
+差分更新の試験では、事前検証による意図しない変更の有無、識別子とバージョンの検証、非公開パスの拒否、以前の管理情報の維持、ロックによる更新失敗からの復旧を確認しました。運用中の環境のアンインストール、アカウントの認証、実際のモデルの呼び出し、有料サービスの利用は含みません。実際のサービス停止とファイル配置の結果は、対象バージョンの統合試験報告書で確認してください。

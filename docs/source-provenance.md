@@ -1,55 +1,54 @@
-# Source provenance and build coverage
+# ソースの由来とビルド範囲
 
-The source inventory hashes canonical Git bytes. The three upstream Windows
-`.cmd` wrappers explicitly retain their CRLF checkout rule; verification accepts
-that declared checkout conversion and checks the same LF Git blob in a source ZIP.
+公開版 `2026.12.21-r11.6` は、[DeepSteam の公開リポジトリ](https://github.com/johana425a/mult)にある [`aef2c257`](https://github.com/johana425a/mult/commit/aef2c257f523c12860e93092483e822e2dcc753f) を基に、デスクトップ版の修正を取り込んだソース一式です。基準となるコミットの完全な識別子は `aef2c257f523c12860e93092483e822e2dcc753f` です。
 
-## Publication base
+[公開ファイル一覧](../PUBLIC-SOURCE-MANIFEST.json)には Git が保存するバイト列のハッシュを記載します。上流由来の Windows 用 `.cmd` ファイル 3 件は、チェックアウト時に改行を CRLF に変換する設定を維持しています。検証時には明示された改行変換を考慮し、ソース ZIP と同じ LF 形式の Git オブジェクトと照合します。
 
-The r11.1 review patch uses `74b0d40c8907258f3920430b7e5a1b8e93226565`
-as its immediate public-source baseline. The `05c1...` recovery checkout below
-is an older layer in that history, not the current installed output. The rebuilt
-OpenMAIC output for this review is `RcB4EAVNrNtSnX1ppnha5`; the prior locally
-deployed build `Xc7eGhl9FBJiI_RPA72ND` and its newest layout changes were preserved.
+## 公開履歴と上流のバージョン
 
-Repository: <https://github.com/johana425a/mult>.
+初期の復元作業では `standalone-2026-10-16` の `6112d57ccddfb9d4912cfdb6b5bbe9c929095869` を起点に、それまでの公開履歴を引き継ぎました。当時の既定ブランチの先頭は `14096920daf6f53f8b7704fdd328579c54f599b2` で、リリース名は r8、ソース内の一部の表記は r9 でした。r11 の公開時に版の表記を更新しました。
 
-The update starts from `standalone-2026-10-16` at `6112d57ccddfb9d4912cfdb6b5bbe9c929095869`, retaining the existing public history. The former default-branch head was `14096920daf6f53f8b7704fdd328579c54f599b2` (r8 release title); some source metadata already referred to r9. Those stale labels are replaced with r11 metadata in this publication.
+r11.1 のレビュー対応は `74b0d40c8907258f3920430b7e5a1b8e93226565` を直接の基準にしています。この段階で OpenMAIC を再ビルドし、`RcB4EAVNrNtSnX1ppnha5` を生成しました。その前のビルド `Xc7eGhl9FBJiI_RPA72ND` と、直近のレイアウト修正も保持しました。これらの識別子は過去の作業に対応します。
 
-| Upstream component | Pinned base |
+| 上流コンポーネント | 基準にしたコミット |
 | --- | --- |
 | DeepTutor v1.6.14 | `6cf793bd868ba5ecbe64722936d4be8fab5a01df` |
 | OpenMAIC v1.1.2 | `1f05a70ac93e09c67fb4d3aafb9c2b068d14fcce` |
 | DeepSeek Harness | `d743267388641bc76f17c45ce8b4c231aed1d32c` |
 
-These are upstream bases, not claims that the modified trees match upstream byte-for-byte. Package lockfiles and runtime dependency manifests retain component-specific pins.
+各コンポーネントには DeepSteam 向けの変更が含まれます。依存パッケージのバージョンは、各コンポーネントのロックファイルと実行環境の依存関係一覧で固定しています。
 
-## Included source inputs
+## 取り込んだソース
 
-- r11 core review snapshot `DeepSteam-r11-Harness-Full-Source.zip`: SHA-256 `53ed2d0f1b516fb58434316c73d1f4535da539a8a38856d108430068d92e5b1c`.
-- Subsequent experience source snapshot `DeepSteam-r11-Experience-Source-20261017.zip`: SHA-256 `ff25d64bad5d5a48d29e74b9b989e0c85beaa40602c5edcdaaf90812118f36cc`.
-- Current installed integration, portal, desktop, backend and Harness source, compared with the latter snapshot at publication preparation.
-- The earlier publication paired OpenMAIC source with build `w_YlqwSMVFIPwGLN1gLy_`; r11.1 builds the current reviewed source as `RcB4EAVNrNtSnX1ppnha5` and retains the subsequent source layout refinement.
-- Seven available native sidebar/auth source overlays applied to their canonical DeepTutor web paths; focused regression scripts made checkout-relative.
+r11 のレビューに使用した入力資料を次に示します。表の SHA-256 は当時の ZIP ファイルを識別するための値です。今回公開する各ファイルは[公開ファイル一覧](../PUBLIC-SOURCE-MANIFEST.json)の値で確認してください。
 
-The review ZIP hashes identify input snapshots. They are **not** hashes of this edited GitHub publication. The final public bytes are described by `PUBLIC-SOURCE-MANIFEST.json`. Source paths are ASCII, public documentation is English, interface fallbacks are English, and text line endings are normalized for identical checked-out bytes. Saved language choices in the local application are unaffected.
+| 用途とファイル名 | SHA-256 |
+| --- | --- |
+| r11 の実行基盤 `DeepSteam-r11-Harness-Full-Source.zip` | `53ed2d0f1b516fb58434316c73d1f4535da539a8a38856d108430068d92e5b1c` |
+| 操作性の追加修正 `DeepSteam-r11-Experience-Source-20261017.zip` | `ff25d64bad5d5a48d29e74b9b989e0c85beaa40602c5edcdaaf90812118f36cc` |
 
-Personal user data, browser profiles, model secrets, tokens, raw private review artifacts and retained conversation/source fixtures are excluded. Acceptance reports publish aggregate outcomes and timings, not private session identifiers or source content. Duplicate historical recovery trees are not copied into current canonical directories; earlier versions remain in Git history.
+- 当時の公開準備では、統合処理、ポータル、デスクトップ、バックエンド、Harness の各ソースを操作性修正後の ZIP と照合しました。
+- 以前の公開版には OpenMAIC のビルド `w_YlqwSMVFIPwGLN1gLy_` が対応していました。r11.1 ではレビュー対象のソースを使って再ビルドし、その後のレイアウト修正も残しました。
+- サイドバーと認証に関する修正 7 件を DeepTutor のウェブ画面の該当箇所へ統合しました。個別の回帰テストはチェックアウト先を基準に実行できるようにしました。
 
-An obsolete machine-specific process-cleanup fixture is removed. Historical runtime
-verification paths are made installation-relative and explicitly labeled historical.
-Neither change runs cleanup or changes an installed application.
+ソースのパスには ASCII 文字を使い、公開用の説明文を日本語で記載しています。画面の言語を決定できない場合の既定値は英語です。アプリに保存済みの言語設定は維持されます。テキストの改行は、環境をまたいで照合できるよう統一します。
 
-## Build coverage
+個人データ、ブラウザープロファイル、モデルの認証情報、トークン、非公開のレビュー原本、会話や資料の実データを使う試験用ファイルは公開対象から除きます。受け入れ検証の公開記録には結果と所要時間の集計を載せ、個別のセッション識別子や資料の内容を含めません。過去の復元用ソースは Git 履歴に残し、現在のディレクトリへの重複収録を避けています。
 
-The r11 local upgrade was applied as a verified program overlay and a rebuilt OpenMAIC runtime. The core integration, backend, current Harness modules, OpenMAIC source, renderer, desktop shell and available installer source are included here.
+以前の公開準備では、特定の環境に依存する古いプロセス終了テストを除き、過去の実行環境の検証記録に相対パスと対象時期を明記しました。この整理に伴うプロセスの終了やインストール済みアプリの変更はありません。
 
-Some pre-r11 native frontend repairs were applied to compiled JavaScript, and the complete corresponding source has not been recovered and validated. The seven latest native source overlays improve coverage but do not close every earlier gap. **A full installer reconstructed solely from a clean checkout has not been demonstrated.** The existence of installer source and lockfiles must not be described as complete binary reproducibility.
+<a id="build-coverage"></a>
 
-Generated runtime dependencies, native libraries, parser model weights, built Next assets and installed payloads are not committed. Builders must stage licensed pinned dependencies, compile components, regenerate payload ownership/integrity manifests and test the exact resulting distribution. `installer/python-runtime-verification.json` is a retained historical component report; it is not a new full-build acceptance.
+## ビルド可能な範囲
 
-The r11 publication also corrects the Harness staging list to include the new execution-error, surface-tool, extension, repair and deployment-policy modules. Static import closure is checked before publication. This source-packaging correction does not modify a running installation.
+r11 の更新時には、確認済みのプログラム差分を適用し、再ビルドした OpenMAIC の実行環境を組み込みました。公開ソースには統合処理、バックエンド、Harness の各モジュール、OpenMAIC、描画処理、デスクトップの外枠、入手できたインストーラーのソースを収録しています。
 
-## Reviewing this version
+r11 より前にデスクトップ画面へ加えた一部の修正は、コンパイル済みの JavaScript に直接適用されています。前述の 7 件を統合した後も、対応するソースの復元と検証が済んでいない箇所があります。**新たにチェックアウトしたソースだけから完全なインストーラーを再構築できるかは未確認です。** インストーラーのソースとロックファイルだけでは、配布バイナリの完全な再現性を判断できません。
 
-Use a fixed Git commit link to avoid reviewing changing branch contents. Begin with [architecture](architecture.md), [validation](validation.md), [project status](project-status.md), then inspect actual implementations and tests. External review requests are opinions to verify against code; this repository does not claim that a pending Pro review has approved the architecture.
+生成済みの実行時依存ファイル、ネイティブライブラリ、解析モデルの重み、ビルド済みの Next.js 資産、インストール済みの配布物は収録していません。配布物を作成する際は、ライセンスに従って指定バージョンの依存物を用意し、各コンポーネントをビルドします。続いてファイルの所有範囲と整合性を示す一覧を再生成し、実際に配布する成果物をテストしてください。`installer/python-runtime-verification.json` は、過去に個別の構成要素を検証した記録です。
+
+r11 の公開時には、実行エラー、画面別ツール、拡張機能、修復、配備方針の各モジュールを Harness の配置対象に加えました。静的なインポート先がすべてそろうかも確認しました。配置対象の修正は稼働中のアプリに影響しません。
+
+## この版をレビューする方法
+
+調査対象を固定するため、コミットを指定したリンクを使ってください。[構成と実装箇所](architecture.md)、[検証記録](validation.md)、[既知の課題](project-status.md)を読み、実装とテストを確認します。外部レビューでの指摘はコードと照らして評価します。審査中のレビューについて、設計の承認を得たとは扱いません。

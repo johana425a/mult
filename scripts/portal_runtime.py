@@ -16,6 +16,7 @@ from runtime_paths import python_executable
 from offline_tokenizer import configure_tokenizer_cache
 from storage_paths import select_storage
 from installation_identity import command_in_install
+from runtime_lifecycle import process_rows, record_child, serialized, terminate_owned
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = python_executable('portal')
@@ -84,14 +85,34 @@ def environment():
     return env
 
 
-def status(timeout=3):
+def listeners():
     import psutil
-    result = {'url': URL, 'healthy': False, 'listeners': []}
+    ports = EXPECTED_PORTS | ({3796} if harness_installed() else set())
+    return [{'host': conn.laddr.ip, 'port': conn.laddr.port, 'pid': conn.pid}
+            for conn in psutil.net_connections(kind='inet')
+            if conn.status == 'LISTEN' and conn.laddr.port in ports]
+
+
+def conflicts(active, owned):
+    unknown = {row['port'] for row in active
+               if row['host'] not in ('127.0.0.1', '::1') or row['pid'] not in owned.get(row['port'], set())}
+    return [{'service': name, 'port': port} for name, port in SERVICE_PORTS.items() if port in unknown]
+
+
+def status(timeout=3):
+    active = listeners()
+    result = {'url': URL, 'healthy': False, 'listeners': active}
+    if conflicts(active, recorded_processes()[0]):
+        # Do not send application requests to an unrelated listener.
+        result['unverified_listener'] = True
+        return result
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(URL + '/api/status', timeout=min(6, timeout)) as response:
-            result['healthy'] = response.status == 200
-            result['services'] = json.load(response)
+            payload = json.load(response)
+            if isinstance(payload, dict) and isinstance(payload.get('services'), dict):
+                result['healthy'] = response.status == 200
+                result['services'] = payload
     except Exception:
         pass
     result['auxiliary_http'] = {
@@ -100,11 +121,6 @@ def status(timeout=3):
     }
     if harness_installed():
         result['auxiliary_http']['harness'] = harness_ready(timeout)
-    for conn in psutil.net_connections(kind='inet'):
-        if conn.status == 'LISTEN' and conn.laddr.port in EXPECTED_PORTS | {3796}:
-            result['listeners'].append({'host': conn.laddr.ip, 'port': conn.laddr.port, 'pid': conn.pid})
-    if any(r['host'] not in ('127.0.0.1', '::1') for r in result['listeners']):
-        raise RuntimeError('Competition service is unexpectedly exposed outside loopback')
     return result
 
 
@@ -123,9 +139,8 @@ def recorded_processes():
     owned, stopped = {}, set()
     for filename, ports in records:
         try:
-            value = json.loads(filename.read_text('utf-8'))
-            entries = value.get('processes', [value])
-        except (OSError, ValueError, AttributeError):
+            entries = process_rows(filename)
+        except OSError:
             continue
         for entry in entries:
             port = ports.get(entry.get('name')) if isinstance(entry, dict) else None
@@ -133,8 +148,8 @@ def recorded_processes():
                 continue
             try:
                 process = psutil.Process(entry['pid'])
-                if (abs(process.create_time() - entry['created']) >= 0.5
-                        or not command_in_install(process.cmdline(), ROOT)):
+                if (abs(process.create_time() - entry['created']) > 0.01
+                        or not command_in_install(process.cmdline()[1:], ROOT)):
                     continue
                 if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
                     stopped.add(port)
@@ -195,9 +210,7 @@ def wait_for_startup(timeout=STARTUP_TIMEOUT, cancelled=None):
         missing = missing_services(last, owned)
         if cancelled is not None and cancelled():
             return {'ready': False, 'reason': 'cancelled', 'missing': missing}
-        unowned = any(item.get('pid') not in owned.get(item.get('port'), set())
-                      for item in last.get('listeners', []))
-        if unowned:
+        if last.get('unverified_listener') or conflicts(last.get('listeners', []), owned):
             return {'ready': False, 'reason': 'unverified_listener', 'missing': missing}
         if startup_ready(last) and not missing:
             return {'ready': True, 'reason': 'ready', 'missing': []}
@@ -209,18 +222,30 @@ def wait_for_startup(timeout=STARTUP_TIMEOUT, cancelled=None):
         time.sleep(min(.5, remaining))
 
 
-def start_portal():
-    configure_tokenizer_cache(ROOT)
+def _portal_process(*, strict=False):
     import psutil
-    if STATE.exists():
-        item = json.loads(STATE.read_text('utf-8'))
-        try:
-            process = psutil.Process(item['pid'])
-            if (abs(process.create_time() - item['created']) < 1
-                    and command_in_install(process.cmdline(), ROOT)):
-                return status()
-        except psutil.NoSuchProcess:
-            pass
+    entries = process_rows(STATE, strict=strict)
+    if not entries:
+        return None
+    item = entries[0]
+    try:
+        process = psutil.Process(item['pid'])
+        command = process.cmdline()
+        if (abs(process.create_time() - item['created']) <= 0.01
+                and command_in_install(command[1:], ROOT)
+                and any('portal.app:app' in part for part in command[1:])):
+            return process
+        if strict:
+            raise RuntimeError('Portal process identity changed; no process was stopped')
+    except psutil.NoSuchProcess:
+        pass
+    return None
+
+
+def start_portal(*, coordinated=False):
+    configure_tokenizer_cache(ROOT)
+    if _portal_process() is not None:
+        return None if coordinated else status()
     with socket.socket() as sock:
         if sock.connect_ex(('127.0.0.1', 3791)) == 0:
             raise RuntimeError('Port 3791 occupied by another process; refusing to replace it')
@@ -234,7 +259,9 @@ def start_portal():
                    'loop="integration.server_event_loop:server_loop_factory")')
     with LOG.open('ab') as output:
         proc = subprocess.Popen([str(PYTHON), '-I', '-B', '-c', launch_code], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
-    STATE.write_text(json.dumps({'pid': proc.pid, 'created': psutil.Process(proc.pid).create_time()}), 'utf-8')
+    record_child(STATE, proc)
+    if coordinated:
+        return
     for _ in range(25):
         if proc.poll() is not None:
             raise RuntimeError('Portal startup failed; inspect logs/portal.log')
@@ -246,23 +273,9 @@ def start_portal():
 
 
 def stop_portal():
-    import psutil
-    if not STATE.exists():
-        return
-    item = json.loads(STATE.read_text('utf-8'))
-    try:
-        process = psutil.Process(item['pid'])
-        if (abs(process.create_time() - item['created']) >= 1
-                or not command_in_install(process.cmdline(), ROOT)):
-            raise RuntimeError('Process ID reused; no process was stopped')
-        children = process.children(recursive=True)
-        for proc in [*children, process]:
-            proc.terminate()
-        _, alive = psutil.wait_procs([*children, process], timeout=10)
-        for proc in alive:
-            proc.kill()
-    except psutil.NoSuchProcess:
-        pass
+    process = _portal_process(strict=True)
+    if process is not None:
+        terminate_owned(process)
     STATE.unlink(missing_ok=True)
 
 
@@ -296,10 +309,12 @@ def _start_upstream_service(filename, cancelled, origin):
                 result['status'] = 'not_installed'
             else:
                 interpreter = python_executable('deeptutor') if filename == 'deeptutor_runtime.py' else PYTHON
-                # Keep each launcher's existing load/probe timeouts and process
-                # records. Killing only this wrapper on an outer timeout could
-                # orphan a model or lose a launch record during its write.
-                child = subprocess.run([str(interpreter), '-I', '-B', str(script), 'start'], cwd=ROOT,
+                # Launchers record their PIDs first. The portal then waits once,
+                # so a slow classroom does not get killed at its old 15s cutoff.
+                command = [str(interpreter), '-I', '-B', str(script), 'start']
+                if filename != 'harness_runtime.py':
+                    command.append('--coordinated')
+                child = subprocess.run(command, cwd=ROOT,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, check=False)
                 result['exit_code'] = child.returncode
@@ -353,13 +368,18 @@ def upstream(action, cancelled=None, timings=None, origin=None):
         if not script.exists():
             results.append({'service': filename, 'status': 'not_installed'})
             continue
-        interpreter = python_executable('deeptutor') if filename == 'deeptutor_runtime.py' else PYTHON
-        child = subprocess.run([str(interpreter), '-I', '-B', str(script), action], cwd=ROOT,
-                               stdin=subprocess.DEVNULL, check=False)
-        results.append({'service': filename, 'exit_code': child.returncode})
+        try:
+            interpreter = python_executable('deeptutor') if filename == 'deeptutor_runtime.py' else PYTHON
+            child = subprocess.run([str(interpreter), '-I', '-B', str(script), action], cwd=ROOT,
+                                   stdin=subprocess.DEVNULL, check=False)
+            results.append({'service': filename, 'exit_code': child.returncode})
+        except (OSError, subprocess.SubprocessError):
+            # Keep trying the remaining independent services without printing paths.
+            results.append({'service': filename, 'status': 'launcher_failed', 'exit_code': None})
     return results
 
 
+@serialized(lambda: (STORAGE, STORAGE.process_root / 'services.lock'))
 def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
     from repair_bundle import apply_pending
     apply_pending()
@@ -367,13 +387,27 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
     timings = []
     exit_code = 1
     try:
+        if cancelled is not None and cancelled():
+            raise KeyboardInterrupt
+        occupied = conflicts(listeners(), recorded_processes()[0])
+        if occupied:
+            failure = {'ready': False, 'reason': 'unverified_listener', 'missing': occupied}
+            return {'services': [], 'startup': failure, 'timings': timings}
         results = upstream('start', cancelled, timings=timings, origin=origin)
         if cancelled is not None and cancelled():
             raise KeyboardInterrupt
+        # An already-running Harness can pass public health checks even
+        # when the launcher's authenticated /models request failed.
+        if harness_installed() and not any(
+                row.get('service') == 'harness_runtime.py' and row.get('exit_code') == 0
+                for row in results):
+            failure = {'ready': False, 'reason': 'harness_start_failed',
+                       'missing': [{'service': 'harness', 'port': SERVICE_PORTS['harness']}]}
+            return {'services': results, 'startup': failure, 'timings': timings}
         started = time.monotonic()
         portal_exit_code = 1
         try:
-            start_portal()
+            start_portal(coordinated=True)
             portal_exit_code = 0
         except RuntimeError:
             # Its recorded process may still be initializing after the old fixed
@@ -382,9 +416,24 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
             pass
         finally:
             timings.append(_timing('portal', 'launch', started, origin, portal_exit_code))
+        # A nonzero launcher exit can be a slow, recorded child. Do not
+        # wait out the full deadline for a missing script or a failed spawn.
+        roles = {'deeptutor_runtime.py': ('deeptutor_api', 'deeptutor_ui'),
+                 'render_runtime.py': ('renderer',), 'openmaic_runtime.py': ('openmaic',)}
+        failed = [name for row in results if row.get('exit_code') != 0
+                  for name in roles.get(row.get('service'), ())]
+        if portal_exit_code:
+            failed.append('portal')
+        if failed:
+            owned, _ = recorded_processes()
+            absent = [{'service': name, 'port': SERVICE_PORTS[name]} for name in failed
+                      if not owned.get(SERVICE_PORTS[name])]
+            if absent:
+                failure = {'ready': False, 'reason': 'service_start_failed', 'missing': absent}
+                return {'services': results, 'startup': failure, 'timings': timings}
         started = time.monotonic()
         try:
-            readiness = wait_for_startup(timeout, cancelled)
+            readiness = wait_for_startup(max(0, timeout - (time.monotonic() - origin)), cancelled)
             exit_code = 0 if readiness['ready'] else 130 if readiness['reason'] == 'cancelled' else 1
         finally:
             timings.append(_timing('all_services', 'readiness', started, origin, exit_code))
@@ -414,9 +463,23 @@ def main(argv=None):
             return 1
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report['startup']['ready'] else 130 if report['startup']['reason'] == 'cancelled' else 1
-    elif action == 'stop':
-        stop_portal()
-        print(json.dumps(upstream('stop'), ensure_ascii=False, indent=2))
+    if action == 'status':
+        print(json.dumps(status(), ensure_ascii=False, indent=2))
+        return 0
+    return _change_services(action)
+
+
+@serialized(lambda: (STORAGE, STORAGE.process_root / 'services.lock'))
+def _change_services(action):
+    if action == 'stop':
+        results = []
+        try:
+            stop_portal()
+        except Exception:
+            results.append({'service': 'portal', 'status': 'stop_failed', 'exit_code': 1})
+        results.extend(upstream('stop'))
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0 if all(row.get('exit_code') == 0 for row in results) else 1
     elif action == 'start-portal':
         portal = start_portal()
         print(json.dumps(portal, ensure_ascii=False, indent=2))
@@ -424,8 +487,6 @@ def main(argv=None):
             return 1
     elif action == 'stop-portal':
         stop_portal()
-    else:
-        print(json.dumps(status(), ensure_ascii=False, indent=2))
     return 0
 
 

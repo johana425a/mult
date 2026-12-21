@@ -757,20 +757,34 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
             detail=f"mode must be one of: {', '.join(MODES)}",
         )
 
+    from deeptutor.services.session import get_session_store
+
+    session_store = get_session_store()
+    session = await session_store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    # DeepSteam: the topic and the conversation may have changed since
+    # the header was rendered. Match the turn admission membership check.
     store = LearningStore()
+    bound = await asyncio.to_thread(store.path_id_for_session, session_id)
+    expected = bound or (session.get("preferences") or {}).get("mastery_path_id")
+    if expected and expected != path_id:
+        raise HTTPException(status_code=409, detail="This conversation moved to another topic. Reopen it to change modes.")
     progress = await asyncio.to_thread(store.load, path_id)
     has_outline = progress is not None and any(
         module.knowledge_points for module in progress.modules
     )
     refusal = admission_error(requested, has_outline=has_outline)
     if refusal:
+        if str(get_response_language(default="en")).lower().startswith("zh"):
+            refusal = "请先在「大纲」模式下确定至少一个知识点，再切换到「学习」。"
         raise HTTPException(status_code=409, detail=refusal)
-
-    from deeptutor.services.session import get_session_store
-
-    session_store = get_session_store()
-    if await session_store.get_session(session_id) is None:
-        raise HTTPException(status_code=404, detail="Session not found")
+    if await session_store.get_active_turn(session_id):
+        raise HTTPException(status_code=409, detail=(
+            "请等本轮回复结束或先停止回复，再切换模式。"
+            if str(get_response_language(default="en")).lower().startswith("zh")
+            else "Wait for this response to finish or stop it before switching modes."
+        ))
     await session_store.update_session_preferences(session_id, {"mastery_session_mode": requested})
     return {"session_id": session_id, "mode": normalize_mode(requested)}
 

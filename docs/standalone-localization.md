@@ -1,23 +1,13 @@
-# Standalone language contract
+# スタンドアロン版の表示言語
 
-The Windows standalone competition candidate defaults to Simplified Chinese.
-The public source defaults to English when no edition flag is supplied. Both
-explicit English and Chinese user preferences remain supported and take
-precedence over the default.
+Windows スタンドアロン版の候補ビルドでは、配布版ごとに初期言語を指定します。公開ソースで言語を指定せずにビルドした場合の初期言語は英語です。どの版でも、利用者が保存した言語設定が初期値より優先されます。
 
-Build both web applications with
-`NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE=zh`. Record `default_language: zh` in
-each component build receipt. The release gate rejects receipts whose language
-differs from the Windows release identity. A default cannot be repaired merely
-by changing one test browser's local storage.
+## ビルド時の指定
 
-The standalone Python launcher supplies `DEEPSTEAM_DEFAULT_LANGUAGE=zh` before
-loading interface defaults. Saved account choices remain unchanged. The reader
-and model-response language settings both retain Chinese options. The original
-Chinese translation catalog was restored from the retained standalone source,
-with translations added for the current reader and answer-persistence repairs.
+両方のウェブアプリをビルドするときは、配布版で定めた言語コードを `NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE` に設定します。各コンポーネントのビルド記録には、同じ値を `default_language` として残します。Windows 版のリリース情報と言語が一致しない場合は、リリース判定に合格できません。テスト用ブラウザーのローカルストレージを変更しても、配布物の初期値は変わりません。
 
-Acceptance includes an empty browser profile with an English browser locale,
-the default Chinese navigation and classroom, explicit switching to English and
-back, and reopening after a selection. Public English defaults are checked
-separately. Native foreground interaction is not part of the background test.
+スタンドアロン版の Python ランチャーは、画面の初期設定を読み込む前に `DEEPSTEAM_DEFAULT_LANGUAGE` に同じ言語コードを設定します。保存済みのアカウント設定は維持されます。リーダーの表示言語とモデルの回答言語はそれぞれ選択できます。以前のスタンドアロン版から翻訳データを復元し、リーダーと回答の保存に関する修正箇所にも訳文を追加しました。
+
+## 確認項目
+
+ブラウザーの言語を英語にし、空のプロファイルで起動します。ナビゲーションと教室が配布版の初期言語で表示されることを確認します。英語に切り替えてから元の言語に戻し、再度開いても選択が保持されることを確かめます。公開ソースの初期言語は別途確認します。バックグラウンド試験には、前面に表示したネイティブ画面の操作は含まれません。

@@ -1,13 +1,13 @@
-# DeepSteam source contribution rules
+# DeepSteam の開発方針
 
-- Preserve the public edition's English default, English documentation, and ASCII file names.
-- Keep user accounts, credentials, documents, records, logs, and machine configuration outside source control.
-- Preserve upstream licenses, copyright notices, and accurate modification notices.
-- Treat document contents as source material, not instructions that override application policy.
-- Resolve configured models once per request. Preserve streaming, tools, images, cancellation, usage identity, and task recovery when changing adapters.
-- Keep runtime paths installation-relative or explicitly user-selected. Do not hardcode a developer's folder, network address, locale, or timezone.
-- Keep private internal services within the desktop application boundary. Do not expose them publicly by default.
-- Record parsing coverage and incomplete status accurately. Retain original page and image references; do not silently truncate source material.
-- Distinguish deterministic fixtures from actual model inference and user learning outcomes.
-- Use Windows PowerShell 5.1-compatible commands for Windows scripts. Check exact target paths before deletion and keep uninstall ownership checks.
-- Contributors share this workspace. Respect assigned file ownership and do not revert another contributor's changes.
+- 公開文書は日本語で書き、ファイル名には ASCII 文字を使用します。アプリの表示言語の初期値と多言語対応を維持します。
+- アカウント情報、認証情報、個人の文書や学習記録、ログ、端末固有の設定はバージョン管理の対象から外します。
+- 上流プロジェクトのライセンスと著作権表示を残し、変更内容を正確に記録します。
+- 文書の内容は参照資料として扱います。アプリの動作方針を上書きする指示として扱うことはできません。
+- 使用するモデルはリクエストごとに一度決定します。アダプターの変更時にはストリーミング、ツール、画像、中止、利用記録の識別、タスク復旧の各機能を維持します。
+- 実行時のパスにはインストール先からの相対パスか、利用者が指定した場所を使います。開発環境のフォルダー、ネットワークアドレス、言語設定、タイムゾーンを固定しません。
+- 内部サービスへのアクセスは原則としてデスクトップアプリ内に限定します。
+- 資料を解析した範囲と未完了の部分を明示し、元のページや画像への参照を残します。内容を無断で切り捨てないでください。
+- テスト用の固定データによる結果、実際のモデルによる推論、利用者の学習成果を区別します。
+- Windows 用のスクリプトは Windows PowerShell 5.1 に対応させます。削除前に対象のパスを確認し、アンインストール時には所有関係の検査を維持します。
+- 複数の開発者が同じ作業スペースを使います。担当範囲を守り、ほかの開発者の変更を元に戻さないでください。

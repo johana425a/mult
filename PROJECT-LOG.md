@@ -1,103 +1,25 @@
-# DeepSteam project log
+# DeepSteam 変更履歴
 
-This is the dated record of program, packaging and publication changes. Every
-program change or package rebuild must append a section here before it is
-published. Keep user data, credentials and
-machine-specific paths out of this file.
+プログラムの変更やパッケージの再構築を公開する際は、変更内容、確認範囲、配布物を記録してください。個人の教材、認証情報、端末固有の設定は記載しません。
 
-## 2026-10-28 — Reading materials and collections can be deleted in archived workspaces
+## 2026年12月21日　デスクトップ版の更新
 
-- Symptom: the account-wide reading library still listed materials and
-  collections from archived workspaces, but deleting them returned HTTP 404
-  `Restore this workspace before changing its data.`
-- Cause: `_install_request_workspace` rejected every non-GET request against an
-  archived workspace, including explicit library cleanup deletes.
-- Change: allow `DELETE /api/reading/...` against an archived workspace. Other
-  writes (create, upload, activate, position) remain blocked.
-- Files: `upstream/DeepTutor/deeptutor/api/routers/auth.py`.
-- Verification: a disposable archived workspace deleted a material (HTTP 200,
-  `removed_from` returned) and a collection (HTTP 200). Other records were unchanged. Installer self-test and full payload CRC passed.
-- Package: installer payload and manifest synced; see the package sections
-  below.
+- 会話の再生成、接続の復旧、複数画面からの応答と処理の中止を修正しました。
+- 作業スペースごとの操作確認、バックグラウンド処理、生成ファイルの再取得を改善しました。
+- 読書資料の更新、動画の認証状態と字幕の取り込みを修正しました。
+- 公開文書を日本語で整備し、ソースの照合手順を更新しました。アプリ内の多言語対応は維持しています。
+- 公開対象はソースコードと関連資料です。詳しくは[今回の更新](RELEASE.md)をご覧ください。
 
-## 2026-10-28 — Books can be deleted in archived workspaces
+## 2026年10月31日　r11.6.8 の公開
 
-- Symptom: a book in an archived workspace could not be deleted from the
-  account-wide book library.
-- Cause: the same archived-workspace request guard; book deletion uses
-  `DELETE /api/books/{book_id}`.
-- Change: extend the cleanup exception to `/api/books/`.
-- Files: `upstream/DeepTutor/deeptutor/api/routers/auth.py`.
-- Verification: a disposable archived workspace deleted
-  a test book (HTTP 200, `deleted=true`). Other books were unchanged.
-- Package: installer payload and manifest synced.
+ソースの公開時に 11,973 ファイルを照合しました。インストーラーは三つに分割し、結合用スクリプト、照合用のハッシュ値、ソース一式とともに配布しました。
 
-## 2026-10-30 — A successful review closes stale failure records
+## 2026年10月30日　復習後の誤答記録とパッケージの更新
 
-- Symptom: `recent failure` / `近期失败` stayed visible after a later review of
-  the same objective was answered correctly.
-- Cause: `record_quiz_attempt` only graduated an error record when the exact
-  same `question_id` was answered correctly. Review generates new question IDs,
-  so old active records remained forever and kept `recent_failure`, the +20
-  risk and error priority alive.
-- Change: an independent correct review of the same knowledge point graduates
-  every older `active`/`retrying` error record for that objective. A later
-  qualitative pass does the same. Same-question retries keep their existing
-  retry history. Hinted answers and non-review answers do not clear unrelated
-  errors.
-- Files: `upstream/DeepTutor/deeptutor/learning/service.py`.
-- Verification: on an isolated copy of review data, a new independent
-  correct review changed `active` errors `2 → 0`; non-review and hinted reviews
-  left both records active; other objectives were unchanged. The original data was unchanged.
-- Package: installer `4 051 248 071` bytes, SHA256
-  `962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955`;
-  outer ZIP `DeepSteam-r11.6.8-settings-x64.zip`.
+問題の識別子が変わっても、同じ学習目標の復習に独力で正解した場合は、それ以前の未解消の誤答を解消済みにします。ヒントを使った回答や通常の演習で、別の問題の誤答が消えることはありません。
 
-## 2026-10-30 — Installer and package sync for r11.6.8
+当時の検証では、独力での復習後に該当する未解消の誤答が 2 件から 0 件になり、ヒントを使った場合は 2 件とも残りました。インストーラーの自己検査と全 184,913 ファイルの CRC 検査も完了しました。これらは当時の配布物に対する結果です。
 
-- Installer payload entries replaced for the two `auth.py` copies and the two
-  `learning/service.py` copies; `installer/payload-manifest.json` and the
-  installed copy were regenerated.
-- Installer self-test: PASS, 184913 files.
-- Full payload CRC: 184913/184913 passed.
-- Installed-file manifest: 184911/184911 passed before the latest service
-  change; the changed service files were then checked against the new manifest.
-- Package files: `PACKAGE-STATUS.json` records `repair_3`, `repair_4` and
-  `repair_5`; `SHA256SUMS.txt` was regenerated.
-- Outer ZIP was rebuilt as `DeepSteam-r11.6.8-settings-x64.zip` and its inner
-  installer hash was verified.
+## 2026年10月28日　アーカイブ済みの作業スペースの整理
 
-## 2026-10-30 — Public source publication r11.6.8
-
-- The public working tree is updated to the `2026.10.19-r11.6-settings`
-  source snapshot (package r11.6.8), preserving Git history.
-- The snapshot adds 98 files and modifies 133 files relative to the previous
-  public tree; no files are removed.
-- The three changes above are applied to the snapshot, and this log is added at
-  the repository root.
-- Release tag: `r11.6.8-settings`.
-- Release assets: the 4 GB installer is split into parts smaller than GitHub's
-  2 GB per-asset limit, with a join script and checksums; the source ZIP and
-  package metadata are attached separately.
-- Status: publication commit and release upload are recorded in the next entry
-  once they complete.
-
-## 2026-10-31 — Public source and release published
-
-- Source commit `d1e8d0c1f97481d2e495a29fabdd106937a49159` pushed to
-  `johana425a/mult` `main`.
-- Public source manifest re-verified: 11973 files, 0 failures.
-- GitHub Release `r11.6.8-settings` published:
-  `https://github.com/johana425a/mult/releases/tag/r11.6.8-settings`.
-- Release assets verified by GitHub's SHA256 digests:
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part001`
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part002`
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part003`
-  - `JOIN-INSTALLER.cmd`
-  - `DeepSteam-Source-r11.6-settings.zip`
-  - `PACKAGE-STATUS.json`, `SHA256SUMS.txt`, `RELEASE-ASSETS.txt`,
-    `RELEASE-NOTES.md` and this log.
-- Joined installer SHA256:
-  `962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955`.
-- All three parts report `state=uploaded` with the expected sizes.
-
+アーカイブ済みの作業スペースにある資料、コレクション、書籍を、作業スペースを復元せずに共通のライブラリから削除できるようにしました。新規作成、アップロード、読書位置の変更などは引き続き制限されます。テスト用の作業スペースでそれぞれの削除を確認しました。

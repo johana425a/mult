@@ -1,39 +1,40 @@
-# Competition candidate repair record
+# 大会向け候補版の修正記録
 
-Version: 2026.10.18-r11.5-contest-rc1. This is an unreleased candidate.
-Dependencies remain pinned. Existing customer installations and data are not test fixtures.
+対象は未公開の候補版 `2026.10.18-r11.5-contest-rc1` です。依存パッケージの版は固定しています。運用中のアプリや利用者のデータは試験に使いません。
 
-## Shared failures addressed
+## 共通の不具合への対応
 
-* Preserve staged originals and rollback journals when Windows prevents reading-library directory publication. A later open can recover rather than discard the original.
-* Bind all shipped application copies, the desktop archive and compiled UIs to their source inventory. Stale secondary Python copies and changed builds invalidate prior acceptance.
-* Exclude machine-specific storage selectors and old uninstall inventories from payloads.
-* Retain a complete internal pinned classroom dependency graph; report startup failure if the child dies or readiness times out.
-* Show initial locale-loading feedback and a retry action without remounting an existing draft after language-loading failure.
-* Use indexed on-demand import for small scanned PDFs as well as large PDFs. Index completion is not a claim that a model has read all pages.
-* Read generated Chinese and space-containing Windows paths beyond MAX_PATH while retaining containment, reparse-point, opened-handle and source-hash checks.
-* Compile document tool definitions using the actual pinned Harness schema DSL before starting the host.
-* Block submission until the URL session is restored, including starter actions. Preserve typed drafts after failed or delayed restore. This prevents a new session from receiving a message intended for an old one.
-* Apply the same restoration guard to reading and personalized-learning composers. A bounded reading-history load shows a retry action without discarding the draft.
-* Keep local Windows HTTP listeners alive when a peer disconnects during accept (WinError 64). The application-owned Proactor loop closes abandoned sockets, yields between retries, retains async subprocess support, and still propagates cancellation and unrelated errors. No dependency upgrade or standard-library overwrite is used.
-* Apply the requested 512 MiB shared-reader default to the ingestion queue and child processes too. Respect smaller explicit limits. The on-demand reading library has its separate large-book import path.
-* Stream reading uploads through the existing backend forwarder, preserving authentication, workspace scope, cancellation and backend limits. Next Proxy's 210 MiB body clone previously truncated a 540 MiB textbook upload and left the UI waiting for the missing body.
-* Connect PDF viewing to the already implemented browser-ready container route. Using the raw route bypassed that repair; the 4,381-page book failed with `Invalid string length` despite a complete import. Original bytes remain the reading source and download; page streams, geometry and native outline are checked before a display copy is published.
-* Use 1 MiB PDF range chunks: the default 64 KiB size caused thousands of simultaneous requests for a large flat page tree, exhausting Chromium request resources. A stalled open has a deadline and retry, and cancelled workers cannot leave unhandled destroy errors.
-* Honor an explicitly requested quiz language through exploration, planning, individual questions, repairs and follow-up. The interface language remains the default; source-language text alone does not change it.
-* Persist submitted quiz answers in an account/workspace/session/turn-scoped pending draft before sending. A failed save keeps the answer across reload, exposes a retry, and cannot report a completed learning record. Successful writes clear only their own draft revision. Duplicate submissions and redo during a write are blocked, and requests have a bounded timeout. Local storage failure is reported without promising persistence. Aggregate learning-record failures have a separate retry.
+- Windows で閲覧ライブラリのディレクトリを確定できない場合、退避した原本と復元用の記録を保持し、次に開いたときに回復できるようにしました。
+- 配布するアプリの全コピー、デスクトップのアーカイブ、ビルド済み画面をソース一覧にひも付けました。別の Python コピーが古い場合やビルドが変わった場合は、以前の合格判定を無効にします。
+- 環境固有の保存先設定と旧版の削除対象一覧を配布物から除外しました。
+- 授業機能の依存関係をすべて固定し、内部に保持します。子プロセスが終了した場合や起動準備が時間切れになった場合は、起動失敗を通知します。
+- 初回の言語設定の読み込み中に進行状況を表示します。失敗しても入力中の下書きを維持したまま再試行できます。
+- 大きな PDF に加え、小さなスキャン PDF も索引を作成し、必要な箇所を読み込む方式にしました。索引の完成だけでモデルが全ページを読んだとは判断しません。
+- 空白や非 ASCII 文字を含み、Windows の `MAX_PATH` を超える生成ファイルのパスに対応しました。対象範囲、再解析ポイント、開いたハンドル、元ファイルのハッシュは引き続き確認します。
+- ホストの起動前に、固定版の Harness に含まれる実際のスキーマ定義言語で文書ツールの定義をコンパイルします。
+- URL で指定したセッションを復元するまで、開始時の提案操作を含む送信を保留します。復元が遅れたり失敗したりしても下書きを残し、以前のセッションに送るはずの文章が新しいセッションへ送られるのを防ぎます。
+- 閲覧と個別学習の入力欄にも同じ復元処理を適用しました。閲覧履歴の読み込みが制限時間を超えても下書きを残し、再試行を案内します。
+- Windows で接続の受け付け中に相手が切断しても、ローカル HTTP サービスの待ち受けを継続します。`WinError 64` の発生時にはアプリ側の Proactor ループが不要なソケットを閉じ、再試行の合間に他の処理へ制御を渡します。非同期の子プロセスを引き続き利用でき、中止要求や別のエラーは呼び出し元に伝わります。依存関係や標準ライブラリは変更していません。
+- 共通の読み取り機能の既定上限 512 MiB を取り込み待ち行列と子プロセスにも適用しました。明示的に指定された小さい上限を優先します。必要な箇所を読み込むライブラリには大きな書籍専用の取り込み経路があります。
+- 閲覧資料のアップロードには既存のバックエンド転送処理を使い、認証、ワークスペースの範囲、中止、容量制限を保ったままストリーミングします。以前は Next Proxy による本文の複製が 210 MiB で打ち切られ、540 MiB の教材を送ると画面が残りのデータを待ち続けていました。
+- PDF 表示をブラウザー向けの変換経路に接続しました。以前は原本をそのまま表示していたため、4,381 ページの書籍をすべて取り込めても `Invalid string length` が発生しました。読み取りとダウンロードには原本を使い、表示用コピーの公開前にページの内容、寸法、元のしおりを確認します。
+- PDF の範囲取得を 64 KiB から 1 MiB に変更しました。ページ階層の浅い大型ファイルで数千件の同時要求が発生し、Chromium の処理能力を使い切る問題を抑えます。読み込みが止まった場合は制限時間と再試行を用意し、中止したワーカーの終了エラーも処理します。
+- 小テストで指定した言語を、資料の探索、計画、個々の設問、修正、追加質問まで引き継ぎます。指定がない場合は画面の言語を使用し、資料の言語だけでは切り替えません。
+- 小テストの回答は送信前に、アカウント、ワークスペース、セッション、ターン別の下書きに保存します。送信先での保存に失敗しても再読込後に再試行でき、学習記録を完了扱いにしません。成功時には該当する版の下書きだけを消します。書き込み中の重複送信とやり直しを防ぎ、要求には時間制限を設けました。端末内への保存に失敗した場合はその旨を伝えます。学習記録の集計失敗には別の再試行手段があります。
 
-## Added release regressions
+## 追加した回帰試験
 
-* Reconcile a first-send draft that was accepted before the browser received its session binding, using the persisted submission ID when history is reopened. Equal-text drafts from other submissions remain recoverable.
-* Resume visible execution state after the server consumes a restored clarification answer. Retain the same turn, replay cursor and assistant message; a queued ACK or historical event does not start another turn.
-* Queue video controls until the official Bilibili player is ready, and prevent late saved-position loads from overriding explicit seeks. Transcript hydration cannot remount the native player or reapply an old position.
-* Move verified internal TLS initialization, model SDK initialization and reading-extension discovery off the service event loop. Keep certificate verification, workspace context, model identity and cancellation cleanup.
+- 初回の送信が受理された後、画面にセッション ID が届かなかった場合は、履歴を開き直した際に保存済みの送信 ID で下書きと照合します。本文が同じ別の下書きは復元できます。
+- 復元した確認質問への回答がサーバーに届くと、同じターン、再生位置、アシスタントのメッセージで実行状況の表示を再開します。待機中の受領通知や過去のイベントから新しいターンを開始しません。
+- Bilibili 公式プレーヤーの準備が整うまで操作を待ち行列に入れます。保存位置の取得が遅れても明示的に移動した位置を優先します。字幕の読み込み時にプレーヤーを作り直したり以前の位置へ戻したりしません。
+- 証明書を検証する内部 TLS の初期化、モデル SDK の初期化、閲覧用拡張機能の検出をサービスのイベントループ外で実行します。証明書の検証、ワークスペースの状態、モデルの識別、中止時の後処理を維持します。
 
-The unified runner includes video revision, five noncoding quiz types, interrupted directory publication, scan indexing, deep Windows output paths, complete shared-reader contracts, tool DSL compilation, child size limits, locale failures and session readiness. Synthetic fixtures, real-model checks and background-browser journeys are reported separately.
+統合試験には動画の改訂、プログラミングを除く 5 形式の出題、ディレクトリ確定処理の中断、スキャンの索引、Windows の深い出力先、共通の読み取り仕様全体、ツール定義のコンパイル、子プロセスの容量制限、言語設定の失敗、セッションの準備状態を含めました。模擬データ、実際のモデル、バックグラウンドのブラウザー操作は別々に報告します。
 
-Some older reader tests expected the retired `needs_ocr`/`none` state. They now assert the current `partial`/`visual_only` contract and pending original images. The OCR budget test sets the actual page counter and cap. Windows reparse-point coverage uses a real directory junction without skipping for unavailable file-symlink privileges.
+旧仕様の `needs_ocr` と `none` を期待していた試験は、現行の `partial` と `visual_only` および処理待ちの原画像を確認するよう変更しました。OCR 上限の試験では実際のページ数カウンターと上限を設定します。Windows の再解析ポイントは本物のディレクトリジャンクションで検査し、ファイルのシンボリックリンク作成権限がなくても省略しません。
 
-## Acceptance boundary
+## 受け入れ判定の範囲
 
-Preliminary testing includes a new-scope 7.4 MB, 62-page scan import in about 4.6 seconds, a real GPT answer from its original last-page image, and real generated MD, DOCX, PDF, XLSX and PPTX readback/downloads. These are diagnostic results on an evolving candidate, not final-package approval. Only actual final-package evidence may satisfy the release gate. Native fullscreen, second-PC lifecycle and two-hour mixed use must still be independently completed. No time deadline overrides a failed gate.
+予備試験では新しい領域に 7.4 MB、62 ページのスキャンを約 4.6 秒で取り込み、最終ページの原画像を基に GPT が回答しました。実際に生成した MD、DOCX、PDF、XLSX、PPTX の読み戻しとダウンロードも確認しました。
+
+これらは修正途中の候補版で得た診断結果です。配布判定には最終パッケージそのものの検査記録が必要です。アプリの全画面表示、[別環境での導入から再導入まで](competition-test-machine.md)、2 時間の複合操作は別途確認が必要です。期限を理由に不合格の項目を省略することはできません。

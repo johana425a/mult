@@ -61,6 +61,49 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# DeepSteam 2026-12-21: migration checks must never signal a Windows process.
+def _migration_owner_gone(pid: object) -> bool:
+    """Only positive evidence of termination may release the migration lock."""
+    if type(pid) is not int or not (0 < pid <= 0xFFFFFFFF) or pid == os.getpid():
+        return False
+    if os.name == "nt":
+        # On Windows signal 0 is CTRL_C_EVENT, not the POSIX existence probe.
+        # The general bool liveness helper also treats access denied as dead.
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            open_process = kernel.OpenProcess
+            open_process.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            open_process.restype = wintypes.HANDLE
+            wait = kernel.WaitForSingleObject
+            wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            wait.restype = wintypes.DWORD
+            close = kernel.CloseHandle
+            close.argtypes = (wintypes.HANDLE,)
+            close.restype = wintypes.BOOL
+
+            ctypes.set_last_error(0)
+            handle = open_process(0x00100000, False, pid)  # SYNCHRONIZE only
+            if not handle:
+                return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER
+            try:
+                return wait(handle, 0) == 0  # WAIT_OBJECT_0, never block a request
+            finally:
+                close(handle)
+        except (ImportError, AttributeError, OSError, ValueError, OverflowError):
+            return False
+    if os.name == "posix" and pid <= 0x7FFFFFFF:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except (OSError, OverflowError):
+            pass
+    return False
+
+
 class WorkspaceCatalogMixin:
     if TYPE_CHECKING:
         # Supplied by ContentWorkspaceService, which owns filesystem access.
@@ -285,7 +328,34 @@ class WorkspaceCatalogMixin:
             "migration": self._catalog_metadata("migration"),
         }
 
-    def list_workspaces(self) -> list[dict[str, Any]]:
+    def _retired_paths(self) -> dict[Path, dict[str, Any]]:
+        # Registrations are canonical already. Never resolve an offline old drive.
+        return {
+            Path(previous): row
+            for row in self._catalog()
+            for previous in row.get("previous_paths", [])
+            if isinstance(previous, str) and previous and Path(previous) != Path(row["path"])
+        }
+
+    def _catalog_status(self, path: str) -> dict[str, str]:
+        """Inspect existing folders without making outputs, write probes or caches."""
+        try:
+            root = Path(path).expanduser().resolve()
+            self._assert_allowed_root(root)
+            if not root.is_dir() or not os.access(root, os.R_OK):
+                return {"status": "invalid", "error": "The workspace directory is unavailable."}
+            output = root / "outputs"
+            output.resolve().relative_to(root)
+            if (output.exists() and not output.is_dir()) or not os.access(
+                output if output.exists() else root, os.W_OK
+            ):
+                return {"status": "invalid", "error": "The workspace output folder is not writable."}
+        except (OSError, RuntimeError, ValueError, WorkspaceError):
+            return {"status": "invalid", "error": "The workspace directory is unavailable."}
+        # Preparing a turn still runs the real write check in _ensure_ready.
+        return {"status": "ready"}
+
+    def list_workspaces(self, *, include_previous_paths: bool = False) -> list[dict[str, Any]]:
         self._ensure_builtin_workspaces()
         # Preserve explicitly selected legacy directories, without making the
         # old runtime directory the new default conversation workspace.
@@ -299,8 +369,9 @@ class WorkspaceCatalogMixin:
             except WorkspaceError:
                 continue
         registered = {row["workspace_id"] for row in self._catalog()}
+        retired = self._retired_paths() if legacy else {}
         for binding in legacy:
-            if binding.workspace_id not in registered:
+            if binding.workspace_id not in registered and binding.root not in retired:
                 self._save_registration(
                     {
                         "workspace_id": binding.workspace_id,
@@ -317,12 +388,14 @@ class WorkspaceCatalogMixin:
         for row in self._catalog():
             if row.get("kind") == "session":
                 continue
-            status = self.validate(row["path"])
+            status = self._catalog_status(row["path"])
             result.append(
                 {
                     "workspace_id": row["workspace_id"],
                     "display_name": row["display_name"],
                     "path": row["path"],
+                    **({"previous_paths": list(row.get("previous_paths", []))}
+                       if include_previous_paths else {}),
                     "kind": row["kind"],
                     "follows_root": bool(row.get("follows_root", False)),
                     "archived": bool(row.get("archived")),
@@ -350,6 +423,8 @@ class WorkspaceCatalogMixin:
         root = Path(path).expanduser().resolve() if path else self._managed_root() / workspace_id
         self._assert_allowed_root(root)
         if path:
+            if root in self._retired_paths():
+                raise WorkspaceError("This workspace moved. Open its new location to continue.")
             if not root.is_dir():
                 raise WorkspaceError("The selected workspace folder does not exist.")
         else:
@@ -459,21 +534,41 @@ class WorkspaceCatalogMixin:
         return self.general_binding()
 
     def assert_available(self) -> None:
-        migration = self._catalog_metadata("migration")
-        if not migration:
+        # Compare the exact stored value, including legacy JSON formatting.
+        try:
+            snapshot = self._catalog_snapshot()
+            if snapshot is None:
+                # A missing catalog on first launch is fine. A failed stat is not.
+                try:
+                    self._catalog_file().stat()
+                except FileNotFoundError:
+                    return
+                raise WorkspaceError("The workspace catalog changed. Retry shortly.")
+        except (OSError, sqlite3.Error) as exc:
+            raise WorkspaceError("Cannot read the workspace migration lock.") from exc
+        if "migration" not in snapshot[1]:
             return
-        if migration.get("host") == socket.gethostname():
-            try:
-                os.kill(int(migration["pid"]), 0)
-            except ProcessLookupError:
-                # Copies never replace source data and the catalog commit is
-                # atomic, so an interrupted process can be safely unlocked.
-                with self._catalog_connection() as conn:
-                    conn.execute(
-                        "DELETE FROM metadata WHERE key = 'migration' AND value = ?",
-                        (json.dumps(migration),),
-                    )
-                return
+        raw = snapshot[1]["migration"]
+        try:
+            migration = json.loads(raw)
+            host = socket.gethostname()
+        except (TypeError, ValueError, OSError) as exc:
+            raise WorkspaceError("Cannot verify the workspace migration lock.") from exc
+        if (
+            isinstance(migration, dict)
+            and isinstance(migration.get("id"), str)
+            and migration["id"].strip()
+            and host
+            and migration.get("host") == host
+            and _migration_owner_gone(migration.get("pid"))
+        ):
+            with self._catalog_connection() as conn:
+                deleted = conn.execute(
+                    "DELETE FROM metadata WHERE key = 'migration' AND value = ?",
+                    (raw,),
+                )
+                if deleted.rowcount == 1:
+                    return
         raise WorkspaceError(
             "Workspace storage is being migrated. Try again when migration finishes."
         )
