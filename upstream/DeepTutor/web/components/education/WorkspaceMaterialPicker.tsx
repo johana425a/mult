@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import { useEffect, useRef, useState } from 'react'
 import { deepsteamService } from '@/lib/deepsteam-api'
@@ -60,7 +61,7 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
         : `/workspaces/${encodeURIComponent(workspaceId)}/documents/read`,
       { path: file, cursor: next, document_sha256: hash, max_units: maxUnits })
       if (version === generation.current) { setPreview(result); setPath(file); setCursor(next) }
-    } catch (reason) { if (version === generation.current) { setError(reason instanceof Error ? reason.message : standaloneCopy("Could not read the material.")); setPreview(null) } }
+    } catch (reason) { if (version === generation.current) { setError(calmActionError(reason, "load")); setPreview(null) } }
     finally { if (version === generation.current) setBusy(false) }
   }
 
@@ -71,7 +72,7 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
     setBusy(true); setError(''); setPreview(null)
     void call<{ entries: Entry[]; truncated?: boolean }>(`/workspaces/${encodeURIComponent(workspaceId)}/documents/list`, { path: directory })
       .then(result => { if (version === generation.current) { setEntries(result.entries || []); setListTruncated(Boolean(result.truncated)) } })
-      .catch(reason => { if (version === generation.current) setError(reason instanceof Error ? reason.message : standaloneCopy("Could not load the file list.")) })
+      .catch(reason => { if (version === generation.current) setError(calmActionError(reason, "load")) })
       .finally(() => { if (version === generation.current) setBusy(false) })
     // The selected workspace and directory own this picker instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -84,7 +85,7 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
       const result = await call<{ id: string }>(materialId ? `/materials/${encodeURIComponent(materialId)}/select-range` : '/materials/from-workspace',
         { workspace_id: workspaceId, path, cursor, document_sha256: preview.document.sha256, max_units: units })
       onSelected(result.id)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : standaloneCopy("The selected range was not saved. Try again.")); setBusy(false) }
+    } catch (reason) { setError(calmActionError(reason, "save")); setBusy(false) }
   }
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4" aria-label={standaloneCopy("Select workspace materials")}>
     <div className="flex items-center justify-between gap-3"><h3 className="font-medium">{materialId ? standaloneCopy("Select classroom reading range") : standaloneCopy("Choose materials from the current workspace")}</h3>

@@ -1,0 +1,1136 @@
+"""Learner journeys through the Harness turn bridge, end to end and offline.
+
+Each test drives the real ``integration.harness_turn.run_pipeline`` with a
+scripted Host: the fake ``ExecutionClient.execute`` replays the event sequence
+a DeepSeek Harness task produces (``on_live`` partial text, ``on_event``
+messages, tool cards, compaction, usage, ``on_question`` cards, ``on_task``
+rebinding) and returns the task record. The pipeline, context and stream are
+small fakes that record what the learner would see.
+
+The product rule under test: a chat is never broken or interrupted by the
+bridge, the learner never sees protocol text, duplicates or a raw error, and
+usage is counted exactly once.
+
+Run:  python -m pytest tests/test_harness_turn_journeys.py -q
+
+No network, provider, Host or packaged runtime is needed. Only modules that are
+not importable here (fastapi, httpx, the Host transport, heavy DeepTutor
+package initialisers) are replaced, and every replacement is removed again in
+``tearDownModule``.
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+from contextlib import ExitStack
+from dataclasses import dataclass
+import importlib
+import importlib.util
+from pathlib import Path
+import sys
+import types
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+DT = ROOT / 'upstream' / 'DeepTutor'
+PKG = DT / 'deeptutor'
+
+turns = None      # integration.harness_turn, loaded in setUpModule
+execution = None  # integration.harness_execution
+metrics = None    # deeptutor.services.llm.metrics
+_STACK = ExitStack()
+
+
+def _namespace(name, path=None):
+    module = types.ModuleType(name)
+    module.__path__ = [str(path)] if path is not None else []
+    return module
+
+
+def _module(name, **attrs):
+    module = types.ModuleType(name)
+    module.__dict__.update(attrs)
+    return module
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _real_function(path, name):
+    """Compile one dependency-free function from its real source file."""
+    tree = ast.parse(Path(path).read_text(encoding='utf-8'))
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    code = compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec')
+    scope = {'Any': object}
+    exec(code, scope)
+    return scope[name]
+
+
+@dataclass
+class _LoopOutcome:
+    """Field-for-field copy of deeptutor.agents.loop.agent_loop.LoopOutcome."""
+    final_text: str = ''
+    completed: bool = False
+    provider_response_state: dict | None = None
+
+
+class _HarnessError(Exception):
+    def __init__(self, code='', message='', status=None):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+def setUpModule():
+    global turns, execution, metrics
+    _STACK.enter_context(patch.object(sys, 'path', [str(ROOT), str(DT), *sys.path]))
+    tracked = ('deeptutor', 'integration', 'fastapi', 'httpx')
+    saved = {k: v for k, v in sys.modules.items() if k.split('.')[0] in tracked}
+    _STACK.callback(sys.modules.update, saved)
+    _STACK.callback(lambda: [sys.modules.pop(k) for k in list(sys.modules) if k.split('.')[0] in tracked])
+    for key in list(sys.modules):
+        if key.split('.')[0] in tracked:
+            sys.modules.pop(key)
+
+    class HTTPException(Exception):
+        def __init__(self, status_code, detail=None):
+            super().__init__(status_code, detail)
+            self.status_code, self.detail = status_code, detail
+
+    sys.modules['fastapi'] = _module('fastapi', HTTPException=HTTPException, Request=object)
+    sys.modules['httpx'] = _module('httpx')
+    sys.modules['integration'] = _namespace('integration', ROOT / 'integration')
+    sys.modules['integration.harness_bridge'] = _module(
+        'integration.harness_bridge', HarnessError=_HarnessError, HarnessTransport=lambda *_a, **_k: None,
+        _internal_http_client=lambda *_a, **_k: None, GATEWAY='http://fixture-host')
+
+    for name, path in (('deeptutor', PKG), ('deeptutor.core', PKG / 'core'),
+                       ('deeptutor.services', PKG / 'services'), ('deeptutor.services.llm', PKG / 'services' / 'llm'),
+                       ('deeptutor.agents', PKG / 'agents'), ('deeptutor.agents.loop', PKG / 'agents' / 'loop'),
+                       ('deeptutor.multi_user', PKG / 'multi_user'),
+                       ('deeptutor.services.model_selection', PKG / 'services' / 'model_selection'),
+                       ('deeptutor.learning', PKG / 'learning')):
+        sys.modules[name] = _namespace(name, path)
+    _load('deeptutor.core.stream', PKG / 'core' / 'stream.py')
+    metrics = _load('deeptutor.services.llm.metrics', PKG / 'services' / 'llm' / 'metrics.py')
+    sys.modules['deeptutor.agents.loop.agent_loop'] = _module(
+        'deeptutor.agents.loop.agent_loop', LoopOutcome=_LoopOutcome)
+    sys.modules['deeptutor.agents.loop.pipeline'] = _module(
+        'deeptutor.agents.loop.pipeline',
+        _normalise_user_reply=_real_function(PKG / 'agents' / 'loop' / 'pipeline.py', '_normalise_user_reply'))
+    sys.modules['deeptutor.multi_user.context'] = _module(
+        'deeptutor.multi_user.context', get_current_user=lambda: NS(id='learner', is_admin=True))
+    sys.modules['deeptutor.services.model_selection.runtime'] = _module(
+        'deeptutor.services.model_selection.runtime',
+        resolved_model_snapshot=lambda _config: {'model': 'deepseek-chat', 'provider': 'deepseek',
+                                                 'configuration_revision': 'r1'})
+    execution = importlib.import_module('integration.harness_execution')
+    turns = importlib.import_module('integration.harness_turn')
+    _STACK.enter_context(patch.object(turns, 'execution_available', lambda *_a: True))
+    _STACK.enter_context(patch.object(turns, '_source_snapshot', lambda *_a: []))
+    _STACK.enter_context(patch.object(turns, '_surface_catalog', lambda *_a: ({
+        'mastery_quiz': {'name': 'mastery_quiz'}, 'mastery_switch': {'name': 'mastery_switch'}}, set(), [])))
+
+
+def tearDownModule():
+    _STACK.close()
+
+
+CHECKPOINT = ('## Primary Request and Intent\n- learner reviews enzyme kinetics\n\n'
+              '## Key Technical Concepts\n- Km, Vmax\n\n'
+              '## Files and Code\n- textbook.md\n\n'
+              '## Errors and Fixes\n- none\n\n'
+              '## Current Work\n- explain Km')
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+
+
+class Stream:
+    """Records the turn's event stream exactly as the bridge emits it."""
+
+    def __init__(self):
+        self.events = []
+
+    async def content(self, text, **kw):
+        self.events.append(('content', text, kw.get('metadata') or {}))
+
+    async def tool_call(self, name, args, **kw):
+        self.events.append(('tool_call', name, {**(kw.get('metadata') or {}), 'args': args}))
+
+    async def tool_result(self, tool_name, result, **kw):
+        self.events.append(('tool_result', tool_name, {**(kw.get('metadata') or {}), 'result': result}))
+
+    async def progress(self, text, **kw):
+        self.events.append(('progress', text, kw.get('metadata') or {}))
+
+    async def emit(self, event):
+        self.events.append((getattr(event.type, 'value', event.type), event.content, event.metadata or {}))
+
+    def shown(self):
+        """What the learner reads, by the renderer's rule (web/lib/stream.ts).
+
+        Content is appended in order, minus every call_id that a
+        ``call_status``/``complete``/``answer_visible: false`` marker retracts.
+        """
+        retracted = {meta.get('call_id') for kind, _text, meta in self.events
+                     if kind == 'progress' and meta.get('trace_kind') == 'call_status'
+                     and meta.get('call_state') == 'complete' and meta.get('answer_visible') is False}
+        return ''.join(text for kind, text, meta in self.events
+                       if kind == 'content' and meta.get('call_id') not in retracted)
+
+    def of(self, kind):
+        return [e for e in self.events if e[0] == kind]
+
+
+class Usage:
+    def __init__(self):
+        self.calls = []
+        self.model = None
+
+    def add_from_response(self, usage):
+        self.calls.append(dict(usage))
+
+
+class Pipeline:
+    """The handful of AgenticLoopPipeline hooks the bridge consults."""
+
+    event_source = 'chat'
+    event_stage = 'responding'
+    llm_config = object()
+    _tool_view = None
+    _deferred_pool = ()
+
+    def __init__(self, *, finish=(), override=None, settle=None, dispatch_meta=None):
+        self.finish = list(finish)
+        self.finish_calls = []
+        self.override = override or (lambda _context, _final: None)
+        self.settle_result = settle
+        self.settle_calls = 0
+        self.dispatch_meta = dispatch_meta or {}
+        self.dispatched = []
+        self._usage = Usage()
+
+    async def _prepare_deferred_tools(self, context):
+        pass
+
+    async def _prepare_kb_manifests(self, context):
+        pass
+
+    def _capability_pre_loop_seed(self, context):
+        return ''
+
+    def _active_loop_capabilities(self, context):
+        return ()
+
+    def _build_loop_messages(self, *, context, enabled_tools, kb_seed, include_tool_manifest):
+        return [{'role': 'system', 'content': 'You are a tutor.'},
+                {'role': 'user', 'content': context.user_message}]
+
+    def _capability_buffers_visible_output(self, context):
+        return False
+
+    def _capability_finish_instruction(self, context, final):
+        self.finish_calls.append(final)
+        return self.finish.pop(0) if self.finish else ''
+
+    def _capability_final_text_override(self, context, final):
+        return self.override(context, final)
+
+    async def _capability_settle_finish(self, context):
+        self.settle_calls += 1
+        if callable(self.settle_result):
+            return self.settle_result(context)
+        return bool(self.settle_result)
+
+    async def _dispatch_tool_calls(self, *, tool_calls, context, stream, iteration_index, stage):
+        call = tool_calls[0]
+        self.dispatched.append(call['name'])
+        meta = dict(self.dispatch_meta.get(call['name']) or {})
+        if call['name'] == 'mastery_switch':
+            context.metadata['mastery_path_id'] = 'path-new'
+        if meta:
+            # The real dispatcher posts the card as the tool's own result.
+            await stream.tool_result(tool_name=call['name'], result='card', metadata={'tool_metadata': meta})
+        return NS(pause=call['name'] == 'ask_user', terminate=False, sources=[], model_messages=[],
+                  tool_metadata_by_id={call['id']: meta}, tool_messages=[{'content': 'ok'}])
+
+    async def _await_user_reply_and_resolve(self, *, context, stream, dispatch):
+        return await context.runtime.wait_for_user_reply() is not None
+
+
+def make_context(language='en', *, mastery=False, waiter=None, message='Explain Km.', metadata=None):
+    return NS(
+        session_id='session-1', user_message=message, language=language,
+        active_capability='mastery' if mastery else 'chat',
+        metadata={'_resolved_llm_selection': {'profile_id': 'p', 'model_id': 'deepseek-chat'},
+                  **({'mastery_mode': True} if mastery else {}), **(metadata or {})},
+        knowledge_bases=[], source_manifest='', allowed_builtin_tools=None,
+        capability_output=NS(answer_published=False),
+        runtime=NS(turn_id='turn-1', wait_for_user_reply=waiter,
+                   workspace=NS(workspace_id='ws-1', output_dir='/tmp/deepsteam-journeys')))
+
+
+def task(task_id, result='', status='completed', **extra):
+    return {'id': task_id, 'status': status, 'result': result, 'session_id': 'host-session', **extra}
+
+
+class Host:
+    """Replays one scripted coroutine per Harness task (round) of the turn."""
+
+    def __init__(self, *rounds):
+        self.rounds = list(rounds)
+        self.calls = []
+
+    def client(self):
+        host = self
+
+        class Client:
+            def __init__(self, *_a, **_k):
+                pass
+
+            async def execute(self, **kw):
+                host.calls.append(kw)
+                script = host.rounds.pop(0)
+                return await script(kw)
+
+        return Client
+
+
+class JourneyCase(unittest.IsolatedAsyncioTestCase):
+    async def run_turn(self, host, pipeline=None, context=None):
+        self.pipeline = pipeline or Pipeline()
+        self.context = context or make_context()
+        self.stream = Stream()
+        self.host = host
+        with patch.object(execution, 'ExecutionClient', host.client()):
+            outcome = await turns.run_pipeline(self.pipeline, self.context, self.stream)
+        await asyncio.sleep(0)
+        self.assertEqual(turns._contexts, {}, 'a settled turn must release its teaching context')
+        self.assertEqual(host.rounds, [], 'every scripted Host round must run')
+        return outcome
+
+    def assertNoProtocolLeak(self, *needles):
+        everything = ''.join(str(e[1]) for e in self.stream.events if e[0] == 'content')
+        for needle in ('Primary Request and Intent', 'due_reviews', 'Next: m', 'Pose.',
+                       'CAPABILITY_FINISH_REJECTED', 'Traceback', *needles):
+            self.assertNotIn(needle, everything)
+
+
+async def say(kw, stream_id, text, *, usage=None, live=True, seq=None):
+    """Stream text live in two pieces, then complete the assistant message."""
+    if live:
+        await kw['on_live']({'id': stream_id, 'text': text[:max(1, len(text) // 2)]})
+        await kw['on_live']({'id': stream_id, 'text': text})
+    event = {'type': 'assistant/message', 'stream_id': stream_id, 'text': text}
+    if seq is not None:
+        event['seq'] = seq
+    if usage:
+        event['usage'] = usage
+    await kw['on_event'](event)
+
+
+async def tool(kw, name, call_id, seq, *, result='done', error=False):
+    await kw['on_event']({'type': 'tool/call', 'tool_name': name, 'call_id': call_id, 'call_seq': seq,
+                          'arguments': {'path': 'notes.md'}})
+    await kw['on_event']({'type': 'tool/result', 'tool_name': name, 'call_id': call_id, 'call_seq': seq,
+                          'text': result, 'is_error': error})
+
+
+# ---------------------------------------------------------------------------
+# Ordinary chat
+# ---------------------------------------------------------------------------
+
+
+class PlainAnswerJourneys(JourneyCase):
+    async def test_streamed_answer_completes_once(self):
+        answer = 'Km is the substrate concentration at half of Vmax.'
+
+        async def round_one(kw):
+            await say(kw, 's1', answer)
+            return task('t1', answer)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(outcome.final_text, answer)
+        self.assertEqual(self.stream.shown(), answer)
+        self.assertEqual(len(self.host.calls), 1)
+        self.assertEqual(self.host.calls[0]['text'], 'Explain Km.')
+        self.assertTrue(self.context.capability_output.answer_published)
+        self.assertNoProtocolLeak()
+
+    async def test_zh_answer_completes_once(self):
+        answer = 'Km 是反应速度达到最大速度一半时的底物浓度。'
+
+        async def round_one(kw):
+            await say(kw, 's1', answer)
+            return task('t1', answer)
+
+        outcome = await self.run_turn(Host(round_one), context=make_context('zh', message='讲讲 Km'))
+        self.assertEqual(self.stream.shown(), answer)
+        self.assertEqual(outcome.final_text, answer)
+
+    async def test_final_longer_than_stream_adds_only_the_suffix(self):
+        async def round_one(kw):
+            await kw['on_live']({'id': 's1', 'text': 'Km is the substrate'})
+            return task('t1', 'Km is the substrate concentration at half Vmax.')
+
+        outcome = await self.run_turn(Host(round_one))
+        contents = [e[1] for e in self.stream.of('content')]
+        self.assertEqual(contents, ['Km is the substrate', ' concentration at half Vmax.'])
+        self.assertEqual(self.stream.shown(), outcome.final_text)
+
+    async def test_final_only_host_without_live_text(self):
+        async def round_one(kw):
+            return task('t1', 'Complete answer from an older Host.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'Complete answer from an older Host.')
+        self.assertEqual(self.stream.of('content')[0][2]['call_kind'], 'llm_final_response')
+        self.assertTrue(outcome.completed)
+
+    async def test_multi_message_task_strips_each_echo(self):
+        async def round_one(kw):
+            await say(kw, 's1', 'First I check the notes.')
+            await tool(kw, 'read', 'c1', 3)
+            await say(kw, 's2', 'Km measures affinity.')
+            return task('t1', 'First I check the notes.\nKm measures affinity.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'First I check the notes.\nKm measures affinity.')
+        self.assertEqual(outcome.final_text, 'First I check the notes.\nKm measures affinity.')
+        self.assertEqual(self.stream.shown().count('Km measures affinity.'), 1)
+        self.assertEqual(len(self.host.calls), 1, 'a read followed by text needs no continuation')
+
+    async def test_repeated_identical_messages_never_get_a_duplicate_tail(self):
+        async def round_one(kw):
+            await say(kw, 's1', 'done')
+            await say(kw, 's2', 'done')
+            return task('t1', 'done\ndone')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'done\ndone')
+        self.assertEqual(outcome.final_text, 'done\ndone')
+
+    async def test_tool_call_and_result_cards_are_paired(self):
+        async def round_one(kw):
+            await tool(kw, 'grep', 'c1', 4)
+            await tool(kw, 'grep', 'c1', 9, result='permission denied', error=True)
+            await say(kw, 's1', 'Found it.')
+            return task('t1', 'Found it.')
+
+        await self.run_turn(Host(round_one))
+        calls = self.stream.of('tool_call')
+        results = self.stream.of('tool_result')
+        self.assertEqual([c[2]['call_id'] for c in calls], ['harness-tool-4:c1', 'harness-tool-9:c1'])
+        self.assertEqual([r[2]['call_id'] for r in results], ['harness-tool-4:c1', 'harness-tool-9:c1'])
+        self.assertEqual([r[2]['call_state'] for r in results], ['complete', 'error'])
+        self.assertEqual({c[2]['tool_call_id'] for c in calls}, {'c1'})
+        status = [p[2] for p in self.stream.of('progress') if p[2].get('trace_kind') == 'call_status']
+        self.assertEqual([s['call_state'] for s in status], ['complete', 'error'])
+
+    async def test_surface_tool_events_are_not_duplicated_as_cards(self):
+        async def round_one(kw):
+            kw['on_task'](task('t1', status='running'))
+            await kw['on_event']({'type': 'tool/call', 'tool_name': 'invoke_surface_tool', 'call_seq': 3})
+            await kw['on_event']({'type': 'tool/result', 'tool_name': 'invoke_surface_tool', 'call_seq': 3})
+            await say(kw, 's1', 'Done.')
+            return task('t1', 'Done.')
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.of('tool_call'), [])
+        self.assertEqual(self.stream.shown(), 'Done.')
+
+
+# ---------------------------------------------------------------------------
+# Compaction
+# ---------------------------------------------------------------------------
+
+
+class CompactionJourneys(JourneyCase):
+    async def test_summary_mid_turn_and_echo_are_never_shown(self):
+        async def round_one(kw):
+            await say(kw, 'before', 'Checking.')
+            await kw['on_event']({'type': 'compaction/start'})
+            await kw['on_live']({'id': 'compact', 'text': CHECKPOINT[:40], 'purpose': 'compaction'})
+            await kw['on_event']({'type': 'compaction/summary', 'data': {'summary': [
+                {'type': 'text', 'text': CHECKPOINT[:30]}, {'type': 'text', 'text': CHECKPOINT[30:]}]}})
+            await kw['on_event']({'type': 'compaction/end'})
+            for piece in (CHECKPOINT[:25], CHECKPOINT, CHECKPOINT + '\n\nKm is half-saturation.'):
+                await kw['on_live']({'id': 'answer', 'text': piece})
+            await kw['on_event']({'type': 'assistant/message', 'stream_id': 'answer',
+                                  'text': CHECKPOINT + '\n\nKm is half-saturation.'})
+            return task('t1', 'Checking.\n' + CHECKPOINT + '\n\nKm is half-saturation.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'Checking.\nKm is half-saturation.')
+        self.assertEqual(outcome.final_text, 'Checking.\nKm is half-saturation.')
+        self.assertNoProtocolLeak('learner reviews enzyme kinetics')
+
+    async def test_untagged_checkpoint_only_turn_stays_quiet(self):
+        async def round_one(kw):
+            for piece in ('## Pri', CHECKPOINT[:60], CHECKPOINT):
+                await kw['on_live']({'id': 'summary', 'text': piece})
+            await kw['on_event']({'type': 'assistant/message', 'text': CHECKPOINT, 'seq': 4})
+            return task('t1', CHECKPOINT)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.of('content'), [])
+        self.assertEqual(outcome.final_text, '')
+        self.assertEqual(len(self.host.calls), 1, 'a checkpoint is not an empty answer to re-ask')
+
+    async def test_tagged_checkpoint_before_answer(self):
+        tagged = '<compacted-summary>private notes</compacted-summary>\nKm is affinity.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 's1', 'text': '<compacted'})
+            await kw['on_live']({'id': 's1', 'text': tagged})
+            await kw['on_event']({'type': 'assistant/message', 'stream_id': 's1', 'text': tagged})
+            return task('t1', tagged)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'Km is affinity.')
+        self.assertEqual(outcome.final_text, 'Km is affinity.')
+
+
+# ---------------------------------------------------------------------------
+# Read-only stop, empty answers and finish guards
+# ---------------------------------------------------------------------------
+
+
+class RecoveryJourneys(JourneyCase):
+    async def test_read_then_stop_gets_one_quiet_continuation(self):
+        async def round_one(kw):
+            await say(kw, 'a', 'Let me read the notes.')
+            await tool(kw, 'read', 'c1', 2)
+            await kw['on_event']({'type': 'assistant/message', 'stream_id': 'b', 'text': ''})
+            return task('t1', 'Let me read the notes.')
+
+        async def round_two(kw):
+            await say(kw, 'c', 'Km is the half-saturation constant.')
+            return task('t2', 'Km is the half-saturation constant.')
+
+        outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertEqual(len(self.host.calls), 2)
+        self.assertEqual(self.host.calls[1]['text'], turns._continuation_prompt('en'))
+        self.assertFalse(self.host.calls[1]['resume'])
+        self.assertEqual(self.stream.shown(), 'Let me read the notes.\nKm is the half-saturation constant.')
+        self.assertEqual(outcome.final_text, 'Km is the half-saturation constant.')
+        self.assertNotIn('interrupted', self.stream.shown())
+
+    async def test_live_answer_after_read_needs_no_continuation(self):
+        async def round_one(kw):
+            await kw['on_live']({'id': 'first', 'text': 'working'})
+            await tool(kw, 'read', 'c1', 2)
+            await kw['on_live']({'id': 'last', 'text': 'do'})
+            return task('t1', 'working\ndone')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(len(self.host.calls), 1)
+        self.assertEqual(self.stream.shown(), 'working\ndone')
+        self.assertEqual(outcome.final_text, 'working\ndone')
+
+    async def test_read_then_stop_twice_ends_with_a_visible_note(self):
+        async def stalled(kw, lead):
+            if lead:
+                await say(kw, 'a', '我先看一下资料。')
+            await tool(kw, 'read', 'c' + str(len(self.host.calls)), 2)
+            return task('t' + str(len(self.host.calls)), '我先看一下资料。' if lead else '')
+
+        async def round_one(kw):
+            return await stalled(kw, True)
+
+        async def round_two(kw):
+            return await stalled(kw, False)
+
+        outcome = await self.run_turn(Host(round_one, round_two), context=make_context('zh'))
+        note = turns._incomplete_finish_note('zh')
+        self.assertTrue(outcome.completed)
+        self.assertIn(note, outcome.final_text)
+        self.assertEqual(self.stream.shown(), '我先看一下资料。\n\n' + note)
+        self.assertEqual(self.host.calls[1]['text'], turns._continuation_prompt('zh'))
+
+    async def test_continuation_reusing_an_earlier_stream_id_is_still_shown(self):
+        async def round_one(kw):
+            await say(kw, 'a', 'Let me read.')
+            await tool(kw, 'read', 'c1', 2)
+            return task('t1', 'Let me read.')
+
+        async def round_two(kw):
+            # The Host labels a message with the newest live response that
+            # started before it, which can be the previous round's.
+            await kw['on_event']({'type': 'assistant/message', 'stream_id': 'a', 'text': 'Km is affinity.'})
+            return task('t2', 'Km is affinity.')
+
+        outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertEqual(outcome.final_text, 'Km is affinity.')
+        self.assertIn('Km is affinity.', self.stream.shown())
+        self.assertEqual(self.stream.shown().count('Km is affinity.'), 1)
+
+    async def test_empty_final_is_asked_once_then_noted(self):
+        async def empty(kw):
+            return task('t' + str(len(self.host.calls)), '')
+
+        outcome = await self.run_turn(Host(empty, empty))
+        self.assertEqual(self.host.calls[1]['text'], turns._empty_final_prompt('en'))
+        self.assertEqual(outcome.final_text, turns._empty_final_note('en'))
+        self.assertEqual(self.stream.shown(), turns._empty_final_note('en'))
+
+    async def test_finish_guard_unmet_once_retracts_and_corrects(self):
+        pipeline = Pipeline(finish=['Pose the quiz with the card tool.', ''])
+
+        async def round_one(kw):
+            await say(kw, 'r1', 'Which is right? A B C D')
+            return task('t1', 'Which is right? A B C D')
+
+        async def round_two(kw):
+            await say(kw, 'r2', 'Here is the fixed answer.')
+            return task('t2', 'Here is the fixed answer.')
+
+        outcome = await self.run_turn(Host(round_one, round_two), pipeline)
+        self.assertEqual(self.host.calls[1]['text'], 'Pose the quiz with the card tool.')
+        self.assertEqual(self.stream.shown(), 'Here is the fixed answer.')
+        retracted = [p[2] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
+        self.assertEqual([r['call_id'] for r in retracted], ['r1'])
+        self.assertEqual(pipeline.finish_calls, ['Which is right? A B C D', 'Here is the fixed answer.'])
+        self.assertEqual(outcome.final_text, 'Here is the fixed answer.')
+        self.assertEqual(pipeline.settle_calls, 1, 'the ordinary finish still asks to settle')
+
+    async def test_every_message_of_a_rejected_round_is_retracted(self):
+        pipeline = Pipeline(finish=['fix it', ''])
+
+        async def round_one(kw):
+            await say(kw, 'r1a', 'Let me think.')
+            await tool(kw, 'grep', 'c1', 3)
+            await say(kw, 'r1b', 'Which is right? A B C D')
+            return task('t1', 'Let me think.\nWhich is right? A B C D')
+
+        async def round_two(kw):
+            await say(kw, 'r2', 'Corrected answer.')
+            return task('t2', 'Corrected answer.')
+
+        await self.run_turn(Host(round_one, round_two), pipeline)
+        retracted = [p[2]['call_id'] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
+        self.assertEqual(retracted, ['r1a', 'r1b'])
+        self.assertEqual(self.stream.shown(), 'Corrected answer.')
+
+    async def test_finish_guard_unmet_twice_settles_without_error(self):
+        for settled in (True, False):
+            with self.subTest(settled=settled):
+                pipeline = Pipeline(finish=['fix it', 'still not fixed'], settle=settled)
+
+                async def round_one(kw):
+                    await say(kw, 'r1', 'first answer')
+                    return task('t1', 'first answer')
+
+                async def round_two(kw):
+                    await say(kw, 'r2', 'second answer')
+                    return task('t2', 'second answer')
+
+                outcome = await self.run_turn(Host(round_one, round_two), pipeline)
+                self.assertTrue(outcome.completed)
+                self.assertEqual(outcome.final_text, 'second answer')
+                self.assertEqual(self.stream.shown(), 'second answer')
+                self.assertEqual(self.stream.of('error'), [])
+                self.assertEqual(len(self.host.calls), 2, 'never a third model round')
+                retracted = [p[2]['call_id'] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
+                self.assertEqual(retracted, ['r1'], 'the kept answer is never retracted')
+                self.assertNoProtocolLeak()
+
+    async def test_failed_correction_round_keeps_the_first_answer(self):
+        pipeline = Pipeline(finish=['fix it'])
+
+        async def round_one(kw):
+            await say(kw, 'r1', 'A complete first answer.')
+            return task('t1', 'A complete first answer.')
+
+        async def round_two(kw):
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        outcome = await self.run_turn(Host(round_one, round_two), pipeline)
+        self.assertTrue(outcome.completed)
+        self.assertEqual(outcome.final_text, 'A complete first answer.')
+        self.assertEqual(self.stream.of('error'), [])
+        self.assertEqual(self.stream.shown(), 'A complete first answer.')
+        self.assertNoProtocolLeak('upstream timeout')
+
+    async def test_failed_continuation_round_keeps_lead_in_and_note(self):
+        async def round_one(kw):
+            await say(kw, 'a', 'Let me read.')
+            await tool(kw, 'read', 'c1', 2)
+            return task('t1', 'Let me read.')
+
+        async def round_two(kw):
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'timeout'})
+
+        outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.of('error'), [])
+        self.assertEqual(self.stream.shown(), 'Let me read.\n\n' + turns._incomplete_finish_note('en'))
+
+
+# ---------------------------------------------------------------------------
+# Host failure, cancellation and usage
+# ---------------------------------------------------------------------------
+
+
+class TerminalJourneys(JourneyCase):
+    async def test_failed_and_cancelled_tasks_end_with_one_terminal_event(self):
+        for status in ('failed', 'cancelled'):
+            with self.subTest(status=status):
+                async def round_one(kw):
+                    kw['on_task'](task('t-' + status, status='running'))
+                    await say(kw, 's1', 'Partial')
+                    return task('t-' + status, status=status,
+                                error={'code': 'MODEL_OUTPUT_LIMIT', 'message': 'limit', 'retryable': True})
+
+                outcome = await self.run_turn(Host(round_one))
+                self.assertFalse(outcome.completed)
+                self.assertEqual(outcome.final_text, '')
+                errors = self.stream.of('error')
+                self.assertEqual(len(errors), 1)
+                meta = errors[0][2]
+                self.assertEqual(meta['task_id'], 't-' + status)
+                self.assertEqual(meta['status'], status)
+                self.assertTrue(meta['turn_terminal'])
+                self.assertEqual(meta['error_code'], 'MODEL_OUTPUT_LIMIT')
+                self.assertTrue(meta['retryable'])
+                self.assertFalse(self.context.capability_output.answer_published)
+
+    async def test_string_error_and_missing_error_are_normalised(self):
+        for error in ('plain text failure', None):
+            with self.subTest(error=error):
+                async def round_one(kw):
+                    return task('t1', status='failed', error=error, recovery='Retry later.')
+
+                outcome = await self.run_turn(Host(round_one))
+                meta = self.stream.of('error')[0][2]
+                self.assertIsInstance(meta['execution_error'], dict)
+                self.assertEqual(meta['error_code'], 'failed')
+                self.assertEqual(outcome.final_text, '')
+
+    async def test_empty_round_then_failed_follow_up_ends_calmly_without_replay(self):
+        # Round 0 completed with nothing visible; its quiet follow-up failed.
+        # An error here would be resumed by the turn runtime from round 0,
+        # replaying round 0's cards and usage. The turn ends calmly instead.
+        async def round_one(kw):
+            await tool(kw, 'write', 'c1', 2)
+            return task('t1', '', usage={'inputTokens': 3, 'outputTokens': 1, 'totalTokens': 4})
+
+        async def round_two(kw):
+            return task('t2', status='failed', error={'code': 'X', 'message': 'boom'})
+
+        outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.of('error'), [])
+        self.assertEqual(outcome.final_text, turns._empty_final_note('en'))
+        self.assertEqual(self.stream.shown(), turns._empty_final_note('en'))
+        self.assertEqual(len(self.host.calls), 2)
+        self.assertEqual(len(self.stream.of('tool_call')), 1)
+        self.assertNoProtocolLeak('boom')
+
+    async def test_cancelled_follow_up_round_is_marked_and_not_resumable(self):
+        async def round_one(kw):
+            return task('t1', '')
+
+        async def round_two(kw):
+            return task('t2', status='cancelled', error={'code': 'cancelled', 'message': 'Stopped.'})
+
+        outcome = await self.run_turn(Host(round_one, round_two))
+        self.assertFalse(outcome.completed)
+        [error] = self.stream.of('error')
+        self.assertTrue(error[2]['follow_up_round'])
+        self.assertEqual(error[2]['harness_round'], 1)
+        self.assertEqual(error[2]['task_id'], 't2')
+
+    async def test_round_zero_failure_stays_resumable(self):
+        async def round_one(kw):
+            return task('t1', status='failed', error={'code': 'SERVER', 'message': 'boom'})
+
+        await self.run_turn(Host(round_one))
+        [error] = self.stream.of('error')
+        self.assertNotIn('follow_up_round', error[2])
+        self.assertEqual(error[2]['harness_round'], 0)
+
+    async def test_resumed_attempt_replaying_host_events_never_double_counts_usage(self):
+        # The turn runtime resumes a failed round-0 task: the Host re-admits it
+        # and replays its earlier events (same seq) before the new ones.
+        collector = metrics.TurnUsage()
+        token = metrics.current_usage.set(collector)
+
+        async def first(kw):
+            kw['on_task']({'id': 't1', 'status': 'running'})
+            await say(kw, 's1', 'Km is', usage={'inputTokens': 10, 'outputTokens': 2}, seq=4)
+            return task('t1', status='failed', error={'code': 'SERVER', 'message': 'reset'})
+
+        async def resumed(kw):
+            kw['on_task']({'id': 't1', 'status': 'running'})
+            await say(kw, 's1', 'Km is', usage={'inputTokens': 10, 'outputTokens': 2}, seq=4)
+            await say(kw, 's2', 'Km is the half-Vmax concentration.',
+                      usage={'inputTokens': 6, 'outputTokens': 3}, seq=7)
+            # The aggregate repeats both calls and must not be added either.
+            return task('t1', 'Km is\nKm is the half-Vmax concentration.',
+                        usage={'inputTokens': 16, 'outputTokens': 5, 'totalTokens': 21})
+
+        try:
+            await self.run_turn(Host(first))
+            first_pipeline = self.pipeline
+            await self.run_turn(Host(resumed))
+        finally:
+            metrics.current_usage.reset(token)
+        self.assertEqual(len(collector.calls), 2)
+        self.assertEqual(sum(c['total_tokens'] for c in collector.calls), 12 + 9)
+        self.assertEqual(len(first_pipeline._usage.calls) + len(self.pipeline._usage.calls), 2)
+
+    async def test_usage_counts_once_across_messages_aggregate_and_rounds(self):
+        pipeline = Pipeline(finish=['fix it', ''])
+        collector = metrics.TurnUsage()
+        token = metrics.current_usage.set(collector)
+
+        async def round_one(kw):
+            await say(kw, 's1', 'one', usage={'inputTokens': 10, 'cacheReadTokens': 5, 'outputTokens': 2})
+            await say(kw, 's2', 'two', usage={'inputTokens': 4, 'outputTokens': 1, 'reasoningTokens': 3})
+            # The aggregate repeats the same calls and must not be added.
+            return task('t1', 'one\ntwo', usage={'inputTokens': 19, 'outputTokens': 3, 'totalTokens': 22})
+
+        async def round_two(kw):
+            await say(kw, 's3', 'three')
+            return task('t2', 'three', usage={'inputTokens': 7, 'outputTokens': 1, 'totalTokens': 8})
+
+        try:
+            await self.run_turn(Host(round_one, round_two), pipeline)
+        finally:
+            metrics.current_usage.reset(token)
+        summary = self.context.metadata['usage_summary']
+        self.assertEqual(summary['total_calls'], 3)
+        self.assertEqual(summary['prompt_tokens'], 15 + 4 + 7)
+        self.assertEqual(summary['completion_tokens'], 2 + 1 + 1)
+        self.assertEqual(summary['total_tokens'], 17 + 5 + 8)
+        self.assertEqual(summary['cache_read_input_tokens'], 5)
+        self.assertEqual(self.context.runtime.usage_summary, summary)
+        self.assertEqual(len(pipeline._usage.calls), 3)
+        self.assertEqual(sum(c['total_tokens'] for c in pipeline._usage.calls), 30)
+        self.assertEqual(len(collector.calls), 3)
+
+    async def test_failed_task_usage_is_still_recorded(self):
+        async def round_one(kw):
+            return task('t1', status='failed', error={'code': 'X', 'message': 'x'},
+                        usage={'inputTokens': 3, 'outputTokens': 1})
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.context.metadata['usage_summary']['total_tokens'], 4)
+
+
+# ---------------------------------------------------------------------------
+# Learner question cards
+# ---------------------------------------------------------------------------
+
+
+class QuestionJourneys(JourneyCase):
+    QUESTION = {'id': 'q1', 'questions': [{'id': 'level', 'question': 'Which level?', 'header': 'Level',
+                                           'options': [{'label': 'Basic'}, {'label': 'Exam'}]}]}
+
+    async def ask(self, waiter, record=None, language='en'):
+        replies = []
+
+        async def round_one(kw):
+            replies.append(await kw['on_question'](record or self.QUESTION))
+            await say(kw, 's1', 'Thanks.')
+            return task('t1', 'Thanks.')
+
+        context = make_context(language, waiter=waiter)
+        await self.run_turn(Host(round_one), context=context)
+        self.assertIs(context.runtime.wait_for_user_reply, waiter, 'the native waiter is restored')
+        return replies[0]
+
+    async def test_answered_card_selects_the_option(self):
+        async def waiter():
+            return {'answers': [{'questionId': 'level', 'text': 'Exam'}]}
+
+        self.assertEqual(await self.ask(waiter), {'answers': [{'id': 'level', 'selected': ['Exam']}]})
+        self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+
+    async def test_typed_answer_is_free_text(self):
+        async def waiter():
+            return '只讲考试重点'
+
+        self.assertEqual(await self.ask(waiter, language='zh'),
+                         {'answers': [{'id': 'level', 'selected': [], 'custom': '只讲考试重点'}]})
+
+    async def test_multi_select_answer_is_split(self):
+        record = {'id': 'q2', 'questions': [{'id': 'topics', 'question': 'Pick', 'multiSelect': True,
+                                             'options': [{'label': 'Km'}, {'label': 'Vmax'}, {'label': 'Kcat'}]}]}
+
+        async def waiter():
+            return {'answers': [{'questionId': 'topics', 'text': 'Km、Vmax'}]}
+
+        self.assertEqual(await self.ask(waiter, record),
+                         {'answers': [{'id': 'topics', 'selected': ['Km', 'Vmax']}]})
+
+    async def test_cancelled_card_releases_the_host(self):
+        async def waiter():
+            return None
+
+        self.assertEqual(await self.ask(waiter), {'cancel': True})
+        self.assertEqual(self.stream.shown(), 'Thanks.')
+
+    async def test_noninteractive_surface_cancels_without_consent(self):
+        self.assertEqual(await self.ask(None), {'cancel': True})
+        self.assertEqual(self.pipeline.dispatched, [])
+
+    async def test_permission_card_answer_and_detail(self):
+        record = {'id': 'perm', 'questions': [{
+            'id': 'terminal_permission', 'question': 'Run this command?', 'detail': '```\nls -la\n```',
+            'options': [{'label': 'Deny'}, {'label': 'Allow once'}]}]}
+
+        async def waiter():
+            return {'answers': [{'questionId': next(iter(self.card_ids)), 'text': 'Allow once'}]}
+
+        self.card_ids = []
+        original = Pipeline._dispatch_tool_calls
+
+        async def capture(pipeline, **kw):
+            self.card_ids.append(__import__('json').loads(kw['tool_calls'][0]['arguments'])['questions'][0]['id'])
+            return await original(pipeline, **kw)
+
+        with patch.object(Pipeline, '_dispatch_tool_calls', capture):
+            reply = await self.ask(waiter, record)
+        self.assertEqual(reply, {'answers': [{'id': 'terminal_permission', 'selected': ['Allow once']}]})
+        self.assertIn('ls -la', ''.join(e[1] for e in self.stream.of('content')))
+
+    async def test_batched_permission_card_is_refused(self):
+        record = {'id': 'perm', 'questions': [
+            {'id': 'terminal_permission', 'question': 'Run?', 'detail': 'x',
+             'options': [{'label': 'Deny'}, {'label': 'Allow once'}]},
+            {'id': 'other', 'question': 'And?'}]}
+
+        async def waiter():
+            raise AssertionError('a refused card must never wait for the learner')
+
+        self.assertEqual(await self.ask(waiter, record), {'cancel': True})
+
+
+# ---------------------------------------------------------------------------
+# Mastery turns
+# ---------------------------------------------------------------------------
+
+
+def card_override(context, final):
+    """Mastery's final_text_override: a posted card ends the turn on the card."""
+    state = context.metadata.setdefault('_card_state', {})
+    if state.pop('posted', False) and not final.strip():
+        return ''
+    return None
+
+
+class MasteryJourneys(JourneyCase):
+    def mastery_pipeline(self, **kw):
+        pipeline = Pipeline(override=card_override, **kw)
+        original = pipeline._dispatch_tool_calls
+
+        async def dispatch(**call):
+            result = await original(**call)
+            if call['tool_calls'][0]['name'] in {'mastery_quiz', 'mastery_explain'}:
+                call['context'].metadata.setdefault('_card_state', {})['posted'] = True
+            return result
+
+        pipeline._dispatch_tool_calls = dispatch
+        return pipeline
+
+    async def test_posted_card_suppresses_surrounding_prose(self):
+        pipeline = self.mastery_pipeline(dispatch_meta={'mastery_quiz': {'mastery_quiz': {'id': 'card-1'}}})
+
+        async def round_one(kw):
+            await say(kw, 's1', 'Ask a discriminating card.\n关于 Km，下列哪项正确？A ... Correct A.')
+            entry = turns._contexts[kw['interaction']['context_ref']]
+            result = await turns._invoke(entry, 'mastery_quiz', {'question': 'Km?'}, 'quiz-1')
+            self.assertTrue(result['terminate'])
+            await say(kw, 's2', 'The card is above; answer it.')
+            return task('t1', 'Ask a discriminating card.\n关于 Km，下列哪项正确？A ... Correct A.\n'
+                              'The card is above; answer it.')
+
+        outcome = await self.run_turn(Host(round_one), pipeline, make_context('zh', mastery=True))
+        self.assertEqual(self.stream.of('content'), [], 'the card is the whole visible artefact')
+        self.assertEqual(outcome.final_text, '')
+        cards = [e for e in self.stream.of('tool_result') if e[1] == 'mastery_quiz']
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(len(self.host.calls), 1)
+
+    async def test_card_posted_while_settling_reaches_the_learner(self):
+        card = {'mastery_quiz': {'id': 'server-card'}, 'mastery_question': {'question': 'Km?'}}
+
+        def settle(context):
+            # MasteryLoopCapability.settle_finish queues the server-built card.
+            if not context.metadata.get('_settled_once'):
+                context.metadata['_settled_once'] = True
+                context.metadata.setdefault('_settled_cards', []).append(
+                    {'tool_name': 'mastery_quiz', 'content': 'posted', 'metadata': card})
+            return True
+
+        for unmet in (['Pose the card.', 'Still no card.'], []):
+            with self.subTest(rounds=len(unmet) or 1):
+                pipeline = self.mastery_pipeline(finish=list(unmet), settle=settle)
+
+                async def answer(kw):
+                    await say(kw, 'r' + str(len(self.host.calls)), 'Which is right?\nA. 1\nB. 2\nC. 3')
+                    return task('t' + str(len(self.host.calls)), 'Which is right?\nA. 1\nB. 2\nC. 3')
+
+                rounds = [answer, answer] if unmet else [answer]
+                outcome = await self.run_turn(Host(*rounds), pipeline, make_context('en', mastery=True))
+                cards = [e for e in self.stream.of('tool_result') if e[2].get('tool_metadata') == card]
+                self.assertEqual(len(cards), 1, 'the settled card is published exactly once')
+                calls = [e for e in self.stream.of('tool_call') if e[2]['call_id'] == cards[0][2]['call_id']]
+                self.assertEqual(len(calls), 1, 'the card has its paired call')
+                self.assertEqual(self.stream.shown(), '', 'the card is the whole visible artefact')
+                self.assertEqual(outcome.final_text, '')
+                self.assertTrue(outcome.completed)
+                self.assertEqual(self.stream.of('error'), [])
+                self.assertNotIn('_settled_cards', self.context.metadata)
+
+    async def test_planning_notes_are_stripped_from_teaching(self):
+        text = ('Pose. 先复习竞争性抑制。\n'
+                'due_reviews 3. Next: m1_kp5 (别构调节)\n'
+                'Next: m1_kp6\n'
+                '竞争性抑制剂提高表观 Km，不改变 Vmax。')
+
+        async def round_one(kw):
+            await say(kw, 's1', text)
+            return task('t1', text)
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('zh', mastery=True))
+        expected = '先复习竞争性抑制。\n竞争性抑制剂提高表观 Km，不改变 Vmax。'
+        self.assertEqual(self.stream.shown(), expected)
+        self.assertEqual(outcome.final_text, expected)
+        self.assertNoProtocolLeak()
+
+    async def test_planning_only_reply_becomes_a_short_continue(self):
+        async def round_one(kw):
+            await say(kw, 's1', 'due_reviews 2. Next: m1_kp5\nPose.')
+            return task('t1', 'due_reviews 2. Next: m1_kp5\nPose.')
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('en', mastery=True))
+        self.assertEqual(outcome.final_text, turns._planning_continue('en'))
+        self.assertEqual(self.stream.shown(), turns._planning_continue('en'))
+        self.assertNoProtocolLeak()
+
+    async def test_mastery_messages_keep_their_boundary(self):
+        async def round_one(kw):
+            await say(kw, 's1', 'Km 是半饱和常数。')
+            await say(kw, 's2', '它反映亲和力。')
+            return task('t1', 'Km 是半饱和常数。\n它反映亲和力。')
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('zh', mastery=True))
+        self.assertEqual(self.stream.shown(), 'Km 是半饱和常数。\n它反映亲和力。')
+        self.assertEqual(outcome.final_text, self.stream.shown())
+
+    async def test_mastery_unstreamed_tail_is_not_lost(self):
+        async def round_one(kw):
+            await say(kw, 's1', 'Km 是半饱和常数。')
+            # The last message never reached this poll as an event.
+            return task('t1', 'Km 是半饱和常数。\n它反映亲和力。')
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('zh', mastery=True))
+        self.assertEqual(self.stream.shown(), 'Km 是半饱和常数。\n它反映亲和力。')
+        self.assertEqual(outcome.final_text, self.stream.shown())
+
+    async def test_rejected_mastery_prose_never_leaks_after_correction(self):
+        pipeline = self.mastery_pipeline(finish=['Use mastery_quiz instead of prose.', ''])
+
+        async def round_one(kw):
+            await say(kw, 'r1', 'Which is correct?\nA. one\nB. two\nC. three')
+            return task('t1', 'Which is correct?\nA. one\nB. two\nC. three')
+
+        async def round_two(kw):
+            await say(kw, 'r2', '我们换一种方式复习。')
+            return task('t2', '我们换一种方式复习。')
+
+        outcome = await self.run_turn(Host(round_one, round_two), pipeline, make_context('zh', mastery=True))
+        self.assertEqual(self.stream.shown(), '我们换一种方式复习。')
+        self.assertNotIn('Which is correct', ''.join(e[1] for e in self.stream.of('content')))
+        self.assertEqual(outcome.final_text, '我们换一种方式复习。')
+
+    async def test_empty_final_after_graded_card_gets_the_grade_sentence(self):
+        for language, expected in (('zh', '这道题答对了'), ('en', 'Correct')):
+            with self.subTest(language=language):
+                grade = {'result': {'is_correct': True}, 'mastered': False,
+                         'next': {'knowledge_point_name': '别构调节'}}
+                context = make_context(language, mastery=True, metadata={'mastery_card_grade': {'mastery_grade': grade}})
+
+                async def round_one(kw):
+                    return task('t1', '')
+
+                outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), context)
+                self.assertIn(expected, outcome.final_text)
+                self.assertIn('别构调节', outcome.final_text)
+                self.assertEqual(self.stream.shown(), outcome.final_text)
+                self.assertEqual(len(self.host.calls), 1, 'a graded turn is not re-asked')
+
+    async def test_grade_from_tool_then_empty_final(self):
+        grade = {'result': {'is_correct': False}, 'mastered': False, 'next': {}}
+        pipeline = self.mastery_pipeline(dispatch_meta={'mastery_grade': {'mastery_grade': grade}})
+
+        async def round_one(kw):
+            entry = turns._contexts[kw['interaction']['context_ref']]
+            await turns._invoke(entry, 'mastery_grade', {'answer': 'B'}, 'grade-1')
+            return task('t1', '')
+
+        outcome = await self.run_turn(Host(round_one), pipeline, make_context('en', mastery=True))
+        self.assertEqual(outcome.final_text, turns._mastery_grade_fallback(grade, 'en'))
+        self.assertEqual(self.stream.shown(), outcome.final_text)
+
+    async def test_topic_switch_mid_turn_shows_only_the_receipt(self):
+        for language in ('zh', 'en'):
+            with self.subTest(language=language):
+                pipeline = self.mastery_pipeline()
+                context = make_context(language, mastery=True, metadata={'mastery_path_id': 'path-old'})
+                context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_switch', 'mastery_quiz'),
+                                                        state_id='study')
+
+                async def round_one(kw):
+                    await say(kw, 's1', 'Switching you to the new course. Next: m2_kp1')
+                    entry = turns._contexts[kw['interaction']['context_ref']]
+                    result = await turns._invoke(entry, 'mastery_switch', {'path_id': 'path-new'}, 'switch-1')
+                    self.assertTrue(result['mastery_changed'])
+                    # A late message and a late question belong to the old topic.
+                    await say(kw, 's2', 'Old topic question?')
+                    self.assertEqual(await kw['on_question']({'id': 'late', 'questions': [{'id': 'x'}]}),
+                                     {'cancel': True})
+                    return task('t1', 'Switching you to the new course. Next: m2_kp1\nOld topic question?')
+
+                outcome = await self.run_turn(Host(round_one), pipeline, context)
+                receipt = outcome.final_text
+                self.assertIn('已切换课程' if language == 'zh' else 'Course switched', receipt)
+                self.assertEqual(self.stream.shown(), receipt)
+                self.assertEqual(len(self.host.calls), 1)
+                self.assertEqual(context.metadata['source_index'], {})
+                self.assertEqual(pipeline.settle_calls, 0, 'a closed topic has no finish to settle')
+
+    async def test_policy_blocks_a_tool_without_breaking_the_turn(self):
+        pipeline = self.mastery_pipeline()
+        context = make_context('en', mastery=True)
+        context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_status',), state_id='review')
+
+        async def round_one(kw):
+            entry = turns._contexts[kw['interaction']['context_ref']]
+            result = await turns._invoke(entry, 'mastery_quiz', {}, 'quiz-blocked')
+            self.assertFalse(result['terminate'])
+            self.assertIn('not allowed', result['content'])
+            await say(kw, 's1', 'Let us check your status first.')
+            return task('t1', 'Let us check your status first.')
+
+        outcome = await self.run_turn(Host(round_one), pipeline, context)
+        self.assertEqual(pipeline.dispatched, [])
+        self.assertEqual(self.stream.shown(), 'Let us check your status first.')
+        self.assertTrue(outcome.completed)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

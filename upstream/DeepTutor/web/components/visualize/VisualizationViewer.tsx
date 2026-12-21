@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
@@ -78,7 +79,7 @@ function ChartJsRenderer({ config }: { config: string }) {
       } catch (err) {
         if (!cancelled) {
           setError(
-            err instanceof Error ? err.message : t("Failed to render chart"),
+            calmActionError(err, "generate"),
           );
         }
       }

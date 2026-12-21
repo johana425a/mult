@@ -1,46 +1,43 @@
-# Error-test protocol
+# エラーテストの手順
 
-- Status: active
-- Applies to: `错误测试` subagent and any manual verification
-- Test workspace: the disposable workspace named in the task, never a real learner workspace
+- 状態：運用中
+- 適用対象：`错误测试` サブエージェントと、すべての手動での検証
+- テスト用ワークスペース：タスクで指定された使い捨てのワークスペース。実際の学習者のワークスペースは使いません。
 
-## Rule
+## ルール
 
-Do not write "passed" for a partial result. A report states exactly which paths ran,
-which did not, and whether any state was constructed.
+一部だけの結果に "passed" と書かないでください。報告には、実行した経路、実行していない経路、状態を人為的に作ったかどうかを正確に記載します。
 
-## 0. Runtime identity
+## 0. 実行環境の識別
 
-Before touching the UI, prove the running process is using the files that were
-changed.
+画面を操作する前に、実行中のプロセスが変更したファイルを使っていることを証明します。
 
-For every patched Python module, print the loaded path:
+変更したすべての Python モジュールについて、読み込まれたパスを出力します。
 
 ```powershell
 python -c "import integration.harness_turn as m; print(m.__file__)"
 python -c "import deeptutor.capabilities.mastery.tools as m; print(m.__file__)"
 ```
 
-For frontend work, record both:
+フロントエンドの作業では、次の両方を記録します。
 
 ```text
 source root: E:\TEST\_ui\src\web
 build output / runtime static directory
 ```
 
-Then confirm:
+そのうえで、次の点を確認します。
 
 ```text
 loaded module path == patched path
 built bundle contains the changed component and locale keys
 ```
 
-If either check fails, report `BLOCKED`; do not run the journey and do not claim
-a source-only pass.
+どちらかの確認に失敗した場合は `BLOCKED` と報告します。利用の流れは実行せず、ソースだけを根拠に通過と主張しないでください。
 
-## 1. Confirm the environment
+## 1. 環境を確認する
 
-Before acting, record:
+操作を始める前に、次の項目を記録します。
 
 ```text
 version
@@ -49,54 +46,54 @@ session / draft id
 pending / focus / mastery revision
 ```
 
-Stop if any of these differ from the task.
+いずれかがタスクの内容と異なる場合は中止します。
 
-## 2. Reproduce through the real path
+## 2. 実際の経路で再現する
 
-Use the UI first:
+まず画面から操作します。
 
-- open the page
-- click the real control
-- type and submit an answer
-- use only-this-point / continue / skip
-- refresh
-- switch session
-- restart the backend when persistence is in scope
+- ページを開く
+- 実際のコントロールをクリックする
+- 回答を入力して送信する
+- 「この点だけ」、「続ける」、「スキップ」を使う
+- 再読み込みする
+- セッションを切り替える
+- 永続化が対象に含まれる場合はバックエンドを再起動する
 
-Record URL, session/draft, turn ids, user text, and tool order.
+URL、セッションまたは下書き、ターン ID、利用者の入力文、ツールの呼び出し順を記録します。
 
-## 3. Read evidence layers
+## 3. 証拠の各層を確認する
 
-### UI
+### 画面
 
-- first screen visibility
-- blank / overlap / jumping
-- disabled or dead controls
-- "not sent" / "generation failed"
+- 最初の画面での表示状態
+- 空白、重なり、表示のずれ
+- 無効になっている、または反応しないコントロール
+- "not sent" や "generation failed" の表示
 
-### API and tool payload
+### API とツールの送信内容
 
-- raw `mastery_status`
-- byte size
+- `mastery_status` の生の内容
+- バイト数
 - `next` / `pending` / `cohort`
-- tool call order
+- ツールの呼び出し順
 
-### Database
+### データベース
 
-- `mastery.sqlite3`: pending, focus, mastery
-- `chat_history.db`: turns and tool events
-- session metadata
+- `mastery.sqlite3`：回答待ち、注目中の項目、習熟度
+- `chat_history.db`：ターンとツールのイベント
+- セッションのメタデータ
 
-### Runtime
+### 実行時の状態
 
 - `window.scrollY`
 - `[data-chat-scroll-root].scrollTop`
-- bounding rects
-- console and 4xx/5xx
+- 要素の境界矩形
+- コンソールと 4xx/5xx
 
-### Turn budget
+### ターンの予算
 
-From `turn_events` for the same turn, record:
+同じターンの `turn_events` から、次の項目を記録します。
 
 ```text
 model_calls
@@ -107,7 +104,7 @@ tool_calls
 card_posted (mastery_quiz / mastery_explain)
 ```
 
-Rules:
+ルール：
 
 ```text
 UI copy, progress, error mapping, or summaries must not add a model call.
@@ -115,9 +112,9 @@ A mastery turn above 60,000 prompt tokens is a performance defect.
 A teaching turn that ends without its card is FAIL.
 ```
 
-## 4. Cover normal and edge paths
+## 4. 通常の経路と例外的な経路を確認する
 
-At minimum consider:
+少なくとも次の場合を検討します。
 
 ```text
 correct answer
@@ -140,39 +137,38 @@ raw i18n key / fallback failure text
 history above 300K tokens
 ```
 
-Mark each as run or not run.
+それぞれについて、実行したかどうかを記録します。
 
-## 5. Stop on failure
+## 5. 失敗したら止める
 
-If round 1 passes and round 2 fails, report `1/2`, not `3/3`.
-Do not fabricate later rounds to make a sequence look complete.
+1 回目が通過して 2 回目が失敗した場合は、`3/3` ではなく `1/2` と報告します。
+一連の結果が揃って見えるように、後の回の結果を作り上げないでください。
 
-## 6. Keep evidence
+## 6. 証拠を残す
 
-Prefer:
+次のものを優先して残します。
 
-- screenshot
+- スクリーンショット
 - URL
-- turn id
-- payload bytes
-- tool sequence
-- element position and size
-- DB fields
+- ターン ID
+- 送信内容のバイト数
+- ツールの呼び出し順
+- 要素の位置とサイズ
+- データベースのフィールド
 
-This separates "not rendered" from "rendered but scrolled away".
+これにより、「表示されなかった」場合と「表示されたがスクロールで見えなくなった」場合を区別できます。
 
-## 6b. Browser journey with Playwright
+## 6b. Playwright によるブラウザーでの利用の流れ
 
-Use the existing browser suite when the finding is a real user journey, not a
-pure state check.
+指摘が単なる状態の確認ではなく、実際の利用の流れに関するものである場合は、既存のブラウザーのテストを使います。
 
-Working directory:
+作業ディレクトリ：
 
 ```text
 E:\TEST\_ui\src\web
 ```
 
-Run one journey:
+一つの流れを実行する場合：
 
 ```powershell
 $env:MASTERY_HANDOFF_URL = "http://127.0.0.1:3000/learning/mastery/..."
@@ -181,7 +177,7 @@ node node_modules\@playwright\test\cli.js test `
   tests/e2e/mastery-handoff.audit.ts
 ```
 
-Rules:
+ルール：
 
 ```text
 a skipped test means "not run", never "passed"
@@ -190,25 +186,24 @@ assert the same state in API/DB after the click
 if the selector is missing, report it; do not fall back to text matching
 ```
 
-The brief given to `错误测试` must name the URL, the spec file, the expected
-tool sequence, and the artifact directory.
+`错误测试` に渡す指示には、URL、仕様ファイル、期待するツールの呼び出し順、成果物のディレクトリを明記してください。
 
 
-## 7. Write the report
+## 7. 報告を書く
 
-Directory:
+ディレクトリ：
 
 ```text
 E:\TEST\检测报告\
 ```
 
-Name:
+ファイル名：
 
 ```text
 YYYY-MM-DD-HHmm-topic-version.md
 ```
 
-Sections:
+構成：
 
 ```text
 结论
@@ -220,9 +215,9 @@ Sections:
 覆盖缺口
 ```
 
-Then update the report README, compute SHA256, and send the path and hash to the parent.
+その後、報告の README を更新し、SHA256 を計算して、パスとハッシュを親に送ります。
 
-## 8. Boundaries
+## 8. 範囲の制限
 
 ```text
 only the disposable test workspace
@@ -232,7 +227,7 @@ constructed state is labelled as fixture, never as natural behavior
 every fixture mutation recorded and restored before the report
 ```
 
-Fixture ledger fields:
+テスト用データの変更記録の項目：
 
 ```text
 path_id
@@ -244,8 +239,6 @@ session mode
 restored: yes/no
 ```
 
-## 9. Known limitation
+## 9. 既知の制限
 
-This is black-box end-to-end plus API/DB inspection and source localization, not a
-full regression platform. Reports may have single-path depth, known gaps, and
-occasional fixture drift; they do not replace automated coverage.
+この手順は、ブラックボックスでのエンドツーエンドの確認に、API とデータベースの調査、ソースコード上の原因箇所の特定を加えたものです。完全な回帰テストの基盤ではありません。報告では一つの経路だけを深く確認していることや、既知の確認漏れ、テスト用データのずれが時々含まれることがあります。自動テストによる網羅の代わりにはなりません。

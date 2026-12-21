@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch, apiUrl } from "@/lib/api";
@@ -84,7 +85,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
         const text = (data.text || "").trim();
         if (text) onTranscriptRef.current(text);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Transcription failed.");
+        setError(calmActionError(err, "action"));
       } finally {
         setState("idle");
       }

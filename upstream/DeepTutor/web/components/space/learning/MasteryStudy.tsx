@@ -23,6 +23,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { learnerErrorText } from "@/lib/learner-failure";
 
 import { ChatMessageList } from "@/features/chat/messages";
 import { ModuleSummaryCard } from "@/components/space/learning/ModuleSummaryCard";
@@ -180,7 +181,7 @@ export function MasteryStudy({
   /** What a conversation opened here is for; ignored for an existing one. */
   requestedMode?: MasteryMode;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const searchParams = useSearchParams();
   const {
     state,
@@ -297,14 +298,12 @@ export function MasteryStudy({
         );
         ackSummary();
       } catch (error) {
-        setSummaryError(
-          error instanceof Error ? error.message : "Module action failed",
-        );
+        setSummaryError(learnerErrorText(error, "summary_action", i18n?.language));
       } finally {
         setSummaryBusy(false);
       }
     },
-    [ackSummary, pathId, state.sessionId, topic?.module_summary?.module_id],
+    [ackSummary, i18n?.language, pathId, state.sessionId, topic?.module_summary?.module_id],
   );
   const [showSaveModal, setShowSaveModal] = useState(false);
   const sessionActivity = buildSessionActivity(state.messages);
@@ -721,16 +720,11 @@ export function MasteryStudy({
       void setMasterySessionMode_api(pathId, sessionId, next)
         .then(() => setMasterySessionMode(next))
         .catch((reason: unknown) => {
-          notify(
-            reason instanceof Error
-              ? reason.message
-              : t("The mode could not be changed"),
-            { tone: "error" },
-          );
+          notify(learnerErrorText(reason, "mode_change", i18n?.language), { tone: "info" });
         })
         .finally(() => setModeBusy(false));
     },
-    [pathId, setMasterySessionMode, state.sessionId, t],
+    [i18n?.language, pathId, setMasterySessionMode, state.sessionId, t],
   );
 
   const copyAssistantMessage = useCallback(
@@ -1094,6 +1088,8 @@ export function MasteryStudy({
                       onRegenerateMessage={regenerateLastMessage}
                       canResendLastTurn={state.lastTurnFailed}
                       onResendLastTurn={resendLastMessage}
+                      autoRetriedFailure={state.autoRetriedFailure}
+                      retryingSilently={state.retryingSilently}
                       onDeleteTurn={deleteTurn}
                       selectedBranches={state.selectedBranches}
                       onEditMessage={editMessage}

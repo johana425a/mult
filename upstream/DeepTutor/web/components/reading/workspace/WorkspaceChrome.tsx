@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   Check,
   CircleAlert,
@@ -204,9 +205,7 @@ export function MaterialFailure({
       await onRetry();
     } catch (caught) {
       setRetryError(
-        caught instanceof Error
-          ? caught.message
-          : t("Try importing this material again."),
+        calmActionError(caught, "import"),
       );
     } finally {
       setRetrying(false);

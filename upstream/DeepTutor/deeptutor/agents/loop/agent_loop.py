@@ -64,6 +64,7 @@ from deeptutor.services.llm import (
     supports_streaming,
 )
 from deeptutor.services.llm import finish_was_truncated as _finish_was_truncated
+from deeptutor.services.llm import turn_recovery
 from deeptutor.services.llm.capabilities import threads_session_id
 from deeptutor.services.llm.image_replay import deduplicate_user_images
 from deeptutor.services.llm.multimodal import (
@@ -628,14 +629,21 @@ class AgentLoop:
                 finish_redirect = self.pipeline._capability_finish_instruction(
                     self.context, final_text
                 )
-                if finish_redirect:
+                if finish_redirect and not finish_redirect_used:
                     await self._discard_deferred_output(result)
-                    if not finish_redirect_used:
-                        finish_redirect_used = True
-                        if result.text:
-                            messages.append(_assistant_round_message(result))
-                        self._append_loop_instruction(messages, finish_redirect)
-                        continue
+                    finish_redirect_used = True
+                    if result.text:
+                        messages.append(_assistant_round_message(result))
+                    self._append_loop_instruction(messages, finish_redirect)
+                    continue
+                # A capability may settle what the model left undone (mastery
+                # poses the missing question card server-side). Asked at every
+                # finish: a guard can waive a requirement in the same breath it
+                # records it, and the settlement must still run.
+                settled = await self.pipeline._capability_settle_finish(self.context)
+                await self._deliver_settled_cards()
+                if finish_redirect and not settled:
+                    await self._discard_deferred_output(result)
                     return await self._reject_capability_finish()
                 final_override = self.pipeline._capability_final_text_override(
                     self.context, final_text
@@ -818,20 +826,40 @@ class AgentLoop:
         messages[:] = prefix
         return len(messages)
 
+    async def _deliver_settled_cards(self) -> None:
+        deliver = getattr(self.pipeline, "_deliver_settled_cards", None)
+        if callable(deliver):
+            await deliver(self.context, self.stream)
+
     async def _reject_capability_finish(self) -> LoopOutcome:
-        """Fail a turn whose required interaction could not be completed."""
-        await self.stream.progress(
-            self.pipeline._t(
-                "notices.capability_finish_rejected",
-                default=(
-                    "The model did not complete the required interactive step. "
-                    "Please retry the turn."
-                ),
-            ),
-            source=self.source,
-            stage=self.stage,
-            metadata={"trace_kind": "warning"},
+        """Fail a turn whose required interaction could not be completed.
+
+        The turn ends as one calm, retryable terminal failure carrying
+        ``cause_code=capability_finish_rejected``; the reason is logged, and
+        the learner never sees an i18n key or a raw notice.
+        """
+        recovery = turn_recovery
+        logger.warning(
+            "Capability finish rejected for source=%s stage=%s: the required "
+            "interactive step was not completed",
+            self.source,
+            self.stage,
         )
+        language = getattr(self.context, "language", "en")
+        emit_error = getattr(self.stream, "error", None)
+        if callable(emit_error):
+            await emit_error(
+                recovery.cause_message(recovery.FINISH_REJECTED, language),
+                source=self.source,
+                stage=self.stage,
+                metadata={
+                    "turn_terminal": True,
+                    "status": "failed",
+                    "error_code": recovery.FINISH_REJECTED,
+                    "cause_code": recovery.FINISH_REJECTED,
+                    "retryable": recovery.CAUSE_RETRYABLE[recovery.FINISH_REJECTED],
+                },
+            )
         return LoopOutcome(final_text="", completed=False)
 
     async def _forced_finish(
@@ -847,29 +875,29 @@ class AgentLoop:
         # Empty text asks capabilities about state, without inventing prose to
         # validate or giving the model another chance to claim completion.
         if self.pipeline._capability_finish_instruction(self.context, ""):
-            return await self._reject_capability_finish()
+            settled = await self.pipeline._capability_settle_finish(self.context)
+            await self._deliver_settled_cards()
+            if not settled:
+                return await self._reject_capability_finish()
         if reason == "error":
-            # The caller has the exception and logs it; without it here the
-            # reader is told a step failed and never which one or why — the
-            # same silence ``tool_error_message_factory`` was built to end.
-            notice = self.pipeline._t(
-                "notices.loop_error_finish",
-                error=error,
-                default=f"A step failed ({error}); answering with what has been gathered."
-                if error
-                else "A step failed; answering with what has been gathered.",
+            # A salvaged step is recovered silently: the learner gets the
+            # answer built from the work gathered so far, never the raw
+            # provider error. The diagnostic belongs in the server log.
+            logger.warning(
+                "agent loop step failed; answering with what has been gathered: %s",
+                error or "(no detail)",
             )
         else:
             notice = self.pipeline._t(
                 "notices.loop_budget_exhausted",
                 default="Exploration budget reached; answering with what has been gathered.",
             )
-        await self.stream.progress(
-            notice,
-            source=self.source,
-            stage=self.stage,
-            metadata={"trace_kind": "warning"},
-        )
+            await self.stream.progress(
+                notice,
+                source=self.source,
+                stage=self.stage,
+                metadata={"trace_kind": "warning"},
+            )
         self._append_loop_instruction(messages, self.pipeline._finish_exhausted_instruction())
         try:
             result = await self._call_llm(
@@ -1435,27 +1463,13 @@ class AgentLoop:
                     raise
                 can_retry = not output_emitted and attempt < len(_PROVIDER_RETRY_DELAYS)
                 if can_retry:
+                    # A silent retry stays silent: nothing was shown yet, so
+                    # the learner sees no interruption line, only the answer.
                     logger.warning(
                         "provider stream failed before output (attempt %d/%d); retrying: %s",
                         attempt + 1,
                         len(_PROVIDER_RETRY_DELAYS) + 1,
                         exc,
-                    )
-                    await self.stream.progress(
-                        self.pipeline._t(
-                            "notices.provider_retry",
-                            default="The model provider connection was interrupted; retrying.",
-                        ),
-                        source=self.source,
-                        stage=stage,
-                        metadata=merge_trace_metadata(
-                            trace_meta,
-                            {
-                                "trace_kind": "warning",
-                                "error_code": "provider_transport",
-                                "retry_attempt": attempt + 1,
-                            },
-                        ),
                     )
                     await asyncio.sleep(_PROVIDER_RETRY_DELAYS[attempt])
                     continue

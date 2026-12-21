@@ -19,7 +19,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / 'downloads/electron-v44.7.0-win32-x64.zip'
 ELECTRON_SHA = 'eee30dc8fa1f5ea95490e59f44e46ea68dd24c6e93d22facf70fe5c2d4c2665c'
-APP_FILES = ('main.cjs', 'preload.cjs', 'policy.cjs', 'transport.cjs', 'storage-migration.cjs', 'oauth-placeholder.cjs', 'starting.html', 'package.json')
+APP_FILES = (
+    'package.json', 'main.cjs', 'preload.cjs', 'oauth-placeholder.cjs', 'policy.cjs',
+    'transport.cjs', 'storage-migration.cjs', 'starting.html', 'icon.png', 'tray.png',
+    'bilibili.cjs', 'bilibili-presentation.cjs', 'embedded-media.cjs', 'domestic-media.cjs',
+)
 
 
 def digest(path):

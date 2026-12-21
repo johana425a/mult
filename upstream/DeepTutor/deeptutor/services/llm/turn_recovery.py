@@ -1,0 +1,1222 @@
+"""Provider-failure recovery shared by the turn runtime and the LLM clients.
+
+DeepSteam rule: a provider failure must never cost the learner their turn or
+show them a raw provider error. This module is the single owner of
+
+* classifying a failure (``transient`` / ``rejected`` / ``auth`` / ``quota`` /
+  ``cancelled`` / ``other``) from an exception, an error code, an HTTP status
+  or a message;
+* the bounded recovery plan for a failed attempt (backoff for transient
+  failures, one repaired retry for a rejected request);
+* repairing an OpenAI-format request that a provider rejected (orphan or
+  unanswered tool calls, empty or successive messages, images, oversized
+  history, unsupported reasoning parameters);
+* the calm, localized text a learner sees when every recovery failed.
+
+It is pure standard library so the transport layers, the orchestrator and the
+executor can share it without import cycles. Raw provider text belongs in the
+server log only; nothing here returns it for display.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from dataclasses import dataclass
+import json
+import os
+import random
+import re
+from typing import Any
+
+TRANSIENT = "transient"
+REJECTED = "rejected"
+AUTH = "auth"
+QUOTA = "quota"
+CANCELLED = "cancelled"
+OTHER = "other"
+
+#: Automatic retries of a transient failure inside one turn (attempts = 1 + this).
+MAX_TRANSIENT_RETRIES = 2
+#: Base backoff per transient retry, seconds. A small jitter is added.
+TRANSIENT_BACKOFF = (1.0, 2.5)
+#: A rejected request is repaired and retried exactly once.
+MAX_REPAIR_RETRIES = 1
+#: Hard ceiling on capability attempts for one turn.
+MAX_ATTEMPTS = 4
+#: Total time one turn may spend recovering before it ends calmly: the
+#: attempts in which the learner saw nothing plus the backoff between them.
+#: Retry layers stack (client idle timeouts inside an attempt, then the turn's
+#: own retries), so without a ceiling a dead provider keeps a learner waiting
+#: for many minutes. Configurable; ``0`` or an invalid value uses the default.
+RETRY_DEADLINE_ENV = "DEEPSTEAM_TURN_RETRY_DEADLINE_SECONDS"
+DEFAULT_RETRY_DEADLINE_SECONDS = 240.0
+
+_REJECT_STATUSES = frozenset({400, 404, 405, 409, 413, 415, 422})
+_AUTH_STATUSES = frozenset({401, 403})
+_TRANSIENT_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529})
+
+_TRANSIENT_CODES = frozenset(
+    {
+        "provider_transport",
+        "provider_unavailable",
+        "provider_error",
+        "transport",
+        "model_connection_interrupted",
+        "execution_connection_interrupted",
+        "execution_interrupted",
+        "execution_turn_incomplete",
+        "econnreset",
+        "etimedout",
+        "econnrefused",
+        "epipe",
+        "model_overloaded",
+        "server_shutdown",
+        "worker_lost",
+        "lease_lost",
+        "coordination_unavailable",
+    }
+)
+_REJECTED_CODES = frozenset(
+    {
+        "provider_rejected",
+        "model_request_rejected",
+        "invalid_request",
+        "invalid_request_error",
+        "rejected",
+        "context_length_exceeded",
+    }
+)
+_AUTH_CODES = frozenset(
+    {
+        "model_authentication_required",
+        "account_sign_in_required",
+        "provider_auth_required",
+        "authentication_error",
+    }
+)
+_QUOTA_CODES = frozenset({"insufficient_quota", "insufficient_balance", "billing_hard_limit_reached"})
+
+_AUTH_MARKERS = (
+    "login expired",
+    "sign in",
+    "sign-in",
+    "authentication required",
+    "invalid api key",
+    "incorrect api key",
+    "api key is invalid",
+    "unauthorized",
+    "authentication_error",
+    "signed out",
+)
+_QUOTA_MARKERS = (
+    "insufficient quota",
+    "insufficient_quota",
+    "insufficient balance",
+    "insufficient_balance",
+    "usage quota exceeded",
+    "quota exceeded",
+    "exceeded your current quota",
+    "billing",
+    "余额不足",
+)
+_STRONG_REJECT_MARKERS = (
+    "invalid_request",
+    "invalid request",
+    "invalid_argument",
+    "context_length_exceeded",
+    "maximum context length",
+    "context length",
+    "context window",
+    "prompt is too long",
+    "too many tokens",
+    "request too large",
+    "payload too large",
+    "must be followed by tool",
+    "tool_call_id",
+    "tool_calls",
+    "role 'tool'",
+    'role "tool"',
+    "successive user or assistant",
+    "consecutive",
+    "does not support image",
+    "image input",
+    "invalid image",
+    "image_url",
+    "unrecognized request argument",
+    "unknown parameter",
+    "unsupported parameter",
+    "extra inputs are not permitted",
+    "unsupported value",
+)
+_TRANSIENT_MARKERS = (
+    "timeout",
+    "timed out",
+    "temporarily unavailable",
+    "overloaded",
+    "server is busy",
+    "connection reset",
+    "connection error",
+    "connection aborted",
+    "connection refused",
+    "connection closed",
+    "connection failed",
+    "connection was interrupted",
+    "connecterror",
+    "remote protocol",
+    "remoteprotocolerror",
+    "server disconnected",
+    "peer closed",
+    "incomplete chunked",
+    "stream stalled",
+    "stalled",
+    "stream ended",
+    "stream interrupted",
+    "econnreset",
+    "etimedout",
+    "socket hang up",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "internal server error",
+    "server error",
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "try again",
+    "network",
+    "unable to reach",
+)
+_TRANSIENT_TYPE_MARKERS = (
+    "timeout",
+    "connecterror",
+    "connectionerror",
+    "remoteprotocolerror",
+    "readerror",
+    "writeerror",
+    "apiconnectionerror",
+    "internalservererror",
+    "serviceunavailable",
+    "ratelimiterror",
+    "providertransporterror",
+)
+
+_STATUS_PATTERNS = (
+    re.compile(r"\bHTTP(?:/\d+(?:\.\d+)?)?\s+(?P<code>[1-5]\d{2})\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:error\s+code|http_status|status(?:\s+code)?|status_code)\s*[:=]\s*['\"]?"
+        r"(?P<code>[1-5]\d{2})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"['\"](?:status|status_code|http_status)['\"]\s*:\s*['\"]?(?P<code>[1-5]\d{2})\b"),
+    re.compile(
+        r"^\s*(?:Error(?: calling LLM)?[: ]\s*)?(?P<code>[1-5]\d{2})\s+"
+        r"(?:status code|Bad Request|Unauthorized|Forbidden|Not Found|Too Many Requests|"
+        r"Payload Too Large|Unprocessable Entity|Internal Server Error|Bad Gateway|"
+        r"Service Unavailable|Gateway Timeout)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# Classification
+# ---------------------------------------------------------------------------
+
+
+def exception_chain(exc: BaseException | None, limit: int = 8) -> list[BaseException]:
+    chain: list[BaseException] = []
+    current = exc
+    while current is not None and len(chain) < limit and all(current is not seen for seen in chain):
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+def failure_text(exc: BaseException | None) -> str:
+    """Server-side diagnostic text of a whole exception chain (never for display)."""
+    return " | ".join(
+        f"{type(item).__name__}: {item}" for item in exception_chain(exc)
+    )
+
+
+def status_from_text(text: str) -> int | None:
+    for pattern in _STATUS_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            value = match.group("code")
+            try:
+                code = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 100 <= code <= 599:
+                return code
+    return None
+
+
+def status_code_of(exc: BaseException | None) -> int | None:
+    for item in exception_chain(exc):
+        response = getattr(item, "response", None)
+        for value in (
+            getattr(item, "status_code", None),
+            getattr(item, "status", None),
+            getattr(response, "status_code", None),
+        ):
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, str) and value.strip().isdigit():
+                value = int(value.strip())
+            if isinstance(value, int) and 100 <= value <= 599:
+                return value
+    return None
+
+
+def _code_kind(code: str) -> str | None:
+    normalized = (code or "").strip().lower()
+    if not normalized:
+        return None
+    if normalized in _AUTH_CODES:
+        return AUTH
+    if normalized in _QUOTA_CODES:
+        return QUOTA
+    if normalized == "model_rate_or_quota_limit":
+        return None  # decided by the message: rate limit vs exhausted quota
+    if normalized in _REJECTED_CODES:
+        return REJECTED
+    if normalized in _TRANSIENT_CODES:
+        return TRANSIENT
+    if normalized in {"cancelled", "canceled", "aborted"}:
+        return CANCELLED
+    return None
+
+
+def classify_failure(
+    exc: BaseException | None = None,
+    *,
+    text: str = "",
+    code: str = "",
+    status: int | None = None,
+) -> str:
+    """Return the recovery class of one failed attempt."""
+    if exc is not None and isinstance(exc, asyncio.CancelledError):
+        return CANCELLED
+    words = " ".join(part for part in (text, failure_text(exc)) if part).lower()
+    names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
+    if not code and exc is not None:
+        for item in exception_chain(exc):
+            candidate = getattr(item, "error_code", None) or getattr(item, "code", None)
+            if isinstance(candidate, str) and candidate:
+                code = candidate
+                break
+    if status is None:
+        status = status_code_of(exc) or status_from_text(words)
+
+    if any(marker in words for marker in _QUOTA_MARKERS) or status == 402:
+        return QUOTA
+    if status in _AUTH_STATUSES or any(marker in words for marker in _AUTH_MARKERS):
+        return AUTH
+    by_code = _code_kind(code)
+    if by_code in (AUTH, QUOTA, CANCELLED):
+        return by_code
+    strong_reject = any(marker in words for marker in _STRONG_REJECT_MARKERS)
+    if status in _REJECT_STATUSES:
+        return REJECTED
+    if status in _TRANSIENT_STATUSES:
+        # Some gateways wrap a provider 400 in a 502 ("Error code: 502 ...
+        # INVALID_REQUEST"). Resending the same body cannot fix that one.
+        return REJECTED if strong_reject and status != 429 else TRANSIENT
+    if by_code is not None:
+        return by_code
+    if strong_reject:
+        return REJECTED
+    if isinstance(exc, (TimeoutError, ConnectionError)) or any(
+        marker in names for marker in _TRANSIENT_TYPE_MARKERS
+    ):
+        return TRANSIENT
+    if any(marker in words for marker in _TRANSIENT_MARKERS):
+        return TRANSIENT
+    if exc is not None and getattr(exc, "retryable", None) is True:
+        return TRANSIENT
+    return OTHER
+
+
+def is_rejected_request(exc: BaseException | None, text: str = "") -> bool:
+    return classify_failure(exc, text=text) == REJECTED
+
+
+# ---------------------------------------------------------------------------
+# Recovery plan
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RecoveryPlan:
+    delay: float
+    repair: bool = False
+    reason: str = ""
+
+
+@dataclass
+class RecoveryBudget:
+    attempts: int = 1
+    transient_retries: int = 0
+    repair_retries: int = 0
+    other_retries: int = 0
+
+
+def backoff_delay(retry_index: int, *, rand: random.Random | None = None) -> float:
+    base = TRANSIENT_BACKOFF[min(retry_index, len(TRANSIENT_BACKOFF) - 1)]
+    jitter = (rand or random).uniform(0.0, 0.25 * base)
+    return round(base + jitter, 3)
+
+
+def plan_recovery(
+    kind: str,
+    budget: RecoveryBudget,
+    *,
+    visible_output: bool,
+    side_effects: bool,
+    resumable: bool,
+) -> RecoveryPlan | None:
+    """Decide whether one failed attempt is retried inside the same turn.
+
+    ``resumable`` means the failed work lives in a durable Host task whose
+    resume continues from saved progress (no write is repeated, earlier output
+    stays in its own run). Anything else is only retried when the learner has
+    seen nothing yet and no tool/card side effect happened, so a retry can
+    neither duplicate visible text nor repeat an action.
+    """
+    if budget.attempts >= MAX_ATTEMPTS:
+        return None
+    if kind in (CANCELLED, AUTH, QUOTA):
+        return None
+    if not resumable and (visible_output or side_effects):
+        return None
+    if kind == TRANSIENT and budget.transient_retries < MAX_TRANSIENT_RETRIES:
+        return RecoveryPlan(delay=backoff_delay(budget.transient_retries), reason="transient")
+    if kind == REJECTED and budget.repair_retries < MAX_REPAIR_RETRIES:
+        return RecoveryPlan(delay=0.3, repair=True, reason="rejected")
+    if kind == OTHER and resumable and budget.other_retries < 1:
+        return RecoveryPlan(delay=backoff_delay(0), reason="resume")
+    return None
+
+
+def retry_deadline_seconds() -> float:
+    try:
+        value = float(os.environ.get(RETRY_DEADLINE_ENV, "") or DEFAULT_RETRY_DEADLINE_SECONDS)
+    except (TypeError, ValueError):
+        return DEFAULT_RETRY_DEADLINE_SECONDS
+    return value if value > 0 else DEFAULT_RETRY_DEADLINE_SECONDS
+
+
+def consume(budget: RecoveryBudget, plan: RecoveryPlan) -> None:
+    budget.attempts += 1
+    if plan.reason == "transient":
+        budget.transient_retries += 1
+    elif plan.reason == "rejected":
+        budget.repair_retries += 1
+    else:
+        budget.other_retries += 1
+
+
+# ---------------------------------------------------------------------------
+# Learner-facing text
+# ---------------------------------------------------------------------------
+
+_MESSAGES: dict[str, dict[str, str]] = {
+    "transient": {
+        "en": "The connection to the model was briefly interrupted. Your question is saved; press Retry to continue.",
+        "zh": "与模型的连接暂时中断了。你的问题已经保存，点「重试」即可继续。",
+        "ja": "モデルとの接続が一時的に途切れました。質問は保存されています。「再試行」を押すと続けられます。",
+    },
+    "partial": {
+        "en": "The answer stopped partway. What was written so far is kept; press Retry to finish it.",
+        "zh": "回答在中途停下了，已经写出的内容都保留着。点「重试」可以把它完成。",
+        "ja": "回答が途中で止まりました。ここまでの内容は残っています。「再試行」を押すと続きを作成します。",
+    },
+    "rejected": {
+        "en": "This reply could not be completed this time. Your question is saved; press Retry to try again.",
+        "zh": "这次回答没能完成。你的问题已经保存，点「重试」再试一次。",
+        "ja": "今回は回答を完成できませんでした。質問は保存されています。「再試行」でもう一度お試しください。",
+    },
+    "auth": {
+        "en": "The model account needs to be connected again. Reconnect it in model settings, then press Retry; your question is saved.",
+        "zh": "模型账号需要重新连接。请在模型设置中重新连接后点「重试」，你的问题已经保存。",
+        "ja": "モデルのアカウントを再接続する必要があります。モデル設定で再接続してから「再試行」を押してください。質問は保存されています。",
+    },
+    "quota": {
+        "en": "The model service has reached its usage limit for now. Your question is saved; check the account or press Retry a little later.",
+        "zh": "模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。",
+        "ja": "モデルサービスの利用上限に達しました。質問は保存されています。アカウントを確認するか、少し後で「再試行」を押してください。",
+    },
+    "image_unsupported": {
+        "en": "The current model cannot read images. Choose a model that supports images, or send the question without the image.",
+        "zh": "当前模型无法读取图片。请换一个支持图片的模型，或者去掉图片后再发送问题。",
+        "ja": "現在のモデルは画像を読み取れません。画像に対応したモデルを選ぶか、画像を外して質問を送ってください。",
+    },
+    "shutdown": {
+        "en": "The app restarted while answering. Your question is saved; press Retry to continue.",
+        "zh": "回答过程中应用重新启动了。你的问题已经保存，点「重试」即可继续。",
+        "ja": "回答中にアプリが再起動しました。質問は保存されています。「再試行」を押すと続けられます。",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Named causes
+# ---------------------------------------------------------------------------
+#
+# A few failures are not provider failures and need their own guidance rather
+# than "press Retry". Clients read ``metadata.cause_code`` with exactly these
+# values; ``retryable`` is set explicitly for each one.
+
+SOURCE_CHANGED = "execution_source_context_changed"
+MASTERY_BINDING_CHANGED = "mastery_binding_changed"
+FINISH_REJECTED = "capability_finish_rejected"
+SURFACE_TOOL_UNAVAILABLE = "surface_tool_unavailable"
+HARNESS_UNAVAILABLE = "harness_unavailable"
+INPUT_REQUIRED = "input_required"
+
+CAUSE_RETRYABLE: dict[str, bool] = {
+    # The material changed under the request: retrying the same request
+    # repeats the conflict. The learner reopens the source and sends again.
+    SOURCE_CHANGED: False,
+    # The next send loads the conversation's new topic.
+    MASTERY_BINDING_CHANGED: True,
+    FINISH_REJECTED: True,
+    SURFACE_TOOL_UNAVAILABLE: True,
+    HARNESS_UNAVAILABLE: True,
+    # Resending an empty request cannot succeed; the learner types something.
+    INPUT_REQUIRED: False,
+}
+CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
+
+_CAUSE_ALIASES: dict[str, str] = {
+    SOURCE_CHANGED: SOURCE_CHANGED,
+    "source_context_changed": SOURCE_CHANGED,
+    "readingrevisionconflict": SOURCE_CHANGED,
+    MASTERY_BINDING_CHANGED: MASTERY_BINDING_CHANGED,
+    FINISH_REJECTED: FINISH_REJECTED,
+    SURFACE_TOOL_UNAVAILABLE: SURFACE_TOOL_UNAVAILABLE,
+    "surface_tool_failed": SURFACE_TOOL_UNAVAILABLE,
+    "surface_context_expired": SURFACE_TOOL_UNAVAILABLE,
+    HARNESS_UNAVAILABLE: HARNESS_UNAVAILABLE,
+    "host_unavailable": HARNESS_UNAVAILABLE,
+    "execution_connection_interrupted": HARNESS_UNAVAILABLE,
+    "execution_task_stalled": HARNESS_UNAVAILABLE,
+    "harness_input_required": INPUT_REQUIRED,
+    INPUT_REQUIRED: INPUT_REQUIRED,
+}
+#: Codes whose cause may still be retried inside the turn (a Host that is
+#: briefly restarting). Every other named cause ends the attempt at once:
+#: repeating it would hit the same conflict or repeat a long stalled task.
+_IN_TURN_RETRY_CODES = frozenset(
+    {"host_unavailable", "execution_connection_interrupted", HARNESS_UNAVAILABLE}
+)
+_CAUSE_TOKEN = re.compile(r"[a-z][a-z0-9_]{5,}")
+
+_CAUSE_MESSAGES: dict[str, dict[str, str]] = {
+    SOURCE_CHANGED: {
+        "en": "The video or document changed while this was being answered. Reopen it and send your question again; your conversation and notes are kept.",
+        "zh": "回答期间视频或资料有了更新。请重新打开它，再发送一次问题；聊天和笔记都还在。",
+        "ja": "回答中に動画や資料が更新されました。開き直してから、もう一度質問を送ってください。会話とメモは残っています。",
+    },
+    MASTERY_BINDING_CHANGED: {
+        "en": "This conversation moved to a different topic. Send your message again to continue with the new topic.",
+        "zh": "这个对话已经切换到了新的主题。再发送一次消息，就会按新主题继续。",
+        "ja": "この会話は別のトピックに切り替わりました。もう一度メッセージを送ると、新しいトピックで続けます。",
+    },
+    FINISH_REJECTED: {
+        "en": "This step could not be finished this time. Your question is saved; press Retry to try again.",
+        "zh": "这一步这次没能完成。你的问题已经保存，点「重试」再试一次。",
+        "ja": "今回はこのステップを完了できませんでした。質問は保存されています。「再試行」でもう一度お試しください。",
+    },
+    SURFACE_TOOL_UNAVAILABLE: {
+        "en": "A learning tool was not available just now. Your question is saved; press Retry to continue.",
+        "zh": "刚才有一个学习工具暂时不可用。你的问题已经保存，点「重试」即可继续。",
+        "ja": "学習ツールが一時的に使えませんでした。質問は保存されています。「再試行」を押すと続けられます。",
+    },
+    HARNESS_UNAVAILABLE: {
+        "en": "The tutor's task service is not responding right now. Your question is saved; press Retry in a moment.",
+        "zh": "辅导任务服务暂时没有响应。你的问题已经保存，稍后点「重试」即可。",
+        "ja": "学習タスクのサービスが今応答していません。質問は保存されています。少し待ってから「再試行」を押してください。",
+    },
+    INPUT_REQUIRED: {
+        "en": "Type a question or attach a readable file, then send it.",
+        "zh": "请输入问题或附上一个可以读取的文件，然后再发送。",
+        "ja": "質問を入力するか、読み取れるファイルを添付してから送信してください。",
+    },
+}
+_CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
+_LEARNER_SAFE = frozenset(
+    text for group in _MESSAGES.values() for text in group.values()
+) | _CAUSE_SAFE
+
+_FAILURE_CODES = {
+    TRANSIENT: "provider_unavailable",
+    REJECTED: "provider_rejected",
+    AUTH: "account_sign_in_required",
+    QUOTA: "model_rate_or_quota_limit",
+    OTHER: "internal_error",
+}
+
+
+def normalize_language(language: Any) -> str:
+    value = str(language or "").strip().lower().replace("_", "-")
+    if value.startswith("zh") or value in {"cn", "chinese"}:
+        return "zh"
+    if value.startswith("ja") or value == "jp":
+        return "ja"
+    return "en"
+
+
+def learner_message(kind: str, language: Any = "en", *, partial: bool = False) -> str:
+    lang = normalize_language(language)
+    if kind in ("shutdown", "image_unsupported"):
+        key = kind
+    elif kind in (AUTH, QUOTA):
+        key = kind
+    elif partial:
+        key = "partial"
+    elif kind == TRANSIENT:
+        key = "transient"
+    else:
+        key = "rejected"
+    return _MESSAGES[key][lang]
+
+
+def is_learner_safe(text: Any) -> bool:
+    return isinstance(text, str) and text in _LEARNER_SAFE
+
+
+def failure_code_for(kind: str) -> str:
+    return _FAILURE_CODES.get(kind, "internal_error")
+
+
+def normalize_cause(value: Any) -> str:
+    """Return a known cause code for ``value`` (a code or alias), else ``""``."""
+    text = str(value or "").strip().lower()
+    return _CAUSE_ALIASES.get(text, "")
+
+
+def _codes_of(exc: BaseException | None) -> list[str]:
+    codes: list[str] = []
+    for item in exception_chain(exc):
+        codes.append(type(item).__name__)
+        for attr in ("error_code", "code", "cause_code"):
+            value = getattr(item, attr, None)
+            if isinstance(value, str) and value:
+                codes.append(value)
+        detail = getattr(item, "detail", None)
+        if isinstance(detail, dict):
+            for key in ("code", "error_code", "cause_code"):
+                value = detail.get(key)
+                if isinstance(value, str) and value:
+                    codes.append(value)
+    return codes
+
+
+def cause_of(exc: BaseException | None = None, *, code: Any = "", text: Any = "") -> str:
+    """Name the cause of a failure when it is one of :data:`CAUSE_CODES`.
+
+    Looks at explicit codes first (``error_code`` / ``code`` / an HTTP
+    ``detail`` code), then at ``UPPER_SNAKE:`` prefixes and code tokens in the
+    diagnostic text. Returns ``""`` for ordinary provider failures.
+    """
+    candidates = [str(code or ""), *_codes_of(exc)]
+    for candidate in candidates:
+        cause = normalize_cause(candidate)
+        if cause:
+            return cause
+    words = " ".join(part for part in (str(text or ""), failure_text(exc)) if part).lower()
+    for token in _CAUSE_TOKEN.findall(words):
+        cause = normalize_cause(token)
+        if cause:
+            return cause
+    return ""
+
+
+def cause_message(cause: str, language: Any = "en") -> str:
+    return _CAUSE_MESSAGES[cause][normalize_language(language)]
+
+
+def cause_blocks_retry(cause: str, code: Any = "") -> bool:
+    """Whether a named cause ends the attempt without an in-turn retry."""
+    if not cause:
+        return False
+    if cause == HARNESS_UNAVAILABLE:
+        return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
+    return True
+
+
+#: Failure codes (not named causes) that Retry cannot fix on its own.
+IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
+_CODE_RETRYABLE = {IMAGE_UNSUPPORTED_CODE: False}
+
+
+def terminal_retryable(code: Any = "", cause: Any = "") -> bool:
+    """The ``retryable`` flag a failed turn carries (calm retry by default)."""
+    named = normalize_cause(cause) or normalize_cause(code)
+    if named:
+        return CAUSE_RETRYABLE[named]
+    return _CODE_RETRYABLE.get(str(code or "").strip().lower(), True)
+
+
+def public_failure(
+    kind: str,
+    language: Any = "en",
+    *,
+    partial: bool = False,
+    code: str = "",
+    cause: str = "",
+) -> dict[str, Any]:
+    """Terminal metadata a client may show. Never raw text.
+
+    Provider failures are always retryable. A named cause carries its own
+    guidance, its ``cause_code`` and an explicit ``retryable`` flag.
+    """
+    cause = normalize_cause(cause)
+    if cause:
+        return {
+            "error_code": cause,
+            "cause_code": cause,
+            "retryable": CAUSE_RETRYABLE[cause],
+            "message": cause_message(cause, language),
+            **({"partial_response": True} if partial else {}),
+        }
+    return {
+        "error_code": code or failure_code_for(kind),
+        "retryable": True,
+        "message": learner_message(kind, language, partial=partial),
+        **({"partial_response": True} if partial else {}),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Automatic retry after a terminal failure
+# ---------------------------------------------------------------------------
+#
+# ``retryable`` says whether the learner may press Retry. ``auto_retry`` says
+# whether a client may regenerate the turn *by itself*. A regenerated turn
+# runs from the start, so once a tool, command, card or graded answer has
+# taken effect (or the learner already reads part of the answer) a silent
+# regenerate would repeat it. Such a terminal carries ``auto_retry: False``
+# and ``side_effects`` says whether an action already happened.
+
+#: Failure codes that report an action whose outcome is unknown. Repeating
+#: it, inside the turn or by a regenerate, may repeat a write.
+NO_AUTO_RETRY_CODES = frozenset({"operation_outcome_uncertain"})
+_SIDE_EFFECT_EVENT_TYPES = frozenset({"tool_call", "tool_result", "wait_for_input"})
+TERMINAL_RETRY_KEYS = ("auto_retry", "side_effects")
+
+
+def normalize_failure_code(code: Any) -> str:
+    return str(code or "").strip().lower()
+
+
+def code_blocks_auto_retry(code: Any) -> bool:
+    return normalize_failure_code(code) in NO_AUTO_RETRY_CODES
+
+
+def auto_retry_flags(
+    *, side_effects: bool, visible_output: bool = False, code: Any = ""
+) -> dict[str, Any]:
+    """``{"auto_retry": False, "side_effects": ...}`` when a regenerate is unsafe, else ``{}``."""
+    side_effects = bool(side_effects) or code_blocks_auto_retry(code)
+    if side_effects or visible_output:
+        return {"auto_retry": False, "side_effects": side_effects}
+    return {}
+
+
+def auto_retry_flags_from_events(events: Any, *, code: Any = "") -> dict[str, Any]:
+    """Recover the flags of a failed turn from its persisted event journal.
+
+    An explicit ``auto_retry`` on the last terminal error wins. Otherwise a
+    tool call, tool result or posted question in the journal means an action
+    already happened.
+    """
+    side_effects = False
+    explicit: dict[str, Any] = {}
+    for event in events or ():
+        if not isinstance(event, dict):
+            continue
+        kind = str(event.get("type") or "")
+        metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+        if kind in _SIDE_EFFECT_EVENT_TYPES:
+            side_effects = True
+        elif kind in ("error", "done") and "auto_retry" in metadata:
+            explicit = {key: metadata[key] for key in TERMINAL_RETRY_KEYS if key in metadata}
+    if explicit.get("auto_retry") is False:
+        explicit.setdefault("side_effects", side_effects)
+        return explicit
+    return auto_retry_flags(side_effects=side_effects, code=code)
+
+
+def worker_lost_failure(language: Any = "en") -> dict[str, Any]:
+    """Terminal text and metadata for a turn whose worker disappeared."""
+    return {
+        "content": learner_message("shutdown", language),
+        "metadata": {
+            "turn_terminal": True,
+            "status": "failed",
+            "error_code": "worker_lost",
+            "retryable": True,
+        },
+    }
+
+
+def kind_of_terminal(code: Any, text: Any = "", status: Any = None) -> str:
+    """Classify a persisted/emitted terminal error (no exception available)."""
+    code_text = str(code or "")
+    if code_text.strip().lower() == "server_shutdown":
+        return "shutdown"
+    return classify_failure(
+        text=str(text or ""),
+        code=code_text,
+        status=status if isinstance(status, int) and not isinstance(status, bool) else None,
+    )
+
+
+def sanitize_terminal_error(
+    content: Any,
+    metadata: dict[str, Any] | None,
+    language: Any = "en",
+    *,
+    partial: bool = False,
+) -> tuple[str, dict[str, Any], bool]:
+    """Make one terminal error event learner-safe.
+
+    Returns ``(content, metadata, changed)``. A cancellation is left as it is
+    (the client shows "Stopped"). Any other terminal error gets a calm,
+    localized message, ``retryable=True`` and no raw provider text; the
+    caller logs the original. Idempotent for text this module produced.
+    """
+    meta = dict(metadata or {})
+    if meta.get("status") == "cancelled":
+        return str(content or ""), meta, False
+    text = str(content or "")
+    partial = partial or bool(meta.get("partial_response"))
+    changed = False
+    execution_error = meta.get("execution_error")
+    cause = normalize_cause(meta.get("cause_code")) or cause_of(
+        code=meta.get("error_code"),
+        text=" ".join(
+            [
+                text,
+                str(execution_error.get("code") or "") if isinstance(execution_error, dict) else "",
+            ]
+        ),
+    )
+    if cause:
+        if text not in _CAUSE_MESSAGES[cause].values():
+            text = cause_message(cause, language)
+            changed = True
+        if meta.get("cause_code") != cause:
+            meta["cause_code"] = cause
+            changed = True
+        if not normalize_cause(meta.get("error_code")):
+            meta["error_code"] = cause
+            changed = True
+        retryable = CAUSE_RETRYABLE[cause]
+    else:
+        if not is_learner_safe(text):
+            kind = kind_of_terminal(meta.get("error_code"), text)
+            text = learner_message(kind, language, partial=partial)
+            if not meta.get("error_code"):
+                meta["error_code"] = failure_code_for(kind if kind != "shutdown" else OTHER)
+            changed = True
+        retryable = terminal_retryable(meta.get("error_code"))
+    if meta.get("retryable") is not retryable:
+        meta["retryable"] = retryable
+        changed = True
+    if code_blocks_auto_retry(meta.get("error_code")) and (
+        meta.get("auto_retry") is not False or meta.get("side_effects") is not True
+    ):
+        # The Host could not tell whether an action took effect.
+        meta["auto_retry"] = False
+        meta["side_effects"] = True
+        changed = True
+    execution_error = meta.get("execution_error")
+    if isinstance(execution_error, dict) and "message" in execution_error:
+        meta["execution_error"] = {
+            key: execution_error[key] for key in ("code", "phase", "trace_id") if key in execution_error
+        }
+        changed = True
+    for key in ("error", "detail", "traceback", "exception"):
+        if key in meta:
+            meta.pop(key)
+            changed = True
+    return text, meta, changed
+
+
+# ---------------------------------------------------------------------------
+# Request repair
+# ---------------------------------------------------------------------------
+
+_IMAGE_PART_TYPES = frozenset({"image_url", "input_image", "image"})
+_TEXT_PART_TYPES = frozenset({"text", "input_text", "output_text"})
+_OPTIONAL_PARAMS = (
+    "parallel_tool_calls",
+    "service_tier",
+    "store",
+    "metadata",
+    "prediction",
+    "logprobs",
+    "top_logprobs",
+    "seed",
+    "user",
+)
+_REASONING_PARAMS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
+
+
+def request_hints(text: str) -> set[str]:
+    words = (text or "").lower()
+    hints: set[str] = set()
+    if any(m in words for m in ("image", "vision", "multimodal", "multi-modal", "picture")):
+        hints.add("image")
+    if any(
+        m in words
+        for m in (
+            "context length",
+            "context_length",
+            "context window",
+            "maximum context",
+            "too many tokens",
+            "prompt is too long",
+            "too large",
+            "too long",
+            "413",
+        )
+    ):
+        hints.add("context")
+    if any(m in words for m in ("reasoning", "thinking", "effort")):
+        hints.add("reasoning")
+    if any(
+        m in words
+        for m in (
+            "unrecognized request argument",
+            "unknown parameter",
+            "unsupported parameter",
+            "extra inputs are not permitted",
+            "extra_forbidden",
+            "unexpected keyword",
+        )
+    ):
+        hints.add("param")
+    return hints
+
+
+def _is_blank(content: Any) -> bool:
+    if content is None:
+        return True
+    if isinstance(content, str):
+        return not content.strip()
+    if isinstance(content, list):
+        return not content
+    return False
+
+
+def _strip_images(content: Any) -> tuple[Any, bool]:
+    if not isinstance(content, list):
+        return content, False
+    kept = [
+        part
+        for part in content
+        if not (isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES)
+    ]
+    return kept, len(kept) != len(content)
+
+
+def _clean_parts(content: Any) -> Any:
+    if not isinstance(content, list):
+        return content
+    return [
+        part
+        for part in content
+        if not (
+            isinstance(part, dict)
+            and part.get("type") in _TEXT_PART_TYPES
+            and not str(part.get("text") or "").strip()
+        )
+    ]
+
+
+def _valid_tool_call(call: Any) -> bool:
+    if not isinstance(call, dict) or not call.get("id"):
+        return False
+    function = call.get("function")
+    return isinstance(function, dict) and bool(function.get("name"))
+
+
+def _repair_arguments(call: dict[str, Any]) -> bool:
+    function = call.get("function") or {}
+    arguments = function.get("arguments")
+    if isinstance(arguments, dict):
+        function["arguments"] = json.dumps(arguments, ensure_ascii=False)
+        return True
+    if arguments is None or (isinstance(arguments, str) and not arguments.strip()):
+        function["arguments"] = "{}"
+        return True
+    if isinstance(arguments, str):
+        try:
+            json.loads(arguments)
+        except ValueError:
+            function["arguments"] = "{}"
+            return True
+    return False
+
+
+def _merge_content(first: Any, second: Any) -> Any:
+    if isinstance(first, str) and isinstance(second, str):
+        return f"{first}\n\n{second}"
+    as_parts = lambda value: (  # noqa: E731
+        value if isinstance(value, list) else [{"type": "text", "text": str(value or "")}]
+    )
+    return as_parts(first) + as_parts(second)
+
+
+def _message_chars(message: dict[str, Any]) -> int:
+    return len(json.dumps(message, ensure_ascii=False, default=str))
+
+
+def _trim_to_budget(
+    messages: list[dict[str, Any]], max_chars: int
+) -> tuple[list[dict[str, Any]], bool]:
+    head = []
+    index = 0
+    while index < len(messages) and messages[index].get("role") in ("system", "developer"):
+        head.append(messages[index])
+        index += 1
+    body = messages[index:]
+    if not body:
+        return messages, False
+    budget = max(0, max_chars - sum(_message_chars(item) for item in head))
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for message in reversed(body):
+        size = _message_chars(message)
+        if kept and used + size > budget:
+            break
+        kept.append(message)
+        used += size
+    kept.reverse()
+    # Never start the tail inside a tool exchange: advance to a user message.
+    start = 0
+    while start < len(kept) - 1 and kept[start].get("role") != "user":
+        start += 1
+    if kept and kept[start].get("role") != "user":
+        start = 0
+    kept = kept[start:]
+    if len(kept) == len(body):
+        return messages, False
+    return head + kept, True
+
+
+def repair_messages(
+    messages: Any,
+    *,
+    drop_images: bool = False,
+    max_chars: int | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return a provider-safe copy of ``messages`` and what was changed.
+
+    Only structurally invalid content is removed: tool results that answer no
+    preceding call, tool calls that never received a result, empty turns and
+    successive same-role turns. Images and old history are dropped only when
+    asked. The final user message is always kept.
+    """
+    if not isinstance(messages, list):
+        return messages, []
+    changes: list[str] = []
+    work: list[dict[str, Any]] = []
+    for item in messages:
+        if not isinstance(item, dict) or not item.get("role"):
+            changes.append("dropped_malformed_message")
+            continue
+        work.append(copy.deepcopy(item))
+
+    if drop_images:
+        stripped = False
+        for message in work:
+            content, removed = _strip_images(message.get("content"))
+            if removed:
+                message["content"] = content
+                stripped = True
+        if stripped:
+            changes.append("dropped_images")
+
+    # Pair every assistant tool call with the results that immediately follow it.
+    paired: list[dict[str, Any]] = []
+    index = 0
+    while index < len(work):
+        message = work[index]
+        role = message.get("role")
+        if role == "assistant" and message.get("tool_calls"):
+            raw_calls = message.get("tool_calls")
+            calls = [call for call in raw_calls if _valid_tool_call(call)] if isinstance(raw_calls, list) else []
+            if len(calls) != (len(raw_calls) if isinstance(raw_calls, list) else 1):
+                changes.append("dropped_malformed_tool_call")
+            results: list[dict[str, Any]] = []
+            cursor = index + 1
+            while cursor < len(work) and work[cursor].get("role") == "tool":
+                results.append(work[cursor])
+                cursor += 1
+            answered = {str(item.get("tool_call_id") or "") for item in results}
+            kept_calls = [call for call in calls if str(call["id"]) in answered]
+            if len(kept_calls) != len(calls):
+                changes.append("dropped_unanswered_tool_call")
+            for call in kept_calls:
+                if _repair_arguments(call):
+                    changes.append("repaired_tool_arguments")
+            kept_ids = {str(call["id"]) for call in kept_calls}
+            seen: set[str] = set()
+            kept_results = []
+            for result in results:
+                call_id = str(result.get("tool_call_id") or "")
+                if call_id in kept_ids and call_id not in seen:
+                    seen.add(call_id)
+                    if _is_blank(result.get("content")):
+                        result["content"] = "(no output)"
+                    kept_results.append(result)
+                else:
+                    changes.append("dropped_orphan_tool_result")
+            if kept_calls:
+                message["tool_calls"] = kept_calls
+                paired.append(message)
+                paired.extend(kept_results)
+            else:
+                message.pop("tool_calls", None)
+                paired.append(message)
+            index = cursor
+            continue
+        if role == "tool":
+            changes.append("dropped_orphan_tool_result")
+            index += 1
+            continue
+        paired.append(message)
+        index += 1
+
+    last_user = max(
+        (position for position, item in enumerate(paired) if item.get("role") == "user"),
+        default=-1,
+    )
+    cleaned: list[dict[str, Any]] = []
+    for position, message in enumerate(paired):
+        role = message.get("role")
+        content = _clean_parts(message.get("content"))
+        if content is not message.get("content"):
+            message["content"] = content
+        if role == "assistant" and message.get("tool_calls"):
+            if _is_blank(message.get("content")):
+                message["content"] = None
+            cleaned.append(message)
+            continue
+        if _is_blank(message.get("content")) and position != last_user:
+            changes.append("dropped_empty_message")
+            continue
+        previous = cleaned[-1] if cleaned else None
+        if (
+            previous is not None
+            and role in ("user", "assistant")
+            and previous.get("role") == role
+            and not previous.get("tool_calls")
+            and not message.get("tool_calls")
+        ):
+            previous["content"] = _merge_content(previous.get("content"), message.get("content"))
+            changes.append("merged_successive_messages")
+            continue
+        cleaned.append(message)
+
+    if max_chars is not None and max_chars > 0:
+        trimmed, did_trim = _trim_to_budget(cleaned, max_chars)
+        if did_trim:
+            cleaned = trimmed
+            changes.append("trimmed_history")
+
+    # Report each kind once, in first-seen order.
+    unique = list(dict.fromkeys(changes))
+    if not any(item.get("role") == "user" for item in cleaned) and any(
+        isinstance(item, dict) and item.get("role") == "user" for item in messages
+    ):
+        # Never make a request worse than the original.
+        return list(messages), []
+    return cleaned, unique
+
+
+def total_chars(messages: Any) -> int:
+    if not isinstance(messages, list):
+        return 0
+    return sum(_message_chars(item) for item in messages if isinstance(item, dict))
+
+
+def repair_request(kwargs: dict[str, Any], error_text: str = "") -> tuple[dict[str, Any], list[str]]:
+    """Repair an OpenAI-style request after a rejection. Returns (kwargs, changes)."""
+    hints = request_hints(error_text)
+    repaired = dict(kwargs)
+    messages = kwargs.get("messages")
+    max_chars = None
+    if "context" in hints and isinstance(messages, list):
+        max_chars = max(4000, total_chars(messages) // 2)
+    new_messages, changes = repair_messages(
+        messages,
+        drop_images="image" in hints,
+        max_chars=max_chars,
+    )
+    if changes:
+        repaired["messages"] = new_messages
+    if "reasoning" in hints:
+        dropped = False
+        for key in _REASONING_PARAMS:
+            if repaired.get(key) is None:
+                continue
+            if key == "reasoning_effort":
+                repaired[key] = None
+            else:
+                repaired.pop(key)
+            dropped = True
+        extra = repaired.get("extra_body")
+        if isinstance(extra, dict):
+            trimmed = {k: v for k, v in extra.items() if k not in _REASONING_PARAMS}
+            if len(trimmed) != len(extra):
+                repaired["extra_body"] = trimmed
+                dropped = True
+        if dropped:
+            changes = [*changes, "dropped_reasoning_params"]
+    if "param" in hints:
+        removed = [key for key in _OPTIONAL_PARAMS if key in repaired]
+        for key in removed:
+            repaired.pop(key, None)
+        if removed:
+            changes = [*changes, "dropped_optional_params"]
+    return repaired, changes
+
+
+__all__ = [
+    "AUTH",
+    "CANCELLED",
+    "MAX_ATTEMPTS",
+    "OTHER",
+    "QUOTA",
+    "REJECTED",
+    "TRANSIENT",
+    "RecoveryBudget",
+    "RecoveryPlan",
+    "backoff_delay",
+    "classify_failure",
+    "consume",
+    "exception_chain",
+    "failure_code_for",
+    "failure_text",
+    "is_learner_safe",
+    "is_rejected_request",
+    "kind_of_terminal",
+    "learner_message",
+    "normalize_language",
+    "plan_recovery",
+    "public_failure",
+    "repair_messages",
+    "repair_request",
+    "request_hints",
+    "sanitize_terminal_error",
+    "status_code_of",
+    "total_chars",
+]

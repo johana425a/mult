@@ -1,6 +1,7 @@
 """Start and stop only DeepSteam's isolated official Harness sidecar."""
 from __future__ import annotations
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from storage_paths import select_storage
 from runtime_paths import node_executable, python_executable
+from runtime_lifecycle import operation_lock, record_child
 
 STORAGE = select_storage(ROOT)
 STATE = STORAGE.process_root / "harness-state"
@@ -47,27 +49,68 @@ def private_directory(path: Path) -> None:
     else:
         path.chmod(0o700)
 
+def _owned_listener(record):
+    if record.get("root") != str(ROOT) or record.get("entry") not in {
+            str(ROOT / folder / "harness" / "sidecar.mjs") for folder in ("runtime", "integration")}:
+        raise RuntimeError("Harness process ownership does not match this installation")
+    process = psutil.Process(record["pid"])
+    if (abs(process.create_time() - record["created"]) > .01
+            or Path(process.exe()).resolve() != Path(record["executable"]).resolve()
+            or record["entry"] not in process.cmdline()):
+        raise RuntimeError("Harness process ownership no longer matches")
+    if not any(conn.status == psutil.CONN_LISTEN and conn.laddr.ip == "127.0.0.1"
+               and conn.laddr.port == PORT for conn in process.net_connections(kind="tcp")):
+        raise RuntimeError("The registered Harness process does not own this port")
+    return process
+
+def _ensure_token():
+    # This is only the private IPC token, never a user credential. The Node
+    # host rejects tokens shorter than 40 bytes. Repair truncated files only
+    # while no service is listening and the launcher holds the startup lock.
+    try:
+        token = TOKEN.read_text(encoding="utf-8").strip()
+    except (FileNotFoundError, UnicodeError):
+        token = ""
+    if len(token) < 40 or not token.isascii() or not token.isprintable():
+        pending = TOKEN.with_suffix(".new")
+        pending.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+        pending.replace(TOKEN)
+
+@contextmanager
+def _launch_lock():
+    # Two simultaneous desktop starts must not overwrite the winner's PID or
+    # control token. The OS releases the lock even on an interrupted launch.
+    STORAGE.prepare(STATE)
+    with operation_lock(STATE / "launch.lock", timeout=60):
+        yield
+
 def status():
     try:
+        record = json.loads(RECORD.read_text(encoding="utf-8"))
+        _owned_listener(record)
         health = http("/health")
-        record = json.loads(RECORD.read_text(encoding="utf-8")) if RECORD.exists() else {}
-        return {"running": bool(health.get("healthy")), "port": PORT, "pid": record.get("pid"), "implementation": health.get("implementation"), "version": health.get("version")}
+        healthy = (health.get("healthy") is True and health.get("port") == PORT
+                   and health.get("implementation") == "official-harness-plugins")
+        return {"running": healthy, "port": PORT, "pid": record.get("pid"), "implementation": health.get("implementation"), "version": health.get("version")}
     except Exception:
         return {"running": False, "port": PORT}
 
 def start():
+    with _launch_lock():
+        return _start()
+
+def _start():
     current = status()
     if current["running"]:
-        if not RECORD.exists():
-            raise RuntimeError("Harness port belongs to an unregistered host")
+        # A successful public health read does not verify IPC authentication.
+        http("/models")
         return current
     with socket.socket() as sock:
         if sock.connect_ex(("127.0.0.1", PORT)) == 0:
             raise RuntimeError("Harness port is occupied")
     STORAGE.prepare(STATE, PROFILE, STORAGE.logs, STORAGE.temporary)
     private_directory(STATE)
-    if not TOKEN.exists():
-        TOKEN.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+    _ensure_token()
     entry = ROOT / "runtime" / "harness" / "sidecar.mjs"
     if not entry.is_file():
         entry = ROOT / "integration" / "harness" / "sidecar.mjs"
@@ -89,38 +132,46 @@ def start():
     with (STORAGE.logs / "harness.log").open("ab") as log:
         process = subprocess.Popen([str(node), str(entry)], cwd=str(ROOT), env=env, stdout=log, stderr=log,
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    RECORD.write_text(json.dumps({"pid": process.pid, "created": psutil.Process(process.pid).create_time(), "entry": str(entry), "executable": str(node), "root": str(ROOT), "started_at": time.time()}, indent=2), encoding="utf-8")
-    for _ in range(60):
-        if process.poll() is not None:
-            raise RuntimeError("Harness did not initialize; see the protected local log")
-        if status()["running"]:
-            return status()
-        time.sleep(0.5)
-    process.terminate()
-    process.wait(timeout=10)
-    raise RuntimeError("Harness startup timed out")
+    try:
+        record_child(RECORD, process, entry=str(entry), executable=str(node), root=str(ROOT), started_at=time.time())
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("Harness did not initialize; see the protected local log")
+            current = status()
+            if current["running"]:
+                http("/models")
+                return current
+            time.sleep(0.5)
+        raise RuntimeError("Harness startup timed out")
+    except BaseException:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        raise
 
-def stop():
+def stop(expected_pid=None, expected_created=None):
+    with _launch_lock():
+        return _stop(expected_pid, expected_created)
+
+def _stop(expected_pid=None, expected_created=None):
     if not RECORD.exists():
         return {"running": False, "port": PORT}
     record = json.loads(RECORD.read_text(encoding="utf-8"))
-    if record.get("root") != str(ROOT):
-        raise RuntimeError("Harness process ownership does not match this installation")
+    if (expected_pid is not None or expected_created is not None) and (
+            record.get("pid") != expected_pid or record.get("created") != expected_created):
+        raise RuntimeError("Harness changed ownership before shutdown")
     try:
-        process = psutil.Process(record["pid"])
-        if (abs(process.create_time() - record.get("created", process.create_time())) > .1
-                or (record.get("executable") and str(Path(process.exe()).resolve()) != str(Path(record["executable"]).resolve()))
-                or record["entry"] not in process.cmdline()):
-            raise RuntimeError("Harness process ownership no longer matches")
+        process = _owned_listener(record)
     except psutil.NoSuchProcess:
         return {"running": False, "port": PORT}
     try:
         http("/shutdown", {})
     except Exception:
-        if status()["running"]:
+        if process.is_running():
             raise RuntimeError("Could not authenticate Harness shutdown")
     for _ in range(40):
-        if not status()["running"]:
+        if not process.is_running():
             return {"running": False, "port": PORT}
         time.sleep(0.25)
     raise RuntimeError("Harness did not finish shutting down")
@@ -128,9 +179,13 @@ def stop():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "stop", "status"))
+    parser.add_argument("--expected-pid", type=int)
+    parser.add_argument("--expected-created", type=float)
     args = parser.parse_args()
     try:
-        print(json.dumps({"start": start, "stop": stop, "status": status}[args.action](), ensure_ascii=False))
+        result = stop(args.expected_pid, args.expected_created) if args.action == "stop" else (
+            start() if args.action == "start" else status())
+        print(json.dumps(result, ensure_ascii=False))
     except Exception as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         sys.exit(1)

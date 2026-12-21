@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   Check,
   Library,
@@ -148,7 +149,7 @@ export function AddMaterialsDialog({
         const workspace = imported.workspace;
         onDone({ workspace });
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : t("Import failed."));
+        setError(calmActionError(caught, "import"));
       } finally {
         setWorking(false);
       }
@@ -342,7 +343,7 @@ export function AddMaterialsDialog({
 
       onDone({ workspace });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("Import failed."));
+      setError(calmActionError(caught, "import"));
     } finally {
       setWorking(false);
     }

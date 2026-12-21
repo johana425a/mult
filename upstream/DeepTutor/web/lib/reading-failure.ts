@@ -1,12 +1,13 @@
 import type { TFunction } from "i18next";
+import { calmActionNotice } from "@/lib/learner-copy";
 
 /**
  * What to tell the user about a material that could not be prepared.
  *
  * The server's `error_detail` is English prose written for a log, so a known
  * `error_code` is translated instead — and the codes worth translating are the
- * ones the user can act on. Anything unrecognised falls through to the detail,
- * which is still better than a bare "something went wrong".
+ * ones the user can act on. Anything unrecognised gets the calm "didn't load"
+ * line from the learner-failure owner (ADR 0016); the detail stays in the log.
  */
 export function readingFailureMessage(
   material: { error_code?: string; error_detail?: string },
@@ -20,5 +21,5 @@ export function readingFailureMessage(
   if (material.error_code === "media_source_missing") {
     return t("The stored file is gone. Upload it again.");
   }
-  return material.error_detail || "";
+  return material.error_code || material.error_detail ? calmActionNotice("load") : "";
 }

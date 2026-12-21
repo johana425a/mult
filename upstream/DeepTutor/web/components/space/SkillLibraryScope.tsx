@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
@@ -18,7 +19,7 @@ export function SkillLibraryScope() {
         if (active) setWorkspaces(rows.filter(row => row.kind === 'workspace' && !row.archived))
       })
       .catch(err => {
-        if (active) setError(err instanceof Error ? err.message : String(err))
+        if (active) setError(calmActionError(err, "action"))
       })
     return () => {
       active = false

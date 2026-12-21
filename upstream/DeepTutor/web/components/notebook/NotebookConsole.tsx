@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -170,7 +171,7 @@ export default function NotebookConsole({
       setNewDescription("");
       setCreating(false);
     } catch (err) {
-      setBanner(err instanceof Error ? err.message : String(err));
+      setBanner(calmActionError(err, "action"));
     } finally {
       createPendingRef.current = false;
       setCreatePending(false);
@@ -203,7 +204,7 @@ export default function NotebookConsole({
       });
       setEditingNotebookId(null);
     } catch (err) {
-      setBanner(err instanceof Error ? err.message : String(err));
+      setBanner(calmActionError(err, "action"));
     }
   }, [editingNotebookId, library, metaName, metaDescription, metaColor]);
 
@@ -218,7 +219,7 @@ export default function NotebookConsole({
       setConfirmingDelete(false);
       setEditingNotebookId(null);
     } catch (err) {
-      setBanner(err instanceof Error ? err.message : String(err));
+      setBanner(calmActionError(err, "action"));
     } finally {
       setDeleting(false);
     }
@@ -239,7 +240,7 @@ export default function NotebookConsole({
       URL.revokeObjectURL(url);
       notify(t("Notebook exported"), { tone: "success" });
     } catch (err) {
-      setBanner(err instanceof Error ? err.message : String(err));
+      setBanner(calmActionError(err, "action"));
     }
   }, [selected, t]);
 

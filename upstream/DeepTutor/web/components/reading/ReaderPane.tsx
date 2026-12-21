@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import dynamic from "next/dynamic";
 import { browserStorage } from "@/shared/storage";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -600,9 +601,7 @@ export function ReaderPane({
           await openHistoryEntry(entry, "push", false, candidate);
         } catch (caught) {
           setError(
-            caught instanceof Error
-              ? caught.message
-              : "This citation's material could not be opened.",
+            calmActionError(caught, "open"),
           );
           return true;
         }
@@ -868,7 +867,7 @@ export function ReaderPane({
       // in some browsers before it has read the blob.
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      setError(error instanceof Error ? error.message : t("Export failed."));
+      setError(calmActionError(error, "action"));
     } finally {
       setExporting(false);
     }

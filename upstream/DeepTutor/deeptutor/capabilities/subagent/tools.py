@@ -21,6 +21,7 @@ agent session and it keeps context across the model's questions.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +77,16 @@ class ConsultSubagentTool(BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
+        spec = kwargs.get("_subagent")
+        if isinstance(spec, dict) and spec.get("kind") == "deepseek_harness":
+            # The same turn may dispatch several tool calls concurrently.
+            # Each continuation must see the previous consult's task id.
+            lock = spec["state"].setdefault("_consult_lock", asyncio.Lock())
+            async with lock:
+                return await self._consult(**kwargs)
+        return await self._consult(**kwargs)
+
+    async def _consult(self, **kwargs: Any) -> ToolResult:
         spec = kwargs.get("_subagent")
         if not isinstance(spec, dict):
             return ToolResult(
@@ -163,6 +174,13 @@ class ConsultSubagentTool(BaseTool):
         # the transcript reads as a dialogue (esp. across several consults).
         await _stream("question", question)
 
+        backend_kwargs = {}
+        if backend.kind == "deepseek_harness":
+            # Only the turn owner supplies these identifiers. A transport
+            # retry resumes the same consult without deduplicating other chats.
+            backend_kwargs["workspace_id"] = spec.get("workspace_id")
+            if spec.get("turn_id"):
+                backend_kwargs["request_id"] = f"{spec['turn_id']}:{consult_index}"
         try:
             result = await backend.consult(
                 question,
@@ -172,6 +190,7 @@ class ConsultSubagentTool(BaseTool):
                 config=spec.get("config"),
                 images=image_paths or None,
                 partner_id=spec.get("partner_id") or None,
+                **backend_kwargs,
             )
         except Exception as exc:  # pragma: no cover - defensive: surface, don't crash the turn
             logger.warning("consult_subagent failed: %s", exc, exc_info=True)

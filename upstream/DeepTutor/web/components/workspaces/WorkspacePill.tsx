@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -117,7 +118,7 @@ export function WorkspacePill({
       onSelect(row.workspace_id);
       setCreating(false); setName(""); setFolderPath(""); setOpen(false);
     } catch (failure) {
-      if (isCurrent()) setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened.");
+      if (isCurrent()) setCreateError(calmActionError(failure, "open"));
     } finally { folderActionPending.current = false; if (mounted.current) setSaving(false); }
   };
 
@@ -204,7 +205,7 @@ export function WorkspacePill({
               if (saving) return;
               setSaving(true); setCreateError("");
               try { await openWorkspaceDirectory(active.path, active.workspace_id); }
-              catch (failure) { setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened."); }
+              catch (failure) { setCreateError(calmActionError(failure, "open")); }
               finally { setSaving(false); }
             }}>Show in Explorer</button></>}
           </div>}
@@ -281,7 +282,7 @@ export function WorkspacePill({
                 setFolderPath("");
                 setOpen(false);
               } catch (error) {
-                setCreateError(error instanceof Error ? error.message : String(error));
+                setCreateError(calmActionError(error, "create"));
               } finally { setSaving(false); }
             }}>
               <label className="block text-xs">{t("Workspace name")}
@@ -295,7 +296,7 @@ export function WorkspacePill({
               {canPickWorkspaceDirectory() && <button type="button" disabled={saving} className="text-xs underline underline-offset-4" onClick={async () => {
                 setSaving(true); setCreateError("");
                 try { const selected = await pickWorkspaceDirectory(); if (selected) { setFolderPath(selected); if (!name.trim()) setName(folderName(selected)); } }
-                catch (failure) { setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened."); }
+                catch (failure) { setCreateError(calmActionError(failure, "open")); }
                 finally { setSaving(false); }
               }}>Choose folder</button>}
               <p className="break-all text-[10px] leading-relaxed text-[var(--muted-foreground)]">{folderPath || "The workspace uses the selected folder directly. Files stay where they are."}</p>
@@ -322,7 +323,7 @@ export function WorkspacePill({
                     if (!canPickWorkspaceDirectory()) { setCreating(true); return; }
                     setSaving(true); setCreateError("");
                     try { const selected = await pickWorkspaceDirectory(); if (selected) { setFolderPath(selected); setName(folderName(selected)); setCreating(true); } }
-                    catch (failure) { setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened."); setCreating(true); }
+                    catch (failure) { setCreateError(calmActionError(failure, "open")); setCreating(true); }
                     finally { setSaving(false); }
                   }}
                   disabled={saving}

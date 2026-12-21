@@ -1,143 +1,105 @@
-# DeepSteam user and source guide
+# DeepSteam 利用・開発ガイド
 
-This guide accompanies the r11 source snapshot. Read [release notes](RELEASE.md),
-[architecture](docs/architecture.md), [validation](docs/validation.md), and
-[build coverage](docs/source-provenance.md) for the current state. This repository
-does not contain an installable runtime or a newly validated full installer.
+このブランチでは、デスクトップ版のソースコードを公開しています。実行環境やインストーラーは含まれません。配布物の違いについては[ポータブル版の案内](PORTABLE-README.md)、今回の変更点については[リリースノート](RELEASE.md)をご覧ください。
 
-## Shared execution and document requests
+## アプリを起動してモデルを接続する
 
-Chat, personalized learning, immersive reading, OpenMAIC workbench and classroom
-dialogue share Harness execution. In the relevant conversation, request a Markdown,
-Word, PDF, Excel or PowerPoint file and specify its source and desired layout.
-The application supplies its bundled execution environment; a completed file must
-appear as a real preview/download attachment. An empty output folder is not success.
+パッケージ版を使う場合は、インストーラーと同じ版のデータファイルを同じフォルダーに置きます。インストーラーを実行し、ローカルのインストール先を選んでください。インストール後はショートカットから DeepSteam を起動します。アプリが内部サービスを管理するため、通常はブラウザーでアドレスを開いたり、ネットワーク設定を変更したりする必要はありません。
 
-For video-based work, open the material through the reading/library URL-import
-workflow. Bilibili and YouTube are the primary targets. Authorize Bilibili inside
-DeepSteam when needed; a separate browser login is not proof that the application
-has an authorized session. Transcript tools read saved subtitle records with
-timestamps, including content beyond the visible rows. Platform AI subtitle errors
-can remain; transcript retrieval and editorial correction are different tasks.
+モデルの接続画面で、対応するアカウントを認証するか、API 接続を追加します。アカウントの認証は提供元の公式ページで行い、API キーは専用の入力欄だけに入力してください。
 
-Ask to save learning notes or archive the current conversation when needed. These
-remain separate from mastery records. Later requests can retrieve or extend them;
-exporting a summary does not overwrite the raw conversation archive.
+学習、授業の生成、ワークスペースでの作業には共通のモデル一覧を使います。タスクごとにモデルを指定することもできます。推論の強さを調整できるモデルでは、保存済みの選択があればそれを引き継ぎ、未設定の場合は「高」を使います。この設定に対応しないモデルは、そのモデル本来の動作に従います。
 
-## Open and connect
+## 教材を読む
 
-Keep the installer executable beside its matching payload. Run the installer,
-choose a local installation directory, and open DeepSteam from its shortcut.
-The desktop manages its internal services; ordinary use does not require a
-browser address or configuring a local network interface.
+### 文書と画像
 
-Use **Connect model** to authorize a supported account or add an API connection.
-Complete account authorization on the provider's official page. Enter API secrets
-only in the dedicated secure input. Learning, classroom generation and the
-workspace agent resolve the selected model from the unified model catalog.
-Individual task choices remain available. Supported models default to **High**
-reasoning when no explicit choice was saved; an existing choice remains in effect.
-Models without that setting retain their native behavior.
+テキスト層のある PDF、Word、PowerPoint の本文は端末内で抽出します。本文の抽出だけで画像対応モデルが起動したり、元ファイルがアップロードされたりすることはありません。読み取り結果には参照元のページ、スライド、画像が付きます。指定範囲に続きがある場合は、次に読み始める位置も示されます。
 
-## Read documents and original images
+スキャンしたページ、スクリーンショット、画像ファイル、Office 文書の埋め込み画像は、元の画素を保ったまま**そのタスクで選んだモデル**に渡します。事前の OCR 処理は不要です。画像の送信には選択中の接続先の利用枠を使います。
 
-Text PDFs, Word and PowerPoint files are read locally from their text layers.
-Reading text does not start a visual language model or upload the original file.
-The reader returns page, slide and picture references, plus a continuation cursor
-when the selected scope is incomplete.
+モデル一覧に画像対応と表示されていても、実際の接続先が画像を受け付けるとは限りません。画像入力の確認機能を使うと、利用者の承認後に小さなテスト用画像を送信できます。確認結果は接続先ごとに記録され、接続設定を変更すると無効になります。画像入力が未確認または非対応の場合は、対応モデルを選ぶよう案内が表示されます。別の提供元に自動で切り替わることはありません。
 
-Scanned pages, screenshots, image files and embedded Office pictures retain their
-original pixels. The agent reads those images with **the model selected for that
-task**. It does not require an OCR-to-text conversion first, does not choose a
-different vision model in the background, and does not silently discard images.
-Sending an image uses the selected provider's connection and quota. Selecting a
-text model does not make its image capability available.
+全ページの一覧取得や本文の抽出が終わっても、図の読み取りが残っている場合があります。画像の参照先と未確認の範囲を確認してください。長い資料はモデルが一度に扱える範囲に分け、続きの位置から順に読み進めます。
 
-A catalog's image-support flag is not proof that the configured endpoint accepts
-images. Use the image verification action to send a small synthetic test image;
-the application asks for confirmation before that test. Verification is tied to
-the actual connection identity. Changed settings invalidate stale verification.
-If image input is unsupported or unverified, the application says so and asks for
-a supported model. No other provider is contacted automatically.
+### 必要に応じて MinerU を使う
 
-Source coverage remains separate from visual interpretation: enumerating all
-pages or extracting all text does not mean the model has understood the images.
-Retained picture references and pending visual coverage stay visible. Large scopes
-must be read in complete bounded windows; sources are never silently truncated to
-fit a smaller model.
+端末内で動く文書解析機能 MinerU は初期設定では無効です。通常の画像読み取りには必要ありません。解析の待ち行列を有効にできるのは、利用者が設定画面で許可した場合だけです。モデルからの指示で有効になることはありません。
 
-Local MinerU remains an optional advanced parser, disabled by default. It is not
-required for normal selected-model image reading. Only a user setting can enable
-its local queue; a model tool argument cannot grant that permission. Disabling it
-pauses queued parsing without deleting original files, previous caches or reading
-progress. Existing local parser assets remain available where installed. Device
-and speed information is measured locally, not a guarantee for another computer.
+無効にすると待機中の解析が一時停止します。原本、既存のキャッシュ、読書の進捗、導入済みの解析用データは残ります。表示される機器情報や処理速度は、その端末での測定結果です。
 
-## Workspace agent capabilities
+### 動画と字幕
 
-Open a folder from the workspace selector. Removing its workspace entry does not
-recursively delete the computer folder. **Workspace only** restricts file tools to
-that folder; **Full computer** allows other folders and drives. Credential stores,
-browser profiles and DeepSteam's own private settings remain protected.
+読書画面またはライブラリの URL 取り込み機能から、Bilibili や YouTube の動画を開きます。Bilibili で認証が必要な場合は、DeepSteam 内で認証を完了してください。別のブラウザーでログインしていても、アプリ内では再度認証が必要な場合があります。
 
-The workspace agent loads the pinned official Harness capabilities for web
-access, questions, planning, presenting files and tracking changes:
+字幕の読み取りには、時刻情報とともに保存した字幕を使います。画面に表示されていない行も参照できます。自動生成された字幕には誤りが残ることがあります。校正が必要な場合は、字幕の取得に加えて校正も依頼してください。
 
-- Web fetch reads public HTTP pages. Local/private network targets are rejected.
-  Proxy routes whose destinations cannot be securely verified are also rejected;
-  this restriction does not change the language model's global proxy settings.
-  Official DeepSeek search requires an eligible selected DeepSeek connection and
-  can consume that connection's quota. An unavailable search connection is shown
-  as requiring configuration; it does not trigger an unrelated provider.
-- Questions wait for a real user answer, free-text response or cancellation.
-  The interface does not invent an answer on the user's behalf.
-- Plan mode permits inspection and planning while execution tools stay read-only.
-  Switching back to execution requires the actual user action.
-- Presented files can be previewed or downloaded from a declared output. Generated
-  HTML is isolated as untrusted content. File changes show actual differences,
-  rather than a model-written claim about which files changed.
+## 会話からファイルを作る
 
-These capabilities use the selected model's supported tools and the application's
-existing access controls. Loading a tool does not bypass account permissions.
+チャット、個別学習、集中読書、OpenMAIC の作業画面、授業中の対話では、共通の実行基盤 Harness を使います。会話の中で、参照する資料、出力形式、レイアウトを指定してください。Markdown、Word、PDF、Excel、PowerPoint のファイルを作成できます。
 
-## Learning, records and close
+> 選んだ教材の第 2 章を使って、復習用の問題と解説を Word にまとめてください。問題と解説は別のページにし、各問に参照ページを付けてください。
 
-The application continues persisted conversations, learning records, documents
-and tasks after restart. Closing stops only the services it owns. Model switching
-affects the next request and does not relabel earlier replies or running tasks.
-Classroom generation receives original selected source pictures with the same
-frozen model selection. Speech, embeddings and image generation are separate
-services with their own settings and capabilities.
+処理にはアプリに同梱された実行環境を使います。完了後は、添付ファイルをプレビューまたはダウンロードできることを確認してください。出力フォルダーが空の場合、ファイルの作成は完了していません。
 
-## Export, backup and uninstall
+## ワークスペースを使う
 
-Exported learning records exclude model credentials. A private data backup, if
-wanted, belongs in a separate location and should be made while the application
-is closed. Public source and share packages contain no learning database or saved
-credentials. Some provider credentials are bound to the operating-system user
-and must be entered again after migration.
+フォルダー選択画面で作業先を開きます。一覧から登録を外しても、端末上のフォルダーは残ります。フォルダーを移動した場合は新しい場所を開いてから次の作業を始めてください。以前のセッションは読み取り専用の履歴として参照できます。
 
-Use the uninstall entry in settings or its installed shortcut. It checks program
-ownership, preserves user data unless deletion was selected, and never recursively
-deletes arbitrary workspace folders.
+通常の DeepTutor チャットでも、ファイル操作と学習をまとめて依頼できます。たとえば、選んだフォルダーのノートと受講中の教材を照合し、復習シートを保存できます。教材の参照と学習記録の管理にはコースの機能を使います。コースを切り替えたり閉じたりした後は、次のメッセージから変更後の資料が使われます。
 
-## Build and redistribute
+### ファイルのアクセス範囲とコマンドの承認
 
-The current source contains the execution migration, current OpenMAIC and renderer,
-and available native/installer repair source. Earlier compiled-only native frontend
-patches prevent claiming a complete clean-checkout installer rebuild. Follow the
-component lockfiles and [source provenance](docs/source-provenance.md); validate a
-new distribution separately instead of reusing old payload integrity reports.
+| 設定 | ファイル操作 | 端末コマンド |
+| --- | --- | --- |
+| ワークスペースのみ（初期設定） | 選択したフォルダー内に限定 | コマンド全文と作業フォルダーを確認して、毎回承認します。 |
+| コンピューター全体 | ほかのフォルダーやドライブも対象 | 個別の確認なしで実行される場合があります。 |
 
-Use compatible Python and Node.js runtimes, locked component dependencies, and
-the upstream pins in `RELEASE-IDENTITY.json`. Stage optional licensed parser assets
-through the document-runtime helpers; large runtime assets are not source files.
-Build the components, regenerate program/source manifests, and test the exact
-installer artifacts. Paths must remain installation-relative or user-selected.
-The public source defaults to English; the local Chinese distribution retains
-its Chinese interface.
+**承認したコマンドは、利用者の OS アカウントの権限で実行されます。** 「ワークスペースのみ」を選んでいても、コマンドはほかのフォルダーにアクセスできる場合があります。この設定には、OS レベルでコマンドを隔離する機能はありません。
 
-Keep licenses, copyright notices and modification notes with redistributed code
-and runtimes. See `licenses/` for upstream terms, including the additional MinerU
-conditions. Prepared examples and deterministic fixtures are not proof of live
-model output or user learning outcomes.
+どちらの設定でも、ファイル操作ツールから認証情報の保存先、ブラウザーのプロファイル、アプリの非公開データにはアクセスできません。保存した設定は新しいタスクに適用されます。実行中の作業の範囲を変えるには、そのタスクを停止してから設定を変更してください。
+
+### デスクトップ操作を許可する
+
+バックグラウンドのブラウザーは専用のプロファイルを使います。実際に開いているアプリのウィンドウを操作する場合は、「コンピューター全体」を選び、具体的な作業を依頼してください。画面の閲覧や操作を許可する前に、デスクトップ操作の確認画面で内容を確認します。**ウィンドウの内容が選択中のモデルに送信されることがあります。**
+
+許可は現在のメインタスクに限って有効です。停止または完了した時点で失効し、ほかのチャットや子エージェントには引き継がれません。拒否された申請や期限切れの申請では、デスクトップを操作できません。
+
+### バックグラウンドの処理を確認する
+
+アクセス範囲の選択欄の隣にあるジョブボタンから、実行中のコマンドの確認や停止ができます。返答が終わった後もジョブが続く場合があります。現在の応答を停止しても、それ以前に開始したジョブは停止しません。ジョブ一覧は現在のホストプロセスが動いている間だけ保持されます。アプリを閉じる前に各ジョブの状態を確認してください。
+
+### 検索、計画、変更内容の確認
+
+- **ウェブの閲覧**では、公開された HTTP ページを取得できます。端末内やプライベートネットワークの宛先、安全に宛先を確認できないプロキシ経路への接続は拒否されます。この制限によってモデル共通のプロキシ設定が変わることはありません。
+- **DeepSeek の公式検索**には、検索に対応する DeepSeek 接続を選択する必要があります。接続先の利用枠を消費する場合があります。利用できない場合は設定を求める案内が表示され、ほかの提供元に自動で接続することはありません。
+- **確認の質問**には、選択肢または自由入力で回答するか、キャンセルしてください。アプリが回答を代行することはありません。
+- **計画モード**では、調査と計画の作成ができます。実行用ツールは読み取り専用になり、利用者が操作するまで実行モードには戻りません。
+- **成果物と変更履歴**では、指定した出力先のファイルをプレビューまたはダウンロードし、実際の変更差分を確認できます。生成した HTML は隔離された環境で表示されます。
+
+利用できる機能は、選択したモデルが対応するツールと、アプリやアカウントに与えた権限に従います。
+
+## 記録の保存と終了
+
+会話中に、学習ノートの保存や会話のアーカイブを依頼できます。これらは習得度の記録と分けて保存され、後から呼び出したり追記したりできます。要約を書き出しても元の会話は残ります。
+
+モデルの切り替えは次の依頼から反映されます。過去の回答や進行中のタスクに記録されたモデルは変わりません。授業の生成にも開始時に選んだモデルを使い、指定した教材の元画像を渡します。音声、埋め込み、画像生成はそれぞれ独立したサービスで、設定や対応機能が異なります。
+
+アプリを終了すると、DeepSteam が管理するサービスだけが停止します。再起動後は、保存済みの会話、学習記録、文書、タスクを引き続き利用できます。
+
+## 書き出し、バックアップ、アンインストール
+
+学習記録の書き出しにはモデルの認証情報が含まれません。個人データのバックアップが必要な場合は、アプリを閉じてから別の場所に保存してください。OS のユーザーにひも付いた認証情報は、移行後に再入力が必要な場合があります。
+
+アンインストールには、設定画面の項目またはインストール時に作成されたショートカットを使います。削除対象が DeepSteam の管理下にあることを確認し、利用者が削除を選ばない限りユーザーデータを残します。任意のワークスペースがフォルダーごと削除されることはありません。
+
+## ビルドと再配布
+
+このソースには、共通の実行基盤への移行、OpenMAIC と表示処理の更新、デスクトップ版とインストーラーの修正が含まれます。過去の画面修正の一部はコンパイル済みの形式でしか残っていないため、新しく取得したソースだけでインストーラー全体を再現できるかは未確認です。
+
+1. [構成](docs/architecture.md)と[ソースの由来・収録範囲](docs/source-provenance.md)を確認します。対応する Python と Node.js を用意し、各構成要素のロックファイルと `RELEASE-IDENTITY.json` に記載された上流のバージョンを使います。
+2. 必要に応じて、ライセンス条件を確認したうえで文書処理用の準備スクリプトを使い、追加の解析用データを配置します。大容量の実行用データはソースに含まれません。パスにはインストール先からの相対パスか、利用者が選んだ場所を使います。
+3. 各構成要素をビルドし、プログラムとソースのマニフェストを再生成します。学習データベースや保存済みの認証情報は配布物から除外してください。
+4. [検証手順](docs/validation.md)に従い、今回配布するインストーラーとデータファイルの組み合わせで動作と整合性を確認します。以前の検証結果は別の配布物には適用できません。
+
+再配布時はライセンス、著作権表示、変更履歴をコードや実行環境に添付してください。MinerU の追加条件を含む利用条件は [`licenses/`](licenses/) で確認できます。サンプルや固定データを用いた試験の結果と、実際のモデルの出力や学習成果は区別して扱ってください。

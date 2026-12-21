@@ -6,6 +6,7 @@
  * with explicit reveal, delivery flags, and live listener reload on save.
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -183,7 +184,7 @@ export default function PartnerChannels({
         onToast(err.detail ?? t("Save failed"));
       }
     } catch (error) {
-      onToast(error instanceof Error ? error.message : t("Save failed"));
+      onToast(calmActionError(error, "save"));
     } finally {
       setSaving(false);
     }

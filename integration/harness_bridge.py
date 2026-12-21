@@ -108,10 +108,11 @@ class HarnessTransport:
         selected = select_storage(self.root)
         state_root = Path(os.environ.get('DEEPSTEAM_STATE_ROOT', str(selected.state_root)))
         path = state_root / 'runtime' / 'harness-state' / 'control-token'
-        if not path.is_file():
-            raise HarnessError('host_unavailable', 'The desktop model service has not started.', 503)
-        token = path.read_text('utf-8').strip()
-        if len(token) < 32:
+        try:
+            token = path.read_text('utf-8').strip()
+        except (OSError, UnicodeError):
+            raise HarnessError('host_unavailable', 'The desktop model service has not started.', 503) from None
+        if len(token) < 40 or not token.isascii() or not token.isprintable():
             raise HarnessError('host_unavailable', 'Desktop model service authentication is not ready.', 503)
         return token
 
@@ -127,12 +128,14 @@ class HarnessTransport:
                 message = {'workspace_busy': 'This workspace has a running task, pending confirmation, or background command. Stop it before managing the workspace.',
                     'workspace_recovery_required': 'Workspace management is incomplete. Refresh and retry. Files and sessions are retained.',
                     'workspace_archived': 'This workspace was removed. Restore it in workspace management first.',
+                    'workspace_migrated': 'This workspace moved. Open its new location to continue. Previous sessions remain readable.',
+                    'execution_access_changed': 'The running task has a different access level. Stop it before continuing with a narrower scope.',
                     'workspace_protected': 'The default workspace cannot be renamed or removed.',
                     'workspace_unknown': 'The workspace is not registered.'}.get(code, 'The model service request failed. Check connection status.')
                 # The authenticated Host returns redacted structured diagnostics.
                 # Keep the actual failing phase and cause across the UI bridge.
                 reason = diagnostic.get('message')
-                if isinstance(reason, str) and reason.strip():
+                if isinstance(reason, str) and reason.strip() and reason.strip() != code:
                     message = re.sub(r'Bearer\s+\S+', 'Bearer [redacted]', reason)[:2400]
                 raise HarnessError(code, message, response.status_code, diagnostic)
             return response.json()
@@ -192,8 +195,17 @@ class HarnessTransport:
             raise HarnessError('native_provider_unavailable', 'The learning model is temporarily unavailable. Check the learning service.', 503) from None
 
     async def native_service(self, method, path, body=None):
+        if path.startswith('model-'):
+            failure = ('model_service_unavailable', 'The selected model could not be prepared. Check the learning service and retry.')
+        elif path == 'workspace-binding':
+            failure = ('execution_workspace_unavailable', 'The task workspace could not be opened. Check its location and permissions.')
+        elif path in {'surface-tools/invoke', 'harness-surface-binding'}:
+            failure = ('surface_tool_failed', 'The teaching tool could not reach the learning service.')
+        else:
+            failure = ('learning_defaults_unavailable', 'The default model selection did not synchronize. Check the learning service.')
         try:
-            async with _internal_http_client(timeout=None if path == 'surface-tools/invoke' else 20) as client:
+            timeout = httpx.Timeout(20, read=None) if path == 'surface-tools/invoke' else 20
+            async with _internal_http_client(timeout=timeout) as client:
                 response = await client.request(method, self.dt_url + '/api/contest/internal/' + path,
                     headers={'Authorization': 'Bearer ' + self.token()}, json=body)
             if response.status_code != 200:
@@ -203,20 +215,22 @@ class HarnessTransport:
                 messages = {
                     'model_configuration_changed': 'The saved task model configuration changed. Select a model explicitly and restart the task.',
                     'model_execution_expired': 'The model task expired. Start it again.',
+                    'model_execution_capacity': 'Too many model tasks are running. Retry shortly.',
+                    'managed_image_probe_identity_mismatch': 'The image check belongs to a different model configuration. Refresh model settings.',
                     'model_selection_unavailable': 'The selected model is unavailable. Check unified model settings.',
                     'model_tools_unsupported': 'This model does not support the tool calls required by the file agent.',
                     'model_not_allowed': 'This model is unavailable to the current account.',
                 }
                 if code in messages:
                     raise HarnessError(code, messages[code], response.status_code)
-                if path in {'surface-tools/invoke', 'harness-surface-binding'} and isinstance(detail, dict):
-                    raise HarnessError(code or 'surface_tool_failed', detail.get('message') or 'The teaching tool failed.', response.status_code)
-                raise HarnessError('learning_defaults_unavailable', 'The default model selection did not synchronize. Check the learning service.', response.status_code)
+                if path in {'surface-tools/invoke', 'harness-surface-binding', 'workspace-binding'} and isinstance(detail, dict):
+                    raise HarnessError(safe_code(code or failure[0]), detail.get('message') or failure[1], response.status_code)
+                raise HarnessError(*failure, response.status_code)
             return response.json()
         except HarnessError:
             raise
         except (httpx.HTTPError, ValueError):
-            raise HarnessError('learning_defaults_unavailable', 'The default model selection did not synchronize. Check the learning service.', 503) from None
+            raise HarnessError(*failure, 503) from None
 
     async def native_workspace_service(self, method, path='workspaces', body=None):
         if not re.fullmatch(r'workspaces(?:/[A-Za-z0-9_-]{1,100})?', path):
@@ -284,6 +298,9 @@ class HarnessBridge:
         self.image_restore_key = None
         self.image_restore_after = 0
         self.image_restore_result = None
+        self.route_instance = None
+        self.registered_routes = set()
+        self.probes = {}
 
     def _op(self, op_id=None, revision=None):
         op = self.store.harness_state()
@@ -303,6 +320,8 @@ class HarnessBridge:
 
     def _new(self, mode):
         existing = self.store.harness_state()
+        if existing and existing['status'] == 'rollback_required':
+            raise HarnessError('rollback_required', 'Restore the unfinished connection settings before starting another change.')
         if existing and existing['status'] in ('authorizing', 'probing', 'applying', 'rolling_back'):
             raise HarnessError('operation_busy', 'Settings are being saved or restored. Please wait.')
         op = {'id': identifier('harness'), 'revision': 1, 'status': 'awaiting_credential',
@@ -358,14 +377,20 @@ class HarnessBridge:
                      'route': 'custom' if configured else 'unconfigured',
                      'text': {'verified': False}, 'vision': {'verified': False},
                      'targets': {'learning': 'not_selected', 'classroom': 'selected' if configured else 'not_selected'}}
+        value['narration'] = self._narration(settings)
+        return value
+
+    @staticmethod
+    def _narration(settings):
+        # A stale classroom selection must not invalidate an unrelated pinned
+        # execution which only needs the speech settings.
         local_tts = settings.get('tts_mode', 'local') == 'local'
-        value['narration'] = {'enabled': bool(settings.get('tts_enabled', True)),
+        return {'enabled': bool(settings.get('tts_enabled', True)),
             'mode': 'local' if local_tts else 'api',
             'configured': local_tts or bool(settings.get('tts_base_url') and settings.get('tts_key_set')),
             'provider': 'windows-system-tts' if local_tts else 'openai-tts',
             'model': 'system-speech' if local_tts else settings.get('tts_model') or 'tts-1',
-                     'voice': 'auto-zh' if local_tts else settings.get('tts_voice') or 'alloy'}
-        return value
+            'voice': 'auto-zh' if local_tts else settings.get('tts_voice') or 'alloy'}
 
     def _route(self, route_id):
         current = self.store.harness_state('current')
@@ -432,7 +457,7 @@ class HarnessBridge:
             'available': True, 'resolved_model': model, 'text': {'verified': False},
             'vision': {'verified': False, 'configured': model.get('capabilities', {}).get('vision') is True},
             'targets': {'learning': 'selected', 'classroom': 'selected'},
-            'narration': self.connection()['narration'],
+            'narration': self._narration(settings),
             **{field: model[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in model}}
 
     async def legacy_connection_status(self):
@@ -477,10 +502,12 @@ class HarnessBridge:
         return value
 
     async def status(self, refresh_account=False):
+        # A poll may predate the current login even if its response arrives last.
+        observed = self.store.harness_state()
         try:
             health, account = await asyncio.gather(self.transport.host('GET', '/health'),
                 self.transport.host('GET', '/account/status' + ('?refresh=true' if refresh_account else '')))
-            available = health.get('ok', True)
+            available = health.get('healthy', health.get('ok')) is True
         except HarnessError as exc:
             available, account = False, {'authenticated': False, 'error_code': exc.code}
         # Never expose arbitrary upstream/account credential fields.
@@ -492,7 +519,7 @@ class HarnessBridge:
         account = {key: deepcopy(account.get(key)) for key in
                    ('authenticated', 'balance_status', 'error_code', 'login_pending', 'expires_at')}
         op = self.store.harness_state()
-        if op and op['status'] == 'authorizing':
+        if available and op and op == observed and op['status'] == 'authorizing':
             matching = bool(op.get('auth_attempt_id') and op['auth_attempt_id'] == attempt_id)
             changed = False
             if matching and attempt_phase in ('failed', 'cancelled', 'timed-out', 'expired'):
@@ -508,7 +535,7 @@ class HarnessBridge:
                 # reaches this branch because cancelled operations stay terminal.
                 op.update(status='awaiting_model', credential_set=True, error_code=None)
                 changed = True
-            elif op.get('auth_attempt_id') and not attempt_id and not account.get('authenticated'):
+            elif op.get('auth_attempt_id') and not attempt_id and not account.get('authenticated') and not account.get('login_pending'):
                 op.update(status='failed', credential_set=False, error_code='authorization_interrupted')
                 changed = True
             try:
@@ -516,9 +543,16 @@ class HarnessBridge:
                     op = self._save(op, op['revision'])
             except HarnessError:
                 op = self.store.harness_state()
+        if available and self.store.harness_state('current'):
+            try:
+                await self._ensure_routes(health=health)
+            except HarnessError as exc:
+                # Keep the connection controls available to replace a retired model.
+                available = exc.code == 'model_selection_unavailable'
+                account['error_code'] = exc.code
         image_restore = await self.restore_managed_image_proofs()
         return {'available': bool(available), 'account': account,
-                'operation': public_operation(op), 'current': self.current(),
+                'operation': public_operation(self.store.harness_state()), 'current': self.current(),
                 'image_verification_restore': image_restore}
 
     async def models(self):
@@ -550,10 +584,12 @@ class HarnessBridge:
             raise HarnessError('credential_invalid', 'The credential expired. Sign in again or update the key before retrying.')
         if current['route'] == 'account':
             account = await self.transport.host('GET', '/account/status')
+            if current != self.store.harness_state('current') or previous != (self.store.harness_state() or {}):
+                raise HarnessError('stale_revision', 'The connection changed. Refresh before choosing another model.')
             if not account.get('authenticated', account.get('status') == 'credential-stored'):
                 raise HarnessError('account_not_authenticated', 'Sign-in expired. Complete official authorization again.')
-        elif not current.get('secret_ref') or not self.store.harness_secret(current['secret_ref']):
-            raise HarnessError('credential_invalid', 'The saved key is unavailable. Enter it again.')
+        else:
+            self._read_secret(current.get('secret_ref'))
         op = self._new(current['route'])
         op.update(status='awaiting_model', model=model, credential_set=True,
                   probe=None, error_code=None)
@@ -568,22 +604,28 @@ class HarnessBridge:
         try:
             result = await self.transport.host('POST', '/account/login/start', {'operation_id': op['id']})
             url = result.get('authorization_url') or (result.get('attempt') or {}).get('authorizeUrl', '')
-            parsed = urlsplit(url)
-            if (parsed.scheme != 'https' or parsed.hostname != 'platform.deepseek.com'
-                    or parsed.path != '/dsh/authorize' or parsed.username or parsed.password
-                    or parsed.port not in (None, 443) or parsed.fragment):
+            attempt_id = result.get('attempt_id') or (result.get('attempt') or {}).get('id')
+            try:
+                parsed = urlsplit(url if isinstance(url, str) else '')
+                valid = (parsed.scheme == 'https' and parsed.hostname == 'platform.deepseek.com'
+                         and parsed.path == '/dsh/authorize' and parsed.username is None and parsed.password is None
+                         and parsed.port in (None, 443) and not parsed.fragment)
+            except ValueError:
+                valid = False
+            if not valid or not attempt_id:
                 raise HarnessError('authorization_url_invalid', 'The official authorization address did not pass validation.', 502)
-            op.update(status='authorizing', auth_attempt_id=result.get('attempt_id') or (result.get('attempt') or {}).get('id'))
+            op.update(status='authorizing', auth_attempt_id=attempt_id)
             op = self._save(op, op['revision'])
             return {'operation': public_operation(op), 'authorization_url': url, 'expires_at': result.get('expires_at')}
-        except HarnessError as exc:
+        except (HarnessError, asyncio.CancelledError) as exc:
+            code = exc.code if isinstance(exc, HarnessError) else 'authorization_interrupted'
             latest = self.store.harness_state()
             if latest and latest['id'] == op['id'] and latest['revision'] == op['revision']:
-                op.update(status='failed', error_code=exc.code)
+                op.update(status='failed', error_code=code)
                 self._save(op, op['revision'])
-            if exc.code == 'stale_revision':
+            if code in ('stale_revision', 'authorization_interrupted', 'authorization_url_invalid'):
                 try:
-                    await self.transport.host('POST', '/account/login/cancel', {'operation_id': op['id']})
+                    await self.transport.host('POST', '/account/login/cancel', {'operation_id': op['id']}, timeout=5)
                 except HarnessError:
                     pass
             raise
@@ -592,7 +634,7 @@ class HarnessBridge:
         if not isinstance(api_key, str) or not 8 <= len(api_key.strip()) <= 8000 or any(c in api_key for c in '\r\n\x00'):
             raise HarnessError('credential_invalid', 'Enter a valid DeepSeek API key in the dedicated field.', 422)
         op = self._op(op_id, revision) if op_id else self._new('apikey')
-        if op['status'] in ('authorizing', 'probing', 'applying', 'rolling_back', 'applied'):
+        if op['status'] in ('authorizing', 'probing', 'applying', 'rolling_back', 'rollback_required', 'applied'):
             raise HarnessError('operation_busy', 'Start a new connection operation.')
         ref = self.store.put_harness_secret(api_key.strip())
         prior_ref = op.get('secret_ref')
@@ -610,10 +652,13 @@ class HarnessBridge:
 
     async def cancel(self, op_id=None, revision=None):
         op = self._op(op_id, revision)
-        if op['status'] in ('applied', 'applying', 'rolling_back'):
+        if op['status'] in ('applied', 'applying', 'rolling_back', 'rollback_required'):
             raise HarnessError('already_applied', 'Use restore settings or sign out to change an enabled connection.')
         op.update(status='cancelled', probe=None, error_code=None)
         op = self._save(op, op['revision'])
+        pending = self.probes.get(op['id'])
+        if pending:
+            pending.cancel()
         if op['mode'] == 'account':
             try:
                 await self.transport.host('POST', '/account/login/cancel', {'operation_id': op['id']})
@@ -634,16 +679,28 @@ class HarnessBridge:
         op = self._save(op, op['revision'])
         expected = op['revision']
         payload = {'route': op['mode'], 'model': model}
-        if op['mode'] == 'apikey':
-            payload['api_key'] = self.store.harness_secret(op['secret_ref'])
         try:
-            result = await self.transport.host('POST', '/probe', payload, timeout=90)
+            if op['mode'] == 'apikey':
+                payload['api_key'] = self._read_secret(op.get('secret_ref'))
+            probe = asyncio.create_task(self.transport.host('POST', '/probe', payload, timeout=90))
+            self.probes[op_id] = probe
+            result = await probe
             ok = result.get('ok') is True
             code = None if ok else safe_code(result.get('code') or (result.get('error') or {}).get('code'))
             if (result.get('error') or {}).get('status') == 401:
                 code = 'unauthorized'
         except HarnessError as exc:
             ok, code, result = False, exc.code, {}
+        except asyncio.CancelledError:
+            latest = self.store.harness_state()
+            if latest and latest.get('id') == op_id and latest.get('status') == 'cancelled':
+                return {'operation': public_operation(latest)}
+            if latest and latest.get('id') == op_id and latest.get('revision') == expected:
+                op.update(status='probe_failed', error_code='probe_interrupted')
+                self._save(op, expected)
+            raise
+        finally:
+            self.probes.pop(op_id, None)
         op.update(status='verified' if ok else ('credential_invalid' if code in ('unauthorized', 'auth_expired', 'invalid_api_key', '401',
                     'account_token_invalid', 'account_sign_in_required', 'missing_credential') else 'probe_failed'),
                   error_code=code, probe={'ok': ok, 'code': code, 'vision': bool(ok and result.get('vision_verified', False))})
@@ -654,16 +711,57 @@ class HarnessBridge:
             ('route_id', 'route', 'model', 'secret_ref', 'guard')},
             **managed_model_limits(current['model'], current['route'])})
 
+    async def _ensure_routes(self, *, health=None, route_id=None):
+        """Repopulate a restarted host's volatile map without re-probing a model."""
+        async with self.commit_lock:
+            route = self._route(route_id) if route_id else self.store.harness_state('current')
+            if not route:
+                if route_id:
+                    raise HarnessError('connection_unavailable', 'The selected connection was removed. Select a model again.')
+                return
+            root_id = route['route_id']
+            if health is None:
+                health = await self.transport.host('GET', '/health', timeout=5)
+            if health.get('healthy', health.get('ok')) is not True:
+                raise HarnessError('host_unavailable', 'The model service is starting. Retry shortly.', 503)
+            instance = health.get('instance_id')
+            if not instance or self.route_instance != instance:
+                self.route_instance = instance
+                self.registered_routes.clear()
+            failed = None
+            while route:
+                key = route['route_id']
+                if key not in self.registered_routes:
+                    try:
+                        await self._register(route)
+                        self.registered_routes.add(key)
+                    except HarnessError as exc:
+                        # A retired historical model must not block newer routes.
+                        # Never substitute another model for a rejected identity.
+                        if exc.code != 'invalid_route':
+                            raise
+                        if key == root_id:
+                            failed = HarnessError('model_selection_unavailable',
+                                'This model is unavailable. Select and verify an available model in settings.')
+                route = None if route_id else route.get('previous')
+            if failed:
+                raise failed
+
     async def restore_routes(self):
         operation = self.store.harness_state()
+        if operation and operation.get('status') == 'probing':
+            # The previous portal died before the probe completed. Never
+            # dispatch a second paid request automatically on startup.
+            operation.update(status='probe_failed', error_code='probe_interrupted', probe=None)
+            self._save(operation, operation['revision'])
+        if operation and operation.get('status') == 'authorizing' and not operation.get('auth_attempt_id'):
+            operation.update(status='failed', error_code='authorization_interrupted')
+            self._save(operation, operation['revision'])
         if operation and operation.get('status') in ('applying', 'rolling_back') and operation.get('recovery'):
             # A durable journal exists before the first external write. A crash
             # cannot leave an unverified half-commit silently selected on restart.
             await self.rollback(operation['id'], operation['revision'], True)
-        current = self.store.harness_state('current')
-        while current:
-            await self._register(current)
-            current = current.get('previous')
+        await self._ensure_routes()
         await self.reconcile_learning_defaults()
         await self.restore_managed_image_proofs(force=True)
 
@@ -724,10 +822,10 @@ class HarnessBridge:
                         continue
                     # This authenticated endpoint rechecks the exact current
                     # config.model, displayed model and configuration revision.
-                    await self.transport.native_service('POST', 'model-image-verification', {
+                    verified = await self.transport.native_service('POST', 'model-image-verification', {
                         'llm_selection': selection, 'expected_configuration_revision': snapshot['configuration_revision'],
                         'route_id': route['route_id'], 'model': route['model'], 'verified': True})
-                    result['restored'] += 1
+                    result['restored' if verified.get('available') else 'skipped'] += 1
             try:
                 await asyncio.wait_for(restore(), timeout=6)
             except (HarnessError, asyncio.TimeoutError, KeyError, TypeError) as exc:
@@ -820,14 +918,30 @@ class HarnessBridge:
                 all((persisted.get(identity, {}).get(key) or {}).get('reasoning') is True if key == 'capabilities'
                     else persisted.get(identity, {}).get(key) == value for key, value in metadata.items())
                 for identity, metadata in expected.items()):
-            if 'context_metadata_revision' in current:
-                current.pop('context_metadata_revision')
-                self.store.save_harness_state(current, 'current')
+            self._metadata_revision(current, verified=False)
             raise HarnessError('context_metadata_not_saved', 'Model context settings were not saved. Refresh connection status and retry.', 503)
-        if expected and current.get('context_metadata_revision') != 1:
-            current['context_metadata_revision'] = 1
-            self.store.save_harness_state(current, 'current')
+        if expected:
+            self._metadata_revision(current, verified=True)
         return catalog
+
+    def _metadata_revision(self, current, *, verified):
+        # This background read can overlap apply/rollback. Patch only the
+        # matching live row, never put a snapshot over a newer selection.
+        if not current:
+            return
+        latest = self.store.harness_state('current')
+        if not latest or latest['route_id'] != current['route_id']:
+            return
+        if verified:
+            current['context_metadata_revision'] = 1
+            if latest.get('context_metadata_revision') == 1:
+                return
+            latest['context_metadata_revision'] = 1
+        else:
+            current.pop('context_metadata_revision', None)
+            if latest.pop('context_metadata_revision', None) is None:
+                return
+        self.store.save_harness_state(latest, 'current')
 
     async def _native_snapshot(self):
         catalog = (await self.transport.native('GET', '/api/settings/catalog'))['catalog']
@@ -933,7 +1047,7 @@ class HarnessBridge:
             current = op.get('recovery') or self.store.harness_state('current')
             if not current or current.get('operation_id') != op['id']:
                 raise HarnessError('nothing_to_rollback', 'There is no connection configuration to restore.')
-            op.update(status='rolling_back')
+            op.update(status='rolling_back', recovery=current)
             op = self._save(op, op['revision'])
             try:
                 if 'learning' in current['targets']:
@@ -941,6 +1055,7 @@ class HarnessBridge:
                 if 'classroom' in current['targets']:
                     self.store.restore_harness_settings(current['route_id'], current['portal_snapshot'])
                 await self.transport.host('DELETE', '/routes/' + current['route_id'])
+                self.registered_routes.discard(current['route_id'])
                 self.store.save_harness_state(current.get('previous'), 'current')
                 op.update(status='rolled_back', applied_targets=[], recovery=None)
                 return {'operation': public_operation(self._save(op, op['revision'])), 'current': self.current()}
@@ -989,19 +1104,15 @@ class HarnessBridge:
 
     async def execution_config(self, require_managed=False, llm_selection=_UNSET_SELECTION, execution_id=None, model_snapshot=None):
         settings = self.store.settings(secret=True)
-        current = self.store.harness_state('current')
-        if current:
-            await self._reconcile_context_metadata(current)
         payload = {'surface': 'classroom',
             **({'execution_id': execution_id} if execution_id else {}),
             **({'model_snapshot': model_snapshot} if model_snapshot else {})}
         if llm_selection is not _UNSET_SELECTION:
             payload['llm_selection'] = llm_selection
-        elif not model_snapshot and settings.get('connection_mode') in ('custom', 'local'):
+        elif not model_snapshot and not execution_id and settings.get('connection_mode') in ('custom', 'local'):
             payload['legacy_provider'] = self.provider(settings)
-        selected = await self.transport.native_service('POST', 'model-executions', payload)
-        selected = await self._import_managed_image_verification(selected, 'classroom')
-        narration = dict(self.connection(settings)['narration'])
+        selected = await self._prepare_execution(payload, require_managed=require_managed)
+        narration = self._narration(settings)
         if narration['mode'] == 'api':
             narration.update(base_url=settings.get('tts_base_url', ''), api_key=settings.get('tts_api_key', ''))
         selected['narration'] = narration
@@ -1029,53 +1140,108 @@ class HarnessBridge:
         return (await self.execution_config())['provider']
 
     def _owned_selection(self, selection):
-        selection = selection or {}
+        if not isinstance(selection, dict):
+            return None
         owned = self.store.harness_state('current')
         while owned and not (owned.get('profile_id') == selection.get('profile_id')
                              and owned.get('route_id') == selection.get('model_id')):
             owned = owned.get('previous')
         return owned
 
-    async def _import_managed_image_verification(self, selected, surface):
+    def _direct_route(self, selected):
+        """Only a native-authorized, still-owned learning profile can bypass the proxy."""
+        owned = self._owned_selection(selected.get('selection'))
+        route = selected.get('harness_route')
+        public = selected.get('resolved_model') or {}
+        guard = route.get('guard') if isinstance(route, dict) else None
+        if (not owned or not isinstance(guard, str) or not guard.isascii() or len(guard) < 32
+                or not isinstance(owned.get('guard'), str) or not owned['guard'].isascii()
+                or not hmac.compare_digest(guard, owned['guard'])
+                or route.get('base_url') != GATEWAY + '/v1'
+                or route.get('route_id') != owned['route_id']
+                or not owned['route_id'].startswith('dsroute_')
+                or owned['profile_id'] != 'deepsteam-harness-' + owned['route_id']
+                or owned.get('route') not in ('account', 'apikey')
+                or 'learning' not in (owned.get('targets') or [])
+                or self._capabilities(owned)['text'] is not True
+                or public.get('provider') != 'deepseek' or public.get('model') != owned['model']
+                or public.get('capabilities', {}).get('tools') is not True):
+            raise HarnessError('model_configuration_changed',
+                'The selected model no longer matches a verified learning connection. Select it again.', 409)
+        return owned
+
+    async def _prepare_execution(self, payload, *, require_managed=False):
+        requested = payload.get('llm_selection')
+        if not any(payload.get(field) for field in ('execution_id', 'model_snapshot', 'legacy_provider')):
+            current = self.store.harness_state('current')
+            if (current and current.get('context_metadata_revision') != 1 and
+                    (not requested or isinstance(requested, dict) and self._owned_selection(requested))):
+                # Migration is best-effort. The native resolver remains
+                # authoritative even when an old, unrelated profile is broken.
+                try:
+                    await self._reconcile_context_metadata(current)
+                except HarnessError:
+                    pass
+        selected = await self.transport.native_service('POST', 'model-executions', payload)
         selection = selected.get('selection') or {}
         public = selected.get('resolved_model') or {}
-        owned = self._owned_selection(selection)
-        if not owned or self._capabilities(owned).get('vision') is not True or public.get('capabilities', {}).get('vision_verified') is True:
+        direct = 'harness_route' in selected
+        if direct and (payload.get('surface') != 'workspace' or payload.get('prefer_harness') is not True):
+            raise HarnessError('model_configuration_changed', 'Unexpected direct model route.', 409)
+        if payload.get('surface') == 'workspace' and not direct:
+            # A custom profile may reuse a display name or a previously saved
+            # selection ID. It has no authority over a managed key or image proof.
+            return selected
+        owned = self._direct_route(selected) if direct else self._owned_selection(selection)
+        if not owned:
+            if require_managed:
+                raise HarnessError('connection_selection_required', 'Enable a verified model connection first.', 409)
+            return selected
+        await self._ensure_routes(route_id=owned['route_id'])
+        if self._capabilities(owned).get('vision') is not True or public.get('capabilities', {}).get('vision_verified') is True:
             return selected
         evidence = public.get('image_verification') or {}
         if evidence.get('status') != 'not_verified' or evidence.get('checked_at'):
             return selected
         # Import only an actual earlier managed image probe into the common
         # identity registry. A catalog capability flag is not verification.
-        await self.transport.native_service('POST', 'model-image-verification', {
-            'llm_selection': selection,
+        result = await self.transport.native_service('POST', 'model-image-verification', {
+            'llm_selection': selection, **({} if direct else {'execution_id': selected['execution_id']}),
             'expected_configuration_revision': public.get('configuration_revision'),
             'route_id': owned['route_id'], 'model': owned['model'], 'verified': True})
-        return await self.transport.native_service('POST', 'model-executions', {
-            'llm_selection': selection, 'surface': surface})
+        if not direct:
+            return result
+        updated = result['resolved_model']
+        if (result.get('selection') != selection or any(updated.get(field) != public.get(field)
+                for field in ('provider', 'model', 'configuration_revision', 'reasoning_effort'))):
+            raise HarnessError('model_configuration_changed', 'The model changed during image verification.', 409)
+        # Preserve the original turn's selection source and reasoning setting.
+        return {**selected, 'resolved_model': {**public, 'capabilities': updated['capabilities'],
+                'image_verification': updated['image_verification']}}
 
     async def workspace_provider(self, llm_selection=None):
-        current = self.store.harness_state('current')
-        if current:
-            await self._reconcile_context_metadata(current)
-        selected = await self.transport.native_service('POST', 'model-executions',
-            {'llm_selection': llm_selection, 'surface': 'workspace'})
-        selected = await self._import_managed_image_verification(selected, 'workspace')
+        selected = await self._prepare_execution({'llm_selection': llm_selection, 'surface': 'workspace',
+                                                  'prefer_harness': True})
         provider, public = selected['provider'], selected['resolved_model']
-        selection = selected.get('selection', llm_selection) or {}
         # Search is a separate official DeepSeek capability. Reuse only the
         # exact managed connection selected for this execution, not another
         # account or an arbitrary OpenAI-compatible model with a similar name.
-        owned = self._owned_selection(selection)
+        direct = 'harness_route' in selected
+        owned = self._direct_route(selected) if direct else None
         search_route = {'eligible': False, 'reason': 'search_connection_required'}
-        if owned:
+        if direct:
             search_route = {'eligible': True, 'kind': owned['route'],
                             'model': 'deepseek-v4-pro' if owned['model'] == 'deepseek-v4-pro' else 'deepseek-v4-flash'}
+            # The Host already owns the native DeepSeek tool stream. Do not
+            # proxy it back through a second OpenAI conversion and model lease.
+            dispatch = {'route_id': owned['route_id'], 'model': owned['model'],
+                        'provider': 'deepseek-account' if owned['route'] == 'account' else 'deepseek-official'}
             if owned['route'] == 'apikey':
-                search_route['api_key'] = self.secret(owned['secret_ref'], owned['route_id'])
-        return {'route_id': selected['execution_id'], 'provider': 'deepsteam-custom',
-                'model': provider['model'], 'base_url': provider['base_url'], 'api_key': provider['api_key'],
-                'resolved_model': public, 'llm_selection': selected.get('selection', llm_selection),
+                dispatch['api_key'] = search_route['api_key'] = self.secret(owned.get('secret_ref'), owned['route_id'])
+        else:
+            dispatch = {'route_id': selected['execution_id'], 'provider': 'deepsteam-custom',
+                        'model': provider['model'], 'base_url': provider['base_url'], 'api_key': provider['api_key']}
+        return {**dispatch, 'resolved_model': public, 'llm_selection': selected.get('selection', llm_selection),
                 'vision_verified': public.get('capabilities', {}).get('vision_verified') is True,
                 'vision_supported': public.get('capabilities', {}).get('vision') is True,
                 'search_route': search_route,
@@ -1086,17 +1252,23 @@ class HarnessBridge:
         bucket = catalog.get('services', {}).get('llm', {})
         selection = llm_selection or {key: bucket.get('active_' + key) for key in ('profile_id', 'model_id')}
         owned = self._owned_selection(selection)
-        if owned:
+        profile = next((row for row in bucket.get('profiles', []) if owned and row.get('id') == owned['profile_id']), {})
+        if (owned and self._capabilities(owned)['text'] and 'learning' in owned.get('targets', [])
+                and profile.get('managed_by') in (None, '', 'deepsteam-harness')
+                and str(profile.get('base_url') or '').rstrip('/') == GATEWAY + '/v1'
+                and any(model.get('id') == model.get('model') == owned['route_id']
+                        and model.get('actual_model') == owned['model'] for model in profile.get('models', []))):
             if owned['route'] == 'account':
                 state = await self.transport.host('GET', '/account/status')
-                if state.get('status') != 'credential-stored':
+                if not state.get('authenticated', state.get('status') == 'credential-stored'):
                     return {'eligible': False, 'provider': 'deepseek-official', 'reason': 'search_sign_in_required', 'consumes_model_quota': True}
             return {'eligible': True, 'provider': 'deepseek-official', 'consumes_model_quota': True}
         return {'eligible': False, 'provider': 'deepseek-official', 'reason': 'search_connection_required', 'consumes_model_quota': True}
 
-    async def capability_state(self, session_id):
+    async def capability_state(self, session_id, *, poll=False):
         session_id = _capability_identity(session_id)
-        return await self.transport.host('GET', f'/sessions/{session_id}/capabilities-state')
+        suffix = '?poll=1' if poll else ''
+        return await self.transport.host('GET', f'/sessions/{session_id}/capabilities-state{suffix}')
 
     async def answer_question(self, session_id, question_id, answers=None, cancel=False):
         session_id, question_id = _capability_identity(session_id), _capability_identity(question_id)
@@ -1155,9 +1327,18 @@ class HarnessBridge:
         # only application-created routes with matching opaque refs can resolve.
         while current:
             if current['route_id'] == route_id and current.get('secret_ref') == ref and current['route'] == 'apikey':
-                return self.store.harness_secret(ref)
+                return self._read_secret(ref)
             current = current.get('previous')
         raise HarnessError('credential_unavailable', 'The connection key is unavailable.', 403)
+
+    def _read_secret(self, ref):
+        try:
+            value = self.store.harness_secret(ref) if ref else None
+        except (OSError, ValueError, RuntimeError):
+            value = None
+        if not value:
+            raise HarnessError('missing_credential', 'The saved key is unavailable. Enter it again.', 409)
+        return value
 
     async def assistant(self, message, op_id=None):
         """Compatibility response for stale clients; never runs an onboarding model."""

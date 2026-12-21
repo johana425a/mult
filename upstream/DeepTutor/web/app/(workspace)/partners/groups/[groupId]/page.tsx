@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -272,7 +273,7 @@ function ManageGroupDialog({
         }),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Action failed"));
+      setError(calmActionError(err, "action"));
     } finally {
       setSaving(false);
     }
@@ -283,7 +284,7 @@ function ManageGroupDialog({
       await deletePartnerGroup(group.group_id);
       onDeleted();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Action failed"));
+      setError(calmActionError(err, "action"));
     }
   };
 

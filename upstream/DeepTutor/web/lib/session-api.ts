@@ -45,6 +45,8 @@ export interface OrphanedFailedTurn {
   turn_id: string;
   error: string;
   failure_code: string;
+  /** Explicit learner-facing cause (newer servers); see lib/learner-failure.ts. */
+  cause_code?: string;
   retryable: boolean;
   finished_at: number;
 }

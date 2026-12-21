@@ -17,6 +17,8 @@ from deeptutor.services.provider_registry import effective_backend, find_by_name
 _PROVIDER_POOL_MAXSIZE = 2
 _provider_pool: "OrderedDict[tuple[Any, ...], LLMProvider]" = OrderedDict()
 _provider_pool_lock = threading.RLock()
+_borrowers: dict[int, int] = {}
+_retired: set[int] = set()
 
 
 def _secret_fingerprint(value: str | list[str] | None) -> str:
@@ -148,6 +150,34 @@ def _schedule_close(provider: LLMProvider, loop: asyncio.AbstractEventLoop) -> N
     loop.create_task(_close())
 
 
+def _retire(provider: LLMProvider) -> bool:
+    """Under the pool lock, defer closing a client owned by a live request."""
+    if _borrowers.get(id(provider)):
+        _retired.add(id(provider))
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def borrow_runtime_provider(config: LLMConfig):
+    """DeepSteam: an apply, cache eviction or third model cannot close a stream."""
+    loop = asyncio.get_running_loop()
+    with _provider_pool_lock:
+        provider = get_runtime_provider(config)
+        key = id(provider)
+        _borrowers[key] = _borrowers.get(key, 0) + 1
+    try:
+        yield provider
+    finally:
+        with _provider_pool_lock:
+            _borrowers[key] -= 1
+            if not _borrowers[key]:
+                del _borrowers[key]
+                if key in _retired:
+                    _retired.remove(key)
+                    _schedule_close(provider, loop)
+
+
 def get_runtime_provider(config: LLMConfig | None = None) -> LLMProvider:
     """Return a small event-loop-local pool entry for the supplied config.
 
@@ -173,14 +203,15 @@ def get_runtime_provider(config: LLMConfig | None = None) -> LLMProvider:
         _provider_pool.move_to_end(key)
         while len(_provider_pool) > _PROVIDER_POOL_MAXSIZE:
             _, evicted = _provider_pool.popitem(last=False)
-            _schedule_close(evicted, loop)
+            if _retire(evicted):
+                _schedule_close(evicted, loop)
         return provider
 
 
 async def close_runtime_provider_pool() -> None:
     """Close every pooled SDK client during shutdown or config reload."""
     with _provider_pool_lock:
-        providers = list(_provider_pool.values())
+        providers = [provider for provider in _provider_pool.values() if _retire(provider)]
         _provider_pool.clear()
     if providers:
         await asyncio.gather(*(provider.aclose() for provider in providers), return_exceptions=True)
@@ -189,7 +220,7 @@ async def close_runtime_provider_pool() -> None:
 def reset_runtime_provider_pool() -> None:
     """Clear the pool from synchronous cache-invalidation call sites."""
     with _provider_pool_lock:
-        providers = list(_provider_pool.values())
+        providers = [provider for provider in _provider_pool.values() if _retire(provider)]
         _provider_pool.clear()
     if not providers:
         return
@@ -211,6 +242,7 @@ def runtime_provider_pool_size() -> int:
 
 
 __all__ = [
+    "borrow_runtime_provider",
     "build_isolated_provider",
     "close_runtime_provider_pool",
     "get_runtime_provider",

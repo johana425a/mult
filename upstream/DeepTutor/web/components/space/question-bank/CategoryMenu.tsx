@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, FolderPlus, Loader2, Plus } from "lucide-react";
@@ -81,7 +82,7 @@ export default function CategoryMenu({
         // An explicit false means the caller already reported the failure.
         return (await action()) !== false;
       } catch (err) {
-        notify(err instanceof Error ? err.message : String(err), {
+        notify(calmActionError(err, "action"), {
           tone: "error",
         });
         return false;

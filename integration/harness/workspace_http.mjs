@@ -11,6 +11,22 @@ const fields = (body, names) => {
 };
 
 export async function workspaceRequest(adapter, method, path, query, body, signal) {
+  if (path === '/jobs' && method === 'GET') {
+    const filters = {};
+    for (const [key, value] of query) {
+      if (!['session_id', 'task_id', 'run_id'].includes(key) || Object.hasOwn(filters, key)) {
+        throw Object.assign(new Error('Invalid job filter'), { code: 'INVALID_FIELDS', status: 400 });
+      }
+      filters[key] = id(value);
+    }
+    return { value: adapter.jobs(filters) };
+  }
+  const jobStop = /^\/jobs\/([^/]+)\/cancel$/.exec(path);
+  if (jobStop && method === 'POST') {
+    fields(body, ['session_id']);
+    if (typeof body.session_id !== 'string') throw Object.assign(new Error('Missing job session'), { code: 'INVALID_IDENTITY', status: 400 });
+    return { value: adapter.cancelJob(id(jobStop[1]), id(body.session_id)) };
+  }
   if (path === '/workspace-dependencies' && method === 'GET') return { value: await adapter.dependencies(signal) };
   const documentMatch = /^\/workspaces\/([^/]+)\/documents\/(read|asset|list|search|status|cancel|inventory|coverage|prepare|queue)$/.exec(path);
   if (documentMatch && method === 'POST') {
@@ -87,7 +103,7 @@ export async function workspaceRequest(adapter, method, path, query, body, signa
   if (match && method === 'GET') {
     const cursor = query.get('after_seq') ?? '-1';
     if (!/^(?:-1|\d{1,10})$/.test(cursor) || Number(cursor) > 1000000000) throw Object.assign(new Error('Invalid cursor'), { code: 'INVALID_CURSOR', status: 400 });
-    return { value: await adapter.events(id(match[1]), { after_seq: Number(cursor) }) };
+    return { value: await adapter.events(id(match[1]), { after_seq: Number(cursor), include_jobs: true }) };
   }
   match = /^\/sessions\/([^/]+)\/turn$/.exec(path);
   if (match && method === 'POST') {
@@ -103,7 +119,13 @@ export async function workspaceRequest(adapter, method, path, query, body, signa
       ...(body.access_level !== undefined ? { access_level: body.access_level } : {}) }, signal) };
   }
   match = /^\/sessions\/([^/]+)\/cancel$/.exec(path);
-  if (match && method === 'POST') { fields(body, []); return { value: await adapter.cancel(id(match[1])) }; }
+  if (match && method === 'POST') {
+    fields(body, ['run_id']);
+    if (body.run_id !== undefined && typeof body.run_id !== 'string') {
+      throw Object.assign(new Error('Invalid run ID'), { code: 'INVALID_IDENTITY', status: 400 });
+    }
+    return { value: await adapter.cancel(id(match[1]), body.run_id === undefined ? {} : { run_id: id(body.run_id) }) };
+  }
   match = /^\/approvals\/([^/]+)$/.exec(path);
   if (match && method === 'POST') {
     fields(body, ['session_id', 'decision']);

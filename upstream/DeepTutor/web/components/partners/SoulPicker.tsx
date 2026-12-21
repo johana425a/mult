@@ -8,6 +8,7 @@
  * be saved back into the shared library for future partners.
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
@@ -129,7 +130,7 @@ export default function SoulPicker({
       setTab("library");
       setSaveName("");
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : t("Save failed"));
+      setSaveError(calmActionError(e, "save"));
     } finally {
       setSaving(false);
     }

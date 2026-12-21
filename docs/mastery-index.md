@@ -1,31 +1,30 @@
-# Mastery engineering index
+# 習熟度学習の開発資料の索引
 
-Last verified: 2026-11-26, reports through `mastery-health`.
+最終確認日：2026-11-26。`mastery-health` による報告まで確認済みです。
 
-One page for the long-running mastery work. Read this before touching the
-surface.
+長期にわたる習熟度学習の作業を一ページにまとめています。この画面に手を入れる前に読んでください。
 
-## Decisions
+## 決定事項
 
-| ADR | Decision |
+| ADR | 決定内容 |
 | --- | --- |
-| 0010 | The journey is one explicit state machine |
-| 0011 | The snapshot owns the current card |
-| 0012 | Legacy non-choice review cards are retired on the next action |
-| 0013 | The snapshot renders the open card; events render history |
-| 0014 | Schema state is the migration ledger |
-| 0015 | Submission replay returns the original turn |
+| 0010 | 学習の流れは、明示的な一つの状態機械です |
+| 0011 | 現在のカードはスナップショットが担当します |
+| 0012 | 選択式でない旧形式の復習カードは、次の操作で廃止します |
+| 0013 | 開いているカードはスナップショットが表示し、履歴はイベントが表示します |
+| 0014 | スキーマの状態はマイグレーションの記録台帳で管理します |
+| 0015 | 送信の再送には元のターンを返します |
 
-## Scripts
+## スクリプト
 
-| Script | Purpose |
+| スクリプト | 用途 |
 | --- | --- |
-| `scripts/verify_runtime_identity.py` | Python hash, backend import order, frontend build, optional schema ledger |
-| `scripts/audit_mastery_cards.py` | Choice/options/key/placeholder drift and rendered payloads |
-| `scripts/audit_turn_failures.py` | Failure codes, families, uncoded failures, time window, gates |
-| `scripts/mastery_health.py` | One command: tests + identity + both audits |
+| `scripts/verify_runtime_identity.py` | Python のハッシュ値、バックエンドの読み込み順序、フロントエンドのビルド、スキーマの記録台帳（任意） |
+| `scripts/audit_mastery_cards.py` | 選択式、選択肢、正解、プレースホルダーのずれと、表示されたペイロード |
+| `scripts/audit_turn_failures.py` | 失敗コード、分類、コードのない失敗、対象期間、判定基準 |
+| `scripts/mastery_health.py` | テスト、実行環境の識別、二つの監査を一つのコマンドで実行 |
 
-## One command
+## 一つのコマンドで確認する
 
 ```powershell
 python scripts\mastery_health.py `
@@ -33,14 +32,14 @@ python scripts\mastery_health.py `
   --history "<workspace>\.deeptutor\data\user\chat_history.db"
 ```
 
-Browser audit (needs a live session with an open card):
+ブラウザーでの監査（カードが開いている実際のセッションが必要です）：
 
 ```powershell
 $env:MASTERY_AUDIT_URL="http://127.0.0.1:3792/learning/mastery/<path>/sessions/<session>?dt_workspace=<ws>"
 npx playwright test tests/mastery-card.audit.ts --project=ui-audit
 ```
 
-## Invariants
+## 不変条件
 
 ```text
 snapshot: control + pending_question
@@ -53,7 +52,7 @@ skip: one transaction, one revision, no-op when already skipped
 identity: installed module, matching hash, build == installed, ledger step
 ```
 
-## Phase status
+## 各段階の状況
 
 ```text
 P0 single source of truth      done for the open card; history stays on events
@@ -67,7 +66,7 @@ P4 test pyramid                unit + component + manual fault injection;
 P5 observability               done: card drift, failure taxonomy, health check
 ```
 
-## Known gaps
+## 把握している未対応の点
 
 ```text
 replay of one mastery answer is not exercised end-to-end
@@ -76,7 +75,7 @@ each workspace has historical orphan reservations; the test workspace's
 latest one is the pre-fix double click, older ones are unexplained
 ```
 
-Fixed on 2026-11-26 and re-verified:
+2026-11-26 に修正し、再確認したもの：
 
 ```text
 snapshot card now carries data-mastery-question-id (f318ac2b)
@@ -86,7 +85,7 @@ non-numeric --since-days/--max-failed exit 2 (79a45f4e)
 health check with no database exits 2 and prints SKIP lines (1c47884f)
 ```
 
-## What never counts as PASS
+## PASS と見なさないもの
 
 ```text
 source-only change

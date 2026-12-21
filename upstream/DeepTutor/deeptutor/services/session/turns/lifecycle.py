@@ -31,6 +31,16 @@ logger = logging.getLogger(__name__)
 _SUBSCRIPTION_POLL_SECONDS = 5.0
 
 
+def _row_language(turn: dict[str, Any] | None, text: str = "") -> str:
+    """Language for replayed terminal copy: the row's own, else its script."""
+    language = str((turn or {}).get("language") or "").strip()
+    if language:
+        return language
+    if any("\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" for ch in text or ""):
+        return "ja" if any("\u3040" <= ch <= "\u30ff" for ch in text) else "zh"
+    return "en"
+
+
 class TurnLifecycle:
     def __init__(
         self,
@@ -244,23 +254,45 @@ class TurnLifecycle:
                 )
                 for command_cursor, command in commands:
                     if command.kind == "cancel":
-                        if execution.task is not None:
+                        if execution.task is not None and not execution.task.cancelling():
                             execution.task.cancel()
                         return
                     if command.kind == "submit_user_reply":
-                        delivered = await self.submit_user_reply(
+                        # Bind before reading. An external answer can settle
+                        # this pause while a valid old snapshot is in flight.
+                        queue = self._reply_queues.get(execution.turn_id)
+                        revision = command.payload.get(
+                            "waiting_version", command.payload.get("state_version")
+                        )
+                        if revision is not None:
+                            target = await self.store.get_turn(execution.turn_id)
+                            if (not target or target.get("status") != "waiting_input"
+                                    or target.get("state_version") != revision):
+                                continue
+                        delivered = await self._deliver_user_reply(
                             execution.turn_id,
+                            queue,
                             text=command.payload.get("text"),
                             answers=command.payload.get("answers"),
                         )
                         if not delivered:
+                            if execution.turn_id in self._reply_queues:
+                                # Already delivered while the turn is leaving
+                                # the wait. This does not indicate a lost task.
+                                continue
                             turn = await self.store.get_turn(execution.turn_id)
+                            if (execution.turn_id in self._reply_queues
+                                    or self._executions.get(execution.turn_id) is not execution
+                                    or (revision is not None and (turn or {}).get("state_version") != revision)):
+                                # Recheck the failed delivery after the last
+                                # await. A newer pause must not be cancelled.
+                                continue
                             persisted_status = str((turn or {}).get("status") or "")
                             logger.warning(
                                 "submit_user_reply command %s for turn %s was "
                                 "accepted (lease owner=%s) but not delivered: no "
                                 "waiter is registered (persisted status=%s)",
-                                command.command_id,
+                                command.payload.get("reply_command_id") or command.command_id,
                                 execution.turn_id,
                                 lease.owner_id,
                                 persisted_status or "unknown",
@@ -307,18 +339,33 @@ class TurnLifecycle:
         async with self._lock:
             execution = self._executions.get(turn_id)
         if execution is None or execution.task is None or execution.task.done():
+            if self.coordinator is not None:
+                # Under a coordinator the row may belong to a live owner on
+                # another worker. A write here carries no fencing token: it
+                # would race that owner (which keeps calling the model and its
+                # tools until its own terminal write fails) and drop its
+                # answer. Hand the stop to the owner; an unowned row is reaped
+                # by the service or by leader recovery with its fencing token.
+                with contextlib.suppress(Exception):
+                    if await self.coordinator.get_lease(turn_id) is not None:
+                        await self.coordinator.submit_command(turn_id, "cancel", {})
+                        return True
+                return False
             turn = await self.store.get_turn(turn_id)
-            if turn is not None and turn.get("status") == "running":
-                await self.store.update_turn_status(turn_id, "cancelled", "Turn cancelled")
-                return True
-            return False
-        execution.task.cancel()
+            if turn is None or turn.get("status") not in {"queued", "running", "waiting_input"}:
+                return False
+            return await self.store.transition_turn(
+                turn_id, "cancelled", expected_status=turn["status"], error="Turn cancelled"
+            )
+        if not execution.task.cancelling():
+            execution.task.cancel()
         # Wait for the task to finish so its finally block (including save)
         # completes before the caller proceeds.
         try:
-            await execution.task
+            await asyncio.shield(execution.task)
         except asyncio.CancelledError:
-            pass
+            if not execution.task.done():
+                raise
         return True
 
     async def submit_user_reply(
@@ -343,12 +390,32 @@ class TurnLifecycle:
         event-loop tick and substitutes the reply into the matching
         ``role=tool`` message.
         """
-        queue = self._reply_queues.get(turn_id)
-        if queue is None:
-            return False
-        payload: dict[str, Any] = {"text": text or "", "answers": answers}
-        await queue.put(payload)
-        return True
+        return await self._deliver_user_reply(
+            turn_id, self._reply_queues.get(turn_id), text=text, answers=answers
+        )
+
+    async def _deliver_user_reply(
+        self,
+        turn_id: str,
+        queue: asyncio.Queue[dict[str, Any] | None] | None,
+        *,
+        text: str | None,
+        answers: list[dict[str, Any]] | None,
+    ) -> bool:
+        async with self._lock:
+            execution = self._executions.get(turn_id)
+            if queue is None or execution is None or self._reply_queues.get(turn_id) is not queue:
+                return False
+            if not execution.awaiting_user_reply:
+                return not queue.empty()
+            try:
+                queue.put_nowait({"text": text or "", "answers": answers})
+            except asyncio.QueueFull:
+                return True
+            # Close admission before the waiter dequeues. A late delivery
+            # during the transition back to running cannot fill the next slot.
+            execution.awaiting_user_reply = False
+            return True
 
     async def subscribe_turn(
         self,
@@ -364,16 +431,30 @@ class TurnLifecycle:
         # waiting on the 45s heartbeat-timeout + reconnect catchup path.
         done_yielded = False
         terminal_error_yielded = False
+        # ``auto_retry``/``side_effects`` the subscriber already saw on the
+        # terminal error; a synthesized DONE must not contradict them.
+        seen_retry_flags: dict[str, Any] = {}
 
         def _track(item: dict[str, Any]) -> dict[str, Any]:
-            nonlocal done_yielded, terminal_error_yielded
+            nonlocal done_yielded, terminal_error_yielded, seen_retry_flags
             if str(item.get("type") or "") == "done":
                 done_yielded = True
-            if str(item.get("type") or "") == "error" and (item.get("metadata") or {}).get(
-                "turn_terminal"
-            ):
+            metadata = item.get("metadata") or {}
+            if str(item.get("type") or "") == "error" and metadata.get("turn_terminal"):
                 terminal_error_yielded = True
+                seen_retry_flags = {
+                    key: metadata[key] for key in ("auto_retry", "side_effects") if key in metadata
+                }
             return item
+
+        async def _synthesized(
+            event: dict[str, Any] | None, turn: dict[str, Any] | None
+        ) -> dict[str, Any] | None:
+            if event is not None:
+                flags = await self._replay_retry_flags(turn_id, turn, seen_retry_flags)
+                if flags:
+                    event["metadata"] = {**(event.get("metadata") or {}), **flags}
+            return event
 
         for item in backlog:
             last_seq = max(last_seq, int(item.get("seq") or 0))
@@ -408,9 +489,9 @@ class TurnLifecycle:
             last_seq = seq
             yield _track(item)
 
-        turn = await self.store.get_turn(turn_id)
+        turn = await self._with_language(await self.store.get_turn(turn_id))
         if execution is None:
-            if turn is None or turn.get("status") != "running":
+            if turn is None or turn.get("status") not in {"queued", "running", "waiting_input"}:
                 # Turn already finished and we didn't see a DONE in any of the
                 # persisted history above — synthesise one so the caller can
                 # still close out its streaming state cleanly.
@@ -420,18 +501,24 @@ class TurnLifecycle:
                         and turn is not None
                         and str(turn.get("status") or "") == "failed"
                     ):
-                        error_event = self._synthesize_error_event(
-                            turn_id,
+                        error_event = await _synthesized(
+                            self._synthesize_error_event(
+                                turn_id,
+                                turn,
+                                seq=last_seq + 1,
+                            ),
                             turn,
-                            seq=last_seq + 1,
                         )
                         if error_event is not None:
                             yield error_event
                             last_seq += 1
-                    yield self._synthesize_done_event(
-                        turn_id,
+                    yield await _synthesized(
+                        self._synthesize_done_event(
+                            turn_id,
+                            turn,
+                            seq=last_seq + 1,
+                        ),
                         turn,
-                        seq=last_seq + 1,
                     )
                 return
             # A running turn may be owned by another worker, including one
@@ -454,7 +541,7 @@ class TurnLifecycle:
                             continue
                         last_seq = seq
                         yield _track(persisted)
-                    persisted_turn = await self.store.get_turn(turn_id)
+                    persisted_turn = await self._with_language(await self.store.get_turn(turn_id))
                     if persisted_turn is None or str(persisted_turn.get("status") or "") in {
                         "failed",
                         "cancelled",
@@ -466,14 +553,20 @@ class TurnLifecycle:
                                 and persisted_turn is not None
                                 and persisted_turn.get("status") == "failed"
                             ):
-                                error_event = self._synthesize_error_event(
-                                    turn_id, persisted_turn, seq=last_seq + 1
+                                error_event = await _synthesized(
+                                    self._synthesize_error_event(
+                                        turn_id, persisted_turn, seq=last_seq + 1
+                                    ),
+                                    persisted_turn,
                                 )
                                 if error_event is not None:
                                     yield error_event
                                     last_seq += 1
-                            yield self._synthesize_done_event(
-                                turn_id, persisted_turn, seq=last_seq + 1
+                            yield await _synthesized(
+                                self._synthesize_done_event(
+                                    turn_id, persisted_turn, seq=last_seq + 1
+                                ),
+                                persisted_turn,
                             )
                         break
                     continue
@@ -506,14 +599,54 @@ class TurnLifecycle:
             # subscription during resume; synthesising from that cancellation
             # races the replacement and emits a second terminal event.
             if queue_drained and not done_yielded:
-                final_turn = await self.store.get_turn(turn_id)
+                final_turn = await self._with_language(await self.store.get_turn(turn_id))
                 final_status = str((final_turn or {}).get("status") or "").strip()
                 if final_turn is None or final_status in {"failed", "cancelled", "completed"}:
-                    yield self._synthesize_done_event(
-                        turn_id,
+                    yield await _synthesized(
+                        self._synthesize_done_event(
+                            turn_id,
+                            final_turn,
+                            seq=last_seq + 1,
+                        ),
                         final_turn,
-                        seq=last_seq + 1,
                     )
+
+    async def _replay_retry_flags(
+        self,
+        turn_id: str,
+        turn: dict[str, Any] | None,
+        seen: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Flags for a synthesized terminal of a failed turn.
+
+        The turn row keeps only ``retryable``. What the subscriber saw on the
+        terminal error wins; otherwise the persisted journal tells whether an
+        action already happened, so a reconnecting client never regenerates a
+        turn whose tool writes, commands or cards already ran.
+        """
+        if str((turn or {}).get("status") or "") != "failed":
+            return {}
+        if "auto_retry" in seen:
+            return dict(seen)
+        try:
+            from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
+
+            events = await self.store.get_turn_events(turn_id)
+            return auto_retry_flags_from_events(events, code=(turn or {}).get("failure_code"))
+        except Exception:
+            logger.debug("Cannot read retry flags for turn %s", turn_id, exc_info=True)
+            return {}
+
+    async def _with_language(self, turn: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Attach the conversation language so replayed copy matches it."""
+        if not turn or turn.get("language"):
+            return turn
+        try:
+            session = await self.store.get_session(str(turn.get("session_id") or ""))
+            language = str(((session or {}).get("preferences") or {}).get("language") or "")
+        except Exception:
+            return turn
+        return {**turn, "language": language} if language else turn
 
     @staticmethod
     def _synthesize_done_event(
@@ -547,6 +680,31 @@ class TurnLifecycle:
             metadata["error_code"] = failure_code
         if _coerce_bool((turn or {}).get("retryable"), False):
             metadata["retryable"] = True
+        if status == "failed":
+            # A failed turn says explicitly whether Retry can help (always,
+            # unless a named cause says otherwise), and a legacy row's raw
+            # provider text is never replayed to the learner.
+            metadata["retryable"] = True
+            try:
+                from deeptutor.services.llm.turn_recovery import (
+                    sanitize_terminal_error,
+                    terminal_retryable,
+                )
+
+                language = _row_language(turn, error)
+                sanitized_error, sanitized, _ = sanitize_terminal_error(
+                    error or "", {"error_code": failure_code, "status": "failed"}, language
+                )
+                metadata["retryable"] = terminal_retryable(
+                    sanitized.get("error_code"), sanitized.get("cause_code")
+                )
+                if sanitized.get("cause_code"):
+                    metadata["cause_code"] = sanitized["cause_code"]
+                if error:
+                    metadata["error"] = sanitized_error
+            except Exception:
+                metadata.pop("error", None)
+                logger.debug("Cannot sanitize synthesized done for %s", turn_id, exc_info=True)
         return {
             "type": "done",
             "source": "turn_runtime",
@@ -570,18 +728,30 @@ class TurnLifecycle:
         error = str((turn or {}).get("error") or "").strip()
         if not error:
             return None
+        metadata = {
+            "status": "failed",
+            "synthesized": True,
+            "turn_terminal": True,
+            "error_code": str((turn or {}).get("failure_code") or ""),
+            "retryable": _coerce_bool((turn or {}).get("retryable"), False),
+        }
+        try:
+            from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+
+            # Rows written before calm copy existed can hold raw provider
+            # text. Use the conversation's language when the row carries it.
+            error, metadata, _ = sanitize_terminal_error(
+                error, metadata, _row_language(turn, error)
+            )
+        except Exception:
+            logger.debug("Cannot sanitize synthesized error for turn %s", turn_id, exc_info=True)
+            return None
         return {
             "type": "error",
             "source": "turn_runtime",
             "stage": "",
             "content": error,
-            "metadata": {
-                "status": "failed",
-                "synthesized": True,
-                "turn_terminal": True,
-                "error_code": str((turn or {}).get("failure_code") or ""),
-                "retryable": _coerce_bool((turn or {}).get("retryable"), False),
-            },
+            "metadata": metadata,
             "session_id": str((turn or {}).get("session_id") or ""),
             "turn_id": turn_id,
             "seq": max(1, int(seq)),

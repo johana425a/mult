@@ -129,6 +129,8 @@ class SubmitUserReplyCommand(WireModel):
     turn_id: str = Field(min_length=1)
     text: str | None = None
     answers: list[UserAnswer] | None = None
+    # A turn can pause for several distinct cards. Older clients omit this.
+    waiting_version: int | None = Field(default=None, strict=True, ge=1)
     command_id: str = Field(min_length=1)
     protocol_version: Literal["2.0"]
 

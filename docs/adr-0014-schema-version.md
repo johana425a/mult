@@ -1,42 +1,40 @@
-# ADR 0014: Mastery schema state is the migration ledger
+# ADR 0014：習熟度のスキーマの状態は移行台帳で管理する
 
-- Status: accepted
-- Date: 2026-11-26
-- Scope: mastery SQLite schema and runtime identity
+- 状態：承認済み
+- 日付：2026-11-26
+- 対象：習熟度の SQLite スキーマと実行環境の識別
 
-## Context
+## 背景
 
-The mastery store already records applied schema steps in:
+習熟度のストアは、適用済みのスキーマの手順をすでに次の表に記録しています。
 
 ```sql
 mastery_schema_migrations(name TEXT PRIMARY KEY, applied_at REAL NOT NULL)
 ```
 
-The current step is `learning_evidence_projection_v1`. There is no separate
-`PRAGMA user_version`, and adding one would create a second source of truth.
+現在の手順は `learning_evidence_projection_v1` です。別途 `PRAGMA user_version` は使っておらず、追加すると正となる情報源が二つになります。
 
-## Decision
+## 決定
 
-1. `mastery_schema_migrations` is the schema-state source of truth.
-2. A workspace is current when it contains every required step name.
-3. The required set starts with:
+1. スキーマの状態の正となる情報源は `mastery_schema_migrations` です。
+2. 必要な手順名がすべて含まれているワークスペースを最新とみなします。
+3. 必要な手順の集合は、次の手順から始まります。
 
 ```text
 learning_evidence_projection_v1
 ```
 
-4. New schema changes append a step; they never rewrite history.
-5. `verify_runtime_identity.py` accepts a mastery database path and checks the
-   required rows read-only. A missing table or step is a hard failure.
+4. 新しいスキーマの変更では手順を追加します。過去の記録は書き換えません。
+5. `verify_runtime_identity.py` は習熟度のデータベースのパスを受け取り、必要な行を読み取り専用で確認します。表や手順が欠けている場合は、確実に失敗として扱います。
 
-## Consequences
+## 影響
 
-- The identity check can see schema drift per workspace.
-- Rolling back to a build that does not know a newer step fails loudly.
-- No second version counter to keep in sync.
+- 実行環境の識別確認で、ワークスペースごとのスキーマの不一致を検出できます。
+- より新しい手順を知らないビルドに戻した場合は、明確に失敗します。
+- 同期を保つ必要のある二つ目のバージョン番号はありません。
 
-## Rejected alternatives
+## 採用しなかった案
 
-- `PRAGMA user_version`: a second counter beside the ledger.
-- Infer from columns: ambiguous after additive changes.
-- No check: the current state, where identity cannot see schema drift.
+- `PRAGMA user_version`：台帳と並ぶ二つ目の番号になります。
+- 列から推定する案：列を追加する変更の後では判定があいまいになります。
+- 確認しない案：実行環境の識別でスキーマの不一致を検出できない現在の状態のままです。

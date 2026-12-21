@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { scopedUrl } from "@/lib/workspace-scope";
 import dynamic from "next/dynamic";
@@ -317,11 +318,11 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         setHasLoadedDraft(true);
       } catch (err) {
         if (cancelled) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("404")) {
+        const raw = String((err as { message?: unknown } | null)?.message ?? err);
+        if (raw.includes("404")) {
           setDocNotFound(true);
         } else {
-          setError(msg);
+          setError(calmActionError(err, "load"));
         }
       } finally {
         if (!cancelled) {
@@ -368,7 +369,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         notifyCoWriterChanged();
       } catch (err) {
         if (isUnmountedRef.current) return;
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = calmActionError(err, "action");
         setError(msg);
       } finally {
         if (!isUnmountedRef.current) {
@@ -539,7 +540,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       notifyCoWriterChanged();
     } catch (err) {
       if (isUnmountedRef.current) return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       if (!isUnmountedRef.current) setIsSavingDoc(false);
     }
@@ -833,9 +834,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to export Word document."),
+        calmActionError(err, "generate"),
       );
     } finally {
       setIsExportingDocx(false);
@@ -1086,7 +1085,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         return;
       }
       setError(
-        err instanceof Error ? err.message : t("Failed to edit selected text."),
+        calmActionError(err, "action"),
       );
     } finally {
       finishSelectionRequest(controller);
@@ -1146,7 +1145,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       setIsEditModalOpen(false);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : t("Failed to edit document."),
+        calmActionError(err, "action"),
       );
     } finally {
       setIsEditing(false);
@@ -1187,7 +1186,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       setStatus(t("Applied auto-mark annotations."));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : t("Failed to auto-mark document."),
+        calmActionError(err, "action"),
       );
     } finally {
       setIsAutoMarking(false);

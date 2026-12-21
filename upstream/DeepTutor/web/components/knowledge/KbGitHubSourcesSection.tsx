@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,7 +43,7 @@ export default function KbGitHubSourcesSection({
       const list = await listGitHubSources(kbName);
       setSources(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -71,7 +72,7 @@ export default function KbGitHubSourcesSection({
       setShowForm(false);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSubmitting(false);
     }
@@ -83,7 +84,7 @@ export default function KbGitHubSourcesSection({
       await removeGitHubSource(kbName, sourceId);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     }
   };
 
@@ -103,7 +104,7 @@ export default function KbGitHubSourcesSection({
       }
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSyncing(false);
     }

@@ -1,27 +1,22 @@
-# ADR-0005: New quiz auto-drops the old card; the model may not skip on its own
+# ADR-0005：新しい問題を出すと古いカードを自動で破棄し、モデルが独自にスキップすることは認めない
 
-- Status: accepted
-- Date: 2026-11-22
-- Scope: mastery quiz lifecycle
+- 状態：承認済み
+- 日付：2026-11-22
+- 対象：習熟度の問題の進行管理
 
-## Context
+## 背景
 
-When an old question was still open, a model asked to continue sometimes
-called:
+古い問題が未回答のまま残っているときにモデルへ続行を求めると、次のように呼び出すことがありました。
 
 ```text
 mastery_quiz -> mastery_skip_question -> mastery_quiz
 ```
 
-The first quiz failed because a question was already open, the turn spent a
-round on an error, and a later attempt could finish with only a skip and no
-new question. `progress.pending_question` was not a reliable signal: the open
-card lives in the active interaction store.
+最初の問題は、すでに未回答の問題があるために失敗し、そのターンはエラーの処理に一回分を使っていました。その後の試行が、新しい問題を出さずにスキップだけで終わることもありました。`progress.pending_question` は信頼できる手がかりではありませんでした。未回答のカードは、操作中のやり取りを保存する領域にあるためです。
 
-## Decision
+## 決定
 
-`MasteryQuizTool` checks the active interaction, not just
-`progress.pending_question`:
+`MasteryQuizTool` は、`progress.pending_question` だけでなく操作中のやり取りを確認します。
 
 ```text
 active interaction exists
@@ -30,21 +25,17 @@ active interaction exists
 -> pose the new quiz
 ```
 
-`mastery_skip_question` is allowed only when the learner used the card's own
-Skip control (`mastery_card_skip` metadata). A model that calls skip on its
-own gets a refusal telling it to use `mastery_quiz`, which performs the
-internal cleanup.
+`mastery_skip_question` は、学習者がカード自体のスキップ操作（`mastery_card_skip` のメタデータ）を使った場合だけ許可します。モデルが独自にスキップを呼び出した場合は拒否し、`mastery_quiz` を使うよう伝えます。`mastery_quiz` が内部で後始末を行います。
 
-## Consequences
+## 影響
 
-- "Continue" with an old card produces one successful new quiz.
-- The learner's explicit Skip still works and leaves no pending question.
-- A model cannot silently abandon a card without a replacement.
-- The first quiz may still fail for malformed options; that is a separate
-  model-output issue, not the pending lifecycle.
+- 古いカードがある状態で「続ける」と、新しい問題が一つ正常に出題されます。
+- 学習者が明示的に行うスキップは引き続き機能し、保留中の質問は残りません。
+- モデルが、代わりの問題を出さずにカードを黙って破棄することはできません。
+- 選択肢の形式が不正な場合、最初の問題が失敗することは引き続きあります。これは保留中の問題の進行管理とは別の、モデル出力の問題です。
 
-## Alternatives rejected
+## 採用しなかった案
 
-- Let the model skip freely: it can leave the learner with no question.
-- Re-present the old card: ignores the request to continue.
-- Rely on `pending_question`: misses active interactions.
+- モデルに自由にスキップさせる案：学習者に問題が一つも残らない場合があります。
+- 古いカードを再表示する案：続行の要求を無視することになります。
+- `pending_question` に頼る案：操作中のやり取りを見落とします。

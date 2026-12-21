@@ -1,45 +1,27 @@
-# Competition candidate: second Windows PC acceptance
+# 大会向け候補版の別環境での受け入れ試験
 
-Use only the candidate whose installer SHA-256 matches the acceptance request.
-This checklist does not certify a release. Save screenshots and recordings locally;
-exclude passwords, login QR codes, account tokens and private teaching materials.
+試験の対象は、インストーラーの SHA-256 が依頼時の値と一致する候補版に限ります。このチェックリストだけでは配布を承認できません。スクリーンショットと録画は検証環境内で保管し、パスワード、ログイン用 QR コード、認証トークン、非公開の教材が映り込まないようにしてください。
 
-1. On the other Windows x64 PC, install into a new short path containing a space
-   or Chinese characters. Record the Windows version, installer hash, start and
-   finish times. Do not install developer Python or Node to make the test work.
-2. Launch normally. Configure the selected model or complete its login in the
-   application. Send a message and ask it to read a small file. Check that both
-   the answer and the actual tool result appear.
-3. Import the supplied nonprivate text PDF and scan sample. Locate the final
-   page, ask a source question, switch materials and reopen. Test the agreed
-   large book locally; do not add a private book to the distribution archive.
-4. Connect Bilibili/YouTube as needed. Check the end of the subtitle transcript,
-   playback, subtitle following, seeking, playback speed, fullscreen and exit.
-   Ask about the current subtitles and generate the five noncoding question types.
-5. Complete one learning session, answer both correctly and incorrectly, save,
-   reopen and retrieve the learning record. Wrong answers must not create mastery.
-6. Generate a classroom from the sample, edit it, play it, ask a classroom question,
-   run its interaction/quiz, save and reopen. Check fullscreen and the retained
-   video export. Label a prebuilt demonstration as prebuilt, not live generation.
-7. Export MD, Word and PDF from chat, learning, reading and classroom. Download,
-   open, change and read back the documents. Also open one XLSX and one PPTX.
-8. Repeat core journeys with the configured GPT, DeepSeek Flash and DeepSeek Pro.
-   The primary model needs three consecutive passes including cold start and
-   reopening. Record provider waiting, tool time and total elapsed time separately.
-9. On a disposable test installation, perform the r11.4-to-candidate upgrade.
-   Confirm the saved test conversation/material/classroom still opens. Uninstall,
-   confirm program files, shortcuts and installer registration are removed, then
-   reinstall and reopen the intentionally retained test data. Retained user data
-   is not an uninstall defect. Never uninstall the user's working installation.
+## 確認手順
 
-Run the read-only self-check using the installed bundled Python:
+1. 別の Windows x64 環境で、空白または非 ASCII 文字を含む短い新規パスにインストールします。Windows のバージョン、インストーラーのハッシュ、開始と終了の時刻を記録します。試験を通すために開発用の Python や Node.js を追加しないでください。
+2. 通常の手順で起動し、アプリ内で対象モデルの設定またはログインを完了します。メッセージを送って小さなファイルの読み取りを依頼し、回答とツールの実際の処理結果の両方が表示されるか確認します。
+3. 公開可能なテキスト PDF とスキャンのサンプルを取り込みます。最終ページへ移動し、出典に関する質問をしてから、別の資料に切り替えて元の資料を開き直します。指定の大きな書籍は検証環境内だけで試し、非公開の書籍を配布物に含めません。
+4. 必要に応じて Bilibili または YouTube に接続します。字幕一覧の末尾、再生、字幕の追従、再生位置と速度の変更、全画面表示と解除を確認します。現在の字幕について質問し、プログラミングを除く 5 形式の設問を生成します。
+5. 個別学習を 1 回行い、正答と誤答の両方を記録します。保存後に開き直して学習記録を取得し、誤答を習得済みと判定していないことを確認します。
+6. サンプルから授業を生成、編集、再生します。授業中の質問、対話操作、小テスト、保存、再読込を試します。全画面表示と動画の書き出しも確認します。作成済みのデモを使った場合は、その旨を明記してください。
+7. チャット、個別学習、閲覧、授業の各画面から MD、Word、PDF を出力します。ダウンロードしたファイルを開き、変更して読み戻します。XLSX と PPTX も各 1 件開きます。
+8. 設定済みの GPT、DeepSeek Flash、DeepSeek Pro で主要操作を繰り返します。主モデルは初回起動と再読込を含めて 3 回連続の合格が必要です。モデル提供元の応答待ち時間、ツールの処理時間、全体の経過時間を別々に記録します。
+9. 使い捨ての試験環境で r11.4 から候補版へ更新します。保存済みの試験用会話、資料、授業が引き続き開けることを確認します。アンインストール後、プログラムファイル、ショートカット、インストーラー登録の削除を確認します。再インストールし、意図して保持した試験データを開き直します。保持を指定したデータは削除不良に含めません。運用中のアプリは絶対にアンインストールしないでください。
+
+## 読み取り専用の自己診断
+
+`$app` に試験用の導入先、`$report` に未使用の報告書の出力先を指定し、同梱の Python で実行します。
 
 ```powershell
-& 'D:\DeepSteam Test\runtime\python\python.exe' -I -B 'D:\DeepSteam Test\installer\competition_self_check.py' --app 'D:\DeepSteam Test' --report 'D:\DeepSteam-self-check-01.json'
+$python = Join-Path $app 'runtime\python\python.exe'
+$check = Join-Path $app 'installer\competition_self_check.py'
+& $python -I -B $check --app $app --report $report
 ```
 
-Replace the example path with the actual test installation. The command checks
-payload hashes, internal dependency links and document libraries. It does not
-log in, open native windows, modify records or uninstall anything. Its report is
-supplementary evidence; it cannot replace the observations above or the two-hour
-mixed-use run. A failure keeps the candidate unreleased until repaired and retested.
+このコマンドは配布ファイルのハッシュ、内部の依存関係へのリンク、文書ライブラリを確認します。ログイン、アプリ画面の起動、記録の変更、アンインストールは行いません。報告書は補足資料です。上記の観察記録と 2 時間の複合操作は別途必要です。不合格の場合は修正と再試験を完了するまで公開を保留します。

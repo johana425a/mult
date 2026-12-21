@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { browserStorage } from "@/shared/storage";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -330,7 +331,7 @@ export function useMemoryRun(layer: "L2" | "L3", key: string) {
         if ((e as Error).name === "AbortError") return;
         setState((s) => ({
           ...s,
-          error: e instanceof Error ? e.message : i18n.t("stream failed"),
+          error: calmActionError(e, "action"),
         }));
         await reconcile();
       }
@@ -371,7 +372,7 @@ export function useMemoryRun(layer: "L2" | "L3", key: string) {
         setState((s) => ({
           ...s,
           status: "error",
-          error: e instanceof Error ? e.message : i18n.t("start failed"),
+          error: calmActionError(e, "action"),
         }));
       }
     },
@@ -434,7 +435,7 @@ export function useMemoryRun(layer: "L2" | "L3", key: string) {
     } catch (e) {
       setState((s) => ({
         ...s,
-        error: e instanceof Error ? e.message : i18n.t("undo failed"),
+        error: calmActionError(e, "action"),
       }));
       return false;
     }

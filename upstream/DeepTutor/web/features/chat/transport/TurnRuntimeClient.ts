@@ -416,6 +416,7 @@ export class TurnRuntimeClient {
         attempt: this.reconnectAttempt,
         activeTurnId: this.turnId,
         pageVisible: this.pageVisible,
+        pendingCommands: this.pending.length,
       })
     ) {
       this.setState("idle");

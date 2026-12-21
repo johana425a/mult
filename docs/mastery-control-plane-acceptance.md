@@ -1,9 +1,9 @@
-# 精通之路控制面验收矩阵
+# 習熟度学習の制御層の受け入れ確認表
 
-日期：2026-11-26
-工作区：测试用文件（可丢弃）
+日付：2026-11-26
+作業スペース：テスト用ファイル（使い捨て）
 
-## 结论
+## 結論
 
 ```text
 核心控制面：PASS
@@ -11,74 +11,74 @@
 完整章测/模块总结单条旅程：NOT RUN
 ```
 
-## P0 控制面
+## P0 制御層
 
-| 项目 | 结果 | 证据 |
+| 項目 | 結果 | 証拠 |
 |---|---|---|
-| 状态定义 | PASS | control_plane.py |
-| 转移表 | PASS | 23 个控制测试 |
-| 属性测试（任意状态×事件） | PASS | test_every_state_event_is_legal_or_returns_next_action |
-| GET /state | PASS | 实时 API |
+| 状態の定義 | PASS | control_plane.py |
+| 遷移表 | PASS | 制御のテスト 23 件 |
+| 性質テスト（任意の状態×イベント） | PASS | test_every_state_event_is_legal_or_returns_next_action |
+| GET /state | PASS | 実際に動作している API |
 
-## P1 服务端
+## P1 サーバー側
 
-| 项目 | 结果 | 证据 |
+| 項目 | 結果 | 証拠 |
 |---|---|---|
-| quiz/micro/explain/practice 拒绝 | PASS | 工具守卫 |
-| 答错 → wrong_reteach | PASS | 真实 UI + DB |
-| 答错生成 micro 点 | PASS | DB covered=false |
-| reteach → micro_drill | PASS | 真实工具 |
-| micro → review_due | PASS | 真实工具 |
-| quiz 答对 → study_restate | PASS | 真实 UI |
-| 复述 → assess → mastered | PASS | 真实 UI |
-| 取消 running turn | PASS | cancel API + DB cancelled |
+| quiz/micro/explain/practice の拒否 | PASS | ツールのガード |
+| 誤答 → wrong_reteach | PASS | 実際の画面 + DB |
+| 誤答から micro の項目を生成 | PASS | DB covered=false |
+| reteach → micro_drill | PASS | 実際のツール |
+| micro → review_due | PASS | 実際のツール |
+| quiz に正答 → study_restate | PASS | 実際の画面 |
+| 言い換え → assess → mastered | PASS | 実際の画面 |
+| 実行中の turn の取り消し | PASS | cancel API + DB cancelled |
 
-## P2 前端
+## P2 フロントエンド
 
-| 项目 | 结果 | 证据 |
+| 項目 | 結果 | 証拠 |
 |---|---|---|
-| 通关卡读 control | PASS | 代码 + 无模型旅程 |
-| 待答题自动显示 | PASS | Playwright 2 次 |
-| 同一题唯一渲染 | PASS | Playwright |
-| 跳过 pending | PASS | UI + DB |
-| 重启保持 | PASS | API 前后一致 |
-| intent + 时长 | PASS | body 文本 |
+| 合格カードが control を読み取る | PASS | コード + モデルを使わない一連の操作 |
+| 回答待ちの問題を自動で表示 | PASS | Playwright 2 回 |
+| 同じ問題を一度だけ表示 | PASS | Playwright |
+| pending のスキップ | PASS | 画面 + DB |
+| 再起動後も維持 | PASS | API の前後の値が一致 |
+| intent + 所要時間 | PASS | body のテキスト |
 
 ## P3
 
-| 项目 | 结果 | 证据 |
+| 項目 | 結果 | 証拠 |
 |---|---|---|
-| 新路径 3 题诊断 | PASS | topic_diag_probe_2 |
-| 诊断结束进入 study | PASS | study_explain |
-| 学习意图 | PASS | control.intent |
-| 建议时长 | PASS | estimated_minutes |
-| 错题只补该点 | PASS | micro 队列 |
-| 变式题进状态机 | NOT RUN | practice 仍禁用 |
+| 新しい学習経路での 3 問の診断 | PASS | topic_diag_probe_2 |
+| 診断の終了後に study へ移行 | PASS | study_explain |
+| 学習の意図 | PASS | control.intent |
+| 推奨所要時間 | PASS | estimated_minutes |
+| 誤答はその項目だけを補習 | PASS | micro のキュー |
+| 類題を状態機械に組み込む | NOT RUN | practice はまだ無効 |
 
 ## P4
 
-| 项目 | 结果 | 证据 |
+| 項目 | 結果 | 証拠 |
 |---|---|---|
-| 控制测试 | 23/23 PASS | test_control_plane.py |
-| 契约测试 | 14/14 PASS | test_question_contract.py |
-| review→wrong→reteach→micro→review | PASS | 真实回合 |
+| 制御のテスト | 23/23 PASS | test_control_plane.py |
+| 取り決めのテスト | 14/14 PASS | test_question_contract.py |
+| review→wrong→reteach→micro→review | PASS | 実際のターン |
 | pending-card spec | PASS | 3.7s |
 | pending-unique spec | PASS | 8.2s |
-| 完整章测/模块总结单条 spec | NOT RUN | 未构造 |
-| chapter_test 入口 | PASS | topic_diag_probe_2 |
-| chapter_test→assess→mastered 单测 | PASS | test_chapter_test_flows_to_summary |
-| doctor 真实工作区 | PASS | P1=0，只读 |
+| 章末テストからモジュールのまとめまでの単一の spec | NOT RUN | 未作成 |
+| chapter_test の入口 | PASS | topic_diag_probe_2 |
+| chapter_test→assess→mastered の単体テスト | PASS | test_chapter_test_flows_to_summary |
+| 実際の作業スペースでの doctor | PASS | P1=0、読み取りのみ |
 
-## 未完成项
+## 未完了の項目
 
 ```text
 1. 章测 → 模块总结 → 下一模块 的单条 Playwright
 2. 变式题作为正式状态/动作
 ```
 
-两项都不影响“程序决定状态与动作”的核心目标。
+どちらも「プログラムが状態と操作を決める」という中心となる目標には影響しません。
 
-## 复现命令
+## 再現用のコマンド
 
 ```powershell
 $env:PYTHONPATH="E:\TEST\_github_mult\upstream\DeepTutor"

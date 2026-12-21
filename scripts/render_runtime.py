@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_paths import browser_executable, node_executable
+from runtime_lifecycle import process_rows, record_child, serialized, terminate_owned
 from storage_paths import select_storage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,20 +97,21 @@ def ffmpeg():
     return found[0]
 
 
-def owned():
-    if not STATE.exists():
+def owned(*, strict=False):
+    rows = process_rows(STATE, strict=strict)
+    if not rows:
         return None
-    state = json.loads(STATE.read_text(encoding="utf-8"))
+    state = rows[0]
     try:
         process = psutil.Process(state["pid"])
-        if abs(process.create_time() - state["created"]) > .05:
+        if abs(process.create_time() - state["created"]) > .01:
             return None
         if Path(process.exe()).resolve() != NODE.resolve():
             return None
-        if str(SERVICE / "src" / "main.ts").lower() not in " ".join(process.cmdline()).lower():
+        if str(SERVICE / "src" / "main.ts").lower() not in [arg.lower() for arg in process.cmdline()]:
             return None
         return process
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
+    except psutil.NoSuchProcess:
         return None
 
 
@@ -141,23 +144,29 @@ def environment(executable: Path, chrome: Path, browser_version: str):
     return env
 
 
-def start():
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
+def start(*, coordinated=False):
     prepare()
     process = owned()
     if process:
-        print(json.dumps(status(), ensure_ascii=False))
+        if not coordinated:
+            print(json.dumps(status(), ensure_ascii=False))
         return
-    if health():
-        raise RuntimeError("Port 3794 responds but ownership is unverified; will not replace it")
+    with socket.socket() as check:
+        try:
+            check.bind(("127.0.0.1", 3794))
+        except OSError:
+            raise RuntimeError("Port 3794 is occupied; will not replace the listener") from None
     executable = ffmpeg()
     chrome = browser_executable()
     browser_version = subprocess.check_output(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', "(Get-Item -LiteralPath '" + str(chrome).replace("'", "''") + "').VersionInfo.FileVersion"], text=True, creationflags=subprocess.CREATE_NO_WINDOW).strip()
     env = environment(executable, chrome, browser_version)
-    log = (LOCAL / "service.log").open("ab", buffering=0)
     command = [str(NODE), str(SERVICE / "node_modules" / "tsx" / "dist" / "cli.mjs"), str(SERVICE / "src" / "main.ts")]
-    child = subprocess.Popen(command, cwd=SERVICE, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
-    tracked = psutil.Process(child.pid)
-    dump(STATE, {"pid": child.pid, "created": tracked.create_time(), "command": command})
+    with (LOCAL / "service.log").open("ab", buffering=0) as log:
+        child = subprocess.Popen(command, cwd=SERVICE, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+    record_child(STATE, child, command=command)
+    if coordinated:
+        return
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if child.poll() is not None:
@@ -169,25 +178,23 @@ def start():
     raise RuntimeError("Renderer is still starting; inspect status and service.log before retrying")
 
 
+@serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
 def stop():
-    process = owned()
+    process = owned(strict=True)
     if process:
-        children = process.children(recursive=True)
-        for child in reversed(children):
-            try:
-                child.terminate()
-            except psutil.NoSuchProcess:
-                pass
-        process.terminate()
-        psutil.wait_procs(children + [process], timeout=10)
+        terminate_owned(process)
+        STATE.unlink(missing_ok=True)
     print(json.dumps(status(), ensure_ascii=False))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["bootstrap", "start", "stop", "status"])
+    parser.add_argument("--coordinated", action="store_true")
     args = parser.parse_args()
     if args.action == "status":
         print(json.dumps(status(), ensure_ascii=False))
+    elif args.action == "start":
+        start(coordinated=args.coordinated)
     else:
         globals()[args.action]()

@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { calmToast } from "@/lib/learner-failure";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
 
 /**
@@ -16,11 +17,17 @@ import { subscribeNotifications, type Notification } from "@/lib/notifications";
  * arrive, without barging in on whatever the user was reading.
  */
 export default function ToastViewport() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [toasts, setToasts] = useState<Notification[]>([]);
 
   useEffect(() => {
-    return subscribeNotifications((toast) => {
+    return subscribeNotifications((incoming) => {
+      // Last guard (ADR 0016): a learner never sees a red error toast or a
+      // log sentence, code or key, whichever caller emitted it.
+      const toast = {
+        ...incoming,
+        ...calmToast(incoming.message, incoming.tone, i18n?.language),
+      };
       setToasts((prev) => [...prev, toast]);
       const timer = window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== toast.id));
@@ -29,7 +36,7 @@ export default function ToastViewport() {
       // individual setTimeouts are GC'd after they fire.
       void timer;
     });
-  }, []);
+  }, [i18n]);
 
   const dismiss = (id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

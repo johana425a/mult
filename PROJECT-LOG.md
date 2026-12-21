@@ -1,738 +1,358 @@
-# DeepSteam project log
-
-This is the dated record of program, packaging and publication changes. Every
-program change or package rebuild must append a section here before it is
-published. Times are local (Asia/Shanghai). Keep user data, credentials and
-machine-specific paths out of this file.
-
-## 2026-10-28 — Reading materials and collections can be deleted in archived workspaces
-
-- Symptom: the account-wide reading library still listed materials and
-  collections from archived workspaces, but deleting them returned HTTP 404
-  `Restore this workspace before changing its data.`
-- Cause: `_install_request_workspace` rejected every non-GET request against an
-  archived workspace, including explicit library cleanup deletes.
-- Change: allow `DELETE /api/reading/...` against an archived workspace. Other
-  writes (create, upload, activate, position) remain blocked.
-- Files: `upstream/DeepTutor/deeptutor/api/routers/auth.py`.
-- Verification: a disposable archived workspace deleted a material (HTTP 200,
-  `removed_from` returned) and a collection (HTTP 200); the real `111`/`222`
-  data was unchanged. Installer self-test and full payload CRC passed.
-- Package: installer payload and manifest synced; see the package sections
-  below.
-
-## 2026-10-28 — Books can be deleted in archived workspaces
-
-- Symptom: a book in an archived workspace could not be deleted from the
-  account-wide book library.
-- Cause: the same archived-workspace request guard; book deletion uses
-  `DELETE /api/books/{book_id}`.
-- Change: extend the cleanup exception to `/api/books/`.
-- Files: `upstream/DeepTutor/deeptutor/api/routers/auth.py`.
-- Verification: a disposable archived workspace deleted
-  `bk_f0896f1b74` (HTTP 200, `deleted=true`); the real `111` book remained.
-- Package: installer payload and manifest synced.
-
-## 2026-10-30 — A successful review closes stale failure records
-
-- Symptom: `recent failure` / `近期失败` stayed visible after a later review of
-  the same objective was answered correctly.
-- Cause: `record_quiz_attempt` only graduated an error record when the exact
-  same `question_id` was answered correctly. Review generates new question IDs,
-  so old active records remained forever and kept `recent_failure`, the +20
-  risk and error priority alive.
-- Change: an independent correct review of the same knowledge point graduates
-  every older `active`/`retrying` error record for that objective. A later
-  qualitative pass does the same. Same-question retries keep their existing
-  retry history. Hinted answers and non-review answers do not clear unrelated
-  errors.
-- Files: `upstream/DeepTutor/deeptutor/learning/service.py`.
-- Verification: on a copy of the real biochemistry state, a new independent
-  correct review changed `active` errors `2 → 0`; non-review and hinted reviews
-  left both records active; other objectives were unchanged. Current learning
-  data was not modified.
-- Package: installer `4 051 248 071` bytes, SHA256
-  `962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955`;
-  outer ZIP `DeepSteam-r11.6.8-settings-x64.zip`.
-
-## 2026-10-30 — Installer and package sync for r11.6.8
-
-- Installer payload entries replaced for the two `auth.py` copies and the two
-  `learning/service.py` copies; `installer/payload-manifest.json` and the
-  installed copy were regenerated.
-- Installer self-test: PASS, 184913 files.
-- Full payload CRC: 184913/184913 passed.
-- Installed-file manifest: 184911/184911 passed before the latest service
-  change; the changed service files were then checked against the new manifest.
-- Package files: `PACKAGE-STATUS.json` records `repair_3`, `repair_4` and
-  `repair_5`; `SHA256SUMS.txt` was regenerated.
-- Outer ZIP was rebuilt as `DeepSteam-r11.6.8-settings-x64.zip` and its inner
-  installer hash was verified.
-
-## 2026-10-30 — Public source publication r11.6.8
-
-- The public working tree is updated to the `2026.10.19-r11.6-settings`
-  source snapshot (package r11.6.8), preserving Git history.
-- The snapshot adds 98 files and modifies 133 files relative to the previous
-  public tree; no files are removed.
-- The three changes above are applied to the snapshot, and this log is added at
-  the repository root.
-- Release tag: `r11.6.8-settings`.
-- Release assets: the 4 GB installer is split into parts smaller than GitHub's
-  2 GB per-asset limit, with a join script and checksums; the source ZIP and
-  package metadata are attached separately.
-- Status: publication commit and release upload are recorded in the next entry
-  once they complete.
-
-## 2026-10-31 — Public source and release published
-
-- Source commit `af33394c8c3d504e38e71d6526ff20046b7fb064` pushed to
-  `johana425a/mult` `main`.
-- Public source manifest re-verified: 11973 files, 0 failures.
-- GitHub Release `r11.6.8-settings` published:
-  `https://github.com/johana425a/mult/releases/tag/r11.6.8-settings`.
-- Release assets verified by GitHub's SHA256 digests:
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part001`
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part002`
-  - `DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe.part003`
-  - `JOIN-INSTALLER.cmd`
-  - `DeepSteam-Source-r11.6-settings.zip`
-  - `PACKAGE-STATUS.json`, `SHA256SUMS.txt`, `RELEASE-ASSETS.txt`,
-    `RELEASE-NOTES.md` and this log.
-- Joined installer SHA256:
-  `962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955`.
-- The three-part upload was performed over the direct GitHub route after the
-  local proxy proved slower; all three parts report `state=uploaded` and the
-  expected sizes.
-
-## 2026-11-01 — Empty mastery-grade replies now get visible text
-
-- Symptom: some mastery turns showed an empty “completed” block after the
-  learner answered. The question card and grading were correct, but no
-  assistant text appeared.
-- Diagnosis: the Harness task completed with `result: ""`. The raw assistant
-  message contained only a `reasoning` block (1123 chars) and no `text` block;
-  `stopReason` was `stop`. The adapter correctly persisted an empty final
-  answer. In the current review session, 3 of 6 `mastery_grade` turns were
-  empty; `mastery_quiz` turns can intentionally carry no text because the
-  question is rendered on its own card.
-- Change: `integration/harness_turn.py` now keeps the structured
-  `mastery_grade` payload. If the model finishes a graded turn with no visible
-  text, it emits a short deterministic fallback: whether the answer was
-  correct, whether the objective was mastered, and the next objective when
-  available. No extra model call and no repeated grading.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 5 focused tests pass; the fallback uses the real grade payload
-  from the affected turn. The installed DeepSteam runtime was restarted with
-  the patch.
-- Scope: this fixes blank `mastery_grade` replies. Empty `mastery_quiz` turns
-  remain valid card-only turns and may still render as blank completed blocks
-  until the frontend hides them.
-- Publication status: the source change is committed locally; GitHub push and
-  installer/Release re-upload are pending because the GitHub OAuth grant was
-  revoked during the security cleanup.
-
-## 2026-11-01 — Completed answers no longer lose their final tail
-
-- Symptom: an answer stopped mid-sentence (for example at “② 把 T→R 的分子
-  链接”), even though the turn was marked completed and the rest of the
-  question existed in the stored task result.
-- Diagnosis: the Harness task result contained the complete 4406-character
-  answer, but the streamed assistant content contained only 4261 characters.
-  The final `assistant/message` arrived while the task settled, so
-  `task.result` had the tail but the UI stream never received its last
-  145-character delta. This is a completion/polling race, not model
-  truncation and not a database limit.
-- Change: track the last visible stream and, after a completed task, emit only
-  the suffix that exists in `task.result` but not in the streamed text. The
-  helper refuses to guess when the prefix differs, so it cannot duplicate or
-  replace already rendered content.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 8 focused tests pass, including the real 4406/4261 case where
-  the helper returns exactly the missing 145-character tail. The installed
-  DeepSteam runtime was restarted with the patch.
-- Scope: fixes tails missing from streamed chat messages. It does not change
-  how final answers are generated.
-- Publication status: local source commit only; GitHub push and
-  installer/Release re-upload are pending.
-
-## 2026-11-01 — Local installer package rebuilt with the chat fixes
-
-- Replaced `integration/harness_turn.py` in the single-file installer payload and
-  regenerated `installer/payload-manifest.json`.
-- Installer self-test: PASS, 184913 files.
-- Full payload CRC: 184913/184913 passed.
-- Entry policy gate: PASS.
-- New installer: `4 060 991 339` bytes, SHA256
-  `1c70427dd80300c83c7e5e70d9bb09527223f02ba72b7fe1faa6e3737ab5c27f`,
-  payload `d0908a33…`.
-- New outer ZIP: `DeepSteam-r11.6.8-settings-x64.zip`, `4 099 707 963`
-  bytes, SHA256
-  `ca85531c493394741bdafce084d53d839f16a1abe78498b8222cb9b0b67934ed`.
-- `PACKAGE-STATUS.json` records `repair_6`; `SHA256SUMS.txt` regenerated.
-- The published GitHub Release still carries the previous installer assets;
-  re-upload is pending until GitHub authorization is restored.
-
-## 2026-11-02 — Mastery tutor discovers workspace materials when none are selected
-
-- Symptom: a biochemistry mastery path taught from general knowledge while the
-  workspace contained 38 files, including `338生物化学考纲.md` and textbook
-  chapters. The learner expected the tutor to read those materials.
-- Diagnosis: the path's `mastery_topic_sources` had one `goal` row and **zero
-  file sources**; `source_index` and the `[Topic Materials]` manifest were
-  empty. The workspace tools (`workspace_list`, `workspace_search`,
-  `workspace_read`, `workspace_document_read`) were mounted, but the mastery
-  playbook only described explicitly selected topic materials and never told
-  the tutor to search the workspace when the manifest was empty. The UI copy
-  promising automatic discovery was therefore ahead of the prompt behavior.
-- Change: add a mastery playbook rule in both languages:
-  - When `[Topic Materials]` is absent/empty, call `workspace_list` /
-    `workspace_search` for the current objective;
-  - read relevant files with `workspace_document_read` or `workspace_read`;
-  - name what was read and ground the lesson in it;
-  - if nothing relevant exists, say so and only then fall back to general
-    knowledge;
-  - never ask the learner to upload a file already in the workspace.
-- Files: `runtime/deeptutor-packages/.../mastery/prompts/{en,zh}/mastery_loop.yaml`,
-  the matching site-packages copies,
-  `tests/r11/test_mastery_workspace_discovery_prompt.py`.
-- Verification: prompt regression test passes for both en/zh; installer
-  self-test PASS (184913 files); full payload CRC 184913/184913; entry policy
-  PASS.
-- New installer: `4 070 761 304` bytes, SHA256
-  `0b41d33ce0096bbc3879e5190964995986360b7e8c7afee35bdd7bea93125cff`,
-  payload `7290adce…`.
-- New outer ZIP: `4 109 478 747` bytes, SHA256
-  `a55b05cccc546ed2435897e33efacfcd4085b750bba7ed13845ba29e584e5966`.
-- `PACKAGE-STATUS.json` records `repair_7`; `SHA256SUMS.txt` regenerated.
-- The installed app was restarted with the new playbook. GitHub publication
-  and Release asset replacement remain pending.
-
-## 2026-11-02 — Review sessions are reused; empty drafts are hidden
-
-- Symptom: one mastery topic showed 8 conversations, four of them
-  near-identical “我们来复习一下我已经学过的内容…” threads, plus a
-  one-message “New conversation” draft.
-- Diagnosis: `startReview` set the opening prompt and navigated to
-  `masterySessionRoute(pathId, "review")`, a route with no session id.
-  `useMasteryStudySession` therefore called `newSession(...)` on every click.
-  The sessions list shows every conversation bound to the path, including
-  abandoned drafts, and titles are derived from the identical opening line.
-- Change:
-  - Frontend `startReview` now reuses the most recent non-archived review
-    session (`mastery_session_mode === "review"`, `message_count > 0`) and only
-    creates a new review conversation when none exists.
-  - `topic_sessions` now exposes `mastery_session_mode` and hides one-message
-    `New conversation` / `新对话` drafts when they have no pending question and
-    no active turn. The draft still exists; it is only omitted from history.
-  - `TopicSession` typing includes `mastery_session_mode`.
-- Files: mastery `page.tsx`, `lib/learning-api.ts`,
-  `deeptutor/learning/navigation.py` (both runtime copies and source).
-- Frontend build: Next 16.2.3, build id `f1LvkMtQlu4ltJ2YYn4HB`,
-  1433 non-node_modules files, 515 replaced / 3 removed; `server.js` is 8016
-  bytes with the reviewed image-cache policy present.
-- Verification: frontend typecheck/build passed (47 static pages); all 1433
-  built files match the regenerated payload manifest; installer self-test PASS
-  (184913 files); full payload CRC 184913/184913; entry policy PASS; backend
-  HTTP 200 and frontend HTTP 307 after restart.
-- New installer: `4 081 581 585` bytes, SHA256
-  `afa791e8955e0474a5d1a6ece531e15c8bd62885c0590df9df35b7306d63919d`,
-  payload `7ecce364…`.
-- New outer ZIP: `4 120 299 705` bytes, SHA256
-  `a689b0b9e0daf07b09cb15575fb7f5cbd2d912b2df5ff99a24eb188e64973c51`.
-- `PACKAGE-STATUS.json` records `repair_8`; `SHA256SUMS.txt` regenerated.
-- GitHub publication and Release asset replacement remain pending.
-
-### Final packaging correction
-
-- The first `repair_8` package still had the old 13512-byte `navigation.py`
-  inside the installer even though the installed runtime was new. `repair_9`
-  replaces both packaged copies with the 14317-byte version and regenerates the
-  manifest.
-- Final installer: `4 091 322 776` bytes, SHA256
-  `e2619fafe73c77b9ea172fc206f4118ff3a2f7379bc77e6c8343a8ab4de56304`,
-  payload `1f89f145…`.
-- Final outer ZIP: `4 130 041 353` bytes, SHA256
-  `da29693edc28539189efe6bc1312351a840d7ab010d82d6c1270566c60f9b866`.
-- Final checks: installer self-test PASS (184913 files), payload CRC
-  184913/184913, entry policy PASS; both packaged `navigation.py` rows and all
-  1433 frontend files match the extracted manifest.
-- `PACKAGE-STATUS.json` records `repair_9`; `SHA256SUMS.txt` regenerated.
-
-## 2026-11-03 — Card-answer turns no longer persist an empty assistant message
-
-- Symptom: after answering a mastery question card, the UI showed only the
-  raw “Mastery Grade” tool result (and sometimes the next quiz card) with no
-  assistant sentence. Several completed turns had `messages.content = ''`
-  (observed ids 228, 234, 238, 240, 248).
-- Diagnosis: a card answer is graded by the executor **before** the tutor's
-  first token (`_grade_submitted_card_answer`). That ruling is emitted as a
-  `mastery_grade` tool result and stored in
-  `context.metadata['mastery_card_grade']`, but it never passes through
-  `_dispatch_tool_calls`. The empty-final fallback therefore had no
-  `last_mastery_grade` to read; the final `content` event was empty and the
-  turn persisted as blank.
-- Change: seed `entry['last_mastery_grade']` from
-  `context.metadata['mastery_card_grade']` when the turn opens with a
-  pre-graded card answer, accepting either the direct payload or a nested
-  `{'mastery_grade': payload}`. The existing fallback then writes a short
-  visible sentence instead of leaving only the tool result.
-- Files: `integration/harness_turn.py`; packaged installer entry plus manifest.
-- Verification: the real turn `turn_1793712455790_a03b55e712` grade payload
-  produces a 43-character visible sentence. Installer self-test PASS
-  (184913 files); payload CRC 184913/184913; entry policy PASS; installed
-  manifest entry matches.
-- New installer: `4 101 066 254` bytes, SHA256
-  `872f104bd0f39eaeb3a3d18354709af42893784f2538104c1dc4efaabfc03f48`,
-  payload `58f4def5…`.
-- New outer ZIP: `4 139 785 404` bytes, SHA256
-  `b62e1c00ab42314ffdb1157b048cac990aad88c181a835e3d1d94af7ee7dea27`.
-- `PACKAGE-STATUS.json` records `repair_10`; `SHA256SUMS.txt` regenerated.
-- Existing blank historical messages are not rewritten. The fix applies to
-  subsequent card-answer turns; a one-time backfill can be added separately.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-03 — Repository ignore rules hardened
-
-- Added three patterns to `.gitignore`: `*.db`, `**/.deeptutor/`, and
-  `*.log`. These close the remaining gaps around standalone SQLite databases,
-  mastery runtime state, and stray log files.
-- Re-ran the tracked-file audit after the change: 11,978 tracked files, zero
-  matches for root `runtime/`, `data/`, `logs/`, `cache/`, `.env`,
-  `node_modules`, `.next`, `.dsh`, `harness-state`, SQLite/DB files,
-  `credentials.json`/`auth.json`/`deepsteam-storage.json`, cookies,
-  `control-token`, `.pyc`, `.pfx`, `.p12`, `.deeptutor`, or `*.log`.
-- The new rules were verified with `git check-ignore` for root and nested
-  `*.db`, `*.log`, and `.deeptutor/` paths.
-- No tracked file was removed or rewritten; this is prevention only.
-
-## 2026-11-05 — Read-then-silent turns get one visible continuation
-
-- Symptom: the microbiology tutor answered “你问的是「微生物的五大共性及其推论」。
-  这道题我先读准教材原文，再讲解。第六章之前的内容在第四章开头。” and then
-  stopped, even though it had successfully read the textbook.
-- Diagnosis: the turn called `read` on
-  `周德庆《微生物学教程》（第4版）.md` (lines 577–661, 5973 chars). The next
-  assistant message contained only reasoning (4971 chars), no text and no tool
-  call; the task completed with the 50-character lead-in as its result. Because
-  the result was not empty, the empty-final fallback did not fire. This is the
-  same reasoning-only final-message failure seen in blank grade turns, but now
-  hidden behind a non-empty preamble.
-- Change: track the last tool result and whether an assistant message after it
-  produced visible text. If a read-like tool (`read`, `grep`, `glob`,
-  `workspace_read/search/list`, `workspace_document_read/prepare`) is followed
-  by no text or a reasoning-only message, run one continuation asking for the
-  full answer. Reset the watchdog state for that retry. If the retry also fails,
-  append an explicit interruption note instead of leaving the lead-in alone.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 13/13 focused tests pass, including read+empty, read+no message,
-  read+text, terminal quiz, and localized continuation prompts. Installer
-  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
-  installed manifest entry matches.
-- New installer: `4 110 810 761` bytes, SHA256
-  `35307872460a0b7c65212e068465a9dbdbbcc73fbe51f0c9354ec2a662372633`,
-  payload `11b8ff06…`.
-- New outer ZIP: `4 149 530 672` bytes, SHA256
-  `b0229579e92075556a468209d6a6bcaef0fc42458437c8bbd86d90e7523a6b3c`.
-- `PACKAGE-STATUS.json` records `repair_11`; `SHA256SUMS.txt` regenerated.
-- Limitations: one continuation attempt; the synthetic follow-up prompt exists
-  in the Harness session but is not shown as a DeepTutor user message. Existing
-  already-truncated history is not rewritten.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-06 — Empty answer turns get one continuation
-
-- Symptom: a 214-character mastery answer received an assistant message with
-  **zero content** and a completed turn, with no tool card and no visible
-  response at all.
-- Diagnosis: `turn_1793956528686_2f29811cf5` / message `272` contained only
-  session/progress/empty-content/result/done events. There was no
-  `mastery_grade` payload and no read-like tool, so both the grade fallback and
-  the read watchdog were inapplicable. The model returned an empty final
-  response.
-- Change: after a completed task with an empty result, no grade payload and no
-  terminal override, run one continuation asking for a visible answer (and for
-  grading first when the learner's message is an answer). If the retry also
-  produces nothing, append an explicit “no visible answer” note instead of
-  persisting a blank assistant message.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 14/14 focused tests pass (including localized empty-final
-  prompt/note); installer self-test PASS (184913 files); payload CRC
-  184913/184913; entry policy PASS; installed manifest entry matches.
-- New installer: `4 120 555 598` bytes, SHA256
-  `307ec069a1284dd451c86cc95f399ca32030b0328fb79e630e97156bf529321f`,
-  payload `e5546175…`.
-- New outer ZIP: `4 159 276 034` bytes, SHA256
-  `c62ad7ca30271bbb6e27bd2e764e19113a5dba9e79ed33a1398bbebabc3e1025`.
-- `PACKAGE-STATUS.json` records `repair_12`; `SHA256SUMS.txt` regenerated.
-- Limitations: one continuation attempt; existing blank message `272` is not
-  rewritten. The synthetic follow-up lives in the Harness session, not the
-  DeepTutor transcript.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-06 — Open questions keep their own card label
-
-- Symptom: a review that announced “烈性噬菌体的繁殖五步与一步生长曲线” showed
-  a card titled with that lesson but containing the previous “六大营养要素及
-  其功能” question. The learner had never answered that older question.
-- Diagnosis: the nutrition question
-  `588f43de106b4d52adc5e99ca67cdb40` was still `awaiting_input`. The new
-  `mastery_quiz` call requested phage `m2_kp1`, but `register_question`
-  returned the existing `m3_kp0` interaction (`status: already_pending`) and
-  ignored the new parameters. `build_question_card` then used the **new**
-  request's `kp.name` for the title while the body came from the **old**
-  pending question, producing the mismatch. The model also announced the new
-  lesson instead of surfacing the unanswered card.
-- Change:
-  - Build the card title from the pending question's own knowledge point when
-    the engine re-presents an open question.
-  - The `already_pending` result now names that objective and explicitly says
-    not to claim a new lesson.
-  - The mastery playbook now requires checking
-    `mastery_status.pending_interaction` before announcing a new objective or
-    calling `mastery_quiz`; answer or skip the open question first.
-- Files: `capabilities/mastery/tools.py`,
-  `capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml` (both runtime
-  copies and source).
-- Verification: Python compile PASS; prompt YAML parse PASS; installer
-  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
-  installed manifest entries match.
-- New installer: `4 130 392 428` bytes, SHA256
-  `66254946ce2b9cfbdb70715d5c97faf898202b4e744a2f05433f7f12ecce4114`,
-  payload `f79f0acd…`.
-- New outer ZIP: `4 169 113 632` bytes, SHA256
-  `65b9710367bfa2d45693b9143dbab4f17b423c2c9fc1ffa0171d173d7b4f6fa2`.
-- `PACKAGE-STATUS.json` records `repair_13`; `SHA256SUMS.txt` regenerated.
-- The existing nutrition question remains open by design until answered or
-  skipped; the fix makes the next presentation correctly labelled and
-  instructs the tutor not to claim a different lesson.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-14 — Context compaction stays out of the transcript
-
-- Symptom: after a mastery quiz card, the chat displayed a 5984-character
-  internal checkpoint (“Primary Request and Intent”, “Key Technical Concepts”,
-  “Files and Code”, “Next Step”, …) as if it were the tutor's answer.
-- Diagnosis: Harness auto-compacted the long session and emitted
-  `compaction/start`, `compaction/summary` and `compaction/end`
-  (`compactionId 6cad43ec…`, turn 37). The adapter streamed the summary text as
-  normal assistant content and persisted it as message `454`; the task's final
-  result was empty.
-- Change: `integration/harness_turn.py` now marks compaction events, drops
-  summary-shaped text in `emit_text`, clears a summary final result, and
-  suppresses the empty-answer note for a compaction-only turn. Compaction
-  remains available to Harness internally.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 16/16 focused tests pass, including compaction-summary
-  detection and normal teaching text; installer self-test PASS (184913 files);
-  payload CRC 184913/184913; entry policy PASS; installed manifest entry
-  matches.
-- New installer: `4 140 137 703` bytes, SHA256
-  `b636f13de80cf58e703685e53c3bd6b08a533619264ee000c1cf9649502359ad`,
-  payload `642c5c1e…`.
-- New outer ZIP: `4 178 859 521` bytes, SHA256
-  `9aad3b81eed42a48dbd7dcf2967f9c05b5c6dd59e0a4314afe3c704d2b63fea6`.
-- `PACKAGE-STATUS.json` records `repair_14`; `SHA256SUMS.txt` regenerated.
-- The already-persisted summary message `454` is not rewritten; subsequent
-  compaction turns stay silent.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-14 — Mastery planning stays out of visible text
-
-- Symptom: before a mastery quiz, the tutor wrote its own planning as the
-  visible answer: `due_reviews 3. Next: m1_kp5 ... Ask a discriminating card`,
-  `Good item: ...`, `Ask: ... Correct A.`, `Pose.`.
-- Diagnosis: this was not hidden reasoning. Harness turn 48 / message `476`
-  contained a **text block** with 354 characters of planning, followed by the
-  `mastery_quiz` call. The model put its scratchpad in the visible channel.
-- Change:
-  - Add a mastery-only planning sanitizer in `integration/harness_turn.py`.
-  - Match fixed line-start markers: `due_reviews`, `Next: m...`,
-    `Ask a discriminating card`, `Good item:`, `Ask: ... Correct`, `Pose.`,
-    `Mastery ... need ...`, `One more`.
-  - Buffer by line so planning does not flash before removal.
-  - `Pose.` strips only the label and keeps trailing teaching; the other
-    markers remove the planning line.
-  - If only planning remains: with a quiz card show `先复习这一项。`; without a
-    card show `我们继续。`.
-  - Add the visible-text rule to the mastery playbook and the `mastery_quiz`
-    tool description.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`,
-  `capabilities/mastery/tools.py`,
-  `capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml` (runtime copies and
-  source).
-- Verification: 21/21 focused tests pass; Python compile PASS; prompt YAML
-  parse PASS; installer self-test PASS (184913 files); payload CRC
-  184913/184913; entry policy PASS; installed manifest entries match.
-- New installer: `4 149 991 066` bytes, SHA256
-  `6db506eee459d0a4f858d95918c41ef9174f0ef702c01ab0b73c18e9c3494333`,
-  payload `530a6c2e…`.
-- New outer ZIP: `4 188 713 689` bytes, SHA256
-  `cb2c213080eeff06c17c6d5a96a9da65ff5eaea4a41b278249662af92382ae30`.
-- `PACKAGE-STATUS.json` records `repair_15`; `SHA256SUMS.txt` regenerated.
-- The marker table is intentionally narrow; a new phrasing can still leak.
-  Existing message `476` is not rewritten.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-14 — Echoed compaction summaries keep their teaching
-
-- Symptom: a 4098-character reply began with the full `Primary Request and
-  Intent` checkpoint and then continued into real DNA teaching. This was the
-  second compaction-summary appearance after `repair_14`.
-- Diagnosis: Harness injected the compaction summary as a **user message**
-  (session rows `compaction/start`, `compaction/summary`, `user/message`,
-  `compaction/end`). The model echoed that summary at the front of its visible
-  text and then taught. The per-chunk detector saw only a 30-character
-  `## Primary Request and Intent` fragment, not enough markers to classify it.
-- Change:
-  - Capture the summary text from `compaction/summary`.
-  - Strip that exact summary from the front of assistant text, including
-    cumulative stream chunks.
-  - Hold the stream while it is only a partial summary prefix; preserve the
-    teaching remainder.
-  - Apply the same strip to the final task result.
-- Files: `integration/harness_turn.py`,
-  `tests/r11/test_harness_turn_fallback.py`.
-- Verification: 24/24 focused tests pass, including echoed summary, partial
-  prefix, normal text, planning markers, compaction fallback. Installer
-  self-test PASS (184913 files); payload CRC 184913/184913; entry policy PASS;
-  installed manifest entry matches.
-- New installer: `4 159 737 995` bytes, SHA256
-  `adbec2ecfd72601acb7347a13c920783412c83bba5ff922b459ce6c6dcfc5def`,
-  payload `4af0bb5c…`.
-- New outer ZIP: `4 198 461 212` bytes, SHA256
-  `f2b4a02e83de967a0c9b92f1f66e6405ccb470f61d3cf65d00f912b5c16295b8`.
-- `PACKAGE-STATUS.json` records `repair_16`; `SHA256SUMS.txt` regenerated.
-- Exact-prefix stripping assumes the model echoes the injected summary; a
-  paraphrase falls back to the earlier heading filter. Existing message `550`
-  is not rewritten.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-14 — DeepSteam r11.6.9 versioning and branding
-
-- Release line: `2026.11.14-r11.6.9-settings`; GitHub tag will be
-  `r11.6.9-settings` when publication resumes.
-- Added `scripts/release_version.py`:
-  - `RELEASE-IDENTITY.json` is canonical;
-  - `--set` syncs `LOCAL-BUILD-INFO.json`, `PACKAGE-STATUS.json`,
-    `DISTRIBUTION-INFO.json` and the installed copies;
-  - `--check` fails on any mismatch; `--next` computes the next patch.
-- Branding:
-  - user-facing locale values rebranded from DeepTutor to DeepSteam;
-  - About page now shows `DeepSteam version` and `DeepSteam engine version`
-    separately;
-  - added `GET /api/app/version` returning
-    `{"deepsteam_version":"2026.11.14-r11.6.9-settings","engine_version":"1.6.14"}`;
-  - README/RELEASE product references rebranded, while upstream hrefs,
-    LICENSE, copyright and source provenance are preserved.
-- Build: Next 16.2.3, 47 static pages; frontend payload 1433 files,
-  518 replaced / 6 removed; image-cache policy present.
-- Verification: version script PASS (6 files); self-test PASS (184913 files);
-  payload CRC 184913/184913; entry policy PASS; `/api/app/version` returns the
-  expected pair.
-- New installer: `4 200 299 946` bytes, SHA256
-  `4d28a29ec85a48ebc923d3bd5d035d18cea52c63d0eb2b80f45461a970686023`,
-  payload `2cc723e4…`.
-- New outer ZIP: `4 239 023 916` bytes, SHA256
-  `1fb25b9169c9b546dd855898d678685147317114c003388d5476a68843fb29af`.
-- `PACKAGE-STATUS.json` records `repair_17`; previous installer retained at
-  `previous/DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe`.
-- Limitation: the compiled C# installer wrapper still prints the old
-  `2026.10.19` label in its self-test banner; payload manifest, filename,
-  package status and runtime About endpoint are r11.6.9.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-17 — Mastery quiz lead-in is card-owned (r11.6.10)
-
-- Symptom: a quiz turn still exposed planning prose before the card and a
-  lead-in after it. The wording (`The learner got ... Next: due_reviews`, `Now
-  pose`, `Good choice`, `Let me review`, `Options ... Correct A`, `Lead-in one
-  line`) did not match the fixed marker table, so the sanitizer missed it.
-- Change:
-  - `mastery_quiz` accepts an optional `lead_in`: at most 500 characters,
-    inline prose only; invalid values reject the call and ask the model to fix it.
-  - `lead_in` is stored on `PendingQuestion` and the question card; an
-    `already_pending` call keeps the original card and lead-in.
-  - New cards carry `lead_in_version: 1`; missing lead-in falls back to
-    `先复习这一项。` / “Let's review this one.”, while old cards stay silent.
-  - Entire mastery turns buffer assistant text. If a quiz card is posted, the
-    buffer is discarded; the card alone carries `lead_in`. If the quiz call
-    fails, the buffer and the error are shown.
-  - The playbook and tool description require teaching and quizzing to be
-    separate turns, with no free prose in a quiz turn.
-- Files: `integration/harness_turn.py`, `capabilities/mastery/tools.py`,
-  `learning/models.py`, `learning/question_card.py`,
-  `components/chat/home/MasteryQuestionCard.tsx`,
-  `lib/mastery-question.ts`, prompt copies and `tests/r11/test_mastery_lead_in.py`.
-- Verification: lead-in validation tests 3/3; version script PASS (6 files);
-  frontend build PASS (47 pages); installer self-test PASS (184913 files);
-  payload CRC 184913/184913; entry policy PASS; About endpoint returns
-  `{"deepsteam_version":"2026.11.17-r11.6.10-settings","engine_version":"1.6.14"}`.
-- New installer: `4 221 063 084` bytes, SHA256
-  `0c36b0b57d7df09362f838aa6cf1e29952e44f383b45980dc3e890d29ef5a0b3`,
-  payload `178b4922…`.
-- New outer ZIP: `4 259 787 650` bytes, SHA256
-  `2dde2bf6efd1023706d0a320328747036a302af7641f78cbd9d7768cab4e8914`.
-- `PACKAGE-STATUS.json` records `repair_18`; previous r11.6.9 installer is in
-  `previous/`.
-- Limitation: whole-turn buffering delays mastery teaching text to turn end;
-  old cards without `lead_in_version` remain silent; the compiled wrapper
-  self-test banner still uses the legacy label.
-- GitHub publication and Release asset replacement remain pending.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-## 2026-11-17 — Workspace source grounding before mastery teaching (r11.6.11)
-
-- Symptom: the tutor taught chapter 12 physical chemistry from memory, then admitted
-  after the learner challenged it that it had not opened the chapter. The path had
-  no selected materials and the mastery loop left reading to the model.
-- Change:
-  - Before every mastery turn, retrieve the current objective from the workspace:
-    Markdown/TXT plus PDF/Office/EPUB/HTML through the shared document extractor.
-  - Split by headings or bounded chunks; rank by objective/module terms and file
-    names; inject up to 8 located excerpts (about 10k chars) as a
-    `[Workspace Source]` system block.
-  - Cache parsed chunks by file path + mtime + size; never reload unchanged files.
-  - The adapter appends one source footer at the end; no inline citations. Missing
-    matches are labelled as general knowledge; unreadable files are named.
-  - The prompt treats source text as OCR: correct obvious typos, flag uncertain
-    numbers/formulas/terms, and never write a source block itself.
-- Files: `integration/harness_turn.py`, `learning/source_grounding.py`,
-  mastery prompts, `tests/r11/test_lead_in...` (existing suite).
-- Verification: source query for chapter 12 returned 8 located excerpts; version
-  check PASS; installer self-test PASS (184913 files); CRC 184913/184913; policy PASS;
-  About endpoint returns r11.6.11.
-- New installer: `4 230 856 590` bytes, SHA256
-  `e81f5c7f9ecae3cc63bd036dbb07c7baf589a4ca8d716eded8d1cfbf76954471`.
-- New outer ZIP: `4 269 581 826` bytes, SHA256
-  `db0e084a8d0d01a6318747fd3a811915ba690455b6615535c16480e180eb02db`.
-- `PACKAGE-STATUS.json` records `repair_19`; previous r11.6.10 installer is in
-  `previous/`.
-- Limitation: keyword retrieval, not embeddings; first parse of huge PDFs can be slow;
-  the compiled wrapper self-test banner still prints the legacy label.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-17 — Structured teaching restores the automatic quiz cadence (r11.6.12)
-
-- Symptom: after r11.6.10, a quiz turn discarded all free prose, so the previous
-  "teach then automatically quiz" flow became "teach-only, wait for the learner to
-  ask for a question" or "card-only".
-- Change:
-  - mastery_quiz accepts optional 	eaching_text (Markdown, <=20,000 chars).
-  - Card order is `teaching_text -> source footer -> lead_in -> card`.
-  - 	eaching_text containing planning markers is rejected; free assistant prose
-    is still discarded on quiz turns, so planning cannot leak.
-  - The adapter injects the retrieved source footer into the card metadata.
-  - Playbook and tool description require the structured teaching + lead_in call.
-  - Old cards without 	eaching_text remain unchanged.
-- Files: `integration/harness_turn.py`, mastery tools/loop/models/question_card,
-  frontend card/parser, prompts, tests.
-- Verification: teaching_text validation PASS; frontend build PASS (47 pages);
-  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS; About
-  endpoint returns r11.6.12.
-- New installer: `4 251 646 617` bytes, SHA256
-  `cd5263e0ebf0d79828fae277bf04714d869d08c1371e1aaef5231b157978cd4b`.
-- New outer ZIP: `4 290 372 342` bytes, SHA256
-  `8042457ea51a108901855f9a86c2c2f2e4c52244b0f06d3420cadf6a637ed36c`.
-- `PACKAGE-STATUS.json` records `repair_20`; previous r11.6.11 installer is
-  in `previous/`.
-- Limitation: a model that omits teaching_text still produces a card-only turn;
-  old cards have no teaching body; compiled wrapper self-test banner retains the
-  legacy label.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-17 — Teaching body leaves the quiz card frame (r11.6.13)
-
-- Symptom: r11.6.12 rendered `teaching_text` inside the mastery card container, so
-  the card's left rule and indent wrapped the whole lesson.
-- Change:
-  - Render `teaching_text` as normal full-width assistant prose above the card.
-  - Keep `source_footer` with the teaching body, outside the card.
-  - Leave `lead_in`, objective title, prompt, options and answer box unchanged.
-  - Render no empty wrapper when `teaching_text` is absent; old cards stay card-only.
-  - Normal paragraph spacing between the lesson and the card.
-- Verification: frontend build PASS (47 pages); version script PASS;
-  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS;
-  About endpoint returns r11.6.13.
-- New installer: `4 271 930 371` bytes, SHA256
-  `465fdd3b250c94f8edc422ce3495e1bcc0556da569c4d5ebcd3ff9b866476e83`.
-- New outer ZIP: `4 310 656 477` bytes, SHA256
-  `2bc9dfcf8a5b70da7dfc0f6ed527afe1db310a2175bcddb480125a9977e31e63`.
-- `PACKAGE-STATUS.json` records `repair_21`; previous r11.6.12 installer is in
-  `previous/`.
-- Limitation: visual confirmation is manual; compiled wrapper self-test banner
-  retains the legacy label.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-17 — Source footer follows the lesson, not the scheduled objective (r11.6.14)
-
-- Symptom: a lesson about the glycosidic bond showed enzyme-kinetics chapters as
-  its "教材依据", the same footer did not change with the lesson, and the block was
-  rendered inline as one line.
-- Change:
-  - Build the source footer from `teaching_text` itself, not the pre-read current
-    objective. Re-scan workspace sources with the lesson's terms, require at least
-    two distinct keyword hits plus lesson overlap, cap at eight excerpts/10k chars,
-    and otherwise say no matching source was found.
-  - If an existing pending card receives a new `teaching_text`, replace its
-    teaching/source fields while preserving the question and `lead_in`.
-  - Render the footer as a whitespace-preserving multi-line block.
-- Verification: a glycosidic lesson returned chapter 9 sugar excerpts instead of
-  chapter 7/8 enzyme chapters; frontend build PASS (47 pages); version check PASS;
-  installer self-test PASS (184913 files); CRC 184913/184913; policy PASS.
-- New installer: `4 292 603 975` bytes, SHA256
-  `458af545a8a94d4e1a9770acd1c0c6cb71e48c1e7975b4ff09194b4f63df3225`.
-- New outer ZIP: `4 331 330 658` bytes, SHA256
-  `c2034090bf5c4f65ee435904d52d4ce23e3c96efab27d20aa9adf146c2c54b23`.
-- `PACKAGE-STATUS.json` records `repair_22`; previous r11.6.13 installer is in
-  `previous/`.
-- Limitation: keyword matching, not embeddings; first scan of large PDFs can be
-  slow; historical pending records are updated in memory for display only;
-  compiled wrapper self-test banner retains the legacy label.
-- GitHub publication and Release asset replacement remain pending.
-
-## 2026-11-17 — OCR term warnings and 4GB installer recovery (r11.6.15)
-
-- Added per-subject glossary storage, known OCR confusions plus edit-distance-1
-  near-term detection, and a warning block above mastery cards with
-  use-correct/keep/ignore actions and a persistence endpoint.
-- Installer recovery: the 4.31GB r11.6.15 image was rejected by Windows even
-  after an x64 wrapper rebuild. Rebuilt the payload ZIP from the verified
-  r11.6.14 payload, removed source maps, the TypeScript compiler and cytoscape
-  demos, updated the manifest rows, and attached it to the 64-bit wrapper.
-- Final installer: 3,822,341,755 bytes; entries 161,943; self-test PASS,
-  CRC 161,943/161,943, entry policy PASS. About endpoint reports r11.6.15.
-- Limitation: compiled wrapper self-test banner still prints its legacy
-  version string; visual confirmation remains manual.
-
-## 2026-11-17 — Structured mastery explanation cards (r11.6.16)
-
-- Added mastery_explain with prompt/focus validation, registered it in builtin specs, added MasteryExplainCard and segment handling, and suppressed free assistant prose on every mastery turn.
-- Card submit sends the answer as a normal user message; the next turn uses mastery_assess.
-- Installer rebuilt at 3,849,426,656 bytes; self-test PASS, CRC 161,943/161,943, policy PASS; About reports r11.6.16.
-- Limitation: explanation card source footer is supported by the card but the tool does not yet emit source_footer; self-test banner remains legacy.
-
-## 2026-11-18 - Hide explanation scoring points until submit (r11.6.17)
-
-- MasteryExplainCard hides the focus rubric until the learner submits; afterward it appears as "Scoring points".
-- Installer r11.6.17: 3,868,109,954 bytes; 161,943 entries; self-test PASS, CRC 161,943/161,943, policy PASS; About reports r11.6.17.
-- Limitation: mastery_explain still does not emit source_footer; the compiled wrapper self-test banner remains legacy.
+# DeepSteam 変更履歴
+
+プログラムの変更やパッケージの再構築を公開する際は、変更内容、確認範囲、配布物を記録してください。個人の教材、認証情報、端末固有の設定は記載しません。
+
+## 2026年12月21日　二つの開発ラインの統合と会話の安定化（r11.7）
+
+- `main`（習熟度学習の強化）とデスクトップ版のブランチを統合しました。`integration/harness_turn.py` では両方の機能を残し、利用量の二重計上を防いでいます。
+- モデルの失敗時の自動再試行と、拒否されたリクエストの修復送信を追加しました（`services/llm/turn_recovery.py`）。
+- 出題カードの形式違反が続いた場合に、サーバー側でカードを補うようにしました。
+- 接続の切断、応答開始の停止、アプリ終了後の再開で会話が止まらないようにし、学習者にエラーを表示しないようにしました（ADR 0016）。
+- 確認：新しい自動テスト 135 件以上が合格。統合前の `main` とデスクトップ版のどちらにもなかった失敗は増えていません。インストール済みのアプリと実モデルでの確認、インストーラーの再構築は未実施です。
+
+## 2026年12月21日　デスクトップ版の更新
+
+- 会話の再生成、接続の復旧、複数画面からの応答と処理の中止を修正しました。
+- 作業スペースごとの操作確認、バックグラウンド処理、生成ファイルの再取得を改善しました。
+- 読書資料の更新、動画の認証状態と字幕の取り込みを修正しました。
+- 公開文書を日本語で整備し、ソースの照合手順を更新しました。アプリ内の多言語対応は維持しています。
+- 公開対象はソースコードと関連資料です。詳しくは[今回の更新](RELEASE.md)をご覧ください。
+
+## 2026年10月31日　r11.6.8 の公開
+
+ソースの公開時に 11,973 ファイルを照合しました。インストーラーは三つに分割し、結合用スクリプト、照合用のハッシュ値、ソース一式とともに配布しました。
+
+## 2026年10月30日　復習後の誤答記録とパッケージの更新
+
+問題の識別子が変わっても、同じ学習目標の復習に独力で正解した場合は、それ以前の未解消の誤答を解消済みにします。ヒントを使った回答や通常の演習で、別の問題の誤答が消えることはありません。
+
+当時の検証では、独力での復習後に該当する未解消の誤答が 2 件から 0 件になり、ヒントを使った場合は 2 件とも残りました。インストーラーの自己検査と全 184,913 ファイルの CRC 検査も完了しました。これらは当時の配布物に対する結果です。
+
+## 2026年10月28日　アーカイブ済みの作業スペースの整理
+
+アーカイブ済みの作業スペースにある資料、コレクション、書籍を、作業スペースを復元せずに共通のライブラリから削除できるようにしました。新規作成、アップロード、読書位置の変更などは引き続き制限されます。テスト用の作業スペースでそれぞれの削除を確認しました。
+
+## 2026年11月1日　習熟度の採点で空だった返答に表示用の文を追加
+
+- 症状：一部の習熟度学習のターンで、学習者が回答した後に空の “completed” ブロックが表示されました。問題カードと採点は正しかったものの、アシスタントの文は表示されませんでした。
+- 原因：Harness のタスクは `result: ""` で完了していました。アシスタントの元のメッセージには `reasoning` ブロック（1123 文字）だけがあり、`text` ブロックはなく、`stopReason` は `stop` でした。アダプターは空の最終回答を正しく保存していました。対象の復習セッションでは、`mastery_grade` のターン 6 件のうち 3 件が空でした。`mastery_quiz` のターンは、問題が専用のカードに表示されるため、意図的に文を持たない場合があります。
+- 変更：`integration/harness_turn.py` は、構造化された `mastery_grade` のペイロードを保持するようになりました。モデルが採点済みのターンを表示用の文なしで終えた場合は、短い決まった代替文を出力します。内容は、回答が正しかったかどうか、学習目標を習得したかどうか、そして次の学習目標がある場合はその目標です。モデルの追加の呼び出しや、採点の繰り返しは行いません。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 5 件が合格しました。代替文には、問題が起きたターンの実際の採点ペイロードを使っています。インストール済みの DeepSteam の実行環境は、修正を適用して再起動しました。
+- 範囲：この修正で対処するのは、空の `mastery_grade` の返答です。空の `mastery_quiz` のターンは、カードだけのターンとして引き続き有効であり、フロントエンドが非表示にするまでは空の完了ブロックとして表示される場合があります。
+- 公開の状況：ソースの変更はローカルでコミット済みです。セキュリティの整理の際に GitHub の OAuth 許可が取り消されたため、GitHub への push と、インストーラーおよび Release の再アップロードは保留中です。
+
+## 2026年11月1日　完了した回答の末尾が欠けないように修正
+
+- 症状：ターンは完了と表示され、保存されたタスクの結果には問題の残りの部分もあったにもかかわらず、回答が文の途中で止まりました（例：“② 把 T→R 的分子
+  链接” の箇所）。
+- 原因：Harness のタスクの結果には 4406 文字の完全な回答が含まれていましたが、ストリーミングされたアシスタントの内容は 4261 文字だけでした。最後の `assistant/message` がタスクの確定中に届いたため、`task.result` には末尾が含まれていた一方、画面へのストリームは最後の 145 文字の差分を受け取りませんでした。これは完了処理とポーリングの競合であり、モデルによる打ち切りでもデータベースの上限でもありません。
+- 変更：最後に表示したストリームを記録し、タスクの完了後に、`task.result` にはあってストリーミングされた文にはない末尾の部分だけを出力します。先頭部分が異なる場合、この補助処理は推測をしないため、表示済みの内容を重複させたり置き換えたりすることはありません。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 8 件が合格しました。実際の 4406/4261 の事例で、補助処理が欠けていた 145 文字の末尾をちょうど返すことも確認しています。インストール済みの DeepSteam の実行環境は、修正を適用して再起動しました。
+- 範囲：ストリーミングされたチャットのメッセージから末尾が欠ける問題を修正します。最終回答の生成方法は変更しません。
+- 公開の状況：ソースはローカルでコミットしただけです。GitHub への push と、インストーラーおよび Release の再アップロードは保留中です。
+
+## 2026年11月1日　チャットの修正を含めてローカルのインストーラーを再構築
+
+- 単一ファイルのインストーラーのペイロードにある `integration/harness_turn.py` を置き換え、`installer/payload-manifest.json` を再生成しました。
+- インストーラーの自己検査：PASS、184913 ファイル。
+- ペイロード全体の CRC：184913/184913 が合格。
+- 入口の方針の検査（entry policy gate）：PASS。
+- 新しいインストーラー：`4 060 991 339` バイト、SHA256 `1c70427dd80300c83c7e5e70d9bb09527223f02ba72b7fe1faa6e3737ab5c27f`、ペイロード `d0908a33…`。
+- 新しい外側の ZIP：`DeepSteam-r11.6.8-settings-x64.zip`、`4 099 707 963` バイト、SHA256 `ca85531c493394741bdafce084d53d839f16a1abe78498b8222cb9b0b67934ed`。
+- `PACKAGE-STATUS.json` に `repair_6` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 公開済みの GitHub Release には、以前のインストーラーのファイルが残っています。GitHub の認可が復旧するまで、再アップロードは保留中です。
+
+## 2026年11月2日　資料が選ばれていないとき、習熟度学習のチューターが作業スペースの資料を探すように修正
+
+- 症状：作業スペースには `338生物化学考纲.md` や教科書の各章を含む 38 個のファイルがあったにもかかわらず、生化学の習熟度の学習経路が一般的な知識から教えていました。学習者は、チューターがそれらの資料を読むことを期待していました。
+- 原因：学習経路の `mastery_topic_sources` には `goal` の行が一つだけあり、**ファイルの資料は 0 件**でした。`source_index` と `[Topic Materials]` の一覧は空でした。作業スペースのツール（`workspace_list`、`workspace_search`、`workspace_read`、`workspace_document_read`）は組み込まれていましたが、習熟度学習の進め方の指示（playbook）は、明示的に選ばれたトピックの資料についてしか説明しておらず、一覧が空のときに作業スペースを検索するようチューターに伝えていませんでした。そのため、資料を自動で見つけると約束する画面の文言が、プロンプトの動作より先行していました。
+- 変更：習熟度学習の playbook に、両方の言語で次の規則を追加しました。
+  - `[Topic Materials]` がない、または空の場合は、現在の学習目標について `workspace_list` / `workspace_search` を呼び出します。
+  - 関連するファイルを `workspace_document_read` または `workspace_read` で読みます。
+  - 何を読んだかを示し、それに基づいて授業を行います。
+  - 関連するものがない場合はそのことを伝え、そのときに限って一般的な知識に切り替えます。
+  - 作業スペースにすでにあるファイルのアップロードを学習者に求めることはしません。
+- ファイル：`runtime/deeptutor-packages/.../mastery/prompts/{en,zh}/mastery_loop.yaml`、対応する site-packages のコピー、`tests/r11/test_mastery_workspace_discovery_prompt.py`。
+- 確認：プロンプトの回帰テストが en/zh の両方で合格しました。インストーラーの自己検査は PASS（184913 ファイル）、ペイロード全体の CRC は 184913/184913、入口の方針は PASS です。
+- 新しいインストーラー：`4 070 761 304` バイト、SHA256 `0b41d33ce0096bbc3879e5190964995986360b7e8c7afee35bdd7bea93125cff`、ペイロード `7290adce…`。
+- 新しい外側の ZIP：`4 109 478 747` バイト、SHA256 `a55b05cccc546ed2435897e33efacfcd4085b750bba7ed13845ba29e584e5966`。
+- `PACKAGE-STATUS.json` に `repair_7` を記録し、`SHA256SUMS.txt` を再生成しました。
+- インストール済みのアプリは、新しい playbook を適用して再起動しました。GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月2日　復習のセッションを再利用し、空の下書きを非表示に
+
+- 症状：一つの習熟度学習のトピックに 8 件の会話が表示され、そのうち 4 件はほぼ同じ “我们来复习一下我已经学过的内容…” の会話で、さらにメッセージが一つだけの “New conversation” の下書きもありました。
+- 原因：`startReview` は最初のプロンプトを設定したうえで、セッション ID を持たない経路 `masterySessionRoute(pathId, "review")` へ移動していました。そのため `useMasteryStudySession` はクリックのたびに `newSession(...)` を呼び出していました。セッションの一覧には、放棄された下書きを含め、学習経路に結び付いたすべての会話が表示され、タイトルは同じ最初の一文から作られていました。
+- 変更：
+  - フロントエンドの `startReview` は、アーカイブされていない最新の復習セッション（`mastery_session_mode === "review"`、`message_count > 0`）を再利用し、該当するものがない場合にだけ新しい復習の会話を作成するようになりました。
+  - `topic_sessions` は `mastery_session_mode` を公開し、メッセージが一つだけの `New conversation` / `新对话` の下書きを、回答待ちの質問も実行中のターンもない場合に非表示にします。下書き自体は残り、履歴から省かれるだけです。
+  - `TopicSession` の型に `mastery_session_mode` を含めました。
+- ファイル：習熟度学習の `page.tsx`、`lib/learning-api.ts`、`deeptutor/learning/navigation.py`（実行環境の二つのコピーとソース）。
+- フロントエンドのビルド：Next 16.2.3、ビルド ID `f1LvkMtQlu4ltJ2YYn4HB`、node_modules 以外のファイル 1433 個、515 個を置き換え、3 個を削除。`server.js` は 8016 バイトで、確認済みの画像キャッシュの方針が含まれています。
+- 確認：フロントエンドの型検査とビルドが合格しました（静的ページ 47 件）。ビルドした 1433 個のファイルすべてが、再生成したペイロードの一覧と一致しました。インストーラーの自己検査は PASS（184913 ファイル）、ペイロード全体の CRC は 184913/184913、入口の方針は PASS、再起動後のバックエンドは HTTP 200、フロントエンドは HTTP 307 でした。
+- 新しいインストーラー：`4 081 581 585` バイト、SHA256 `afa791e8955e0474a5d1a6ece531e15c8bd62885c0590df9df35b7306d63919d`、ペイロード `7ecce364…`。
+- 新しい外側の ZIP：`4 120 299 705` バイト、SHA256 `a689b0b9e0daf07b09cb15575fb7f5cbd2d912b2df5ff99a24eb188e64973c51`。
+- `PACKAGE-STATUS.json` に `repair_8` を記録し、`SHA256SUMS.txt` を再生成しました。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+### 最終的なパッケージの修正
+
+- 最初の `repair_8` のパッケージでは、インストール済みの実行環境は新しくなっていたにもかかわらず、インストーラーの中に 13512 バイトの古い `navigation.py` が残っていました。`repair_9` では、パッケージ内の二つのコピーを 14317 バイトの版に置き換え、一覧を再生成しました。
+- 最終的なインストーラー：`4 091 322 776` バイト、SHA256 `e2619fafe73c77b9ea172fc206f4118ff3a2f7379bc77e6c8343a8ab4de56304`、ペイロード `1f89f145…`。
+- 最終的な外側の ZIP：`4 130 041 353` バイト、SHA256 `da29693edc28539189efe6bc1312351a840d7ab010d82d6c1270566c60f9b866`。
+- 最終確認：インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS です。パッケージ内の `navigation.py` の二つの行と、フロントエンドの 1433 個のファイルすべてが、展開した一覧と一致しました。
+- `PACKAGE-STATUS.json` に `repair_9` を記録し、`SHA256SUMS.txt` を再生成しました。
+
+## 2026年11月3日　カードへの回答のターンで空のアシスタントメッセージを保存しないように修正
+
+- 症状：習熟度学習の問題カードに回答した後、画面には未加工の “Mastery Grade” のツールの結果（ときには次の quiz のカードも）だけが表示され、アシスタントの文がありませんでした。完了したいくつかのターンでは `messages.content = ''` でした（確認した ID は 228、234、238、240、248）。
+- 原因：カードへの回答は、チューターの最初のトークンより**前に**実行部によって採点されます（`_grade_submitted_card_answer`）。この判定は `mastery_grade` のツールの結果として出力され、`context.metadata['mastery_card_grade']` に保存されますが、`_dispatch_tool_calls` を通ることはありません。そのため、空の最終回答に対する代替処理には読み取るべき `last_mastery_grade` がなく、最後の `content` イベントは空になり、ターンは空のまま保存されていました。
+- 変更：採点済みのカードへの回答でターンが始まる場合は、`context.metadata['mastery_card_grade']` から `entry['last_mastery_grade']` の初期値を設定します。ペイロードそのものと、入れ子になった `{'mastery_grade': payload}` のどちらも受け付けます。これにより、既存の代替処理が、ツールの結果だけを残す代わりに短い表示用の文を書き込みます。
+- ファイル：`integration/harness_turn.py`。パッケージ化したインストーラーの該当エントリと一覧。
+- 確認：実際のターン `turn_1793712455790_a03b55e712` の採点ペイロードから、43 文字の表示用の文が作られました。インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 101 066 254` バイト、SHA256 `872f104bd0f39eaeb3a3d18354709af42893784f2538104c1dc4efaabfc03f48`、ペイロード `58f4def5…`。
+- 新しい外側の ZIP：`4 139 785 404` バイト、SHA256 `b62e1c00ab42314ffdb1157b048cac990aad88c181a835e3d1d94af7ee7dea27`。
+- `PACKAGE-STATUS.json` に `repair_10` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 過去の空のメッセージは書き換えていません。修正はこれ以降のカードへの回答のターンに適用されます。一回限りの補完処理は別途追加できます。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月3日　リポジトリの除外規則を強化
+
+- `.gitignore` に `*.db`、`**/.deeptutor/`、`*.log` の三つのパターンを追加しました。これにより、単独の SQLite データベース、習熟度学習の実行時の状態、散在するログファイルについて残っていた抜けを塞ぎます。
+- 変更後に追跡対象ファイルの監査を再実行しました。追跡対象は 11,978 ファイルで、ルートの `runtime/`、`data/`、`logs/`、`cache/`、`.env`、`node_modules`、`.next`、`.dsh`、`harness-state`、SQLite/DB ファイル、`credentials.json`/`auth.json`/`deepsteam-storage.json`、Cookie、`control-token`、`.pyc`、`.pfx`、`.p12`、`.deeptutor`、`*.log` に一致するものは 0 件でした。
+- 新しい規則は、ルートと入れ子の `*.db`、`*.log`、`.deeptutor/` のパスについて `git check-ignore` で確認しました。
+- 追跡対象のファイルの削除や書き換えは行っていません。予防のための変更だけです。
+
+## 2026年11月5日　資料を読んだ後に黙ってしまうターンで、表示用の続きを一度だけ生成
+
+- 症状：微生物学のチューターが “你问的是「微生物的五大共性及其推论」。
+  这道题我先读准教材原文，再讲解。第六章之前的内容在第四章开头。” と答えた後、教科書を正常に読めていたにもかかわらず、そこで止まりました。
+- 原因：このターンでは `周德庆《微生物学教程》（第4版）.md` に対して `read` を呼び出していました（577–661 行目、5973 文字）。次のアシスタントのメッセージには推論（4971 文字）だけがあり、文もツールの呼び出しもありませんでした。タスクは 50 文字の前置きを結果として完了しました。結果が空ではなかったため、空の最終回答に対する代替処理は動作しませんでした。これは空の採点ターンで見られた、推論だけの最終メッセージという失敗と同じものですが、今回は空でない前置きの陰に隠れていました。
+- 変更：最後のツールの結果と、その後のアシスタントのメッセージが表示用の文を生成したかどうかを記録します。読み取り系のツール（`read`、`grep`、`glob`、`workspace_read/search/list`、`workspace_document_read/prepare`）の後に文がない、または推論だけのメッセージが続いた場合は、完全な回答を求める続きの生成を一度だけ実行します。その再試行のために監視の状態をリセットします。再試行も失敗した場合は、前置きだけを残すのではなく、中断したことを明示する注記を追加します。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 13/13 が合格しました。read＋空、read＋メッセージなし、read＋文あり、終了時の quiz、各言語に対応した続きのプロンプトを含みます。インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 110 810 761` バイト、SHA256 `35307872460a0b7c65212e068465a9dbdbbcc73fbe51f0c9354ec2a662372633`、ペイロード `11b8ff06…`。
+- 新しい外側の ZIP：`4 149 530 672` バイト、SHA256 `b0229579e92075556a468209d6a6bcaef0fc42458437c8bbd86d90e7523a6b3c`。
+- `PACKAGE-STATUS.json` に `repair_11` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 制約：続きの生成は一回だけです。合成した追加のプロンプトは Harness のセッション内にあり、DeepTutor の利用者メッセージとしては表示されません。すでに途中で切れている既存の履歴は書き換えません。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月6日　空の回答のターンで続きを一度だけ生成
+
+- 症状：214 文字の習熟度学習の回答に対して、**内容が空**のアシスタントメッセージが返されてターンが完了し、ツールのカードも、表示される返答も一切ありませんでした。
+- 原因：`turn_1793956528686_2f29811cf5` / メッセージ `272` には、session/progress/empty-content/result/done のイベントしかありませんでした。`mastery_grade` のペイロードも読み取り系のツールもなかったため、採点の代替処理も読み取りの監視も適用されませんでした。モデルは空の最終応答を返していました。
+- 変更：結果が空で、採点ペイロードも終了時の上書きもないままタスクが完了した場合は、表示用の回答を求める続きの生成を一度だけ実行します（学習者のメッセージが回答である場合は、先に採点することも求めます）。再試行でも何も生成されなかった場合は、空のアシスタントメッセージを保存する代わりに、“no visible answer” であることを明示する注記を追加します。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 14/14 が合格しました（各言語に対応した空の最終回答用のプロンプトと注記を含みます）。インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 120 555 598` バイト、SHA256 `307ec069a1284dd451c86cc95f399ca32030b0328fb79e630e97156bf529321f`、ペイロード `e5546175…`。
+- 新しい外側の ZIP：`4 159 276 034` バイト、SHA256 `c62ad7ca30271bbb6e27bd2e764e19113a5dba9e79ed33a1398bbebabc3e1025`。
+- `PACKAGE-STATUS.json` に `repair_12` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 制約：続きの生成は一回だけです。既存の空のメッセージ `272` は書き換えません。合成した追加のプロンプトは Harness のセッションにあり、DeepTutor の会話の記録には含まれません。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月6日　回答待ちの問題が自身のカードのタイトルを保つように修正
+
+- 症状：“烈性噬菌体的繁殖五步与一步生长曲线” を扱うと告げた復習で、その授業の名前をタイトルにしたカードに、以前の “六大营养要素及
+  其功能” の問題が表示されました。学習者はその古い問題に一度も回答していませんでした。
+- 原因：栄養の問題 `588f43de106b4d52adc5e99ca67cdb40` はまだ `awaiting_input` でした。新しい `mastery_quiz` の呼び出しはファージの `m2_kp1` を要求しましたが、`register_question` は既存の `m3_kp0` のやり取り（`status: already_pending`）を返し、新しいパラメーターを無視しました。`build_question_card` は、タイトルには**新しい**リクエストの `kp.name` を使い、本文は**古い**回答待ちの問題から取ったため、食い違いが生じました。さらにモデルは、未回答のカードを示す代わりに、新しい授業を告げていました。
+- 変更：
+  - エンジンが回答待ちの問題を再び提示する場合は、その問題自身の知識ポイントからカードのタイトルを作ります。
+  - `already_pending` の結果は、その学習目標を明示し、新しい授業だと告げないよう明確に伝えるようになりました。
+  - 習熟度学習の playbook では、新しい学習目標を告げたり `mastery_quiz` を呼び出したりする前に、`mastery_status.pending_interaction` を確認することを必須にしました。先に回答待ちの問題に回答するか、スキップします。
+- ファイル：`capabilities/mastery/tools.py`、`capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml`（実行環境の二つのコピーとソース）。
+- 確認：Python のコンパイルは PASS、プロンプトの YAML の解析は PASS、インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 130 392 428` バイト、SHA256 `66254946ce2b9cfbdb70715d5c97faf898202b4e744a2f05433f7f12ecce4114`、ペイロード `f79f0acd…`。
+- 新しい外側の ZIP：`4 169 113 632` バイト、SHA256 `65b9710367bfa2d45693b9143dbab4f17b423c2c9fc1ffa0171d173d7b4f6fa2`。
+- `PACKAGE-STATUS.json` に `repair_13` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 既存の栄養の問題は、設計どおり、回答またはスキップされるまで回答待ちのままです。この修正により、次に提示されるときには正しいタイトルが付き、チューターには別の授業だと告げないよう指示されます。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月14日　コンテキストの圧縮内容を会話の記録に出さないように修正
+
+- 症状：習熟度学習の quiz のカードの後、5984 文字の内部のチェックポイント（“Primary Request and Intent”、“Key Technical Concepts”、“Files and Code”、“Next Step”、…）が、チューターの回答であるかのようにチャットに表示されました。
+- 原因：Harness が長いセッションを自動で圧縮し、`compaction/start`、`compaction/summary`、`compaction/end` を出力していました（`compactionId 6cad43ec…`、ターン 37）。アダプターは要約の文を通常のアシスタントの内容としてストリーミングし、メッセージ `454` として保存していました。タスクの最終結果は空でした。
+- 変更：`integration/harness_turn.py` は、圧縮のイベントを記録し、`emit_text` で要約の形をした文を破棄し、要約になっている最終結果を消去し、圧縮だけのターンでは空の回答に対する注記を出さないようになりました。Harness の内部では引き続き圧縮を利用できます。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 16/16 が合格しました。圧縮の要約の検出と、通常の授業の文を含みます。インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 140 137 703` バイト、SHA256 `b636f13de80cf58e703685e53c3bd6b08a533619264ee000c1cf9649502359ad`、ペイロード `642c5c1e…`。
+- 新しい外側の ZIP：`4 178 859 521` バイト、SHA256 `9aad3b81eed42a48dbd7dcf2967f9c05b5c6dd59e0a4314afe3c704d2b63fea6`。
+- `PACKAGE-STATUS.json` に `repair_14` を記録し、`SHA256SUMS.txt` を再生成しました。
+- すでに保存された要約のメッセージ `454` は書き換えていません。以降の圧縮のターンでは何も表示しません。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月14日　習熟度学習の計画メモを表示用の文に出さないように修正
+
+- 症状：習熟度学習の quiz の前に、チューターが自分の計画メモを表示用の回答として書いていました（`due_reviews 3. Next: m1_kp5 ... Ask a discriminating card`、`Good item: ...`、`Ask: ... Correct A.`、`Pose.`）。
+- 原因：これは隠れた推論ではありませんでした。Harness のターン 48 / メッセージ `476` には、354 文字の計画メモからなる **text ブロック**があり、その後に `mastery_quiz` の呼び出しが続いていました。モデルが下書きのメモを表示用のチャンネルに書いていたのです。
+- 変更：
+  - `integration/harness_turn.py` に、習熟度学習専用の計画メモの除去処理を追加しました。
+  - 行頭の決まった目印に一致させます：`due_reviews`、`Next: m...`、`Ask a discriminating card`、`Good item:`、`Ask: ... Correct`、`Pose.`、`Mastery ... need ...`、`One more`。
+  - 除去される前に計画メモが一瞬表示されないよう、行単位でバッファーします。
+  - `Pose.` はラベルだけを取り除き、その後に続く授業の文は残します。そのほかの目印は計画メモの行を取り除きます。
+  - 計画メモしか残らない場合は、quiz のカードがあれば `先复习这一项。` を、カードがなければ `我们继续。` を表示します。
+  - 習熟度学習の playbook と `mastery_quiz` のツールの説明に、表示用の文についての規則を追加しました。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`、`capabilities/mastery/tools.py`、`capabilities/mastery/prompts/{en,zh}/mastery_loop.yaml`（実行環境のコピーとソース）。
+- 確認：対象を絞ったテスト 21/21 が合格しました。Python のコンパイルは PASS、プロンプトの YAML の解析は PASS、インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 149 991 066` バイト、SHA256 `6db506eee459d0a4f858d95918c41ef9174f0ef702c01ab0b73c18e9c3494333`、ペイロード `530a6c2e…`。
+- 新しい外側の ZIP：`4 188 713 689` バイト、SHA256 `cb2c213080eeff06c17c6d5a96a9da65ff5eaea4a41b278249662af92382ae30`。
+- `PACKAGE-STATUS.json` に `repair_15` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 目印の表は意図的に狭くしています。新しい言い回しは引き続き漏れる可能性があります。既存のメッセージ `476` は書き換えていません。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月14日　繰り返された圧縮の要約を取り除き、授業の部分を残すように修正
+
+- 症状：4098 文字の返答が `Primary Request and
+  Intent` のチェックポイント全体で始まり、その後に実際の DNA の授業が続いていました。`repair_14` の後、圧縮の要約が現れたのはこれが二度目でした。
+- 原因：Harness は圧縮の要約を**利用者のメッセージ**として挿入していました（セッションの行は `compaction/start`、`compaction/summary`、`user/message`、`compaction/end`）。モデルはその要約を表示用の文の先頭で繰り返し、その後で授業を行っていました。チャンクごとの検出処理が見たのは 30 文字の `## Primary Request and Intent` の断片だけで、分類に必要なだけの目印がありませんでした。
+- 変更：
+  - `compaction/summary` から要約の文を取得します。
+  - その要約と完全に一致する部分を、アシスタントの文の先頭から取り除きます。累積的に送られるストリームのチャンクも対象です。
+  - ストリームが要約の先頭部分の途中である間は出力を保留し、授業の残りの部分は保持します。
+  - タスクの最終結果にも同じ除去を適用します。
+- ファイル：`integration/harness_turn.py`、`tests/r11/test_harness_turn_fallback.py`。
+- 確認：対象を絞ったテスト 24/24 が合格しました。繰り返された要約、先頭部分の途中、通常の文、計画メモの目印、圧縮時の代替処理を含みます。インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、インストール済みの一覧の該当エントリも一致しました。
+- 新しいインストーラー：`4 159 737 995` バイト、SHA256 `adbec2ecfd72601acb7347a13c920783412c83bba5ff922b459ce6c6dcfc5def`、ペイロード `4af0bb5c…`。
+- 新しい外側の ZIP：`4 198 461 212` バイト、SHA256 `f2b4a02e83de967a0c9b92f1f66e6405ccb470f61d3cf65d00f912b5c16295b8`。
+- `PACKAGE-STATUS.json` に `repair_16` を記録し、`SHA256SUMS.txt` を再生成しました。
+- 先頭の完全一致による除去は、モデルが挿入された要約をそのまま繰り返すことを前提としています。言い換えられた場合は、以前の見出しによる除去に頼ることになります。既存のメッセージ `550` は書き換えていません。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月14日　DeepSteam r11.6.9 のバージョン管理と名称の変更
+
+- リリースの系列：`2026.11.14-r11.6.9-settings`。公開を再開した際の GitHub のタグは `r11.6.9-settings` になります。
+- `scripts/release_version.py` を追加しました。
+  - `RELEASE-IDENTITY.json` を正式な情報源とします。
+  - `--set` は `LOCAL-BUILD-INFO.json`、`PACKAGE-STATUS.json`、`DISTRIBUTION-INFO.json` とインストール済みのコピーを同期します。
+  - `--check` は一つでも不一致があれば失敗します。`--next` は次のパッチ番号を計算します。
+- 名称の変更：
+  - 利用者に表示される各言語の文字列を DeepTutor から DeepSteam に変更しました。
+  - About のページに `DeepSteam version` と `DeepSteam engine version` を別々に表示するようにしました。
+  - `{"deepsteam_version":"2026.11.14-r11.6.9-settings","engine_version":"1.6.14"}` を返す `GET /api/app/version` を追加しました。
+  - README と RELEASE の製品名を変更しました。上流へのリンク、LICENSE、著作権表示、ソースの出所は維持しています。
+- ビルド：Next 16.2.3、静的ページ 47 件。フロントエンドのペイロードは 1433 ファイルで、518 個を置き換え、6 個を削除しました。画像キャッシュの方針が含まれています。
+- 確認：バージョンのスクリプトは PASS（6 ファイル）、自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS、`/api/app/version` は期待どおりの組み合わせを返します。
+- 新しいインストーラー：`4 200 299 946` バイト、SHA256 `4d28a29ec85a48ebc923d3bd5d035d18cea52c63d0eb2b80f45461a970686023`、ペイロード `2cc723e4…`。
+- 新しい外側の ZIP：`4 239 023 916` バイト、SHA256 `1fb25b9169c9b546dd855898d678685147317114c003388d5476a68843fb29af`。
+- `PACKAGE-STATUS.json` に `repair_17` を記録しました。以前のインストーラーは `previous/DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe` に保存しています。
+- 制約：コンパイル済みの C# のインストーラーのラッパーは、自己検査の見出しに古い `2026.10.19` のラベルを引き続き表示します。ペイロードの一覧、ファイル名、パッケージの状態、実行環境の About のエンドポイントは r11.6.9 です。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月17日　習熟度学習の quiz の導入文をカードが担当（r11.6.10）
+
+- 症状：quiz のターンで、カードの前に計画メモの文が、カードの後に導入文が、依然として表示されていました。その言い回し（`The learner got ... Next: due_reviews`、`Now
+  pose`、`Good choice`、`Let me review`、`Options ... Correct A`、`Lead-in one
+  line`）は目印の決まった表に一致しなかったため、除去処理が見逃していました。
+- 変更：
+  - `mastery_quiz` は任意の `lead_in` を受け付けます。500 文字以内で、行内の文だけです。不正な値の場合は呼び出しを拒否し、モデルに修正を求めます。
+  - `lead_in` は `PendingQuestion` と問題カードに保存されます。`already_pending` の呼び出しでは、元のカードと導入文を維持します。
+  - 新しいカードは `lead_in_version: 1` を持ちます。導入文がない場合は `先复习这一项。` / “Let's review this one.” を代わりに使い、古いカードは何も表示しません。
+  - 習熟度学習のターン全体で、アシスタントの文をバッファーします。quiz のカードが投稿された場合はバッファーを破棄し、`lead_in` はカードだけが持ちます。quiz の呼び出しが失敗した場合は、バッファーの内容とエラーを表示します。
+  - playbook とツールの説明では、授業と出題を別々のターンにし、quiz のターンには自由な文を含めないことを必須にしています。
+- ファイル：`integration/harness_turn.py`、`capabilities/mastery/tools.py`、`learning/models.py`、`learning/question_card.py`、`components/chat/home/MasteryQuestionCard.tsx`、`lib/mastery-question.ts`、プロンプトのコピー、`tests/r11/test_mastery_lead_in.py`。
+- 確認：導入文の検証のテスト 3/3、バージョンのスクリプトは PASS（6 ファイル）、フロントエンドのビルドは PASS（47 ページ）、インストーラーの自己検査は PASS（184913 ファイル）、ペイロードの CRC は 184913/184913、入口の方針は PASS で、About のエンドポイントは `{"deepsteam_version":"2026.11.17-r11.6.10-settings","engine_version":"1.6.14"}` を返します。
+- 新しいインストーラー：`4 221 063 084` バイト、SHA256 `0c36b0b57d7df09362f838aa6cf1e29952e44f383b45980dc3e890d29ef5a0b3`、ペイロード `178b4922…`。
+- 新しい外側の ZIP：`4 259 787 650` バイト、SHA256 `2dde2bf6efd1023706d0a320328747036a302af7641f78cbd9d7768cab4e8914`。
+- `PACKAGE-STATUS.json` に `repair_18` を記録しました。以前の r11.6.9 のインストーラーは `previous/` にあります。
+- 制約：ターン全体をバッファーするため、習熟度学習の授業の文はターンの終わりまで表示が遅れます。`lead_in_version` を持たない古いカードは何も表示しません。コンパイル済みのラッパーの自己検査の見出しは、引き続き旧ラベルを使っています。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## 2026年11月17日　習熟度学習の授業の前に作業スペースの資料を根拠として取り込む（r11.6.11）
+
+- 症状：チューターが第 12 章の物理化学を記憶に頼って教え、学習者に指摘された後で、その章を開いていなかったことを認めました。学習経路には選択された資料がなく、習熟度学習のループは資料を読むかどうかをモデルに任せていました。
+- 変更：
+  - 習熟度学習の各ターンの前に、現在の学習目標に関する内容を作業スペースから取得します。対象は Markdown/TXT と、共通の文書抽出処理を通した PDF/Office/EPUB/HTML です。
+  - 見出しごと、または上限を設けたチャンクごとに分割し、学習目標やモジュールの語句とファイル名で順位を付けます。位置情報付きの抜粋を最大 8 件（約 1 万文字）、`[Workspace Source]` のシステムブロックとして挿入します。
+  - 解析したチャンクはファイルのパス + mtime + サイズでキャッシュし、変更のないファイルは読み込み直しません。
+  - アダプターは最後に資料の出典を一つだけ追加し、本文中での引用はしません。一致するものがない場合は一般的な知識であることを示し、読み込めないファイルは名前を示します。
+  - プロンプトでは資料の文を OCR の結果として扱います。明らかな誤字は直し、不確かな数値、式、用語には注意書きを付け、出典のブロックを自分で書くことはしません。
+- ファイル：`integration/harness_turn.py`、`learning/source_grounding.py`、習熟度学習のプロンプト、`tests/r11/test_lead_in...`（既存のテスト群）。
+- 確認：第 12 章についての資料の検索で、位置情報付きの抜粋が 8 件返されました。バージョンの確認は PASS、インストーラーの自己検査は PASS（184913 ファイル）、CRC は 184913/184913、方針は PASS で、About のエンドポイントは r11.6.11 を返します。
+- 新しいインストーラー：`4 230 856 590` バイト、SHA256 `e81f5c7f9ecae3cc63bd036dbb07c7baf589a4ca8d716eded8d1cfbf76954471`。
+- 新しい外側の ZIP：`4 269 581 826` バイト、SHA256 `db0e084a8d0d01a6318747fd3a811915ba690455b6615535c16480e180eb02db`。
+- `PACKAGE-STATUS.json` に `repair_19` を記録しました。以前の r11.6.10 のインストーラーは `previous/` にあります。
+- 制約：埋め込みではなくキーワードによる検索です。非常に大きな PDF の初回の解析は遅くなることがあります。コンパイル済みのラッパーの自己検査の見出しは、引き続き旧ラベルを表示します。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月17日　構造化した授業で自動の出題の流れを復元（r11.6.12）
+
+- 症状：r11.6.10 以降、quiz のターンではすべての自由な文が破棄されていたため、以前の「教えた後に自動で出題する」流れが、「教えるだけで、学習者が問題を求めるのを待つ」または「カードだけ」になっていました。
+- 変更：
+  - mastery_quiz は任意の 	eaching_text（Markdown、<=20,000 文字）を受け付けます。
+  - カードの順序は `teaching_text -> source footer -> lead_in -> card` です。
+  - 計画メモの目印を含む 	eaching_text は拒否します。quiz のターンでは自由なアシスタントの文を引き続き破棄するため、計画メモが漏れることはありません。
+  - アダプターは、取得した資料の出典をカードのメタデータに挿入します。
+  - playbook とツールの説明では、構造化した授業 + lead_in を指定した呼び出しを必須にしています。
+  - 	eaching_text を持たない古いカードは変更しません。
+- ファイル：`integration/harness_turn.py`、習熟度学習の tools/loop/models/question_card、フロントエンドのカードと解析処理、プロンプト、テスト。
+- 確認：teaching_text の検証は PASS、フロントエンドのビルドは PASS（47 ページ）、インストーラーの自己検査は PASS（184913 ファイル）、CRC は 184913/184913、方針は PASS で、About のエンドポイントは r11.6.12 を返します。
+- 新しいインストーラー：`4 251 646 617` バイト、SHA256 `cd5263e0ebf0d79828fae277bf04714d869d08c1371e1aaef5231b157978cd4b`。
+- 新しい外側の ZIP：`4 290 372 342` バイト、SHA256 `8042457ea51a108901855f9a86c2c2f2e4c52244b0f06d3420cadf6a637ed36c`。
+- `PACKAGE-STATUS.json` に `repair_20` を記録しました。以前の r11.6.11 のインストーラーは `previous/` にあります。
+- 制約：teaching_text を省略したモデルでは、引き続きカードだけのターンになります。古いカードには授業の本文がありません。コンパイル済みのラッパーの自己検査の見出しは旧ラベルのままです。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月17日　授業の本文を quiz のカードの枠の外に表示（r11.6.13）
+
+- 症状：r11.6.12 では `teaching_text` を習熟度学習のカードの枠内に表示していたため、カードの左の罫線と字下げが授業全体を囲んでいました。
+- 変更：
+  - `teaching_text` を、カードの上に、通常の全幅のアシスタントの文として表示します。
+  - `source_footer` は授業の本文と一緒に、カードの外に置きます。
+  - `lead_in`、学習目標のタイトル、問題文、選択肢、回答欄は変更しません。
+  - `teaching_text` がない場合は空の枠を表示しません。古いカードはカードだけのままです。
+  - 授業とカードの間は通常の段落の間隔にします。
+- 確認：フロントエンドのビルドは PASS（47 ページ）、バージョンのスクリプトは PASS、インストーラーの自己検査は PASS（184913 ファイル）、CRC は 184913/184913、方針は PASS で、About のエンドポイントは r11.6.13 を返します。
+- 新しいインストーラー：`4 271 930 371` バイト、SHA256 `465fdd3b250c94f8edc422ce3495e1bcc0556da569c4d5ebcd3ff9b866476e83`。
+- 新しい外側の ZIP：`4 310 656 477` バイト、SHA256 `2bc9dfcf8a5b70da7dfc0f6ed527afe1db310a2175bcddb480125a9977e31e63`。
+- `PACKAGE-STATUS.json` に `repair_21` を記録しました。以前の r11.6.12 のインストーラーは `previous/` にあります。
+- 制約：見た目の確認は手動です。コンパイル済みのラッパーの自己検査の見出しは旧ラベルのままです。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月17日　資料の出典を予定の学習目標ではなく授業の内容に合わせる（r11.6.14）
+
+- 症状：グリコシド結合についての授業で、酵素反応速度論の章が "教材依据" として表示され、授業が変わっても同じ出典が表示され続け、そのブロックは一行にまとめて表示されていました。
+- 変更：
+  - 資料の出典を、事前に読み込んだ現在の学習目標ではなく、`teaching_text` そのものから作ります。授業の語句で作業スペースの資料を検索し直し、異なるキーワードへの一致が二つ以上あり、かつ授業の内容と重なることを条件とします。上限は抜粋 8 件または 1 万文字で、条件を満たさない場合は一致する資料が見つからなかったことを伝えます。
+  - 既存の回答待ちのカードが新しい `teaching_text` を受け取った場合は、問題と `lead_in` を保ったまま、授業と資料の項目を置き換えます。
+  - 出典は、空白を保持した複数行のブロックとして表示します。
+- 確認：グリコシド結合の授業で、第 7・8 章の酵素の章ではなく、第 9 章の糖の抜粋が返されました。フロントエンドのビルドは PASS（47 ページ）、バージョンの確認は PASS、インストーラーの自己検査は PASS（184913 ファイル）、CRC は 184913/184913、方針は PASS です。
+- 新しいインストーラー：`4 292 603 975` バイト、SHA256 `458af545a8a94d4e1a9770acd1c0c6cb71e48c1e7975b4ff09194b4f63df3225`。
+- 新しい外側の ZIP：`4 331 330 658` バイト、SHA256 `c2034090bf5c4f65ee435904d52d4ce23e3c96efab27d20aa9adf146c2c54b23`。
+- `PACKAGE-STATUS.json` に `repair_22` を記録しました。以前の r11.6.13 のインストーラーは `previous/` にあります。
+- 制約：埋め込みではなくキーワードによる照合です。大きな PDF の初回の検索は遅くなることがあります。過去の回答待ちの記録は、表示のためにメモリー上でのみ更新されます。コンパイル済みのラッパーの自己検査の見出しは旧ラベルのままです。
+- GitHub での公開と Release のファイルの差し替えは引き続き保留中です。
+
+## 2026年11月17日　OCR の用語の警告と 4GB のインストーラーの復旧（r11.6.15）
+
+- 科目ごとの用語集の保存、既知の OCR の誤認識と編集距離 1 の近い語の検出、そして習熟度学習のカードの上に表示する警告ブロック（正しい語を使う／そのままにする／無視するの各操作と、保存用のエンドポイント）を追加しました。
+- インストーラーの復旧：4.31GB の r11.6.15 のイメージは、x64 のラッパーを再作成した後も Windows に拒否されました。検証済みの r11.6.14 のペイロードからペイロードの ZIP を作り直し、ソースマップ、TypeScript のコンパイラー、cytoscape のデモを取り除き、一覧の行を更新して、64 ビットのラッパーに組み込みました。
+- 最終的なインストーラー：3,822,341,755 バイト、エントリ 161,943 件。自己検査は PASS、CRC は 161,943/161,943、入口の方針は PASS です。About のエンドポイントは r11.6.15 を報告します。
+- 制約：コンパイル済みのラッパーの自己検査の見出しは、引き続き旧バージョンの文字列を表示します。見た目の確認は引き続き手動です。
+
+## 2026年11月17日　構造化した習熟度学習の説明カード（r11.6.16）
+
+- mastery_explain を追加し、prompt と focus を検証するようにしました。組み込みの定義に登録し、MasteryExplainCard と区切りの処理を追加し、習熟度学習のすべてのターンで自由なアシスタントの文を表示しないようにしました。
+- カードで送信すると、回答は通常の利用者メッセージとして送られます。次のターンでは mastery_assess を使います。
+- インストーラーを 3,849,426,656 バイトで再作成しました。自己検査は PASS、CRC は 161,943/161,943、方針は PASS で、About は r11.6.16 を報告します。
+- 制約：説明カードは資料の出典に対応していますが、ツールはまだ source_footer を出力しません。自己検査の見出しは旧ラベルのままです。
+
+## 2026年11月18日　説明カードの採点のポイントを送信まで非表示に（r11.6.17）
+
+- MasteryExplainCard は、学習者が送信するまで focus の採点基準を表示しません。送信後は "Scoring points" として表示されます。
+- インストーラー r11.6.17：3,868,109,954 バイト、エントリ 161,943 件。自己検査は PASS、CRC は 161,943/161,943、方針は PASS で、About は r11.6.17 を報告します。
+- 制約：mastery_explain はまだ source_footer を出力しません。コンパイル済みのラッパーの自己検査の見出しは旧ラベルのままです。

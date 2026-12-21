@@ -695,7 +695,8 @@ async def resolve_material(
 
 
 async def material_with_playback(material_id: str) -> dict[str, Any]:
-    material = get_timed_media_store().get(material_id)
+    store = get_timed_media_store()
+    material = store.get(material_id)
     provider = load_video_learning_settings()["default_provider"]
     if provider == "invidious" and not material.get("provider_cache", {}).get("invidious_formats"):
         source = material.get("source") if isinstance(material.get("source"), dict) else {}
@@ -705,7 +706,7 @@ async def material_with_playback(material_id: str) -> dict[str, Any]:
         cues = resolution.cues
         transcript_language = resolution.transcript_language
         formats = resolution.formats or []
-        material["metadata"] = {
+        discovered_metadata = {
             **(material.get("metadata") or {}),
             "title": str(
                 metadata.get("title")
@@ -723,17 +724,29 @@ async def material_with_playback(material_id: str) -> dict[str, Any]:
                 )
             ),
         }
-        if cues:
-            material["transcript"] = {
-                "status": "ready",
-                "reason": "",
-                "language": transcript_language,
-                "source": "invidious",
-                "cues": cues,
-            }
-            material["segments"] = build_segments(cues)
-        material["provider_cache"] = {"invidious_formats": formats}
-        get_timed_media_store().save(material)
+        # DeepSteam backport of HKUDS/DeepTutor 11baf1e8. Do not hold the
+        # material lock over HTTP. A concurrent discovery, explicit caption
+        # update or progress save may have completed while we were waiting.
+        with store.lock(material_id):
+            latest = store.get(material_id, lock_held=True)
+            if latest.get("provider_cache", {}).get("invidious_formats"):
+                return public_material(latest, provider=provider)
+            if latest.get("source") != material.get("source"):
+                raise TimedMediaError("The video changed while loading. Reopen it to retry.")
+            if latest.get("metadata") == material.get("metadata"):
+                latest["metadata"] = discovered_metadata
+            if (cues and latest.get("transcript") == material.get("transcript")
+                    and latest.get("segments") == material.get("segments")):
+                latest["transcript"] = {
+                    "status": "ready",
+                    "reason": "",
+                    "language": transcript_language,
+                    "source": "invidious",
+                    "cues": cues,
+                }
+                latest["segments"] = build_segments(cues)
+            latest["provider_cache"] = {**(latest.get("provider_cache") or {}), "invidious_formats": formats}
+            material = store.save(latest)
     return public_material(material, provider=provider)
 
 

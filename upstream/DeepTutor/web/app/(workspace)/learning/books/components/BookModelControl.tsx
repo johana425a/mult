@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { learnerErrorText } from "@/lib/learner-failure";
 import { UnifiedModelControl } from "@/components/common/UnifiedModelControl";
 import { ResolvedModelBadge } from "@/components/common/ResolvedModelBadge";
 import type { LLMSelection } from "@/features/chat/model/protocol";
@@ -14,7 +15,7 @@ export function BookModelControl({ book, disabled = false, onUpdated }: {
   disabled?: boolean;
   onUpdated: (book: Book) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const change = async (selection: LLMSelection | null) => {
@@ -24,7 +25,7 @@ export function BookModelControl({ book, disabled = false, onUpdated }: {
       const result = await bookApi.setModelSelection(book.id, selection, book.revision);
       onUpdated(result.book);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Model settings were not saved. Try again.");
+      setError(learnerErrorText(reason, "model_save", i18n?.language));
     } finally {
       setSaving(false);
     }

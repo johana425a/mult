@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
@@ -182,7 +183,7 @@ export default function NotebookRecordRow({
       setEditing(false);
       notify(t("Record saved"), { tone: "success" });
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : String(err));
+      setFailure(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }
@@ -195,7 +196,7 @@ export default function NotebookRecordRow({
       await onDelete(record.id);
       notify(t("Record deleted"), { tone: "success" });
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : String(err));
+      setFailure(calmActionError(err, "action"));
       setBusy(false);
     }
   };
@@ -213,7 +214,7 @@ export default function NotebookRecordRow({
         { tone: "success" },
       );
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : String(err));
+      setFailure(calmActionError(err, "action"));
     } finally {
       setBusy(false);
     }

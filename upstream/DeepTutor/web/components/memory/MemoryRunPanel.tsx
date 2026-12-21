@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -251,7 +252,7 @@ export default function MemoryRunPanel({
       if (typeof window !== "undefined") {
         window.alert(
           t("Reset failed: {{msg}}", {
-            msg: e instanceof Error ? e.message : t("unknown error"),
+            msg: calmActionError(e, "action"),
           }),
         );
       }

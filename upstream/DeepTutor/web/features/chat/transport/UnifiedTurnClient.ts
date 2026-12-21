@@ -37,7 +37,8 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function toStreamEvent(event: ServerEvent): StreamEvent | null {
+/** Exported for tests/chat-user-journeys.test.mjs. */
+export function toStreamEvent(event: ServerEvent): StreamEvent | null {
   const raw = event as unknown as Record<string, unknown>;
   const type = raw.type;
   if (event.type === "protocol_error") {
@@ -48,6 +49,10 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
       "start_turn_rejected", "regenerate_rejected", "invalid_command",
       "invalid_json", "unsupported_protocol_version", "unknown_message_type",
     ]).has(event.error_code);
+    // Newer servers name the learner-facing cause explicitly
+    // (lib/learner-failure.ts prefers it over the code and the prose).
+    const causeCode = asRecord(raw.metadata).cause_code ?? raw.cause_code;
+    const rejectionReason = asRecord(raw.metadata).reason;
     return {
       type: "error",
       source: "transport",
@@ -58,6 +63,10 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
       timestamp: Date.now() / 1000,
       metadata: {
         reason: event.error_code,
+        ...(typeof causeCode === "string" && causeCode ? { cause_code: causeCode } : {}),
+        ...(typeof rejectionReason === "string" && rejectionReason
+          ? { rejection_reason: rejectionReason }
+          : {}),
         retryable: event.retryable,
         turn_terminal: terminal,
         ...(terminal ? { status: "failed" } : {}),

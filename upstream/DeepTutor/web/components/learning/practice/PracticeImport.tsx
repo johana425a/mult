@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, FileSpreadsheet, Loader2, X } from "lucide-react";
@@ -38,7 +39,7 @@ export function PracticeImport({
     try {
       setPreview(await previewPracticeImport(file, target, courseId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -53,7 +54,7 @@ export function PracticeImport({
       const result = await commitPracticeImport(preview.token);
       onImported(t("Imported {{created}} questions; skipped {{duplicates}} duplicates.", result));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       pending.current = false;
       setBusy(false);

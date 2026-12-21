@@ -72,6 +72,23 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _io_path(path: Path) -> Path:
+    """Use extended Windows paths only for I/O on already admitted locations.
+
+    A private snapshot gains a workspace ID, a full SHA-256 name and an
+    atomic-write temporary name. Even a short workspace path can exceed
+    MAX_PATH. Keep logical paths, URLs and workspace identities unchanged.
+    """
+    if os.name != "nt" or not path.is_absolute():
+        return path
+    raw = str(path)
+    if raw.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if raw.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + raw[2:])
+    return Path("\\\\?\\" + raw)
+
+
 def _normalise_relative(path: str) -> str:
     raw = str(path or "").strip().replace("\\", "/")
     candidate = PurePosixPath(raw)
@@ -165,6 +182,10 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 if raw_path:
                     root = Path(raw_path).expanduser().resolve()
                     binding = self._binding(root, is_default=root == self._default_root())
+                    # An old preference must not silently reactivate a migrated folder.
+                    moved = self._retired_paths().get(root)
+                    if moved is not None:
+                        binding = self._registered_binding(moved)
                 break
         if ensure_output:
             self._ensure_ready(binding)
@@ -262,6 +283,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         return binding.public_dict(security_level=self.security_level())
 
     def set_workspace(self, path: str | Path | None) -> WorkspaceBinding:
+        self.assert_available()
         if self._deployment_root() is not None:
             raise WorkspaceError("This deployment locks the workspace at startup.")
         if path is not None and not str(path).strip():
@@ -271,6 +293,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             if path is None
             else self._binding(Path(path).expanduser().resolve(), is_default=False)
         )
+        if binding.root in self._retired_paths():
+            raise WorkspaceError("This workspace moved. Open its new location to continue.")
         self._ensure_ready(binding)
 
         def _mutate(stored: dict[str, Any]) -> dict[str, Any]:
@@ -339,9 +363,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             _safe_component(turn_id, "turn"),
         ).as_posix()
         output = self.resolve(binding, logical, write=True)
-        physical_output = (Path("\\\\?\\" + str(output))
-            if os.name == "nt" and not str(output).startswith("\\\\?\\") else output)
-        physical_output.mkdir(parents=True, exist_ok=True)
+        _io_path(output).mkdir(parents=True, exist_ok=True)
         return WorkspaceRuntimeContext(
             workspace_id=binding.workspace_id,
             root=str(binding.root),
@@ -375,7 +397,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
     def _assert_no_symlink_components(
         binding: WorkspaceBinding, relative_path: str, *, operation: str
     ) -> None:
-        cursor = binding.root
+        cursor = _io_path(binding.root)
         for part in PurePosixPath(relative_path).parts:
             cursor /= part
             if cursor.is_symlink():
@@ -395,6 +417,9 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             if current_workspace_id()
             else get_path_service().get_runtime_state_dir()
         )
+        # Keep both the manifest and its immutable blob in the same namespace
+        # for containment checks, temporary files, atomic renames and reads.
+        base = _io_path(base)
         presentations = base / "workspace_presentations"
         root = presentations / binding.workspace_id
         if create:
@@ -637,11 +662,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             relative = _normalise_relative(str(raw.get("path") or ""))
             if _INTERNAL_DIR in PurePosixPath(relative).parts:
                 raise WorkspaceError(f"{PRODUCT_NAME}'s internal workspace files cannot be presented.")
-            source = self.resolve(binding, relative)
-            # Apply the Windows extended path only after workspace containment
-            # has been checked, preserving the public relative-path identity.
-            if os.name == "nt" and not str(source).startswith("\\\\?\\"):
-                source = Path("\\\\?\\" + str(source))
+            source = _io_path(self.resolve(binding, relative))
             if not source.is_file():
                 raise WorkspaceError(f"Workspace item is not a file: {relative}")
             prepared.append((raw, relative, source))
@@ -724,8 +745,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         self._assert_no_symlink_components(
             binding, destination_relative, operation="export destination"
         )
-        source = self.resolve(binding, source_relative)
-        destination = self.resolve(binding, destination_relative)
+        source = _io_path(self.resolve(binding, source_relative))
+        destination = _io_path(self.resolve(binding, destination_relative))
         if not source.is_file():
             raise WorkspaceError(f"Export source is not a file: {source_relative}")
         if destination.exists() and destination.is_dir():
@@ -761,15 +782,15 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         )
         if expected_sha256 and request["sha256"] != expected_sha256:
             raise WorkspaceError("The export source changed after authorization was requested.")
-        source = self.resolve(binding, request["source_path"])
-        destination = self.resolve(binding, request["destination_path"])
+        source = _io_path(self.resolve(binding, request["source_path"]))
+        destination = _io_path(self.resolve(binding, request["destination_path"]))
         destination.parent.mkdir(parents=True, exist_ok=True)
         # Re-resolve after mkdir so a pre-existing symlink in the requested
         # parent chain cannot redirect the authorized write out of workspace.
         self._assert_no_symlink_components(
             binding, request["destination_path"], operation="export destination"
         )
-        destination = self.resolve(binding, request["destination_path"])
+        destination = _io_path(self.resolve(binding, request["destination_path"]))
         fd, temp_name = tempfile.mkstemp(prefix=".deeptutor-export-", dir=destination.parent)
         os.close(fd)
         temporary = Path(temp_name)
@@ -804,7 +825,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             item = WorkspaceItem(**payload)
         except (OSError, json.JSONDecodeError, TypeError) as exc:
             raise WorkspaceError("The presented workspace item is unavailable.") from exc
-        if item.workspace_id != workspace_id or item.workspace_item_id != workspace_item_id:
+        if (item.workspace_id != workspace_id or item.workspace_item_id != workspace_item_id
+                or not isinstance(item.sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", item.sha256)):
             raise WorkspaceError("The workspace item manifest is invalid.")
         from deeptutor.services.workspace.context import current_workspace_id, get_workspace_scope
 

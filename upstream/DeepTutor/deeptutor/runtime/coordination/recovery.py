@@ -52,19 +52,38 @@ class TurnRecoveryService:
             TurnStatus.WAITING_INPUT.value,
         }:
             return False
+        # The learner sees this event when the chat reopens: calm copy in the
+        # conversation's language; the diagnostic stays in the server log.
+        from deeptutor.services.llm.turn_recovery import worker_lost_failure
+
+        language = "en"
+        try:
+            session = await self.repository.get_session(str(turn.get("session_id") or ""))
+            language = str(((session or {}).get("preferences") or {}).get("language") or "en")
+        except Exception:
+            pass
+        failure = worker_lost_failure(language)
+        # A turn that already ran a tool or posted a card must not be
+        # regenerated silently by a client; Retry stays available.
+        try:
+            from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
+
+            seen = await self.coordinator.read_events(turn_id)
+            if not seen:
+                seen = await self.repository.get_turn_events(turn_id)
+            retry_flags = auto_retry_flags_from_events(seen)
+        except Exception:
+            retry_flags = {}
+        failure["metadata"].update(retry_flags)
+        logger.warning("Recovering turn %s: its worker lease expired", turn_id)
         await self.coordinator.publish_event(
             turn_id,
             {
                 "type": "error",
                 "source": "turn_recovery",
                 "stage": "recovery",
-                "content": "The worker executing this turn was lost; regenerate to retry",
-                "metadata": {
-                    "turn_terminal": True,
-                    "status": TurnStatus.FAILED.value,
-                    "error_code": TurnFailureCode.WORKER_LOST.value,
-                    "retryable": True,
-                },
+                "content": failure["content"],
+                "metadata": failure["metadata"],
                 "session_id": turn.get("session_id", ""),
             },
         )
@@ -79,6 +98,7 @@ class TurnRecoveryService:
                     "status": TurnStatus.FAILED.value,
                     "error_code": TurnFailureCode.WORKER_LOST.value,
                     "retryable": True,
+                    **retry_flags,
                 },
                 "session_id": turn.get("session_id", ""),
             },
@@ -90,15 +110,21 @@ class TurnRecoveryService:
                 events,
                 fencing_token=int(turn.get("fencing_token") or 0),
             )
-        return await self.repository.transition_turn(
+        transitioned = await self.repository.transition_turn(
             turn_id,
             TurnStatus.FAILED.value,
             expected_status=str(turn["status"]),
             fencing_token=int(turn.get("fencing_token") or 0),
-            error="The worker executing this turn was lost; regenerate to retry",
+            error=failure["content"],
             failure_code=TurnFailureCode.WORKER_LOST.value,
             retryable=True,
         )
+        if transitioned:
+            # Keep the answer text the learner already saw before the loss.
+            from deeptutor.services.session.recovered_answer import save_recovered_answer
+
+            await save_recovered_answer(self.repository, turn_id)
+        return transitioned
 
 
 __all__ = ["TurnRecoveryService"]

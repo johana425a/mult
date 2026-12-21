@@ -1,7 +1,6 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
 
-import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
@@ -26,8 +25,8 @@ import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSes
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
 import {
-  AlertCircle,
   GraduationCap,
+  Info,
   NotebookPen,
   PenLine,
   type LucideIcon,
@@ -156,6 +155,11 @@ import {
   type SelectionTutorContext,
 } from "@/lib/selection-tutor";
 import { shouldReturnToChatAfterResearch } from "@/lib/deep-research-report";
+import {
+  learnerFailureCopy,
+  learnerNotice,
+  submissionFailureKind,
+} from "@/lib/learner-failure";
 
 const NotebookRecordPicker = dynamic(
   () => import("@/components/notebook/NotebookRecordPicker"),
@@ -260,7 +264,7 @@ export default function ChatWorkspace() {
   const { router, sessionId: sessionIdParam } = useChatRouteSession();
   const searchParams = useSearchParams();
   const requestedWorkspaceId = searchParams.get("dt_workspace") ?? searchParams.get("workspace") ?? null;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     capabilities,
     visibleCapabilities,
@@ -306,7 +310,7 @@ export default function ChatWorkspace() {
     setReplyLanguageSavingKey(key);
     void pending
       .catch((error: unknown) => {
-        notify(error instanceof Error ? error.message : t("Action failed"));
+        notify(learnerNotice("summary_action", i18n?.language), { tone: "info" });
       })
       .finally(() => {
         if (replyLanguageSaveRef.current?.pending === pending) {
@@ -1864,7 +1868,7 @@ export default function ChatWorkspace() {
         try {
           if (await submitUserReply({ text: content })) return;
         } catch {
-          notify(t(COMMAND_CONFIRMATION_FAILED), { tone: "error" });
+          notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           prefillInputRef.current?.(content);
           return;
         }
@@ -2579,6 +2583,9 @@ export default function ChatWorkspace() {
                         onRegenerateMessage={handleRegenerateMessage}
                         canResendLastTurn={state.lastTurnFailed}
                         onResendLastTurn={handleResendMessage}
+                        autoRetriedFailure={state.autoRetriedFailure}
+                        retryingSilently={state.retryingSilently}
+                        showUnsentLine={false}
                         onConfirmOutline={handleConfirmOutline}
                         onPreviewAttachment={handlePreviewMessageAttachment}
                         onOpenConsultation={(events) => {
@@ -2648,36 +2655,45 @@ export default function ChatWorkspace() {
                  the message, so the error belongs next to the composer — not
                  rendered as an assistant reply — with the message's text kept
                  above, marked unsent, and retryable. */}
-              {state.submissionFailed ? (
-                <div
-                  role="alert"
-                  data-submission-error="true"
-                  className="mx-auto w-full max-w-[960px] px-6 pb-1"
-                >
-                  <div className="flex w-full items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2">
-                    <AlertCircle
-                      className="h-4 w-4 shrink-0 text-[var(--destructive)]"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                      {state.submissionNotSaved
-                        ? t("This unsent message could not be saved in your browser. Copy it before leaving this page.")
-                        : state.submissionNeedsReview
-                        ? t("Message text was saved, but its attachments or settings could not be restored. Copy it and send again.")
-                        : t("Couldn't reach the server. Please check your connection and retry.")}
-                    </span>
-                    {!state.submissionNeedsReview ? (
-                      <button
-                        type="button"
-                        onClick={handleResendMessage}
-                        className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
-                      >
-                        {t("Resend")}
-                      </button>
-                    ) : null}
+              {state.submissionFailed && !state.retryingSilently ? (() => {
+                const copy = learnerFailureCopy({
+                  kind: submissionFailureKind(state.submissionFailureCode),
+                  action: "resend",
+                  language: i18n?.language,
+                  autoRetried: state.autoRetriedFailure,
+                  canRetry: !state.submissionNeedsReview,
+                });
+                return (
+                  <div
+                    role="status"
+                    data-submission-error="true"
+                    className="mx-auto w-full max-w-[960px] px-6 pb-1"
+                  >
+                    <div className="flex w-full items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2">
+                      <Info
+                        className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]"
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
+                        {state.submissionNotSaved
+                          ? t("This unsent message could not be saved in your browser. Copy it before leaving this page.")
+                          : state.submissionNeedsReview
+                          ? t("Message text was saved, but its attachments or settings could not be restored. Copy it and send again.")
+                          : copy.text}
+                      </span>
+                      {!state.submissionNeedsReview ? (
+                        <button
+                          type="button"
+                          onClick={handleResendMessage}
+                          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+                        >
+                          {copy.actionLabel}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                );
+              })() : null}
               <ChatComposer
                 composerRef={composerRef}
                 capMenuRef={capMenuRef}

@@ -27,6 +27,6 @@ it('disables invalid destinations and moving a running conversation', () => {
 it('shows a failed move without claiming that the conversation moved', async () => {
   show([workspace], vi.fn().mockRejectedValue(new Error('Turn is running')))
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'No workspace' })) })
-  expect(await screen.findByRole('alert')).toHaveTextContent('Turn is running')
+  expect(await screen.findByRole('alert')).toHaveTextContent("This step didn't finish this time. Try once more.")
   expect(screen.getByText('Learning algebra')).toBeInTheDocument()
 })

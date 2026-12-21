@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useRef } from "react";
-import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
+import { learnerNotice } from "@/lib/learner-failure";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -70,7 +70,7 @@ export function ReadingComposer({
   const resourceCatalog = useComposerResources(state.workspaceId, workspaces);
   const { capabilities, activeCapabilityValue, selectCapability } =
     useWorkspaceChatActions();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const fallbackInputRef = useRef<((text: string) => void) | null>(null);
   const replyInputRef = prefillInputRef ?? fallbackInputRef;
 
@@ -126,7 +126,7 @@ export function ReadingComposer({
           notify(t(REPLY_SENT_AS_NEW_MESSAGE));
           sendAsNewMessage();
         }).catch(() => {
-          notify(t(COMMAND_CONFIRMATION_FAILED), { tone: "error" });
+          notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           replyInputRef.current?.(submission.content);
         });
         return;

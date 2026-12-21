@@ -889,9 +889,12 @@ def _request_snapshot_metadata(
     snapshot: dict[str, Any] = {
         "content": content,
         "capability": capability,
-        "enabledTools": _string_list(payload.get("tools")),
+        "enabledTools": _string_list(payload.get("_selected_tools", payload.get("tools"))),
         "knowledgeBases": _string_list(payload.get("knowledge_bases")),
         "language": str(payload.get("language", "en") or "en"),
+        # DeepSteam: keep both the effective reply language and whether the
+        # session pinned it. A later selector change must not rewrite a retry.
+        "replyLanguageOverride": payload.get("language") if payload.get("_reply_language_fixed") else None,
         # Keep empty values too. A failed turn can be resent after the
         # conversation preferences have changed; absence would otherwise
         # cause the retry to pick up the newer tools, sources, or persona.
@@ -909,6 +912,7 @@ def _request_snapshot_metadata(
     }
     for payload_key, snapshot_key in (
         ("workspace_id", "workspaceId"),
+        ("workspace_access", "workspaceAccess"),
         ("course_id", "courseId"),
         ("mastery_session_mode", "masterySessionMode"),
         ("auto_route", "autoRoute"),
@@ -953,10 +957,11 @@ def _request_snapshot_metadata(
             snapshot["readingMaterialRevision"] = reading_material_revision
     reading_workspace_id = _reading_workspace_id(payload.get("reading_workspace_id"))
     snapshot["readingWorkspaceId"] = reading_workspace_id
-    # The passage the question was asked about. Without it the bubble shows a
-    # bare "Explain this" with nothing to say what "this" was, and a
-    # regenerate re-asks it about no passage at all.
+    # DeepSteam: the bubble uses readingSelection. A failed-turn Resend also
+    # needs the exact page or timestamp, even when there was no selected text.
     viewport = _reading_viewport(payload.get("reading_viewport"))
+    if reading_material_id and viewport:
+        snapshot["readingViewport"] = viewport
     if reading_material_id and viewport.get("selection"):
         snapshot["readingSelection"] = {
             "quote": viewport["selection"],
@@ -965,8 +970,20 @@ def _request_snapshot_metadata(
     timed_media_id = _timed_media_id(payload.get("timed_media_id"))
     if timed_media_id:
         snapshot["timedMediaId"] = timed_media_id
-    if llm_selection:
+    # Explicit default remains meaningful if a concrete reference is unavailable.
+    if llm_selection or "llm_selection" in payload:
         snapshot["llmSelection"] = llm_selection
+    # A failed resend must still target the account chosen when the original
+    # request started, even when the user was following the default model.
+    # Only retain the public catalog reference, never a transport or API key.
+    resolved = _llm_selection_dict(payload.get("_resolved_llm_selection"))
+    if resolved:
+        effort = (payload.get("_resolved_model") or {}).get("reasoning_effort")
+        from deeptutor.core.reasoning_efforts import VALID_REASONING_EFFORTS
+
+        if effort in VALID_REASONING_EFFORTS:
+            resolved["reasoning_effort"] = effort
+        snapshot["resolvedLlmSelection"] = resolved
     metadata: dict[str, Any] = {"request_snapshot": snapshot}
     client_submission_id = payload.get("client_submission_id")
     if isinstance(client_submission_id, str) and client_submission_id:

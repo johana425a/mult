@@ -282,10 +282,10 @@ describe("PDF reading position during layout changes", () => {
     pdf.failures = 1;
     const view = render(<PdfDocumentView materialId="retry-source" unitCount={5}
       annotations={[]} jump={{locator: 5, nonce: 73}} onSelection={vi.fn()} />);
-    await waitFor(() => expect(view.getByText('Temporary connection failure')).toBeTruthy());
+    await waitFor(() => expect(view.getByText("This didn't open just now. Try once more.")).toBeTruthy());
     fireEvent.click(view.getByRole('button', {name: 'Retry'}));
     await waitFor(() => expect(view.container.querySelector('[data-reader-unit="5"]')).toBeTruthy());
-    expect(view.queryByText('Temporary connection failure')).toBeNull();
+    expect(view.queryByText("This didn't open just now. Try once more.")).toBeNull();
     expect(pdf.requests).toHaveLength(2);
     expect(pdf.requests[1].url).toBe(pdf.requests[0].url);
   });
