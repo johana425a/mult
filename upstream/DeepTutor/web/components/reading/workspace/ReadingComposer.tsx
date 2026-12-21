@@ -143,6 +143,7 @@ export function ReadingComposer({
       submitUserReply,
       replyInputRef,
       t,
+      i18n?.language,
     ],
   );
 

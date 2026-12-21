@@ -26,7 +26,8 @@ describe("Agent setup handoff", () => {
     const prompt = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(prompt).toHaveAttribute("readonly");
     expect(prompt.value).toContain("docs-for-user/AGENT_SETUP.md");
-    expect(prompt.value).toContain("existing DeepTutor installation");
+    expect(prompt.value).toContain("existing DeepSteam installation");
+    expect(prompt.value).toContain("https://github.com/HKUDS/DeepTutor");
     expect(prompt.value).toContain("pending drafts");
     fireEvent.click(screen.getByRole("button", { name: en["settings.agentSetup.copy"] }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(en.Copied));

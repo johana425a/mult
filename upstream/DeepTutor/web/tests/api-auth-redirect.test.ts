@@ -25,9 +25,11 @@ function installWindow(
   redirectedTo: () => string | null;
 } {
   let redirect: string | null = null;
+  // A real Location always reads back an absolute href; the client resolves
+  // request URLs against it.
   const location = { pathname, search, hash, href: "" };
   Object.defineProperty(location, "href", {
-    get: () => redirect ?? "",
+    get: () => redirect ?? `http://localhost:3782${pathname}${search}${hash}`,
     set: (value: string) => {
       redirect = value;
     },

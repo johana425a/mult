@@ -3,7 +3,7 @@
 import { calmActionError } from "@/lib/learner-copy";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import { useEffect, useRef, useState } from 'react'
-import { deepsteamService } from '@/lib/deepsteam-api'
+import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
 
 interface Entry { path: string; name: string; is_dir: boolean; size_bytes?: number }
@@ -26,7 +26,7 @@ export function sourceRangeLabel(locators?: Record<string, unknown>[]): string {
 }
 
 async function call<T>(path: string, payload: unknown): Promise<T> {
-  const response = await fetch(`${deepsteamService(3791)}/api${path}`, {
+  const response = await deepsteamServiceFetch(`${deepsteamService(3791)}/api${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     signal: AbortSignal.timeout(180000),
   })

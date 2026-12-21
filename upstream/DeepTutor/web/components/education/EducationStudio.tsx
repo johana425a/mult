@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
-import { deepsteamService } from '@/lib/deepsteam-api'
+import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { safeServiceError } from '@/lib/deepsteam-transport'
 import { classroomForm, languageSettingsPatch, narrationSettingsPatch, type ClassroomSettings, type ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
@@ -150,7 +150,7 @@ function ErrorDetails({ message }: { message: string }) {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response
   try {
-    response = await fetch(API + path, {
+    response = await deepsteamServiceFetch(API + path, {
       cache: 'no-store',
       signal: AbortSignal.timeout(120000),
       ...options,

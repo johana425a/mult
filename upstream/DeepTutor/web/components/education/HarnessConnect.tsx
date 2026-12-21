@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, ExternalLink, KeyRound, Loader2, LogIn, RefreshCw, Unplug, X } from 'lucide-react'
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import { invalidateLLMOptionsCache } from '@/lib/llm-options'
-import { deepsteamService, deepsteamRequest } from '@/lib/deepsteam-api'
+import { deepsteamService, deepsteamRequest, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { safeServiceError } from '@/lib/deepsteam-transport'
 import type { ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
@@ -34,7 +34,7 @@ const safeText = (text: string) => safeServiceError(text).replace(/\bsk-[A-Za-z0
 const message = (code?: string) => code ? (errors[code] || standaloneCopy("Connection did not finish. Check your sign-in, model and network.")) : ''
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(API + path, { cache: 'no-store', signal: AbortSignal.timeout(90000), ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
+  const response = await deepsteamServiceFetch(API + path, { cache: 'no-store', signal: AbortSignal.timeout(90000), ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
   const value = await response.json().catch(() => ({}))
   if (!response.ok) {
     const code = value.code || value.error_code || (typeof value.detail === 'object' ? value.detail?.code : undefined)

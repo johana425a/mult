@@ -30,6 +30,16 @@ vi.mock('next/dynamic', () => ({
     ({ content }: { content: string }) => <div>{content}</div>,
 }))
 vi.mock('@/lib/api', () => ({ wsUrl: (path: string) => path }))
+// The checked-in release profile switches Partners off, and
+// competition-partner-entry.spec.tsx covers that transcript-only path. These
+// cases cover the native partner path an edition with Partners enabled uses.
+vi.mock('@/lib/competition-profile', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/competition-profile')>()
+  return {
+    ...actual,
+    releaseFeatureAvailable: (id: string) => id === 'partners' || actual.releaseFeatureAvailable(id),
+  }
+})
 vi.mock('@/hooks/useChatAutoScroll', () => ({
   useChatAutoScroll: () => autoScroll,
 }))

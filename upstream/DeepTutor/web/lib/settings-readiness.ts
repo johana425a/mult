@@ -152,6 +152,7 @@ export const EXPLAINED_DETAIL_CODES: ReadonlySet<string> = new Set([
   "update_required",
   "models_missing",
   "cli_missing",
+  "local_reader_missing",
   "no_knowledge_base",
   "knowledge_base_building",
   "knowledge_base_needs_reindex",
