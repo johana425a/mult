@@ -117,7 +117,7 @@ export function SessionCamp({
               const head = rows[0];
               const kind =
                 head.kind === "review"
-                  ? t("Review")
+                  ? t("Review", { context: "learning" })
                   : head.kind === "study"
                     ? t("Study")
                     : "";

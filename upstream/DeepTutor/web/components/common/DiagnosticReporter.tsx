@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { readStoredActiveSessionId } from "@/context/app-shell-storage";
 
 export interface ToolRun {
@@ -89,6 +90,7 @@ export function buildDiagnosticReport(input: {
 }
 
 export default function DiagnosticReporter() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
@@ -198,7 +200,7 @@ export default function DiagnosticReporter() {
 
   const capture = useCallback(async () => {
     try {
-      setUploadStatus("截图中…");
+      setUploadStatus(t("Taking screenshot…"));
       const { domToPng } = await import("modern-screenshot");
       const dataUrl = await domToPng(document.body, {
         scale: 0.75,
@@ -206,7 +208,7 @@ export default function DiagnosticReporter() {
           !(node instanceof Element) || !node.hasAttribute("data-diagnostic-ignore"),
       });
       setScreenshot(dataUrl);
-      setUploadStatus("截图已附加");
+      setUploadStatus(t("Screenshot attached"));
     } catch (error) {
       try {
         const stream = await navigator.mediaDevices.getDisplayMedia({
@@ -223,26 +225,26 @@ export default function DiagnosticReporter() {
         canvas.getContext("2d")?.drawImage(video, 0, 0);
         stream.getTracks().forEach((track) => track.stop());
         setScreenshot(canvas.toDataURL("image/png"));
-        setUploadStatus("截图已附加（窗口共享）");
+        setUploadStatus(t("Screenshot attached (window sharing)"));
       } catch {
         setUploadStatus(
-          `截图失败：${error instanceof Error ? error.message : "unknown"}；可只上传文字报告`,
+          t("Screenshot failed: {{message}}. You can upload the text report only.", { message: error instanceof Error ? error.message : "unknown" }),
         );
       }
     }
-  }, []);
+  }, [t]);
 
   const upload = useCallback(async () => {
     const sessionId = report.sessionId;
     if (!report.description) {
-      setUploadStatus("请先写一句发生了什么，再上传");
+      setUploadStatus(t("Describe what happened before uploading."));
       return;
     }
     if (!sessionId) {
-      setUploadStatus("当前不在会话页，无法上传");
+      setUploadStatus(t("Open a conversation before uploading."));
       return;
     }
-    setUploadStatus("上传中…");
+    setUploadStatus(t("Uploading…"));
     try {
       const workspaceId = report.workspaceId;
       const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
@@ -256,11 +258,11 @@ export default function DiagnosticReporter() {
       );
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
-      setUploadStatus(`已写入 ${data.report_path}`);
+      setUploadStatus(t("Saved to {{path}}", { path: data.report_path }));
     } catch {
-      setUploadStatus("上传失败，可复制或下载 JSON");
+      setUploadStatus(t("Upload failed. You can copy or download the JSON instead."));
     }
-  }, [report, screenshot]);
+  }, [report, screenshot, t]);
 
   return (
     <>
@@ -270,39 +272,39 @@ export default function DiagnosticReporter() {
         onClick={() => setOpen((value) => !value)}
         className="fixed bottom-3 right-3 z-50 rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10px] font-medium leading-none text-[var(--muted-foreground)] shadow-md hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
       >
-        报告问题
+        {t("Report issue")}
       </button>
       {open ? (
         <div
           data-diagnostic-ignore
           className="fixed bottom-16 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl"
         >
-          <div className="mb-2 text-[13px] font-semibold">报告问题 / Report issue</div>
+          <div className="mb-2 text-[13px] font-semibold">{t("Report issue")}</div>
           <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">
-            自动附带当前页面、session、workspace、turn、最近工具、时间和浏览器错误。
+            {t("The current page, session, workspace, turn, recent tools, time and browser errors are attached automatically.")}
           </div>
           <textarea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
             rows={3}
-            placeholder="发生了什么？期望什么？"
+            placeholder={t("What happened? What did you expect?")}
             className="mb-2 w-full rounded-md border border-[var(--border)] bg-transparent px-2 py-1 text-[12px]"
           />
           <div className="mb-2 max-h-28 overflow-auto rounded-md bg-[var(--muted)]/30 p-2 text-[11px] text-[var(--muted-foreground)]">
-            <div>session: {report.sessionId || "(未进入会话)"}</div>
-            <div>workspace: {report.workspaceId || "(无)"}</div>
-            <div>turn: {diagnostics.turn_id || "(无)"} {diagnostics.status}</div>
+            <div>session: {report.sessionId || t("(no conversation open)")}</div>
+            <div>workspace: {report.workspaceId || t("(none)")}</div>
+            <div>turn: {diagnostics.turn_id || t("(none)")} {diagnostics.status}</div>
             <div>
               tools:{" "}
               {diagnostics.tool_runs
                 .slice(0, 6)
                 .map((run) => (run.count > 1 ? `${run.name} ×${run.count}` : run.name))
-                .join(" → ") || "(无)"}
+                .join(" → ") || t("(none)")}
             </div>
             <div>errors: {report.consoleErrors.length}</div>
           </div>
           {screenshot ? (
-            <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">截图已附加</div>
+            <div className="mb-2 text-[11px] text-[var(--muted-foreground)]">{t("Screenshot attached")}</div>
           ) : null}
           <div className="flex flex-wrap gap-2">
             <button
@@ -310,28 +312,28 @@ export default function DiagnosticReporter() {
               onClick={copy}
               className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)]"
             >
-              {copied ? "已复制" : "复制"}
+              {copied ? t("Copied") : t("Copy")}
             </button>
             <button
               type="button"
               onClick={download}
               className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px]"
             >
-              下载 JSON
+              {t("Download JSON")}
             </button>
             <button
               type="button"
               onClick={capture}
               className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px]"
             >
-              截图
+              {t("Screenshot")}
             </button>
             <button
               type="button"
               onClick={upload}
               className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px]"
             >
-              上传到本地
+              {t("Save locally")}
             </button>
           </div>
           {uploadStatus ? (

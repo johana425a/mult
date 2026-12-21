@@ -1069,7 +1069,7 @@ export default function PartnerChat({
               ...msgs,
               {
                 role: "assistant",
-                content: `${t("Conversations:")}\n${lines}\n\n${t(
+                content: `${t("Conversations:", { nsSeparator: false })}\n${lines}\n\n${t(
                   "Use /resume <session ID> or /delete <session ID>.",
                 )}`,
               },

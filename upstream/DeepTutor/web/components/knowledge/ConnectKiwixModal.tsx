@@ -82,7 +82,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
           <input value={name} onChange={(event) => { setName(event.target.value); setError(""); }} className={inputClass} placeholder={t("my-archive")} data-autofocus />
         </label>
         <label className="block text-[12px] font-medium">{t("Kiwix server URL")}
-          <input value={serverUrl} onChange={(event) => { setServerUrl(event.target.value); setZimName(""); setArchives([]); setCatalogSearched(false); fieldChanged(); }} className={inputClass} placeholder={t("http://localhost:8080")} />
+          <input value={serverUrl} onChange={(event) => { setServerUrl(event.target.value); setZimName(""); setArchives([]); setCatalogSearched(false); fieldChanged(); }} className={inputClass} placeholder={t("http://localhost:8080", { nsSeparator: false })} />
         </label>
         <div className="flex gap-2">
           <label className="min-w-0 flex-1 text-[12px] font-medium">{t("Find archive")}

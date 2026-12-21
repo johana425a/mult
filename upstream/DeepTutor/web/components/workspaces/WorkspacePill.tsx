@@ -198,7 +198,7 @@ export function WorkspacePill({
           {canPickWorkspaceDirectory() && <div className="border-b border-[var(--border)] px-2 pb-2 pt-1">
             <button type="button" role="menuitem" disabled={saving} onClick={() => void openFolder()}
               className="flex w-full items-center gap-2 rounded-lg bg-[var(--primary)] px-2 py-2 text-left text-[12px] text-[var(--primary-foreground)] disabled:opacity-50">
-              <FolderOpen size={14} />Open folder
+              <FolderOpen size={14} />{t("Open folder")}
             </button>
             {active?.path && <><p className="mt-2 break-all text-[10px] leading-relaxed text-[var(--muted-foreground)]">{active.path}</p><button type="button" role="menuitem" disabled={saving} className="mt-1 text-[11px] underline underline-offset-4" onClick={async () => {
               if (saving) return;
@@ -206,7 +206,7 @@ export function WorkspacePill({
               try { await openWorkspaceDirectory(active.path, active.workspace_id); }
               catch (failure) { setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened."); }
               finally { setSaving(false); }
-            }}>Show in Explorer</button></>}
+            }}>{t("Show in Explorer")}</button></>}
           </div>}
           {createError && <p role="alert" className="break-all px-3 py-2 text-xs text-[var(--destructive)]">{createError}</p>}
           <div className="max-h-[280px] overflow-y-auto [&>span]:w-full">
@@ -288,8 +288,8 @@ export function WorkspacePill({
                 <input autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)}
                   className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--background)] p-2" />
               </label>
-              <label className="block text-xs">Existing folder
-                <input required value={folderPath} onChange={event => setFolderPath(event.target.value)} placeholder="Choose or enter an existing local folder"
+              <label className="block text-xs">{t("Existing folder")}
+                <input required value={folderPath} onChange={event => setFolderPath(event.target.value)} placeholder={t("Choose or enter an existing local folder")}
                   className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--background)] p-2 font-mono text-[11px]" />
               </label>
               {canPickWorkspaceDirectory() && <button type="button" disabled={saving} className="text-xs underline underline-offset-4" onClick={async () => {
@@ -297,7 +297,7 @@ export function WorkspacePill({
                 try { const selected = await pickWorkspaceDirectory(); if (selected) { setFolderPath(selected); if (!name.trim()) setName(folderName(selected)); } }
                 catch (failure) { setCreateError(failure instanceof Error ? failure.message : "The folder could not be opened."); }
                 finally { setSaving(false); }
-              }}>Choose folder</button>}
+              }}>{t("Choose folder")}</button>}
               <p className="break-all text-[10px] leading-relaxed text-[var(--muted-foreground)]">{folderPath || "The workspace uses the selected folder directly. Files stay where they are."}</p>
               <div className="flex gap-3 text-xs">
                 <button type="submit" disabled={saving || !name.trim() || !folderPath.trim()} className="rounded bg-[var(--primary)] px-2 py-1 text-[var(--primary-foreground)] disabled:opacity-50">{t("Create workspace")}</button>

@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "Không tải được danh sách skill",
+    "contentLoadFailed": "Không tải được toàn bộ nội dung kỹ năng",
     "settings": {
       "menuLabel": "Cài đặt skill",
       "title": "Cài đặt skill",
@@ -82,16 +83,22 @@
       "stage-dsl": "Cấu trúc tài liệu lớp học",
       "deep-interactive": "Tương tác chuyên sâu",
       "deep-research": "Nghiên cứu chuyên sâu",
+      "fact-check": "Kiểm chứng thông tin",
+      "feynman-learning": "Học theo phương pháp Feynman",
       "k12-core-literacy-planning": "Thiết kế dạy học theo năng lực cốt lõi",
+      "learning-to-learn": "Học cách học",
       "lecture-style": "Bài giảng bậc thầy",
       "page-clone": "Nhân bản trang",
       "pptx-import": "Nhập PPT",
       "pro-editing": "Biên tập chuyên nghiệp",
       "slide-craft": "Thiết kế trang",
       "slide-dsl": "Cấu trúc dữ liệu trang",
+      "social-emotional-learning": "Học tập cảm xúc – xã hội (SEL)",
+      "spiral-curriculum": "Thiết kế chương trình xoắn ốc",
       "stage-design": "Thiết kế lớp học",
       "style-clone": "Nhân bản phong cách bộ slide",
       "teacher-style-clone": "Phong cách giảng viên",
+      "understanding-by-design": "Thiết kế ngược (UbD)",
       "vocational": "Đào tạo nghề",
       "workshop-style": "Workshop tương tác"
     }

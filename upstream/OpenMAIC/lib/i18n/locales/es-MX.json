@@ -67,6 +67,16 @@
     "video": "Exportar video",
     "videoDesc": "Proyecto Hyperframes autocontenido (renderizar a MP4)",
     "videoNoScenes": "No hay escenas disponibles para exportar.",
+    "videoScope": "Escenas a exportar",
+    "videoAllScenes": "Todas las escenas",
+    "videoCurrentScene": "Escena actual",
+    "videoCancel": "Cancelar renderizado",
+    "videoCancelling": "Deteniendo el renderizado...",
+    "videoCancelled": "Renderizado cancelado. El aula se conserva.",
+    "videoCancelFailed": "No se pudo confirmar la detención. Vuelve a abrir el cuadro de diálogo para reconectar e intentarlo de nuevo.",
+    "videoResuming": "Reconectando con la tarea de video existente...",
+    "videoDownloadAgain": "Descargar el video terminado",
+    "videoFrameCount": "Fotogramas capturados: {{count}}",
     "videoCompiling": "Compilando la línea de tiempo del video...",
     "videoRendering": "Renderizando diapositivas y recopilando recursos...",
     "videoPackaging": "Empaquetando el proyecto de video...",
@@ -172,7 +182,7 @@
       "pageLabel": "Página {{n}}",
       "currentPage": "Actual",
       "jumpToLine": "Ir a esta línea",
-      "jumpUnavailable": "No se puede saltar a esta línea"
+      "jumpUnavailable": "No se puede ir a esta línea"
     },
     "badge": {
       "qa": "Q&A",
@@ -230,6 +240,10 @@
     "stopListening": "Detener grabación"
   },
   "stage": {
+    "endClassroom": "Terminar la clase",
+    "endingClassroom": "Terminando la clase...",
+    "endClassroomHint": "Guarda el progreso y sal de esta aula",
+    "returnToDeepSteam": "Volver al espacio de trabajo de DeepSteam",
     "currentScene": "Escena actual",
     "generating": "Generando...",
     "paused": "En pausa",

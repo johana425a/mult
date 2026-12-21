@@ -504,10 +504,10 @@ export function EducationStudio() {
               aria-label={standaloneCopy("Refresh classroom materials and records")}
             >
               <RefreshCw size={14} className={busy === 'refresh' ? 'animate-spin' : ''} />
-              Refresh
+              {standaloneCopy("Refresh")}
             </button>
             <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
-              Classroom center <ArrowUpRight size={14} />
+              {standaloneCopy("Classroom center")} <ArrowUpRight size={14} />
             </a>
           </>
         }
@@ -672,7 +672,7 @@ export function EducationStudio() {
                       rel="noreferrer"
                       className={secondary}
                     >
-                      Learn in a new window <ArrowUpRight size={14} />
+                      {standaloneCopy("Learn in a new window")} <ArrowUpRight size={14} />
                     </a>
                     <button type="button" className={primary} onClick={() => setTab('records')}>
                       <Send size={14} />
@@ -693,7 +693,7 @@ export function EducationStudio() {
                 <div className={`${panelClass} space-y-4 p-6`}>
                   <h3 className="font-medium text-[var(--destructive)]">{standaloneCopy("Generation failed · Draft awaiting verification")}</h3>
                   <p className="text-sm leading-relaxed text-[var(--muted-foreground)]">
-                    The full draft was retained, but source verification has not passed. Compare its explanations, conditions and images with the original. This draft is not yet a completed classroom, and narration or video has not been generated automatically.
+                    {standaloneCopy("The full draft was retained, but source verification has not passed. Compare its explanations, conditions and images with the original. This draft is not yet a completed classroom, and narration or video has not been generated automatically.")}
                   </p>
                   <a
                     href={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id!)}`}
@@ -701,7 +701,7 @@ export function EducationStudio() {
                     rel="noreferrer"
                     className={secondary}
                   >
-                    View draft awaiting verification <ArrowUpRight size={14} />
+                    {standaloneCopy("View draft awaiting verification")} <ArrowUpRight size={14} />
                   </a>
                 </div>
               ) : (
@@ -779,7 +779,7 @@ export function EducationStudio() {
                     <button type="button" className="underline" disabled={Boolean(busy)} onClick={() => { setRangeMaterialId(selectedMaterial.id); setSourcePicker('range') }}>{standaloneCopy("Preview and adjust the reading range")}</button>
                     {selectedMaterial.source_status === 'needs_ocr' && <p>{standaloneCopy("This range lacks usable text. First complete OCR or select another range.")}</p>}
                   </div>}
-                  {!unifiedClassroom && <p className="text-xs text-[var(--muted-foreground)]">Classroom-specific selection: {form.connection_mode === 'unconfigured' ? 'Select a model first' : form.model || connection?.model || standaloneCopy("Model not configured")} · <button type="button" className="underline" onClick={() => selectClassroomModel(null)}>{standaloneCopy("Follow the global default")}</button></p>}
+                  {!unifiedClassroom && <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("Classroom-specific selection:")} {form.connection_mode === 'unconfigured' ? standaloneCopy("Select a model first") : form.model || connection?.model || standaloneCopy("Model not configured")} · <button type="button" className="underline" onClick={() => selectClassroomModel(null)}>{standaloneCopy("Follow the global default")}</button></p>}
                   <Field title={standaloneCopy("Learning goals")}>
                     <textarea
                       rows={3}
@@ -951,7 +951,7 @@ export function EducationStudio() {
                 onClick={() => { setSelectedMaterialIds(new Set()); setMaterialDeleteErrors({}); setMaterialDeleteMessage('') }}>{standaloneCopy("Clear selection")}</button>
               <button type="button" className={`${secondary} text-[var(--destructive)]`} disabled={Boolean(busy) || !selectedMaterialIds.size}
                 onClick={() => { setMaterialDeleteMessage(''); setConfirmMaterialDelete(true) }}>
-                <Trash2 size={14} />Delete selected
+                <Trash2 size={14} />{standaloneCopy("Delete selected")}
               </button>
             </div>
           )}
@@ -981,8 +981,8 @@ export function EducationStudio() {
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words text-sm font-medium">{item.title}</h3>
                     <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                      {item.filename} · {item.char_count.toLocaleString('en-US')} characters
-                      {item.page_count ? ` · ${item.page_count} reading units` : ''}
+                      {item.filename} · {item.char_count.toLocaleString('en-US')} {standaloneCopy("characters")}
+                      {item.page_count ? ` · ${item.page_count} ${standaloneCopy("reading units")}` : ''}
                     </p>
                     {item.source_kind && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{item.source_kind === 'workspace' ? 'Original workspace file · ' : 'Upload materials · '}{sourceRangeLabel(item.source_locators)}{item.preview_truncated ? standaloneCopy(" · Selected range") : ''}</p>}
                     {item.sync_error && (
@@ -1207,14 +1207,14 @@ export function EducationStudio() {
         <section className="mx-auto max-w-3xl space-y-5">
           <div className="text-sm leading-relaxed text-[var(--muted-foreground)]">
             <p>
-              Choose the classroom model and enable narration if needed.
+              {standaloneCopy("Choose the classroom model and enable narration if needed.")}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Link href="/settings" className={secondary}>
-                Model settings <ArrowUpRight size={14} />
+                {standaloneCopy("Model settings")} <ArrowUpRight size={14} />
               </Link>
               <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
-                More classroom settings <ArrowUpRight size={14} />
+                {standaloneCopy("More classroom settings")} <ArrowUpRight size={14} />
               </a>
             </div>
           </div>

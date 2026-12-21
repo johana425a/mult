@@ -104,10 +104,10 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
       <p className="break-words text-sm font-medium">{path || standaloneCopy("Uploaded material")} · {sourceRangeLabel(preview.units?.map(unit => unit.locator))}</p>
       <label className="flex items-center gap-2 text-sm">{standaloneCopy("Range per read")}
         <select aria-label={standaloneCopy("Range per read")} disabled={busy} value={units} onChange={event => { const value = Number(event.target.value); setUnits(value); setHistory([]); void read(path, null, value, preview.document.sha256) }}>
-          <option value={1}>1 page / paragraph / slide</option><option value={5}>5 pages / paragraphs / slides</option><option value={10}>10 pages / paragraphs / slides</option>
+          <option value={1}>{standaloneCopy("1 page / paragraph / slide")}</option><option value={5}>{standaloneCopy("5 pages / paragraphs / slides")}</option><option value={10}>{standaloneCopy("10 pages / paragraphs / slides")}</option>
         </select></label>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--muted)] p-3 text-xs leading-relaxed">{preview.text || 'No text could be extracted from this range.'}</pre>
-      <p className="text-xs text-[var(--muted-foreground)]">The classroom uses only the displayed range. {preview.truncated || preview.next_cursor ? 'More content follows. Continue browsing before selecting.' : 'End of document.'} The original file stays in its current location.</p>
+      <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("The classroom uses only the displayed range.")} {preview.truncated || preview.next_cursor ? standaloneCopy("More content follows. Continue browsing before selecting.") : standaloneCopy("End of document.")} {standaloneCopy("The original file stays in its current location.")}</p>
       {preview.warnings?.map((warning, index) => <p key={index} className="text-xs text-[var(--warning-foreground)]">{warning}</p>)}
       {preview.status === 'needs_ocr' && <p className="text-sm">{standaloneCopy("The scanned content does not yet have usable OCR. Pages with missing text cannot be used as complete source text for a classroom.")}</p>}
       <div className="flex flex-wrap gap-3">

@@ -860,7 +860,7 @@ export function MasteryStudy({
       {pendingQuestion?.invalid_reason ? (
         <section className="mx-4 mt-4 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-4 py-3">
           <div className="text-[13px] text-[var(--foreground)]">
-            这张复习卡是旧格式，不能作答。
+            {t("This review card uses an old format and cannot be answered.")}
           </div>
           <button
             type="button"
@@ -871,7 +871,7 @@ export function MasteryStudy({
                 .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
             }}
           >
-            跳过并重出
+            {t("Skip and ask a new one")}
           </button>
         </section>
       ) : null}

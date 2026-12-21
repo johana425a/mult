@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "Die Skill-Liste konnte nicht geladen werden",
+    "contentLoadFailed": "Der vollständige Skill-Inhalt konnte nicht geladen werden",
     "settings": {
       "menuLabel": "Skill-Einstellungen",
       "title": "Skill-Einstellungen",
@@ -82,16 +83,22 @@
       "stage-dsl": "Klassendokumentstruktur",
       "deep-interactive": "Tief interaktiv",
       "deep-research": "Tiefe Recherche",
+      "fact-check": "Faktencheck",
+      "feynman-learning": "Feynman-Methode",
       "k12-core-literacy-planning": "Kernkompetenz-Unterrichtsdesign",
+      "learning-to-learn": "Lernen lernen",
       "lecture-style": "Meisterklasse-Vortrag",
       "page-clone": "Seite klonen",
       "pptx-import": "PPT-Import",
       "pro-editing": "Professionelle Bearbeitung",
       "slide-craft": "Seitengestaltung",
       "slide-dsl": "Seiten-Datenmodell",
+      "social-emotional-learning": "Sozial-emotionales Lernen (SEL)",
+      "spiral-curriculum": "Spiralcurriculum",
       "stage-design": "Klassendesign",
       "style-clone": "Deck-Stil klonen",
       "teacher-style-clone": "Lehrstil",
+      "understanding-by-design": "Understanding by Design (UbD)",
       "vocational": "Berufliche Ausbildung",
       "workshop-style": "Interaktiver Workshop"
     }
