@@ -536,7 +536,21 @@ function makeWindow() {
     frontendErrors++;
     recordCaptionEvent('frontend_error',{message:String(message).replace(/https?:\/\/\S+/g,'[url]').slice(0,260)});
   });
-  window.webContents.on('render-process-gone',(_event,details)=>recordCaptionEvent('renderer_gone',{reason:details.reason,exitCode:details.exitCode}));
+  let rendererRestarts=[];
+  window.webContents.on('render-process-gone',(_event,details)=>{
+    recordCaptionEvent('renderer_gone',{reason:details.reason,exitCode:details.exitCode});
+    // A crashed page would leave the learner's conversation blank. Reopen the
+    // same local page (at most twice in two minutes); the chat reloads its
+    // transcript and resubscribes to any turn still running on the server.
+    if(closing||!window||window.isDestroyed()||details.reason==='clean-exit')return;
+    const now=Date.now();
+    rendererRestarts=rendererRestarts.filter(time=>now-time<120000);
+    const url=window.webContents.getURL();
+    if(rendererRestarts.length>=2||!isFrontendPage(url))return;
+    rendererRestarts.push(now);
+    const owner=window;
+    setTimeout(()=>{ if(!closing&&owner===window&&!owner.isDestroyed()) void owner.loadURL(url).catch(()=>{}); },500);
+  });
   window.webContents.setWindowOpenHandler(({ url }) => {
     // Existing provider cards reserve a blank popup before an async login
     // request. It never receives our preload or displays an external page.

@@ -25,6 +25,7 @@ import {
   ClipboardList,
   Copy,
   AlertCircle,
+  Info,
   Database,
   Loader2,
   MessageSquare,
@@ -114,6 +115,13 @@ import {
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import type { OrphanedFailedTurn } from "@/lib/session-api";
+import {
+  classifyTurnFailure,
+  learnerFailureCopy,
+  learnerStoppedText,
+  submissionFailureKind,
+  type LearnerFailureKind,
+} from "@/lib/learner-failure";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConsultationReference } from "@/hooks/useConsultationReference";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
@@ -155,6 +163,9 @@ interface ChatMessageItem {
   /** The server never accepted this submission (#1594) — rendered as an
    *  unsent message, not an ordinary sent one. */
   failedSubmission?: boolean;
+  failedSubmissionNeedsReview?: boolean;
+  /** Why the submission did not become a turn (learner-failure code). */
+  failedSubmissionCode?: string;
   orphanedFailedTurn?: OrphanedFailedTurn;
 }
 
@@ -2006,27 +2017,59 @@ function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) 
   );
 }
 
-function turnErrorKey(error: string): string {
-  const value = String(error || "");
-  if (value.includes("CAPABILITY_FINISH_REJECTED")) {
-    return "guidedLearning.errors.cardFailed";
-  }
-  if (value.includes("rejected this request as invalid")) {
-    return "guidedLearning.errors.providerRejected";
-  }
-  if (value.includes("did not complete this request")) {
-    return "guidedLearning.errors.providerUnavailable";
-  }
-  if (value.includes("TOOL_BUDGET")) {
-    return "guidedLearning.errors.budget";
-  }
-  if (value.includes("HARNESS_UNAVAILABLE")) {
-    return "guidedLearning.errors.unavailable";
-  }
-  if (value.includes("NO_CARD")) {
-    return "guidedLearning.errors.cardFailed";
-  }
-  return "guidedLearning.errors.generic";
+/**
+ * One calm inline line for a turn that did not finish. Text comes only from
+ * the learner-failure owner, so no backend code, provider sentence or i18n
+ * key can reach the learner. The line never blocks the composer.
+ */
+function TurnFailureLine({
+  kind,
+  language,
+  autoRetried,
+  partial,
+  empty,
+  onRetry,
+  failedTurnId,
+}: {
+  kind: LearnerFailureKind;
+  language?: string;
+  autoRetried?: boolean;
+  partial?: boolean;
+  empty?: boolean;
+  onRetry?: () => void;
+  failedTurnId?: string;
+}) {
+  const { i18n } = useTranslation();
+  const copy = learnerFailureCopy({
+    kind,
+    language: i18n?.language || language,
+    autoRetried,
+    partial,
+    empty,
+    canRetry: Boolean(onRetry),
+  });
+  return (
+    <div
+      role="status"
+      data-turn-failure={kind}
+      data-orphaned-failed-turn={failedTurnId}
+      className="mt-3 flex w-full max-w-[min(560px,92%)] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2"
+    >
+      <Info className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]" aria-hidden="true" />
+      <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
+        {copy.text}
+      </span>
+      {onRetry ? (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+        >
+          {copy.actionLabel}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export const ChatMessageList = memo(function ChatMessageList({
@@ -2055,6 +2098,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   showModeBadge = true,
   onLoadMessageTrace,
   onReleaseMessageTrace,
+  autoRetriedFailure = false,
+  retryingSilently = false,
+  showUnsentLine = true,
 }: {
   messages: ChatMessageItem[];
   isStreaming: boolean;
@@ -2123,8 +2169,15 @@ export const ChatMessageList = memo(function ChatMessageList({
   showModeBadge?: boolean;
   onLoadMessageTrace?: (messageId: number) => Promise<void>;
   onReleaseMessageTrace?: (messageId: number) => void;
+  /** The trailing failure was already retried once automatically. */
+  autoRetriedFailure?: boolean;
+  /** A silent retry is about to replace the trailing failure: show nothing. */
+  retryingSilently?: boolean;
+  /** Render the calm unsent line under a trailing unsent message. Off where
+   *  the surface shows its own composer-adjacent banner (ChatWorkspace). */
+  showUnsentLine?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // Visible path: when no branching has happened the result is identical
   // to the input. After an edit, sibling branches are filtered out so the
   // UI shows exactly one continuous thread, with arrow nav exposed on the
@@ -2358,27 +2411,37 @@ export const ChatMessageList = memo(function ChatMessageList({
                   ? () => onOpenConsultation(consultationEvents)
                   : undefined}
               />
-              {orphanedFailure ? (
-                <div
-                  role="alert"
-                  data-orphaned-failed-turn={orphanedFailure.turn_id}
-                  className="mt-3 flex w-full max-w-[min(520px,90%)] items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2"
-                >
-                  <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
-                  <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {t(turnErrorKey(orphanedFailure.error))}
-                  </span>
-                  {!isStreaming && rowIndex === messageRows.length - 1 &&
-                    canResendLastTurn && orphanedFailure.retryable && onResendLastTurn ? (
-                    <button
-                      type="button"
-                      onClick={onResendLastTurn}
-                      className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--destructive)] hover:bg-[var(--destructive)]/10"
-                    >
-                      {t("Retry")}
-                    </button>
-                  ) : null}
-                </div>
+              {showUnsentLine && msg.failedSubmission && !orphanedFailure &&
+                rowIndex === messageRows.length - 1 && !retryingSilently ? (
+                <TurnFailureLine
+                  kind={submissionFailureKind(msg.failedSubmissionCode)}
+                  language={language}
+                  autoRetried={autoRetriedFailure}
+                  onRetry={
+                    !isStreaming && canResendLastTurn && onResendLastTurn &&
+                    !msg.failedSubmissionNeedsReview
+                      ? onResendLastTurn
+                      : undefined
+                  }
+                />
+              ) : null}
+              {orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
+                <TurnFailureLine
+                  kind={classifyTurnFailure({
+                    code: orphanedFailure.failure_code,
+                    content: orphanedFailure.error,
+                    retryable: orphanedFailure.retryable,
+                  }).kind}
+                  language={language}
+                  failedTurnId={orphanedFailure.turn_id}
+                  autoRetried={autoRetriedFailure && rowIndex === messageRows.length - 1}
+                  onRetry={
+                    !isStreaming && rowIndex === messageRows.length - 1 &&
+                    canResendLastTurn && onResendLastTurn
+                      ? onResendLastTurn
+                      : undefined
+                  }
+                />
               ) : null}
             </div>
           );
@@ -2471,39 +2534,31 @@ export const ChatMessageList = memo(function ChatMessageList({
               if (stopped) return (
                 <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
                   <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("Stopped")}</span>
+                  <span>{learnerStoppedText(i18n?.language || language)}</span>
                 </div>
               );
               if (!terminalError && !emptyResponse) return null;
+              if (retryingSilently && isLastAssistant) return null;
+              const failure = classifyTurnFailure({
+                code: terminalError?.metadata?.error_code,
+                reason: terminalError?.metadata?.reason,
+                content: terminalError?.content,
+                retryable: terminalError?.metadata?.retryable,
+              });
+              const retry = showRegenerate
+                ? () => onRegenerateMessage()
+                : showResend
+                  ? () => onResendLastTurn?.()
+                  : undefined;
               return (
-                <div role="alert" className="mt-3 flex w-full max-w-[min(520px,90%)] items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
-                  <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {terminalError?.content
-                      ? t(turnErrorKey(terminalError.content))
-                      : terminalError
-                        ? t("The turn was interrupted.")
-                        : t("No response was generated. Please try again.")}
-                  </span>
-                  {showRegenerate ? (
-                    <button
-                      type="button"
-                      onClick={() => onRegenerateMessage()}
-                      className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--destructive)] hover:bg-[var(--destructive)]/10"
-                    >
-                      {t("Retry")}
-                    </button>
-                  ) : null}
-                  {showResend && !showRegenerate ? (
-                    <button
-                      type="button"
-                      onClick={() => onResendLastTurn?.()}
-                      className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
-                    >
-                      {t("Resend")}
-                    </button>
-                  ) : null}
-                </div>
+                <TurnFailureLine
+                  kind={failure.kind}
+                  language={language}
+                  autoRetried={autoRetriedFailure && isLastAssistant}
+                  partial={hasVisibleMarkdownContent(msg.content)}
+                  empty={!terminalError}
+                  onRetry={retry}
+                />
               );
             })()}
             <div className="mt-2"><ResolvedModelBadge value={messageResolvedModel(msg)} /></div>

@@ -592,6 +592,20 @@ class TurnLifecycle:
             metadata["error_code"] = failure_code
         if _coerce_bool((turn or {}).get("retryable"), False):
             metadata["retryable"] = True
+        if status == "failed":
+            # A failed turn is always retryable from the UI, and a legacy row's
+            # raw provider text is never replayed to the learner.
+            metadata["retryable"] = True
+            if error:
+                try:
+                    from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+
+                    language = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in error) else "en"
+                    metadata["error"], _, _ = sanitize_terminal_error(
+                        error, {"error_code": failure_code}, language
+                    )
+                except Exception:
+                    logger.debug("Cannot sanitize synthesized done for %s", turn_id, exc_info=True)
         return {
             "type": "done",
             "source": "turn_runtime",
@@ -615,18 +629,28 @@ class TurnLifecycle:
         error = str((turn or {}).get("error") or "").strip()
         if not error:
             return None
+        metadata = {
+            "status": "failed",
+            "synthesized": True,
+            "turn_terminal": True,
+            "error_code": str((turn or {}).get("failure_code") or ""),
+            "retryable": _coerce_bool((turn or {}).get("retryable"), False),
+        }
+        try:
+            from deeptutor.services.llm.turn_recovery import sanitize_terminal_error
+
+            # Rows written before calm copy existed can hold raw provider
+            # text. The row has no language; follow the script it was in.
+            language = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in error) else "en"
+            error, metadata, _ = sanitize_terminal_error(error, metadata, language)
+        except Exception:
+            logger.debug("Cannot sanitize synthesized error for turn %s", turn_id, exc_info=True)
         return {
             "type": "error",
             "source": "turn_runtime",
             "stage": "",
             "content": error,
-            "metadata": {
-                "status": "failed",
-                "synthesized": True,
-                "turn_terminal": True,
-                "error_code": str((turn or {}).get("failure_code") or ""),
-                "retryable": _coerce_bool((turn or {}).get("retryable"), False),
-            },
+            "metadata": metadata,
             "session_id": str((turn or {}).get("session_id") or ""),
             "turn_id": turn_id,
             "seq": max(1, int(seq)),

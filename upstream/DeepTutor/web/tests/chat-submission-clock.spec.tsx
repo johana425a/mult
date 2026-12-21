@@ -120,9 +120,12 @@ it("keeps an unsent retryable message when stopped before server admission", () 
   );
 });
 
-it("retains the connection error in the reply after transport closes", () => {
+it("records a connection failure code, never a sentence, after transport closes", () => {
   render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
   fireEvent.click(screen.getByText("Send"));
   act(() => transport.close?.());
-  expect(screen.getByTestId("events")).toHaveTextContent("Connection lost while generating. Please retry your message.");
+  // The learner-facing line comes from lib/learner-failure.ts; the event only
+  // carries the stable code it classifies.
+  expect(screen.getByTestId("events")).toHaveTextContent('"error_code":"connection_lost"');
+  expect(screen.getByTestId("events")).not.toHaveTextContent("Connection lost while generating");
 });

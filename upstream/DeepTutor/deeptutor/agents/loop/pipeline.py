@@ -23,6 +23,7 @@ silently takes a tool away. A loop that wants a narrower surface overrides
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -1063,6 +1064,37 @@ class AgenticLoopPipeline:
             if content:
                 return content
         return ""
+
+    async def _capability_settle_finish(self, context: UnifiedContext) -> bool:
+        """Let a finish-guard capability resolve an unmet requirement itself.
+
+        Consulted where the loop would otherwise fail the turn with a rejected
+        finish, and once at each ordinary finish. A capability that defines
+        ``settle_finish`` may complete the required step server-side (mastery
+        poses a fallback question card) or waive it for this turn; returning
+        ``True`` means it accepts the finish, so the learner keeps the answer
+        instead of seeing a "retry the turn" error. Capabilities without the
+        hook keep the old reject behaviour. A hook failure is logged and
+        treated as "not settled" for that capability only.
+        """
+        settled = False
+        for cap in self._active_loop_capabilities(context):
+            hook = getattr(cap, "settle_finish", None)
+            if not callable(hook):
+                continue
+            try:
+                outcome = hook(context)
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+            except Exception:
+                logger.warning(
+                    "finish settlement failed for capability %s",
+                    getattr(cap, "name", "?"),
+                    exc_info=True,
+                )
+                continue
+            settled = settled or bool(outcome)
+        return settled
 
     def _capability_tool_round_output_policy(
         self,

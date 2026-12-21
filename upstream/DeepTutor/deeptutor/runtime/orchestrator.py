@@ -48,35 +48,188 @@ def completion_event_fields(context: UnifiedContext, cap_name: str) -> tuple[str
     }
 
 
-def should_retry_provider(exc: Exception, context: Any, attempts: int) -> bool:
-    """One retry only for a transient provider failure with no side effects."""
-    if attempts != 1:
-        return False
-    text = str(exc)
-    type_name = type(exc).__name__
-    transient = (
-        "InternalServerError" in type_name
-        or "Error code: 502" in text
-        or "status_code=502" in text
-    )
-    if not transient or "INVALID_REQUEST" in text or "invalid_request" in text.lower():
-        return False
-    if getattr(exc, "partial_response", False):
-        return False
+_MASTERY_SIDE_EFFECT_KEYS = (
+    "card_posted",
+    "card_tool_used",
+    "quiz_awaiting_grade",
+    "grade_graded",
+    "assessed_turn",
+)
+_ANSWER_CALL_KINDS = frozenset({"llm_final_response", "agent_loop_round"})
+
+
+def _mastery_side_effects(context: Any) -> bool:
+    """A graded card or posted question must never be produced twice."""
     try:
         state = context.extension("mastery")
     except Exception:
+        return True
+    return any(state.get(key) for key in _MASTERY_SIDE_EFFECT_KEYS)
+
+
+def should_retry_provider(exc: Exception, context: Any, attempts: int) -> bool:
+    """Would the first failed attempt be resent unchanged (transient retry)?
+
+    A rejected request is never resent unchanged; ``_run_with_recovery``
+    repairs it first, which this compatibility probe does not report.
+    """
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    if attempts != 1:
         return False
-    return not any(
-        state.get(key)
-        for key in (
-            "card_posted",
-            "card_tool_used",
-            "quiz_awaiting_grade",
-            "grade_graded",
-            "assessed_turn",
-        )
+    plan = recovery.plan_recovery(
+        recovery.classify_failure(exc),
+        recovery.RecoveryBudget(attempts=attempts),
+        visible_output=bool(getattr(exc, "partial_response", False)),
+        side_effects=_mastery_side_effects(context),
+        resumable=False,
     )
+    return plan is not None and not plan.repair
+
+
+def _is_answer_content(event: StreamEvent) -> bool:
+    if event.type != StreamEventType.CONTENT:
+        return False
+    metadata = event.metadata or {}
+    return not metadata.get("call_id") or metadata.get("call_kind") in _ANSWER_CALL_KINDS
+
+
+class _ContinuationFilter:
+    """Keep a retried attempt from repeating answer text the learner already saw.
+
+    A retry that reproduces the visible prefix is swallowed until it passes
+    that prefix; only the new tail is shown. A retry that diverges starts on a
+    new paragraph instead of being spliced into the middle of a sentence.
+    """
+
+    def __init__(self, shown: str) -> None:
+        self._shown = shown
+        self._matched = 0
+        self._pending = ""
+        self._state = "matching" if shown else "passthrough"
+
+    def feed(self, text: str) -> str:
+        if self._state == "passthrough" or not text:
+            return text
+        remaining = self._shown[self._matched :]
+        if remaining.startswith(text):
+            self._matched += len(text)
+            self._pending += text
+            if self._matched >= len(self._shown):
+                self._state = "passthrough"
+            return ""
+        if text.startswith(remaining):
+            self._state = "passthrough"
+            return text[len(remaining) :]
+        self._state = "passthrough"
+        separator = "" if self._shown.endswith("\n\n") else "\n\n"
+        return separator + self._pending + text
+
+
+class _RecoveringBus(StreamBus):
+    """Stream bus that holds a failed attempt's terminal error for recovery.
+
+    While an attempt is guarded, a capability's terminal ERROR and anything it
+    emits afterwards (its RESULT) are held back. The orchestrator then either
+    discards them and retries the attempt, or replaces them with a calm,
+    retryable terminal error. Everything else streams through unchanged.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._guarded = False
+        self.held_terminal: StreamEvent | None = None
+        self.held_tail: list[StreamEvent] = []
+        self.answer_text = ""
+        self.attempt_visible = False
+        self.attempt_side_effects = False
+        self._filter: _ContinuationFilter | None = None
+
+    def begin_attempt(self) -> None:
+        self._guarded = True
+        self.held_terminal = None
+        self.held_tail = []
+        self.attempt_visible = False
+        self.attempt_side_effects = False
+        self._filter = _ContinuationFilter(self.answer_text) if self.answer_text else None
+
+    def end_attempt(self) -> tuple[StreamEvent | None, list[StreamEvent]]:
+        self._guarded = False
+        self._filter = None
+        held, tail = self.held_terminal, self.held_tail
+        self.held_terminal, self.held_tail = None, []
+        return held, tail
+
+    async def emit(self, event: StreamEvent) -> None:
+        if not self._guarded:
+            await super().emit(event)
+            return
+        if self.held_terminal is not None:
+            self.held_tail.append(event)
+            return
+        metadata = event.metadata or {}
+        if event.type == StreamEventType.ERROR and metadata.get("turn_terminal"):
+            self.held_terminal = event
+            return
+        if event.type == StreamEventType.CONTENT:
+            if _is_answer_content(event):
+                if self._filter is not None:
+                    event.content = self._filter.feed(event.content or "")
+                    if not event.content:
+                        return
+                self.answer_text += event.content or ""
+            if event.content:
+                self.attempt_visible = True
+        elif event.type in (
+            StreamEventType.TOOL_CALL,
+            StreamEventType.TOOL_RESULT,
+            StreamEventType.WAIT_FOR_INPUT,
+        ):
+            self.attempt_side_effects = True
+        await super().emit(event)
+
+
+def _repair_context_for_retry(context: Any, error_text: str) -> list[str]:
+    """Degrade a rejected request to its safest equivalent for one retry."""
+    from deeptutor.services.llm import turn_recovery as recovery
+
+    hints = recovery.request_hints(error_text)
+    changes: list[str] = []
+    runtime = getattr(context, "runtime", None)
+    if runtime is not None:
+        if getattr(runtime, "provider_response_state", None):
+            runtime.provider_response_state = None
+            changes.append("reset_provider_response_state")
+        if getattr(runtime, "model_history", None) is not None:
+            # Fall back to the plain user/assistant transcript: replayed tool
+            # exchanges are the usual cause of an invalid-request rejection.
+            runtime.model_history = None
+            changes.append("replay_plain_transcript")
+        if getattr(runtime, "previous_model_turn", None):
+            runtime.previous_model_turn = None
+            changes.append("reset_tool_order")
+    history = getattr(context, "conversation_history", None)
+    if isinstance(history, list) and history:
+        stripped = []
+        for item in history:
+            if isinstance(item, dict) and "_provider_response_state" in item:
+                item = {k: v for k, v in item.items() if k != "_provider_response_state"}
+                changes.append("dropped_response_state")
+            stripped.append(item)
+        max_chars = None
+        if "context" in hints:
+            max_chars = max(4000, recovery.total_chars(stripped) // 2)
+        repaired, repaired_changes = recovery.repair_messages(
+            stripped, drop_images="image" in hints, max_chars=max_chars
+        )
+        context.conversation_history = repaired
+        changes.extend(repaired_changes)
+    if "image" in hints and getattr(context, "attachments", None):
+        kept = [item for item in context.attachments if getattr(item, "type", "") != "image"]
+        if len(kept) != len(context.attachments):
+            context.attachments = kept
+            changes.append("dropped_image_attachments")
+    return list(dict.fromkeys(changes))
 
 
 class ChatOrchestrator:
@@ -156,7 +309,7 @@ class ChatOrchestrator:
             },
         )
 
-        bus = StreamBus()
+        bus = _RecoveringBus()
         _turn_id = str(context.metadata.get("turn_id") or "")
         if _turn_id:
             register_bus(_turn_id, bus)
@@ -170,75 +323,12 @@ class ChatOrchestrator:
             attempts = 1
             terminal_error_metadata: dict[str, Any] = {}
             try:
-                await capability.run(context, bus)
-            except Exception as exc:
-                status = "failed"
-                logger.error("Capability %s failed: %s", cap_name, exc, exc_info=True)
-                error_text = str(exc)
-                type_name = type(exc).__name__
-                retryable_provider = should_retry_provider(exc, context, attempts)
-                if retryable_provider:
-                    logger.warning(
-                        "Retrying capability %s once after provider_unavailable",
-                        cap_name,
-                    )
-                    attempts = 2
-                    try:
-                        await capability.run(context, bus)
-                    except Exception as second:
-                        exc = second
-                        error_text = str(second)
-                        type_name = type(second).__name__
-                    else:
-                        status = "completed"
-                        return
-                error_metadata: dict[str, Any] = {
-                    "turn_terminal": True,
-                    "status": status,
-                }
-                error_code = getattr(exc, "error_code", None) or getattr(exc, "code", None)
-                if not error_code and (
-                    "InternalServerError" in type_name
-                    or "Error code: 502" in error_text
-                    or "status_code=502" in error_text
-                ):
-                    rejected = (
-                        "INVALID_REQUEST" in error_text
-                        or "invalid_request" in error_text.lower()
-                    )
-                    if rejected:
-                        error_code = "provider_rejected"
-                        error_text = (
-                            "The model provider rejected this request as invalid. "
-                            "Retrying the same request will not help; start a new "
-                            "conversation or include this session id in a report."
-                        )
-                        error_metadata["retryable"] = False
-                    else:
-                        error_code = "provider_unavailable"
-                        error_text = (
-                            "The model provider did not complete this request. "
-                            "Check the connection and account status, then retry."
-                        )
-                        error_metadata["retryable"] = True
-                if isinstance(error_code, str) and error_code:
-                    error_metadata["error_code"] = error_code
-                retryable = getattr(exc, "retryable", None)
-                if isinstance(retryable, bool):
-                    error_metadata["retryable"] = retryable
-                partial_response = getattr(exc, "partial_response", None)
-                if isinstance(partial_response, bool):
-                    error_metadata["partial_response"] = partial_response
-                terminal_error_metadata = {
-                    key: error_metadata[key]
-                    for key in ("error_code", "retryable", "partial_response")
-                    if key in error_metadata
-                }
-                await bus.error(
-                    error_text,
-                    source=cap_name,
-                    metadata=error_metadata,
+                status, attempts, terminal_error_metadata = await self._run_with_recovery(
+                    capability, context, bus, cap_name
                 )
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
             finally:
                 await bus.emit(
                     StreamEvent(
@@ -290,6 +380,127 @@ class ChatOrchestrator:
 
         if not terminal:
             await self._publish_completion(context, cap_name)
+
+    async def _run_with_recovery(
+        self,
+        capability: Any,
+        context: UnifiedContext,
+        bus: _RecoveringBus,
+        cap_name: str,
+    ) -> tuple[str, int, dict[str, Any]]:
+        """Run the capability, recovering provider failures inside the turn.
+
+        Returns ``(status, attempts, terminal_metadata)``. A failure the
+        recovery plan cannot absorb ends as one calm, retryable terminal error;
+        the full diagnostic stays in the server log.
+        """
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        budget = recovery.RecoveryBudget(attempts=1)
+        partial_seen = False
+        while True:
+            bus.begin_attempt()
+            failure: Exception | None = None
+            try:
+                await capability.run(context, bus)
+            except asyncio.CancelledError:
+                bus.end_attempt()
+                raise
+            except Exception as exc:  # noqa: BLE001 - every failure is recovered or reported
+                failure = exc
+            held, tail = bus.end_attempt()
+            if failure is None and held is None:
+                for event in tail:
+                    await bus.emit(event)
+                return "completed", budget.attempts, {}
+
+            held_meta = dict((held.metadata or {}) if held is not None else {})
+            if held is not None and failure is None and held_meta.get("status") == "cancelled":
+                await bus.emit(held)
+                for event in tail:
+                    await bus.emit(event)
+                return "cancelled", budget.attempts, {
+                    key: held_meta[key]
+                    for key in ("error_code", "retryable", "partial_response")
+                    if key in held_meta
+                }
+
+            if failure is not None:
+                kind = recovery.classify_failure(failure)
+                diagnostic = recovery.failure_text(failure)
+                partial = bool(getattr(failure, "partial_response", False))
+            else:
+                execution_error = held_meta.get("execution_error")
+                execution_error = execution_error if isinstance(execution_error, dict) else {}
+                diagnostic = str(held.content or execution_error.get("message") or "")
+                kind = recovery.classify_failure(
+                    text=diagnostic,
+                    code=str(held_meta.get("error_code") or execution_error.get("code") or ""),
+                )
+                partial = bool(held_meta.get("partial_response"))
+            visible = bus.attempt_visible or partial
+            partial_seen = partial_seen or visible
+            resumable = failure is None and bool(held_meta.get("task_id"))
+            plan = recovery.plan_recovery(
+                kind,
+                budget,
+                visible_output=visible,
+                side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
+                resumable=resumable,
+            )
+            logger.warning(
+                "Capability %s attempt %d failed kind=%s resumable=%s visible=%s retry=%s: %s",
+                cap_name,
+                budget.attempts,
+                kind,
+                resumable,
+                visible,
+                plan.reason if plan else "no",
+                diagnostic[:2000],
+                exc_info=failure is not None,
+            )
+            if plan is not None:
+                if plan.repair:
+                    changes = _repair_context_for_retry(context, diagnostic)
+                    logger.info("Repaired request for %s retry: %s", cap_name, changes or "none")
+                recovery.consume(budget, plan)
+                await asyncio.sleep(plan.delay)
+                continue
+
+            explicit_code = getattr(failure, "error_code", None) if failure is not None else None
+            public = recovery.public_failure(
+                kind,
+                getattr(context, "language", "en"),
+                partial=partial_seen or bool(bus.answer_text),
+                code=explicit_code if isinstance(explicit_code, str) else "",
+            )
+            message = public.pop("message")
+            metadata: dict[str, Any] = {"turn_terminal": True, "status": "failed", **public}
+            if held is not None:
+                for key in ("task_id",):
+                    if key in held_meta:
+                        metadata[key] = held_meta[key]
+                execution_error = held_meta.get("execution_error")
+                if isinstance(execution_error, dict):
+                    # Keep the correlation fields; the raw text stays in the log.
+                    metadata["execution_error"] = {
+                        key: execution_error[key]
+                        for key in ("code", "phase", "trace_id")
+                        if key in execution_error
+                    }
+            await bus.error(message, source=cap_name, metadata=metadata)
+            raw = str(held.content or "") if held is not None else ""
+            for event in tail:
+                if event.type == StreamEventType.RESULT and raw:
+                    event_meta = event.metadata or {}
+                    if event_meta.get("response") == raw:
+                        event.metadata = {**event_meta, "response": message}
+                await bus.emit(event)
+            return "failed", budget.attempts, {
+                key: metadata[key]
+                for key in ("error_code", "retryable", "partial_response")
+                if key in metadata
+            }
 
     async def _publish_completion(self, context: UnifiedContext, cap_name: str) -> None:
         """Publish CAPABILITY_COMPLETE to the global EventBus."""

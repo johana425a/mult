@@ -9,12 +9,18 @@ export function safeMessage(value) {
     .slice(0, 2400);
 }
 
+// Failures that a later attempt can succeed at with the same request. The
+// native turn runtime decides how often to retry; this only labels them.
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE', 'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'MODEL_OVERLOADED',
+  'model_connection_interrupted', 'execution_connection_interrupted']);
+
 export function executionError(cause, phase = 'execution', traceId = randomUUID()) {
   const inner = cause?.failure ?? cause?.error ?? cause ?? {};
   const code = /^[A-Za-z0-9_.:-]{1,100}$/.test(inner.code ?? '') ? inner.code : 'EXECUTION_FAILED';
   return { code, phase, message: safeMessage(inner.message ?? String(cause)), trace_id: traceId,
-    retryable: ['ECONNRESET', 'ETIMEDOUT', 'MODEL_OVERLOADED'].includes(code)
-      || code === 'SERVER' && /HTTP (429|502|503|504)\b/.test(inner.message || ''),
+    retryable: inner.retryable === true || TRANSIENT_CODES.has(code)
+      || code === 'SERVER' && /HTTP (408|429|500|502|503|504)\b/.test(inner.message || ''),
     ...(Number.isInteger(inner.exit_code) ? { exit_code: inner.exit_code } : {}) };
 }
 

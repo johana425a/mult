@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useRef } from "react";
-import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
+import { learnerNotice } from "@/lib/learner-failure";
 import { useTranslation } from "react-i18next";
 
 import StandaloneComposer, {
@@ -77,7 +77,7 @@ export function MasteryComposer({
     sameLLMSelection(option, state.llmSelection ?? activeLLMDefault),
   ) ?? null;
   const contextBudget = useContextBudget(state.messages, contextModel);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const fallbackInputRef = useRef<((text: string) => void) | null>(null);
   const replyInputRef = prefillInputRef ?? fallbackInputRef;
 
@@ -127,7 +127,7 @@ export function MasteryComposer({
           notify(t(REPLY_SENT_AS_NEW_MESSAGE));
           sendAsNewMessage();
         }).catch(() => {
-          notify(t(COMMAND_CONFIRMATION_FAILED), { tone: "error" });
+          notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           replyInputRef.current?.(submission.content);
         });
         return;

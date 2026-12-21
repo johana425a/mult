@@ -1,0 +1,799 @@
+"""Offline checks: a provider failure never costs the learner their turn.
+
+No network, model or packaged runtime is needed. Heavy package initialisers
+(``deeptutor.services``) are replaced by path-only namespace stubs so the real
+modules under test load from source; nothing else is mocked unless named.
+
+Run:  python -m pytest tests/test_turn_recovery.py -q
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import ExitStack
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+DT = ROOT / "upstream" / "DeepTutor"
+PKG = DT / "deeptutor"
+
+
+def _namespace(name: str, path: Path | None = None) -> types.ModuleType:
+    module = types.ModuleType(name)
+    module.__path__ = [str(path)] if path is not None else []
+    return module
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class _AnyModule(types.ModuleType):
+    """Stub module whose every attribute is an identity callable."""
+
+    def __getattr__(self, item):  # noqa: D401
+        if item.startswith("__"):
+            raise AttributeError(item)
+
+        def anything(*args, **kwargs):
+            return args[0] if args else None
+
+        return anything
+
+
+_STACK = ExitStack()
+
+
+def setUpModule():
+    _STACK.enter_context(patch.object(sys, "path", [str(DT), str(ROOT), *sys.path]))
+    saved = {k: v for k, v in sys.modules.items() if k == "deeptutor" or k.startswith("deeptutor.")}
+    # ExitStack unwinds in reverse: drop every stub first, then restore.
+    _STACK.callback(sys.modules.update, saved)
+    _STACK.callback(lambda: [sys.modules.pop(k) for k in list(sys.modules) if k.startswith("deeptutor")])
+    sys.modules["deeptutor.services"] = _namespace("deeptutor.services", PKG / "services")
+    sys.modules["deeptutor.services.llm"] = _namespace("deeptutor.services.llm", PKG / "services" / "llm")
+    for name in ("deeptutor.services.rag", "deeptutor.services.rag.pipelines"):
+        sys.modules[name] = _namespace(name)
+    pageindex = types.ModuleType("deeptutor.services.rag.pipelines.pageindex")
+    pageindex.validate_pageindex_oss_selection = lambda _kbs: None
+    sys.modules[pageindex.__name__] = pageindex
+    global recovery
+    recovery = _load("deeptutor.services.llm.turn_recovery", PKG / "services" / "llm" / "turn_recovery.py")
+    # Instant backoff keeps the suite fast; the schedule itself is tested below.
+    _STACK.enter_context(patch.object(recovery, "backoff_delay", lambda *_a, **_k: 0.0))
+
+
+def tearDownModule():
+    _STACK.close()
+
+
+recovery = None  # set in setUpModule
+
+
+# ---------------------------------------------------------------------------
+# Classification and copy
+# ---------------------------------------------------------------------------
+
+
+class _HTTPError(Exception):
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_transient_failures(self):
+        for exc in (
+            ConnectionError("connection reset by peer"),
+            TimeoutError(),
+            _HTTPError("Bad gateway", 502),
+            _HTTPError("Too Many Requests: rate limit", 429),
+            RuntimeError("Error calling LLM: stream stalled"),
+            RuntimeError("Codex connection failed [ConnectError]"),
+        ):
+            with self.subTest(exc=exc):
+                self.assertEqual(recovery.classify_failure(exc), recovery.TRANSIENT)
+
+    def test_invalid_request_inside_502_is_rejected_not_transient(self):
+        exc = RuntimeError("InternalServerError: Error code: 502 - {'code': 'INVALID_REQUEST'}")
+        self.assertEqual(recovery.classify_failure(exc), recovery.REJECTED)
+        self.assertEqual(recovery.classify_failure(_HTTPError("bad tool", 400)), recovery.REJECTED)
+
+    def test_auth_quota_and_codes(self):
+        self.assertEqual(recovery.classify_failure(_HTTPError("nope", 401)), recovery.AUTH)
+        self.assertEqual(recovery.classify_failure(text="Insufficient Balance", status=402), recovery.QUOTA)
+        self.assertEqual(recovery.classify_failure(text="HTTP 429 quota exceeded"), recovery.QUOTA)
+        self.assertEqual(recovery.classify_failure(code="ACCOUNT_SIGN_IN_REQUIRED"), recovery.AUTH)
+        self.assertEqual(recovery.classify_failure(code="ECONNRESET"), recovery.TRANSIENT)
+        self.assertEqual(recovery.classify_failure(asyncio.CancelledError()), recovery.CANCELLED)
+        self.assertEqual(recovery.classify_failure(ValueError("bug")), recovery.OTHER)
+
+    def test_learner_copy_is_calm_localized_and_retryable(self):
+        raw = "Error code: 502 - {'error': {'code': 'INVALID_REQUEST', 'message': 'sk-secret'}}"
+        for language in ("en", "zh-CN", "ja"):
+            failure = recovery.public_failure(recovery.classify_failure(text=raw), language)
+            self.assertTrue(failure["retryable"])
+            self.assertNotIn("INVALID", failure["message"])
+            self.assertNotIn("502", failure["message"])
+            self.assertTrue(recovery.is_learner_safe(failure["message"]))
+        self.assertIn("重试", recovery.learner_message(recovery.TRANSIENT, "zh"))
+        self.assertIn("Retry", recovery.learner_message(recovery.TRANSIENT, "en"))
+        self.assertNotEqual(
+            recovery.learner_message(recovery.TRANSIENT, "en", partial=True),
+            recovery.learner_message(recovery.TRANSIENT, "en"),
+        )
+
+    def test_sanitize_terminal_error_strips_raw_text(self):
+        content, meta, changed = recovery.sanitize_terminal_error(
+            "HTTP 400 invalid_request_error: tool_call_id call_9 missing",
+            {
+                "turn_terminal": True,
+                "status": "failed",
+                "error_code": "SERVER",
+                "retryable": False,
+                "execution_error": {"code": "SERVER", "message": "raw", "trace_id": "t"},
+            },
+            "zh",
+        )
+        self.assertTrue(changed)
+        self.assertTrue(recovery.is_learner_safe(content))
+        self.assertEqual(meta["retryable"], True)
+        self.assertEqual(meta["execution_error"], {"code": "SERVER", "trace_id": "t"})
+        # Idempotent, and a cancellation is untouched.
+        again = recovery.sanitize_terminal_error(content, meta, "zh")
+        self.assertFalse(again[2])
+        stopped = recovery.sanitize_terminal_error("Turn cancelled", {"status": "cancelled"}, "en")
+        self.assertEqual(stopped[0], "Turn cancelled")
+
+    def test_recovery_plan_is_bounded(self):
+        budget = recovery.RecoveryBudget()
+        seen = []
+        while True:
+            plan = recovery.plan_recovery(
+                recovery.TRANSIENT, budget, visible_output=False, side_effects=False, resumable=False
+            )
+            if plan is None:
+                break
+            seen.append(plan.reason)
+            recovery.consume(budget, plan)
+        self.assertEqual(seen, ["transient", "transient"])
+        self.assertIsNone(
+            recovery.plan_recovery(
+                recovery.TRANSIENT,
+                recovery.RecoveryBudget(),
+                visible_output=True,
+                side_effects=False,
+                resumable=False,
+            )
+        )
+        self.assertTrue(
+            recovery.plan_recovery(
+                recovery.REJECTED,
+                recovery.RecoveryBudget(),
+                visible_output=False,
+                side_effects=False,
+                resumable=False,
+            ).repair
+        )
+        self.assertIsNone(
+            recovery.plan_recovery(
+                recovery.AUTH, recovery.RecoveryBudget(), visible_output=False, side_effects=False, resumable=True
+            )
+        )
+
+
+class RepairTests(unittest.TestCase):
+    def test_orphan_and_unanswered_tool_calls_are_removed(self):
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "tool", "tool_call_id": "lost", "content": "orphan"},
+            {"role": "user", "content": "q1"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "a", "type": "function", "function": {"name": "read", "arguments": "{bad"}},
+                    {"id": "b", "type": "function", "function": {"name": "read", "arguments": "{}"}},
+                ],
+            },
+            {"role": "tool", "tool_call_id": "a", "content": ""},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": ""},
+            {"role": "user", "content": "q2"},
+        ]
+        repaired, changes = recovery.repair_messages(messages)
+        roles = [m["role"] for m in repaired]
+        self.assertEqual(roles, ["system", "user", "assistant", "tool", "assistant", "user"])
+        self.assertEqual([c["id"] for c in repaired[2]["tool_calls"]], ["a"])
+        self.assertEqual(repaired[2]["tool_calls"][0]["function"]["arguments"], "{}")
+        self.assertEqual(repaired[3]["content"], "(no output)")
+        self.assertEqual(repaired[-1]["content"], "q2")
+        for change in (
+            "dropped_orphan_tool_result",
+            "dropped_unanswered_tool_call",
+            "repaired_tool_arguments",
+            "dropped_empty_message",
+        ):
+            self.assertIn(change, changes)
+        # The caller's list is never mutated.
+        self.assertEqual(messages[1]["role"], "tool")
+
+    def test_successive_users_merge_and_images_drop_on_request(self):
+        messages = [
+            {"role": "user", "content": [{"type": "text", "text": "see"}, {"type": "image_url", "image_url": {"url": "x"}}]},
+            {"role": "user", "content": "and this"},
+        ]
+        repaired, changes = recovery.repair_messages(messages, drop_images=True)
+        self.assertEqual(len(repaired), 1)
+        self.assertNotIn("image_url", json.dumps(repaired))
+        self.assertIn("dropped_images", changes)
+        self.assertIn("merged_successive_messages", changes)
+
+    def test_history_trim_starts_at_a_user_turn(self):
+        messages = [{"role": "system", "content": "s"}]
+        for index in range(30):
+            messages.append({"role": "user", "content": f"u{index} " + "x" * 200})
+            messages.append(
+                {"role": "assistant", "content": None, "tool_calls": [{"id": f"c{index}", "function": {"name": "f", "arguments": "{}"}}]}
+            )
+            messages.append({"role": "tool", "tool_call_id": f"c{index}", "content": "r" * 200})
+        repaired, changes = recovery.repair_messages(messages, max_chars=2000)
+        self.assertIn("trimmed_history", changes)
+        self.assertEqual(repaired[0]["role"], "system")
+        self.assertEqual(repaired[1]["role"], "user")
+        self.assertLess(recovery.total_chars(repaired), recovery.total_chars(messages))
+
+    def test_repair_request_drops_reasoning_only_when_named(self):
+        kwargs = {
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": "high",
+            "extra_body": {"thinking": {"type": "enabled"}, "keep": 1},
+        }
+        same, changes = recovery.repair_request(kwargs, "HTTP 400 bad request")
+        self.assertEqual(changes, [])
+        self.assertEqual(same["reasoning_effort"], "high")
+        fixed, changes = recovery.repair_request(kwargs, "400: reasoning_effort is not supported")
+        self.assertIn("dropped_reasoning_params", changes)
+        self.assertIsNone(fixed["reasoning_effort"])
+        self.assertEqual(fixed["extra_body"], {"keep": 1})
+
+
+# ---------------------------------------------------------------------------
+# Orchestrator: recovery inside the turn
+# ---------------------------------------------------------------------------
+
+
+class _Registry:
+    def __init__(self, capability):
+        self.capability = capability
+
+    def get(self, name):
+        return self.capability
+
+    def list_capabilities(self):
+        return ["chat"]
+
+    def get_manifests(self):
+        return []
+
+
+class _Capability:
+    """Runs one scripted step per attempt."""
+
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.calls = 0
+
+    async def run(self, context, bus):
+        step = self.steps[min(self.calls, len(self.steps) - 1)]
+        self.calls += 1
+        await step(context, bus)
+
+
+async def _answer(text):
+    async def step(context, bus):
+        await bus.content(text, source="chat")
+
+    return step
+
+
+def _raise(exc):
+    async def step(context, bus):
+        raise exc
+
+    return step
+
+
+def _say(text):
+    async def step(context, bus):
+        await bus.content(text, source="chat")
+
+    return step
+
+
+def _host_failure(raw, *, before="", status="failed", code="SERVER"):
+    async def step(context, bus):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+
+        if before:
+            await bus.content(before, source="chat")
+        await bus.emit(
+            StreamEvent(
+                type=StreamEventType.ERROR,
+                source="chat",
+                content=raw,
+                metadata={
+                    "turn_terminal": True,
+                    "status": status,
+                    "error_code": code,
+                    "retryable": False,
+                    "task_id": "task-1",
+                    "execution_error": {"code": code, "message": raw, "trace_id": "tr"},
+                },
+            )
+        )
+        await bus.result({"response": raw, "completed": False}, source="chat")
+
+    return step
+
+
+class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def _run(self, capability, **context_fields):
+        from deeptutor.core.context import UnifiedContext
+        from deeptutor.runtime.orchestrator import ChatOrchestrator
+
+        context = UnifiedContext(session_id="s", user_message="q", **context_fields)
+        context.metadata["turn_id"] = "turn-1"
+        orchestrator = ChatOrchestrator(capability_registry=_Registry(capability))
+        events = [event async for event in orchestrator.handle(context)]
+        return context, events
+
+    @staticmethod
+    def _of(events, kind):
+        return [event for event in events if event.type.value == kind]
+
+    async def test_transient_failure_retries_invisibly(self):
+        capability = _Capability(_raise(ConnectionError("connection reset")), _say("Hello"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 2)
+        self.assertEqual(self._of(events, "error"), [])
+        self.assertEqual("".join(e.content for e in self._of(events, "content")), "Hello")
+        done = self._of(events, "done")[-1]
+        self.assertEqual((done.metadata["status"], done.metadata["attempts"]), ("completed", 2))
+
+    async def test_transient_retries_are_bounded_then_calm_and_retryable(self):
+        capability = _Capability(_raise(ConnectionError("Bearer sk-secretvalue123456 reset")))
+        _, events = await self._run(capability, language="zh")
+        self.assertEqual(capability.calls, 3)
+        errors = self._of(events, "error")
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(recovery.is_learner_safe(errors[0].content))
+        self.assertIn("重试", errors[0].content)
+        self.assertNotIn("sk-", json.dumps([e.to_dict() for e in events], default=str))
+        done = self._of(events, "done")[-1]
+        self.assertEqual(done.metadata["status"], "failed")
+        self.assertTrue(done.metadata["retryable"])
+        self.assertEqual(done.metadata["error_code"], "provider_unavailable")
+
+    async def test_provider_rejected_repairs_request_once_then_stays_retryable(self):
+        raw = "InternalServerError: Error code: 502 - {'code': 'INVALID_REQUEST', 'message': 'tool_call_id'}"
+        capability = _Capability(_raise(RuntimeError(raw)))
+        history = [
+            {"role": "tool", "tool_call_id": "x", "content": "orphan"},
+            {"role": "user", "content": "q0", "_provider_response_state": {"id": "r"}},
+            {"role": "assistant", "content": "a0"},
+        ]
+        context, events = await self._run(capability, conversation_history=history, language="en")
+        self.assertEqual(capability.calls, 2)  # one repaired retry, no loop
+        self.assertIsNone(context.runtime.model_history)
+        self.assertEqual([m["role"] for m in context.conversation_history], ["user", "assistant"])
+        self.assertNotIn("_provider_response_state", context.conversation_history[0])
+        error = self._of(events, "error")[-1]
+        self.assertTrue(recovery.is_learner_safe(error.content))
+        self.assertTrue(error.metadata["retryable"])
+        self.assertEqual(error.metadata["error_code"], "provider_rejected")
+        self.assertNotIn("INVALID_REQUEST", error.content)
+
+    async def test_rejected_then_repaired_request_succeeds(self):
+        capability = _Capability(_raise(_HTTPError("messages: tool_call_id not found", 400)), _say("fixed"))
+        _, events = await self._run(capability, conversation_history=[{"role": "user", "content": "q"}])
+        self.assertEqual(self._of(events, "error"), [])
+        self.assertEqual("".join(e.content for e in self._of(events, "content")), "fixed")
+
+    async def test_host_terminal_error_is_held_and_resumed(self):
+        capability = _Capability(_host_failure("HTTP 502 Bad Gateway"), _say("done"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 2)
+        self.assertEqual(self._of(events, "error"), [])
+        # The failed attempt's RESULT carrying raw text never reached the stream.
+        self.assertFalse(any("Bad Gateway" in json.dumps(e.metadata, default=str) for e in events))
+
+    async def test_resumed_host_attempt_does_not_repeat_visible_text(self):
+        async def continuation(context, bus):
+            for chunk in ("The answer", " is", " 42."):
+                await bus.content(chunk, source="chat")
+
+        capability = _Capability(_host_failure("socket hang up", before="The answer is"), continuation)
+        _, events = await self._run(capability)
+        self.assertEqual("".join(e.content for e in self._of(events, "content")), "The answer is 42.")
+        self.assertEqual(self._of(events, "error"), [])
+
+    async def test_partial_native_answer_is_kept_not_duplicated(self):
+        class Interrupted(Exception):
+            partial_response = True
+            error_code = "provider_transport"
+            retryable = True
+
+        async def partial(context, bus):
+            await bus.content("Half an ans", source="chat")
+            raise Interrupted("stream cut")
+
+        capability = _Capability(partial, _say("SHOULD NOT RUN"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        self.assertEqual("".join(e.content for e in self._of(events, "content")), "Half an ans")
+        error = self._of(events, "error")[-1]
+        self.assertEqual(error.content, recovery.learner_message(recovery.TRANSIENT, "en", partial=True))
+        self.assertTrue(error.metadata["retryable"])
+        self.assertTrue(error.metadata["partial_response"])
+
+    async def test_mastery_side_effects_block_replay(self):
+        from deeptutor.core.context import UnifiedContext
+
+        capability = _Capability(_raise(ConnectionError("reset")), _say("again"))
+        context = UnifiedContext(session_id="s", user_message="q")
+        context.metadata["turn_id"] = "turn-2"
+        context.extension("mastery")["card_posted"] = True
+        from deeptutor.runtime.orchestrator import ChatOrchestrator
+
+        events = [e async for e in ChatOrchestrator(capability_registry=_Registry(capability)).handle(context)]
+        self.assertEqual(capability.calls, 1)
+        self.assertTrue(self._of(events, "error")[-1].metadata["retryable"])
+
+    async def test_cancelled_host_task_is_not_retried(self):
+        capability = _Capability(_host_failure("Execution stopped.", status="cancelled", code="cancelled"), _say("x"))
+        _, events = await self._run(capability)
+        self.assertEqual(capability.calls, 1)
+        done = self._of(events, "done")[-1]
+        self.assertEqual(done.metadata["status"], "cancelled")
+
+    async def test_auth_failure_asks_to_reconnect_without_retrying(self):
+        capability = _Capability(_raise(_HTTPError("Unauthorized", 401)), _say("x"))
+        _, events = await self._run(capability, language="zh")
+        self.assertEqual(capability.calls, 1)
+        error = self._of(events, "error")[-1]
+        self.assertEqual(error.content, recovery.learner_message(recovery.AUTH, "zh"))
+        self.assertTrue(error.metadata["retryable"])
+
+
+class RetryGateCompatibilityTests(unittest.TestCase):
+    """Mirrors tests/r11/test_control_plane.py::test_provider_retry_gate_requires_no_side_effects."""
+
+    def test_gate(self):
+        from types import SimpleNamespace
+        from deeptutor.runtime.orchestrator import should_retry_provider
+
+        class InternalServerError(Exception):
+            pass
+
+        state = {}
+        context = SimpleNamespace(extension=lambda name: state)
+        self.assertFalse(should_retry_provider(InternalServerError("Error code: 502 - INVALID_REQUEST"), context, 1))
+        transient = InternalServerError("Error code: 502 - upstream reset")
+        self.assertTrue(should_retry_provider(transient, context, 1))
+        self.assertFalse(should_retry_provider(transient, context, 2))
+        transient.partial_response = True
+        self.assertFalse(should_retry_provider(transient, context, 1))
+        transient.partial_response = False
+        for key in ("card_posted", "card_tool_used", "quiz_awaiting_grade", "grade_graded", "assessed_turn"):
+            state = {key: True}
+            context = SimpleNamespace(extension=lambda name: state)
+            self.assertFalse(should_retry_provider(transient, context, 1), key)
+
+        def broken(name):
+            raise RuntimeError("no extension")
+
+        self.assertFalse(should_retry_provider(transient, SimpleNamespace(extension=broken), 1))
+
+
+# ---------------------------------------------------------------------------
+# Transport layers
+# ---------------------------------------------------------------------------
+
+
+class InstrumentedClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejected_create_is_repaired_once(self):
+        metrics = _load("deeptutor.services.llm.metrics", PKG / "services" / "llm" / "metrics.py")
+        calls = []
+
+        async def create(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise _HTTPError("Messages with role 'tool' must follow tool_calls", 400)
+            return "ok"
+
+        messages = [{"role": "tool", "tool_call_id": "z", "content": "x"}, {"role": "user", "content": "q"}]
+        self.assertEqual(await metrics.create_with_request_repair(create, {"messages": messages}), "ok")
+        self.assertEqual([m["role"] for m in calls[1]["messages"]], ["user"])
+
+    async def test_unrepairable_or_transient_errors_are_not_resent(self):
+        metrics = _load("deeptutor.services.llm.metrics", PKG / "services" / "llm" / "metrics.py")
+        for exc in (_HTTPError("bad request", 400), ConnectionError("reset")):
+            calls = []
+
+            async def create(**kwargs):
+                calls.append(kwargs)
+                raise exc
+
+            with self.assertRaises(type(exc)):
+                await metrics.create_with_request_repair(create, {"messages": [{"role": "user", "content": "q"}]})
+            self.assertEqual(len(calls), 1)
+
+
+class ProviderBaseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        loguru = types.ModuleType("loguru")
+
+        class _Logger:
+            def __getattr__(self, _name):
+                return lambda *a, **k: None
+
+        loguru.logger = _Logger()
+        stack.enter_context(patch.dict(sys.modules, {"loguru": loguru}))
+        sys.modules["deeptutor.services.llm.provider_core"] = _namespace(
+            "deeptutor.services.llm.provider_core", PKG / "services" / "llm" / "provider_core"
+        )
+        metrics = types.ModuleType("deeptutor.services.llm.metrics")
+
+        async def measure_provider_call(call, provider="", **kwargs):
+            return await call(**kwargs)
+
+        metrics.measure_provider_call = measure_provider_call
+        multimodal = types.ModuleType("deeptutor.services.llm.multimodal")
+        multimodal.has_image_parts = lambda messages: False
+        multimodal.strip_image_parts = lambda messages: messages
+        multimodal.strip_image_parts_inplace = lambda messages: None
+        stack.enter_context(
+            patch.dict(
+                sys.modules,
+                {"deeptutor.services.llm.metrics": metrics, "deeptutor.services.llm.multimodal": multimodal},
+            )
+        )
+        self.base = _load(
+            "deeptutor.services.llm.provider_core.base", PKG / "services" / "llm" / "provider_core" / "base.py"
+        )
+
+    def _provider(self, behaviour):
+        base = self.base
+
+        class Fake(base.LLMProvider):
+            calls = []
+
+            async def chat(self, **kwargs):
+                return await self.chat_stream(**kwargs)
+
+            async def chat_stream(self, **kwargs):
+                Fake.calls.append(kwargs)
+                return await behaviour(len(Fake.calls), **kwargs)
+
+            def get_default_model(self):
+                return "m"
+
+        Fake.calls = []
+        return Fake()
+
+    async def test_rejection_is_repaired_once(self):
+        base = self.base
+
+        async def behaviour(n, **kwargs):
+            if n == 1:
+                raise _HTTPError("400 invalid_request_error: tool_call_id orphan", 400)
+            return base.LLMResponse(content="ok")
+
+        provider = self._provider(behaviour)
+        messages = [{"role": "tool", "tool_call_id": "q", "content": "x"}, {"role": "user", "content": "hi"}]
+        response = await provider.chat_stream_with_retry(messages=messages, retry_delays=())
+        self.assertEqual(response.content, "ok")
+        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual([m["role"] for m in provider.calls[1]["messages"]], ["user"])
+
+    async def test_no_resend_after_visible_delta(self):
+        base = self.base
+        seen = []
+
+        async def on_content(value):
+            seen.append(value)
+
+        async def behaviour(n, **kwargs):
+            await kwargs["on_content_delta"]("Hel")
+            raise ConnectionError("connection reset")
+
+        provider = self._provider(behaviour)
+        response = await provider.chat_stream_with_retry(
+            messages=[{"role": "user", "content": "hi"}], on_content_delta=on_content, retry_delays=(0.01,)
+        )
+        self.assertEqual(response.finish_reason, "error")
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(seen, ["Hel"])
+
+    async def test_transient_before_output_still_retries(self):
+        base = self.base
+
+        async def behaviour(n, **kwargs):
+            if n == 1:
+                raise ConnectionError("connection reset")
+            return base.LLMResponse(content="ok")
+
+        provider = self._provider(behaviour)
+        response = await provider.chat_stream_with_retry(
+            messages=[{"role": "user", "content": "hi"}], retry_delays=(0.01,)
+        )
+        self.assertEqual((response.content, len(provider.calls)), ("ok", 2))
+
+
+class ModelAdapterFailureTests(ProviderBaseTests):
+    """integration/model_failures.py: the loopback adapter Harness calls."""
+
+    def setUp(self):
+        super().setUp()
+        fastapi = types.ModuleType("fastapi")
+
+        class HTTPException(Exception):
+            def __init__(self, status_code, detail=None):
+                super().__init__(detail)
+                self.status_code = status_code
+
+        fastapi.HTTPException = HTTPException
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(sys.modules, {"fastapi": fastapi}))
+        sys.modules.pop("integration.model_failures", None)
+        self.failures = _load("integration.model_failures", ROOT / "integration" / "model_failures.py")
+
+    async def test_rate_limit_retries_but_quota_and_rejection_do_not(self):
+        from types import SimpleNamespace as NS
+
+        for message, expected_calls in (
+            ("HTTP 429 Too Many Requests: rate limit", 2),
+            ("HTTP 429 quota", 1),
+            ("Error code: 502 - INVALID_REQUEST", 1),
+        ):
+            count = 0
+
+            async def request(_content, _reasoning):
+                nonlocal count
+                count += 1
+                if count == 1:
+                    return NS(finish_reason="error", content=message)
+                return NS(finish_reason="stop", content="ok")
+
+            with self.subTest(message=message):
+                if expected_calls == 2:
+                    result = await self.failures.invoke_with_recovery(request, delays=(0, 0))
+                    self.assertEqual(result.content, "ok")
+                else:
+                    with self.assertRaises(self.failures.ModelExecutionFailure) as ctx:
+                        await self.failures.invoke_with_recovery(request, delays=(0, 0))
+                    self.assertNotIn("HTTP", ctx.exception.details["message"])
+                self.assertEqual(count, expected_calls)
+
+    async def test_rejection_inside_502_is_labelled_a_request_problem(self):
+        details = self.failures.failure_details(RuntimeError("Error code: 502 - {'code': 'INVALID_REQUEST'}"))
+        self.assertEqual((details["code"], details["retryable"]), ("model_request_rejected", False))
+
+
+# ---------------------------------------------------------------------------
+# Persisted / replayed failures
+# ---------------------------------------------------------------------------
+
+
+class _Stub(_AnyModule):
+    pass
+
+
+class LifecycleReplayTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        shared = types.ModuleType("deeptutor.services.session._turn_runtime_shared")
+
+        def _coerce_bool(value, default):
+            return value if isinstance(value, bool) else bool(value) if value in (0, 1) else default
+
+        shared._coerce_bool = _coerce_bool
+        shared._LiveSubscriber = object
+        shared._TurnExecution = object
+        stubs = {
+            "deeptutor.services.session": _namespace("deeptutor.services.session", PKG / "services" / "session"),
+            "deeptutor.services.session.turns": _namespace(
+                "deeptutor.services.session.turns", PKG / "services" / "session" / "turns"
+            ),
+            "deeptutor.services.session.protocol": _Stub("deeptutor.services.session.protocol"),
+            "deeptutor.services.session.scope": _Stub("deeptutor.services.session.scope"),
+            "deeptutor.services.session._turn_runtime_shared": shared,
+        }
+        stack.enter_context(patch.dict(sys.modules, stubs))
+        self.lifecycle = _load(
+            "deeptutor.services.session.turns.lifecycle",
+            PKG / "services" / "session" / "turns" / "lifecycle.py",
+        )
+
+    def test_legacy_raw_failure_replays_calm_and_retryable(self):
+        mixin = next(
+            value
+            for value in vars(self.lifecycle).values()
+            if isinstance(value, type) and hasattr(value, "_synthesize_error_event")
+        )
+        turn = {
+            "status": "failed",
+            "error": "Error code: 502 - {'code': 'INVALID_REQUEST'}",
+            "failure_code": "provider_rejected",
+            "retryable": 0,
+            "session_id": "s",
+        }
+        error = mixin._synthesize_error_event("t", turn, seq=3)
+        done = mixin._synthesize_done_event("t", turn, seq=4)
+        self.assertTrue(recovery.is_learner_safe(error["content"]))
+        self.assertTrue(error["metadata"]["retryable"])
+        self.assertTrue(done["metadata"]["retryable"])
+        self.assertTrue(recovery.is_learner_safe(done["metadata"]["error"]))
+
+
+class ExecutorHelperTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        names = [
+            "deeptutor.services.session",
+            "deeptutor.services.session.turns",
+            "deeptutor.services.session.artifact_attachments",
+            "deeptutor.services.session.provider_response_state",
+            "deeptutor.services.session.workspace_preferences",
+            "deeptutor.services.session._turn_runtime_shared",
+            "deeptutor.services.workspace",
+            "deeptutor.services.workspace.activity",
+        ]
+        stubs = {name: _Stub(name) for name in names}
+        stubs["deeptutor.services.session"].__path__ = [str(PKG / "services" / "session")]
+        stubs["deeptutor.services.session.turns"].__path__ = [str(PKG / "services" / "session" / "turns")]
+        stack.enter_context(patch.dict(sys.modules, stubs))
+        self.executor = _load(
+            "deeptutor.services.session.turns.executor",
+            PKG / "services" / "session" / "turns" / "executor.py",
+        )
+
+    def test_terminal_events_are_rewritten_before_publish(self):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+
+        raw = StreamEvent(
+            type=StreamEventType.ERROR,
+            content="HTTP 400 invalid_request_error",
+            metadata={"turn_terminal": True, "status": "failed", "retryable": False},
+        )
+        event = self.executor._learner_safe_terminal(raw, "zh", partial=True)
+        self.assertEqual(event.content, recovery.learner_message(recovery.REJECTED, "zh", partial=True))
+        self.assertTrue(event.metadata["retryable"])
+        trace = StreamEvent(type=StreamEventType.ERROR, content="tool failed", metadata={})
+        self.assertEqual(self.executor._learner_safe_terminal(trace, "en", partial=False).content, "tool failed")
+
+    def test_escaped_exception_gets_calm_copy_and_code(self):
+        text, code = self.executor._learner_failure(ConnectionError("reset"), "en", partial=False)
+        self.assertEqual((text, code), (recovery.learner_message(recovery.TRANSIENT, "en"), "provider_unavailable"))
+        text, code = self.executor._learner_failure(_HTTPError("bad", 400), "ja", partial=False)
+        self.assertEqual(code, "provider_rejected")
+        self.assertTrue(recovery.is_learner_safe(text))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

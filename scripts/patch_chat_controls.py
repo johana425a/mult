@@ -626,7 +626,25 @@ if (!e?.answers?.length && waitingVersion(n,true)===-2) return false;'''),
 ]
 
 
+# Product rule: a failure never interrupts a chat with an error toast. The
+# turn already ends with its inline failure line and the unsent marker keeps
+# the text, so the start release stays silent. A stop that was not confirmed
+# is an info notice with calm wording. Anchors exist only in DeepSteam-owned
+# fragments installed by v1 (HELPERS), so they are unique in the chunk.
+V10_MARKER = "/* DeepSteam calm chat failures */"
+V10_CHANGES = [
+    ('  if (message) (0,en.notify)(message, {tone:"error",durationMs:6000});\n',
+     '  ' + V10_MARKER + '\n'),
+    ('        ? "未确认停止，请检查连接后再次点击停止。"\n'
+     '        : "Stop was not confirmed. Check the connection and try again.", {tone:"error"});',
+     '        ? "停止请求还没确认，可以再点一次停止。"\n'
+     '        : "Stop isn\'t confirmed yet. Tap Stop once more.", {tone:"info"});'),
+]
+
 def transform(text: str) -> str:
+    if V10_MARKER in text:
+        for old, new in reversed(V10_CHANGES):
+            text = replace_once(text, new, old)
     if V9_MARKER in text:
         if V8_MARKER not in text:
             text = replace_once(text, V9_DISPATCH[len(V8_MARKER):], V9_DISPATCH)
@@ -656,7 +674,8 @@ def transform(text: str) -> str:
     text = _install_v1(text)
     if hashlib.sha256(text.encode("utf-8")).hexdigest() != V1_SHA256:
         raise ValueError("Unknown v1 chat adapter. Keep this build intact.")
-    for old, new in V2_CHANGES + V3_CHANGES + V4_CHANGES + V5_CHANGES + V6_CHANGES + V7_CHANGES + V8_CHANGES + V9_CHANGES:
+    for old, new in (V2_CHANGES + V3_CHANGES + V4_CHANGES + V5_CHANGES + V6_CHANGES +
+                     V7_CHANGES + V8_CHANGES + V9_CHANGES + V10_CHANGES):
         text = replace_once(text, old, new)
     return text
 

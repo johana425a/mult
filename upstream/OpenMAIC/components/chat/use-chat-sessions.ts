@@ -364,6 +364,18 @@ export function resumeSoftClosingSessionWithoutMessage(
   };
 }
 
+/**
+ * DeepSteam: the classroom dialogue never shows raw transport, HTTP or
+ * provider text ("Error: Pi chat request failed: 502"). Only messages written
+ * for the learner pass through; everything else becomes the calm
+ * interrupted-discussion line. This is the one owner of that mapping here.
+ */
+export function learnerChatErrorMessage(error: unknown, t: (key: string) => string): string {
+  const learnerFacing = [t('chat.elementReference.whiteboardChanged')];
+  if (error instanceof Error && learnerFacing.includes(error.message)) return error.message;
+  return t('chat.error.streamInterrupted');
+}
+
 export type PiSingleRequestOutcome =
   | { type: 'error'; messageKey: 'chat.error.streamInterrupted' }
   | { type: 'soft_closing'; endReason?: string; directorState?: DirectorState }
@@ -1764,10 +1776,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
           return;
         }
         log.error('[ChatArea] Resume error:', error);
-        clearLiveSessionAfterError(
-          sessionId,
-          `Error: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        clearLiveSessionAfterError(sessionId, learnerChatErrorMessage(error, t));
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
@@ -1776,7 +1785,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         }
       }
     },
-    [clearLiveSessionAfterError, runAgentLoopFn],
+    [clearLiveSessionAfterError, runAgentLoopFn, t],
   );
 
   /**
@@ -1975,10 +1984,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         }
 
         log.error('[ChatArea] Error:', error);
-        clearLiveSessionAfterError(
-          sessionId!,
-          `Error: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        clearLiveSessionAfterError(sessionId!, learnerChatErrorMessage(error, t));
       } finally {
         // Only clean up if this is still the active controller (avoid race with interrupt)
         if (abortControllerRef.current === controller) {

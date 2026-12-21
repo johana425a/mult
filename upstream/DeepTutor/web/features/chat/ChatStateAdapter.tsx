@@ -10,7 +10,7 @@ import {
   type FailedSubmissionRecord,
 } from "@/lib/failed-submissions";
 import { randomUuid } from "@/lib/random-uuid";
-import { newCommandId } from "@/contracts/parse/turn-command";
+import { buildResumeTurn, newCommandId } from "@/contracts/parse/turn-command";
 
 import React, {
   createContext,
@@ -21,6 +21,7 @@ import React, {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import type { ClientCommand } from "@/contracts/generated/turn-protocol";
 import {
@@ -59,6 +60,7 @@ import {
 } from "@/features/chat/trace/memory";
 import {
   appendWithEmphasisRepair,
+  hasVisibleMarkdownContent,
   normalizeMarkdownForDisplay,
   repairChineseEmphasis,
 } from "@/lib/markdown-display";
@@ -94,6 +96,17 @@ import {
   decideIdleTurnRecovery,
   resolveLoadedRunStatus,
 } from "@/lib/chat-idle-recovery";
+import {
+  classifyTurnFailure,
+  learnerNotice,
+} from "@/lib/learner-failure";
+import {
+  AUTO_RETRY_DELAY_MS,
+  decideReconcileOutcome,
+  decideStalledTurn,
+  shouldAutoRetryFailedTurn,
+  withinCooldown,
+} from "@/lib/turn-recovery-policy";
 import i18n from "i18next";
 import {
   normalizeBookReferences,
@@ -220,6 +233,12 @@ export interface ChatState {
   submissionNeedsReview: boolean;
   /** No browser storage accepted even the text. Copy before leaving this tab. */
   submissionNotSaved: boolean;
+  /** Failure code of the unsent tail, for the learner-failure owner. */
+  submissionFailureCode?: string | null;
+  /** The trailing failure was already retried once automatically. */
+  autoRetriedFailure?: boolean;
+  /** A silent automatic retry is pending: hide the failure line meanwhile. */
+  retryingSilently?: boolean;
 }
 
 export interface SessionConfiguration {
@@ -333,6 +352,8 @@ export interface MessageItem {
   failedSubmissionNeedsReview?: boolean;
   failedSubmissionNotSaved?: boolean;
   failedSubmissionId?: string;
+  /** Why this submission did not reach a turn (learner-failure code). */
+  failedSubmissionCode?: string;
   /** A backend failure with a saved user row and no assistant reply (#1570). */
   orphanedFailedTurn?: OrphanedFailedTurn;
 }
@@ -420,6 +441,8 @@ type Action =
       /** The turn never left this tab: the WebSocket could not connect, so
        *  the server never saw the user's message (#1594). */
       submissionFailed?: boolean;
+      /** Stable failure code for the learner-failure owner (never shown). */
+      failureCode?: string;
     }
   | {
       type: "BIND_SERVER_SESSION";
@@ -1029,6 +1052,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
           messages[messages.length - 1] = {
             ...candidate,
             failedSubmission: true,
+            failedSubmissionCode: action.failureCode,
           };
           return {
             ...state,
@@ -1072,7 +1096,12 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             stage: "",
             content: action.errorMessage ?? [...events].reverse().find((event) => event.type === "error")?.content ?? "",
             timestamp: Date.now() / 1000,
-            metadata: { turn_terminal: true, status: action.status, retryable: action.status !== "cancelled" },
+            metadata: {
+              turn_terminal: true,
+              status: action.status,
+              retryable: action.status !== "cancelled",
+              ...(action.failureCode ? { error_code: action.failureCode } : {}),
+            },
           }];
         }
         if (repaired === last.content && trace === last.trace && events === last.events) return messages;
@@ -1820,6 +1849,30 @@ export function ChatStateAdapterProvider({
     Map<string, { storageKey: string; sourceStorageKey?: string; submissionId: string; visibleSubmissionIds: string[] }>
   >(new Map());
   const resolvingResendRef = useRef<Set<string>>(new Set());
+  // Silent one-shot recovery of failures seen live in this tab
+  // (lib/turn-recovery-policy.ts). The Resend path does the actual work, so
+  // ADR 0015's client_submission_id idempotency covers every retry.
+  const resendRef = useRef<(() => Promise<void>) | null>(null);
+  const autoRetriedSnapshotsRef = useRef<WeakSet<object>>(new WeakSet());
+  const lastAutoRetryAtRef = useRef<Map<string, number>>(new Map());
+  const autoRetryInFlightRef = useRef<Set<string>>(new Set());
+  const stalledTicksRef = useRef<Map<string, number>>(new Map());
+  const [autoRetryView, setAutoRetryView] = useState<{
+    retrying: Record<string, boolean>;
+    retried: Record<string, boolean>;
+  }>({ retrying: {}, retried: {} });
+  const markAutoRetry = useCallback(
+    (key: string, field: "retrying" | "retried", value: boolean) => {
+      setAutoRetryView((previous) => {
+        if (Boolean(previous[field][key]) === value) return previous;
+        const next = { ...previous[field] };
+        if (value) next[key] = true;
+        else delete next[key];
+        return { ...previous, [field]: next };
+      });
+    },
+    [],
+  );
   // Parked (``waiting_input``) turns already resubscribed to on load, keyed
   // ``<sessionKey>:<turnId>``. A parked turn keeps the conversation's lease
   // while it waits, and its ask_user card exists only in the live event
@@ -1938,6 +1991,87 @@ export function ChatStateAdapterProvider({
     runnersRef.current.set(newKey, runner);
   }, []);
 
+  /** After a live failure, retry the turn once, silently, when that cannot
+   *  lose anything; otherwise leave the calm failure line in place. */
+  const scheduleAutoRetry = useCallback((key: string) => {
+    if (autoRetryInFlightRef.current.has(key)) return;
+    markAutoRetry(key, "retrying", true);
+    const timerId = setTimeout(() => {
+      retryTimersRef.current.delete(timerId);
+      void (async () => {
+        try {
+          const live = stateRef.current;
+          const session = live.sessions[key];
+          if (!session) return;
+          const tail = session.messages[session.messages.length - 1];
+          const terminal = tail?.role === "assistant"
+            ? [...(tail.events ?? [])].reverse().find(
+                (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
+              )
+            : undefined;
+          const unsentTail = tail?.role === "user" && tail.failedSubmission === true;
+          const orphaned = tail?.role === "user" ? tail.orphanedFailedTurn : undefined;
+          const emptyReply = tail?.role === "assistant" &&
+            !hasVisibleMarkdownContent(tail.content ?? "") &&
+            !(tail.attachments ?? []).length &&
+            !(tail.events ?? []).some((event) =>
+              ["result", "tool_call", "tool_result", "wait_for_input"].includes(event.type));
+          // Only a tail that visibly failed is retried, never a good answer.
+          if (!unsentTail && !orphaned && !terminal && !emptyReply) return;
+          const metadata = (terminal?.metadata ?? {}) as Record<string, unknown>;
+          const failure = unsentTail
+            ? classifyTurnFailure({ code: tail?.failedSubmissionCode || "connection_unavailable" })
+            : orphaned
+              ? classifyTurnFailure({
+                  code: orphaned.failure_code,
+                  content: orphaned.error,
+                  retryable: orphaned.retryable,
+                })
+              : classifyTurnFailure({
+                  code: metadata.error_code,
+                  reason: metadata.reason,
+                  content: terminal?.content,
+                  retryable: metadata.retryable,
+                });
+          const lastUser = [...session.messages]
+            .reverse()
+            .find((message) => message.role === "user" && message.requestSnapshot);
+          const snapshot = lastUser?.requestSnapshot;
+          const now = Date.now();
+          const allowed = shouldAutoRetryFailedTurn({
+            failureAllowsAutoRetry: failure.autoRetry,
+            hasRequestSnapshot: Boolean(snapshot),
+            alreadyRetried:
+              Boolean(snapshot && autoRetriedSnapshotsRef.current.has(snapshot)) ||
+              withinCooldown(lastAutoRetryAtRef.current.get(key), now),
+            hasPartialContent:
+              tail?.role === "assistant" && hasVisibleMarkdownContent(tail.content ?? ""),
+            isSelected: live.selectedKey === key,
+            isStreaming: session.isStreaming,
+            hasPendingUserInput: hasPendingAskUserInMessages(
+              session.messages,
+              session.activeTurnId,
+            ),
+            cancelled: session.status === "cancelled",
+            online: typeof navigator === "undefined" || navigator.onLine !== false,
+          });
+          if (!allowed || !snapshot) return;
+          autoRetriedSnapshotsRef.current.add(snapshot);
+          lastAutoRetryAtRef.current.set(key, now);
+          autoRetryInFlightRef.current.add(key);
+          markAutoRetry(key, "retried", true);
+          await resendRef.current?.();
+        } catch {
+          /* recovery is best effort; the calm failure line stays */
+        } finally {
+          autoRetryInFlightRef.current.delete(key);
+          markAutoRetry(key, "retrying", false);
+        }
+      })();
+    }, AUTO_RETRY_DELAY_MS);
+    retryTimersRef.current.add(timerId);
+  }, [markAutoRetry]);
+
   const handleRunnerEvent = useCallback(
     (runnerKey: string, event: StreamEvent) => {
       const runner = runnersRef.current.get(runnerKey);
@@ -2055,12 +2189,15 @@ export function ChatStateAdapterProvider({
           }
         }
         pendingSubmissionIdsRef.current.delete(effectiveKey);
+        stalledTicksRef.current.delete(effectiveKey);
         dispatch({
           type: "STREAM_END",
           key: effectiveKey,
           status: (status as SessionRuntimeStatus) || "completed",
           turnId: event.turn_id || null,
         });
+        if (status === "failed") scheduleAutoRetry(effectiveKey);
+        else if (status === "completed") markAutoRetry(effectiveKey, "retried", false);
         pendingRegenerateRef.current.delete(effectiveKey);
         pendingResendRef.current.delete(effectiveKey);
         const runner = runnersRef.current.get(effectiveKey);
@@ -2163,6 +2300,10 @@ export function ChatStateAdapterProvider({
               key: effectiveKey,
               message: stash,
             });
+            if (reason !== "start_turn_rejected" &&
+                !autoRetryInFlightRef.current.has(effectiveKey)) {
+              notify(learnerNotice("regenerate_declined", i18n.language), { tone: "info" });
+            }
           }
         }
         pendingRegenerateRef.current.delete(effectiveKey);
@@ -2182,10 +2323,23 @@ export function ChatStateAdapterProvider({
           status: status as SessionRuntimeStatus,
           turnId: event.turn_id || null,
           submissionFailed: submissionRejected,
+          failureCode: (() => {
+            // An admission rejection only says "start_turn_rejected"; the
+            // cause (changed source, changed binding) is in its prose. Keep
+            // the specific code when there is one, so the learner is not told
+            // to resend something that cannot succeed unchanged.
+            const cause = classifyTurnFailure({ content: event.content });
+            return ["source_changed", "setup_changed", "setup_needed", "rejected"]
+              .includes(cause.kind) ? cause.code : reason || undefined;
+          })(),
         });
+        if (status === "failed" && !reason.startsWith("regenerate") &&
+            reason !== "nothing_to_regenerate") {
+          scheduleAutoRetry(effectiveKey);
+        }
       }
     },
-    [moveRunner],
+    [moveRunner, scheduleAutoRetry, markAutoRetry],
   );
 
   const ensureRunner = useCallback(
@@ -2218,24 +2372,16 @@ export function ChatStateAdapterProvider({
               ) {
                 return;
               }
+              // No toast: the turn ends with a calm inline line, and the
+              // silent one-shot retry reconnects and replays the request
+              // under its original client_submission_id.
               dispatch({
                 type: "STREAM_END",
                 key: record.key,
                 status: "failed",
-                errorMessage: i18n.t("Connection lost while generating. Please retry your message."),
+                failureCode: "connection_lost",
               });
-              // Surface the disconnect to the user. The WS client already
-              // logs to console 鈥?we add a toast so non-debugging users
-              // don't see streaming silently flatline.
-              notify(
-                i18n.t(
-                  "Connection lost while generating. Please retry your message.",
-                ),
-                {
-                  tone: "error",
-                  durationMs: 6000,
-                },
-              );
+              scheduleAutoRetry(record.key);
             }
           },
         ),
@@ -2248,7 +2394,7 @@ export function ChatStateAdapterProvider({
       record.client.connect();
       return record;
     },
-    [handleRunnerEvent],
+    [handleRunnerEvent, scheduleAutoRetry],
   );
 
   const sendThroughRunner = useCallback(
@@ -2274,26 +2420,14 @@ export function ChatStateAdapterProvider({
             type: "STREAM_END",
             key,
             status: "failed",
-            errorMessage: i18n.t(
-              "Couldn't reach the server. Please check your connection and retry.",
-            ),
-            // The start_turn command never left this tab 鈥?mark the turn
+            // The start_turn command never left this tab: mark the turn
             // as an unsent submission rather than a failed assistant
-            // reply (#1594).
+            // reply (#1594). The calm line next to the composer replaces
+            // the former error toast.
             submissionFailed: true,
+            failureCode: "connection_unavailable",
           });
-          // Surfaces the dead-after-N-retries case (different code path
-          // from the close-while-streaming handler above). Same user
-          // mental model, so same toast copy.
-          notify(
-            i18n.t(
-              "Couldn't reach the server. Please check your connection and retry.",
-            ),
-            {
-              tone: "error",
-              durationMs: 6000,
-            },
-          );
+          scheduleAutoRetry(key);
           return Promise.resolve(false);
         }
         return new Promise<boolean>((resolve) => {
@@ -2309,7 +2443,7 @@ export function ChatStateAdapterProvider({
       runner.client.send(msg);
       return Promise.resolve(true);
     },
-    [ensureRunner],
+    [ensureRunner, scheduleAutoRetry],
   );
 
   /** Select a session we already hold in memory, if we do.
@@ -2681,7 +2815,10 @@ export function ChatStateAdapterProvider({
           now: Date.now(),
           idleTimeoutMs,
         });
-        if (decision.kind === "none") continue;
+        if (decision.kind === "none") {
+          if (!session.isStreaming) stalledTicksRef.current.delete(key);
+          continue;
+        }
 
         if (decision.kind === "resubscribe") {
           // Avoid retrying on every watchdog tick while the re-subscription is
@@ -2691,15 +2828,54 @@ export function ChatStateAdapterProvider({
           continue;
         }
 
-        // A local timeout cannot invent a terminal state. Mark the session as
-        // observed so the runtime/session reconciliation path can query the
-        // authoritative turn once the server supplies its id.
+        // A start that never produced a server turn id. A local timeout
+        // cannot invent a terminal state, so ask the server (saved
+        // conversation) or, for a draft, release the composer after a
+        // second quiet window instead of leaving it "answering" forever.
         dispatch({ type: "STREAM_TOUCH", key });
+        const idleTicks = (stalledTicksRef.current.get(key) ?? 0) + 1;
+        stalledTicksRef.current.set(key, idleTicks);
+        const stalled = decideStalledTurn({
+          idleWithoutTurnId: true,
+          hasSessionId: Boolean(session.sessionId),
+          idleTicks,
+        });
+        if (stalled.kind === "release_unsent") {
+          stalledTicksRef.current.delete(key);
+          pendingSubmissionIdsRef.current.delete(key);
+          dispatch({
+            type: "STREAM_END",
+            key,
+            status: "failed",
+            submissionFailed: true,
+            failureCode: "turn_lost",
+          });
+          scheduleAutoRetry(key);
+        } else if (stalled.kind === "reconcile" && session.sessionId) {
+          const sessionId = session.sessionId;
+          void getSession(sessionId).then((remote) => {
+            const live = stateRef.current.sessions[key];
+            if (!live?.isStreaming || live.activeTurnId) return;
+            const activeTurn = remote.active_turns?.find((turn) => turn.turn_id);
+            if (decideReconcileOutcome(Boolean(activeTurn)) === "reload" && activeTurn) {
+              // The server owns a live turn this tab never heard about:
+              // subscribe to it from the beginning instead of failing it.
+              runnersRef.current.get(key)?.client.setResumeState(activeTurn.turn_id, 0);
+              void sendThroughRunner(key, buildResumeTurn({ turnId: activeTurn.turn_id, afterSeq: 0 }));
+              return;
+            }
+            stalledTicksRef.current.delete(key);
+            dispatch({ type: "STREAM_END", key, status: "failed", failureCode: "turn_lost" });
+            scheduleAutoRetry(key);
+          }).catch(() => {
+            /* unreachable server: the next quiet window asks again */
+          });
+        }
       }
     }, CHECK_INTERVAL_MS);
 
     return () => clearInterval(timer);
-  }, [sendThroughRunner]);
+  }, [sendThroughRunner, scheduleAutoRetry]);
 
   const sendMessage = useCallback(
     (
@@ -2728,6 +2904,7 @@ export function ChatStateAdapterProvider({
       }
       const session = currentState.sessions[key] ?? createSessionEntry(key);
       const replaySnapshot = options?.requestSnapshotOverride;
+      if (!replaySnapshot) markAutoRetry(key, "retried", false);
       const exactReplay = Boolean(options?.retrySubmissionId && replaySnapshot);
       const effectiveCapability =
         exactReplay ? (replaySnapshot?.capability ?? null) :
@@ -3101,7 +3278,7 @@ export function ChatStateAdapterProvider({
         }),
       );
     },
-    [makeDraftKey, sendThroughRunner],
+    [makeDraftKey, sendThroughRunner, markAutoRetry],
   );
 
   const cancelStreamingTurn = useCallback(() => {
@@ -3339,9 +3516,16 @@ export function ChatStateAdapterProvider({
     try {
       remote = await getSession(session.sessionId);
     } catch {
-      notify(i18n.t("Couldn't reach the server. Please check your connection and retry."), {
-        tone: "error",
-      });
+      resolvingResendRef.current.delete(key);
+      // The transcript could not be read. Never answer the learner's click
+      // with an error: a saved question is regenerated (server-side atomic),
+      // an unsaved one is resent under its original client_submission_id
+      // (ADR 0015), so neither path can create a duplicate turn.
+      const unsaved = [...session.messages]
+        .reverse()
+        .find((message) => message.role === "user" && message.requestSnapshot);
+      if (typeof unsaved?.id === "number" && unsaved.id > 0) regenerateLastMessage(true);
+      else retryUnsavedTail();
       return;
     } finally {
       resolvingResendRef.current.delete(key);
@@ -3389,6 +3573,7 @@ export function ChatStateAdapterProvider({
     // The first attempt failed before the user row reached storage.
     retryUnsavedTail();
   }, [regenerateLastMessage, sendMessage]);
+  resendRef.current = resendLastMessage;
 
   const derivedState = useMemo<ChatState>(() => {
     const current = ensureSelectedSession(state);
@@ -3436,8 +3621,14 @@ export function ChatStateAdapterProvider({
         const tail = current.messages[current.messages.length - 1];
         return tail?.role === "user" && tail.failedSubmissionNotSaved === true;
       })(),
+      submissionFailureCode: (() => {
+        const tail = current.messages[current.messages.length - 1];
+        return tail?.role === "user" ? tail.failedSubmissionCode ?? null : null;
+      })(),
+      autoRetriedFailure: Boolean(autoRetryView.retried[current.key]),
+      retryingSilently: Boolean(autoRetryView.retrying[current.key]),
     };
-  }, [state]);
+  }, [state, autoRetryView]);
 
   const sessionStatuses = useMemo<Record<string, SessionStatusSnapshot>>(() => {
     const entries: Record<string, SessionStatusSnapshot> = {};
@@ -3484,7 +3675,7 @@ export function ChatStateAdapterProvider({
     ).then(() => { modelSavedSelections.current.set(key, selection); }).catch(() => {
       if (modelSaveVersions.current.get(key) === version) {
         dispatch({ type: "SET_LLM_SELECTION", key, selection: modelSavedSelections.current.get(key) ?? null });
-        notify("Model selection could not be saved. Try again.", { tone: "error" });
+        notify(learnerNotice("model_save", i18n.language), { tone: "info" });
       }
     }).finally(() => { if (modelSaveQueues.current.get(key) === task) modelSaveQueues.current.delete(key); });
     modelSaveQueues.current.set(key, task);
