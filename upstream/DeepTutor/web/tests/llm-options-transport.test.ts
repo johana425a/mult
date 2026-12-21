@@ -8,7 +8,8 @@ test("a timed-out model catalog request can be retried", async () => {
   (globalThis as { window?: unknown }).window = {
     setTimeout,
     clearTimeout,
-    location: { pathname: "/chat", href: "", search: "", origin: "http://localhost" },
+    location: { pathname: "/chat", href: "http://localhost/chat", search: "", origin: "http://localhost" },
+    dispatchEvent: () => true,
   };
   let calls = 0;
   globalThis.fetch = async (_input, init) => {

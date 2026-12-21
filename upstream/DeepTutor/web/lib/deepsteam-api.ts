@@ -1,3 +1,4 @@
+import { apiFetch } from '@/shared/api/client'
 import { isDeepSteamDesktopLocation, safeServiceError } from './deepsteam-transport'
 
 /** The desktop resolves service origins internally; browser development stays local. */
@@ -8,8 +9,18 @@ export function deepsteamService(port: 3791 | 3793): string {
   return `http://${hostname}:${port}`
 }
 
+/**
+ * Transport for the desktop's own services (portal, classroom). The shared API
+ * client owns every fetch; these services take no DeepTutor login or cookies,
+ * so a 401 never redirects to the DeepTutor sign-in page and credentials keep
+ * the browser default unless a caller narrows them.
+ */
+export function deepsteamServiceFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  return apiFetch(url, { credentials: 'same-origin', ...init, skipAuthRedirect: true })
+}
+
 export async function deepsteamRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${deepsteamService(3791)}/api${path}`, {
+  const response = await deepsteamServiceFetch(`${deepsteamService(3791)}/api${path}`, {
     cache: 'no-store', signal: AbortSignal.timeout(120000), ...options,
   })
   const value = await response.json().catch(() => ({}))

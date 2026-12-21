@@ -76,8 +76,11 @@ it("loads conversation history while navigation remains usable, then preserves s
 
   const history = await screen.findByText("Retained session");
   const scroller = history.closest(".overflow-y-auto");
+  // Partners is switched off in this release profile, so the scrolling
+  // entries start with the learning hub.
+  expect(screen.queryByRole("link", { name: "Partners" })).toBeNull();
   expect(scroller).toContainElement(
-    screen.getByRole("link", { name: "Partners" }),
+    screen.getByRole("link", { name: "Personalized Learning" }),
   );
   expect(scroller).not.toContainElement(
     screen.getByRole("link", { name: "Home" }),

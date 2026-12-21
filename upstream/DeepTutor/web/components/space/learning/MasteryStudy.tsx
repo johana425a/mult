@@ -232,22 +232,15 @@ export function MasteryStudy({
   }`;
   const ackReview = useCallback(() => {
     setReviewAck(true);
-    try {
-      window.localStorage.setItem(reviewAckKey, "1");
-    } catch {
-      // Best effort only.
-    }
+    // Best effort only: the shared boundary swallows unavailable storage.
+    browserStorage.writeRaw("local", reviewAckKey, "1");
   }, [reviewAckKey]);
   useEffect(() => {
     if (topic?.control?.pending_action !== "ack_review") {
       setReviewAck(false);
       return;
     }
-    try {
-      setReviewAck(window.localStorage.getItem(reviewAckKey) === "1");
-    } catch {
-      setReviewAck(false);
-    }
+    setReviewAck(browserStorage.readRaw("local", reviewAckKey) === "1");
   }, [topic?.control?.pending_action, reviewAckKey]);
   useEffect(() => {
     const moduleId = topic?.module_summary?.module_id;
@@ -255,22 +248,15 @@ export function MasteryStudy({
       setSummaryAck(false);
       return;
     }
-    try {
-      setSummaryAck(
-        window.localStorage.getItem(`mastery-summary-ack:${pathId}:${moduleId}`) === "1",
-      );
-    } catch {
-      setSummaryAck(false);
-    }
+    setSummaryAck(
+      browserStorage.readRaw("local", `mastery-summary-ack:${pathId}:${moduleId}`) === "1",
+    );
   }, [pathId, topic?.module_summary?.module_id]);
   const ackSummary = useCallback(() => {
     const moduleId = topic?.module_summary?.module_id;
     if (moduleId) {
-      try {
-        window.localStorage.setItem(`mastery-summary-ack:${pathId}:${moduleId}`, "1");
-      } catch {
-        // Best effort only.
-      }
+      // Best effort only: the shared boundary swallows unavailable storage.
+      browserStorage.writeRaw("local", `mastery-summary-ack:${pathId}:${moduleId}`, "1");
     }
     setSummaryAck(true);
   }, [pathId, topic?.module_summary?.module_id]);

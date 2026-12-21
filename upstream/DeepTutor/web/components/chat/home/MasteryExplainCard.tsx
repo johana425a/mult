@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { apiFetch } from "@/lib/api";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -105,9 +106,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     if (!progress) return;
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
     if (!pathId) return;
-    const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
-    const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
-    void fetch(`/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/status${scope}`)
+    // Background status read: the shared client scopes it to the task's workspace.
+    void apiFetch(`/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/status`, { skipAuthRedirect: true })
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => { if (data) setQueueStatus(data); })
       .catch(() => undefined);
@@ -188,10 +188,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         await onSubmit(payload);
         return;
       }
-      const workspaceId = new URLSearchParams(window.location.search).get("dt_workspace") ?? "";
-      const scope = workspaceId ? `?dt_workspace=${encodeURIComponent(workspaceId)}` : "";
-      const response = await fetch(
-        `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/result${scope}`,
+      const response = await apiFetch(
+        `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/result`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -219,7 +217,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           setFailed(true);
         },
       );
-  }, [answer, locked, onSubmit, pointId, progress]);
+  }, [answer, kind, microLocked, onSubmit, pointId, progress]);
 
   const handleQuickAction = useCallback(
     (prompt: string) => {

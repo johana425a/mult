@@ -1,6 +1,7 @@
 "use client";
 
 import { activeWorkspaceId } from "@/lib/workspace-scope";
+import { apiFetch } from "@/lib/api";
 import {
   clearFailedSubmission,
   moveFailedSubmissions,
@@ -591,6 +592,18 @@ function createSessionEntry(
     submissionNeedsReview: false,
     submissionNotSaved: false,
   };
+}
+
+/**
+ * Best effort Stop: the HTTP endpoint cancels every active turn in the
+ * session, so the backend is not left running when a websocket send is lost.
+ * The shared client scopes it to the task's workspace.
+ */
+function cancelSessionTurns(sessionId: string): void {
+  void apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+    method: "POST",
+    skipAuthRedirect: true,
+  }).catch(() => undefined);
 }
 
 /** Unsent first turns are stored per workspace: the explicit one when the
@@ -3946,16 +3959,8 @@ export function ChatStateAdapterProvider({
     if (typeof window !== "undefined") {
       const segments = window.location.pathname.split("/").filter(Boolean);
       const urlSessionId = segments[segments.length - 1] || "";
-      const urlWorkspace =
-        new URLSearchParams(window.location.search).get("dt_workspace") || "";
       if (urlSessionId && urlSessionId !== "chat") {
-        const qs = urlWorkspace
-          ? `?dt_workspace=${encodeURIComponent(urlWorkspace)}`
-          : "";
-        void fetch(
-          `/api/sessions/${encodeURIComponent(urlSessionId)}/cancel${qs}`,
-          { method: "POST" },
-        ).catch(() => undefined);
+        cancelSessionTurns(urlSessionId);
       }
     }
     const currentState = stateRef.current;
@@ -3971,17 +3976,7 @@ export function ChatStateAdapterProvider({
       // Stop, and after a reload the turn id may be gone entirely. The HTTP
       // endpoint cancels every active turn in this session, so the backend
       // cannot be left running with no subscriber.
-      const workspaceId =
-        typeof window !== "undefined"
-          ? new URLSearchParams(window.location.search).get("dt_workspace")
-          : null;
-      const suffix = workspaceId
-        ? `?dt_workspace=${encodeURIComponent(workspaceId)}`
-        : "";
-      void fetch(
-        `/api/sessions/${encodeURIComponent(fallbackSessionId)}/cancel${suffix}`,
-        { method: "POST" },
-      ).catch(() => undefined);
+      cancelSessionTurns(fallbackSessionId);
     }
     if (runner) {
       const turn = runner.turn || turnId;

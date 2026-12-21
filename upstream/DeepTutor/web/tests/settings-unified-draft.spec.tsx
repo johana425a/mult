@@ -223,7 +223,7 @@ it("theme tile clicks change the selected palette and persist without a disabled
   const view = render(<App page="appearance" />);
   await ready();
   for (const [name, id] of [["Cream", "light"], ["Dark", "dark"], ["Glass", "glass"], ["Default", "snow"]]) {
-    const button = screen.getByRole("button", { name, exact: true });
+    const button = screen.getByRole("button", { name });
     expect(button).toBeEnabled();
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
@@ -233,7 +233,7 @@ it("theme tile clicks change the selected palette and persist without a disabled
   }
   view.rerender(<App page="" />);
   view.rerender(<App page="appearance" />);
-  expect(screen.getByRole("button", { name: "Default", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Default" })).toHaveAttribute("aria-pressed", "true");
   expect(mocks.fetch.mock.calls.filter(([url]) => url === "/api/settings/apply")).toHaveLength(0);
 });
 
