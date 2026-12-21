@@ -208,11 +208,19 @@ public static class SmokeWin32 {
             if ($state -ne 'done') { throw "Uninstall did not finish ($state)" }
             Write-Host '  uninstall window reports completion'
             $null = [SmokeWin32]::SendMessageW($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # close the window
-            foreach ($name in 'DeepSteam.exe', 'runtime', 'scripts', '.deepsteam-installed') {
-                if (Test-Path -LiteralPath (Join-Path $InstallRoot $name)) { throw "still present after uninstall: $name" }
+            # Learning data, settings and caches are kept unless the user ticks their removal;
+            # every program component must be gone.
+            $left = Get-ChildItem -LiteralPath $InstallRoot -Force -Recurse -ErrorAction SilentlyContinue
+            Write-Host ("  remaining in install folder: {0} files" -f @($left | Where-Object { -not $_.PSIsContainer }).Count)
+            Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $children = Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
+                Write-Host ('    ' + $_.Name + ': ' + (($children | Select-Object -First 12) -join ', '))
             }
-            $left = Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue
-            Write-Host ('  remaining in install folder: ' + (($left | ForEach-Object { $_.Name }) -join ', '))
+            foreach ($name in 'DeepSteam.exe', '.deepsteam-installed', 'scripts', 'installer', 'integration', 'portal',
+                              'runtime\python', 'runtime\node', 'runtime\desktop', 'runtime\harness', 'runtime\chromium',
+                              'runtime\openmaic-standalone', 'runtime\native-frontends', 'runtime\render-service\node_modules') {
+                if (Test-Path -LiteralPath (Join-Path $InstallRoot $name)) { throw "program component still present after uninstall: $name" }
+            }
             $keys = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
                 Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -eq $InstallRoot }
             if (@($keys).Count) { throw 'Uninstall registration still present' }
