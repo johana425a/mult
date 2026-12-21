@@ -12,30 +12,30 @@
 - Windows 用のスクリプトは Windows PowerShell 5.1 に対応させます。削除前に対象のパスを確認し、アンインストール時には所有関係の検査を維持します。
 - 複数の開発者が同じ作業スペースを使います。担当範囲を守り、ほかの開発者の変更を元に戻さないでください。
 
-## Working agreement for this thread
+## このスレッドでの作業の取り決め
 
-Run every change through this loop, in order.
+すべての変更を、次の手順の順番どおりに進めます。
 
-1. **Read the decision records first.** Before touching code, read `docs/adr-*.md`. If the change contradicts an ADR, say which ADR and get a new decision before editing. When resuming a new session, also read `docs/project-memory.md` for durable preferences, commands, and decisions.
-2. **Make one small feature.** One user-visible behavior or one seam per pass. Do not bundle unrelated fixes. Before changing more than two source modules, follow `docs/change-guard.md` and add an ADR naming the single owner.
-3. **Ask for confirmation.** Show what changed and how it was checked. Wait for the learner's explicit "确认/可以/提交" before archiving.
-4. **Archive with Git.** After confirmation, `git add` the intended files and `git commit` with a behavior-focused message. Do not push unless asked.
-5. **Hand verification to error-test.** Every fix and every test request goes to the `error-test` subagent. Give it the test workspace, exact paths, and the acceptance criteria. Do not claim a pass without its report. Follow `docs/error-test-protocol.md` for the evidence layers, fixture labels, and report format; classify findings with `docs/failure-taxonomy.md`.
-   - User-journey findings: run the Playwright spec first, then assert API/DB state.
-   - Report only `PASS` / `FAIL` / `NOT RUN` / `BLOCKED`; a skipped, mocked, fixture-only, or partial path is never `PASS`.
-   - Confirm the running bundle and actual payload, not just source.
-   - Verify the loaded module path (`python -c "import module; print(module.__file__)"`) for every patched Python runtime file. If the loaded path differs from the patched source path, report `BLOCKED`.
-   - Verify the frontend source root and built assets. Source changes under `_github_mult/upstream/DeepTutor/web` are not evidence until the build mirror and runtime static assets contain them.
-   - Record `model_calls`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `tool_calls`, and `card_posted` from the turn events for every verified turn.
-   - A question without its card is `FAIL`: prose-only A-D choices, prose-only restatement prompts, or a missing structured card never count as a completed teaching turn.
-   - A raw i18n key, a fallback failure sentence such as "复习题没有成功生成，请重试", or a raw `CAPABILITY_FINISH_REJECTED` shown to the learner is `FAIL`, not a partial pass.
-   - Record every fixture mutation (`target_score`, `control_state`, `focus_objective_id`, session mode) and restore the fixture before reporting.
-   - Diagnostic work and acceptance work are separate runs; do not edit business code during acceptance.
-   - Retry the same failing path at most once, then stop and report `BLOCKED`.
+1. **最初に決定記録を読みます。** コードに手を入れる前に `docs/adr-*.md` を読みます。変更が ADR と矛盾する場合は、どの ADR かを示し、新しい決定を得てから編集します。新しいセッションで作業を再開するときは、継続的な希望、コマンド、決定事項を確認するために `docs/project-memory.md` も読みます。
+2. **小さな機能を一つだけ作ります。** 一回の作業で扱うのは、利用者から見える一つの動作か一つの接続部分です。関係のない修正をまとめないでください。三つ以上のソースモジュールを変更する前に `docs/change-guard.md` に従い、単一の担当モジュールを明記した ADR を追加します。
+3. **確認を求めます。** 何を変更し、どのように確認したかを示します。アーカイブする前に、学習者から変更の確定とコミットについて明示的な承認を得るまで待ちます。
+4. **Git でアーカイブします。** 確認を得たら、対象のファイルを `git add` し、動作に着目したメッセージで `git commit` します。依頼がない限り push はしません。
+5. **検証はエラーテスト担当に任せます。** すべての修正とテストの依頼は `error-test` サブエージェントに渡します。テスト用の作業スペース、正確なパス、受け入れ基準を伝えてください。その報告なしに合格とは言いません。証拠の階層、固定データの表示、報告の形式は `docs/error-test-protocol.md` に従い、検出事項は `docs/failure-taxonomy.md` で分類します。
+   - 利用者の操作の流れに関する検出事項は、まず Playwright のテストを実行し、その後で API とデータベースの状態を検証します。
+   - 報告には `PASS` / `FAIL` / `NOT RUN` / `BLOCKED` だけを使います。省略した経路、模擬した経路、固定データだけの経路、一部だけの経路は決して `PASS` にしません。
+   - ソースだけでなく、実行中のバンドルと実際のペイロードを確認します。
+   - 修正したすべての Python 実行時ファイルについて、読み込まれたモジュールのパスを確認します（`python -c "import module; print(module.__file__)"`）。読み込まれたパスが修正したソースのパスと異なる場合は `BLOCKED` と報告します。
+   - フロントエンドのソースのルートとビルド済みのファイルを確認します。`upstream/DeepTutor/web` 以下のソースの変更は、ビルドのミラーと実行時の静的ファイルに反映されるまで証拠になりません。
+   - 検証したすべてのターンについて、ターンのイベントから `model_calls`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`tool_calls`、`card_posted` を記録します。
+   - カードのない質問は `FAIL` です。本文だけの A～D の選択肢、本文だけの言い換えの依頼、構造化されたカードの欠落は、完了した授業のターンとは見なしません。
+   - 未変換の i18n キー、復習問題の生成失敗を伝えて再試行を促すだけの代替文、未加工の `CAPABILITY_FINISH_REJECTED` が学習者に表示された場合は、部分的な合格ではなく `FAIL` です。
+   - 固定データの変更（`target_score`、`control_state`、`focus_objective_id`、セッションのモード）をすべて記録し、報告する前に固定データを元に戻します。
+   - 原因調査の作業と受け入れの作業は別々に実行します。受け入れの作業中に業務コードを編集しないでください。
+   - 同じ失敗経路の再試行は一回までとし、それでも失敗したら停止して `BLOCKED` と報告します。
 
-## Guardrails
+## 守るべき原則
 
-- **No archive, no big change.** If the working tree has uncommitted changes from the previous feature, stop and archive or discard them before starting a new feature.
-- **One owner per behavior.** A behavior has one module; do not add a second caller, prompt key, or scroll writer beside it.
-- **Evidence over narration.** A fix is "done" only when the running bundle and the `error-test` report agree. Source alone is not evidence.
-- **Test workspace stays disposable.** Never modify a real learning workspace to make a test pass; copy it or use the designated test workspace.
+- **アーカイブしないまま大きな変更をしません。** 前の機能の未コミットの変更が作業ツリーに残っている場合は、新しい機能を始める前に止まり、アーカイブするか破棄します。
+- **一つの動作に担当は一つです。** 一つの動作は一つのモジュールが担当します。その横に二つ目の呼び出し元、プロンプトのキー、スクロール処理を追加しないでください。
+- **説明より証拠を重視します。** 修正が「完了」となるのは、実行中のバンドルと `error-test` の報告が一致したときだけです。ソースだけでは証拠になりません。
+- **テスト用の作業スペースは使い捨てにします。** テストを合格させるために実際の学習用の作業スペースを変更しないでください。コピーするか、指定のテスト用作業スペースを使います。

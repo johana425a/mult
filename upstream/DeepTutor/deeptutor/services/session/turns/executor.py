@@ -148,6 +148,40 @@ def _terminal_metadata(status: str, failure_code: str, retryable: bool) -> dict[
     return metadata
 
 
+def _terminal_retry_flags(
+    assistant_events: list[dict[str, Any]], *, partial: bool = False, code: str = ""
+) -> dict[str, Any]:
+    """``auto_retry``/``side_effects`` for a failed turn (empty when a regenerate is safe).
+
+    An explicit flag on the turn's terminal error wins; otherwise an action in
+    the turn's events (tool call/result, posted question) or answer text the
+    learner already reads means a client must not regenerate by itself.
+    """
+    try:
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        for event in reversed(assistant_events):
+            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+            if event.get("type") == StreamEventType.ERROR.value and metadata.get("turn_terminal"):
+                if "auto_retry" in metadata:
+                    return {
+                        key: metadata[key]
+                        for key in recovery.TERMINAL_RETRY_KEYS
+                        if key in metadata
+                    }
+                code = code or str(metadata.get("error_code") or "")
+                break
+        flags = recovery.auto_retry_flags_from_events(assistant_events, code=code)
+        if not flags and partial:
+            flags = recovery.auto_retry_flags(side_effects=False, visible_output=True)
+        return flags
+    except Exception:
+        # Never let flag bookkeeping stop a terminal write. Without proof that
+        # a regenerate is safe, say it is not.
+        logger.debug("Cannot derive retry flags", exc_info=True)
+        return {"auto_retry": False, "side_effects": True}
+
+
 async def _insert_turn_message(store, persisted_ids, **row):
     """Keep the committed id even when Stop races a worker-thread insert."""
     async def insert():
@@ -247,6 +281,7 @@ class TurnExecutor:
         retryable: bool,
         persisted_ids: dict[str, int | str],
         usage_summary: dict[str, Any] | None = None,
+        retry_flags: dict[str, Any] | None = None,
     ) -> None:
         """Commit the outcome even if the event stream or journal is unavailable."""
         if execution.lease_lost:
@@ -279,6 +314,8 @@ class TurnExecutor:
             # Do not contradict it with a second terminal stream.
             return
         metadata = _terminal_metadata(status, failure_code, retryable)
+        if status == "failed" and retry_flags:
+            metadata.update(retry_flags)
         error_event = StreamEvent(
             type=StreamEventType.ERROR,
             source=execution.capability,
@@ -1460,6 +1497,21 @@ class TurnExecutor:
                 _persisted_answer(),
                 str(payload.get("language", "en") or "en"),
             )
+            # A failed turn whose actions already ran (or whose answer is
+            # partly shown) records that a client must not regenerate it by
+            # itself; the row keeps it for a reload, the DONE for a reconnect.
+            retry_flags: dict[str, Any] = {}
+            if any(
+                event.get("type") == StreamEventType.ERROR.value
+                and (event.get("metadata") or {}).get("turn_terminal")
+                and (event.get("metadata") or {}).get("status") != "cancelled"
+                for event in assistant_events
+            ):
+                retry_flags = _terminal_retry_flags(
+                    assistant_events, partial=bool(assistant_content.strip())
+                )
+            if retry_flags and assistant_provider_metadata is not None:
+                assistant_provider_metadata.update(retry_flags)
 
             assistant_message_id = await _insert_turn_message(
                 self.store, persisted_ids,
@@ -1502,6 +1554,7 @@ class TurnExecutor:
                 pending_done_event.metadata["retryable"] = retryable
                 if "cause_code" in terminal:
                     pending_done_event.metadata["cause_code"] = terminal["cause_code"]
+                pending_done_event.metadata.update(retry_flags)
             elif retryable:
                 pending_done_event.metadata["retryable"] = True
             # Attach the persisted row ids so the frontend can reconcile its
@@ -1650,6 +1703,9 @@ class TurnExecutor:
                     retryable=retryable,
                     persisted_ids=persisted_ids,
                     usage_summary=usage_summary,
+                    retry_flags=_terminal_retry_flags(
+                        assistant_events, partial=bool(partial_content.strip()), code=failure_code
+                    ),
                 )
             except Exception:
                 logger.exception("Cannot commit cancellation for turn %s", turn_id)
@@ -1664,6 +1720,16 @@ class TurnExecutor:
                 )
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
+            elif execution.lease_lost:
+                # Same rule as the cancellation path: an owner that can no
+                # longer prove its fencing token writes nothing (no question,
+                # no answer row, no link). Leader recovery owns the outcome.
+                logger.error(
+                    "Turn %s failed after its lease was lost; leaving it to recovery: %s",
+                    turn_id,
+                    exc,
+                    exc_info=True,
+                )
             else:
                 # Full diagnostic for the server log; the learner gets calm,
                 # retryable copy and keeps whatever answer already streamed.
@@ -1716,6 +1782,9 @@ class TurnExecutor:
                         retryable=terminal_retryable(failure_code),
                         persisted_ids=persisted_ids,
                         usage_summary=usage_summary,
+                        retry_flags=_terminal_retry_flags(
+                            assistant_events, partial=bool(partial_content.strip()), code=failure_code
+                        ),
                     )
                 except Exception:
                     logger.exception("Cannot commit failure for turn %s", turn_id)

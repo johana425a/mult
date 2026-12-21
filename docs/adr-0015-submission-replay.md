@@ -1,39 +1,31 @@
-# ADR 0015: Submission replay returns the original turn
+# ADR 0015：送信の再送には元のターンを返す
 
-- Status: accepted
-- Date: 2026-11-26
-- Scope: chat history and mastery answer replay
+- 状態：承認済み
+- 日付：2026-11-26
+- 対象：チャット履歴と習熟度学習の回答の再送
 
-## Context
+## 背景
 
-`client_submission_id` is the turn-level idempotency key. The store reserves it
-before the turn is created and can resolve it back to the original row. Two
-paths exist: a replay after success, and a double click before the first turn
-row is visible.
+`client_submission_id` はターン単位の冪等キーです。ストアはターンを作成する前にこの ID を予約し、元の行を後から特定できます。経路は二つあります。成功後の再送と、最初のターンの行が見えるようになる前のダブルクリックです。
 
-## Decision
+## 決定
 
-1. `turn_submissions.client_submission_id` is the key.
-2. The request digest covers the payload except session/workspace identity.
-   A different digest with the same id is a hard error, not a new turn.
-3. A replay of a `completed` or `running` turn returns the original turn.
-4. A replay of a `failed` or `cancelled` turn is allowed to start a new turn;
-   that is retry semantics, not duplicate submission.
-5. A concurrent second request that hits `ActiveTurnConflict` re-reads the
-   submission. Only a lease whose owner is gone may be reclaimed; a live lease
-   returns the conflict.
-6. The frontend sends one submission id per user action and keeps the submit
-   control disabled while in flight.
+1. キーは `turn_submissions.client_submission_id` です。
+2. リクエストのダイジェストは、セッションとワークスペースの識別情報を除いた送信内容を対象にします。同じ ID でダイジェストが異なる場合は、新しいターンにせず確実にエラーとします。
+3. `completed` または `running` のターンの再送には、元のターンを返します。
+4. `failed` または `cancelled` のターンの再送では、新しいターンの開始を認めます。これは重複送信ではなく再試行として扱います。
+5. 同時に届いた二つ目のリクエストが `ActiveTurnConflict` になった場合は、送信記録を読み直します。所有者がいなくなったリースだけを回収できます。有効なリースの場合は競合を返します。
+6. 画面は利用者の操作一回につき送信 ID を一つ送り、処理中は送信ボタンを無効にしたままにします。
 
-## Consequences
+## 影響
 
-- The same id cannot silently create a second turn.
-- A failed turn can be retried without inventing a new identity.
-- The digest guard is what prevents "same id, different request" collisions.
-- Tests must distinguish replay (same id) from retry (failed/cancelled).
+- 同じ ID で二つ目のターンが気付かれないまま作成されることはありません。
+- 失敗したターンは、新しい識別情報を作らずに再試行できます。
+- 「同じ ID で内容の異なるリクエスト」の衝突は、ダイジェストの検査で防ぎます。
+- テストでは、再送（同じ ID）と再試行（failed/cancelled）を区別する必要があります。
 
-## Rejected alternatives
+## 採用しなかった案
 
-- Deduplicate in `mastery_grade`: too late, the turn already ran.
-- Compare message text instead of an id: collisions and edited text.
-- Always start a new turn: duplicate grades and duplicate cards.
+- `mastery_grade` で重複を除く案：その時点ではターンがすでに実行されており、遅すぎます。
+- ID の代わりにメッセージの本文を比較する案：衝突が起こり、編集された本文にも対応できません。
+- 常に新しいターンを開始する案：採点とカードが重複します。

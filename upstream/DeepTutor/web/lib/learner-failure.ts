@@ -71,6 +71,17 @@ export interface TurnFailureInput {
   content?: unknown;
   /** `metadata.retryable` as the server reported it. */
   retryable?: unknown;
+  /**
+   * `metadata.auto_retry` on the terminal ERROR / DONE (and replayed turns).
+   * `false` means the server forbids a silent retry of this turn.
+   */
+  autoRetry?: unknown;
+  /**
+   * `metadata.side_effects` on the terminal ERROR / DONE. `true` means the
+   * failed attempt already ran tools, wrote state or posed a card, so a
+   * silent regenerate would repeat them.
+   */
+  sideEffects?: unknown;
 }
 
 export interface TurnFailure {
@@ -330,9 +341,12 @@ export function classifyTurnFailure(input: TurnFailureInput = {}): TurnFailure {
   const kind = refineKind(code, rawKind, input.retryable, text);
   // The server's explicit `retryable: false` always wins over our table, so a
   // retry can never repeat a turn the backend said must not be repeated.
-  const autoRetry =
+  // The same holds for `auto_retry: false` and `side_effects: true`: the
+  // learner keeps the calm line and a manual Retry, never a silent repeat.
+  const serverForbids = input.autoRetry === false || input.sideEffects === true;
+  const autoRetry = !serverForbids && (
     (AUTO_RETRY_KINDS.has(kind) && input.retryable !== false) ||
-    (EXPLICIT_RETRY_KINDS.has(kind) && input.retryable === true);
+    (EXPLICIT_RETRY_KINDS.has(kind) && input.retryable === true));
   return { kind, autoRetry, code };
 }
 
@@ -350,6 +364,8 @@ export function failureInputFromEvent(
     reason: metadata.reason,
     content: event?.content,
     retryable: metadata.retryable,
+    ...(metadata.auto_retry !== undefined ? { autoRetry: metadata.auto_retry } : {}),
+    ...(metadata.side_effects !== undefined ? { sideEffects: metadata.side_effects } : {}),
   };
 }
 

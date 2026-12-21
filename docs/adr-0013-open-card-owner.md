@@ -1,29 +1,23 @@
-# ADR 0013: The snapshot renders the open card; events render history
+# ADR 0013：回答待ちのカードはスナップショットが、履歴はイベントが表示する
 
-- Status: accepted
-- Date: 2026-11-26
-- Scope: mastery question card rendering
-- Supersedes: the UI migration clause of ADR 0011
+- 状態：承認済み
+- 日付：2026-11-26
+- 対象：習熟度学習の問題カードの表示
+- 置き換える内容：ADR 0011 の画面移行に関する条項
 
-## Context
+## 背景
 
-`MasteryStudy` already has a snapshot fallback: when `topic.pending_question`
-exists and no DOM card for that id is present, it renders the snapshot card.
-When the event card is present, the event card wins. That makes the event
-payload the primary source and the snapshot a fallback, which contradicts
-ADR 0011.
+`MasteryStudy` にはすでにスナップショットによる代替表示があります。`topic.pending_question` が存在し、その ID のカードが DOM にない場合は、スナップショットのカードを表示します。イベントのカードがある場合は、イベントのカードが優先されます。このため、イベントの内容が主な情報源になり、スナップショットは代替手段になっています。これは ADR 0011 と矛盾します。
 
-## Decision
+## 決定
 
-1. The **open** card is rendered from `topic.pending_question`.
-2. The event card for the same `question_id` is suppressed, so the question is
-   never shown twice.
-3. Event cards for other ids remain as history.
-4. If the snapshot has no open card, the event card for the last turn remains
-   visible as a historical card.
-5. Invalid legacy cards keep the `invalid_reason` banner and the skip action.
+1. **回答待ちの**カードは `topic.pending_question` から表示します。
+2. 同じ `question_id` のイベントのカードは表示しません。同じ問題が二度表示されることはありません。
+3. ほかの ID のイベントのカードは履歴として残します。
+4. スナップショットに回答待ちのカードがない場合は、最後のターンのイベントのカードを過去のカードとして表示したままにします。
+5. 無効な旧形式のカードには、引き続き `invalid_reason` のバナーとスキップの操作を表示します。
 
-## Mechanism
+## 仕組み
 
 ```text
 MasteryStudy
@@ -35,17 +29,16 @@ ChatMessageList
   -> keeps every other card
 ```
 
-## Consequences
+## 影響
 
-- The open card follows one source.
-- Historical cards remain readable.
-- A duplicate is impossible by id.
-- The event payload is no longer the authority for the open card.
-- Tests must cover: same id suppressed, different id kept, no snapshot keeps
-  the event card.
+- 回答待ちのカードは一つの情報源に従います。
+- 過去のカードは引き続き読めます。
+- ID で判定するため、重複表示は起こりません。
+- 回答待ちのカードについて、イベントの内容はもう正ではありません。
+- テストでは、同じ ID は表示しない、異なる ID は残す、スナップショットがない場合はイベントのカードを残す、の三点を確認する必要があります。
 
-## Rejected alternatives
+## 採用しなかった案
 
-- Render both and hide one with CSS: two sources still disagree in the DOM.
-- Delete event cards for the current id: history loses the trace.
-- Keep events primary: the state and the page drift again.
+- 両方を表示して片方を CSS で隠す案：DOM の中で二つの情報源が食い違ったままです。
+- 現在の ID のイベントのカードを削除する案：履歴から経緯が失われます。
+- イベントを主な情報源のままにする案：状態と画面が再び食い違います。

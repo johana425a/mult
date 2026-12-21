@@ -1,22 +1,24 @@
-# MVP test platform
+# MVP のテスト基盤
 
-Scope: user journeys + state consistency, not "is the explanation good".
+対象：利用者の操作の流れと状態の整合性です。「説明の出来がよいかどうか」は対象外です。
 
-## Run the smoke layer
+## 簡易確認の層を実行する
 
 ```powershell
 python tests\mvp\test_smoke.py
 ```
 
-## Check review→study
+## review→study を確認する
+
+合成データを入れたテスト用の作業スペースとセッション ID を指定します。以下の三つの確認で同じ変数を使用します。
 
 ```powershell
-python tests\mvp\check_handoff.py `
-  --workspace "D:\path\to\test-workspace" `
-  --session "unified_..."
+$workspace = (Resolve-Path -LiteralPath (Read-Host "検証用の作業スペース")).ProviderPath
+$session = Read-Host "テスト用セッション ID"
+python .\tests\mvp\check_handoff.py --workspace $workspace --session $session
 ```
 
-Exit code 0 means:
+終了コード 0 は次の状態を意味します。
 
 ```text
 mode=study
@@ -26,32 +28,28 @@ no quiz before explain
 pending=None
 ```
 
-The checker is read-only; it never changes a session or mastery path.
+この確認ツールは読み取りだけを行います。セッションや習熟度の学習経路を変更することはありません。
 
-## Check a skipped question
+## スキップした問題を確認する
 
 ```powershell
-python tests\mvp\check_pending.py `
-  --workspace "D:\path\to\test-workspace" `
-  --session "unified_..."
+python .\tests\mvp\check_pending.py --workspace $workspace --session $session
 ```
 
-Exit code 0 means:
+終了コード 0 は次の状態を意味します。
 
 ```text
 mastery_skip_question ran
 pending_question=None
 ```
 
-## Check persisted state
+## 保存された状態を確認する
 
 ```powershell
-python tests\mvp\check_persisted_state.py `
-  --workspace "D:\path\to\test-workspace" `
-  --session "unified_..." --delay 1
+python .\tests\mvp\check_persisted_state.py --workspace $workspace --session $session --delay 1
 ```
 
-Exit code 0 means these are unchanged across the reload window:
+終了コード 0 は、再読み込みの間に次の項目が変わっていないことを意味します。
 
 ```text
 pending
@@ -61,13 +59,13 @@ mode
 mastered count
 ```
 
-Uses only the standard library. Override the backend with:
+標準ライブラリだけを使います。バックエンドは次のように変更できます。
 
 ```text
 DEEPSTEAM_BASE_URL=http://127.0.0.1:8011
 ```
 
-## Layers
+## 層
 
 ```text
 L0 unit        policy, cache key, serializer
@@ -77,26 +75,26 @@ L3 visual      screenshot / layout / a11y
 L4 canary      nightly real-model sample
 ```
 
-## First three slices
+## 最初の三つの作業単位
 
 1. **review → study**
-   - fixture has a review pending;
-   - switch mode;
-   - old pending is gone;
-   - first knowledge tool is `mastery_explain`;
-   - `mastery_quiz` did not run.
-2. **pending unanswered**
-   - skip;
-   - `pending_question` is empty;
-   - the next turn can proceed.
-3. **refresh persistence**
-   - answer or skip;
-   - reload;
-   - `pending` / `mastery` / `path_revision` still match.
+   - 固定データに回答待ちの復習があります。
+   - モードを切り替えます。
+   - 以前の回答待ちが消えています。
+   - 最初の知識ツールが `mastery_explain` です。
+   - `mastery_quiz` は実行されていません。
+2. **未回答の pending**
+   - スキップします。
+   - `pending_question` が空です。
+   - 次のターンを進められます。
+3. **再読み込み後の保持**
+   - 回答するか、スキップします。
+   - 再読み込みします。
+   - `pending` / `mastery` / `path_revision` が引き続き一致しています。
 
-## State oracle
+## 状態の判定基準
 
-Read, never write:
+読み取りだけを行い、書き込みはしません。
 
 ```text
 sessions.preferences_json
@@ -104,7 +102,7 @@ turn_events.tool_call sequence
 mastery_paths.state_json
 ```
 
-## Rules
+## 規則
 
 ```text
 fixtures are labelled as fixtures

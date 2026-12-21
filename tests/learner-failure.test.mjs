@@ -307,17 +307,102 @@ test('caught errors on conversation paths are replaced unless learner-facing', (
 test('silent retry happens once, only when nothing can be lost', () => {
   const base = {
     failureAllowsAutoRetry: true, hasRequestSnapshot: true, alreadyRetried: false,
-    hasPartialContent: false, isSelected: true, isStreaming: false,
+    hasPartialContent: false, hasSideEffects: false, isSelected: true, isStreaming: false,
     hasPendingUserInput: false, cancelled: false, online: true,
   };
   assert.equal(policy.shouldAutoRetryFailedTurn(base), true);
   for (const [field, value] of Object.entries({
     failureAllowsAutoRetry: false, hasRequestSnapshot: false, alreadyRetried: true,
-    hasPartialContent: true, isSelected: false, isStreaming: true,
+    hasPartialContent: true, hasSideEffects: true, isSelected: false, isStreaming: true,
     hasPendingUserInput: true, cancelled: true, online: false,
   })) {
     assert.equal(policy.shouldAutoRetryFailedTurn({ ...base, [field]: value }), false, field);
   }
+  // A caller that does not say whether the attempt had side effects is not
+  // retried: the policy fails closed.
+  const { hasSideEffects, ...unknown } = base;
+  assert.equal(hasSideEffects, false);
+  assert.equal(policy.decideAutoRetry(unknown), 'skip');
+});
+
+test('auto_retry:false and side_effects:true from the server forbid a silent retry', () => {
+  for (const extra of [{ autoRetry: false }, { sideEffects: true }]) {
+    for (const input of [
+      { code: 'worker_lost', retryable: true },
+      { cause: 'harness_unavailable' },
+      { code: 'internal_error' },
+      { content: 'SURFACE_TOOL_UNAVAILABLE: x', retryable: true },
+    ]) {
+      const result = classifyTurnFailure({ ...input, ...extra });
+      assert.equal(result.autoRetry, false, JSON.stringify({ ...input, ...extra }));
+      // The kind (and so the calm line) is unchanged.
+      assert.equal(result.kind, classifyTurnFailure(input).kind);
+    }
+  }
+  // Permissive values never widen what the table allows.
+  assert.equal(classifyTurnFailure({ code: 'provider_rejected', retryable: false, autoRetry: true }).autoRetry, false);
+  assert.equal(classifyTurnFailure({ code: 'worker_lost', autoRetry: true, sideEffects: false }).autoRetry, true);
+  const fromEvent = failure.failureInputFromEvent({
+    content: '', metadata: { error_code: 'worker_lost', retryable: true, auto_retry: false, side_effects: true },
+  });
+  assert.equal(fromEvent.autoRetry, false);
+  assert.equal(fromEvent.sideEffects, true);
+  assert.equal(classifyTurnFailure(fromEvent).autoRetry, false);
+});
+
+test('a failed tail that ran tools, showed a card or carries attachments has side effects', () => {
+  const visible = (text) => text.trim().length > 0;
+  const user = { role: 'user', content: 'q', requestSnapshot: { content: 'q' } };
+  const terminal = (metadata = {}) => ({
+    type: 'error', content: '', metadata: { turn_terminal: true, retryable: true, error_code: 'worker_lost', ...metadata },
+  });
+  const tail = (extra) => policy.inspectFailedTail([user, { role: 'assistant', content: '', events: [terminal()], ...extra }], visible);
+  // Plain empty failure: no side effects, still retried once.
+  const plain = tail({});
+  assert.equal(plain.sideEffects, false);
+  assert.equal(plain.partial, false);
+  assert.equal(policy.inspectFailedTail([user, { role: 'assistant', content: '', events: [] }], visible).sideEffects, false);
+  for (const [label, events] of [
+    ['tool_call', [{ type: 'tool_call', content: '', metadata: { call_id: 'c' } }]],
+    ['tool_result', [{ type: 'tool_result', content: 'ok', metadata: { call_id: 'c' } }]],
+    ['wait_for_input', [{ type: 'wait_for_input', content: '', metadata: {} }]],
+    ['result', [{ type: 'result', content: '', metadata: {} }]],
+    ['ask_user draft', [{ type: 'progress', content: '', metadata: { ask_user_draft: { questions: [] } } }]],
+    ['ask_user resolved', [{ type: 'progress', content: '', metadata: { ask_user_resolved: true } }]],
+    ['card event', [{ type: 'mastery_card', content: '', metadata: {} }]],
+  ]) {
+    const failed = tail({ events: [...events, terminal()] });
+    assert.ok(failed, label);
+    assert.equal(failed.sideEffects, true, label);
+  }
+  assert.equal(tail({ attachments: [{ filename: 'a.png' }] }).sideEffects, true, 'attachments');
+  for (const metadata of [{ auto_retry: false }, { side_effects: true }]) {
+    const failed = tail({ events: [terminal(metadata)] });
+    assert.equal(failed.sideEffects, true, JSON.stringify(metadata));
+    assert.equal(classifyTurnFailure(failed.failureInput).autoRetry, false, JSON.stringify(metadata));
+  }
+  // Permissive server values do not mark a plain failure.
+  assert.equal(tail({ events: [terminal({ auto_retry: true, side_effects: false })] }).sideEffects, false);
+  // An orphaned failed turn carries the same flags.
+  const orphan = policy.inspectFailedTail([{ ...user, orphanedFailedTurn: {
+    failure_code: 'worker_lost', retryable: true, side_effects: true } }], visible);
+  assert.equal(orphan.sideEffects, true);
+  assert.equal(classifyTurnFailure(orphan.failureInput).autoRetry, false);
+});
+
+test('an unreadable transcript never regenerates a saved question blind', () => {
+  const decide = policy.decideUnreadableTranscript;
+  assert.equal(decide({ savedUserRow: false, isRecheck: false }), 'resend_unsaved');
+  assert.equal(decide({ savedUserRow: false, isRecheck: true }), 'resend_unsaved');
+  assert.equal(decide({ savedUserRow: true, isRecheck: false }), 'recheck_later');
+  assert.equal(decide({ savedUserRow: true, isRecheck: true }), 'keep_calm_line');
+  assert.ok(policy.RESEND_RECHECK_DELAY_MS >= policy.AUTO_RETRY_DELAY_MS);
+  const adapter = read('upstream/DeepTutor/web/features/chat/ChatStateAdapter.tsx');
+  const catchBlock = adapter.slice(adapter.indexOf('remote = await getSession(session.sessionId);'),
+    adapter.indexOf('} finally {', adapter.indexOf('remote = await getSession(session.sessionId);')));
+  assert.match(catchBlock, /decideUnreadableTranscript/);
+  assert.doesNotMatch(catchBlock, /regenerateLastMessage/);
+  assert.match(adapter, /hasSideEffects: failed\.sideEffects/);
 });
 
 test('retry cooldown prevents a loop even if the snapshot is rebuilt', () => {

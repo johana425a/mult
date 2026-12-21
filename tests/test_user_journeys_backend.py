@@ -37,6 +37,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 import types
@@ -760,6 +761,75 @@ class ProviderFailureTests(JourneyCase):
         await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
         await self.assertNextSendWorks()
 
+    async def test_failure_after_a_tool_write_is_never_auto_regenerated(self):
+        """A drop after a tool ran: Retry stays, a silent regenerate does not."""
+
+        async def write_then_drop(context, bus):
+            await bus.tool_call("shell", {"command": "touch notes.md"}, source="chat")
+            await bus.tool_result("shell", "created notes.md", source="chat")
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+        self.cap.script(write_then_drop, say("不应重跑"))
+        turn = await self.app.send("建一个笔记文件")
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        self.assertEqual(1, self.cap.calls, "the write is not repeated inside the turn")
+
+        def assert_flags(meta, where):
+            self.assertIs(False, meta.get("auto_retry"), where)
+            self.assertIs(True, meta.get("side_effects"), where)
+            self.assertIs(True, meta.get("retryable"), where)
+
+        assert_flags([e for e in events if e["type"] == "error"][-1]["metadata"], "live error")
+        assert_flags([e for e in events if e["type"] == "done"][-1]["metadata"], "live done")
+        # A reloaded chat reads the flags from the saved answer row.
+        row = await self.app.store.get_turn(turn["id"])
+        saved = next(m for m in await self.app.store.get_messages("s")
+                     if m["id"] == row["assistant_message_id"])
+        self.assertIs(False, (saved.get("metadata") or {}).get("auto_retry"))
+        self.assertIs(True, (saved.get("metadata") or {}).get("side_effects"))
+        # A client that reconnects after the journal lost its DONE gets a
+        # synthesized terminal that still forbids a silent regenerate.
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DELETE FROM turn_events WHERE turn_id = ? AND type = 'done'", (turn["id"],))
+        replay = await self.app.stream(turn["id"])
+        assert_flags([e for e in replay if e["type"] == "done"][-1]["metadata"], "synthesized done")
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(
+                "DELETE FROM turn_events WHERE turn_id = ? AND type IN ('done', 'error')", (turn["id"],)
+            )
+        replay = await self.app.stream(turn["id"])
+        assert_flags([e for e in replay if e["type"] == "error"][-1]["metadata"], "synthesized error")
+        assert_flags([e for e in replay if e["type"] == "done"][-1]["metadata"], "synthesized done 2")
+        # Pressing Retry by hand still works.
+        self.cap.script(say("重新回答。"))
+        regenerated = await self.app.regenerate()
+        await self.assertJourneyHealthy(regenerated["id"], status="completed", answer="重新回答。")
+        await self.assertNextSendWorks()
+
+    async def test_host_operation_of_unknown_outcome_keeps_its_code(self):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+
+        async def uncertain(context, bus):
+            await bus.emit(StreamEvent(
+                type=StreamEventType.ERROR, source="chat",
+                content="OPERATION_OUTCOME_UNCERTAIN: This operation may have changed files.",
+                metadata={"turn_terminal": True, "status": "failed",
+                          "error_code": "OPERATION_OUTCOME_UNCERTAIN", "retryable": False,
+                          "task_id": "task-1",
+                          "execution_error": {"code": "OPERATION_OUTCOME_UNCERTAIN", "message": "raw"}},
+            ))
+
+        self.cap.script(uncertain, say("不应运行"))
+        turn = await self.app.send("改一下文件")
+        row, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        self.assertEqual(1, self.cap.calls, "an operation of unknown outcome is not resumed")
+        self.assertEqual("operation_outcome_uncertain", row["failure_code"])
+        for event in [e for e in events if e["type"] in ("error", "done")]:
+            self.assertEqual("operation_outcome_uncertain", event["metadata"]["error_code"])
+            self.assertIs(False, event["metadata"]["auto_retry"])
+            self.assertIs(True, event["metadata"]["side_effects"])
+        await self.assertNextSendWorks()
+
     async def test_english_conversation_gets_english_copy(self):
         self.language = "en"
         await self.app.store.update_session_preferences("s", {"language": "en"})
@@ -1036,6 +1106,72 @@ class RestartTests(JourneyCase):
         self.assertEqual("丢失前的文字", self.answer_of(events))
         await self.assertNextSendWorks()
 
+    async def test_worker_lost_after_a_tool_ran_is_never_auto_regenerated(self):
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+
+        async def write_then_hang(context, bus):
+            await bus.tool_call("shell", {"command": "mkdir notes"}, source="chat")
+            await bus.tool_result("shell", "ok", source="chat")
+            await bus.content("建好了", source="chat")
+            await asyncio.Event().wait()
+
+        self.cap.script(write_then_hang)
+        turn = await self.app.send("建个目录")
+        for _ in range(100):
+            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "建好了":
+                break
+            await asyncio.sleep(0.01)
+        self.app.coordinator.renew_turn = AsyncMock(return_value=None)
+        for _ in range(200):
+            if not await self.app.runtime.has_live_executions():
+                break
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.8)
+        self.assertEqual(1, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        for event in [e for e in events if e["type"] in ("error", "done")]:
+            self.assertIs(False, event["metadata"].get("auto_retry"), event)
+            self.assertIs(True, event["metadata"].get("side_effects"), event)
+        await self.assertNextSendWorks()
+
+    async def test_failure_after_lease_loss_writes_nothing(self):
+        """An owner that lost its fencing token leaves the outcome to recovery."""
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+        store = self.app.store
+        real_add, real_link = store.add_message, store.link_turn_message
+        calls = {"assistant": 0, "link": 0}
+
+        async def add_message(*args, **kwargs):
+            role = kwargs.get("role", args[1] if len(args) > 1 else "")
+            if role == "assistant":
+                calls["assistant"] += 1
+                for execution in self.app.runtime._executions.values():
+                    execution.lease_lost = True  # the coordinator dropped the lease
+                raise sqlite3.OperationalError("database is locked")
+            return await real_add(*args, **kwargs)
+
+        async def link_turn_message(*args, **kwargs):
+            calls["link"] += 1
+            return await real_link(*args, **kwargs)
+
+        store.add_message, store.link_turn_message = add_message, link_turn_message
+        self.cap.script(say("写到这里"))
+        turn = await self.app.send("问题")
+        await self.app.settle(turn["id"])
+        self.assertEqual(1, calls["assistant"], "no second answer row after the lease was lost")
+        self.assertEqual(0, calls["link"])
+        self.assertEqual("running", (await store.get_turn(turn["id"]))["status"])
+        store.add_message, store.link_turn_message = real_add, real_link
+        await asyncio.sleep(0.8)
+        await TurnRecoveryService(self.app.coordinator, store).recover_once()
+        reopened = await self.app.service.check_active_turn("s")
+        self.assertNotEqual("running", (reopened or {}).get("status"))
+        await self.assertNextSendWorks()
+
     async def test_process_killed_then_next_send_reclaims_the_conversation(self):
         # A row left "running" by a killed process, with no lease anywhere.
         await self.app.store.begin_turn("s", capability="chat", turn_id="orphan", owner_id="dead",
@@ -1300,6 +1436,47 @@ class HarnessExecutionDeadlineTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.4"}):
             task = await asyncio.wait_for(self._execute(client), 10)
         self.assertEqual("completed", task["status"])
+
+    async def test_active_background_job_is_not_a_stall(self):
+        # The model finished its reply; a build keeps running with no new event.
+        def page(n):
+            if n > 12:
+                return {"task": {"id": "t1", "status": "completed", "run_id": "r1"}, "events": [],
+                        "next_seq": 0, "jobs": [], "active_job_count": 0}
+            return {"task": {"id": "t1", "status": "running", "run_id": "r1", "updated_at": 1},
+                    "events": [], "next_seq": 0,
+                    "jobs": [{"id": "j1", "status": "running", "started_at": 1}], "active_job_count": 1}
+
+        client, calls = self._client(page)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.4"}):
+            task = await asyncio.wait_for(self._execute(client), 10)
+        self.assertEqual("completed", task["status"])
+        self.assertNotIn(("POST", "/cancel-admission"), calls)
+
+    async def test_job_output_counts_as_progress_and_a_hung_job_is_still_bounded(self):
+        def changing(n):
+            if n > 12:
+                return {"task": {"id": "t1", "status": "completed", "run_id": "r1"}, "events": [],
+                        "next_seq": 0}
+            return {"task": {"id": "t1", "status": "running", "run_id": "r1", "updated_at": 1},
+                    "events": [], "next_seq": 0,
+                    "jobs": [{"id": "j1", "status": "running", "output_bytes": n}], "active_job_count": 1}
+
+        client, _ = self._client(changing)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.4", self.he.JOB_STALL_SECONDS_ENV: "0.4"}):
+            task = await asyncio.wait_for(self._execute(client), 10)
+        self.assertEqual("completed", task["status"])
+
+        hung = lambda n: {"task": {"id": "t1", "status": "running", "run_id": "r1", "updated_at": 1},
+                          "events": [], "next_seq": 0,
+                          "jobs": [{"id": "j1", "status": "running"}], "active_job_count": 1}
+        client, _ = self._client(hung)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "0.3", self.he.JOB_STALL_SECONDS_ENV: "0.6"}):
+            with self.assertRaises(self.he.HarnessError) as caught:
+                await asyncio.wait_for(self._execute(client), 5)
+        self.assertEqual("execution_task_stalled", caught.exception.code)
+        with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "900", self.he.JOB_STALL_SECONDS_ENV: ""}):
+            self.assertGreaterEqual(self.he.job_stall_limit_seconds(), 900)
 
     def test_limits_are_configurable_and_default_generous(self):
         with patch.dict(os.environ, {self.he.STALL_SECONDS_ENV: "", self.he.CANCEL_SECONDS_ENV: "nope"}):

@@ -1,10 +1,10 @@
-# Change guard
+# 変更ガード
 
-Purpose: stop a sequence of small fixes from becoming a pile of patches.
+目的：小さな修正の積み重ねが、継ぎはぎの山にならないようにします。
 
-## Before writing code
+## コードを書く前に
 
-Answer these three questions in the task or commit message:
+タスクまたはコミットメッセージで、次の三つの質問に答えてください。
 
 ```text
 Who owns this behavior now?
@@ -12,50 +12,42 @@ How many modules will change?
 Which test locks the contract?
 ```
 
-If the answer is "several owners" or "more than two modules", write a short ADR
-first. The ADR does not need to be long; it needs to name the single owner.
+答えが「管理するモジュールが複数」または「変更するモジュールが三つ以上」の場合は、先に短い ADR を書いてください。ADR は長くなくてかまいませんが、管理するモジュールを一つに特定する必要があります。
 
-## Rules
+## ルール
 
-1. **One behavior, one owner.** A mode, handoff flag, pending question, or scroll
-   position has exactly one writer. Readers may be many; writers are one.
-2. **No parallel state.** Do not mirror the same fact into session preferences,
-   context metadata, and loop state unless one is explicitly derived and rebuilt.
-3. **A patch must delete its predecessor.** When replacing a branch, field, or
-   helper, remove the old path in the same change. Dead fallbacks are future bugs.
-4. **Every fix gets a contract test.** The test asserts the public behavior, not a
-   private helper. If no test is possible, say why in the report.
-5. **Cross-cutting changes need an ADR.** More than two source modules, or a new
-   persistent state, requires `docs/adr-*.md`.
-6. **No ad-hoc scripts in the repo.** Throwaway probes belong in `tests/artifacts/`
-   (ignored) or the terminal, not `tests/mvp/`.
-7. **Refactor budget.** After every five behavior changes, spend one pass merging
-   duplicates, deleting dead fields, and adding missing contract tests.
+1. **一つの動作に管理者は一つ。** モード、引き継ぎフラグ、回答待ちの問題、スクロール位置を書き込むモジュールはちょうど一つです。読み取るモジュールは複数あってもかまいませんが、書き込むモジュールは一つです。
+2. **並行する状態を持たない。** 同じ事実をセッションの設定、コンテキストのメタデータ、ループの状態に重複して保存しないでください。ただし、一方が明示的に派生し、作り直されるものである場合は除きます。
+3. **修正は以前の経路を削除する。** 分岐、フィールド、補助関数を置き換えるときは、同じ変更で古い経路を削除してください。使われない代替処理は将来の不具合になります。
+4. **すべての修正に取り決めのテストを付ける。** テストでは内部の補助関数ではなく、公開された動作を確認します。テストができない場合は、その理由を報告に書いてください。
+5. **横断的な変更には ADR が必要。** 三つ以上のソースモジュールを変更する場合や、新しい永続的な状態を追加する場合は、`docs/adr-*.md` が必要です。
+6. **その場限りのスクリプトをリポジトリに置かない。** 使い捨ての調査用コードは、`tests/mvp/` ではなく `tests/artifacts/`（無視対象）か端末で扱ってください。
+7. **リファクタリングの予算。** 動作の変更を五回行うごとに一回、重複の統合、使われないフィールドの削除、不足している取り決めのテストの追加を行います。
 
-## Mechanical guard
+## 機械的なガード
 
-`scripts/change_guard.py` enforces two things for staged changes:
+`scripts/change_guard.py` は、ステージされた変更に対して次の二点を検査します。
 
-1. source files changed, but no test file changed → FAIL;
-2. more than three source files and no ADR → FAIL.
+1. ソースファイルが変更されたのに、テストファイルが変更されていない → FAIL
+2. ソースファイルが四つ以上で、ADR がない → FAIL
 
 ```powershell
 python scripts\change_guard.py --staged
 ```
 
-Override only with a written reason:
+検査を無効にするのは、理由を書いた場合だけにしてください。
 
 ```powershell
 python scripts\change_guard.py --staged --allow-no-test "copy-only change"
 python scripts\change_guard.py --staged --allow-multi "mechanical rename, no behavior change"
 ```
 
-## Review question
+## 確認の質問
 
-At the end of a change, ask:
+変更の最後に、次のように自問してください。
 
 ```text
 If a new agent reads only the code, can it tell which module owns this behavior?
 ```
 
-If not, the change is not finished.
+答えが「いいえ」であれば、その変更はまだ終わっていません。

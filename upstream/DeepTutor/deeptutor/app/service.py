@@ -506,6 +506,13 @@ class TurnApplicationService:
         failure = worker_lost_failure(language)
         error = failure["content"]
         metadata = failure["metadata"]
+        retry_flags: dict[str, Any] = {}
+        with contextlib.suppress(Exception):
+            # Tools or cards that already ran must not rerun on a silent regenerate.
+            from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
+
+            retry_flags = auto_retry_flags_from_events(await store.get_turn_events(turn_id))
+        metadata.update(retry_flags)
         reap_event: dict[str, Any] = {
             "type": "error",
             "source": "turn_recovery",
@@ -519,7 +526,12 @@ class TurnApplicationService:
             "source": "turn_recovery",
             "stage": "recovery",
             "content": "",
-            "metadata": {"status": "failed", "error_code": "worker_lost", "retryable": True},
+            "metadata": {
+                "status": "failed",
+                "error_code": "worker_lost",
+                "retryable": True,
+                **retry_flags,
+            },
             "session_id": turn.get("session_id", ""),
         }
         try:

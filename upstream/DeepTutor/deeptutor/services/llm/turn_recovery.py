@@ -24,6 +24,7 @@ import asyncio
 import copy
 from dataclasses import dataclass
 import json
+import os
 import random
 import re
 from typing import Any
@@ -43,6 +44,13 @@ TRANSIENT_BACKOFF = (1.0, 2.5)
 MAX_REPAIR_RETRIES = 1
 #: Hard ceiling on capability attempts for one turn.
 MAX_ATTEMPTS = 4
+#: Total time one turn may spend recovering before it ends calmly: the
+#: attempts in which the learner saw nothing plus the backoff between them.
+#: Retry layers stack (client idle timeouts inside an attempt, then the turn's
+#: own retries), so without a ceiling a dead provider keeps a learner waiting
+#: for many minutes. Configurable; ``0`` or an invalid value uses the default.
+RETRY_DEADLINE_ENV = "DEEPSTEAM_TURN_RETRY_DEADLINE_SECONDS"
+DEFAULT_RETRY_DEADLINE_SECONDS = 240.0
 
 _REJECT_STATUSES = frozenset({400, 404, 405, 409, 413, 415, 422})
 _AUTH_STATUSES = frozenset({401, 403})
@@ -393,6 +401,14 @@ def plan_recovery(
     return None
 
 
+def retry_deadline_seconds() -> float:
+    try:
+        value = float(os.environ.get(RETRY_DEADLINE_ENV, "") or DEFAULT_RETRY_DEADLINE_SECONDS)
+    except (TypeError, ValueError):
+        return DEFAULT_RETRY_DEADLINE_SECONDS
+    return value if value > 0 else DEFAULT_RETRY_DEADLINE_SECONDS
+
+
 def consume(budget: RecoveryBudget, plan: RecoveryPlan) -> None:
     budget.attempts += 1
     if plan.reason == "transient":
@@ -675,6 +691,66 @@ def public_failure(
     }
 
 
+# ---------------------------------------------------------------------------
+# Automatic retry after a terminal failure
+# ---------------------------------------------------------------------------
+#
+# ``retryable`` says whether the learner may press Retry. ``auto_retry`` says
+# whether a client may regenerate the turn *by itself*. A regenerated turn
+# runs from the start, so once a tool, command, card or graded answer has
+# taken effect (or the learner already reads part of the answer) a silent
+# regenerate would repeat it. Such a terminal carries ``auto_retry: False``
+# and ``side_effects`` says whether an action already happened.
+
+#: Failure codes that report an action whose outcome is unknown. Repeating
+#: it, inside the turn or by a regenerate, may repeat a write.
+NO_AUTO_RETRY_CODES = frozenset({"operation_outcome_uncertain"})
+_SIDE_EFFECT_EVENT_TYPES = frozenset({"tool_call", "tool_result", "wait_for_input"})
+TERMINAL_RETRY_KEYS = ("auto_retry", "side_effects")
+
+
+def normalize_failure_code(code: Any) -> str:
+    return str(code or "").strip().lower()
+
+
+def code_blocks_auto_retry(code: Any) -> bool:
+    return normalize_failure_code(code) in NO_AUTO_RETRY_CODES
+
+
+def auto_retry_flags(
+    *, side_effects: bool, visible_output: bool = False, code: Any = ""
+) -> dict[str, Any]:
+    """``{"auto_retry": False, "side_effects": ...}`` when a regenerate is unsafe, else ``{}``."""
+    side_effects = bool(side_effects) or code_blocks_auto_retry(code)
+    if side_effects or visible_output:
+        return {"auto_retry": False, "side_effects": side_effects}
+    return {}
+
+
+def auto_retry_flags_from_events(events: Any, *, code: Any = "") -> dict[str, Any]:
+    """Recover the flags of a failed turn from its persisted event journal.
+
+    An explicit ``auto_retry`` on the last terminal error wins. Otherwise a
+    tool call, tool result or posted question in the journal means an action
+    already happened.
+    """
+    side_effects = False
+    explicit: dict[str, Any] = {}
+    for event in events or ():
+        if not isinstance(event, dict):
+            continue
+        kind = str(event.get("type") or "")
+        metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+        if kind in _SIDE_EFFECT_EVENT_TYPES:
+            side_effects = True
+        elif kind in ("error", "done") and "auto_retry" in metadata:
+            explicit = {key: metadata[key] for key in TERMINAL_RETRY_KEYS if key in metadata}
+    if explicit.get("auto_retry") is False:
+        explicit.setdefault("side_effects", side_effects)
+        return explicit
+    return auto_retry_flags(side_effects=side_effects, code=code)
+
+
 def worker_lost_failure(language: Any = "en") -> dict[str, Any]:
     """Terminal text and metadata for a turn whose worker disappeared."""
     return {
@@ -751,6 +827,13 @@ def sanitize_terminal_error(
         retryable = terminal_retryable(meta.get("error_code"))
     if meta.get("retryable") is not retryable:
         meta["retryable"] = retryable
+        changed = True
+    if code_blocks_auto_retry(meta.get("error_code")) and (
+        meta.get("auto_retry") is not False or meta.get("side_effects") is not True
+    ):
+        # The Host could not tell whether an action took effect.
+        meta["auto_retry"] = False
+        meta["side_effects"] = True
         changed = True
     execution_error = meta.get("execution_error")
     if isinstance(execution_error, dict) and "message" in execution_error:
