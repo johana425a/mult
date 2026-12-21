@@ -19,9 +19,9 @@ env:
   PYTHONUTF8: '1'
   PYTHONUNBUFFERED: '1'
   # FFmpeg follows scripts/render_runtime.py (Gyan essentials, publisher SHA-256).
-  # Set both values to pin a build; empty values use the current release and log its hash.
-  FFMPEG_VERSION: ''
-  FFMPEG_SHA256: ''
+  # Both values pin the build; empty values would take the current release and log its hash.
+  FFMPEG_VERSION: '9.1'
+  FFMPEG_SHA256: 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 
 jobs:
   web:

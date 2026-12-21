@@ -22,9 +22,9 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 35784,
-      "sha256": "1f95f6badc215912a16a0e5b0edf56735394c08782c244173f5186deb1863687",
-      "git_blob_sha": "52861c78b81090da8e1a45be0141234f9661f36e"
+      "bytes": 36324,
+      "sha256": "c2cfa814b5ed34f51de7f046a5500c331c0d05b9baf81c55b9b42442acf403e9",
+      "git_blob_sha": "283bb5ebbf337941373edb4679040a643d856ea0"
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
@@ -34,9 +34,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 7393,
-      "sha256": "e550f770bdfb426dcc4fb8913d51fae2b255ef3c994ddd9a7e500aa5dbe9b618",
-      "git_blob_sha": "b03e46af1d8d1c69d8cd36262bbe355b711f033c"
+      "bytes": 7462,
+      "sha256": "081d2a56a813c2e7f2532cc26f949e0ae16ea9e0d40c8451c8763cdd70f22a3e",
+      "git_blob_sha": "cdd96ae2ca63065cd2afa9fa4af313b7571b9c03"
     },
     {
       "path": ".gitignore",
