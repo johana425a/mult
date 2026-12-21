@@ -161,6 +161,7 @@ public static class SmokeWin32 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    public static IntPtr Find(string title) { return FindWindowW(null, title); }   // PowerShell turns $null into ""
     public static string Text(IntPtr h) { var b = new StringBuilder(512); GetWindowTextW(h, b, b.Capacity); return b.ToString(); }
     public static string Class(IntPtr h) { var b = new StringBuilder(256); GetClassNameW(h, b, b.Capacity); return b.ToString(); }
     public static List<IntPtr> Buttons(IntPtr top) {
@@ -178,7 +179,7 @@ public static class SmokeWin32 {
             $deadline = (Get-Date).AddSeconds(90)
             while ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
                 Start-Sleep -Milliseconds 500
-                $window = [SmokeWin32]::FindWindowW($null, $uninstallTitle)
+                $window = [SmokeWin32]::Find($uninstallTitle)
             }
             if ($window -eq [IntPtr]::Zero) { throw 'Uninstall window did not appear' }
             $button = [IntPtr]::Zero
