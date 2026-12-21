@@ -29,6 +29,7 @@ function Invoke-Logged([string]$File, [string[]]$Arguments, [string]$Label, [int
     $err = Join-Path $Work ($Label + '.err.txt')
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -NoNewWindow `
         -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $process.Handle   # keeps the handle open so ExitCode is available after exit
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
         try { $process.Kill() } catch { }
         throw "$Label timed out after $TimeoutSeconds s"
