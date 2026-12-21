@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Dialog } from "@/shared/ui/Dialog";
 import { WorkspaceContextMenu } from "@/components/ui/WorkspaceContextMenu";
@@ -205,7 +206,7 @@ export default function OrganizedSessionList({
       notify(patch.archived ? "工作区已删除，可在“已删除工作区”中恢复。" : patch.archived === false ? "工作区已恢复。" : "工作区名称已更新。", { tone: "success" });
       return true;
     } catch (failure) {
-      if (mountedRef.current) setWorkspaceActionError(failure instanceof Error ? failure.message : "工作区未能更新。");
+      if (mountedRef.current) setWorkspaceActionError(calmActionError(failure, "action"));
       return false;
     } finally {
       workspaceBusyRef.current = false;
@@ -216,7 +217,7 @@ export default function OrganizedSessionList({
     try {
       if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) return;
     } catch (failure) {
-      notify(failure instanceof Error ? failure.message : "文件夹未能打开。", { tone: "error" });
+      notify(calmActionError(failure, "action"), { tone: "error" });
     }
   };
   const moveToWorkspace = async (sessionId: string, workspaceId: string | null) => {
@@ -226,7 +227,7 @@ export default function OrganizedSessionList({
     try {
       await onOrganize(sessionId, { workspace_id: workspaceId });
     } catch (err) {
-      setWorkspaceMoveError(err instanceof Error ? err.message : String(err));
+      setWorkspaceMoveError(calmActionError(err, "action"));
     } finally {
       setMovingWorkspace(false);
     }

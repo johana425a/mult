@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -91,7 +92,7 @@ export default function EduHubImportModal({
       setSkills(catalog.skills);
       if (catalog.webUrl) setWebUrl(catalog.webUrl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setLoading(false);
     }
@@ -132,7 +133,7 @@ export default function EduHubImportModal({
     try {
       setDetail(await fetchHubSkillDetail(skill.slug));
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : String(err));
+      setDetailError(calmActionError(err, "action"));
     } finally {
       setDetailLoading(false);
     }
@@ -158,7 +159,7 @@ export default function EduHubImportModal({
           ...s,
           [slug]: {
             kind: "error",
-            message: err instanceof Error ? err.message : String(err),
+            message: calmActionError(err, "action"),
           },
         }));
       }

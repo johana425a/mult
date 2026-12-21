@@ -22,6 +22,40 @@ ROOT = Path(__file__).resolve().parents[1]
 PORTAL = os.environ.get('DEEPSTEAM_PORTAL_ORIGIN', 'http://127.0.0.1:3791')
 logger = logging.getLogger(__name__)
 TERMINAL = frozenset({'completed', 'failed', 'cancelled', 'interrupted'})
+# A Host task that reports no progress at all (no event, no status, run or
+# live-response change) for this long is treated as stuck. Long tool runs keep
+# publishing progress, so the limit is generous; both are configurable.
+STALL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_STALL_SECONDS'
+CANCEL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_CANCEL_SECONDS'
+DEFAULT_STALL_SECONDS = 900.0
+DEFAULT_CANCEL_SECONDS = 120.0
+
+
+def _seconds_from_env(name, default):
+    try:
+        value = float(os.environ.get(name, '') or default)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def stall_limit_seconds():
+    return _seconds_from_env(STALL_SECONDS_ENV, DEFAULT_STALL_SECONDS)
+
+
+def cancel_limit_seconds():
+    return _seconds_from_env(CANCEL_SECONDS_ENV, DEFAULT_CANCEL_SECONDS)
+
+
+def _progress_marker(task, after, live):
+    """Everything whose change proves the Host task is still moving."""
+    live_marker = None
+    if live:
+        try:
+            live_marker = hashlib.sha256(json.dumps(live, sort_keys=True, default=str).encode()).hexdigest()
+        except (TypeError, ValueError):
+            live_marker = repr(live)
+    return (task.get('status'), task.get('run_id'), task.get('updated_at'), after, live_marker)
 _pending_stops = set()
 _turn_binding = ContextVar('harness_turn_binding', default=None)
 
@@ -266,6 +300,8 @@ class ExecutionClient:
                 on_task(task)
             answered = set()
             observed = None
+            loop = asyncio.get_running_loop()
+            progress_marker, progress_at = None, loop.time()
             while True:
                 # A watcher never advances this cursor. Consume its complete
                 # settlement page here, including events delivered with it.
@@ -291,6 +327,25 @@ class ExecutionClient:
                 after = max(after, value.get('next_seq', after))
                 if task['status'] in TERMINAL:
                     return task
+                marker = _progress_marker(task, after, value.get('live_response'))
+                if marker != progress_marker:
+                    progress_marker, progress_at = marker, loop.time()
+                elif task['status'] != 'awaiting_input' and not (value.get('capabilities') or {}).get('pending_questions'):
+                    limit = cancel_limit_seconds() if task['status'] == 'cancelling' else stall_limit_seconds()
+                    if loop.time() - progress_at >= limit:
+                        logger.warning('Harness task %s made no progress for %.0fs (status=%s); ending the turn.',
+                                       task_id, limit, task['status'])
+                        if admission_key is not None:
+                            stop = asyncio.create_task(self._request_stop(owner, source, admission_key, run_id))
+                            _pending_stops.add(stop)
+                            stop.add_done_callback(_pending_stops.discard)
+                            try:
+                                await asyncio.wait_for(asyncio.shield(stop), timeout=3)
+                            except asyncio.TimeoutError:
+                                pass
+                            admission_key = None
+                        raise HarnessError('execution_task_stalled',
+                            'The task stopped responding. Your question is saved; retry to continue.', 504)
                 pending = (value.get('capabilities') or {}).get('pending_questions') or []
                 if task['status'] != 'cancelling' and (task['status'] == 'awaiting_input' or pending):
                     if on_question:
@@ -317,6 +372,8 @@ class ExecutionClient:
                             break
                         if observed is None:
                             await asyncio.sleep(.1)
+                        # Time spent waiting for the learner is not a stall.
+                        progress_marker = None
                         continue
                     # Release this native tool invocation so the user can see
                     # and answer the actual Host question. The owned task and

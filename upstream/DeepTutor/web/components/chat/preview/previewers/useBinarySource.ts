@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
@@ -50,7 +51,7 @@ export function useBinarySource(url: string | null): BinarySourceState {
         if (controller.signal.aborted) return;
         if (reqIdRef.current !== reqId) return;
         const message =
-          err instanceof Error ? err.message : "Failed to load preview";
+          calmActionError(err, "load");
         setState({ kind: "error", message });
       }
     })();

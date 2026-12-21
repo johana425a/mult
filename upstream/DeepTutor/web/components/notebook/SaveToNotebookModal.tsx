@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
@@ -216,7 +217,7 @@ export default function SaveToNotebookModal({
       setSelectedIds([created.id]);
       setNewNotebookName("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setIsCreatingNotebook(false);
     }
@@ -415,7 +416,7 @@ export default function SaveToNotebookModal({
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(
-        err instanceof Error ? err.message : t("Failed to save to notebook."),
+        calmActionError(err, "save"),
       );
       setIsLoading(false);
     }

@@ -5,6 +5,7 @@
  * Header carries identity + run state; everything else lives in the tabs.
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -157,7 +158,7 @@ function PartnerDetail() {
     } catch (error) {
       if (required) {
         setRuntimeContinuityError(true);
-        setToast(error instanceof Error ? error.message : t("Load failed"));
+        setToast(calmActionError(error, "load"));
       }
     } finally {
       refreshInFlightRef.current = false;
@@ -210,7 +211,7 @@ function PartnerDetail() {
           });
           if (state.session_key && state.session_key !== key) setSessionKey(state.session_key);
         } catch (error) {
-          setToast(error instanceof Error ? error.message : t("Action failed"));
+          setToast(calmActionError(error, "action"));
           await reconcileSelection();
         } finally {
           selectionMutationRef.current = false;
@@ -248,7 +249,7 @@ function PartnerDetail() {
         setContinuityEnabled(true);
       }
     } catch (error) {
-      setToast(error instanceof Error ? error.message : t("Action failed"));
+      setToast(calmActionError(error, "action"));
       await refreshAuthoritative(true);
     } finally {
       selectionMutationRef.current = false;
@@ -341,7 +342,7 @@ function PartnerDetail() {
       }
       setToast(t("Archived conversation"));
     } catch (error) {
-      setToast(error instanceof Error ? error.message : t("Action failed"));
+      setToast(calmActionError(error, "action"));
     } finally {
       setArchiveBusy(false);
     }
@@ -386,7 +387,7 @@ function PartnerDetail() {
       }
       await load();
     } catch (e) {
-      setToast(e instanceof Error ? e.message : t("Action failed"));
+      setToast(calmActionError(e, "action"));
     } finally {
       setLifecycleBusy(false);
     }
@@ -405,7 +406,7 @@ function PartnerDetail() {
       await destroyPartner(partnerId);
       router.push("/partners");
     } catch (e) {
-      setToast(e instanceof Error ? e.message : t("Delete failed"));
+      setToast(calmActionError(e, "delete"));
     }
   };
 

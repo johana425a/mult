@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Square } from "lucide-react";
@@ -111,7 +112,7 @@ export default function SubagentTabBody({
       }
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       }
     } finally {
       if (idleTimer) clearTimeout(idleTimer);

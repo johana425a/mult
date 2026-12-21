@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import Markdown from '@/components/common/MarkdownRenderer'
 import { practiceMarkdown } from '@/lib/practice-content'
 import { randomUuid } from '@/lib/random-uuid'
@@ -181,7 +182,7 @@ function PracticeTurn({
       setCorrect(verdict.correct)
       setRevealed(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(calmActionError(err, "action"))
     } finally {
       pending.current = false
       setBusy(false)
@@ -206,7 +207,7 @@ function PracticeTurn({
       const result = await savePracticeReview(id, submission.current, workspaceId)
       onSaved(result.due_at, result.rating)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(calmActionError(err, "action"))
       if (err instanceof PracticeRequestError && err.status === 409) setConflict(true)
     } finally {
       pending.current = false

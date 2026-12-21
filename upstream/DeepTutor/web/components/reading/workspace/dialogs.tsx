@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   Check,
   Copy,
@@ -162,9 +163,7 @@ export function NotebookCaptureDialog({
       .then(setNotebooks)
       .catch((caught) =>
         setError(
-          caught instanceof Error
-            ? caught.message
-            : t("Could not load notebooks."),
+          calmActionError(caught, "load"),
         ),
       )
       .finally(() => setLoading(false));
@@ -236,7 +235,7 @@ export function NotebookCaptureDialog({
               .then(onSaved)
               .catch((caught) =>
                 setError(
-                  caught instanceof Error ? caught.message : t("Save failed."),
+                  calmActionError(caught, "save"),
                 ),
               )
               .finally(() => setSaving(false));
@@ -270,7 +269,7 @@ export function OrganizedNotesDialog({
           onClick={() =>
             void copyText(notes.markdown).catch(() =>
               notify(t("The clipboard is not available in this browser."), {
-                tone: "error",
+                tone: "info",
               }),
             )
           }
@@ -313,7 +312,7 @@ export function WorkspaceValueDialog({
     try {
       await onSubmit(value.trim());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("Save failed."));
+      setError(calmActionError(caught, "save"));
     } finally {
       setWorking(false);
     }
@@ -398,7 +397,7 @@ export function WorkspaceConfirmDialog({
             void onConfirm()
               .catch((caught) =>
                 setError(
-                  caught instanceof Error ? caught.message : t("Save failed."),
+                  calmActionError(caught, "save"),
                 ),
               )
               .finally(() => setWorking(false));

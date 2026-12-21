@@ -6,6 +6,7 @@
  * into the partner workspace).
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -172,7 +173,7 @@ export default function PartnerConfigure({
       onToast(t("Workspace updated — applies from the next message"));
       onUpdated();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     } finally {
       setSavingWorkspace(false);
     }
@@ -192,7 +193,7 @@ export default function PartnerConfigure({
       onToast(t("Saved"));
       onUpdated();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     } finally {
       setSavingIdentity(false);
     }
@@ -204,7 +205,7 @@ export default function PartnerConfigure({
       await savePartnerSoul(partnerId, soul);
       onToast(t("Soul saved"));
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     } finally {
       setSavingSoul(false);
     }
@@ -217,7 +218,7 @@ export default function PartnerConfigure({
       onToast(t("Model updated — applies from the next message"));
       onUpdated();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     }
   };
 
@@ -228,7 +229,7 @@ export default function PartnerConfigure({
       onToast(t("Model updated — applies from the next message"));
       onUpdated();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     }
   };
 
@@ -243,7 +244,7 @@ export default function PartnerConfigure({
       onToast(t("Tools updated — applies from the next message"));
       onUpdated();
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     } finally {
       setSavingTools(false);
     }
@@ -266,7 +267,7 @@ export default function PartnerConfigure({
       setPendingAssets({ knowledge_bases: [], skills: [], notebooks: [] });
       setShowAssetPicker(false);
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Save failed"));
+      onToast(calmActionError(e, "save"));
     } finally {
       setAddingAssets(false);
     }
@@ -278,7 +279,7 @@ export default function PartnerConfigure({
         const result = await removePartnerAsset(partnerId, assetType, id);
         setAssets(result.assets);
       } catch (e) {
-        onToast(e instanceof Error ? e.message : t("Remove failed"));
+        onToast(calmActionError(e, "delete"));
       }
     },
     [partnerId, onToast, t],

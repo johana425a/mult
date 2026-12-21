@@ -1,5 +1,6 @@
 'use client'
 
+import { calmActionError } from "@/lib/learner-copy";
 import type { LearningOrigin } from '@/lib/learning-library'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
@@ -118,7 +119,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
       ),
       listPartners().catch(() => []),
       listPartnerGroups().catch(() => []),
-      workspaceId ? listWorkspaceFiles(workspaceId, '').then(value => ({ ...value, error: '' })).catch(reason => ({ candidates: [], truncated: false, error: reason instanceof Error ? reason.message : 'Workspace files unavailable' })) : Promise.resolve({ candidates: [], truncated: false, error: '' }),
+      workspaceId ? listWorkspaceFiles(workspaceId, '').then(value => ({ ...value, error: '' })).catch(reason => ({ candidates: [], truncated: false, error: calmActionError(reason, "action") })) : Promise.resolve({ candidates: [], truncated: false, error: '' }),
     ]).then(([results, partners, groups, workspace]) => {
       if (disposed) return
       const failures: string[] = []
@@ -232,10 +233,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
           [parentKey]: {
             candidates: [],
             loading: false,
-            error:
-              reason instanceof Error
-                ? reason.message
-                : tr('Could not load the list', 'Could not load the list'),
+            error: calmActionError(reason, 'load'),
           },
         }))
       }

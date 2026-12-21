@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchAuthStatus } from "@/lib/auth";
@@ -201,7 +202,7 @@ export function ReadingActionsProvider({
       } catch (error) {
         settle({
           status: "error",
-          error: error instanceof Error ? error.message : String(error),
+          error: calmActionError(error, "action"),
         });
       } finally {
         setBusyKey((current) => (current === entry.key ? "" : current));

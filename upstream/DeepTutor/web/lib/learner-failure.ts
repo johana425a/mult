@@ -36,12 +36,33 @@ export type LearnerFailureKind =
   | "source_changed"
   /** The learning binding (mastery path, tool surface, workspace) changed mid-turn. */
   | "setup_changed"
-  /** A model account / credential must be set up before any reply can work. */
+  /** The mastery topic/path bound to this chat changed; the next send uses the new one. */
+  | "topic_changed"
+  /** A learning tool the turn needed (surface tool) could not be loaded. */
+  | "tool_unavailable"
+  /** The message had nothing answerable (no text, no readable source). */
+  | "input_required"
+  /** Another answer in this conversation is still being written (e.g. another window). */
+  | "in_progress"
+  /** The model account reached a usage limit / quota that does not clear by itself. */
+  | "usage_limit"
+  /** A model account / credential must be signed in or connected again. */
   | "setup_needed"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
 export interface TurnFailureInput {
+  /**
+   * `metadata.cause_code`: the backend's explicit learner-facing cause on a
+   * terminal turn error or protocol_error. When present and known it decides
+   * the kind; the other fields are only a fallback for older servers.
+   */
+  cause?: unknown;
+  /**
+   * The server's admission reason for a refused start/regenerate
+   * (turn_rejection.py: turn_in_progress, updating, invalid_request, ...).
+   */
+  rejection?: unknown;
   /** `metadata.error_code` of a terminal error / DONE event (TurnFailureCode etc.). */
   code?: unknown;
   /** `metadata.reason` of a transport/protocol error (start_turn_rejected, ...). */
@@ -98,9 +119,17 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   capability_finish_rejected: "incomplete",
   no_card: "incomplete",
   tool_budget: "incomplete",
-  mastery_binding_changed: "setup_changed",
-  surface_tool_unavailable: "setup_changed",
+  mastery_binding_changed: "topic_changed",
+  surface_tool_unavailable: "tool_unavailable",
   surface_tool_arguments_required: "incomplete",
+  input_required: "input_required",
+  harness_input_required: "input_required",
+  user_input_unavailable: "incomplete",
+  file_delivery_failed: "incomplete",
+  delivery_snapshot_required: "incomplete",
+  delivery_snapshot_changed: "incomplete",
+  delivery_scope_changed: "incomplete",
+  workspace_model_configuration_changed: "setup_changed",
   model_overloaded: "busy",
   model_connection_failed: "connection",
   model_stream_incomplete: "incomplete",
@@ -116,6 +145,16 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   account_sign_in_required: "setup_needed",
   account_token_invalid: "setup_needed",
   unsupported_reasoning_effort: "setup_changed",
+  native_provider_unsupported: "setup_needed",
+  native_provider_transport_budget: "connection",
+  // integration/model_failures.py (Harness model calls)
+  model_execution_failed: "incomplete",
+  model_tls_failed: "connection",
+  epipe: "connection",
+  und_err_socket: "connection",
+  und_err_connect_timeout: "connection",
+  und_err_headers_timeout: "connection",
+  und_err_body_timeout: "connection",
   // Backend turn recovery (deeptutor/services/llm/turn_recovery.py)
   transport: "connection",
   model_connection_interrupted: "connection",
@@ -129,13 +168,27 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_authentication_required: "setup_needed",
   provider_auth_required: "setup_needed",
   authentication_error: "setup_needed",
-  model_rate_or_quota_limit: "setup_needed",
-  insufficient_quota: "setup_needed",
-  insufficient_balance: "setup_needed",
-  billing_hard_limit_reached: "setup_needed",
+  // A plain rate limit clears by itself; see `refineKind` for the quota case.
+  model_rate_or_quota_limit: "busy",
+  insufficient_quota: "usage_limit",
+  insufficient_balance: "usage_limit",
+  billing_hard_limit_reached: "usage_limit",
   econnreset: "connection",
   etimedout: "connection",
   econnrefused: "connection",
+  // Aliases the backend folds into its named causes (turn_recovery.py)
+  source_context_changed: "source_changed",
+  surface_tool_failed: "tool_unavailable",
+  surface_context_expired: "tool_unavailable",
+  host_unavailable: "busy",
+  execution_task_stalled: "busy",
+  // Admission reasons of a refused start/regenerate (turn_rejection.py)
+  turn_in_progress: "in_progress",
+  updating: "busy",
+  conversation_unavailable: "setup_changed",
+  not_sent: "unsent",
+  not_regenerated: "incomplete",
+  connection_interrupted: "connection",
   // Reading/video source revision (deeptutor/reading/source_revision.py)
   execution_source_context_changed: "source_changed",
   source_changed: "source_changed",
@@ -149,6 +202,47 @@ const AUTO_RETRY_KINDS = new Set<LearnerFailureKind>([
   "busy",
   "incomplete",
 ]);
+
+/** Kinds retried silently only when the server explicitly said `retryable: true`. */
+const EXPLICIT_RETRY_KINDS = new Set<LearnerFailureKind>(["tool_unavailable"]);
+
+/**
+ * Kinds whose explanation stands alone: resending the same thing unchanged is
+ * not the main way forward, so their line carries no "tap to try again" hint.
+ */
+const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
+  "in_progress",
+  "source_changed",
+  "setup_needed",
+  "usage_limit",
+  "input_required",
+]);
+
+/**
+ * Kinds that say something specific about why a message was not accepted. A
+ * submission that fails with one of these keeps the kind instead of reading
+ * as a plain "not sent yet".
+ */
+const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
+  "source_changed",
+  "setup_changed",
+  "setup_needed",
+  "rejected",
+  "topic_changed",
+  "tool_unavailable",
+  "input_required",
+  "usage_limit",
+  "in_progress",
+]);
+
+/**
+ * Codes that only say "it failed". A more specific code found in the
+ * server's prose (an older server's `MASTERY_BINDING_CHANGED: ...`) explains
+ * more and wins over them.
+ */
+const GENERIC_CODES = new Set(["internal_error", "rejected", "execution_failed", "provider_error"]);
+
+const QUOTA_WORDS = /quota|usage limit|balance|billing|额度|用量|余额|上限/i;
 
 const CODE_TOKEN = /\b([A-Z][A-Z0-9_]{3,}|[a-z]+(?:_[a-z0-9]+)+)\b/g;
 
@@ -199,19 +293,74 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   return null;
 }
 
+/**
+ * `model_rate_or_quota_limit` covers both a passing rate limit (busy, retried)
+ * and an exhausted quota (needs the account). The backend marks the quota case
+ * `retryable: false` (model_failures.py) or names it in its calm message
+ * (turn_recovery.py).
+ */
+function refineKind(
+  code: string,
+  kind: LearnerFailureKind,
+  retryable: unknown,
+  text: string,
+): LearnerFailureKind {
+  if (code === "model_rate_or_quota_limit" &&
+      (retryable === false || QUOTA_WORDS.test(text))) {
+    return "usage_limit";
+  }
+  return kind;
+}
+
 /** Decide the kind of a failed turn from whatever the backend supplied. */
 export function classifyTurnFailure(input: TurnFailureInput = {}): TurnFailure {
   const text = typeof input.content === "string" ? input.content : "";
+  // An explicit cause_code wins; text sniffing is only for older servers.
+  const byCode = lookup(input.code);
+  const generic = byCode !== null && GENERIC_CODES.has(byCode[0]);
   const found =
-    lookup(input.code) ??
+    lookup(input.cause) ??
+    (generic ? null : byCode) ??
+    lookup(input.rejection) ??
     lookup(input.reason) ??
     codeInText(text) ??
+    (generic ? byCode : null) ??
     kindFromProse(text);
-  const [code, kind] = found ?? ["unknown", "incomplete" as LearnerFailureKind];
+  const [code, rawKind] = found ?? ["unknown", "incomplete" as LearnerFailureKind];
+  const kind = refineKind(code, rawKind, input.retryable, text);
   // The server's explicit `retryable: false` always wins over our table, so a
   // retry can never repeat a turn the backend said must not be repeated.
-  const autoRetry = AUTO_RETRY_KINDS.has(kind) && input.retryable !== false;
+  const autoRetry =
+    (AUTO_RETRY_KINDS.has(kind) && input.retryable !== false) ||
+    (EXPLICIT_RETRY_KINDS.has(kind) && input.retryable === true);
   return { kind, autoRetry, code };
+}
+
+/** The classifier input carried by a terminal error / protocol_error event. */
+export function failureInputFromEvent(
+  event: { content?: unknown; metadata?: unknown } | null | undefined,
+): TurnFailureInput {
+  const metadata = (event?.metadata && typeof event.metadata === "object"
+    ? event.metadata
+    : {}) as Record<string, unknown>;
+  return {
+    cause: metadata.cause_code,
+    code: metadata.error_code,
+    rejection: metadata.rejection_reason,
+    reason: metadata.reason,
+    content: event?.content,
+    retryable: metadata.retryable,
+  };
+}
+
+/** Does this kind say something more specific than "not sent yet"? */
+export function isSpecificSubmissionKind(kind: LearnerFailureKind): boolean {
+  return SPECIFIC_SUBMISSION_KINDS.has(kind);
+}
+
+/** Does this kind's line stand alone, without a "try again" hint? */
+export function isSelfExplainedKind(kind: LearnerFailureKind): boolean {
+  return SELF_EXPLAINED_KINDS.has(kind);
 }
 
 /**
@@ -221,10 +370,7 @@ export function classifyTurnFailure(input: TurnFailureInput = {}): TurnFailure {
  */
 export function submissionFailureKind(code: unknown): LearnerFailureKind {
   const { kind } = classifyTurnFailure({ code });
-  return kind === "source_changed" || kind === "setup_changed" ||
-    kind === "setup_needed" || kind === "rejected"
-    ? kind
-    : "unsent";
+  return SPECIFIC_SUBMISSION_KINDS.has(kind) ? kind : "unsent";
 }
 
 export type LearnerLanguage = "zh" | "en";
@@ -262,9 +408,29 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "学习设置刚刚变了，这次回复没完成。",
     en: "The learning setup changed just now, so this reply didn't finish.",
   },
+  topic_changed: {
+    zh: "学习主题刚刚换了，再问一次就会按新的主题回答。",
+    en: "The learning topic just changed; asking again will use the new topic.",
+  },
+  tool_unavailable: {
+    zh: "这次要用的学习工具没能及时准备好，回复没完成。",
+    en: "A learning tool this reply needed wasn't ready in time, so it didn't finish.",
+  },
+  in_progress: {
+    zh: "上一条回答还在生成中，等它写完或点「停止」后再发就好，内容已经保留。",
+    en: "The previous answer is still being written. Wait for it or press Stop, then send again; your text is kept.",
+  },
+  input_required: {
+    zh: "这条消息里还没有能回答的内容，写下问题或附上能打开的资料再发就好。",
+    en: "There's nothing in this message to answer yet. Add a question or a readable file and send it again.",
+  },
+  usage_limit: {
+    zh: "模型服务这会儿到了用量上限，你的问题已经保留。可以在「设置」里看看账号额度，或者过一会儿再试。",
+    en: "The model service has reached its usage limit for now; your question is kept. Check the account in Settings, or try again a little later.",
+  },
   setup_needed: {
-    zh: "模型账号这边需要处理一下（登录或额度），在「设置」里看一眼后再继续就好。",
-    en: "The model account needs attention (sign-in or usage limit). Check Settings, then continue.",
+    zh: "模型账号需要重新连接一下，在「设置」里连好后再继续就好，你的问题已经保留。",
+    en: "The model account needs to be connected again. Do that in Settings, then continue; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",
@@ -313,6 +479,11 @@ export interface LearnerFailureCopyInput {
   empty?: boolean;
   /** A retry button is rendered next to the line. */
   canRetry?: boolean;
+  /**
+   * What the retry button does. A message that never became a turn is sent
+   * again; a failed reply is regenerated. Defaults from the kind.
+   */
+  action?: "regenerate" | "resend";
 }
 
 export interface LearnerFailureCopy {
@@ -325,15 +496,19 @@ export interface LearnerFailureCopy {
 /** The one line shown to the learner, and the label of its retry action. */
 export function learnerFailureCopy(input: LearnerFailureCopyInput): LearnerFailureCopy {
   const lang = learnerLanguage(input.language);
-  const unsent = input.kind === "unsent";
-  const actionLabel = (unsent ? SEND_AGAIN : REGENERATE)[lang];
+  // An unknown kind (e.g. a newer persisted value) still gets calm text.
+  const kind: LearnerFailureKind = LEAD[input.kind] ? input.kind : "incomplete";
+  const unsent = kind === "unsent";
+  const resend = input.action ? input.action === "resend" : unsent;
+  const actionLabel = (resend ? SEND_AGAIN : REGENERATE)[lang];
   let lead: string;
   if (input.autoRetried && unsent) lead = UNSENT_RETRIED[lang];
-  else if (input.autoRetried && input.kind !== "source_changed") lead = RETRIED[lang];
-  else if (input.partial && AUTO_RETRY_KINDS.has(input.kind)) lead = PARTIAL[lang];
+  else if (input.autoRetried && !SELF_EXPLAINED_KINDS.has(kind) &&
+      kind !== "topic_changed") lead = RETRIED[lang];
+  else if (input.partial && AUTO_RETRY_KINDS.has(kind)) lead = PARTIAL[lang];
   else if (input.empty) lead = EMPTY[lang];
-  else lead = LEAD[input.kind][lang];
-  if (input.kind === "source_changed" || input.kind === "setup_needed") {
+  else lead = LEAD[kind][lang];
+  if (SELF_EXPLAINED_KINDS.has(kind)) {
     return { text: lead, actionLabel };
   }
   if (!input.canRetry) {
@@ -419,4 +594,153 @@ export function learnerErrorText(
 ): string {
   if (isLearnerFacing(error) && error.message.trim()) return error.message;
   return learnerNotice(fallback, language);
+}
+
+/**
+ * Something the learner did outside a chat turn did not finish: loading a
+ * library, saving an edit, uploading a file, opening a book. These calm lines
+ * replace `error.message` everywhere a learner can see the result; the raw
+ * error stays in the console for diagnostics.
+ */
+export type LearnerActionKind =
+  | "load"
+  | "save"
+  | "delete"
+  | "upload"
+  | "open"
+  | "import"
+  | "create"
+  | "generate"
+  | "connect"
+  | "render"
+  | "action";
+
+const ACTIONS: Record<LearnerActionKind, Pair> = {
+  load: {
+    zh: "这部分内容暂时没加载出来，稍后再试一次就好。",
+    en: "This didn't load just now. Try again in a moment.",
+  },
+  save: {
+    zh: "这次没保存上，你写的内容还在，可以再保存一次。",
+    en: "This wasn't saved just now; your changes are still here. Try saving again.",
+  },
+  delete: {
+    zh: "这次没删除成功，内容保持原样，可以再试一次。",
+    en: "This wasn't removed just now; nothing changed. Try again.",
+  },
+  upload: {
+    zh: "文件这次没传上去，可以再选一次。",
+    en: "The file didn't upload this time. Try choosing it again.",
+  },
+  open: {
+    zh: "这次没打开，可以再点一次。",
+    en: "This didn't open just now. Try once more.",
+  },
+  import: {
+    zh: "这次没导入成功，原有内容不受影响，可以再试一次。",
+    en: "The import didn't finish; nothing you had was changed. Try again.",
+  },
+  create: {
+    zh: "这次没创建成功，可以再试一次。",
+    en: "This wasn't created just now. Try again.",
+  },
+  generate: {
+    zh: "这次没生成完，已有内容都保留着，可以再试一次。",
+    en: "This didn't finish generating; what you had is kept. Try again.",
+  },
+  connect: {
+    zh: "这次没连上，稍后再试一次就好。",
+    en: "Couldn't connect just now. Try again in a moment.",
+  },
+  render: {
+    zh: "这张图暂时没能画出来，原始内容保留在下面。",
+    en: "This diagram couldn't be drawn just now; its source is kept below.",
+  },
+  action: {
+    zh: "这一步这次没完成，可以再试一次。",
+    en: "This step didn't finish this time. Try once more.",
+  },
+};
+
+const OFFLINE_ACTION: Pair = {
+  zh: "网络刚才断开了一下，这一步没完成，连上后再试一次就好。",
+  en: "The connection dropped for a moment, so this step didn't finish. Try again once you're back online.",
+};
+
+const NETWORK_WORDS =
+  /failed to fetch|networkerror|network error|load failed|econn|etimedout|timed? ?out|socket hang up|offline/i;
+
+function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object") {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "";
+}
+
+/** The calm line for a failed learner action. Never raw error text. */
+export function learnerActionNotice(kind: LearnerActionKind, language: unknown): string {
+  return (ACTIONS[kind] ?? ACTIONS.action)[learnerLanguage(language)];
+}
+
+/**
+ * The text for a caught error of a learner action. A `LearnerFacingError`
+ * keeps its (already calm, translated) message; a dropped connection gets the
+ * connection line; anything else gets the action's calm line.
+ */
+export function learnerActionErrorText(
+  error: unknown,
+  kind: LearnerActionKind,
+  language: unknown,
+): string {
+  if (isLearnerFacing(error) && error.message.trim()) return error.message;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  if (offline || NETWORK_WORDS.test(errorText(error))) {
+    return OFFLINE_ACTION[learnerLanguage(language)];
+  }
+  return learnerActionNotice(kind, language);
+}
+
+/** Text that must never reach a learner as-is. */
+const RAW_ALWAYS =
+  /Traceback|\b[A-Za-z]*(?:Error|Exception)\b\s*[:(]|\bHTTP\s?\/?\s?\d{3}\b|status(?: code)?\s*[:=]?\s*[45]\d{2}\b|\b[45]\d{2}\s+(?:Internal|Bad|Not Found|Unauthorized|Forbidden|Service|Gateway|Too Many)|Failed to fetch|NetworkError|\bE(?:CONN[A-Z]+|TIMEDOUT|PIPE)\b|\[object Object\]|\bundefined\b|\bNaN\b|\{\s*"|\{\{|\}\}|\bat [\w.$<>]+ \(|\.(?:py|tsx?|mjs|cjs)\b:\d+|\b(?:[Ff]ailed|[Ee]rror|[Cc]ould not [a-z ]{2,40}|[Cc]ouldn't [a-z ]{2,40}):\s*\S/;
+/** Codes and keys: raw in an error line, though a file name may look alike in a notice. */
+const RAW_CODES =
+  /\bnot found\b|\b[A-Z][A-Z0-9]+_[A-Z0-9_]+\b|\b[a-z]+(?:_[a-z0-9]+){1,}\b|\b[a-z][a-zA-Z]+\.[a-z][a-zA-Z]+\.[a-z][a-zA-Z]+\b|\bnull\b/;
+const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
+const LATIN_WORDS = /[A-Za-z]{2,}(?:\W+[A-Za-z]{2,}){3,}/;
+
+/** Does this text look like something written for a log rather than a learner? */
+export function looksRawForLearner(
+  text: string,
+  language: unknown,
+  strict = true,
+): boolean {
+  if (!text.trim()) return true;
+  if (RAW_ALWAYS.test(text)) return true;
+  if (!strict) return false;
+  if (RAW_CODES.test(text)) return true;
+  // An English sentence in a Chinese interface is a relayed server message.
+  return learnerLanguage(language) === "zh" && !CJK.test(text) && LATIN_WORDS.test(text);
+}
+
+export type LearnerToastTone = "info" | "success" | "error";
+
+/**
+ * The last guard before a toast is drawn (ToastViewport). An "error" toast is
+ * shown in the calm style; any toast whose text looks raw is replaced by the
+ * calm generic line. Success toasts are left as written.
+ */
+export function calmToast(
+  message: string,
+  tone: LearnerToastTone,
+  language: unknown,
+): { message: string; tone: LearnerToastTone } {
+  if (tone === "success") return { message, tone };
+  const raw = looksRawForLearner(message, language, tone === "error");
+  return {
+    message: raw ? learnerActionErrorText(message, "action", language) : message,
+    tone: "info",
+  };
 }

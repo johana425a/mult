@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import {
   AlertCircle,
@@ -86,7 +87,7 @@ export default function ChatMarkdownNoteTab({
       }));
       notifyCoWriterChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(calmActionError(err, "action"));
     } finally {
       setSaving(false);
     }

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -474,10 +475,7 @@ export function EpubDocumentView({
         });
       } catch (error) {
         if (cancelled) return;
-        const message =
-          error instanceof Error
-            ? error.message
-            : t("Could not load this section.");
+        const message = calmActionError(error, "load");
         setLoadError(message);
         errorRef.current?.(message);
         setLoading(false);

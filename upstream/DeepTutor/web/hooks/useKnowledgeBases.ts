@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
@@ -141,7 +142,7 @@ export function useKnowledgeBases() {
           }
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(calmActionError(err, "action"));
       } finally {
         if (showSpinner) setLoading(false);
       }

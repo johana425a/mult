@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -63,7 +64,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
         }
       } catch (err) {
         if (active && request === sequence)
-          setError(err instanceof Error ? err.message : String(err));
+          setError(calmActionError(err, "action"));
       } finally {
         if (active && request === sequence) setLoading(false);
       }

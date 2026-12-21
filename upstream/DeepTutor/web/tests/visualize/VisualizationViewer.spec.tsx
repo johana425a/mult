@@ -195,8 +195,9 @@ it("renders an error fallback when mermaid rejects invalid syntax", async () => 
   fixture.mermaidRender.mockRejectedValue(new Error("Syntax error in text"));
   await renderPastMermaidDebounce(canvasResult());
 
-  expect(screen.getByText("Diagram rendering error")).toBeInTheDocument();
-  expect(screen.getByText("Syntax error in text")).toBeInTheDocument();
+  // Calm fallback (ADR 0016): no parser log line, the source stays readable.
+  expect(screen.getByText("This diagram couldn't be drawn just now; its source is kept below.")).toBeInTheDocument();
+  expect(screen.queryByText("Syntax error in text")).not.toBeInTheDocument();
   expect(screen.getByText("graph TD;A-->B")).toBeInTheDocument();
   expect(screen.queryByTestId("mermaid-output")).not.toBeInTheDocument();
 });

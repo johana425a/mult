@@ -19,7 +19,8 @@ const {
 } = failure;
 
 const KINDS = ['connection', 'busy', 'incomplete', 'rejected', 'source_changed',
-  'setup_changed', 'setup_needed', 'unsent'];
+  'setup_changed', 'topic_changed', 'tool_unavailable', 'input_required', 'usage_limit',
+  'setup_needed', 'unsent'];
 
 test('every TurnFailureCode of the turn protocol has a learner kind', () => {
   const protocol = read('upstream/DeepTutor/web/contracts/generated/turn-protocol.ts');
@@ -44,8 +45,10 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'provider_rejected', retryable: false }, 'rejected', false],
     [{ code: 'execution_source_context_changed', retryable: false }, 'source_changed', false],
     [{ content: 'CAPABILITY_FINISH_REJECTED: Required teaching or reading steps have not completed.' }, 'incomplete', true],
-    [{ content: 'MASTERY_BINDING_CHANGED: path archived' }, 'setup_changed', false],
-    [{ content: 'SURFACE_TOOL_UNAVAILABLE: The selected tool could not be loaded.' }, 'setup_changed', false],
+    [{ content: 'MASTERY_BINDING_CHANGED: path archived' }, 'topic_changed', false],
+    [{ content: 'SURFACE_TOOL_UNAVAILABLE: The selected tool could not be loaded.' }, 'tool_unavailable', false],
+    [{ content: 'SURFACE_TOOL_UNAVAILABLE: x', retryable: true }, 'tool_unavailable', true],
+    [{ content: 'HARNESS_INPUT_REQUIRED: Enter a question or attach a readable source.' }, 'input_required', false],
     [{ content: 'HARNESS_UNAVAILABLE: The shared execution service is not running.' }, 'busy', true],
     [{ content: 'TOOL_BUDGET exhausted' }, 'incomplete', true],
     [{ content: 'raise ReadingRevisionConflict(language)' }, 'source_changed', false],
@@ -61,7 +64,11 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'turn_lost' }, 'connection', true],
     // codes from deeptutor/services/llm/turn_recovery.py
     [{ code: 'execution_connection_interrupted', retryable: true }, 'connection', true],
-    [{ code: 'model_rate_or_quota_limit', retryable: false }, 'setup_needed', false],
+    [{ code: 'model_rate_or_quota_limit', retryable: false }, 'usage_limit', false],
+    [{ code: 'model_rate_or_quota_limit', retryable: true }, 'busy', true],
+    [{ code: 'model_rate_or_quota_limit', retryable: true,
+      content: '模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。' }, 'usage_limit', false],
+    [{ code: 'insufficient_quota' }, 'usage_limit', false],
     [{ code: 'context_length_exceeded' }, 'rejected', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
@@ -69,6 +76,137 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     assert.equal(result.kind, kind, JSON.stringify(input));
     assert.equal(result.autoRetry, autoRetry, JSON.stringify(input));
   }
+});
+
+test('metadata.cause_code decides the kind before the code or the prose', () => {
+  const expected = {
+    execution_source_context_changed: ['source_changed', false],
+    mastery_binding_changed: ['topic_changed', false],
+    capability_finish_rejected: ['incomplete', true],
+    surface_tool_unavailable: ['tool_unavailable', true],
+    harness_unavailable: ['busy', true],
+    input_required: ['input_required', false],
+  };
+  for (const [cause, [kind, autoRetry]] of Object.entries(expected)) {
+    // An old-style code and misleading prose must not win over the cause.
+    const result = classifyTurnFailure({
+      cause, code: 'internal_error', reason: 'start_turn_rejected',
+      content: 'The worker executing this turn was lost', retryable: true,
+    });
+    assert.equal(result.kind, kind, cause);
+    assert.equal(result.code, cause, cause);
+    assert.equal(result.autoRetry, autoRetry, cause);
+    assert.equal(classifyTurnFailure({ cause, retryable: false }).autoRetry, false, cause);
+    assert.equal(classifyTurnFailure({ cause: cause.toUpperCase() }).kind, kind, cause);
+  }
+  // Unknown or malformed causes fall back to the older fields.
+  assert.equal(classifyTurnFailure({ cause: 'brand_new_cause', code: 'worker_lost' }).kind, 'connection');
+  assert.equal(classifyTurnFailure({ cause: { nested: true }, content: 'HARNESS_UNAVAILABLE: x' }).kind, 'busy');
+  // failureInputFromEvent reads the metadata of a terminal or protocol error.
+  assert.deepEqual(failure.failureInputFromEvent({
+    content: 'x', metadata: { cause_code: 'mastery_binding_changed', error_code: 'rejected', reason: 'start_turn_rejected', retryable: true },
+  }), { cause: 'mastery_binding_changed', code: 'rejected', rejection: undefined,
+    reason: 'start_turn_rejected', content: 'x', retryable: true });
+  assert.deepEqual(failure.failureInputFromEvent(undefined), {
+    cause: undefined, code: undefined, rejection: undefined, reason: undefined,
+    content: undefined, retryable: undefined,
+  });
+  // A refused start from another window keeps the server's admission reason.
+  assert.equal(classifyTurnFailure(failure.failureInputFromEvent({
+    metadata: { reason: 'start_turn_rejected', rejection_reason: 'turn_in_progress', retryable: true },
+  })).kind, 'in_progress');
+  // An older server's generic code does not hide the specific code in its prose.
+  assert.equal(classifyTurnFailure({ code: 'internal_error', content: 'MASTERY_BINDING_CHANGED: x' }).kind, 'topic_changed');
+  assert.equal(classifyTurnFailure({ code: 'internal_error', content: 'boom' }).kind, 'incomplete');
+  // A changed topic on an admission rejection keeps its own explanation.
+  assert.equal(submissionFailureKind('mastery_binding_changed'), 'topic_changed');
+  assert.equal(submissionFailureKind('input_required'), 'input_required');
+});
+
+test('every backend recovery and Harness model code is mapped', () => {
+  const recovery = read('upstream/DeepTutor/deeptutor/services/llm/turn_recovery.py');
+  const sets = [...recovery.matchAll(/_(?:TRANSIENT|REJECTED|AUTH|QUOTA)_CODES = frozenset\(([\s\S]*?)\)\n/g)]
+    .flatMap((match) => [...match[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]));
+  const failureCodes = [...recovery.match(/_FAILURE_CODES = \{([\s\S]*?)\}/)[1].matchAll(/"([a-z_]+)"/g)]
+    .map((m) => m[1]);
+  const harness = read('integration/model_failures.py');
+  const modelCodes = [...harness.matchAll(/code='([a-z_]+)'/g)].map((m) => m[1]);
+  const all = [...new Set([...sets, ...failureCodes, ...modelCodes])];
+  assert.ok(all.length >= 25, String(all.length));
+  for (const code of all) {
+    assert.notEqual(classifyTurnFailure({ code }).code, 'unknown', code);
+  }
+  for (const code of ['model_rate_or_quota_limit', 'model_request_rejected',
+    'model_connection_interrupted', 'execution_connection_interrupted', 'account_sign_in_required']) {
+    assert.ok(all.includes(code), `${code} is still produced by the backend`);
+  }
+});
+
+test('every failure line and toast the learner can see is calm', () => {
+  const { calmToast, learnerActionErrorText, learnerActionNotice, looksRawForLearner } = failure;
+  const raw = [
+    'Could not load learning captures: Failed to fetch',
+    'Open book failed: Book not found',
+    'HTTP 500: Internal Server Error',
+    'TypeError: Cannot read properties of undefined (reading "id")',
+    '{"detail":"boom"}',
+    'guidedLearning.errors.generic',
+    'BOOK_REVISION_CONFLICT',
+    'request failed with status code 502',
+    'Traceback (most recent call last):',
+  ];
+  for (const language of ['zh-CN', 'en']) {
+    for (const message of raw) {
+      const shown = calmToast(message, 'error', language);
+      assert.equal(shown.tone, 'info', message);
+      assert.notEqual(shown.message, message, message);
+      for (const pattern of RAW) assert.doesNotMatch(shown.message, pattern, message);
+    }
+  }
+  // English server prose in a Chinese interface is replaced; calm text stays.
+  assert.notEqual(calmToast('The book could not be generated right now.', 'error', 'zh').message,
+    'The book could not be generated right now.');
+  assert.equal(calmToast('书已保存。', 'success', 'zh').message, '书已保存。');
+  assert.equal(calmToast('已切换到新的书。', 'error', 'zh').message, '已切换到新的书。');
+  assert.equal(calmToast('Saved my_notes.pdf', 'info', 'en').message, 'Saved my_notes.pdf',
+    'a plain notice with a file name is not rewritten');
+  // Network failures read as a dropped connection; others as the action's line.
+  assert.match(learnerActionErrorText(new TypeError('Failed to fetch'), 'save', 'zh'), /网络/);
+  assert.equal(learnerActionErrorText(new Error('HTTP 500'), 'save', 'zh'), learnerActionNotice('save', 'zh'));
+  assert.equal(learnerActionErrorText(new LearnerFacingError('这本书已经被删除了。'), 'open', 'zh'),
+    '这本书已经被删除了。');
+  for (const kind of ['load', 'save', 'delete', 'upload', 'open', 'import', 'create', 'generate', 'connect', 'action', 'nope']) {
+    for (const language of ['zh', 'en']) {
+      const text = learnerActionNotice(kind, language);
+      assert.ok(text && !looksRawForLearner(text, language), `${kind} ${language}`);
+    }
+  }
+});
+
+test('learner surfaces show no raw error.message', () => {
+  const swept = ['components/reading', 'components/workspaces', 'components/learning', 'components/space',
+    'components/notebook', 'components/courses', 'components/partners', 'components/chat', 'components/memory',
+    'components/visualize', 'components/knowledge', 'features/co-writer', 'app/(workspace)', 'hooks'];
+  // Model/connection setup panels keep their diagnostics on purpose.
+  const allowed = /HarnessConnect|AccessLevelControl|useEmbeddingModels|useImaConnection|WeixinQrLogin|ChannelOnboardingPanel|KbSettingsSection|PageIndexSettingsModal|FaceEditor|HarnessWorkspaceAgent/;
+  const raw = /(\w+) instanceof Error\s*\?\s*\1\.message/;
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(ts|tsx)$/.test(entry.name) && !allowed.test(full) && raw.test(fs.readFileSync(full, 'utf8'))) {
+        offenders.push(path.relative(web, full));
+      }
+    }
+  };
+  for (const dir of swept) walk(path.join(web, dir));
+  for (const file of ['components/Mermaid.tsx', 'components/Geogebra.tsx', 'lib/book-errors.ts']) {
+    if (raw.test(read(`upstream/DeepTutor/web/${file}`))) offenders.push(file);
+  }
+  assert.deepEqual(offenders, []);
+  const toasts = read('upstream/DeepTutor/web/components/common/ToastViewport.tsx');
+  assert.match(toasts, /calmToast\(/);
 });
 
 test('the server saying retryable:false always wins', () => {
@@ -116,7 +254,7 @@ test('no copy combination shows a code, key, stack or empty text', () => {
               const zh = String(language || '').startsWith('zh');
               assert.equal(/[\u4e00-\u9fff]/.test(copy.text), zh, label);
               const hinted = copy.text.includes(copy.actionLabel);
-              const actionable = canRetry && kind !== 'source_changed' && kind !== 'setup_needed';
+              const actionable = canRetry && !failure.isSelfExplainedKind(kind);
               assert.equal(hinted, actionable, label);
             }
           }
@@ -141,6 +279,13 @@ test('unsent messages say "send again", even after an automatic resend', () => {
   assert.equal(zh.actionLabel, '重新发送');
   assert.match(zh.text, /自动重发/);
   assert.equal(learnerFailureCopy({ kind: 'unsent', language: 'en', canRetry: true }).actionLabel, 'Send again');
+  // A specific kind on an unsent message still names the action it performs.
+  const topic = learnerFailureCopy({ kind: 'topic_changed', language: 'zh', canRetry: true, action: 'resend' });
+  assert.equal(topic.actionLabel, '重新发送');
+  assert.match(topic.text, /新的主题/);
+  assert.match(topic.text, /重新发送/);
+  // A kind this build does not know (a newer persisted value) is still calm.
+  assert.ok(learnerFailureCopy({ kind: 'from_the_future', language: 'zh' }).text.includes('没完成'));
 });
 
 test('caught errors on conversation paths are replaced unless learner-facing', () => {

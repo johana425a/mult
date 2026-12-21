@@ -2658,6 +2658,7 @@ export default function ChatWorkspace() {
               {state.submissionFailed && !state.retryingSilently ? (() => {
                 const copy = learnerFailureCopy({
                   kind: submissionFailureKind(state.submissionFailureCode),
+                  action: "resend",
                   language: i18n?.language,
                   autoRetried: state.autoRetriedFailure,
                   canRetry: !state.submissionNeedsReview,

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { PageHeader, pageGridClass } from '@/components/layout/FeaturePage'
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -54,7 +55,7 @@ export default function CoursesShelf() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setLoadError(error instanceof Error ? error.message : "");
+        setLoadError(calmActionError(error, "load"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

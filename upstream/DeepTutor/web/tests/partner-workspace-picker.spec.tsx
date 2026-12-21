@@ -91,7 +91,7 @@ it("keeps an unavailable binding visible and reports loading errors with retry",
     .mockResolvedValue([]);
   render(<PartnerWorkspacePicker value="gone" onChange={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Network unavailable",
+    "This didn't load just now. Try again in a moment.",
   );
   expect(screen.getByRole("combobox")).toHaveValue("gone");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));

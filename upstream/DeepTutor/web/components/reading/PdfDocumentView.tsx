@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import {
   useCallback,
   useEffect,
@@ -175,9 +176,7 @@ export function PdfDocumentView({
         setLoadError({
           materialId,
           message:
-            caught instanceof Error
-              ? caught.message
-              : t("This document could not be opened."),
+            calmActionError(caught, "open"),
         });
       } finally {
         clearTimeout(loadTimer);

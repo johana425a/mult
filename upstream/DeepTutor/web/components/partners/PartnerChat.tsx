@@ -11,6 +11,7 @@
  * the same retraction rules as chat.
  */
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import dynamic from "next/dynamic";
@@ -507,7 +508,7 @@ export default function PartnerChat({
         container.scrollTop = previousTop + container.scrollHeight - previousHeight;
       });
     } catch (error) {
-      onToast?.(error instanceof Error ? error.message : t("Load failed"));
+      onToast?.(calmActionError(error, "load"));
     } finally {
       if (sessionKeyRef.current === key) setLoadingOlder(false);
     }
@@ -986,7 +987,7 @@ export default function PartnerChat({
               await onSessionKeyChange?.(next);
             }
           } catch (error) {
-            onToast?.(error instanceof Error ? error.message : t("Action failed"));
+            onToast?.(calmActionError(error, "action"));
           }
           break;
         }
@@ -1006,7 +1007,7 @@ export default function PartnerChat({
               await onSessionKeyChange?.(next); // history reload picks up the copy
             }
           } catch (error) {
-            onToast?.(error instanceof Error ? error.message : t("Nothing to branch yet."));
+            onToast?.(calmActionError(error, "action"));
           }
           break;
         }

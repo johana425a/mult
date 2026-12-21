@@ -36,7 +36,7 @@ class _Stub(types.ModuleType):
         return value
 
 
-def _import_agent_loop():
+def _import_agent_loop(module="deeptutor.agents.loop.agent_loop"):
     before = set(sys.modules)
     stubbed: list[str] = []
     if importlib.util.find_spec("pydantic_settings") is None:
@@ -54,7 +54,7 @@ def _import_agent_loop():
     try:
         for _ in range(20):
             try:
-                return importlib.import_module("deeptutor.agents.loop.agent_loop")
+                return importlib.import_module(module)
             except ModuleNotFoundError as exc:
                 name = (exc.name or "").split(".")[0]
                 if not name or name.startswith("deeptutor") or name in stubbed:
@@ -72,11 +72,22 @@ def _import_agent_loop():
 
 
 agent_loop = _import_agent_loop()
+try:
+    pipeline_module = _import_agent_loop("deeptutor.agents.loop.pipeline")
+except Exception:  # pragma: no cover - environment without the pipeline deps
+    pipeline_module = None
 
 
 class _Stream:
     def __init__(self):
         self.progress_calls: list[tuple[str, dict]] = []
+        self.tool_events: list[tuple[str, str, dict]] = []
+
+    async def tool_call(self, name, args, **kwargs):
+        self.tool_events.append(("call", name, kwargs.get("metadata") or {}))
+
+    async def tool_result(self, name, result, **kwargs):
+        self.tool_events.append(("result", name, kwargs.get("metadata") or {}))
 
     async def progress(self, content, **kwargs):
         self.progress_calls.append((content, kwargs.get("metadata") or {}))
@@ -159,6 +170,35 @@ class FinishSettlementLoopTests(unittest.TestCase):
         self.assertTrue(outcome.completed)
         self.assertEqual(outcome.final_text, "First prose reply.")
         self.assertEqual(len(settle_calls), 1)
+
+
+class SettledCardDeliveryTests(unittest.TestCase):
+    def test_native_loop_publishes_the_settled_card_once(self):
+        deliver = getattr(getattr(pipeline_module, "AgenticLoopPipeline", None), "_deliver_settled_cards", None)
+        if deliver is None:
+            self.skipTest("pipeline module not importable here")
+        card = {"tool_name": "mastery_quiz", "content": "Q", "metadata": {"mastery_quiz": {"question_id": "q1"}}}
+        context = SimpleNamespace(metadata={"_settled_cards": [card]}, session_id="s1")
+        stream = _Stream()
+        fake = SimpleNamespace(event_source="test")
+        asyncio.run(deliver(fake, context, stream))
+        asyncio.run(deliver(fake, context, stream))
+        kinds = [kind for kind, _, _ in stream.tool_events]
+        self.assertEqual(kinds, ["call", "result"])
+        self.assertEqual(stream.tool_events[1][2]["tool_metadata"], card["metadata"])
+        self.assertNotIn("_settled_cards", context.metadata)
+
+    def test_loop_settlement_delivers_queued_cards(self):
+        loop, _ = _make_loop(finish_instructions=["Pose the card.", "Pose the card."], settle_result=True)
+        delivered = []
+
+        async def deliver(context, stream):
+            delivered.append(context)
+
+        loop.pipeline._deliver_settled_cards = deliver
+        outcome = _run(loop)
+        self.assertTrue(outcome.completed)
+        self.assertTrue(delivered)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -244,7 +245,7 @@ function ObjectiveDrawer({
       await onOverride(objectiveId, mastered, note);
       setNoteOpen(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t("Update failed"));
+      setError(calmActionError(reason, "save"));
     } finally {
       setBusy(false);
     }

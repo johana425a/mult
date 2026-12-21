@@ -56,6 +56,8 @@ _MASTERY_SIDE_EFFECT_KEYS = (
     "assessed_turn",
 )
 _ANSWER_CALL_KINDS = frozenset({"llm_final_response", "agent_loop_round"})
+#: Terminal metadata copied from a turn's terminal ERROR onto its DONE.
+_TERMINAL_KEYS = ("error_code", "cause_code", "retryable", "partial_response")
 
 
 def _mastery_side_effects(context: Any) -> bool:
@@ -357,7 +359,7 @@ class ChatOrchestrator:
                 if event.type == StreamEventType.ERROR and event.metadata.get("turn_terminal"):
                     terminal = {
                         key: event.metadata[key]
-                        for key in ("error_code", "retryable", "partial_response")
+                        for key in _TERMINAL_KEYS
                         if key in event.metadata
                     }
                     terminal["status"] = (
@@ -420,39 +422,54 @@ class ChatOrchestrator:
                 for event in tail:
                     await bus.emit(event)
                 return "cancelled", budget.attempts, {
-                    key: held_meta[key]
-                    for key in ("error_code", "retryable", "partial_response")
-                    if key in held_meta
+                    key: held_meta[key] for key in _TERMINAL_KEYS if key in held_meta
                 }
 
             if failure is not None:
                 kind = recovery.classify_failure(failure)
                 diagnostic = recovery.failure_text(failure)
                 partial = bool(getattr(failure, "partial_response", False))
+                failure_code = next(
+                    (
+                        value
+                        for item in recovery.exception_chain(failure)
+                        for value in (getattr(item, "error_code", None), getattr(item, "code", None))
+                        if isinstance(value, str) and value
+                    ),
+                    "",
+                )
+                cause = recovery.cause_of(failure)
             else:
                 execution_error = held_meta.get("execution_error")
                 execution_error = execution_error if isinstance(execution_error, dict) else {}
                 diagnostic = str(held.content or execution_error.get("message") or "")
-                kind = recovery.classify_failure(
-                    text=diagnostic,
-                    code=str(held_meta.get("error_code") or execution_error.get("code") or ""),
+                failure_code = str(held_meta.get("error_code") or execution_error.get("code") or "")
+                kind = recovery.classify_failure(text=diagnostic, code=failure_code)
+                cause = recovery.normalize_cause(held_meta.get("cause_code")) or recovery.cause_of(
+                    code=failure_code,
+                    text=" ".join([diagnostic, str(execution_error.get("code") or "")]),
                 )
                 partial = bool(held_meta.get("partial_response"))
             visible = bus.attempt_visible or partial
             partial_seen = partial_seen or visible
             resumable = failure is None and bool(held_meta.get("task_id"))
-            plan = recovery.plan_recovery(
-                kind,
-                budget,
-                visible_output=visible,
-                side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
-                resumable=resumable,
+            plan = (
+                None
+                if recovery.cause_blocks_retry(cause, failure_code)
+                else recovery.plan_recovery(
+                    kind,
+                    budget,
+                    visible_output=visible,
+                    side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
+                    resumable=resumable,
+                )
             )
             logger.warning(
-                "Capability %s attempt %d failed kind=%s resumable=%s visible=%s retry=%s: %s",
+                "Capability %s attempt %d failed kind=%s cause=%s resumable=%s visible=%s retry=%s: %s",
                 cap_name,
                 budget.attempts,
                 kind,
+                cause or "-",
                 resumable,
                 visible,
                 plan.reason if plan else "no",
@@ -473,6 +490,7 @@ class ChatOrchestrator:
                 getattr(context, "language", "en"),
                 partial=partial_seen or bool(bus.answer_text),
                 code=explicit_code if isinstance(explicit_code, str) else "",
+                cause=cause,
             )
             message = public.pop("message")
             metadata: dict[str, Any] = {"turn_terminal": True, "status": "failed", **public}
@@ -497,9 +515,7 @@ class ChatOrchestrator:
                         event.metadata = {**event_meta, "response": message}
                 await bus.emit(event)
             return "failed", budget.attempts, {
-                key: metadata[key]
-                for key in ("error_code", "retryable", "partial_response")
-                if key in metadata
+                key: metadata[key] for key in _TERMINAL_KEYS if key in metadata
             }
 
     async def _publish_completion(self, context: UnifiedContext, cap_name: str) -> None:

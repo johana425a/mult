@@ -35,9 +35,36 @@ and a start that never received a turn id kept the composer in "answering".
 4. A failure that is not recovered ends in one calm inline line with a retry
    action where one exists. Chat failure paths show no error toasts.
 5. OpenMAIC keeps its own small owner, `learnerChatErrorMessage` in
-   `components/chat/use-chat-sessions.ts`, because it is a separate app.
+   `components/chat/use-chat-sessions.ts`, because it is a separate app. Its
+   one silent retry (`components/chat/classroom-retry.ts`) runs only for a
+   transient failure that put nothing on screen and before the server accepted
+   the request.
 6. The installed r11.6 bundle gets the toast removal through the v10 layer of
    `scripts/patch_chat_controls.py`; the silent retry needs a frontend build.
+7. Backend contract: `metadata.cause_code` (terminal turn errors and
+   `protocol_error`) decides the kind before `error_code`, the admission
+   reason (`rejection_reason`, from `protocol_error.metadata.reason`) and any
+   prose; prose sniffing stays only for older servers. A generic code
+   (`internal_error`, `rejected`, ...) yields to a specific code in the prose.
+   Named causes: `execution_source_context_changed` → source_changed,
+   `mastery_binding_changed` → topic_changed (never retried silently: the
+   learner chose the new topic; the next send uses it),
+   `capability_finish_rejected` → incomplete, `surface_tool_unavailable` →
+   tool_unavailable (retried once only when the server says retryable),
+   `harness_unavailable` → busy, `input_required` → input_required.
+   `model_rate_or_quota_limit` is busy unless the server marks it
+   non-retryable or names a quota, then usage_limit.
+8. Outside a turn, a failed learner action (load, save, open, upload, ...)
+   shows `learnerActionErrorText` / `calmActionError` (lib/learner-copy.ts),
+   never `error.message`; a message written for the learner is thrown as
+   `LearnerFacingError`. `ToastViewport` passes every toast through
+   `calmToast`, so an "error" toast is drawn calm and raw text is replaced
+   whichever caller emitted it. Model/connection setup panels keep their
+   diagnostics.
+9. `lib/chat-send-guard.ts` drops the second copy of a send or Regenerate
+   that arrives before React re-renders (double click), and never holds back
+   a send after the first copy's turn ended. Offline failures wait for the
+   browser's `online` event for their one silent retry.
 
 ## Consequences
 
@@ -47,7 +74,8 @@ and a start that never received a turn id kept the composer in "answering".
 
 ## Tests
 
-`node --test tests/learner-failure.test.mjs`,
+`node --test tests/learner-failure.test.mjs tests/chat-user-journeys.test.mjs
+tests/classroom-retry.test.mjs`,
 `python -I -B tests/test_patch_chat_calm_failures.py`, and the updated vitest
 specs `tests/chat-submission-clock.spec.tsx` and
 `tests/chat/ChatWorkspace.smoke.spec.tsx` in the web package.

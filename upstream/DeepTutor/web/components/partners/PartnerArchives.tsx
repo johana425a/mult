@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -92,7 +93,7 @@ export default function PartnerArchives({
         return next[0]?.session_key ?? "";
       });
     } catch (e) {
-      onToast(e instanceof Error ? e.message : t("Load failed"));
+      onToast(calmActionError(e, "load"));
     } finally {
       setLoadingSessions(false);
     }
@@ -110,7 +111,7 @@ export default function PartnerArchives({
           : null;
         onResume?.(session.session_key, result?.active_session_key ?? null, result !== null);
       } catch (e) {
-        onToast(e instanceof Error ? e.message : t("Load failed"));
+        onToast(calmActionError(e, "load"));
       }
     },
     [partnerId, onResume, onToast, t],
@@ -125,7 +126,7 @@ export default function PartnerArchives({
         onToast(t("Conversation deleted"));
         await loadSessions();
       } catch (e) {
-        onToast(e instanceof Error ? e.message : t("Delete failed"));
+        onToast(calmActionError(e, "delete"));
       }
     },
     [partnerId, selectedKey, loadSessions, onToast, onDeleted, t],
@@ -152,7 +153,7 @@ export default function PartnerArchives({
       .catch((e) => {
         if (!cancelled) {
           setMessages([]);
-          onToast(e instanceof Error ? e.message : t("Load failed"));
+          onToast(calmActionError(e, "load"));
         }
       })
       .finally(() => {
@@ -183,7 +184,7 @@ export default function PartnerArchives({
         }
       });
     } catch (error) {
-      onToast(error instanceof Error ? error.message : t("Load failed"));
+      onToast(calmActionError(error, "load"));
     } finally {
       if (selectedKeyRef.current === selectedKey) setLoadingOlder(false);
     }

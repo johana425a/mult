@@ -146,6 +146,27 @@ def _strip_prose_quiz(text: str) -> str:
     return "\n".join(line for index, line in enumerate(lines) if index not in drop).strip()
 
 
+#: Context metadata key for cards a capability posted while settling a
+#: finish. The hook has no stream, so the loop that called it delivers each
+#: entry as an ordinary tool result; otherwise the learner would be left
+#: without the card the turn now ends on.
+SETTLED_CARDS_KEY = "_settled_cards"
+
+
+def _queue_settled_card(context: Any, result: Any) -> None:
+    metadata = getattr(result, "metadata", None)
+    target = getattr(context, "metadata", None)
+    if not isinstance(metadata, dict) or not metadata or not isinstance(target, dict):
+        return
+    target.setdefault(SETTLED_CARDS_KEY, []).append(
+        {
+            "tool_name": "mastery_quiz",
+            "content": str(getattr(result, "content", "") or ""),
+            "metadata": dict(metadata),
+        }
+    )
+
+
 _INLINE_CITATION = re.compile(
     r"(教材依据|参考资料?|依据)\s*[:：]?.*行\s*\d+"
     r"|行\s*\d+\s*[-–—]\s*\d+",
@@ -643,8 +664,10 @@ class MasteryLoopCapability:
                 from deeptutor.capabilities.mastery.tools import post_fallback_quiz
 
                 kwargs = self.augment_kwargs("mastery_quiz", {}, context)
-                if await post_fallback_quiz(kwargs, requirement=requirement) is not None:
+                posted = await post_fallback_quiz(kwargs, requirement=requirement)
+                if posted is not None:
                     state["fallback_card_posted"] = True
+                    _queue_settled_card(context, posted)
                 return True
             from deeptutor.learning.question_contract import record_card_recovery
 

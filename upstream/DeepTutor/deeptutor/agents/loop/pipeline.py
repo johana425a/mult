@@ -1065,6 +1065,40 @@ class AgenticLoopPipeline:
                 return content
         return ""
 
+    async def _deliver_settled_cards(self, context: UnifiedContext, stream: Any) -> None:
+        """Publish cards a capability posted while settling a finish.
+
+        ``settle_finish`` has no stream, so a server-built card would otherwise
+        exist only in storage and the turn would end on a question the learner
+        cannot see. Each card goes out once, paired like a dispatched tool.
+        """
+        metadata = getattr(context, "metadata", None)
+        cards = metadata.pop("_settled_cards", None) if isinstance(metadata, dict) else None
+        for index, card in enumerate(cards if isinstance(cards, list) else []):
+            if not isinstance(card, dict) or not isinstance(card.get("metadata"), dict):
+                continue
+            name = str(card.get("tool_name") or "mastery_quiz")
+            trace = {
+                "call_id": f"settled-card-{getattr(context, 'session_id', '')}-{index}",
+                "tool_call_id": f"settled-{index}",
+                "tool_name": name,
+                "call_kind": "tool_planning",
+                "trace_role": "tool",
+                "trace_group": "tool_call",
+            }
+            try:
+                await stream.tool_call(
+                    name, {}, source=self.event_source, stage="executing",
+                    metadata={**trace, "trace_kind": "tool_call", "call_state": "running"},
+                )
+                await stream.tool_result(
+                    name, str(card.get("content") or ""), source=self.event_source, stage="executing",
+                    metadata={**trace, "trace_kind": "tool_result", "call_state": "complete",
+                              "tool_metadata": dict(card["metadata"])},
+                )
+            except Exception:
+                logger.warning("Could not publish a settled card; the snapshot card still shows it", exc_info=True)
+
     async def _capability_settle_finish(self, context: UnifiedContext) -> bool:
         """Let a finish-guard capability resolve an unmet requirement itself.
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useState } from "react";
 import { BookOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -74,11 +75,7 @@ export default function CourseDialog({
       });
       onClose();
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t("Couldn't save this course."),
-      );
+      setError(calmActionError(reason, "save"));
     } finally {
       setBusy(false);
     }

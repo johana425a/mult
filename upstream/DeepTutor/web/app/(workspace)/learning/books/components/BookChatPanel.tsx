@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { learnerErrorText } from "@/lib/learner-failure";
 import AssistantResponse from "@/components/common/AssistantResponse";
 import { useAppShell } from "@/context/AppShellContext";
 import { getSession } from "@/lib/session-api";
@@ -115,7 +116,7 @@ export default function BookChatPanel({
   initialSessionId = null,
   onSessionResolved,
 }: BookChatPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { language: appLanguage } = useAppShell();
   const workspaceId = book?.content_workspace_id ?? activeWorkspaceId();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -459,7 +460,7 @@ export default function BookChatPanel({
       if (sessionIdRef.current === sessionId) setLLMSelection(selection);
     } catch (reason) {
       if (sessionIdRef.current === sessionId) {
-        setModelError(reason instanceof Error ? reason.message : "Model settings were not saved. Try again.");
+        setModelError(learnerErrorText(reason, "model_save", i18n?.language));
       }
     } finally {
       setModelSaving(false);

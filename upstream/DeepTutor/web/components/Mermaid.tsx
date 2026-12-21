@@ -1,5 +1,6 @@
 "use client";
 
+import { calmActionNotice } from "@/lib/learner-copy";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { subscribeToThemeChanges } from "@/lib/theme";
@@ -123,9 +124,9 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
       } catch (err) {
         cleanupMermaidOrphans(id);
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : t("Failed to render diagram"),
-          );
+          // The renderer's own message is a parser log line, never shown.
+          console.warn("Mermaid render failed:", err);
+          setError(calmActionNotice("render"));
         }
       }
     };
@@ -139,12 +140,10 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
   if (error) {
     return (
       <div
-        className={`my-4 p-4 bg-red-50 border border-red-200 rounded-lg ${className}`}
+        className={`my-4 p-4 border border-dashed border-[var(--border)] bg-[var(--muted)]/40 rounded-lg ${className}`}
+        data-diagram-fallback="true"
       >
-        <p className="text-red-600 text-sm font-medium mb-2">
-          {t("Diagram rendering error")}
-        </p>
-        <pre className="text-xs text-red-500 whitespace-pre-wrap">{error}</pre>
+        <p className="text-sm text-[var(--foreground)] mb-2">{error}</p>
         <details className="mt-2">
           <summary className="text-xs text-[var(--muted-foreground)] cursor-pointer">
             {t("Show source")}
