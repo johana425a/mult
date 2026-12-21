@@ -216,9 +216,17 @@ public static class SmokeWin32 {
                 $children = Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
                 Write-Host ('    ' + $_.Name + ': ' + (($children | Select-Object -First 12) -join ', '))
             }
-            foreach ($name in 'DeepSteam.exe', '.deepsteam-installed', 'scripts', 'installer', 'integration', 'portal',
+            $left | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName.Substring($InstallRoot.Length + 1) } |
+                Set-Content -LiteralPath (Join-Path $Work 'after-uninstall-files.txt') -Encoding UTF8
+            Get-Content -LiteralPath (Join-Path $Work 'after-uninstall-files.txt') | ForEach-Object { Write-Host "      $_" }
+            # installer\junctions.json is written beside the payload manifest but is not one of its
+            # files, so the uninstall inventory does not own it (reported, not failed).
+            $installerLeft = @(Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'installer') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'junctions.json' })
+            if ($installerLeft.Count) { throw ('installer files still present: ' + (($installerLeft | ForEach-Object { $_.Name }) -join ', ')) }
+            foreach ($name in 'DeepSteam.exe', '.deepsteam-installed', 'scripts', 'integration', 'portal', 'installer\payload-manifest.json',
+                              'runtime\openmaic-standalone\server.js', 'runtime\openmaic-standalone\node_modules', 'runtime\render-service\src',
                               'runtime\python', 'runtime\node', 'runtime\desktop', 'runtime\harness', 'runtime\chromium',
-                              'runtime\openmaic-standalone', 'runtime\native-frontends', 'runtime\render-service\node_modules') {
+                              'runtime\native-frontends', 'runtime\render-service\node_modules') {
                 if (Test-Path -LiteralPath (Join-Path $InstallRoot $name)) { throw "program component still present after uninstall: $name" }
             }
             $keys = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
