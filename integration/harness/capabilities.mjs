@@ -18,6 +18,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configurationTransaction } from './configuration_transaction.mjs';
 import { backgroundTool, backgroundError, backgroundSchema, observedControls, noTextControl } from './background_windows.mjs';
+import { isExternalMcpTool, blockedBrowserCall, FULL_ACCESS_ONLY } from './permission_policy.mjs';
 
 export const CAPABILITY_GROUPS = ['subagents', 'skills', 'goals', 'schedule', 'browser', 'computer', 'mcp'];
 
@@ -123,6 +124,11 @@ export async function createCapabilities(ctx, options) {
     return tools.filter(t => !native(t.name) || (restricted && backgroundTool(t.name)))
       .map(t => native(t.name) ? backgroundSchema(t) : t);
   }
+  // A service loaded in an earlier Full computer turn stays registered on the
+  // agent. Its tools run only while the task still has Full computer access.
+  ctx.tools.guard(exec => {
+    if (isExternalMcpTool(exec.name) && options.allowMcp?.(exec.agent) !== true) return FULL_ACCESS_ONLY.mcp;
+  });
   ctx.tools.guard(exec => {
     if (!native(exec.name)) return;
     if (!owns(exec.agent)) return 'Desktop access is not active in this turn.';
@@ -143,7 +149,14 @@ export async function createCapabilities(ctx, options) {
   }
   let desktopQueue = Promise.resolve();
   ctx.on('tools/execute', async (execution, next) => {
-    if (execution.name.startsWith('mcp__playwright-mcp__browser_')) return browserCall(execution, next);
+    if (execution.name.startsWith('mcp__playwright-mcp__')) {
+      // The agent's browser must never reach DeepSteam's own loopback
+      // services, the private network or local files (ADR-0017).
+      const blocked = await blockedBrowserCall(execution.arguments);
+      if (blocked) throw Object.assign(new Error(blocked), {code:'BROWSER_DESTINATION_BLOCKED'});
+      if (execution.name.startsWith('mcp__playwright-mcp__browser_')) return browserCall(execution, next);
+      return next();
+    }
     if (!execution.name.startsWith('cua_driver_native__')) return next();
     const previous = desktopQueue;
     let release; desktopQueue = new Promise(resolve => { release = resolve; });
@@ -199,6 +212,12 @@ export async function createCapabilities(ctx, options) {
     }
     finally { release(); }
   });
+  async function mcpServers() {
+    await configurationTransaction(join(options.profile,'extension-transaction.json'),
+      [join(options.profile,'mcp-servers.json'),join(import.meta.dirname,'../../extensions/registry.json')]).recover();
+    try { return JSON.parse(await readFile(join(options.profile, 'mcp-servers.json'), 'utf8')).servers ?? []; }
+    catch (cause) { if (cause.code !== 'ENOENT') throw cause; return []; }
+  }
   async function enable(agent, group, runSignal, exec) {
     let mode;
     if (group === 'computer') {
@@ -220,7 +239,7 @@ export async function createCapabilities(ctx, options) {
     if (!loaded) { loaded = new Map(); groups.set(agent, loaded); }
     if (loaded.has(group)) {
       const prior = await loaded.get(group);
-      if (prior.status !== 'configuration_required') return prior;
+      if (!['configuration_required', 'unavailable'].includes(prior.status)) return prior;
       loaded.delete(group);
     }
     const job = (async () => {
@@ -275,11 +294,8 @@ export async function createCapabilities(ctx, options) {
           throw error;
         }
       } else if (group === 'mcp') {
-        await configurationTransaction(join(options.profile,'extension-transaction.json'),
-          [join(options.profile,'mcp-servers.json'),join(import.meta.dirname,'../../extensions/registry.json')]).recover();
-        let servers = [];
-        try { servers = JSON.parse(await readFile(join(options.profile, 'mcp-servers.json'), 'utf8')).servers ?? []; }
-        catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
+        if (options.allowMcp?.(agent) !== true) return { capability: group, status: 'unavailable', tools: [] };
+        const servers = await mcpServers();
         if (!servers.length) return { capability: group, status: 'configuration_required', tools: [] };
         const mcp = await import('@deepseek-ai/dsh-mcp-client');
         for (const server of servers) await scope.plugin(mcp, { ...server, failOnStartupError: true });
@@ -293,7 +309,7 @@ export async function createCapabilities(ctx, options) {
     loaded.set(group, job);
     try { return await job; } catch (cause) { loaded.delete(group); throw cause; }
   }
-  return { enable, release, finishRun, owns, fullDesktop, projectTools, windowHint, status: () => ({ available: CAPABILITY_GROUPS, loaded: [...live.values()], mcp_default_servers: 0,
+  return { enable, release, finishRun, mcpServers, owns, fullDesktop, projectTools, windowHint, status: () => ({ available: CAPABILITY_GROUPS, loaded: [...live.values()], mcp_default_servers: 0,
     browser: { provider: 'playwright-mcp', version: '0.0.80', isolated_profile: true },
     computer: { provider: 'cua-driver-native', version: '0.28.0', platform: process.platform, on_demand: true } }) };
 }

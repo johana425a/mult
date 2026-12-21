@@ -168,7 +168,7 @@ try {
         const allow=q.options[1].label;
         assert.ok(['Allow this task','允许本次任务'].includes(allow));
         const ans=choice==='custom'?{selected:[],custom:allow}:{selected:[q.options[choice==='accept'?1:0].label]};
-        await host.interactions.answer(session,item.id,choice==='cancel'?{cancel:true}:{answers:[{id:q.id,...ans}]});
+        await host.interactions.answer(session,item.id,choice==='cancel'?{cancel:true}:{answers:[{id:q.id,...ans}],nonce:item.answer_nonce});
       }
       if(snap.session.status==='idle'){
         const tail=snap.events.findLast(e=>e.type==='turn/end');

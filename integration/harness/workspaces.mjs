@@ -42,6 +42,8 @@ import { installExtensionTools } from './extensions.mjs';
 import { installRepairTools } from './repairs.mjs';
 import { createOperationReceipts } from './operation_receipts.mjs';
 import { createImmutableDeliveries, deliveryKey } from './immutable_deliveries.mjs';
+import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permission_policy.mjs';
+import { routeRetryPolicy } from './step_retry.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
 export const ACCESS_LEVELS = ['workspace', 'full'];
@@ -352,7 +354,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   await ctx.plugin(FsTools);
   await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false });
   await ctx.plugin(JobsLocal);
-  const workspaceJobs = createWorkspaceJobs(ctx.jobs, jobOrigin);
+  const workspaceJobs = createWorkspaceJobs(ctx.jobs, jobOrigin, { store: options.jobStore });
   await ctx.plugin(workspaceJobs.modelTools(JobsTools), { completionDelivery: 'quiet' });
   await ctx.plugin(PwshTools, { enableRunInBackground: true, promoteOnTimeout: true });
   await ctx.plugin(TodoTools, { allowParallelInProgress: false });
@@ -405,7 +407,9 @@ export async function createWorkspaceAdapter(ctx, options) {
   const busy = new Set(); const customRoutes = new Map(); const liveResponses = new Map();
   const deliveries = await createImmutableDeliveries(options.profile,(paths,signal)=>surfaces.validateFiles(paths,signal));
   const receipts = await createOperationReceipts(options.profile);
-  await installExtensionTools(ctx,{profile:options.profile,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
+  // Access is read at call time: a task may switch levels between turns.
+  const fullAccess = agent => Boolean(agent) && accessLevel(agent.id) === 'full';
+  await installExtensionTools(ctx,{profile:options.profile,fullAccess,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   await installRepairTools(ctx,{python:options.python,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   // Official maintenance/compaction streams originate at the Host, not the
   // agent scope. Bind their credentials to the exact persisted session route.
@@ -440,7 +444,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     const run = callback => route?.runWithCredentials ? route.runWithCredentials(callback) : callback();
     const iterator = run(() => next()[Symbol.asyncIterator]());
     const live = payload.purpose !== 'compaction' && payload.sessionId && runRoutes.has(payload.sessionId)
-      ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, text: '', finished: false,
+      ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, purpose: payload.purpose ?? 'assistant', text: '', finished: false,
           start_seq: ctx.agents.get(payload.sessionId)?.session.seq ?? 0, started_at: new Date().toISOString() } : null;
     if (live) liveResponses.set(payload.sessionId, [...(liveResponses.get(payload.sessionId) ?? []).slice(-49), live]);
     try {
@@ -581,17 +585,20 @@ export async function createWorkspaceAdapter(ctx, options) {
   // Workspace file tools have a path boundary. Local interpreters do not.
   // Bind one explicit decision to this execution object, never a provider ID
   // (which a model can repeat), session, or future turn.
-  const terminalGrants = new WeakMap();
+  // DeepSteam 2026-12-21 (ADR-0017): the same one-time card also covers every
+  // other host action that permission_policy.mjs marks: repair checks in
+  // Workspace only, extension installs and MCP service loads.
+  const hostGrants = new WeakMap();
   const restrictedTerminal = exec => (exec.name === 'pwsh' || exec.name === 'exec')
     && accessLevel(exec.agent.id) === 'workspace';
-  function terminalActive(exec, operation) {
+  function hostCardActive(exec, operation) {
     const agent = exec.agent;
     const plan = ctx.planMode?.get(agent);
     return operation && operations.get(agent.id) === operation && !operation.signal.aborted
       && !exec.signal.aborted && !exec.parent && !agent.session.header.parentSession
       && ledgerId(agent.id) === agent.id && !modelStates[agent.id]?.task_context?.parent_task_id
       && !plan?.active && !plan?.pending && !disabledTools(agent.id).has('ask_user_question')
-      && !disabledReason(exec) && restrictedTerminal(exec);
+      && !disabledReason(exec);
   }
   async function terminalAction(exec, root) {
     const {agent, arguments:args} = exec;
@@ -602,41 +609,58 @@ export async function createWorkspaceAdapter(ctx, options) {
       : await checkedWorkspacePath(root, resolve(await ctx.workingDirectory.ensure(agent, exec.signal), args.workdir ?? '.'), protectedPaths);
     return {cwd, command, identity:JSON.stringify([agent.id, exec.callId, exec.name, cwd, args])};
   }
-  async function askTerminal(exec, root) {
-    const {agent, arguments:args} = exec;
+  const zhFor = agent => /^zh/i.test(requestLanguages.get(agent.id) || options.language || '');
+  const tooLong = 'Command too long for complete review. Shorten it or use workspace file tools.';
+  /**
+   * The review a call needs before it may run: null (none), {deny} or
+   * {question, identity, terminal}. Recomputed at execution so a changed
+   * access level, command or MCP configuration invalidates an approval.
+   */
+  async function requiredReview(exec, root) {
+    const {agent, arguments:args = {}} = exec;
+    const zh = zhFor(agent);
+    if (restrictedTerminal(exec)) {
+      const action = await terminalAction(exec, root);
+      const allow = zh ? '仅允许这次' : 'Allow once';
+      const language = exec.name === 'pwsh' ? 'PowerShell' : args.language ?? 'python';
+      const review = [language, (zh ? '工作目录 ' : 'Working directory ') + action.cwd,
+        ...(args.run_in_background ? [zh ? '请求后台运行' : 'Background execution requested'] : []),
+        '', action.command].join('\n');
+      // A command may itself contain Markdown fences. Its entire body must
+      // remain literal and fit in the human review, with no truncated suffix.
+      if (review.length > 8000) return {deny:tooLong};
+      const fence = '`'.repeat(Math.max(3, ...Array.from(review.matchAll(/`+/g), m => m[0].length + 1)));
+      const detail = [fence, review, fence].join('\n');
+      if (detail.length > 8000) return {deny:tooLong};
+      return {terminal:true, identity:action.identity, question:{id:'terminal_permission', header:zh ? '终端执行' : 'Terminal', detail, multiSelect:false,
+        question:zh ? '此命令没有工作区沙箱，可能读写其他文件夹，或在后台继续运行。核对完整内容后，是否允许执行一次？'
+          : 'This command runs without a workspace sandbox. It can access other folders and may continue in the background. Run it once?',
+        options:[{label:zh ? '不允许' : 'Deny'}, {label:allow}]}};
+    }
+    const need = hostRequirement(exec.name, args, accessLevel(agent.id));
+    if (need.kind === 'deny') return {deny:need.reason};
+    if (need.kind !== 'card') return null;
+    const extra = need.card === 'mcp' ? {servers:await capabilities.mcpServers()} : {};
+    const question = hostCard(need.card, zh, reviewLines(need.card, args, extra));
+    if (!question) return {deny:tooLong};
+    return {identity:JSON.stringify([agent.id, exec.callId, exec.name, args, extra]), question};
+  }
+  async function askHostCard(exec, review) {
+    const {agent} = exec;
     const operation = operations.get(agent.id);
-    if (!terminalActive(exec, operation)) return 'Workspace commands require a live, interactive root task outside plan mode.';
-    const action = await terminalAction(exec, root);
-    const zh = /^zh/i.test(requestLanguages.get(agent.id) || options.language || '');
-    const allow = zh ? '仅允许这次' : 'Allow once';
-    const language = exec.name === 'pwsh' ? 'PowerShell' : args.language ?? 'python';
-    const review = [language, (zh ? '工作目录 ' : 'Working directory ') + action.cwd,
-      ...(args.run_in_background ? [zh ? '请求后台运行' : 'Background execution requested'] : []),
-      '', action.command].join('\n');
-    // A command may itself contain Markdown fences. Its entire body must
-    // remain literal and fit in the human review, with no truncated suffix.
-    if (review.length > 8000) return 'Command too long for complete review. Shorten it or use workspace file tools.';
-    const fence = '`'.repeat(Math.max(3, ...Array.from(review.matchAll(/`+/g), m => m[0].length + 1)));
-    const detail = [fence, review, fence].join('\n');
-    if (detail.length > 8000) return 'Command too long for complete review. Shorten it or use workspace file tools.';
-    const id = 'terminal_permission';
-    const question = {id, header:zh ? '终端执行' : 'Terminal', detail, multiSelect:false,
-      question:zh ? '此命令没有工作区沙箱，可能读写其他文件夹，或在后台继续运行。核对完整内容后，是否允许执行一次？'
-        : 'This command runs without a workspace sandbox. It can access other folders and may continue in the background. Run it once?',
-      options:[{label:zh ? '不允许' : 'Deny'}, {label:allow}]};
-    if (!terminalActive(exec, operation)) return 'Terminal review is no longer available.';
+    const inactive = review.terminal ? 'Workspace commands require a live, interactive root task outside plan mode.'
+      : 'This action needs the user\'s approval in a live, interactive root task outside plan mode. Ask the user to request it in the main conversation.';
+    if (!hostCardActive(exec, operation)) return inactive;
     try {
-      const response = await ctx.userQuestions.ask({agent, questions:[question], wait:{callId:exec.callId},
+      const response = await ctx.userQuestions.ask({agent, questions:[review.question], wait:{callId:exec.callId},
         signal:AbortSignal.any([exec.signal, operation.signal])});
-      const reply = response?.answers?.[0];
-      if (response?.answers?.length === 1 && reply?.id === id && reply.custom === undefined
-          && Array.isArray(reply.selected) && reply.selected.length === 1 && reply.selected[0] === allow
-          && terminalActive(exec, operation)) {
-        terminalGrants.set(exec, {operation, identity:action.identity});
+      if (approvedOnce(response, review.question) && hostCardActive(exec, operation)) {
+        hostGrants.set(exec, {operation, identity:review.identity});
         return null;
       }
     } catch { /* Cancellation, unavailability and invalid replies never authorize execution. */ }
-    return 'Terminal command was not approved. Do not retry it or work around the decision.';
+    return review.terminal ? 'Terminal command was not approved. Do not retry it or work around the decision.'
+      : 'The user did not approve this action. Do not retry it or work around the decision.';
   }
   async function toolPaths(exec) {
     const workspace = member(exec.agent?.id);
@@ -664,10 +688,12 @@ export async function createWorkspaceAdapter(ctx, options) {
       const { root, args } = await toolPaths(exec);
       if (['read_image', 'read_document_image'].includes(exec.name) && !routeSupportsImages(runRoutes.get(exec.agent.id))) return { kind: 'deny', reason: imageVerificationMessage(options.language) };
       calls.set(`${exec.agent.id}:${exec.callId}`, { name: exec.name, arguments: structuredClone(args), cwd: root });
-      if (restrictedTerminal(exec)) {
-        const reason = await askTerminal(exec, root);
+      const review = await requiredReview(exec, root);
+      if (review?.deny) return {kind:'deny', reason:review.deny};
+      if (review) {
+        const reason = await askHostCard(exec, review);
         // Both the teaching surface and the standalone panel handle questions.
-        // This decision already covers the exact command in exact-action mode.
+        // This decision already covers the exact action in exact-action mode.
         return reason ? {kind:'deny', reason} : next();
       }
       if (MUTATIONS.has(exec.name) && options.permissionMode === 'exact-action-once') return { kind: 'ask', reason: 'Approve this exact operation once.' };
@@ -692,12 +718,14 @@ export async function createWorkspaceAdapter(ctx, options) {
     const before = disabledReason(exec);
     if (before) throw new Error(before);
     const {root} = await toolPaths(exec);
-    if (restrictedTerminal(exec) || terminalGrants.has(exec)) {
-      const grant = terminalGrants.get(exec);
-      terminalGrants.delete(exec);
-      if (!grant || !terminalActive(exec, grant.operation)
-          || (await terminalAction(exec, root)).identity !== grant.identity
-          || !terminalActive(exec, grant.operation)) throw new Error('Terminal approval is missing or stale.');
+    const grant = hostGrants.get(exec);
+    hostGrants.delete(exec);
+    const review = await requiredReview(exec, root);
+    if (review?.deny) throw new Error(review.deny);
+    if (review || grant) {
+      if (!review || !grant || !hostCardActive(exec, grant.operation) || review.identity !== grant.identity
+          || !hostCardActive(exec, grant.operation))
+        throw new Error(review?.terminal || ['pwsh', 'exec'].includes(exec.name) ? 'Terminal approval is missing or stale.' : 'Approval is missing or stale.');
     }
     const after = disabledReason(exec);
     if (after) throw new Error(after);
@@ -925,16 +953,21 @@ export async function createWorkspaceAdapter(ctx, options) {
       && Boolean(operations.get(agent.id)) && !operations.get(agent.id).signal.aborted;
   }
   const capabilities = await createCapabilities(ctx, {...options, allowDesktop,
+    allowMcp: agent => Boolean(agent) && accessLevel(agent.id) === 'full',
     runSignalFor: agent => operations.get(ledgerId(agent.id))?.signal,
     languageFor: agent => requestLanguages.get(agent.id) || modelStates[agent.id]?.task_context?.interaction?.language });
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'load_harness_tools',
-    description: 'Load tools for a specific task: subagents, skills, goals, schedule, browser, computer, or configured MCP services. Tools become available for following calls. Browser uses its own isolated profile. Schedule only tasks the user requested.',
+    description: 'Load tools for a specific task: subagents, skills, goals, schedule, browser, computer, or configured MCP services. Tools become available for following calls. Browser uses its own isolated profile and opens only public websites. MCP services need Full computer access and the user\'s approval each time. Schedule only tasks the user requested.',
     parameters: { capability: { type: 'string', required: true, enum: CAPABILITY_GROUPS } },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
       if (args.capability === 'computer' && !allowDesktop(exec.agent)) {
         return {capability:'computer',status:'unavailable',tools:[],reason:'Desktop tools require a full-access root task with interactive consent outside plan mode.'};
+      }
+      // The pre-execute card already approved this exact load (ADR-0017).
+      if (args.capability === 'mcp' && accessLevel(exec.agent.id) !== 'full') {
+        return {capability:'mcp',status:'unavailable',tools:[],reason:'MCP services require Full computer access and the user\'s approval for this task.'};
       }
       const result = await capabilities.enable(exec.agent, args.capability, operations.get(exec.agent.id)?.signal, exec);
       if (result.status === 'ready' && args.capability !== 'computer') {
@@ -1161,11 +1194,11 @@ export async function createWorkspaceAdapter(ctx, options) {
       options.configureWorkspaceProvider(provider, {
         displayName: 'Selected workspace model', apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', api: 'openai-completions', baseURL: route.base_url,
         models: [{ id: route.model, name: route.model, contextWindow: route.context_window ?? 65536, maxTokens: route.max_output_tokens ?? 8192, input: routeSupportsImages(route) ? ['text', 'image'] : ['text'], ...reasoningDeclaration(route) }],
-        // The frozen execution endpoint owns pre-output recovery. Stacking an
-        // outer retry here would multiply three attempts into nine and could
-        // replay a partially delivered stream. Legacy direct endpoints retain
-        // their existing provider retry policy.
-        timeoutMs: 180000, retryPolicy: { mode: 'normal', maxRetries: route.model.startsWith('dsexec_') ? 0 : 2 }
+        // The frozen execution endpoint and the Python bridge own pre-output
+        // recovery. A step retry here would multiply attempts and replay a
+        // partially delivered stream (direct endpoints included), so custom
+        // routes never retry a step (step_retry.mjs).
+        timeoutMs: 180000, retryPolicy: routeRetryPolicy(provider)
       });
       customRoutes.set(provider, true);
     }
@@ -1189,6 +1222,11 @@ export async function createWorkspaceAdapter(ctx, options) {
         ...(data.usage ? { usage: data.usage } : {}),
         stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     }
+    // A model attempt that failed and was retried (step retry). Its streamed
+    // text was never committed; the bridge retracts that live stream so the
+    // learner sees only the retried answer, once.
+    if (event.type === 'assistant/attempt') return { ...base, turn: data.turn, step: data.step,
+      stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     if (event.type === 'tool/call') return { ...base, tool_name: data.name, call_id: data.callId, call_seq: event.seq, arguments: jsonArgs(data.arguments) };
     if (event.type === 'tool/result') {
       const call = toolCallFor(session, data.message.toolCallId, event);

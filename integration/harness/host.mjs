@@ -21,6 +21,8 @@ import { createWorkspaceAdapter } from './workspaces.mjs';
 import { createExecutionTasks } from './execution_tasks.mjs';
 import { createInteractionSurfaces } from './interaction_surfaces.mjs';
 import { checkedDeepSeekStream } from './protocol.mjs';
+import { loadStepRetryPlugin, routeRetryPolicy } from './step_retry.mjs';
+import { fileJobStore } from './workspace_jobs.mjs';
 
 export const COMMIT = 'd743267388641bc76f17c45ce8b4c231aed1d32c';
 export const TOOL_DESCRIPTIONS = Object.freeze({});
@@ -47,8 +49,10 @@ export async function createHost(options) {
     ? (signal ? AbortSignal.any([signal, account.signal]) : account.signal) : signal;
   ctx.on('llm/stream', (request, next) => ['deepseek-account','deepseek-official'].includes(request.provider)
     ? checkedDeepSeekStream(next(), request.signal) : next());
-  await ctx.plugin(AccountLlm, { reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
-  await ctx.plugin(ApiKeyLlm, { apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', reasoningEffort: 'high', retryPolicy: { mode: 'normal', maxRetries: 0 } });
+  // A rate limit, an overloaded server or a timeout retries the one failed
+  // step (honouring Retry-After) instead of ending the whole task.
+  await ctx.plugin(AccountLlm, { reasoningEffort: 'high', retryPolicy: routeRetryPolicy('deepseek-account') });
+  await ctx.plugin(ApiKeyLlm, { apiKeyEnv: 'DEEPSTEAM_REQUEST_KEY', reasoningEffort: 'high', retryPolicy: routeRetryPolicy('deepseek-official') });
   const providerInputs = {};
   let piProviders = PiAi.Config({ providers: providerInputs }).providers.get();
   // A single official pi-ai plugin owns its catalog; route additions use its
@@ -60,9 +64,12 @@ export async function createHost(options) {
     // Config.get() returns resolved reactive config, not raw input. Feeding
     // that object back through Config corrupts the nested union schemas when
     // the second workspace/model is registered.
-    const nextInputs = { ...providerInputs, [provider]: structuredClone(profile) };
+    // Every pi-ai route states its step-retry policy; one left unset would
+    // default to five retries once the retry plugin is mounted.
+    const input = { ...structuredClone(profile), retryPolicy: routeRetryPolicy(provider) };
+    const nextInputs = { ...providerInputs, [provider]: input };
     const next = PiAi.Config({ providers: nextInputs }).providers.get();
-    providerInputs[provider] = structuredClone(profile);
+    providerInputs[provider] = structuredClone(input);
     piProviders = next; ctx.emit('loader/volatile-update');
   };
   await ctx.plugin(SessionStore);
@@ -72,7 +79,19 @@ export async function createHost(options) {
   await ctx.plugin(Tools, { mode: 'native' });
   await ctx.plugin(AgentRegistry);
   await ctx.plugin(AgentLoop, { agents: [] });
-  const workspaces = await createWorkspaceAdapter(ctx, { ...options, configureWorkspaceProvider });
+  // Executes each provider's retryPolicy on the agent's failed-step hook.
+  // Without this plugin the policies above were inert. It is optional: if
+  // the package is absent or fails to mount, the Host starts without step
+  // retry and the Python side still recovers a failed turn.
+  const LlmRetry = await loadStepRetryPlugin({ logger: ctx.logger ?? console });
+  if (LlmRetry) {
+    try { await ctx.plugin(LlmRetry); }
+    catch (cause) { (ctx.logger ?? console).warn?.(`[deepsteam] step retry not mounted; continuing without it (${cause?.message ?? cause})`); }
+  }
+  // The background-job list outlives an app restart (read by workspaces.mjs
+  // as options.jobStore; only sanitised rows, never commands or output).
+  const jobStore = options.jobStore ?? fileJobStore(join(options.profile, 'workspace-jobs.json'));
+  const workspaces = await createWorkspaceAdapter(ctx, { ...options, configureWorkspaceProvider, jobStore });
   const interactions = await createInteractionSurfaces(ctx, { ...options, workspaces, requestSignal });
   const tasks = await createExecutionTasks({ profile: options.profile, workspaces, interactions });
   ctx.effect(() => () => tasks.close());

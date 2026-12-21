@@ -26,12 +26,15 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
         color:primary?'var(--primary-foreground, #fff)':'inherit',background:primary?accent:'transparent'},...props},label);
   }
   const permission=q=>q.id==='desktop_permission'||q.id==='terminal_permission';
+  // Only a card the host issued renders as an approval card (ADR-0017). The
+  // host refuses these ids from the model; this keeps the page safe as well.
+  const hostCard=record=>record?.host_permission===true&&record.questions.length===1&&record.questions.some(permission);
   const isPlan=q=>q.intent?.kind==='plan-review';
   function Question({record,locked,respond}) {
     const t=language();
     const [drafts,setDrafts]=useState([]);
-    const review=record.questions.some(isPlan), privileged=record.questions.some(permission);
-    const terminal=record.questions.some(q=>q.id==='terminal_permission');
+    const review=record.questions.some(isPlan), privileged=hostCard(record);
+    const terminal=privileged&&record.questions.some(q=>q.id==='terminal_permission');
     const recovered=record.status==='continued';
     const expired=privileged && recovered;
     const update=(index,data)=>setDrafts(prev=>{
@@ -94,7 +97,8 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
       }),
       h('div',{style:row},
         !expired && button(approving?t('Confirm approval and execute','确认批准并执行'):privileged?t('Confirm selection','确认选择'):t('Send answer','提交回答'),
-          ()=>respond(record,{answers}), disabled || !answers.length || answers.some(a=>!a),true),
+          ()=>respond(record,privileged&&typeof record.answer_nonce==='string'?{answers,nonce:record.answer_nonce}:{answers}),
+          disabled || !answers.length || answers.some(a=>!a) || (privileged&&typeof record.answer_nonce!=='string'),true),
         button(review?t('Dismiss without approval','关闭且不批准'):t('Cancel question','取消提问'),
           ()=>respond(record,{cancel:true}),locked)));
   }

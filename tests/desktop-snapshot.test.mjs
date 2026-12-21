@@ -160,7 +160,7 @@ async function fixture(t) {
         consent++;
         const full=q.options.filter(o=>['Allow this task','允许本次任务'].includes(o.label));
         assert.equal(full.length,1);
-        await host.interactions.answer(session,item.id,{answers:[{id:q.id,selected:[full[0].label]}]});
+        await host.interactions.answer(session,item.id,{answers:[{id:q.id,selected:[full[0].label]}],nonce:item.answer_nonce});
       }
       const snap=await ws.events(session);
       if(snap.session.status==='idle'){

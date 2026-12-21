@@ -34,6 +34,16 @@ JOB_STALL_SECONDS_ENV = 'DEEPSTEAM_HARNESS_JOB_STALL_SECONDS'
 DEFAULT_STALL_SECONDS = 900.0
 DEFAULT_CANCEL_SECONDS = 120.0
 DEFAULT_JOB_STALL_SECONDS = 3600.0
+# A new message in a conversation whose previous Host task was left running
+# (its turn failed or its window disconnected) stops that task and is then
+# admitted. This bounds the wait for the stopped task to settle.
+BUSY_SECONDS_ENV = 'DEEPSTEAM_HARNESS_BUSY_SECONDS'
+DEFAULT_BUSY_SECONDS = 20.0
+# Statuses of a Host task that still occupies its conversation.
+OCCUPYING = frozenset({'queued', 'running', 'awaiting_input', 'cancelling'})
+# Asks the Host to end a task whose turn failed on the learning side as a
+# resumable failure (execution_tasks.mjs TURN_FAILED_STOP), not as a Stop.
+TURN_FAILED_STOP = 'turn_failed'
 
 
 def _seconds_from_env(name, default):
@@ -54,6 +64,22 @@ def cancel_limit_seconds():
 
 def job_stall_limit_seconds():
     return max(stall_limit_seconds(), _seconds_from_env(JOB_STALL_SECONDS_ENV, DEFAULT_JOB_STALL_SECONDS))
+
+
+def busy_limit_seconds():
+    return _seconds_from_env(BUSY_SECONDS_ENV, DEFAULT_BUSY_SECONDS)
+
+
+def _transport_failure(exc):
+    """The Host could not be reached; its task may be fine and is kept.
+
+    A later poll, the in-turn retry or Continue reattaches to it, and a new
+    message in the conversation stops it (see ``_release_conversation``).
+    """
+    status = getattr(exc, 'status', None)
+    code = str(getattr(exc, 'code', '') or '').lower()
+    return (isinstance(exc, HarnessError) and (code in {'execution_connection_interrupted', 'host_unavailable'}
+            or isinstance(status, int) and (status >= 500 or status in {408, 429})))
 
 
 def _digest(value):
@@ -125,9 +151,22 @@ def selection_for_config(config=None, *, snapshot=None):
     raise HarnessError('model_configuration_changed', 'Select the model for this task again to continue.')
 
 
+# Exact phrases only: an ordinary question that merely contains "continue"
+# must start a new task. The chat's Continue action sends the first entry of
+# its language (web/lib/learner-failure.ts CONTINUE_COMMAND).
+_RESUME_PHRASES = frozenset({
+    'continue', 'resume', 'continue the task', 'resume the task', 'keep going', 'go on',
+    '继续', '恢复', '继续上次任务', '恢复任务', '继续任务', '继续执行', '接着做', '接着来',
+    '繼續', '恢復', '繼續任務',
+    '続ける', '続けて', '続けてください', '続き', '続きを', '続きをお願いします', '再開', '再開して',
+    '続行', '続行して', 'つづける', 'つづけて',
+})
+
+
 def _resume_command(text):
-    return text.strip().lower().rstrip('.。!！') in {
-        'continue', 'resume', '继续', '恢复', '继续上次任务', '恢复任务'}
+    if not isinstance(text, str):
+        return False
+    return text.strip().lower().rstrip('.。!！?？ 　') in _RESUME_PHRASES
 
 
 def _verify_recovery(task, selection, expected_model):
@@ -186,6 +225,62 @@ class ExecutionClient:
         except Exception:
             # Never convert the user's cancellation into a provider failure.
             logger.warning('Could not confirm Harness cancellation with the local service.')
+
+    async def _stop_failed(self, owner, task_id, run_id):
+        """End a task whose turn failed here as resumable, never as a Stop."""
+        try:
+            await self.request('POST', '/' + task_id + '/cancel', {'owner': owner, 'interaction': {
+                'stop_reason': TURN_FAILED_STOP, **({'run_id': run_id} if run_id else {})}})
+        except Exception:
+            logger.warning('Could not end the failed Harness task %s; a new message will release it.', task_id)
+
+    async def _release_conversation(self, payload, stopped):
+        """Stop Host tasks left running in this conversation by an earlier turn.
+
+        DeepTutor runs one turn per conversation, so when a new turn is
+        admitted any other task still occupying the conversation belongs to a
+        turn that already ended (it failed, or its window disconnected).
+        """
+        owner = payload['owner']
+        listed = await self.request('GET', '?' + urlencode({'owner': owner}))
+        for item in listed.get('tasks', []):
+            if (item.get('owner') == owner and item.get('conversation_id') == payload.get('conversation_id')
+                    and item.get('surface') == payload.get('surface')
+                    and item.get('native_workspace_id') == payload.get('native_workspace_id')
+                    and item.get('status') in OCCUPYING and item.get('status') != 'cancelling'
+                    and item.get('id') not in stopped):
+                stopped.add(item['id'])
+                logger.info('Stopping Harness task %s left running in the conversation before a new message.', item['id'])
+                try:
+                    await self.request('POST', '/' + item['id'] + '/cancel', {'owner': owner})
+                except HarnessError as exc:
+                    logger.warning('Could not stop the earlier Harness task %s (%s).', item['id'], exc.code)
+
+    async def _admit(self, payload):
+        try:
+            return await self.request('POST', '', payload)
+        except HarnessError as exc:
+            if (exc.code != 'execution_conversation_busy' or not payload.get('conversation_id')
+                    or payload.get('parent_task_id') or payload.get('continuation_task_id')):
+                raise
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + busy_limit_seconds()
+        stopped = set()
+        while True:
+            try:
+                await self._release_conversation(payload, stopped)
+            except HarnessError as exc:
+                logger.warning('Could not list Harness tasks to release the conversation (%s).', exc.code)
+            try:
+                return await self.request('POST', '', payload)
+            except HarnessError as exc:
+                if exc.code != 'execution_conversation_busy':
+                    raise
+                if loop.time() >= deadline:
+                    raise HarnessError('execution_conversation_busy',
+                        'The previous answer in this conversation is still finishing. Your message is kept; send it again in a moment.',
+                        409) from None
+            await asyncio.sleep(.5)
 
     async def _wait_for_question(self, task, owner, after, question, on_question, check_run):
         """Race native input against settlement of this exact card in another view."""
@@ -261,7 +356,7 @@ class ExecutionClient:
                    'source_references': source_references or [], 'parent_task_id': parent_task_id,
                    'continuation_task_id': continuation_task_id, 'conversation_id': conversation_id,
                    'surface': surface, 'interaction': interaction, 'expected_model': expected_model}
-        admission_key = run_id = None
+        admission_key = run_id = task_id = None
         try:
             recovery = None
             # The Host already provides idempotence for a repeated admission
@@ -286,11 +381,13 @@ class ExecutionClient:
                                     and not branch.get('regenerate'))
                     if not (old.get('turn') and old.get('path') and (direct_child or old == branch)):
                         candidate = None
-                if candidate and candidate.get('status') in {'queued', 'running', 'awaiting_input', 'interrupted'}:
+                # A failed task is resumable too: its session keeps every tool
+                # result, so Continue finishes it instead of starting over.
+                if candidate and candidate.get('status') in {'queued', 'running', 'awaiting_input', 'interrupted', 'failed'}:
                     _verify_recovery(candidate, llm_selection, expected_model)
                     recovery = candidate
             admission_key = recovery['task_key'] if recovery else task_key
-            accepted = {'task': recovery, 'reused': True} if recovery else await self.request('POST', '', payload)
+            accepted = {'task': recovery, 'reused': True} if recovery else await self._admit(payload)
             task = accepted['task']; task_id = task['id']; after = -1
             run_id = task.get('run_id')
 
@@ -363,7 +460,9 @@ class ExecutionClient:
                         logger.warning('Harness task %s made no progress for %.0fs (status=%s); ending the turn.',
                                        task_id, limit, task['status'])
                         if admission_key is not None:
-                            stop = asyncio.create_task(self._request_stop(owner, source, admission_key, run_id))
+                            # End it as a resumable failure: Continue picks up
+                            # its saved progress instead of starting over.
+                            stop = asyncio.create_task(self._stop_failed(owner, task_id, run_id))
                             _pending_stops.add(stop)
                             stop.add_done_callback(_pending_stops.discard)
                             try:
@@ -424,6 +523,36 @@ class ExecutionClient:
                     await asyncio.wait_for(asyncio.shield(stop), timeout=3)
                 except asyncio.TimeoutError:
                     pass
+            raise
+        except Exception as exc:
+            # Every other non-success exit: the Host task must not keep the
+            # conversation occupied behind a turn that already ended. If the
+            # Host merely could not be reached, keep (detach) its task so a
+            # retry or Continue reattaches; otherwise end it as a resumable
+            # failure. ``admission_key`` is None once the task is terminal,
+            # was replaced by another run, or was already stopped (stall).
+            if task_id is not None and admission_key is not None and not _transport_failure(exc):
+                stop = asyncio.create_task(self._stop_failed(owner, task_id, run_id))
+                _pending_stops.add(stop)
+                stop.add_done_callback(_pending_stops.discard)
+                try:
+                    await asyncio.wait_for(asyncio.shield(stop), timeout=3)
+                except asyncio.TimeoutError:
+                    pass
+                except asyncio.CancelledError:
+                    # The learner pressed Stop while the failure stop was in
+                    # flight. Their Stop wins: send it (the Host turns the
+                    # failure stop into a cancel), so a later "Continue" never
+                    # resumes a task the learner stopped. Bounded and shielded
+                    # like the ordinary Stop above.
+                    user_stop = asyncio.create_task(self._request_stop(owner, source, admission_key, run_id))
+                    _pending_stops.add(user_stop)
+                    user_stop.add_done_callback(_pending_stops.discard)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(user_stop), timeout=3)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        pass
+                    raise
             raise
 
 

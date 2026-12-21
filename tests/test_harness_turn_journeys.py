@@ -526,6 +526,78 @@ class RecoveryJourneys(JourneyCase):
         self.assertEqual(outcome.final_text, 'Km is the half-saturation constant.')
         self.assertNotIn('interrupted', self.stream.shown())
 
+    async def test_provider_retry_mid_stream_shows_the_answer_once(self):
+        # The provider times out half-way through the answer and the Host
+        # retries the step with a new model call that streams it all again.
+        answer = 'Km is the substrate concentration at which the rate is half of Vmax.'
+        for zh in (False, True):
+            text = '米氏常数 Km 是反应速率达到最大速率一半时的底物浓度。' if zh else answer
+            for explicit in (False, True):
+                with self.subTest(zh=zh, host_attempt_event=explicit):
+                    async def round_one(kw):
+                        await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:5]})
+                        await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:12]})
+                        if explicit:
+                            # A Host that projects its failed-attempt record.
+                            await kw['on_event']({'type': 'assistant/attempt', 'seq': 3, 'stream_id': 'try-1'})
+                        for size in (3, len(text) // 2, len(text)):
+                            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text[:size]})
+                        await kw['on_event']({'type': 'assistant/message', 'seq': 6, 'stream_id': 'try-2', 'text': text})
+                        return task('t1', text)
+
+                    outcome = await self.run_turn(Host(round_one), context=make_context('zh' if zh else 'en'))
+                    self.assertEqual(self.stream.shown(), text, 'the learner reads one copy of the answer')
+                    self.assertEqual(outcome.final_text, text)
+                    self.assertEqual(self.stream.of('error'), [])
+                    retracted = [p[2]['call_id'] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
+                    self.assertEqual(retracted, ['try-1'])
+
+    async def test_provider_retry_before_any_text_changes_nothing(self):
+        answer = 'Vmax is reached when the enzyme is saturated.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': ''})
+            await say(kw, 'try-2', answer)
+            return task('t1', answer)
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), answer)
+        self.assertFalse([p for p in self.stream.of('progress') if p[2].get('finish_rejected')])
+
+    async def test_text_before_a_tool_is_kept_when_the_next_call_streams(self):
+        # Two committed steps (text + tool, then the answer) are not a retry.
+        async def round_one(kw):
+            await kw['on_live']({'id': 'step-1', 'run_id': 'run-1', 'text': 'Let me read your notes.'})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 2, 'stream_id': 'step-1',
+                                  'text': 'Let me read your notes.'})
+            await tool(kw, 'read', 'c1', 3)
+            await kw['on_live']({'id': 'step-2', 'run_id': 'run-1', 'text': 'Your notes define Km.'})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 6, 'stream_id': 'step-2',
+                                  'text': 'Your notes define Km.'})
+            return task('t1', 'Let me read your notes.\nYour notes define Km.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), 'Let me read your notes.\nYour notes define Km.')
+        self.assertEqual(outcome.final_text, 'Let me read your notes.\nYour notes define Km.')
+        self.assertFalse([p for p in self.stream.of('progress') if p[2].get('finish_rejected')])
+
+    async def test_a_retry_after_a_committed_tool_step_retracts_only_the_failed_attempt(self):
+        lead, answer = 'Let me read your notes.', 'Your notes define Km as the half-saturation constant.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'step-1', 'run_id': 'run-1', 'text': lead})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 2, 'stream_id': 'step-1', 'text': lead})
+            await tool(kw, 'read', 'c1', 3)
+            await kw['on_live']({'id': 'step-2a', 'run_id': 'run-1', 'text': answer[:15]})
+            await kw['on_live']({'id': 'step-2b', 'run_id': 'run-1', 'text': answer})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 8, 'stream_id': 'step-2b', 'text': answer})
+            return task('t1', lead + '\n' + answer)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), lead + '\n' + answer)
+        self.assertEqual(outcome.final_text, lead + '\n' + answer)
+        self.assertEqual(self.stream.shown().count(answer[:15]), 1)
+
     async def test_live_answer_after_read_needs_no_continuation(self):
         async def round_one(kw):
             await kw['on_live']({'id': 'first', 'text': 'working'})
@@ -906,14 +978,101 @@ class QuestionJourneys(JourneyCase):
         self.assertEqual(reply, {'answers': [{'id': 'terminal_permission', 'selected': ['Allow once']}]})
         self.assertIn('ls -la', ''.join(e[1] for e in self.stream.of('content')))
 
-    async def test_batched_permission_card_is_refused(self):
+    def capture_cards(self):
+        """Record each ask_user card the learner is shown, in order."""
+        cards = []
+        original = Pipeline._dispatch_tool_calls
+
+        async def capture(pipeline, **kw):
+            cards.append(__import__('json').loads(kw['tool_calls'][0]['arguments'])['questions'])
+            return await original(pipeline, **kw)
+
+        return cards, patch.object(Pipeline, '_dispatch_tool_calls', capture)
+
+    async def test_several_permission_questions_are_asked_one_at_a_time(self):
+        # The Host can batch a command review, a desktop grant and a question.
+        # Each is shown on its own; none is declined for the learner.
         record = {'id': 'perm', 'questions': [
-            {'id': 'terminal_permission', 'question': 'Run?', 'detail': 'x',
+            {'id': 'terminal_permission', 'question': 'Run the tests?', 'detail': '```\npytest -q\n```',
              'options': [{'label': 'Deny'}, {'label': 'Allow once'}]},
-            {'id': 'other', 'question': 'And?'}]}
+            {'id': 'desktop_permission', 'question': 'Open the browser window?',
+             'options': [{'label': 'Keep desktop off'}, {'label': 'Allow this task'}]},
+            {'id': 'other', 'question': 'Which chapter next?', 'options': [{'label': '3'}, {'label': '4'}]}]}
+        cards, patch_cards = self.capture_cards()
+        picks = iter(['Allow once', 'Keep desktop off'])
 
         async def waiter():
-            raise AssertionError('a refused card must never wait for the learner')
+            card = cards[-1][0]
+            if card['id'] == 'other':
+                return {'answers': [{'questionId': 'other', 'text': '4'}]}
+            return {'answers': [{'questionId': card['id'], 'text': next(picks)}]}
+
+        with patch_cards:
+            reply = await self.ask(waiter, record)
+        self.assertEqual([len(card) for card in cards], [1, 1, 1])
+        self.assertTrue(cards[0][0]['id'].startswith('terminal_permission_'))
+        self.assertTrue(cards[1][0]['id'].startswith('desktop_permission_'))
+        self.assertEqual(reply, {'answers': [
+            {'id': 'terminal_permission', 'selected': ['Allow once']},
+            {'id': 'desktop_permission', 'selected': ['Keep desktop off']},
+            {'id': 'other', 'selected': ['4']}]})
+        self.assertIn('pytest -q', self.stream.shown())
+
+    async def test_dismissing_the_second_permission_card_cancels_only_then(self):
+        record = {'id': 'perm', 'questions': [
+            {'id': 'terminal_permission', 'question': 'Run?', 'detail': 'ls',
+             'options': [{'label': 'Deny'}, {'label': 'Allow once'}]},
+            {'id': 'desktop_permission', 'question': 'Desktop?',
+             'options': [{'label': 'Keep desktop off'}, {'label': 'Allow this task'}]}]}
+        cards, patch_cards = self.capture_cards()
+
+        async def waiter():
+            if len(cards) == 1:
+                return {'answers': [{'questionId': cards[0][0]['id'], 'text': 'Allow once'}]}
+            return None  # the learner closed the second card
+
+        with patch_cards:
+            self.assertEqual(await self.ask(waiter, record), {'cancel': True})
+        self.assertEqual(len(cards), 2)
+
+    async def test_long_permission_prompt_is_shortened_on_the_card_and_shown_in_full(self):
+        long_prompt = 'Allow DeepSteam to reorganise these files? ' + 'notes/chapter.md ' * 80 + 'END-OF-LIST'
+        record = {'id': 'perm', 'questions': [{
+            'id': 'desktop_permission', 'question': long_prompt,
+            'options': [{'label': 'Keep desktop off'}, {'label': 'Allow this task'}]}]}
+        cards, patch_cards = self.capture_cards()
+
+        async def waiter():
+            return {'answers': [{'questionId': cards[-1][0]['id'], 'text': 'Allow this task'}]}
+
+        with patch_cards:
+            reply = await self.ask(waiter, record)
+        self.assertEqual(reply, {'answers': [{'id': 'desktop_permission', 'selected': ['Allow this task']}]})
+        self.assertLessEqual(len(cards[0][0]['prompt']), 800)
+        self.assertNotIn('END-OF-LIST', cards[0][0]['prompt'])
+        self.assertIn('END-OF-LIST', self.stream.shown(), 'the full text stays readable above the card')
+
+    async def test_terminal_permission_without_command_detail_still_asks(self):
+        record = {'id': 'perm', 'questions': [{
+            'id': 'terminal_permission', 'question': 'Run the formatter on notes.md?',
+            'options': [{'label': 'Deny'}, {'label': 'Allow once'}]}]}
+        cards, patch_cards = self.capture_cards()
+
+        async def waiter():
+            return {'answers': [{'questionId': cards[-1][0]['id'], 'text': 'Deny'}]}
+
+        with patch_cards:
+            reply = await self.ask(waiter, record)
+        self.assertEqual(len(cards), 1, 'the learner decides; nothing is declined silently')
+        self.assertEqual(reply, {'answers': [{'id': 'terminal_permission', 'selected': ['Deny']}]})
+
+    async def test_unknown_permission_options_are_never_presented(self):
+        record = {'id': 'perm', 'questions': [{
+            'id': 'terminal_permission', 'question': 'Run?', 'detail': 'ls',
+            'options': [{'label': 'Deny'}, {'label': 'Allow forever'}]}]}
+
+        async def waiter():
+            raise AssertionError('an unknown grant must never be offered')
 
         self.assertEqual(await self.ask(waiter, record), {'cancel': True})
 
@@ -1009,6 +1168,24 @@ class MasteryJourneys(JourneyCase):
         expected = '先复习竞争性抑制。\n竞争性抑制剂提高表观 Km，不改变 Vmax。'
         self.assertEqual(self.stream.shown(), expected)
         self.assertEqual(outcome.final_text, expected)
+        self.assertNoProtocolLeak()
+
+    async def test_provider_retry_mid_stream_in_mastery_shows_the_teaching_once(self):
+        text = ('Pose. 先复习竞争性抑制。\n'
+                '竞争性抑制剂提高表观 Km，不改变 Vmax。')
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'run_id': 'run-1', 'text': text[:14]})
+            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text[:10]})
+            await kw['on_live']({'id': 'try-2', 'run_id': 'run-1', 'text': text})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 5, 'stream_id': 'try-2', 'text': text})
+            return task('t1', text)
+
+        outcome = await self.run_turn(Host(round_one), self.mastery_pipeline(), make_context('zh', mastery=True))
+        expected = '先复习竞争性抑制。\n竞争性抑制剂提高表观 Km，不改变 Vmax。'
+        self.assertEqual(self.stream.shown(), expected)
+        self.assertEqual(outcome.final_text, expected)
+        self.assertEqual(self.stream.shown().count('先复习竞争性抑制'), 1)
         self.assertNoProtocolLeak()
 
     async def test_planning_only_reply_becomes_a_short_continue(self):
@@ -1130,6 +1307,221 @@ class MasteryJourneys(JourneyCase):
         self.assertEqual(pipeline.dispatched, [])
         self.assertEqual(self.stream.shown(), 'Let us check your status first.')
         self.assertTrue(outcome.completed)
+
+
+# ---------------------------------------------------------------------------
+# A turn fails on the learning side: the conversation must keep going
+# ---------------------------------------------------------------------------
+
+
+class FakeTaskService:
+    """The Host's execution-task API as ExecutionClient.request sees it."""
+
+    def __init__(self, tasks=(), *, busy=0, pages=None):
+        self.tasks = {t['id']: dict(t) for t in tasks}
+        self.calls = []
+        self.busy = busy
+        self.pages = pages
+
+    async def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if method == 'GET' and path.startswith('?'):
+            return {'tasks': [dict(t) for t in self.tasks.values()]}
+        if method == 'POST' and path == '':
+            occupied = [t for t in self.tasks.values() if t.get('conversation_id') == body.get('conversation_id')
+                        and t.get('surface') == body.get('surface') and t['status'] in execution.OCCUPYING]
+            if occupied and self.busy:
+                self.busy -= 1
+                raise _HarnessError('execution_conversation_busy', 'execution_conversation_busy', 409)
+            new = {'id': 'task-new', 'status': 'running', 'run_id': 'run-new', 'task_key': body['task_key'],
+                   'conversation_id': body.get('conversation_id'), 'surface': body.get('surface')}
+            self.tasks['task-new'] = new
+            return {'task': dict(new)}
+        if method == 'POST' and path.endswith('/cancel'):
+            task_id = path.split('/')[1]
+            stop = (body or {}).get('interaction') or {}
+            self.tasks[task_id]['status'] = 'failed' if stop.get('stop_reason') == 'turn_failed' else 'cancelled'
+            return {'task': dict(self.tasks[task_id])}
+        if method == 'POST' and path.endswith('/resume'):
+            task_id = path.split('/')[1]
+            self.tasks[task_id].update(status='running', run_id='run-2')
+            return {'task': dict(self.tasks[task_id])}
+        if method == 'GET':
+            task_id = path.split('?')[0].strip('/')
+            if self.pages:
+                return self.pages(self, task_id)
+            current = self.tasks[task_id]
+            if current['status'] == 'running':
+                current['status'] = 'completed'
+            return {'task': dict(current), 'events': [], 'next_seq': 0}
+        raise AssertionError((method, path))
+
+
+def client_for(service):
+    client = execution.ExecutionClient()
+    client.request = service.request
+    return client
+
+
+EXECUTE = dict(text='Summarise chapter 3', workspace_id='ws-1', source='chat', task_key='turn-2-key',
+               owner='learner', conversation_id='session-1', surface='chat', llm_selection={})
+
+
+class BridgeFailureJourneys(JourneyCase):
+    async def test_a_callback_failure_ends_the_host_task_as_resumable(self):
+        # A file card could not be attached, or an answer could not be posted.
+        service = FakeTaskService(pages=lambda svc, task_id: {
+            'task': dict(svc.tasks[task_id]), 'events': [{'seq': 1, 'type': 'tool/call'}], 'next_seq': 1})
+
+        async def on_event(_event):
+            raise RuntimeError('USER_INPUT_UNAVAILABLE: card could not be shown')
+
+        with self.assertRaises(RuntimeError):
+            await client_for(service).execute(**EXECUTE, on_event=on_event)
+        stop = [c for c in service.calls if c[1] == '/task-new/cancel']
+        self.assertEqual(len(stop), 1, 'the Host task must not keep the conversation busy')
+        self.assertEqual(stop[0][2]['interaction'], {'stop_reason': 'turn_failed', 'run_id': 'run-new'})
+        self.assertEqual(service.tasks['task-new']['status'], 'failed')
+
+    async def test_a_learner_stop_during_the_failure_stop_ends_the_task_cancelled(self):
+        # The turn failed here, the failure stop is slow, and the learner
+        # presses Stop meanwhile. Their Stop must reach the Host, so a later
+        # "继续" cannot resume a task they stopped.
+        failure_stop_sent = asyncio.Event()
+
+        class SlowStopService(FakeTaskService):
+            async def request(self, method, path, body=None):
+                if method == 'POST' and path == '/cancel-admission':
+                    self.calls.append((method, path, body))
+                    for item in self.tasks.values():
+                        if item.get('task_key') == body['task_key'] and (
+                                body.get('run_id') in (None, item.get('run_id'))):
+                            item['status'] = 'cancelled'
+                    return {'cancelled': True}
+                if method == 'POST' and path.endswith('/cancel'):
+                    failure_stop_sent.set()
+                    await asyncio.sleep(1)  # the Host settles the failure stop slowly
+                    current = self.tasks[path.split('/')[1]]
+                    if current['status'] == 'cancelled':  # the learner's Stop wins on the Host
+                        self.calls.append((method, path, body))
+                        return {'task': dict(current)}
+                return await super().request(method, path, body)
+
+        service = SlowStopService(pages=lambda svc, task_id: {
+            'task': dict(svc.tasks[task_id]), 'events': [{'seq': 1, 'type': 'tool/call'}], 'next_seq': 1})
+
+        async def on_event(_event):
+            raise RuntimeError('USER_INPUT_UNAVAILABLE: card could not be shown')
+
+        turn = asyncio.create_task(client_for(service).execute(**EXECUTE, on_event=on_event))
+        await asyncio.wait_for(failure_stop_sent.wait(), 5)
+        turn.cancel()  # the learner presses Stop
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(turn, 5)
+        stops = [c for c in service.calls if c[1] == '/cancel-admission']
+        self.assertEqual(len(stops), 1, "the learner's Stop is sent")
+        self.assertEqual(stops[0][2]['task_key'], EXECUTE['task_key'])
+        self.assertEqual(stops[0][2]['run_id'], 'run-new')
+        await asyncio.gather(*list(execution._pending_stops), return_exceptions=True)
+        self.assertEqual(service.tasks['task-new']['status'], 'cancelled')
+
+    async def test_an_unreachable_host_keeps_its_task_for_a_reattach(self):
+        def pages(svc, task_id):
+            raise _HarnessError('execution_connection_interrupted', 'Task progress is saved.', 503)
+
+        service = FakeTaskService(pages=pages)
+        with self.assertRaises(_HarnessError):
+            await client_for(service).execute(**EXECUTE)
+        self.assertFalse([c for c in service.calls if c[1].endswith('/cancel')])
+        self.assertEqual(service.tasks['task-new']['status'], 'running')
+
+    async def test_next_message_stops_the_task_an_earlier_failed_turn_left_running(self):
+        stale = {'id': 'task-old', 'status': 'running', 'run_id': 'r1', 'owner': 'learner',
+                 'conversation_id': 'session-1', 'surface': 'chat', 'native_workspace_id': 'ws-1'}
+        other = {**stale, 'id': 'task-other-chat', 'conversation_id': 'session-2'}
+        service = FakeTaskService([stale, other], busy=1)
+        done = await client_for(service).execute(**EXECUTE)
+        self.assertEqual(done['status'], 'completed')
+        self.assertEqual(service.tasks['task-old']['status'], 'cancelled')
+        self.assertEqual(service.tasks['task-other-chat']['status'], 'running', 'other chats are untouched')
+
+    async def test_a_conversation_that_stays_busy_ends_calmly_and_bounded(self):
+        stale = {'id': 'task-old', 'status': 'cancelling', 'run_id': 'r1', 'owner': 'learner',
+                 'conversation_id': 'session-1', 'surface': 'chat', 'native_workspace_id': 'ws-1'}
+        service = FakeTaskService([stale], busy=10 ** 6)
+        with patch.dict('os.environ', {execution.BUSY_SECONDS_ENV: '0.3'}):
+            with self.assertRaises(_HarnessError) as caught:
+                await asyncio.wait_for(client_for(service).execute(**EXECUTE), 5)
+        self.assertEqual(caught.exception.code, 'execution_conversation_busy')
+        self.assertNotIn('execution_conversation_busy', str(caught.exception))
+
+    async def test_a_subtask_never_stops_its_parent(self):
+        parent = {'id': 'task-parent', 'status': 'running', 'run_id': 'r1', 'owner': 'learner',
+                  'conversation_id': 'session-1', 'surface': 'chat', 'native_workspace_id': 'ws-1'}
+        service = FakeTaskService([parent], busy=1)
+        with self.assertRaises(_HarnessError):
+            await client_for(service).execute(**EXECUTE, parent_task_id='task-parent')
+        self.assertEqual(service.tasks['task-parent']['status'], 'running')
+
+    async def test_continue_resumes_a_failed_task_in_its_own_session(self):
+        failed = {'id': 'task-old', 'status': 'failed', 'run_id': 'r1', 'task_key': 'turn-1-key', 'owner': 'learner',
+                  'conversation_id': 'session-1', 'surface': 'chat', 'source': 'chat', 'native_workspace_id': 'ws-1'}
+        service = FakeTaskService([failed])
+        for phrase in ('继续', 'Continue', '続ける', '続けてください。', '再開'):
+            with self.subTest(phrase=phrase):
+                service.tasks['task-old'].update(status='failed')
+                service.calls.clear()
+                done = await client_for(service).execute(**{**EXECUTE, 'text': phrase},
+                                                         interaction={'surface': 'chat'})
+                self.assertEqual(done['id'], 'task-old')
+                self.assertIn(('POST', '/task-old/resume'), [c[:2] for c in service.calls])
+                self.assertNotIn(('POST', ''), [c[:2] for c in service.calls], 'no new task is started')
+
+    async def test_an_ordinary_question_mentioning_continue_starts_a_new_task(self):
+        for text in ('Continue with chapter 4 please', '继续讲第四章', '続けて第4章を説明して'):
+            self.assertFalse(execution._resume_command(text), text)
+
+    async def test_turn_ends_calmly_with_its_task_id_when_the_bridge_fails(self):
+        async def round_one(kw):
+            kw['on_task']({'id': 'task-7', 'status': 'running', 'session_id': 'host-session'})
+            await say(kw, 's1', 'Reading the notes')
+            raise RuntimeError('USER_INPUT_UNAVAILABLE: Reopen this conversation to answer the pending question.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertFalse(outcome.completed)
+        [error] = self.stream.of('error')
+        self.assertEqual(error[2]['task_id'], 'task-7', 'Continue and the in-turn retry resume this task')
+        self.assertEqual(error[2]['error_code'], 'user_input_unavailable')
+        self.assertTrue(error[2]['retryable'])
+        self.assertTrue(error[2]['turn_terminal'])
+        self.assertNotIn('Reopen this conversation', error[1])
+        self.assertEqual(self.stream.shown(), 'Reading the notes', 'the partial answer is kept')
+
+    async def test_a_failed_follow_up_round_keeps_the_completed_answer(self):
+        answer = 'Km is the substrate concentration at half of Vmax.'
+
+        async def round_one(kw):
+            await say(kw, 's1', answer)
+            return task('t1', answer)
+
+        async def round_two(kw):
+            kw['on_task']({'id': 't2', 'status': 'running'})
+            raise _HarnessError('execution_task_missing', 'gone', 404)
+
+        pipeline = Pipeline(finish=['Add a worked example.'])
+        outcome = await self.run_turn(Host(round_one, round_two), pipeline)
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.of('error'), [])
+        self.assertIn(answer, self.stream.shown())
+
+    async def test_a_replaced_run_is_not_turned_into_a_resumable_failure(self):
+        async def round_one(kw):
+            kw['on_task']({'id': 'task-7', 'status': 'running'})
+            raise _HarnessError('execution_run_changed', 'This task has restarted.', 409)
+
+        with self.assertRaises(_HarnessError):
+            await self.run_turn(Host(round_one))
+        turns._contexts.clear()
 
 
 if __name__ == '__main__':

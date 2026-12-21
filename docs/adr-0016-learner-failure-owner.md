@@ -20,6 +20,8 @@
 8. ターンの外で学習者の操作（読み込み、保存、開く、アップロードなど）が失敗した場合は、`error.message` ではなく `learnerActionErrorText` / `calmActionError`（lib/learner-copy.ts）を表示します。学習者向けに書いたメッセージは `LearnerFacingError` として送出します。`ToastViewport` はすべての通知を `calmToast` に通すため、どの呼び出し元が出した "error" の通知も落ち着いた表示になり、生の文面は置き換えられます。モデルや接続の設定画面では診断情報を引き続き表示します。
 9. `lib/chat-send-guard.ts` は、React が再描画する前に届いた送信や再生成（Regenerate）の二つ目のコピー（ダブルクリック）を破棄します。最初のコピーのターンが終わった後の送信を止めることはありません。オフラインによる失敗は、ブラウザーの `online` イベントを待ってから一度だけ自動で再試行します。
 
+10. Harness のタスクを伴うターンが失敗し、終了エラーに `task_id` がある場合は、`lib/turn-recovery-policy.ts` の `canContinueFailedTask` が「继续」（英語表示では Continue）の操作を許可します。操作は `continueCommand` の一言を学習者のメッセージとして送り、バックエンド（`integration/harness_execution.py` の `_RESUME_PHRASES`）が同じタスクを同じセッションで再開します。学習者が停止したターン、追加ラウンドの失敗、`retryable: false`、資料・トピック・アカウントの変更、利用上限では表示しません。
+
 ## 影響
 
 - 新しいバックエンドのコードは `CODE_KINDS` に追加するだけで済みます。生成されたプロトコルの `TurnFailureCode` に種類が割り当てられていない場合は、`tests/learner-failure.test.mjs` が失敗します。

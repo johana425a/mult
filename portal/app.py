@@ -20,6 +20,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from portal.storage import Store, identifier, now
 from portal import material_sources
+from portal.desktop_auth import DesktopUiGuard
 from integration.harness_bridge import HarnessBridge, HarnessError, GUIDE
 from integration.workspace_management import WorkspaceManager
 
@@ -39,6 +40,8 @@ OM_URL = 'http://127.0.0.1:3793'
 EXECUTION_TIMEOUT = 300
 HARNESS_BRIDGES = {}
 WORKSPACE_MANAGERS = {}
+# A desktop-launched portal accepts writes only from the app's own renderer.
+DESKTOP_UI = DesktopUiGuard.from_environment(ROOT)
 
 
 def harness_bridge():
@@ -156,6 +159,11 @@ async def local_origin(request: Request, call_next):
         signed_delivery |= f'{ref.scheme}://{ref.netloc}' in ALLOWED_ORIGINS | {'http://127.0.0.1:3793'}
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and origin and origin not in ALLOWED_ORIGINS:
         return JSONResponse({'detail': 'Changes are accepted only from the local workbench.'}, status_code=403)
+    # Origin can be forged by any local program; the per-launch desktop value
+    # cannot (ADR-0017). Internal routes keep their own service bearer.
+    denied = DESKTOP_UI.check(request.method, request.url.path, request.headers, signed_delivery)
+    if denied is not None:
+        return JSONResponse(denied, status_code=403)
     workspace_request = any(request.url.path.startswith('/api/harness/' + prefix)
                             for prefix in ('workspaces', 'workspace-management', 'sessions', 'approvals', 'jobs'))
     if (request.url.path.startswith('/api/harness/') and '/internal/' not in request.url.path
@@ -750,11 +758,15 @@ async def internal_execution_task_action(request: Request, task_id: str, action:
         # must never be delivered to the next task on that session.
         question_id = workspace_identifier(body.get('question_id', ''))
         questions = (value.get('capabilities') or {}).get('pending_questions') or []
-        if task.get('status') != 'awaiting_input' or not any(
-                row.get('id') == question_id for row in questions if isinstance(row, dict)):
+        row = next((row for row in questions if isinstance(row, dict) and row.get('id') == question_id), None)
+        if task.get('status') != 'awaiting_input' or row is None:
             raise HarnessError('question_no_longer_pending', 'This question is no longer waiting for an answer.', 409)
+        # This authenticated service path answers the card that this same
+        # pending row presented, so it carries that row's nonce (ADR-0017).
+        nonce = row.get('answer_nonce')
         return await harness_bridge().answer_question(session_id, question_id,
-            answers=body.get('answers'), cancel=body.get('cancel') is True)
+            answers=body.get('answers'), cancel=body.get('cancel') is True,
+            nonce=nonce if isinstance(nonce, str) else None)
     return await harness_bridge().transport.host('POST', '/execution-tasks/' + workspace_identifier(task_id) + '/' + action, body)
 
 
@@ -941,12 +953,16 @@ async def harness_capability_state(session_id: str, poll: bool = False):
 
 @app.post('/api/harness/sessions/{session_id}/questions/{question_id}')
 async def harness_question_answer(session_id: str, question_id: str, request: Request):
-    body = await workspace_input(request, {'answers', 'cancel'})
+    body = await workspace_input(request, {'answers', 'cancel', 'nonce'})
     cancel = body.get('cancel', False)
     if type(cancel) is not bool or (cancel and 'answers' in body) or (not cancel and 'answers' not in body):
         raise HarnessError('question_answer_invalid', 'Answer the question or cancel it.', 422)
+    nonce = body.get('nonce')
+    if nonce is not None and not isinstance(nonce, str):
+        raise HarnessError('question_answer_invalid', 'Answer the question or cancel it.', 422)
     return await harness_bridge().answer_question(workspace_identifier(session_id),
-        workspace_identifier(question_id), answers=body.get('answers'), cancel=cancel)
+        workspace_identifier(question_id), answers=body.get('answers'), cancel=cancel,
+        nonce=workspace_identifier(nonce) if nonce is not None else None)
 
 
 @app.post('/api/harness/sessions/{session_id}/plan')
