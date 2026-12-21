@@ -880,9 +880,9 @@
     },
     {
       "path": "installer/prepare_install.py",
-      "bytes": 14091,
-      "sha256": "3b9c4a6675ddf041993a12cd71a27856358e7e6747579a0b6b25d26035136b38",
-      "git_blob_sha": "b30acf65bdedaf15f3b0a94246746387ececb016"
+      "bytes": 14332,
+      "sha256": "235b71b05473e36a77acfdc3bb48eea2df70a2cb71d7b1d568f9eebc295abbb2",
+      "git_blob_sha": "1e8372b9fe0b7cdf97a1f1d94d28e2e07340b352"
     },
     {
       "path": "installer/prepare_r4_components.py",
