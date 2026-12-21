@@ -58,7 +58,7 @@ function WorkspaceRow({ row, run, busy }: { row: ChatWorkspaceRegistration; run:
       <div className="mt-1.5 min-w-0 sm:pl-[30px]">
         {!custom && <p className="mb-2 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">{row.kind === 'system' ? t('Sanitized configuration snapshots, Skill files and MCP inventory. API keys and tokens remain in private configuration.') : t('Conversations without a selected workspace share files in this folder.')}</p>}
         <p className="select-all break-all font-mono text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">{row.path}</p>
-        {canPickWorkspaceDirectory() && <button type="button" disabled={busy} className={`${actionClass} mt-1`} onClick={() => void run(async () => { if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) throw new Error('Opening was cancelled.') })}><FolderInput size={14} />Show in Explorer</button>}
+        {canPickWorkspaceDirectory() && <button type="button" disabled={busy} className={`${actionClass} mt-1`} onClick={() => void run(async () => { if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) throw new Error(t('Opening was cancelled.')) })}><FolderInput size={14} />{t('Show in Explorer')}</button>}
         {row.archived && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{t('Archived. Existing conversations and files are kept.')}</p>}
         {resourcesOpen && (
           <form className={`${subPanelClass} mt-3 space-y-3 p-4`} onSubmit={async event => { event.preventDefault(); if (await run(() => saveWorkspace({ resources }, row.workspace_id))) setResourcesOpen(false) }}>
@@ -163,13 +163,13 @@ export default function WorkspaceSettingsSection() {
                 if (await run(() => saveWorkspace({ name: name.trim(), resources, path: path.trim() }))) { setName(''); setPath(''); setResources(inheritedWorkspaceResources()); setCreating(false) }
               }}>
                 <label className="block text-sm">{t('Workspace name')}<input autoFocus className={`${inputClass} mt-1`} value={name} onChange={event => setName(event.target.value)} required maxLength={100} placeholder={t('e.g. Probability')} /></label>
-                <label className="block text-sm">Existing folder path<input required className={`${inputClass} mt-1 font-mono`} value={path} onChange={event => setPath(event.target.value)} placeholder="Choose or enter an existing local folder" /></label>
+                <label className="block text-sm">{t("Existing folder path")}<input required className={`${inputClass} mt-1 font-mono`} value={path} onChange={event => setPath(event.target.value)} placeholder={t("Choose or enter an existing local folder")} /></label>
                 {canPickWorkspaceDirectory() && <button type="button" className={actionClass} onClick={async () => {
                   setError(''); setBusy(true)
                   try { const selected = await pickWorkspaceDirectory(); if (selected) { setPath(selected); if (!name.trim()) setName(folderName(selected)) } }
                   catch (failure) { setError(failure instanceof Error ? failure.message : 'The folder could not be opened.') }
                   finally { setBusy(false) }
-                }}><FolderInput size={15} />Choose folder</button>}
+                }}><FolderInput size={15} />{t("Choose folder")}</button>}
                 <p className="break-all text-xs leading-relaxed text-[var(--muted-foreground)]">{path ? `Workspace location: ${path}` : 'Read and process the selected folder in place. Files are not moved or copied automatically.'}</p>
                 <WorkspaceResourcePicker value={resources} onChange={setResources} />
                 <div className="flex gap-2"><button type="submit" disabled={!name.trim() || !path.trim()} className={primaryClass}>{t('Create workspace')}</button><button type="button" className={actionClass} onClick={() => setCreating(false)}>{t('Cancel')}</button></div>

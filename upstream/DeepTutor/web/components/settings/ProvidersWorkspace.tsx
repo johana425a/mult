@@ -267,7 +267,7 @@ export function ProvidersWorkspace() {
                   </p>
                 </header>
                 <div className="space-y-6 p-4 sm:p-6">
-                  {harnessManaged ? <div className="rounded-xl bg-[var(--muted)] p-4 text-sm leading-relaxed"><p>The desktop connection assistant manages this connection. Learning, tasks and classrooms share the verified model. No internal service address or key is needed.</p><Link href="/connect" className="mt-3 inline-block underline underline-offset-4">Manage DeepSeek connection</Link></div> : codexManaged ? (
+                  {harnessManaged ? <div className="rounded-xl bg-[var(--muted)] p-4 text-sm leading-relaxed"><p>{t("The desktop connection assistant manages this connection. Learning, tasks and classrooms share the verified model. No internal service address or key is needed.")}</p><Link href="/connect" className="mt-3 inline-block underline underline-offset-4">{t("Manage DeepSeek connection")}</Link></div> : codexManaged ? (
                     <CodexOAuthCard />
                   ) : (
                     <>
