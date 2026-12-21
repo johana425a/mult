@@ -41,6 +41,14 @@ MAX_PLACEHOLDER_CHARS = 120
 # is on, so a model-supplied duplicate is dropped.
 _REDUNDANT_OTHER_LABELS = frozenset({"other"})
 
+# DeepSteam (ADR 0017): reserved approval-card ids live in host_permission.py
+# so the Harness bridge can use them without this module's dependencies.
+from deeptutor.tools.host_permission import (  # noqa: E402
+    _HOST_PERMISSION_IDS,
+    host_permission_card,
+    is_reserved_question_id,
+)
+
 
 @dataclass(frozen=True)
 class AskUserOption:
@@ -64,9 +72,11 @@ class AskUserQuestion:
     multi_select: bool = False
     allow_free_text: bool = True
     placeholder: str | None = None
+    # Set only on the Host's own approval card (see host_permission_card).
+    host_permission: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "id": self.id,
             "prompt": self.prompt,
             "header": self.header,
@@ -75,6 +85,9 @@ class AskUserQuestion:
             "allow_free_text": self.allow_free_text,
             "placeholder": self.placeholder,
         }
+        if self.host_permission:
+            data["host_permission"] = True
+        return data
 
 
 @dataclass(frozen=True)
@@ -319,6 +332,13 @@ def _build_question(raw: Any, idx: int, used_ids: set[str]) -> AskUserQuestion |
             placeholder = placeholder[:MAX_PLACEHOLDER_CHARS].rstrip() + "…"
 
     qid = _coerce_string(raw.get("id")).strip()
+    host_permission = bool(qid) and qid in _HOST_PERMISSION_IDS.get()
+    if qid and not host_permission and is_reserved_question_id(qid):
+        # A model-chosen approval-card id: ask the same question as an
+        # ordinary one, so it can never pass for the app's approval card.
+        qid = f"q{idx + 1}"
+        if is_reserved_question_id(qid):  # pragma: no cover - defensive
+            qid = f"question_{idx + 1}"
     if not qid:
         qid = f"q{idx + 1}"
     # Disambiguate duplicate ids deterministically rather than rejecting.
@@ -327,6 +347,7 @@ def _build_question(raw: Any, idx: int, used_ids: set[str]) -> AskUserQuestion |
         while f"{qid}_{suffix}" in used_ids:
             suffix += 1
         qid = f"{qid}_{suffix}"
+    host_permission = host_permission and qid in _HOST_PERMISSION_IDS.get()
 
     return AskUserQuestion(
         id=qid,
@@ -336,6 +357,7 @@ def _build_question(raw: Any, idx: int, used_ids: set[str]) -> AskUserQuestion |
         multi_select=multi_select,
         allow_free_text=allow_free_text,
         placeholder=placeholder,
+        host_permission=host_permission,
     )
 
 
@@ -380,4 +402,6 @@ __all__ = [
     "MAX_QUESTIONS",
     "build_ask_user_payload",
     "build_ask_user_preview",
+    "host_permission_card",
+    "is_reserved_question_id",
 ]

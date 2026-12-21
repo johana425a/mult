@@ -2,6 +2,11 @@
 
 Use --preview for in-memory testing or --check for installed verification.
 The shared chat installer can strip and reapply this independent overlay.
+
+The card now lives in the web source (components/chat/home/permission-card.ts
+and AskUserOptions.tsx). A build made from that source carries
+SOURCE_MARKER; for it this script changes nothing and reports the controls
+as already included. It still patches an old installed r11.6 bundle.
 """
 
 from __future__ import annotations
@@ -20,6 +25,9 @@ CHUNK = "5454-1b9f39c8688a7c9c.js"
 PREVIOUS_MARKER = "/* DeepSteam chat consent v1 */"
 PREVIOUS_DIGEST = "111fe0db02102e550e695f6c120d5c0011a1e2fbeb311cdde0c4763bbd176baa"
 MARKER = "/* DeepSteam chat consent v2 */"
+# Must equal PERMISSION_CARD_SOURCE_MARKER in
+# upstream/DeepTutor/web/components/chat/home/permission-card.ts.
+SOURCE_MARKER = "DeepSteam chat consent in source v1"
 CARD_DIGEST = "2b2dc301985c4bd57424d20bf75f3a16d88a40a3eaa29622babd93ffd4b0e160"
 # Insert one branch in AskUserOptions. Reuse its submit hook and receipt
 # binding but never mount the generic question's global number shortcuts.
@@ -128,7 +136,14 @@ def replace(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
+def built_from_source(text: str) -> bool:
+    """The chunk was built from source that already contains the card."""
+    return SOURCE_MARKER in text
+
+
 def strip_patch(text: str) -> str:
+    if built_from_source(text):
+        return text
     if PREVIOUS_MARKER in text:
         # Only migrate the exact previous installer. Refuse mixed overlays
         # and partial edits so that a concurrent chat repair survives.
@@ -145,6 +160,8 @@ def strip_patch(text: str) -> str:
 
 
 def patch(text: str) -> str:
+    if built_from_source(text):
+        return text
     text = strip_patch(text)
     begin = text.index('function S(e,{allowNoQuestions:t=!1}={})')
     end = text.index('$.displayName="InteractiveAskUserCard";', begin)
@@ -155,6 +172,23 @@ def patch(text: str) -> str:
     return text
 
 
+def source_build(chunks: Path) -> bool:
+    """Whether any chunk of this build was compiled from the ported source.
+
+    Chunk names change with every build, so search them all. A build whose
+    pinned r11.6 chunk is missing and that lacks the marker is not one this
+    script knows, and the normal path below fails closed on it.
+    """
+    marker = SOURCE_MARKER.encode('utf-8')
+    for chunk in sorted(chunks.rglob('*.js')):
+        try:
+            if marker in chunk.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -163,7 +197,14 @@ def main() -> None:
     args = parser.parse_args()
     runtime = ROOT / 'runtime'
     info = json.loads((runtime / 'native-frontend.json').read_text('utf-8-sig'))
-    path = (ROOT / info['root'] / '.next-contest/static/chunks' / CHUNK).resolve(strict=True)
+    chunks = (ROOT / info['root'] / '.next-contest/static/chunks').resolve(strict=True)
+    chunks.relative_to((runtime / 'native-frontends').resolve(strict=True))
+    if source_build(chunks):
+        if args.preview:
+            raise SystemExit('This build already includes the consent controls from source.')
+        print('Consent controls are already included in this build (from source).')
+        return
+    path = (chunks / CHUNK).resolve(strict=True)
     path.relative_to((runtime / 'native-frontends').resolve(strict=True))
     before = path.read_bytes()
     text = before.decode('utf-8')

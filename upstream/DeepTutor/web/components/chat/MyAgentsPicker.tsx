@@ -34,6 +34,7 @@ import {
 import { normalizeMessageContent, truncateText } from "@/lib/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
 import Tooltip from "@/shared/ui/Tooltip";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface MyAgentsPickerProps {
   open: boolean;
@@ -73,7 +74,7 @@ interface PreviewState {
 function formatDay(key: string, _lang: string): string {
   const d = new Date(`${key}T00:00:00`);
   if (Number.isNaN(d.getTime())) return key;
-  return d.toLocaleDateString('en-US', {
+  return d.toLocaleDateString(interfaceLocale(), {
     year: "numeric",
     month: "short",
     day: "numeric",

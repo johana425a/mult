@@ -34,6 +34,7 @@ import { useSidebarResize } from "@/hooks/useSidebarResize";
 import { SidebarHome, SidebarNav } from "@/components/sidebar/SidebarNav";
 import { SECONDARY_NAV, isNavActive } from "@/components/sidebar/nav-entries";
 import Tooltip from "@/shared/ui/Tooltip";
+import { SidebarAddWorkspace } from "@/components/sidebar/SidebarAddWorkspace";
 import {
   mergeManualOrder,
   readSessionOrder,
@@ -213,6 +214,7 @@ export function SidebarShell({
         </div>
 
         <SidebarHome collapsed onHomeClick={handleHomeClick} />
+        <SidebarAddWorkspace variant="rail" />
         <div className="min-h-0 w-full flex-1 overflow-y-auto overscroll-contain">
           <SidebarNav
             collapsed
@@ -308,7 +310,9 @@ export function SidebarShell({
         onRenameSession &&
         onDeleteSession ? (
           <section className="mt-3 px-2 pt-0.5">
-            {!onOrganizeSession && <div className="mb-2 px-2 text-xs text-[var(--muted-foreground)]">{t("Recent")}</div>}
+            {onOrganizeSession
+              ? <SidebarAddWorkspace variant="header" />
+              : <div className="mb-2 px-2 text-xs text-[var(--muted-foreground)]">{t("Recent")}</div>}
             {loadingSessions ? (
               <SessionList
                 sessions={[]}

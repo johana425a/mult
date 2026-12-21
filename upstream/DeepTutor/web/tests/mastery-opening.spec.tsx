@@ -53,6 +53,14 @@ vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
     connect() {}
     disconnect() {}
     setResumeState() {}
+    // Connection-state hooks of the real client (chat controls in source).
+    onConnectionState(): () => void {
+      return () => undefined;
+    }
+    get cursorTurnId(): string | null {
+      return null;
+    }
+    rewritePending(): void {}
     send(message: Record<string, unknown>) {
       mocks.requests.push(message);
     }

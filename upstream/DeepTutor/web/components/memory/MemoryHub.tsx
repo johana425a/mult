@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import MemoryArchivedBanner from "@/components/memory/MemoryArchivedBanner";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface DocOverview {
   layer: "L2" | "L3";
@@ -118,7 +119,7 @@ export default function MemoryHub() {
           icon={Layers}
           title={t("L1 · Workspace mirror")}
           tag={t("Live")}
-          stat={l1Total === null ? "…" : l1Total.toLocaleString('en-US')}
+          stat={l1Total === null ? "…" : l1Total.toLocaleString(interfaceLocale())}
           statLabel={t("entities tracked")}
           detail={t(
             "Snapshot of your live workspace across {{n}} surfaces. Refresh to record changes.",
@@ -130,7 +131,7 @@ export default function MemoryHub() {
           icon={Workflow}
           title={t("L2 · Per-surface summaries")}
           tag={t("Curated")}
-          stat={l2Total.toLocaleString('en-US')}
+          stat={l2Total.toLocaleString(interfaceLocale())}
           statLabel={t("facts across {{n}} surfaces", {
             n: l2Docs.length || SURFACES.length,
           })}
@@ -143,7 +144,7 @@ export default function MemoryHub() {
           icon={Network}
           title={t("L3 · Cross-surface knowledge")}
           tag={t("Synthesis")}
-          stat={l3Total.toLocaleString('en-US')}
+          stat={l3Total.toLocaleString(interfaceLocale())}
           statLabel={t("propositions across {{n}} slots", {
             n: l3Docs.length || L3_VISIBLE.length,
           })}

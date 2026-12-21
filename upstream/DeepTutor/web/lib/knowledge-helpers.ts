@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { interfaceLocale } from "@/lib/datetime";
 
 export interface KnowledgeUploadPolicy {
   extensions: string[];
@@ -301,7 +302,7 @@ const parseKnowledgeTimestamp = (value?: string): Date | null => {
 
 export const formatKnowledgeTimestamp = (value?: string): string | null => {
   const parsed = parseKnowledgeTimestamp(value);
-  return parsed ? parsed.toLocaleString('en-US') : value || null;
+  return parsed ? parsed.toLocaleString(interfaceLocale()) : value || null;
 };
 
 export const MARGINNOTE4_KB_TYPE = "marginnote4";

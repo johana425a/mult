@@ -12,9 +12,22 @@ const root = path.resolve(__dirname, '..');
 const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
 const preload = fs.readFileSync(path.join(__dirname, 'preload.cjs'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, 'starting.html'), 'utf8');
-const webRoot = JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'native-frontend.json'), 'utf8')).root;
-const { JSDOM } = require(path.join(root, webRoot, 'node_modules', 'jsdom', 'lib', 'api.js'));
+// The DOM tests borrow jsdom from the built web frontend when one exists. A
+// fresh checkout has no runtime/native-frontend.json; the main-process tests
+// below still run there and only the DOM tests are skipped.
+function loadJsdom() {
+  const candidates = [];
+  try { candidates.push(path.join(root, JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'native-frontend.json'), 'utf8')).root)); } catch {}
+  candidates.push(path.join(root, 'upstream', 'DeepTutor', 'web'));
+  for (const folder of candidates) {
+    try { return require(path.join(folder, 'node_modules', 'jsdom', 'lib', 'api.js')).JSDOM; } catch {}
+  }
+  return null;
+}
+const JSDOM = loadJsdom();
+const domTest = JSDOM ? {} : { skip: 'jsdom is not installed in this checkout' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const offline = async () => { throw Object.assign(new Error('fixture: no portal'), { code: 'ECONNREFUSED' }); };
 
 async function desktopFixture(options = {}) {
   const children = [];
@@ -25,13 +38,21 @@ async function desktopFixture(options = {}) {
   const openedPaths = [];
   const alerts = [];
   const timers = new Map();
+  const files = new Map(Object.entries(options.files || {}));
+  const dialogs = [];
+  const clipboardWrites = [];
+  const processHandlers = new Map();
+  const relaunches = [];
   let timerSequence = 0;
   const app = new EventEmitter();
   let quits = 0;
-  Object.assign(app, { setPath() {}, setAppLogsPath() {}, commandLine: { appendSwitch() {} }, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), quit() { quits++; } });
+  Object.assign(app, { setPath() {}, setAppLogsPath() {}, commandLine: { appendSwitch() {} }, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), quit() { quits++; },
+    getPreferredSystemLanguages: () => options.systemLanguages || [], getVersion: () => '9.9.9-fixture',
+    relaunch: (value) => relaunches.push(value || {}), exit() { quits++; } });
   class TestWindow extends EventEmitter {
-    constructor() {
-      super(); this.sent = []; this.navigations = []; this.webContents = new EventEmitter();
+    constructor(config = {}) {
+      super(); this.sent = [];
+      if (config.show === false) this.hidden = true; this.navigations = []; this.webContents = new EventEmitter();
       const contents = this.webContents;
       contents.currentURL = ''; contents.loading = false;
       contents.getURL = () => contents.currentURL;
@@ -43,9 +64,12 @@ async function desktopFixture(options = {}) {
       windows.push(this);
     }
     isDestroyed() { return false; }
-    hide() {}
+    hide() { this.hidden = true; }
+    show() { this.hidden = false; }
+    isMinimized() { return false; }
+    focus() {}
     setMenuBarVisibility() {}
-    loadFile(file) { this.webContents.currentURL = pathToFileURL(file).href; queueMicrotask(() => this.webContents.emit('did-finish-load')); return Promise.resolve(); }
+    loadFile(file) { this.webContents.currentURL = pathToFileURL(file).href; queueMicrotask(() => { this.webContents.emit('dom-ready'); this.webContents.emit('did-finish-load'); }); return Promise.resolve(); }
     loadURL(url) {
       this.navigations.push(url);
       if (options.loadURL) return options.loadURL(this.webContents, url, this.navigations.length);
@@ -55,21 +79,30 @@ async function desktopFixture(options = {}) {
     }
   }
   const fakeFs = {
-    existsSync: file => file === path.join(root, 'scripts', 'desktop_runtime.py') || file === path.join(root, 'runtime', 'python', 'python.exe')
+    existsSync: file => (file === path.join(root, 'scripts', 'desktop_runtime.py') && !options.noInstall) || (file === path.join(root, 'runtime', 'python', 'python.exe') && !options.noPython)
       || (options.asset !== undefined && file.endsWith('native-frontend.json'))
       || (options.marker !== undefined && file.endsWith('video-follow-cache-version')),
-    readFileSync: file => file.endsWith('video-follow-cache-version') ? options.marker : '{}',
+    readFileSync: file => {
+      for (const [suffix, value] of files) if (file.endsWith(suffix)) return typeof value === 'function' ? value() : value;
+      if (file.endsWith('video-follow-cache-version')) return options.marker;
+      if (/startup-report\.json$|desktop-preferences\.json$|interface\.json$/.test(file)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return '{}';
+    },
+    renameSync: (from, to) => { files.set(path.basename(to), files.get('pending:' + from)); files.delete('pending:' + from); },
+    unlinkSync() {},
     promises: {
       readFile: async file => file.endsWith('native-frontend.json')
         ? JSON.stringify({ root: 'runtime/native-frontends/fixture' }) : Buffer.from(options.asset),
       readdir: async () => [{ name: 'same-url.js', isDirectory: () => false, isFile: () => true }],
     },
-    mkdirSync() {}, writeFileSync: options.writeMarker || (() => {}),
+    mkdirSync() { if (options.readOnlyState) throw Object.assign(new Error('fixture'), { code: 'EACCES' }); },
+    writeFileSync: (file, value) => { if (String(file).endsWith('.tmp')) files.set('pending:' + file, value); else (options.writeMarker || (() => {}))(file, value); },
     appendFileSync: (_file, value) => { const entry = JSON.parse(value); events.push(entry); if (entry.code !== 'OK') diagnostics.push(entry); },
   };
   vm.runInNewContext(main, {
     __dirname: options.asar ? path.join(root, 'runtime', 'desktop', 'resources', 'app.asar') : __dirname,
-    process: { argv: [], env: { FAKE_API_KEY: 'must-not-inherit' }, pid: 1234 },
+    process: { argv: options.argv || [], env: { FAKE_API_KEY: 'must-not-inherit' }, pid: 1234, platform: 'win32',
+      on: (name, handler) => processHandlers.set(name, handler) },
     setTimeout: (callback, milliseconds) => {
       if (milliseconds === 900 || milliseconds === 15000) return queueMicrotask(callback);
       if (options.fakeTimers) {
@@ -80,7 +113,7 @@ async function desktopFixture(options = {}) {
       return setTimeout(callback, milliseconds).unref();
     },
     clearTimeout: options.fakeTimers ? id => timers.delete(id) : clearTimeout,
-    URL, AbortController, setInterval: () => 1, clearInterval() {},
+    URL, AbortController, AbortSignal, setInterval: () => 1, clearInterval() {},
     require(module) {
       if (module === 'node:net') return { connect: () => {
         const socket = Object.assign(new EventEmitter(), { destroy() {}, setTimeout() {} });
@@ -88,19 +121,25 @@ async function desktopFixture(options = {}) {
         return socket;
       }};
       if (module === 'electron') return {
-        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} }, dialog: { showErrorBox: (...args) => alerts.push(args) },
+        app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
+        dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; } },
+        clipboard: { writeText: value => clipboardWrites.push(value) },
+        ...(options.tray ? { Tray: class extends EventEmitter { setToolTip(value) { this.tooltip = value; } setContextMenu(value) { this.menu = value; options.tray.menus.push(value); } destroy() {} },
+          Menu: { buildFromTemplate: items => items }, nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createFromBitmap: () => ({}) } } : {}),
         ipcMain: { handle: (name, handler) => ipc.set(name, handler), on: (name, handler) => ipc.set(name, handler) },
         shell: { openExternal() {}, openPath: async value => { openedPaths.push(value); return ''; } },
       };
       if (module === './storage-migration.cjs') return { MIGRATION_PATH: '/__fixture__', MIGRATION_HTML: '', migrateOwnedOriginStorage: async () => {} };
       if (module === 'node:child_process') return { spawn: (_program, args, config) => { const child = new EventEmitter(); child.args = args; child.config = config; children.push(child); return child; } };
       if (module === 'node:fs') return fakeFs;
+      if (module === './transport.cjs') return { ...require('./transport.cjs'), loopbackFetch: options.loopbackFetch || offline };
       if (module === './policy.cjs') return require('./policy.cjs');
       return require(module);
     },
   });
   await flush();
-  return { app, children, window: windows[0], diagnostics, events, ipc, openedPaths, alerts, timers, quits: () => quits };
+  return { app, children, window: windows[0], diagnostics, events, ipc, openedPaths, alerts, timers, quits: () => quits,
+    files, dialogs, clipboardWrites, processHandlers, relaunches };
 }
 
 function eventFor(fixture) { return { sender: fixture.window.webContents }; }
@@ -373,7 +412,7 @@ test('dark startup markup remains accessible, indeterminate and motion respectfu
   assert.doesNotMatch(html.replaceAll('xmlns="http://www.w3.org/2000/svg"', ''), /<script|https?:\/\//);
 });
 
-test('preload distinguishes error phases and exposes no retry/log capability to model pages', async () => {
+test('preload distinguishes error phases and exposes no retry/log capability to model pages', domTest, async () => {
   const dom = new JSDOM(html, { url: pathToFileURL(path.join(__dirname, 'starting.html')).href });
   let receive; let exposed;
   vm.runInNewContext(preload, { window: dom.window, document: dom.window.document, require: () => ({
@@ -424,7 +463,7 @@ function startupDisplayFixture(options = {}) {
   };
 }
 
-test('startup tips rotate readably without changing or advancing real readiness', () => {
+test('startup tips rotate readably without changing or advancing real readiness', domTest, () => {
   const fixture = startupDisplayFixture();
   const status = fixture.element('startup-status').textContent;
   const firstTip = fixture.element('startup-tip').textContent;
@@ -449,7 +488,7 @@ test('startup tips rotate readably without changing or advancing real readiness'
   fixture.dom.window.close();
 });
 
-test('hidden, failed and reduced-motion startup pages stop tip timers and resume only when appropriate', () => {
+test('hidden, failed and reduced-motion startup pages stop tip timers and resume only when appropriate', domTest, () => {
   const fixture = startupDisplayFixture({ reducedMotion: true });
   assert.equal(fixture.timers.size, 0);
   fixture.reducedMotion(false);
@@ -475,11 +514,227 @@ test('hidden, failed and reduced-motion startup pages stop tip timers and resume
   fixture.dom.window.close();
 });
 
-test('startup presentation and timers never activate on application pages', () => {
+test('startup presentation and timers never activate on application pages', domTest, () => {
   const fixture = startupDisplayFixture({ appPage: true });
   fixture.receive({}, 'error-services');
   assert.equal(fixture.timers.size, 0);
   assert.equal(fixture.element('startup-actions').hidden, true);
   assert.equal(fixture.dom.window.document.documentElement.dataset.startupStage, 'starting');
   fixture.dom.window.close();
+});
+
+// ---- Startup reports, language, boot problems, opening page and close ----
+
+function sentOn(fixture, channel) {
+  return fixture.window.sent.filter(([name]) => name === channel).map(([, value]) => value);
+}
+function reportFor(fixture, index, body) {
+  const child = fixture.children[index];
+  return JSON.stringify({ version: 1, claim: child.args[5], attempt: child.args[7], ...body });
+}
+
+test('a failed start shows which service and port failed, the cause and one fix, never the raw error', async () => {
+  let report = '';
+  const fixture = await desktopFixture({ files: { 'startup-report.json': () => report } });
+  assert.equal(fixture.children[0].args[6], '--attempt');
+  assert.match(fixture.children[0].args[7], /^[0-9a-f]{16}$/);
+  report = reportFor(fixture, 0, { reason: 'port_in_use', ok: false, services: [{ service: 'portal', port: 3791, state: 'port_in_use', holder: 'node.exe', holder_kind: 'other' }], codes: [], log: 'Traceback sk-secret C:\\Users\\me' });
+  await startServices(fixture, 1);
+  assert.equal(stages(fixture).at(-1), 'error-services');
+  const [failure] = sentOn(fixture, 'deepsteam:startup-failure');
+  assert.equal(failure.title, '有端口被其他程序占用');
+  assert.match(failure.cause, /3791/);
+  assert.match(failure.fix, /关闭“node\.exe”/);
+  assert.doesNotMatch(JSON.stringify(failure), /Traceback|secret|Users|EXIT_1/);
+  assert.equal(await fixture.ipc.get('deepsteam:copy-startup-details')(eventFor(fixture)), true);
+  assert.match(fixture.clipboardWrites[0], /Reason: port_in_use\n.*Code: EXIT_1\nService: portal port 3791 port_in_use \(held by node\.exe, other\)/s);
+  assert.match(fixture.clipboardWrites[0], /Version: 9\.9\.9-fixture/);
+  assert.doesNotMatch(fixture.clipboardWrites[0], /Traceback|secret|Users/);
+  // Model pages and other windows cannot read the details.
+  assert.equal(await fixture.ipc.get('deepsteam:copy-startup-details')({ sender: {} }), false);
+});
+
+test('a stale report from another attempt is never shown as this failure', async () => {
+  let report = '';
+  const fixture = await desktopFixture({ files: { 'startup-report.json': () => report } });
+  report = JSON.stringify({ version: 1, claim: fixture.children[0].args[5], attempt: 'ffffffffffffffff', reason: 'disk_full', services: [] });
+  await startServices(fixture, 1);
+  const [failure] = sentOn(fixture, 'deepsteam:startup-failure');
+  assert.equal(failure.title, '学习服务未能启动');
+});
+
+test('startup wording follows the saved app language before the Windows language', async () => {
+  const japanese = await desktopFixture({ systemLanguages: ['ja-JP', 'en-US'] });
+  const [ja] = sentOn(japanese, 'deepsteam:startup-copy');
+  assert.equal(ja.language, 'ja');
+  assert.equal(ja.retry, 'もう一度試す');
+  await startServices(japanese, 1);
+  assert.equal(sentOn(japanese, 'deepsteam:startup-failure')[0].title, '学習サービスを起動できませんでした');
+  const saved = await desktopFixture({ systemLanguages: ['ja-JP'], files: { 'interface.json': '{"language":"en","theme":"dark"}' } });
+  assert.equal(sentOn(saved, 'deepsteam:startup-copy')[0].language, 'en');
+});
+
+test('a missing Python runtime or install folder opens the calm screen instead of throwing', async () => {
+  for (const [options, title] of [[{ noPython: true }, '缺少程序文件'], [{ noInstall: true }, '找不到 DeepSteam 的安装文件'], [{ readOnlyState: true }, 'DeepSteam 无法使用数据文件夹']]) {
+    const fixture = await desktopFixture(options);
+    await flush();
+    assert.equal(fixture.children.length, 0, 'no service is started');
+    assert.equal(stages(fixture).at(-1), 'error-services');
+    const [failure] = sentOn(fixture, 'deepsteam:startup-failure');
+    assert.equal(failure.title, title);
+    if (options.noPython) assert.match(failure.cause, /runtime\/python\/python\.exe/);
+    assert.equal(fixture.alerts.length, 0);
+    assert.equal(fixture.ipc.get('deepsteam:retry-startup')(eventFor(fixture)), true);
+    assert.equal(fixture.relaunches.length, 1, 'retry relaunches so a repaired install is picked up');
+  }
+});
+
+test('a broken install started at login (--background) shows its calm screen instead of an invisible process', async () => {
+  for (const options of [{ noPython: true }, { noInstall: true }, { readOnlyState: true }]) {
+    const fixture = await desktopFixture({ ...options, tray: { menus: [] }, argv: ['DeepSteam.exe', '--background'] });
+    await flush();
+    assert.equal(fixture.children.length, 0, 'no service is started');
+    assert.equal(fixture.window.hidden, false, JSON.stringify(options) + ': the window is shown');
+    assert.equal(stages(fixture).at(-1), 'error-services');
+    // No tray exists on this path: closing never asks to keep it running.
+    fixture.window.emit('close', { preventDefault() {} }); await flush();
+    assert.equal(fixture.dialogs.length, 0);
+  }
+  // A healthy login start still stays in the background, in the tray.
+  const healthy = await desktopFixture({ tray: { menus: [] }, argv: ['DeepSteam.exe', '--background'] });
+  await startServices(healthy);
+  assert.equal(healthy.window.hidden, true, 'a healthy login start stays hidden');
+});
+
+test('an unexpected main-process exception is recorded with a fixed code and never shown raw', async () => {
+  const fixture = await desktopFixture();
+  assert.equal(typeof fixture.processHandlers.get('uncaughtException'), 'function');
+  assert.equal(typeof fixture.processHandlers.get('unhandledRejection'), 'function');
+  fixture.processHandlers.get('uncaughtException')(Object.assign(new Error('C:\\Users\\me\\token=abc'), { code: 'EPERM' }));
+  assert.equal(fixture.diagnostics.at(-1).phase, 'main_process');
+  assert.equal(fixture.diagnostics.at(-1).code, 'EPERM');
+  assert.doesNotMatch(JSON.stringify(fixture.diagnostics), /Users|token/);
+  assert.equal(fixture.alerts.length, 0);
+});
+
+test('a long first start gets a reassuring note without changing readiness', async () => {
+  const fixture = await desktopFixture({ fakeTimers: true });
+  const slow = [...fixture.timers.values()].find(timer => timer.milliseconds === 45000);
+  assert.ok(slow);
+  slow.callback();
+  assert.equal(sentOn(fixture, 'deepsteam:startup-slow').length, 1);
+  assert.equal(stages(fixture).at(-1), 'starting');
+  const quick = await desktopFixture({ fakeTimers: true });
+  await startServices(quick);
+  assert.equal([...quick.timers.values()].some(timer => timer.milliseconds === 45000), false, 'a normal start clears the note timer');
+  assert.equal(sentOn(quick, 'deepsteam:startup-slow').length, 0);
+});
+
+function connection(body) {
+  return async (url) => {
+    assert.equal(url, 'http://127.0.0.1:3791/api/models/connection');
+    const text = JSON.stringify(body);
+    return { ok: true, headers: { get: () => String(text.length) }, text: async () => text, body: null };
+  };
+}
+
+test('with a usable model the app reopens the last learning page instead of the connection page', async () => {
+  const preferences = JSON.stringify({ version: 1, last_route: '/chat/session-7', model_ready: true });
+  const reopen = await desktopFixture({ loopbackFetch: connection({ selection: 'native', available: true }), files: { 'desktop-preferences.json': preferences } });
+  await startServices(reopen);
+  assert.equal(reopen.window.navigations[0], 'deepsteam://app/chat/session-7');
+  const home = await desktopFixture({ loopbackFetch: connection({ selection: 'current', text: { verified: true } }) });
+  await startServices(home);
+  assert.equal(home.window.navigations[0], 'deepsteam://app/chat');
+  const firstRun = await desktopFixture({ loopbackFetch: connection({ selection: 'unconfigured', selection_source: 'default' }), files: { 'desktop-preferences.json': preferences } });
+  await startServices(firstRun);
+  assert.equal(firstRun.window.navigations[0], 'deepsteam://app/connect');
+  // Offline or a slow check: the last launch's knowledge decides, no model call is made.
+  const offlineKnown = await desktopFixture({ files: { 'desktop-preferences.json': preferences } });
+  await startServices(offlineKnown);
+  assert.equal(offlineKnown.window.navigations[0], 'deepsteam://app/chat/session-7');
+});
+
+test('the last learning page is remembered, but connection and sign-in pages are not', async () => {
+  const fixture = await desktopFixture({ loopbackFetch: connection({ selection: 'native', available: true }) });
+  await startServices(fixture);
+  const contents = fixture.window.webContents;
+  contents.emit('did-navigate', {}, 'deepsteam://app/learning/reading/ws_1');
+  assert.equal(JSON.parse(fixture.files.get('desktop-preferences.json')).last_route, '/learning/reading/ws_1');
+  contents.emit('did-navigate', {}, 'deepsteam://app/connect');
+  contents.emit('did-navigate-in-page', {}, 'deepsteam://app/login', true);
+  contents.emit('did-navigate', {}, 'https://example.com/chat');
+  assert.equal(JSON.parse(fixture.files.get('desktop-preferences.json')).last_route, '/learning/reading/ws_1');
+  contents.emit('did-navigate-in-page', {}, 'deepsteam://app/chat/s9', true);
+  const saved = JSON.parse(fixture.files.get('desktop-preferences.json'));
+  assert.equal(saved.last_route, '/chat/s9');
+  assert.equal(saved.model_ready, true);
+});
+
+function closeEvent() { const event = { prevented: false, preventDefault() { event.prevented = true; } }; return event; }
+
+test('the first close asks once, remembers "keep running", and the tray menu can change it', async () => {
+  const tray = { menus: [] };
+  const fixture = await desktopFixture({ tray, closeResponse: 0 });
+  await startServices(fixture);
+  const first = closeEvent();
+  fixture.window.emit('close', first); await flush(); await flush();
+  assert.equal(first.prevented, true);
+  assert.equal(fixture.dialogs.length, 1);
+  assert.match(fixture.dialogs[0].message, /关闭窗口后/);
+  assert.equal(fixture.dialogs[0].cancelId, 2);
+  assert.equal(fixture.window.hidden, true);
+  assert.equal(JSON.parse(fixture.files.get('desktop-preferences.json')).close_action, 'tray');
+  assert.equal(fixture.quits(), 0);
+  const second = closeEvent();
+  fixture.window.emit('close', second); await flush();
+  assert.equal(second.prevented, true);
+  assert.equal(fixture.dialogs.length, 1, 'asked only once');
+  const keep = tray.menus.at(-1).find(item => item.type === 'checkbox');
+  assert.equal(keep.checked, true);
+  keep.click({ checked: false });
+  assert.equal(JSON.parse(fixture.files.get('desktop-preferences.json')).close_action, 'quit');
+  fixture.window.emit('close', closeEvent()); await flush();
+  assert.equal(fixture.quits(), 1, 'after the change a close quits and stops services');
+  fixture.app.emit('before-quit', { preventDefault() {} }); await flush();
+  assert.equal(fixture.children.at(-1).args[3], 'stop-owned');
+});
+
+test('choosing "quit" on the first close stops services, and a failed start simply quits', async () => {
+  const tray = { menus: [] };
+  const fixture = await desktopFixture({ tray, closeResponse: 1 });
+  await startServices(fixture);
+  fixture.window.emit('close', closeEvent()); await flush(); await flush();
+  assert.equal(JSON.parse(fixture.files.get('desktop-preferences.json')).close_action, 'quit');
+  assert.equal(fixture.quits(), 1);
+  fixture.app.emit('before-quit', { preventDefault() {} }); await flush();
+  assert.equal(fixture.children.at(-1).args[3], 'stop-owned');
+  const failed = await desktopFixture({ tray: { menus: [] } });
+  await startServices(failed, 1);
+  failed.window.emit('close', closeEvent()); await flush();
+  assert.equal(failed.dialogs.length, 0);
+  assert.equal(failed.quits(), 1);
+  const cancelled = await desktopFixture({ tray: { menus: [] }, closeResponse: 2 });
+  await startServices(cancelled);
+  cancelled.window.emit('close', closeEvent()); await flush(); await flush();
+  assert.equal(cancelled.window.hidden, undefined, 'Cancel keeps the window open');
+  assert.equal(cancelled.files.has('desktop-preferences.json'), false);
+});
+
+test('opening DeepSteam again while the previous window is still stopping reopens it afterwards', async () => {
+  const fixture = await desktopFixture({ argv: ['DeepSteam.exe', '--install-root=' + root, '--background'] });
+  await startServices(fixture);
+  fixture.app.emit('before-quit', { preventDefault() {} }); await flush();
+  fixture.app.emit('second-instance', {}, ['DeepSteam.exe']);
+  assert.equal(fixture.relaunches.length, 0);
+  fixture.children.at(-1).emit('exit', 0); await flush(); await flush();
+  assert.equal(fixture.relaunches.length, 1);
+  assert.deepEqual(fixture.relaunches[0].args, ['--install-root=' + root]);
+  // A quit request for this install never reopens it.
+  const quitting = await desktopFixture();
+  await startServices(quitting);
+  quitting.app.emit('before-quit', { preventDefault() {} }); await flush();
+  quitting.app.emit('second-instance', {}, ['DeepSteam.exe', '--background']);
+  quitting.children.at(-1).emit('exit', 0); await flush(); await flush();
+  assert.equal(quitting.relaunches.length, 0);
 });

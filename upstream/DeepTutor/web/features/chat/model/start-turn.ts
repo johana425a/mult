@@ -62,6 +62,9 @@ export interface StartTurnInput {
   autoRoute?: boolean | null;
   /** Run `capability` for this turn only; the session keeps its own mode. */
   capabilityOnce?: boolean;
+  /** Computer access for this turn ("full" only when every visible access
+   *  selector allows it); omitted means the server's workspace default. */
+  workspaceAccess?: "full" | "workspace";
 }
 
 export interface LegacySendMessageArguments {

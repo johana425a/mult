@@ -103,6 +103,7 @@ export class UnifiedTurnClient {
   private readonly runtime: TurnRuntimeClient;
   private connectionState: RuntimeConnectionState = "idle";
   private closeNotified = false;
+  private readonly stateListeners = new Set<(state: RuntimeConnectionState) => void>();
 
   constructor(onEvent: (event: StreamEvent) => void, onClose?: () => void) {
     this.runtime = new TurnRuntimeClient({
@@ -117,6 +118,7 @@ export class UnifiedTurnClient {
           onClose?.();
         }
         if (state === "connected") this.closeNotified = false;
+        for (const listener of [...this.stateListeners]) listener(state);
       },
     });
   }
@@ -133,8 +135,32 @@ export class UnifiedTurnClient {
     this.runtime.connect();
   }
 
-  send(message: OutboundTurnCommand): void {
-    this.runtime.send(command(message));
+  /**
+   * Queue a command. A durable command is retransmitted after a reconnect;
+   * pass `durable: false` for one the server cannot deduplicate.
+   */
+  send(message: OutboundTurnCommand, options: { durable?: boolean } = {}): void {
+    this.runtime.send(command(message), options);
+  }
+
+  /** The turn the transport currently follows, if any. */
+  get cursorTurnId(): string | null {
+    return this.runtime.cursor.turnId;
+  }
+
+  /**
+   * Observe connection states. A "connected" listener runs before queued
+   * commands are flushed, so it may still rewrite them (rewritePending).
+   */
+  onConnectionState(listener: (state: RuntimeConnectionState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  rewritePending(rewrite: (message: ClientCommand) => ClientCommand): void {
+    this.runtime.rewritePending(rewrite);
   }
 
   /** Send, and resolve with whether the server accepted the command. */

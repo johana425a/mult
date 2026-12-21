@@ -31,6 +31,34 @@ export const REPLY_NOT_DELIVERED =
 export const REPLY_SENT_AS_NEW_MESSAGE =
   "That question is no longer waiting for an answer, so this was sent as a new message.";
 
+/**
+ * Shown when composer text would have answered a terminal or desktop
+ * permission review. Only the review card's own buttons can settle it, so
+ * the text goes back into the box instead of dismissing the review.
+ */
+export const REPLY_KEPT_FOR_REVIEW =
+  "Use the buttons on the request above to answer it. Your text is kept in the box.";
+
+/**
+ * Shown when composer text was meant for a question that has just been
+ * replaced (or while a Stop is on its way). The text is not sent anywhere;
+ * it goes back into the box so the learner can answer what is shown now.
+ */
+export const REPLY_KEPT_FOR_NEWER_QUESTION =
+  "A newer question is waiting above. Your text is kept in the box so you can answer it.";
+
+/**
+ * The notice for a composer reply that was refused while its question is
+ * still waiting, or null when the question is gone (then the text is sent as
+ * a new message, see {@link REPLY_SENT_AS_NEW_MESSAGE}). `refusal` is the
+ * chat adapter's `takeReplyRefusal()`.
+ */
+export function keptReplyNotice(refusal: string | null | undefined): string | null {
+  if (refusal === "permission_review") return REPLY_KEPT_FOR_REVIEW;
+  if (refusal === "stale_card" || refusal === "stopping") return REPLY_KEPT_FOR_NEWER_QUESTION;
+  return null;
+}
+
 type MessageWithEvents = {
   events?: StreamEvent[];
 };

@@ -401,5 +401,21 @@
   "More content follows. Continue browsing before selecting.": "More content follows. Continue browsing before selecting.",
   "End of document.": "End of document.",
   "The original file stays in its current location.": "The original file stays in its current location.",
-  "More classroom settings": "More classroom settings"
+  "More classroom settings": "More classroom settings",
+  "Commands can run with your user permissions without asking. Installing extensions, starting MCP services and desktop interaction each still need your confirmation. Changes apply to new tasks.": "Commands can run with your user permissions without asking. Installing extensions, starting MCP services and desktop interaction each still need your confirmation. Changes apply to new tasks.",
+  "Agents may use other folders and drives. Click to keep them inside the workspace.": "Agents may use other folders and drives. Click to keep them inside the workspace.",
+  "File tools stay in this folder. Each command needs your approval. Click to allow other drives.": "File tools stay in this folder. Each command needs your approval. Click to allow other drives.",
+  "File tools stay in this folder. You approve each command and repair check before it runs; approved commands use your account and can reach other folders. Extensions and MCP services need Full computer.": "File tools stay in this folder. You approve each command and repair check before it runs; approved commands use your account and can reach other folders. Extensions and MCP services need Full computer.",
+  "Wait for access settings to load.": "Wait for access settings to load.",
+  "Split the task into shorter messages.": "Split the task into shorter messages.",
+  "Access changed in another window. Check the updated setting before sending again.": "Access changed in another window. Check the updated setting before sending again.",
+  "Workspace history (": "Workspace history (",
+  "Moved to ": "Moved to ",
+  "View previous sessions": "View previous sessions",
+  "Ask the agent to work with files or run commands. Check the selected access level before sending.": "Ask the agent to work with files or run commands. Check the selected access level before sending.",
+  "Read-only history. Open the new location to continue. ": "Read-only history. Open the new location to continue. ",
+  "Open new location": "Open new location",
+  "New location not available. Refresh when it is connected.": "New location not available. Refresh when it is connected.",
+  " / 24,000. Split the task or attach a file.": " / 24,000. Split the task or attach a file.",
+  "Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation.": "Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation."
 }

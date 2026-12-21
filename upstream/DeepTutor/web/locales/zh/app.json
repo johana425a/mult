@@ -4848,7 +4848,7 @@
   "common.save": "保存",
   "common.cancel": "取消",
   "common.close": "关闭",
-  "Suggestions could not be generated. Please try again.": "暂时无法生成探索方向，请重试。",
+  "Suggestions could not be generated. Please try again.": "暂时没有推荐方向。连接好模型后，再点一次即可。",
   "Assigned resources": "分配资源",
   "Resources are managed in Learning Space. Assigning them creates references; removing an assignment keeps the original resource.": "资源在学习空间统一管理。分配仅建立引用；取消分配会保留原资源。",
   "MCP services": "MCP 服务",
@@ -5685,5 +5685,12 @@
   "(none)": "（无）",
   "Download JSON": "下载 JSON",
   "Screenshot": "截图",
-  "Save locally": "保存到本地"
+  "Save locally": "保存到本地",
+  "No model is connected yet. Open Connect model, pick a provider and add its key to get started.": "还没有连接模型。到左侧「连接模型」选一个服务商、填好密钥，就能开始。",
+  "Add workspace": "添加工作区",
+  "Adding workspace…": "正在添加工作区…",
+  "Open a folder as a new workspace (Ctrl+O)": "打开一个文件夹作为新工作区（Ctrl+O）",
+  "The complete request could not be verified. Deny or skip it and request it again.": "无法核对此请求的完整内容，请拒绝或跳过后重新发起。",
+  "Use the buttons on the request above to answer it. Your text is kept in the box.": "请用上方请求卡片上的按钮作答，你输入的内容仍保留在输入框里。",
+  "A newer question is waiting above. Your text is kept in the box so you can answer it.": "上方有一个新的问题在等待回答，你输入的内容仍保留在输入框里，可以直接作答。"
 }

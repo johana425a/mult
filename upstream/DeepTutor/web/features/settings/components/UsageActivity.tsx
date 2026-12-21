@@ -4,6 +4,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { activityCalendar, type DailyUsage } from '@/lib/usage-statistics'
+import { interfaceLocale } from '@/lib/datetime'
 
 const colors = [
   'bg-[var(--muted)]',
@@ -33,15 +34,15 @@ export default function UsageActivity({
   const dayLabel = (day: DailyUsage) =>
     t('{{date}} · {{turns}} activities · {{tokens}} tokens', {
       date: day.date,
-      turns: day.turns.toLocaleString('en-US'),
-      tokens: day.tracked_turns ? day.total_tokens.toLocaleString('en-US') : '—',
+      turns: day.turns.toLocaleString(interfaceLocale()),
+      tokens: day.tracked_turns ? day.total_tokens.toLocaleString(interfaceLocale()) : '—',
     })
   const months = dates.flatMap((day, index) =>
     day.date.endsWith('-01')
       ? [
           {
             week: Math.floor((index + offset) / 7),
-            label: new Date(`${day.date}T12:00:00Z`).toLocaleDateString('en-US', {
+            label: new Date(`${day.date}T12:00:00Z`).toLocaleDateString(interfaceLocale(), {
               month: 'short',
               timeZone: 'UTC',
             }),
@@ -59,7 +60,7 @@ export default function UsageActivity({
         <span className="text-xs text-[var(--muted-foreground)]">
           {t('{{days}} active days · {{turns}} activities', {
             days: activeDays,
-            turns: turns.toLocaleString('en-US'),
+            turns: turns.toLocaleString(interfaceLocale()),
           })}
         </span>
       </div>

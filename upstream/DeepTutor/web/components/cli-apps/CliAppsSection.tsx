@@ -34,6 +34,7 @@ import {
   setCliAppEnabled,
   uninstallCliApp,
 } from "@/lib/cli-apps-api";
+import { interfaceLocale } from "@/lib/datetime";
 
 const PAGE_SIZE = 12;
 
@@ -1017,7 +1018,7 @@ function messageOf(error: unknown): string {
 function formatDay(iso: string, _zh: boolean): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString('en-US', {
+  return date.toLocaleDateString(interfaceLocale(), {
     year: "numeric",
     month: "short",
     day: "numeric",

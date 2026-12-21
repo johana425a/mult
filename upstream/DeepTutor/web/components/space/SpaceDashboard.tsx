@@ -29,6 +29,7 @@ import { listPersonas } from "@/lib/personas-api";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { listSkills } from "@/lib/skills-api";
 import { scopedUrl } from "@/lib/workspace-scope";
+import { interfaceLocale } from "@/lib/datetime";
 
 /**
  * Learning Space dashboard — the hub of `/space`.
@@ -358,7 +359,7 @@ function DashboardCard({
   const Icon = item.icon;
   const loaded = count !== undefined;
   const formatted = useMemo(
-    () => (loaded ? count.toLocaleString('en-US') : ""),
+    () => (loaded ? count.toLocaleString(interfaceLocale()) : ""),
     [loaded, count]
   );
 

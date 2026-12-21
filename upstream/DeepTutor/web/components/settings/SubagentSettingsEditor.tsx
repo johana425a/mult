@@ -23,6 +23,7 @@ import {
   type SubagentBackendConfig,
   type SubagentBackendOptions,
 } from "@/lib/subagents-api";
+import { interfaceLocale } from "@/lib/datetime";
 
 type Lang = { zh: string; en: string };
 
@@ -172,7 +173,9 @@ const KIND_FEATURES: Record<string, KindFeatures> = {
     forwardImages: true, // local paths are named in the prompt
   },
   deepseek_harness: {
-    effort: true, // SDK reasoning_effort
+    // The built-in Harness uses the model and reasoning effort chosen in chat
+    // or model settings; this page only checks the service and delegation.
+    effort: false,
     systemPrompt: true,
     permissionMode: false,
     codexSandbox: false,
@@ -387,6 +390,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
   const features = KIND_FEATURES[kind] ?? FALLBACK_FEATURES;
   const isRemote = kind === "hermes_remote";
   const isGrok = kind === "grok";
+  const isHarness = kind === "deepseek_harness";
   const permissionModes = isGrok ? GROK_PERMISSION_MODES : PERMISSION_MODES;
   const knownSlugs = useMemo(
     () => new Set((options?.models ?? []).map((m) => m.slug)),
@@ -435,7 +439,12 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       <SettingsPageHeader
         title={displayName}
         description={
-          isRemote
+          isHarness
+            ? tr({
+                zh: "内置 Harness 使用当前对话的模型和推理强度。请在模型设置或对话中调整。",
+                en: "Harness uses the model and reasoning effort selected in chat or model settings.",
+              })
+            : isRemote
             ? tr({
                 zh: `Configure the remote Hermes gateway, model, and run parameters ${PRODUCT_NAME} uses over HTTP.`,
                 en: `Configure the remote Hermes gateway, model, and run parameters ${PRODUCT_NAME} uses over HTTP.`,
@@ -467,7 +476,12 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           <SettingSection
             title={tr({ zh: "Connection & sync", en: "Connection & sync" })}
             description={
-              isRemote
+              isHarness
+                ? tr({
+                    zh: "检查内置服务是否正常运行。登录与额度请在模型设置中确认。",
+                    en: "Check whether the built-in service is running. Check sign-in and quota in model settings.",
+                  })
+                : isRemote
                 ? tr({
                     zh: "Check connectivity and authentication for the configured gateway.",
                     en: "Check connectivity and authentication for the configured gateway.",
@@ -485,12 +499,16 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           >
             <SettingRow
               title={
-                isRemote
+                isHarness
+                  ? tr({ zh: "内置服务", en: "Built-in service" })
+                  : isRemote
                   ? tr({ zh: "Gateway status", en: "Gateway status" })
                   : tr({ zh: "On this machine", en: "On this machine" })
               }
               description={
-                options.available
+                isHarness
+                  ? options.detail || options.version
+                  : options.available
                   ? options.version
                   : options.detail ||
                     tr({
@@ -512,7 +530,11 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   ) : (
                     <XCircle className="h-3.5 w-3.5" />
                   )}
-                  {options.available
+                  {isHarness
+                    ? options.available
+                      ? tr({ zh: "运行中", en: "Running" })
+                      : tr({ zh: "服务未就绪", en: "Unavailable" })
+                    : options.available
                     ? isRemote
                       ? tr({ zh: "Reachable", en: "Reachable" })
                       : tr({ zh: "Installed", en: "Installed" })
@@ -523,9 +545,13 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               }
             />
             <SettingRow
-              title={tr({ zh: "Model list", en: "Model list" })}
+              title={isHarness
+                ? tr({ zh: "重新检测", en: "Check again" })
+                : tr({ zh: "Model list", en: "Model list" })}
               description={
-                isGrok
+                isHarness
+                  ? tr({ zh: "检查服务不会发起模型请求。", en: "This check makes no inference request." })
+                  : isGrok
                   ? tr({
                       zh: "No model catalog is assumed. Enter a model supported by your Grok CLI; sync only detects the CLI again.",
                       en: "No model catalog is assumed. Enter a model supported by your Grok CLI; sync only detects the CLI again.",
@@ -645,11 +671,18 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           )}
 
           <SettingSection
-            title={tr({ zh: "Model", en: "Model" })}
-            description={tr({
-              zh: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
-              en: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
-            })}
+            title={isHarness
+              ? tr({ zh: "委托任务", en: "Delegation" })
+              : tr({ zh: "Model", en: "Model" })}
+            description={isHarness
+              ? tr({
+                  zh: "此开关只控制额外委托，不会停用主对话的 Harness 引擎。",
+                  en: "This switch controls additional delegation. The main chat keeps using Harness.",
+                })
+              : tr({
+                  zh: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
+                  en: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
+                })}
           >
             <SettingRow
               title={tr({ zh: "Enabled", en: "Enabled" })}
@@ -665,7 +698,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 />
               }
             />
-            <SettingRow
+            {!isHarness && <SettingRow
               title={tr({ zh: "Model", en: "Model" })}
               control={
                 <div className="flex w-[260px] flex-col items-end gap-2">
@@ -712,7 +745,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   )}
                 </div>
               }
-            />
+            />}
             {features.effort && (
               <SettingRow
                 title={tr({ zh: "Reasoning effort", en: "Reasoning effort" })}
@@ -965,7 +998,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 function formatTs(value: string, _zh: boolean): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString('en-US', {
+  return parsed.toLocaleString(interfaceLocale(), {
     dateStyle: "medium",
     timeStyle: "short",
   });

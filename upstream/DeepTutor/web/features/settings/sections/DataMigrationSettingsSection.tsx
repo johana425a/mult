@@ -6,6 +6,7 @@ import { Download, FolderInput, RefreshCw } from 'lucide-react'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
+import { interfaceLocale } from '@/lib/datetime'
 
 type Feature = {
   feature: string
@@ -368,7 +369,7 @@ export default function DataMigrationSettingsSection() {
               className="space-y-1 rounded-lg border border-[var(--border)] p-3 text-xs"
             >
               <p>
-                {statusLabel(row.status)} · {new Date(row.created_at).toLocaleString('en-US')}
+                {statusLabel(row.status)} · {new Date(row.created_at).toLocaleString(interfaceLocale())}
               </p>
               {row.error ? <p className="text-[var(--destructive)]">{row.error}</p> : null}
               {row.download_url ? (

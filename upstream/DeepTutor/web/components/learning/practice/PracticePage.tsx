@@ -16,6 +16,7 @@ import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { PracticeImport } from "./PracticeImport";
 import { PracticeSession } from "./PracticeSession";
 import { PracticeInsights } from "./PracticeInsights";
+import { interfaceLocale } from "@/lib/datetime";
 
 /** Shared collections and imports; both surfaces can start a manual practice session. */
 export function PracticePage({ mode = "practice" }: { mode?: "practice" | "library" }) {
@@ -198,7 +199,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
                             {" "}
                             ·{" "}
                             {t("Next review: {{date}}", {
-                              date: new Date(summary.next_due_at * 1000).toLocaleDateString('en-US'),
+                              date: new Date(summary.next_due_at * 1000).toLocaleDateString(interfaceLocale()),
                             })}
                           </>
                         )}

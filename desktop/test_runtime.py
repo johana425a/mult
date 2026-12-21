@@ -10,11 +10,26 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+try:
+    import psutil  # noqa: F401
+except ImportError:
+    # Developer machines without psutil still run these fixtures; every test
+    # replaces the psutil calls it uses.
+    import types
+    _psutil = types.ModuleType("psutil")
+    _psutil.NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+    _psutil.AccessDenied = type("AccessDenied", (Exception,), {})
+    _psutil.Process = lambda pid: (_ for _ in ()).throw(_psutil.NoSuchProcess(pid))
+    _psutil.wait_procs = lambda procs, timeout=None: ([], [])
+    _psutil.net_connections = lambda kind="inet": []
+    _psutil.STATUS_ZOMBIE = "zombie"
+    sys.modules["psutil"] = _psutil
 import desktop_runtime as runtime
 
 
 class DesktopRuntimeTests(unittest.TestCase):
     def setUp(self):
+        (runtime.ROOT / "runtime" / "temp").mkdir(parents=True, exist_ok=True)
         self.folder = tempfile.TemporaryDirectory(prefix="desktop-test-", dir=runtime.ROOT / "runtime" / "temp")
         self.state = Path(self.folder.name)
         storage = SimpleNamespace(process_root=self.state, state_root=self.state, qwen_state=self.state / "local-qwen", prepare=lambda path: path.mkdir(parents=True, exist_ok=True), child_environment=lambda: {})

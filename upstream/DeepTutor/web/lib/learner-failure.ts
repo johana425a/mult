@@ -582,7 +582,8 @@ export type LearnerNoticeKind =
   | "model_save"
   | "answer_confirm"
   | "regenerate_declined"
-  | "summary_action";
+  | "summary_action"
+  | "draft_other_workspace";
 
 const NOTICES: Record<LearnerNoticeKind, Pair> = {
   session_open: {
@@ -608,6 +609,10 @@ const NOTICES: Record<LearnerNoticeKind, Pair> = {
   summary_action: {
     zh: "这一步这次没完成，可以再点一次。",
     en: "This step didn't finish this time. Try once more.",
+  },
+  draft_other_workspace: {
+    zh: "这条消息是在另一个工作区写的，切回那个工作区就能重新发送；内容已保留。",
+    en: "This message was written in another workspace. Switch back to it to send it again; the text is kept.",
   },
 };
 

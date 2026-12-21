@@ -41,6 +41,12 @@ foreach ($script in 'patch_chat_controls.py','patch_chat_consent.py','patch_vide
 }
 ```
 
-上のコマンドは画面の変更を確認します。会話の動作は[オフラインでの確認手順](chat-control-followup.md#オフラインでの確認手順)に従って検証できます。実際のアカウント認証、有料サービス、公開ウェブ検索、オンライン動画の再生は別途確認が必要です。
+ソースからビルドした画面では、`patch_video_settings.py` と `patch_management_ui.py` は同じ動作が含まれていると判定し、ファイルを変更せずに終了コード 0 で終わります（[修正履歴](../patches/README.md)）。上のコマンドは画面の変更を確認します。
+
+### 会話の画面の修正はソースに含まれています
+
+`patch_chat_controls.py`（v1〜v10 と、チャット画面・質問カードの修正）と `patch_chat_consent.py`（端末とデスクトップの操作を許可するカード）が配布用の JavaScript に加えていた変更は、すべて DeepTutor の Web ソースに取り込みました。主な実装は `features/chat/ChatStateAdapter.tsx`、`features/chat/model/chat-controls.ts`、`lib/workspace-access-views.ts`、`lib/chat-tool-scope.ts`、`components/chat/home/permission-card.ts` にあります。ソースから新しくビルドした画面には、これらの動作が最初から含まれます。
+
+ソースからビルドした画面には目印となる文字列が含まれます。二つのスクリプトはこの文字列を見つけると何も変更せず、「既に含まれている」と表示して正常に終了します。`--check` を指定した場合も同じです。目印の一部だけが見つかった場合は、異なるソースが混在しているため処理を中止します。二つのスクリプトは、以前にインストールした r11.6 の画面を修正する場合にだけ使用します。各動作がソースから削除されていないことは `tests/test_chat_controls_source.py` と `tests/chat-controls-source.test.mjs` で確認できます。会話の動作は[オフラインでの確認手順](chat-control-followup.md#オフラインでの確認手順)に従って検証できます。実際のアカウント認証、有料サービス、公開ウェブ検索、オンライン動画の再生は別途確認が必要です。
 
 デスクトップのコードを変えた場合は Electron のアーカイブを再作成します。Python の同梱パッケージと組み込みインタープリターのコピー、Host の統合用と実行用のコピーをそれぞれ揃えてください。以前の版に戻す際はアプリを完全に終了し、変更を比較してから対象のプログラムファイルだけを復元します。教材、学習記録、認証情報、プロファイルは保持してください。

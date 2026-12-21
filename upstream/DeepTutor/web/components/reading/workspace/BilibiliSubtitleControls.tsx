@@ -1,140 +1,220 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
+import type { ReadingRefreshOptions } from "@/context/ReadingContext";
 
-async function bounded<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
+/**
+ * Bilibili account and subtitle controls of a video material.
+ *
+ * The desktop API owns every cookie; only public status reaches React. After
+ * subtitles are imported, the open material is refreshed in place through the
+ * reading provider, so the conversation, the composer draft and a streaming
+ * reply stay mounted (no page reload). Every result is checked against the
+ * material and workspace that started it, so a late answer after navigation,
+ * timeout or sign-out is dropped.
+ *
+ * Same behaviour as integration/frontend/bilibili_controls.js, which
+ * scripts/patch_video_settings.py embeds into older installed bundles.
+ */
+
+type Action = "login" | "logout" | "refresh";
+type Status = { status: string; loginOpen?: boolean; profile?: { displayName?: string; avatarUrl?: string } };
+type DesktopCall = (input?: unknown) => Promise<Status>;
+
+interface DesktopBilibili {
+  openBilibiliLogin?: DesktopCall;
+  signOutBilibili?: DesktopCall;
+  importBilibiliSubtitles?: DesktopCall;
+  bilibiliSessionStatus?: () => Promise<Status>;
+  onBilibiliSessionChanged?: (listener: () => void) => (() => void) | undefined;
+}
+
+interface ControlState {
+  workspace: string | null | undefined;
+  materialId: string;
+  deadline: number;
+  busy?: Action | "";
+  check?: object | null;
+  again?: boolean;
+  reader?: AbortController | null;
+}
+
+const METHOD = {
+  login: "openBilibiliLogin", logout: "signOutBilibili", refresh: "importBilibiliSubtitles",
+} as const satisfies Record<Action, keyof DesktopBilibili>;
+const LIMIT: Record<Action, number> = { refresh: 75000, login: 12000, logout: 30000 };
+/** Build marker: scripts/patch_video_settings.py leaves a build that carries it unchanged. */
+export const READING_CONTROLS_SOURCE = "deepsteam-reading-controls-v1";
+/** How long the controls wait for a sign-in in the Bilibili window. */
+export const BILIBILI_LOGIN_WINDOW_MS = 300000;
+
+export async function bounded<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([promise, new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("REQUEST_TIMEOUT")), milliseconds);
     })]);
-  } finally { clearTimeout(timer!); }
+  } finally { clearTimeout(timer); }
 }
 
-export function BilibiliSubtitleControls({ materialId }: { materialId: string }) {
-  const { t, i18n } = useTranslation();
+const MESSAGES: Record<string, [string, string]> = {
+  login_required: ["请先登录 B 站，再刷新字幕。", "Sign in to Bilibili to refresh subtitles."],
+  login_opened: ["请在 B 站窗口完成登录，随后会自动刷新字幕。", "Finish signing in to refresh subtitles automatically."],
+  login_closed: ["登录窗口已关闭，可重新打开。", "The sign-in window closed. You can open it again."],
+  login_timeout: ["登录确认超时，请重新打开登录窗口。", "Sign-in timed out. Reopen the sign-in window."],
+  session_mismatch: ["登录状态已变化，请重新刷新字幕。", "The session changed. Refresh subtitles again."],
+  no_track: ["本视频没有可提取的字幕。", "No caption track is available for this video."],
+  ready: ["字幕已更新。", "Subtitles updated."],
+  reopen: ["字幕已保存。请重新打开这份视频资料查看。", "Subtitles saved. Reopen the video to view them."],
+  busy: ["另一项账号或字幕操作正在进行，请稍后再试。", "Another account or subtitle operation is running. Try again shortly."],
+  denied: ["请重新打开当前视频资料。", "Reopen this video material."],
+  unavailable: ["请在 DeepSteam 桌面端打开此视频。", "Open this video in the DeepSteam desktop app."],
+  request_failed: ["连接未完成，请重试。", "The request did not complete. Please retry."],
+  signed_out: ["已退出当前 B 站账号。", "Signed out of Bilibili in DeepSteam."],
+};
+
+export function BilibiliSubtitleControls({ materialId, openMaterial }: {
+  materialId: string;
+  openMaterial: (materialId: string, options: ReadingRefreshOptions) => Promise<boolean>;
+}) {
+  const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
-  const desktop = () => (window as any).deepsteamDesktop;
-  const [busy, setBusy] = useState(false);
-  const [leaving, setLeaving] = useState(false);
-  const [status, setStatus] = useState("");
-  const [account, setAccount] = useState("checking");
-  const [profile, setProfile] = useState<{displayName?: string; avatarUrl?: string}>({});
-  const revision = useRef(0), busyRef = useRef(false), checking = useRef(false);
-  const recheck = useRef(false), awaitingLogin = useRef(false), loginStarted = useRef(0);
+  const label = (cn: string, en: string) => zh ? cn : en;
+  const [account, setAccount] = useState<Status>({ status: "checking" });
+  const [message, show] = useState("");
+  const [pending, pendingUI] = useState<Action | "">("");
+  const ref = useRef<ControlState | null>(null);
+  const desktop = typeof window === "undefined" ? undefined
+    : (window as unknown as { deepsteamDesktop?: DesktopBilibili }).deepsteamDesktop;
+  const workspaceId = activeWorkspaceId();
+  const current = (state: ControlState | null | undefined): state is ControlState => !!state && ref.current === state
+    && state.materialId === materialId && state.workspace === workspaceId && workspaceId === activeWorkspaceId();
 
-  const refresh = useCallback(async () => {
-    const importer = desktop()?.importBilibiliSubtitles;
-    if (!importer) { setStatus("unavailable"); return; }
-    if (busyRef.current) return;
-    const attempt = revision.current;
-    busyRef.current = true; setBusy(true); setStatus("");
+  async function action(kind: Action, state = ref.current) {
+    if (!current(state) || state.busy) return;
+    const method = desktop?.[METHOD[kind]];
+    if (!method) { show("unavailable"); return; }
+    state.busy = kind;
+    // Discard checks started before this click: they can describe a closed
+    // login window, or a session that has already been signed out. Ask for a
+    // fresh result when this action completes, even if no change event fires.
+    if (state.check) state.again = true;
+    state.check = null;
+    state.deadline = 0;
+    pendingUI(kind);
+    show("");
     try {
-      const result: any = await bounded(importer({ materialId, workspaceId: activeWorkspaceId() }), 75000);
-      if (attempt !== revision.current) return;
-      setStatus(result.status);
-      if (result.status === "login_required") { setAccount("signed_out"); setProfile({}); }
-      if (result.status === "ready") window.location.reload();
-    } catch { if (attempt === revision.current) setStatus("request_failed"); }
-    finally { if (attempt === revision.current) { busyRef.current = false; setBusy(false); } }
-  }, [materialId]);
-
-  const checkSession: () => Promise<void> = useCallback(async () => {
-    const check = desktop()?.bilibiliSessionStatus;
-    if (!check) { setAccount("unavailable"); return; }
-    if (checking.current) { recheck.current = true; return; }
-    checking.current = true;
-    const attempt = revision.current;
-    try {
-      const result: any = await bounded(check(), 20000);
-      if (attempt !== revision.current) return;
-      if (result.status === "signing_out") return;
-      setAccount(result.status);
-      setProfile(result.status === "signed_in" ? (result.profile || {}) : {});
-      if (result.status === "signed_in" && awaitingLogin.current) {
-        awaitingLogin.current = false; setStatus("");
-        await refresh();
+      const result = await bounded(kind === "refresh" ? method({ materialId, workspaceId }) : method(), LIMIT[kind]);
+      if (!current(state)) return;
+      if (result.status === "opened") {
+        state.deadline = Date.now() + BILIBILI_LOGIN_WINDOW_MS;
+        show("login_opened");
+      } else if (result.status === "ready") {
+        // The import is already saved. Refresh the open material in place; a
+        // stalled reader must not keep these controls disabled or apply a
+        // late response after timeout or navigation.
+        let updated = false;
+        const controller = state.reader = new AbortController();
+        try {
+          updated = await bounded(openMaterial(materialId, {
+            refreshSignal: controller.signal, isCurrent: () => current(state),
+          }), 20000);
+        } catch { /* Show the reopen hint if the reader cannot refresh. */ }
+        finally {
+          controller.abort();
+          state.reader = null;
+        }
+        if (current(state)) show(updated ? "ready" : "reopen");
+      } else {
+        if (["signed_out", "login_required"].includes(result.status)) setAccount({ status: "signed_out" });
+        show(result.status || "request_failed");
       }
-    } catch { if (attempt === revision.current) setAccount("request_failed"); }
-    finally { if (attempt === revision.current) {
-      checking.current = false;
-      if (recheck.current) { recheck.current = false; void checkSession(); }
-    } }
-  }, [refresh]);
+    } catch {
+      if (current(state)) show("request_failed");
+    } finally {
+      if (current(state)) {
+        state.busy = "";
+        pendingUI("");
+        if (state.deadline || state.again || kind === "logout") void check(state);
+      }
+    }
+  }
+
+  async function check(state: ControlState | null) {
+    if (!current(state)) return;
+    if (state.busy || state.check) { state.again = true; return; }
+    if (!desktop?.bilibiliSessionStatus) { setAccount({ status: "unavailable" }); return; }
+    state.again = false;
+    const ticket = state.check = {};
+    try {
+      const result = await bounded(desktop.bilibiliSessionStatus(), 20000);
+      if (!current(state) || ticket !== state.check || result.status === "signing_out") return;
+      setAccount(result);
+      if (!state.deadline) return;
+      if (result.status === "signed_in") {
+        state.deadline = 0;
+        await action("refresh", state);
+      } else if (result.loginOpen === false) {
+        state.deadline = 0;
+        show(result.status === "signed_out" ? "login_closed" : "request_failed");
+      }
+    } catch {
+      if (current(state) && ticket === state.check) setAccount({ status: "request_failed" });
+    } finally {
+      if (current(state) && ticket === state.check) {
+        state.check = null;
+        if (state.again) void check(state);
+      }
+    }
+  }
 
   useEffect(() => {
-    revision.current += 1;
-    busyRef.current = false; checking.current = false; recheck.current = false; awaitingLogin.current = false;
-    setBusy(false); setLeaving(false); setStatus(""); setAccount("checking"); setProfile({});
-    const changed = () => { void checkSession(); };
-    const unsubscribe = desktop()?.onBilibiliSessionChanged?.(changed);
-    window.addEventListener("focus", changed);
-    const poll = setInterval(() => {
-      if (!awaitingLogin.current) return;
-      if (Date.now() - loginStarted.current > 300000) {
-        awaitingLogin.current = false; setStatus("login_timeout"); return;
-      }
-      void checkSession();
+    const state: ControlState = ref.current = { workspace: workspaceId, materialId, deadline: 0 };
+    const update = () => void check(state);
+    show(""); pendingUI(""); setAccount({ status: "checking" });
+    const unsubscribe = desktop?.onBilibiliSessionChanged?.(update);
+    window.addEventListener("focus", update);
+    const timer = setInterval(() => {
+      if (!current(state) || !state.deadline) return;
+      if (Date.now() >= state.deadline) {
+        state.deadline = 0;
+        show("login_timeout");
+      } else update();
     }, 2500);
-    void checkSession();
-    return () => { revision.current += 1; clearInterval(poll); unsubscribe?.(); window.removeEventListener("focus", changed); };
-  }, [checkSession]);
+    update();
+    return () => {
+      ref.current = null;
+      state.reader?.abort();
+      clearInterval(timer);
+      unsubscribe?.();
+      window.removeEventListener("focus", update);
+    };
+    // The handlers check every result against ref.current, so the effect
+    // restarts only per material, workspace and reader.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [materialId, workspaceId, desktop, openMaterial]);
 
-  const login = async () => {
-    const open = desktop()?.openBilibiliLogin;
-    if (!open) { setStatus("unavailable"); return; }
-    const attempt = revision.current;
-    awaitingLogin.current = true; loginStarted.current = Date.now(); setStatus("");
-    try {
-      const result: any = await bounded(open(), 10000);
-      if (attempt !== revision.current) return;
-      if (result.status !== "opened") { awaitingLogin.current = false; setStatus(result.status); }
-      else if (awaitingLogin.current) { setStatus("login_opened"); await checkSession(); }
-    } catch { if (attempt === revision.current) { awaitingLogin.current = false; setStatus("request_failed"); } }
-  };
-
-  const logout = async () => {
-    if (leaving) return;
-    const leave = desktop()?.signOutBilibili;
-    if (!leave) { setStatus("unavailable"); return; }
-    revision.current += 1; const attempt = revision.current;
-    awaitingLogin.current = false; checking.current = false; recheck.current = false;
-    busyRef.current = false; setBusy(false); setLeaving(true); setStatus("");
-    try {
-      const result: any = await bounded(leave(), 20000);
-      if (attempt !== revision.current) return;
-      if (result.status === "signed_out") { setAccount("signed_out"); setProfile({}); setStatus("signed_out"); }
-      else setStatus("request_failed");
-    } catch { if (attempt === revision.current) setStatus("request_failed"); }
-    finally { if (attempt === revision.current) setLeaving(false); }
-  };
-
-  const messages: Record<string, [string,string]> = {
-    login_required: ["请在软件弹出的 B站窗口完成登录，再刷新字幕。", "Sign in in the Bilibili window, then refresh subtitles."],
-    login_opened: ["完成 B站登录后，将自动确认账号并刷新字幕。", "Subtitles refresh automatically after sign-in is confirmed."],
-    session_mismatch: ["账号已登录，字幕服务暂未接受当前登录状态，请重试字幕。", "Signed in; the subtitle service has not accepted this session. Retry subtitles."],
-    no_track: ["本视频未提供可提取的字幕轨道。", "This video has no extractable caption track."],
-    unavailable: ["请重新启动 DeepSteam 以连接字幕功能。", "Restart DeepSteam to reconnect subtitle controls."],
-    denied: ["请重新打开当前阅读页面。", "Reopen this reading page."],
-    request_failed: ["连接未完成，请重试；这不代表账号已退出。", "The request did not complete. Retry; this does not mean you signed out."],
-    login_timeout: ["登录确认已超时，请重新打开登录窗口。", "Sign-in confirmation timed out. Reopen the sign-in window."],
-    signed_out: ["已退出 DeepSteam 中的 B站账号。", "Signed out of Bilibili in DeepSteam."],
-  };
-  const hint = messages[status]?.[zh ? 0 : 1] || "";
-  return <div data-testid="bilibili-account-controls" className="flex flex-wrap items-center gap-2 text-[10px]" aria-live="polite">
-    {account === "signed_in" ? <>
-      <span className="inline-flex items-center gap-2" data-testid="bilibili-signed-in">
-        {profile.avatarUrl ? <img data-testid="bilibili-avatar" src={profile.avatarUrl} alt={zh ? "B站头像" : "Bilibili avatar"} width={28} height={28} referrerPolicy="no-referrer" className="rounded-full" style={{width:28,height:28,objectFit:"cover"}} /> : null}
-        <span>{profile.displayName || (zh ? "B站已登录" : "Bilibili signed in")}</span>
-      </span>
-      <button data-testid="bilibili-signout" type="button" className="text-[var(--primary)]" disabled={leaving} onClick={() => void logout()}>{leaving ? (zh ? "正在退出…" : "Signing out…") : (zh ? "退出登录" : "Sign out")}</button>
-    </> : <>
-      <button data-testid="bilibili-signin" type="button" className="shrink-0 whitespace-nowrap text-[var(--primary)]" disabled={busy || leaving} onClick={() => void login()}>{t("Sign in to Bilibili")}</button>
-      {account === "checking" && <span>{zh ? "正在确认 B站登录状态…" : "Checking Bilibili sign-in…"}</span>}
-      {account === "request_failed" && <button type="button" className="text-[var(--primary)]" onClick={() => void checkSession()}>{zh ? "登录状态确认失败，点击重试" : "Could not check sign-in. Retry"}</button>}
-    </>}
-    <button data-testid="bilibili-refresh" type="button" className="shrink-0 whitespace-nowrap text-[var(--primary)]" disabled={busy || leaving} onClick={() => void refresh()}>{busy ? t("Refreshing subtitles…") : t("Refresh Bilibili subtitles")}</button>
-    {hint && <span>{hint}</span>}
+  const status = MESSAGES[message]?.[zh ? 0 : 1] || "";
+  const button = (id: string, text: string, click: () => void, disabled = false) => (
+    <button data-testid={"bilibili-" + id} type="button" onClick={click} disabled={!!pending || disabled}
+      className="shrink-0 whitespace-nowrap text-[var(--primary)] disabled:opacity-60">{text}</button>
+  );
+  const profile = account.profile || {};
+  const signed = account.status === "signed_in";
+  return <div data-testid="bilibili-account-controls" data-deepsteam-source={READING_CONTROLS_SOURCE} aria-live="polite" className="flex flex-wrap items-center gap-2 text-xs">
+    {signed && <span data-testid="bilibili-signed-in" className="inline-flex items-center gap-2">
+      {profile.avatarUrl && <img data-testid="bilibili-avatar" src={profile.avatarUrl} referrerPolicy="no-referrer" alt="" width={28} height={28} className="rounded-full" />}
+      {profile.displayName || label("B 站已登录", "Signed in to Bilibili")}
+    </span>}
+    {signed
+      ? button("signout", pending === "logout" ? label("正在退出…", "Signing out…") : label("退出登录", "Sign out"), () => void action("logout"))
+      : button("signin", pending === "login" ? label("正在打开…", "Opening…") : message === "login_opened"
+        ? label("显示登录窗口", "Show sign-in window") : label("登录 B 站", "Sign in to Bilibili"), () => void action("login"))}
+    {account.status === "checking" && label("正在确认登录状态…", "Checking sign-in…")}
+    {account.status === "request_failed" && button("retry", label("重新检查登录状态", "Check sign-in again"), () => void check(ref.current))}
+    {button("refresh", pending === "refresh" ? label("正在刷新字幕…", "Refreshing subtitles…")
+      : label("刷新 B 站字幕", "Refresh Bilibili subtitles"), () => void action("refresh"), message === "login_opened")}
+    {status && <span>{status}</span>}
   </div>;
 }
