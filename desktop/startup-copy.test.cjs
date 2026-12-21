@@ -30,14 +30,19 @@ test('every language has the same splash, failure and shell keys, and no raw tec
   for (const language of copy.LANGUAGES) for (const key of keys) assert.equal(typeof copy.SPLASH[language][key], 'string', `${language}:${key}`);
 });
 
-test('language follows the saved app language, then the Windows language, then Chinese', () => {
+test('language follows the saved app language, then the Windows language, then English', () => {
   assert.equal(copy.detectLanguage({ saved: { language: 'en' }, system: ['ja-JP'] }), 'en');
   assert.equal(copy.detectLanguage({ saved: { language: 'zh' }, system: ['ja-JP'] }), 'zh');
   assert.equal(copy.detectLanguage({ saved: null, system: ['ja-JP', 'en-US'] }), 'ja');
   assert.equal(copy.detectLanguage({ saved: { language: 'fr' }, system: ['fr-FR', 'zh-Hans-CN'] }), 'zh');
   assert.equal(copy.detectLanguage({ system: ['en-GB'] }), 'en');
-  assert.equal(copy.detectLanguage({ system: ['de-DE'] }), 'zh');
-  assert.equal(copy.detectLanguage(), 'zh');
+  assert.equal(copy.detectLanguage({ system: ['de-DE'] }), 'en');
+  assert.equal(copy.detectLanguage(), 'en');
+  assert.equal(copy.detectLanguage({ fallback: 'zh' }), 'zh');
+  assert.equal(copy.detectLanguage({ fallback: 'unknown' }), 'en');
+  assert.equal(copy.splashCopy('unknown'), copy.splashCopy('en'));
+  assert.equal(copy.shellCopy('unknown'), copy.shellCopy('en'));
+  assert.deepEqual(copy.describeFailure({}, 'unknown'), copy.describeFailure({}, 'en'));
 });
 
 test('each failure kind gives a title, a cause and one concrete fix in all three languages', () => {
@@ -188,6 +193,8 @@ function fakeStartupPage({ appPage = false } = {}) {
 
 test('the startup page shows a specific, calm explanation with retry and copy details', async () => {
   const page = fakeStartupPage();
+  page.send('deepsteam:startup-copy', { language: 'zh', ...copy.splashCopy('zh') });
+  assert.equal(page.document.documentElement.lang, 'zh');
   assert.equal(page.element('startup-copy').hidden, true);
   page.send('deepsteam:startup-status', 'error-services');
   page.send('deepsteam:startup-failure', copy.describeFailure({ reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder: 'node.exe', holder_kind: 'other' }] }, 'zh'));

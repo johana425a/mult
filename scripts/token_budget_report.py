@@ -1,7 +1,7 @@
 """Report per-turn context-budget segments from chat history.
 
 Usage:
-  python scripts/token_budget_report.py --workspace "D:\\path\\to\\workspace"
+  python scripts/token_budget_report.py --workspace ./workspaces/sample
 
 The agent loop stores ``context_budget`` in a turn's ``result`` metadata.
 This script reads it without touching the database and prints a small JSON

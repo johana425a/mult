@@ -61,7 +61,8 @@ def environment() -> dict[str, str]:
         # The bundled local renderer supports the upstream video workflow.
         # This flag is compiled into the browser app as well as set at launch.
         "NEXT_PUBLIC_ENABLE_VIDEO_EXPORT": "true",
-        "NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE": "zh",
+        "NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE": os.environ.get(
+            "NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE", os.environ.get("DEEPSTEAM_DEFAULT_LANGUAGE", "en")),
         "NODE_OPTIONS": "--max-old-space-size=8192",
         "LOG_LEVEL": "warn",
         # This desktop application intentionally calls its own loopback model.
@@ -180,6 +181,8 @@ def build() -> dict:
     if owned_process():
         raise RuntimeError("Stop this OpenMAIC service before rebuilding")
     env = environment()
+    env.update({"npm_config_registry": "https://registry.npmjs.org/",
+                "COREPACK_NPM_REGISTRY": "https://registry.npmjs.org/"})
     packages = ['mathml2omml', 'pptxgenjs', '@openmaic/dsl', '@openmaic/generation',
                 '@openmaic/storage', '@openmaic/importer', '@openmaic/renderer', '@openmaic/editor']
     for name in packages:

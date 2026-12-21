@@ -1,4 +1,4 @@
-/** Host registry-response probing for the plugin installation dialog. */
+/** Optional official npm connectivity check for Remote clients. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -13,18 +13,18 @@ declare module '@deepseek-ai/cordis' {
 
 /** Registry-probe deadline and process-local cache policy. */
 export interface Config {
-  /** Whether the dialog can compare the public npm registries. */
+  /** Enable the npm registry connectivity check. */
   registryProbeEnabled: boolean
-  /** Deadline for the parallel HTTPS probes, including response cleanup. */
+  /** Deadline for the HTTPS check, including response cleanup. */
   registryProbeTimeoutMs: number
-  /** Lifetime of a winning registry or unavailable result. */
+  /** Lifetime of the cached response or unavailable result. */
   registryProbeCacheTtlMs: number
 }
 
-/** Compares public registry responses on the Host; the Client owns the initial selection. */
+/** Check the official npm registry without changing a client's selection. */
 export default class PluginRegistryProbe extends TypertRemoteService {
   static Config: z<Partial<Config>, Config> = z.object({
-    registryProbeEnabled: z.boolean().default(true),
+    registryProbeEnabled: z.boolean().default(false),
     registryProbeTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(1500),
     registryProbeCacheTtlMs: z.natural().default(300000),
   })
@@ -42,9 +42,8 @@ export default class PluginRegistryProbe extends TypertRemoteService {
   }
 
   /**
-   * Race npm and npmmirror HTTPS ping responses through the Host's fetch proxy.
-   * Concurrent readers share a probe; a winner cancels and awaits the other request.
-   * @returns the first registry with a successful response, or null when disabled or neither responds successfully; results are cached.
+   * Check npm through the Host's fetch proxy. Concurrent readers share the request.
+   * @returns the official npm URL on success, or null when disabled or unavailable.
    * @throws rejects when the service has been unloaded.
    */
   @Remote
@@ -57,28 +56,15 @@ export default class PluginRegistryProbe extends TypertRemoteService {
   }
 
   private async probe(): Promise<string | null> {
-    const finished = new AbortController()
-    const signal = AbortSignal.any([this.lifetime.signal, finished.signal, AbortSignal.timeout(this.config.registryProbeTimeoutMs)])
-    const requests = ['https://registry.npmjs.org/-/ping', 'https://registry.npmmirror.com/-/ping'].map(async endpoint => ({
-      registry: new URL('/', endpoint).href,
-      response: await fetch(endpoint, { signal, redirect: 'error' }),
-    }))
-    const successful = requests.map(async (request) => {
-      const { registry, response } = await request
-      if (!response.ok) throw new Error(`Registry ping returned HTTP ${response.status}`)
-      return registry
-    })
+    const registryUrl = 'https://registry.npmjs.org/'
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.config.registryProbeTimeoutMs)])
     let registry: string | null
     try {
-      registry = await Promise.any(successful)
-    } catch (_unavailableRegistries) {
+      const response = await fetch(registryUrl + '-/ping', { signal, redirect: 'error' })
+      await response.body?.cancel()
+      registry = response.ok ? registryUrl : null
+    } catch (_unavailableRegistry) {
       registry = null
-    } finally {
-      finished.abort()
-      const responses = await Promise.allSettled(requests)
-      await Promise.allSettled(responses.map(async (result) => {
-        if (result.status === 'fulfilled') await result.value.response.body?.cancel()
-      }))
     }
     if (!this.lifetime.signal.aborted) this.cached = { registry, expiresAt: Date.now() + this.config.registryProbeCacheTtlMs }
     return registry

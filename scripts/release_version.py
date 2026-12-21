@@ -6,9 +6,7 @@ LOCAL-BUILD-INFO.json, PACKAGE-STATUS.json and DISTRIBUTION-INFO.json is
 synchronized from it, never edited independently.
 
 Examples:
-    python scripts/release_version.py --set 2026.11.14-r11.6.9-settings \
-        --package-dir ./DeepSteam-r11.6-settings-x64 \
-        --installed-dir ./DeepSteam
+    python scripts/release_version.py --set 2026.11.14-r11.6.9-settings --package-dir ./package --installed-dir ./installation
     python scripts/release_version.py --check --package-dir ... --installed-dir ...
     python scripts/release_version.py --next
 """

@@ -2,7 +2,7 @@
 """Read-only health check for a DeepSteam learning workspace.
 
 Usage:
-    python scripts/workspace_doctor.py --workspace "D:\\path\\to\\workspace"
+    python scripts/workspace_doctor.py --workspace ./workspaces/sample
     python scripts/workspace_doctor.py --workspace ... --json
 
 It opens chat_history.db and mastery.sqlite3 with mode=ro, never writes, and

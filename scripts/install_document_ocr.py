@@ -1,6 +1,6 @@
 """Stage pinned official OCR wheels for the portable Python; no live install.
 
-Only creates D-drive developer staging/download/report files. Existing runtime
+Only creates project-local staging, download and report files. Existing runtime
 dependencies are never overwritten. The root deployer consumes the exact
 source/target/SHA manifest after offline synthetic acceptance succeeds.
 """
@@ -72,8 +72,8 @@ def read_official(url: str, maximum: int) -> bytes:
 
 
 def prepare() -> dict:
-    if ROOT.drive.lower() != "d:":
-        raise ValueError("This local staging operation requires the D-drive project")
+    for target in (STAGE, DOWNLOADS, REPORT):
+        safe_path(ROOT, target.relative_to(ROOT).as_posix())
     downloads = []
     for name, version, filename in PINNED:
         metadata_url = f"https://pypi.org/pypi/{name}/{version}/json"
@@ -121,10 +121,10 @@ def prepare() -> dict:
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(content)
                 target = "runtime/python/Lib/site-packages/" + info.filename
-                files[target] = {"source": str(destination), "target": target, "bytes": len(content), "sha256": digest}
+                files[target] = {"source": destination.relative_to(ROOT).as_posix(), "target": target, "bytes": len(content), "sha256": digest}
         print(f"verified {item['name']}=={item['version']}", flush=True)
     # All copied metadata and bundled licenses are retained with their wheels.
-    report = {"schema": "deepsteam-document-ocr-dependencies-v1", "status": "staged-not-deployed", "python": "CPython 3.13 win_amd64", "stage": str(STAGE), "download_bytes": download_bytes, "expanded_bytes": sum(item["bytes"] for item in files.values()), "wheels": downloads, "files": sorted(files.values(), key=lambda x: x["target"]), "preserves_existing_dependencies": ["numpy", "six", "PyYAML", "Pillow", "tqdm", "requests", "packaging", "colorama"], "offline_acceptance": "pending"}
+    report = {"schema": "deepsteam-document-ocr-dependencies-v1", "status": "staged-not-deployed", "python": "CPython 3.13 win_amd64", "stage": STAGE.relative_to(ROOT).as_posix(), "download_bytes": download_bytes, "expanded_bytes": sum(item["bytes"] for item in files.values()), "wheels": downloads, "files": sorted(files.values(), key=lambda x: x["target"]), "preserves_existing_dependencies": ["numpy", "six", "PyYAML", "Pillow", "tqdm", "requests", "packaging", "colorama"], "offline_acceptance": "pending"}
     REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"report": str(REPORT), "manifest_sha256": sha(REPORT.read_bytes()), "download_bytes": download_bytes, "expanded_bytes": report["expanded_bytes"], "files": len(files)}
 
@@ -134,7 +134,7 @@ def verify() -> dict:
         raise ValueError("Verify with the portable CPython 3.13 in isolated mode")
     manifest = json.loads(REPORT.read_text(encoding="utf-8"))
     for item in manifest["files"]:
-        source = Path(item["source"])
+        source = ROOT / item["source"]
         source.resolve().relative_to(STAGE.resolve())
         if source.stat().st_size != item["bytes"] or sha(source.read_bytes()) != item["sha256"]:
             raise ValueError("Staged OCR dependency changed")
@@ -157,7 +157,10 @@ def verify() -> dict:
     from PIL import Image, ImageDraw, ImageFont
     import pymupdf
     from rapidocr.utils.download_file import DownloadFile
-    font_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/segoeui.ttf"
+    windows_dir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if not windows_dir:
+        raise ValueError("Synthetic scan acceptance requires a Windows system directory")
+    font_path = Path(windows_dir) / "Fonts/segoeui.ttf"
     if not font_path.is_file():
         raise ValueError("Synthetic scan acceptance requires the system UI font")
     font = ImageFont.truetype(str(font_path), 46)
@@ -170,7 +173,7 @@ def verify() -> dict:
 
     with tempfile.TemporaryDirectory(prefix="ocr-offline-fixture-", dir=STAGE.parent) as temp:
         folder = Path(temp)
-        samples = [("science", "Cell biology mitochondria provide energy", ["Cell biology", "mitochondria"]), ("general", "Local document reading works", ["Local", "reading"]), ("blank", "", [])]
+        samples = [("science", "Light waves carry energy", ["Light waves", "energy"]), ("general", "Local document reading works", ["Local", "reading"]), ("blank", "", [])]
         for label, sample, terms in samples:
             image = Image.new("RGB", (1200, 400), "white")
             ImageDraw.Draw(image).text((60, 100), sample, font=font, fill="black")
@@ -201,10 +204,10 @@ def verify() -> dict:
     acceptance = {"kind": "deepsteam-document-ocr-offline-acceptance", "passed": True, "fixtures_only": True, "python_isolated": True, "python_version": sys.version.split()[0], "dependency_plan_sha256": dependency_plan_hash, "reader_sha256": sha((ROOT / "scripts/workspace_document_reader.py").read_bytes()), "network_attempts": 0, "results": results, "requirements_satisfied": dependency_checks, "deployed": False}
     path = ROOT / "reports/workspace-document-ocr-acceptance.json"
     path.write_text(json.dumps(acceptance, ensure_ascii=False, indent=2), encoding="utf-8")
-    manifest["offline_acceptance"] = {"passed": True, "report": str(path), "sha256": sha(path.read_bytes()), "dependency_plan_sha256": dependency_plan_hash}
+    manifest["offline_acceptance"] = {"passed": True, "report": path.relative_to(ROOT).as_posix(), "sha256": sha(path.read_bytes()), "dependency_plan_sha256": dependency_plan_hash}
     REPORT.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     source = ROOT / "scripts/workspace_document_reader.py"
-    source_receipt = {"schema": "deepsteam-workspace-document-reader-files-v1", "source_files": [{"source": str(source), "target": "scripts/workspace_document_reader.py", "bytes": source.stat().st_size, "sha256": sha(source.read_bytes())}], "dependency_manifest": str(REPORT), "dependency_manifest_sha256": sha(REPORT.read_bytes()), "offline_acceptance": manifest["offline_acceptance"]}
+    source_receipt = {"schema": "deepsteam-workspace-document-reader-files-v1", "source_files": [{"source": source.relative_to(ROOT).as_posix(), "target": "scripts/workspace_document_reader.py", "bytes": source.stat().st_size, "sha256": sha(source.read_bytes())}], "dependency_manifest": REPORT.relative_to(ROOT).as_posix(), "dependency_manifest_sha256": sha(REPORT.read_bytes()), "offline_acceptance": manifest["offline_acceptance"]}
     source_receipt_path = ROOT / "reports/workspace-documents-reader-files.json"
     source_receipt_path.write_text(json.dumps(source_receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"report": str(path), "sha256": sha(path.read_bytes()), "dependency_manifest_sha256": sha(REPORT.read_bytes()), "source_receipt": str(source_receipt_path), "results": results, "network_attempts": 0}

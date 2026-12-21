@@ -64,7 +64,7 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
     return rpc('/api/harness/internal/surface-tools/invoke', body, signal);
   } });
 const { ctx } = host;
-const metadata = { version: '0.2.1-alpha.2', locale: 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 };
+const metadata = { version: '0.2.1-alpha.2', locale: Intl.DateTimeFormat().resolvedOptions().locale, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 };
 let closing = false;
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
 async function bodyOf(req) {

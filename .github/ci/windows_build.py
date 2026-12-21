@@ -41,6 +41,10 @@ def log(message: str) -> None:
     print(f'[{time.monotonic() - STAMP:7.1f}s] {message}', flush=True)
 
 
+def release_language() -> str:
+    return json.loads((SOURCE / 'RELEASE-IDENTITY.json').read_text('utf-8-sig'))['default_language']
+
+
 def lp(path: Path) -> str:
     value = str(Path(path).absolute())
     return value if value.startswith('\\\\?\\') or os.name != 'nt' else '\\\\?\\' + value
@@ -315,6 +319,7 @@ def node_env(node: Path, base: dict | None = None) -> dict:
     env.setdefault('npm_config_audit', 'false')
     env.setdefault('npm_config_fund', 'false')
     env['npm_config_registry'] = 'https://registry.npmjs.org/'
+    env['COREPACK_NPM_REGISTRY'] = env['npm_config_registry']
     return env
 
 
@@ -393,7 +398,7 @@ def cmd_web(args) -> None:
         raise SystemExit('Expected one Next BUILD_ID in the frontend output, found %d' % len(next_ids))
     receipt = {'component': 'frontend', 'source': before, 'source_after': after, 'exit_code': 0,
                'build_id': next_ids[0].read_text('utf-8').strip(), 'native_build_id': build_id,
-               'default_language': 'zh', 'elapsed_seconds': round(time.monotonic() - started, 1),
+               'default_language': release_language(), 'elapsed_seconds': round(time.monotonic() - started, 1),
                'builder': 'scripts/deeptutor_frontend_build.py (CI)', 'generated_entry_modification': policy,
                'output_roots': ['runtime/native-frontends/' + build_id + '/']}
     write_json(workspace / 'ci-receipts' / 'frontend.json', receipt)
@@ -461,7 +466,7 @@ def cmd_classroom(args) -> None:
         str(SOURCE / 'scripts')], cwd=SOURCE, env=env, text=True)
     build_env = json.loads(dumped.strip().splitlines()[-1])
     build_env['PATH'] = env['PATH']
-    for key in ('COREPACK_HOME', 'COREPACK_ENABLE_DOWNLOAD_PROMPT', 'DEEPSTEAM_NODE', 'npm_config_registry'):
+    for key in ('COREPACK_HOME', 'COREPACK_ENABLE_DOWNLOAD_PROMPT', 'COREPACK_NPM_REGISTRY', 'DEEPSTEAM_NODE', 'npm_config_registry'):
         build_env[key] = env[key]
     started = time.monotonic()
     run([pnpm, 'run', 'build'], cwd=openmaic, env=build_env)
@@ -499,7 +504,7 @@ def cmd_classroom(args) -> None:
     recorded.parent.rmdir()
     build_id = (target / '.next' / 'BUILD_ID').read_text('utf-8').strip()
     receipt = {'component': 'classroom', 'source': before, 'source_after': after, 'exit_code': 0,
-               'build_id': build_id, 'default_language': 'zh',
+               'build_id': build_id, 'default_language': release_language(),
                'elapsed_seconds': round(time.monotonic() - started, 1),
                'builder': 'pnpm run build with scripts/openmaic_runtime.py environment (CI)',
                'sharp_native_libs': sharp, 'generated_entry_modification': policy,

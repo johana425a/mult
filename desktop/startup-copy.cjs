@@ -158,14 +158,14 @@ function normalizeLanguage(value) {
 // The language the learner chose in the app wins (interface.json, en/zh).
 // Before any choice exists, follow the Windows display language, which is
 // also how a first run greets a Japanese, Chinese or English desktop.
-function detectLanguage({ saved, system = [], fallback = 'zh' } = {}) {
+function detectLanguage({ saved, system = [], fallback = 'en' } = {}) {
   const chosen = saved && typeof saved === 'object' ? normalizeLanguage(saved.language) : null;
   if (chosen) return chosen;
   for (const item of Array.isArray(system) ? system : []) {
     const value = normalizeLanguage(item);
     if (value) return value;
   }
-  return LANGUAGES.includes(fallback) ? fallback : 'zh';
+  return LANGUAGES.includes(fallback) ? fallback : 'en';
 }
 
 function fill(template, values) {
@@ -182,7 +182,7 @@ const FAILURE_KINDS = new Set(['port_in_use', 'service_exited', 'service_start_f
 
 // report is already validated by the main process. Returns plain strings only.
 function describeFailure(report, language) {
-  const lang = LANGUAGES.includes(language) ? language : 'zh';
+  const lang = LANGUAGES.includes(language) ? language : 'en';
   const copy = FAILURES[lang];
   const reason = FAILURE_KINDS.has(report?.reason) ? report.reason : 'unknown';
   const services = Array.isArray(report?.services) ? report.services : [];
@@ -204,11 +204,11 @@ function describeFailure(report, language) {
 }
 
 function splashCopy(language) {
-  return SPLASH[LANGUAGES.includes(language) ? language : 'zh'];
+  return SPLASH[LANGUAGES.includes(language) ? language : 'en'];
 }
 
 function shellCopy(language) {
-  return SHELL[LANGUAGES.includes(language) ? language : 'zh'];
+  return SHELL[LANGUAGES.includes(language) ? language : 'en'];
 }
 
 module.exports = { LANGUAGES, SERVICE_NAMES, SPLASH, FAILURES, SHELL, normalizeLanguage, detectLanguage, describeFailure, splashCopy, shellCopy };

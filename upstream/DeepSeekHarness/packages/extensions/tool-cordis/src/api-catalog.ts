@@ -1753,14 +1753,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'pluginRegistryProbe',
-    summary: 'Compares public registry responses on the Host; the Client owns the initial selection.',
-    description: 'Compares public registry responses on the Host; the Client owns the initial selection.',
+    summary: 'Check the official npm registry without changing a client\'s selection.',
+    description: 'Check the official npm registry without changing a client\'s selection.',
     methods: [
       {
         signature: '@Remote async fastest(): Promise<string | null>',
-        description: 'Race npm and npmmirror HTTPS ping responses through the Host\'s fetch proxy. Concurrent readers share a probe; a winner cancels and awaits the other request.',
+        description: 'Check npm through the Host\'s fetch proxy. Concurrent readers share the request.',
         parameters: [],
-        returns: 'the first registry with a successful response, or null when disabled or neither responds successfully; results are cached.',
+        returns: 'the official npm URL on success, or null when disabled or unavailable.',
         throws: ['rejects when the service has been unloaded.'],
       },
     ],

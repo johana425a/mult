@@ -1,8 +1,10 @@
 param(
-    [string]$AppRoot = "."
+    [string]$AppRoot = $env:DEEPSTEAM_HOME
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($AppRoot)) { $AppRoot = Join-Path $PSScriptRoot '..' }
+$AppRoot = (Resolve-Path -LiteralPath $AppRoot).ProviderPath
 $python = Join-Path $AppRoot 'runtime\python\python.exe'
 $portalRuntime = Join-Path $AppRoot 'scripts\portal_runtime.py'
 $harnessRuntime = Join-Path $AppRoot 'scripts\harness_runtime.py'

@@ -115,16 +115,25 @@ def bootstrap() -> dict:
     return {"python": "3.13.15", "source": PYTHON_URL, "sha256": PYTHON_SHA}
 
 
-def pip_command(*args: str) -> None:
+def pip_command(action: str, *args: str) -> None:
     # Build tooling is outside the product; only its target is copied to the release.
     builder = Path(os.environ.get("DEEPSTEAM_BUILD_PYTHON", sys.executable))
     if not builder.exists():
         builder = Path(sys.executable)
-    environment = os.environ.copy()
-    environment.update({"PIP_CACHE_DIR": str(DOWNLOADS / "pip-cache"), "TEMP": str(DOWNLOADS / "temp"),
+    # --isolated still reads global/site pip configuration. Disable those files
+    # and inherited package options for this command and any nested builds.
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
+    if os.environ.get("PIP_PROXY"):
+        environment.setdefault("HTTPS_PROXY", os.environ["PIP_PROXY"])
+    if os.environ.get("PIP_CERT"):
+        environment.setdefault("REQUESTS_CA_BUNDLE", os.environ["PIP_CERT"])
+    client_cert = ["--client-cert", os.environ["PIP_CLIENT_CERT"]] if os.environ.get("PIP_CLIENT_CERT") else []
+    environment.update({"PIP_CONFIG_FILE": os.devnull, "TEMP": str(DOWNLOADS / "temp"),
                         "TMP": str(DOWNLOADS / "temp"), "PYTHONNOUSERSITE": "1"})
     (DOWNLOADS / "temp").mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(builder), "-m", "pip", *args], check=True, env=environment)
+    subprocess.run([str(builder), "-I", "-B", "-m", "pip", "--isolated", action,
+                    "--index-url", "https://pypi.org/simple", "--cache-dir", str(DOWNLOADS / "pip-cache"),
+                    *client_cert, *args], check=True, env=environment)
 
 
 def resolve() -> None:

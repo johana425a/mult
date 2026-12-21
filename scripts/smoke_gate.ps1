@@ -1,19 +1,22 @@
 # Fast pre-commit gate. Does not build or install the 1.5 GB package.
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_gate.ps1
-#   powershell ... -File scripts\smoke_gate.ps1 -WithFrontend
+#   powershell ... -File scripts\smoke_gate.ps1 -AppRoot .\installation -WithFrontend -WebRoot .\frontend
 param(
-    [switch]$WithFrontend
+    [switch]$WithFrontend,
+    [string]$AppRoot = $env:DEEPSTEAM_HOME,
+    [string]$WebRoot
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$app = '.'
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+if ([string]::IsNullOrWhiteSpace($AppRoot)) { $AppRoot = $repo }
+$app = (Resolve-Path -LiteralPath $AppRoot).ProviderPath
 $python = Join-Path $app 'runtime\python\python.exe'
 $node = Join-Path $app 'runtime\node\node.exe'
-$web = './upstream/DeepTutor/web'
+if ([string]::IsNullOrWhiteSpace($WebRoot)) { $WebRoot = Join-Path $repo 'upstream\DeepTutor\web' }
 
-if (-not (Test-Path $python)) { throw "missing python: $python" }
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "missing python: $python (specify -AppRoot)" }
 
 $changed = @(
     'upstream\DeepTutor\deeptutor\capabilities\mastery\tools.py',
@@ -31,7 +34,7 @@ Write-Host '1/5 py_compile'
 $files = @()
 foreach ($rel in $changed) {
     $path = Join-Path $repo $rel
-    if (Test-Path $path) { $files += $path }
+    if (Test-Path -LiteralPath $path -PathType Leaf) { $files += $path }
 }
 if ($files.Count -eq 0) { throw 'no backend files found' }
 & $python -m py_compile @files
@@ -63,10 +66,11 @@ if ($apiUp) {
 
 Write-Host '5/5 optional frontend checks'
 if ($WithFrontend) {
-    if (-not (Test-Path (Join-Path $web 'node_modules\vitest\vitest.mjs'))) {
-        throw 'vitest not installed in _ui/src/web'
+    $web = (Resolve-Path -LiteralPath $WebRoot).ProviderPath
+    if (-not (Test-Path -LiteralPath (Join-Path $web 'node_modules\vitest\vitest.mjs') -PathType Leaf)) {
+        throw "vitest not installed in $web (specify -WebRoot)"
     }
-    Push-Location $web
+    Push-Location -LiteralPath $web
     try {
         & $node 'node_modules\vitest\vitest.mjs' run tests\mastery-review-start.spec.ts tests\mastery-explain.spec.ts
         if ($LASTEXITCODE -ne 0) { throw 'vitest failed' }

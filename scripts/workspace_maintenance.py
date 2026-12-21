@@ -2,8 +2,8 @@
 """Read-only health sweep for one or many DeepSteam workspaces.
 
 Examples:
-    python scripts/workspace_maintenance.py --root "D:\\learning"
-    python scripts/workspace_maintenance.py --workspace "D:\\learning\\biology"
+    python scripts/workspace_maintenance.py --root ./workspaces
+    python scripts/workspace_maintenance.py --workspace ./workspaces/sample
     python scripts/workspace_maintenance.py --root ... --fix --yes
 
 Default is read-only. `--fix` performs only the narrow, reversible repairs
@@ -109,7 +109,7 @@ def main() -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--workspace")
     target.add_argument("--root")
-    parser.add_argument("--out", default=r"./reports/private")
+    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "reports/private/workspace-health")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--fix", action="store_true", help="apply only safe auto-fixes")
     parser.add_argument("--yes", action="store_true", help="confirm --fix")
@@ -139,7 +139,7 @@ def main() -> int:
         reports.append(report)
 
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir = Path(args.out)
+    out_dir = args.out.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"workspace-health-{stamp}.json"
     md_path = out_dir / f"workspace-health-{stamp}.md"

@@ -6,7 +6,8 @@
   "modifications": [
     "DeepSteam integration and English-only presentation",
     "English startup defaults and runtime regional settings",
-    "Publication excludes multilingual documentation and development fixtures"
+    "Publication excludes multilingual documentation and development fixtures",
+    "Official npm and Hugging Face defaults, explicit alternative sources and Node downloads from nodejs.org"
   ],
   "source_integrity": "Verify the public file manifest. This modified tree is not byte-identical to the upstream commit."
 }

@@ -43,6 +43,7 @@ def configure_environment():
         if name.startswith(("DEEPTUTOR_", "AUTH_", "CORS_", "POCKETBASE_", "LLM_", "EMBEDDING_")) or name.endswith("_API_KEY") or name in {"OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "BACKEND_PORT", "FRONTEND_PORT", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_API_BASE_EXTERNAL", "NEXT_PUBLIC_AUTH_ENABLED", "PUBLIC_API_BASE", "DISABLE_SSL_VERIFY"}:
             os.environ.pop(name, None)
     os.environ.update(STORAGE.child_environment())
+    language = "zh" if os.environ.get("DEEPSTEAM_DEFAULT_LANGUAGE") == "zh" else "en"
     os.environ.update({
         "DEEPTUTOR_HOME": str(HOME), "DEEPTUTOR_WORKSPACE_ROOT": str(CONTENT),
         "DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS": str(CONTENT),
@@ -53,8 +54,8 @@ def configure_environment():
         "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
         "DEEPSTEAM_HARNESS_CORE": "1",
-        "DEEPSTEAM_DEFAULT_LANGUAGE": "zh",
-        "NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE": "zh",
+        "DEEPSTEAM_DEFAULT_LANGUAGE": language,
+        "NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE": os.environ.get("NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE", language),
         "TEMP": str(STORAGE.deeptutor_temporary), "TMP": str(STORAGE.deeptutor_temporary),
     })
     os.environ["PATH"] = str(NODE) + os.pathsep + os.environ.get("PATH", "")
@@ -117,9 +118,18 @@ def bootstrap_dependencies():
     import venv
     target = ROOT / "runtime" / "deeptutor-venv"
     venv.EnvBuilder(with_pip=True).create(target)
+    # Keep workstation pip sources out of the bootstrap and its build workers.
+    # --isolated alone still allows global and per-venv configuration files.
+    environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
+    environment["PIP_CONFIG_FILE"] = os.devnull
+    if os.environ.get("PIP_PROXY"):
+        environment.setdefault("HTTPS_PROXY", os.environ["PIP_PROXY"])
+    if os.environ.get("PIP_CERT"):
+        environment.setdefault("REQUESTS_CA_BUNDLE", os.environ["PIP_CERT"])
+    client_cert = ["--client-cert", os.environ["PIP_CLIENT_CERT"]] if os.environ.get("PIP_CLIENT_CERT") else []
     subprocess.run([str(target / "Scripts" / "python.exe"), "-I", "-B", "-m", "pip", "--isolated", "install",
-                    "--index-url", "https://pypi.org/simple", "deeptutor==1.6.14",
-                    "-r", str(ROOT / "requirements-demo.txt")], check=True)
+                    "--index-url", "https://pypi.org/simple", *client_cert, "deeptutor==1.6.14",
+                    "-r", str(ROOT / "requirements-demo.txt")], check=True, env=environment)
     report = {"source": "https://pypi.org/simple", "package": "deeptutor==1.6.14",
               "destination": str(target), "personal_home_content_or_credentials_copied": False}
     (ROOT / "reports").mkdir(exist_ok=True)

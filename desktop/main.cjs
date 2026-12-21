@@ -56,7 +56,7 @@ if (root) {
   }
 }
 const preferences = createPreferences({ fs, folder: stateRoot ? path.join(stateRoot, 'runtime', 'desktop-profile') : path.join(os.tmpdir(), 'deepsteam-unavailable') });
-let language = 'zh';
+let language = 'en';
 
 let window = null;
 let closing = false;
