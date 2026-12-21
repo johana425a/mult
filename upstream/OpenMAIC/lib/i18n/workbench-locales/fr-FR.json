@@ -47,6 +47,7 @@
   },
   "skill": {
     "listFailed": "Impossible de charger la liste des skills",
+    "contentLoadFailed": "Impossible de charger le contenu complet de la compétence",
     "settings": {
       "menuLabel": "Paramètres des skills",
       "title": "Paramètres des skills",
@@ -82,16 +83,22 @@
       "stage-dsl": "Structure du document de classe",
       "deep-interactive": "Interactif approfondi",
       "deep-research": "Recherche approfondie",
+      "fact-check": "Vérification des faits",
+      "feynman-learning": "Méthode Feynman",
       "k12-core-literacy-planning": "Conception pédagogique par compétences clés",
+      "learning-to-learn": "Apprendre à apprendre",
       "lecture-style": "Cours magistral",
       "page-clone": "Clonage de page",
       "pptx-import": "Import PPT",
       "pro-editing": "Édition professionnelle",
       "slide-craft": "Design de page",
       "slide-dsl": "Modèle de données de page",
+      "social-emotional-learning": "Apprentissage socio-émotionnel (SEL)",
+      "spiral-curriculum": "Conception de curriculum en spirale",
       "stage-design": "Conception de classe",
       "style-clone": "Clonage de style",
       "teacher-style-clone": "Style de l'enseignant",
+      "understanding-by-design": "Understanding by Design (UbD)",
       "vocational": "Formation professionnelle",
       "workshop-style": "Atelier interactif"
     }

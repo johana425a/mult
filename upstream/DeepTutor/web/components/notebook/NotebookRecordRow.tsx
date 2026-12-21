@@ -318,7 +318,7 @@ export default function NotebookRecordRow({
               )}
               {record.type !== "chat" && record.user_query && (
                 <p className="mb-2.5 text-[12px] text-[var(--muted-foreground)]">
-                  <span className="font-medium">{t("Query:")}</span>{" "}
+                  <span className="font-medium">{t("Query:", { nsSeparator: false })}</span>{" "}
                   {record.user_query}
                 </p>
               )}

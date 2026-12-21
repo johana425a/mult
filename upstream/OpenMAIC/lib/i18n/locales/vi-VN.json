@@ -67,6 +67,16 @@
     "video": "Xuất video",
     "videoDesc": "Dự án Hyperframes độc lập (kết xuất ra MP4)",
     "videoNoScenes": "Không có cảnh nào để xuất.",
+    "videoScope": "Cảnh cần xuất",
+    "videoAllScenes": "Tất cả cảnh",
+    "videoCurrentScene": "Cảnh hiện tại",
+    "videoCancel": "Hủy kết xuất",
+    "videoCancelling": "Đang dừng kết xuất…",
+    "videoCancelled": "Đã hủy kết xuất. Lớp học vẫn được giữ nguyên.",
+    "videoCancelFailed": "Không thể xác nhận đã dừng. Hãy mở lại hộp thoại để kết nối lại và thử lại.",
+    "videoResuming": "Đang kết nối lại với tác vụ video hiện có…",
+    "videoDownloadAgain": "Tải xuống video đã hoàn tất",
+    "videoFrameCount": "Số khung hình đã ghi: {{count}}",
     "videoCompiling": "Đang biên dịch dòng thời gian video…",
     "videoRendering": "Đang kết xuất slide và thu thập tài nguyên…",
     "videoPackaging": "Đang đóng gói dự án video…",
@@ -171,8 +181,8 @@
       "emptyHint": "Bấm phát để bắt đầu bài giảng",
       "pageLabel": "Trang {{n}}",
       "currentPage": "Hiện tại",
-      "jumpToLine": "Nhảy tới dòng này",
-      "jumpUnavailable": "Dòng này không nhảy tới được"
+      "jumpToLine": "Chuyển đến dòng này",
+      "jumpUnavailable": "Không thể chuyển đến dòng này"
     },
     "badge": {
       "qa": "HỎI ĐÁP",
@@ -230,6 +240,10 @@
     "stopListening": "Dừng ghi âm"
   },
   "stage": {
+    "endClassroom": "Kết thúc lớp học",
+    "endingClassroom": "Đang kết thúc lớp học…",
+    "endClassroomHint": "Lưu tiến độ và rời lớp học này",
+    "returnToDeepSteam": "Quay lại không gian làm việc DeepSteam",
     "currentScene": "Cảnh hiện tại",
     "generating": "Đang tạo…",
     "paused": "Đã tạm dừng",
@@ -735,7 +749,7 @@
     "autoPlayOff": "Dừng tự động phát",
     "speed": "Tốc độ",
     "previousLine": "Dòng trước",
-    "nextLine": "Dòng sau",
+    "nextLine": "Dòng tiếp theo",
     "lineProgress": "Dòng {{current}} / {{total}}",
     "voiceInput": "Nhập bằng giọng nói",
     "voiceInputDisabled": "Đã tắt nhập bằng giọng nói",
