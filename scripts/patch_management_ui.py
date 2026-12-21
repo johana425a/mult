@@ -2,6 +2,12 @@
 
 Run with the bundled Python. Rebuilds replace only marked sections. Each marker
 includes the previous output hash so concurrent changes are never overwritten.
+
+The controls are part of the web source (components/education/AccessLevelControl,
+DesktopControls and HarnessWorkspaceAgent). A frontend built from that source
+carries SOURCE_MARKERS; for such a build this script changes nothing and exits 0
+("already included"), with or without --check. Only an older installed bundle,
+identified by its pinned chunk names, is patched.
 """
 import argparse
 import hashlib
@@ -16,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "integration/frontend"
 SHARED = "2516-3b2c4df6d76ef08e.js"
 PAGE = "app/(workspace)/workspace-agent/page-c625e2751b094ba2.js"
+# Emitted by components/education/DesktopControls.tsx (AccessLevelControl and
+# the workspace agent form). Both must be present somewhere in the build.
+SOURCE_MARKERS = ("deepsteam-desktop-controls-v1", "deepsteam-workspace-agent-v1")
 
 
 def read(name):
@@ -26,7 +35,8 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:20]
 
 
-def transform(text, shared):
+def plan(shared):
+    """Anchor -> replacement for one entry point (shared chat bundle or workspace page)."""
     require, react, jsx, modal = ("r", "s", "n", "i") if shared else ("s", "n", "r", "o")
     changes = {}
 
@@ -146,6 +156,12 @@ function W(){
             'dsText("Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation.",'
             '"终端命令使用你的系统账户权限。整机模式下可直接执行。截屏和操作鼠标、键盘需另行确认。")')
 
+    return changes
+
+
+def transform(text, shared):
+    changes = plan(shared)
+
     def original(match):
         key, old_digest, block = match.groups()
         if key not in changes or digest(block) != old_digest:
@@ -171,14 +187,41 @@ function W(){
     return text
 
 
-def main():
+def source_build_includes(chunks):
+    """True when every source marker appears in some chunk of this build."""
+    missing = set(SOURCE_MARKERS)
+    for path in sorted(Path(chunks).rglob("*.js")):
+        if not missing:
+            break
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        missing = {marker for marker in missing if marker not in text}
+    return not missing
+
+
+def frontend_chunks(root=ROOT):
+    runtime = root / "runtime"
+    frontend = json.loads((runtime / "native-frontend.json").read_text(encoding="utf-8-sig"))["root"]
+    candidates = [(root / frontend / name / "static/chunks") for name in (".next-contest", ".next-contest-native", ".next")]
+    chunks = next((path for path in candidates if path.is_dir()), candidates[0]).resolve(strict=True)
+    chunks.relative_to((runtime / "native-frontends").resolve(strict=True))
+    return chunks
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check",action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     runtime = ROOT / "runtime"
-    root = json.loads((runtime / "native-frontend.json").read_text(encoding="utf-8-sig"))["root"]
-    chunks = (ROOT / root / ".next-contest/static/chunks").resolve(strict=True)
-    chunks.relative_to((runtime / "native-frontends").resolve(strict=True))
+    chunks = frontend_chunks(ROOT)
+    if source_build_includes(chunks):
+        print("Management controls already included in this build")
+        return 0
+    if not all((chunks / name).is_file() for name in (SHARED, PAGE)):
+        raise SystemExit("Unexpected frontend build: neither the source controls nor the pinned bundle were found. "
+                         "Rebuild the frontend from source.")
     pending=[]
     for name in (SHARED,PAGE):
         path=(chunks / name).resolve(strict=True)
@@ -209,7 +252,8 @@ def main():
         finally:
             staged.unlink(missing_ok=True)
         print("Installed",path.name)
+    return 0
 
 
 if __name__=="__main__":
-    main()
+    raise SystemExit(main())

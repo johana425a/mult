@@ -3,6 +3,11 @@
 The distribution ships only a subset of the TypeScript tree. These replacements
 are bound to its compiled ChatStateAdapterProvider and fail closed on drift.
 Run with --check to verify an already patched installation without writing.
+
+Every behaviour below (layers v1..v10, the page and message-list layers and
+the consent card) is now part of the web source; see SOURCE_MARKERS. A build
+made from that source is recognised and left untouched ("already included"),
+in both modes. This script only serves old installed r11.6 bundles.
 """
 
 from __future__ import annotations
@@ -25,6 +30,16 @@ BASELINE = "8f21652542ac26664191008ac3fed99622217c6a39be303656f118af155baae6"
 MARKER = "/* DeepSteam chat controls v1 */"
 V1_SHA256 = "53a3c50a47f26455fe4bf09453bc9c9adaa28a898b02f49a67aa2e945669347b"
 V2_MARKER = "/* DeepSteam chat controls v2 */"
+
+# Stamped by the ported source (upstream/DeepTutor/web):
+#   features/chat/model/chat-controls.ts  CHAT_CONTROLS_SOURCE_MARKER (adapter, v1..v10)
+#   lib/chat-tool-scope.ts                CHAT_PAGE_SOURCE_MARKER (page and reply layers)
+#   components/chat/home/permission-card.ts  PERMISSION_CARD_SOURCE_MARKER
+#     (question receipt layer and the consent card)
+SOURCE_MARKER = "DeepSteam chat controls in source v1"
+PAGE_SOURCE_MARKER = "DeepSteam chat page controls in source v1"
+CONSENT_SOURCE_MARKER = "DeepSteam chat consent in source v1"
+SOURCE_MARKERS = (SOURCE_MARKER, PAGE_SOURCE_MARKER, CONSENT_SOURCE_MARKER)
 
 # Inside eR, r is the React state reference, s dispatches, l owns the clients,
 # c/g hold temporarily displaced answers and f owns in-flight submissions.
@@ -642,6 +657,8 @@ V10_CHANGES = [
 ]
 
 def transform(text: str) -> str:
+    if SOURCE_MARKER in text:
+        return text
     if V10_MARKER in text:
         for old, new in reversed(V10_CHANGES):
             text = replace_once(text, new, old)
@@ -738,6 +755,8 @@ REPLY_CHANGES = [
 
 
 def transform_page(text: str) -> str:
+    if PAGE_SOURCE_MARKER in text:
+        return text
     if REPLY_MARKER in text:
         for old, new in reversed(REPLY_CHANGES):
             text = replace_once(text, new, old)
@@ -774,6 +793,8 @@ CARD_CHANGES = [
 
 
 def transform_messages(text: str) -> str:
+    if CONSENT_SOURCE_MARKER in text:
+        return text
     # Validate the original pinned bundle before layering the permission UI.
     # Resolve the sibling installer even when Python runs in isolated mode.
     import runpy
@@ -789,18 +810,59 @@ def transform_messages(text: str) -> str:
     return consent["patch"](text)
 
 
-def active_chunk(name: str = CHUNK) -> Path:
+def chunk_directory() -> Path:
     runtime = ROOT / "runtime"
     manifest = json.loads((runtime / "native-frontend.json").read_text(encoding="utf-8-sig"))
-    path = (ROOT / manifest["root"] / ".next-contest/static/chunks" / name).resolve(strict=True)
-    path.relative_to((runtime / "native-frontends").resolve(strict=True))
+    chunks = (ROOT / manifest["root"] / ".next-contest/static/chunks").resolve(strict=True)
+    chunks.relative_to((runtime / "native-frontends").resolve(strict=True))
+    return chunks
+
+
+def active_chunk(name: str = CHUNK) -> Path:
+    path = (chunk_directory() / name).resolve(strict=True)
+    path.relative_to((ROOT / "runtime" / "native-frontends").resolve(strict=True))
     return path
+
+
+def missing_source_markers(chunks: Path) -> list[str]:
+    """Source markers no chunk of this build contains (all of them for r11.6).
+
+    Chunk names change with every build, so every chunk is searched.
+    """
+    missing = {marker.encode("utf-8"): marker for marker in SOURCE_MARKERS}
+    for chunk in sorted(chunks.rglob("*.js")):
+        if not missing:
+            break
+        try:
+            data = chunk.read_bytes()
+        except OSError:
+            continue
+        for marker in [m for m in missing if m in data]:
+            del missing[marker]
+    return list(missing.values())
+
+
+def source_build_status(chunks: Path) -> str:
+    """Classify the build: 'source' when all behaviour is built in, 'bundle'
+    for an old bundle to patch, 'partial' for a mixed build that neither path
+    can vouch for."""
+    missing = missing_source_markers(chunks)
+    if not missing:
+        return "source"
+    return "bundle" if len(missing) == len(SOURCE_MARKERS) else "partial"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    status = source_build_status(chunk_directory())
+    if status == "source":
+        print("Chat controls are already included in this build (from source).")
+        return
+    if status == "partial":
+        raise SystemExit("This build contains only part of the chat controls from source. "
+                         "Rebuild the web app from one source tree.")
     changes = []
     for name, repair in ((CHUNK, transform), (CHAT_PAGE, transform_page), (MESSAGE_LIST, transform_messages)):
         path = active_chunk(name)

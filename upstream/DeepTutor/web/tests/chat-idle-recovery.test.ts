@@ -108,7 +108,14 @@ test("the loader vets the stored status and skips subscribing to a stale turn", 
   // socket for a turn we just judged dead would wait for events that can
   // never arrive. The dispatched status starts from the verdict (it is
   // only overridden when an unsent submission is restored, #1594).
-  assert.match(adapter, /const loadedStatus = resolveLoadedRunStatus\(/);
+  // A turn the server still lists (or a parked question) is believed
+  // whatever its timestamp; only an unlisted `running` row is vetted
+  // (chat-controls listedTurnStatus, formerly bundle patch v1).
+  assert.match(adapter, /const listedStatus = listedTurnStatus\(\{/);
+  assert.match(
+    adapter,
+    /const loadedStatus: SessionRuntimeStatus = listedStatus === "running"[\s\S]{0,160}: resolveLoadedRunStatus\(/,
+  );
   assert.match(adapter, /let restoredStatus = loadedStatus;/);
   assert.match(adapter, /status: restoredStatus,/);
   assert.match(
@@ -118,9 +125,10 @@ test("the loader vets the stored status and skips subscribing to a stale turn", 
   assert.match(adapter, /if \(activeTurnId && loadedStatus === "running"\)/);
   // The parked (waiting_input) resubscribe is gated the same way: only an
   // actively parked turn opens a socket for its stream.
+  // A parked turn is recognised by its listed status as well as the row's.
   assert.match(
     adapter,
-    /else if \(activeTurnId && String\(session\.status \|\| ""\) === "waiting_input"\)/,
+    /else if \(activeTurnId && \(listedStatus === "waiting_input" \|\|\s+String\(session\.status \|\| ""\) === "waiting_input"\)\)/,
   );
 
   // And a row with nothing in it is not a message. One such row used to be

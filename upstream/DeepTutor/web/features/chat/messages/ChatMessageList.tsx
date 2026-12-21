@@ -715,6 +715,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          waiting_version?: number;
+          waiting_turn_id?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**
@@ -826,6 +828,8 @@ export const AssistantMessage = memo(function AssistantMessage({
     (reply: {
       text?: string;
       answers?: Array<{ questionId: string; text: string }>;
+      waiting_version?: number;
+      waiting_turn_id?: string;
     }) => (onSubmitUserReply ? onSubmitUserReply(reply) : false),
     [onSubmitUserReply],
   );
@@ -2167,6 +2171,8 @@ export const ChatMessageList = memo(function ChatMessageList({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          waiting_version?: number;
+          waiting_turn_id?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**

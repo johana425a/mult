@@ -7,6 +7,7 @@ import type {
   ReadingLibraryMaterial,
   ReadingSourceKind,
 } from "@/lib/reading-workspace-api";
+import { interfaceLocale } from "@/lib/datetime";
 
 /**
  * i18n key for a material's kind. Explicit keys rather than translating the
@@ -107,13 +108,13 @@ export function materialDetail(material: ReadingLibraryMaterial): string {
 export function relativeDate(timestamp: number, _locale: string): string {
   if (!timestamp) return "";
   const seconds = Math.round((timestamp * 1000 - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat('en-US', { numeric: "auto" });
+  const formatter = new Intl.RelativeTimeFormat(interfaceLocale(), { numeric: "auto" });
   const abs = Math.abs(seconds);
   if (abs < 3600) return formatter.format(Math.round(seconds / 60), "minute");
   if (abs < 86_400) return formatter.format(Math.round(seconds / 3600), "hour");
   if (abs < 2_592_000)
     return formatter.format(Math.round(seconds / 86_400), "day");
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(interfaceLocale(), {
     month: "short",
     day: "numeric",
     year: "numeric",

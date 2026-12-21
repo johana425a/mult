@@ -26,6 +26,7 @@ import {
   formatKnowledgeTimestamp,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
+import { interfaceLocale } from "@/lib/datetime";
 
 /**
  * Devices paired to a connected MarginNote 4 library.
@@ -132,10 +133,10 @@ export default function KbMarginNoteDevicesSection({
 
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
           <Field label={t("Synced objects")}>
-            {status ? status.objects.toLocaleString('en-US') : "—"}
+            {status ? status.objects.toLocaleString(interfaceLocale()) : "—"}
           </Field>
           <Field label={t("Active devices")}>
-            {devices ? active.length.toLocaleString('en-US') : "—"}
+            {devices ? active.length.toLocaleString(interfaceLocale()) : "—"}
           </Field>
         </dl>
       </section>

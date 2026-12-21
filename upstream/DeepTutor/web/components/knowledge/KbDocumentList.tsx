@@ -27,6 +27,7 @@ import {
   type KnowledgeBaseFile,
 } from "@/features/knowledge/api/files";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
+import { interfaceLocale } from "@/lib/datetime";
 
 interface KbDocumentListProps {
   kbName: string;
@@ -594,5 +595,5 @@ function formatRelative(unixSeconds: number): string {
     return `${Math.floor(diff / (60 * 60_000))}h ago`;
   if (diff < 30 * 24 * 60 * 60_000)
     return `${Math.floor(diff / (24 * 60 * 60_000))}d ago`;
-  return new Date(ts).toLocaleDateString('en-US');
+  return new Date(ts).toLocaleDateString(interfaceLocale());
 }

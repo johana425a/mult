@@ -5,6 +5,7 @@ ContextVars. Historical messages are read-only context, never replayed actions.
 """
 from __future__ import annotations
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -1315,15 +1316,21 @@ async def run_pipeline(pipeline, context, stream):
             else:
                 details = [(record['id'] + ':' + q['id'], prefix + q['detail']) for q in batch if q.get('detail')]
             card_id = record['id'] + ':' + str(start)
+            # Only this server-generated card may keep a permission id and
+            # carry the host_permission marker (ADR 0017); a model's own
+            # ask_user call with such an id is renamed to an ordinary one.
+            from deeptutor.tools.host_permission import host_permission_card
+            host_card = host_permission_card(permission_card) if permission_card else contextlib.nullcontext()
             try:
-                await _invoke(entry, 'ask_user', {'questions':[
-                    {'id':permission_card or q['id'],
-                     'prompt':permission['prompt'] if permission else q.get('question') or q.get('prompt'),
-                     'header':q.get('header'), 'options':q.get('options', []),
-                     'multi_select':bool(q.get('multiSelect')), 'allow_free_text':permission_card is None} for q in batch]},
-                    card_id, capture=captured, question_details=details,
-                    review={'question_id': permission_card, 'detail': batch[0]['detail']}
-                    if permission and batch[0]['id'] == 'terminal_permission' and permission['bound'] else None)
+                with host_card:
+                    await _invoke(entry, 'ask_user', {'questions':[
+                        {'id':permission_card or q['id'],
+                         'prompt':permission['prompt'] if permission else q.get('question') or q.get('prompt'),
+                         'header':q.get('header'), 'options':q.get('options', []),
+                         'multi_select':bool(q.get('multiSelect')), 'allow_free_text':permission_card is None} for q in batch]},
+                        card_id, capture=captured, question_details=details,
+                        review={'question_id': permission_card, 'detail': batch[0]['detail']}
+                        if permission and batch[0]['id'] == 'terminal_permission' and permission['bound'] else None)
             except asyncio.CancelledError as exc:
                 # Another Harness view settled this card. Retire only its UI
                 # marker, without inserting an answer into the transcript.

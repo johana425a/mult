@@ -32,6 +32,21 @@ const transport = vi.hoisted(() => {
     }
 
     setResumeState(): void {}
+    // Connection-state hooks of the real client (chat controls in source).
+
+    onConnectionState(): () => void {
+
+      return () => undefined;
+
+    }
+
+    get cursorTurnId(): string | null {
+
+      return null;
+
+    }
+
+    rewritePending(): void {}
 
     emit(event: MockEvent): void { this.onEvent(event); }
 

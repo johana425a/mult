@@ -5685,5 +5685,12 @@
   "(none)": "(none)",
   "Download JSON": "Download JSON",
   "Screenshot": "Screenshot",
-  "Save locally": "Save locally"
+  "Save locally": "Save locally",
+  "No model is connected yet. Open Connect model, pick a provider and add its key to get started.": "No model is connected yet. Open Connect model, pick a provider and add its key to get started.",
+  "Add workspace": "Add workspace",
+  "Adding workspace…": "Adding workspace…",
+  "Open a folder as a new workspace (Ctrl+O)": "Open a folder as a new workspace (Ctrl+O)",
+  "The complete request could not be verified. Deny or skip it and request it again.": "The complete request could not be verified. Deny or skip it and request it again.",
+  "Use the buttons on the request above to answer it. Your text is kept in the box.": "Use the buttons on the request above to answer it. Your text is kept in the box.",
+  "A newer question is waiting above. Your text is kept in the box so you can answer it.": "A newer question is waiting above. Your text is kept in the box so you can answer it."
 }

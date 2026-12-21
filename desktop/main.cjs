@@ -1,11 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, session, net, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, session, net, Tray, Menu, nativeImage, clipboard } = require('electron');
 const { Buffer } = require('node:buffer');
 const { spawn } = require('node:child_process');
 const tcp = require('node:net');
 const fs = require('node:fs');
-const { createHash } = require('node:crypto');
+const os = require('node:os');
+const { createHash, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
@@ -14,33 +15,48 @@ const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('.
 const { createBilibiliBridge } = require('./bilibili.cjs');
 const { createEmbeddedMediaBridge } = require('./embedded-media.cjs');
 const { createUiToken, publishUiToken } = require('./ui-token.cjs');
+const startupCopy = require('./startup-copy.cjs');
+const { readReport, supportText } = require('./startup-report.cjs');
+const { createPreferences, modelUsable, chooseStartRoute, safeRoute } = require('./desktop-preferences.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
+// Nothing before the first window may throw: a raw Electron error box is the
+// worst first impression. Problems found here are shown on the calm startup
+// screen instead, with a retry (a relaunch) and copyable details.
+let bootProblem = null;
 function resolveRoot() {
   const requested = process.argv.find((item) => item.startsWith('--install-root='));
   const candidates = [requested && requested.slice('--install-root='.length), path.resolve(__dirname, '..'), path.resolve(__dirname, '..', '..', '..', '..')];
-  return candidates.find((candidate) => candidate && fs.existsSync(path.join(candidate, 'scripts', 'desktop_runtime.py')));
+  return candidates.find((candidate) => { try { return candidate && fs.existsSync(path.join(candidate, 'scripts', 'desktop_runtime.py')); } catch { return false; } });
 }
-const root = resolveRoot();
-if (!root) throw new Error('DeepSteam installation could not be located.');
+const root = resolveRoot() || null;
+if (!root) bootProblem = { reason: 'boot_install', services: [] };
 const startInBackground = process.argv.includes('--background');
-const pythonCandidates = [path.join(root, 'runtime', 'python', 'python.exe'), path.join(root, 'runtime', 'portal-venv', 'Scripts', 'python.exe')];
-const python = pythonCandidates.find((candidate) => fs.existsSync(candidate));
-if (!python) throw new Error('DeepSteam Python runtime is missing.');
+const pythonCandidates = root ? [path.join(root, 'runtime', 'python', 'python.exe'), path.join(root, 'runtime', 'portal-venv', 'Scripts', 'python.exe')] : [];
+const python = pythonCandidates.find((candidate) => { try { return fs.existsSync(candidate); } catch { return false; } });
+if (root && !python) bootProblem = { reason: 'missing_runtime', file: 'runtime/python/python.exe', services: [] };
 // This product owns its Electron session, never another browser profile.
-const storageFile = path.join(root, 'deepsteam-storage.json');
 let stateRoot = root;
-try { stateRoot = JSON.parse(fs.readFileSync(storageFile, 'utf8').replace(/^\uFEFF/, '')).state_root || root; } catch {}
-for (const directory of [path.join(stateRoot, 'runtime', 'desktop-profile'), path.join(stateRoot, 'cache', 'desktop-session'), path.join(stateRoot, 'cache', 'desktop-browser'), path.join(stateRoot, 'cache', 'desktop-temp'), path.join(stateRoot, 'cache', 'desktop-crash'), path.join(stateRoot, 'logs', 'desktop')]) fs.mkdirSync(directory, { recursive: true });
-app.setPath('userData', path.join(stateRoot, 'runtime', 'desktop-profile'));
-app.setPath('sessionData', path.join(stateRoot, 'cache', 'desktop-session'));
-app.setPath('temp', path.join(stateRoot, 'cache', 'desktop-temp'));
-app.setPath('crashDumps', path.join(stateRoot, 'cache', 'desktop-crash'));
-app.setAppLogsPath(path.join(stateRoot, 'logs', 'desktop'));
-process.env.TEMP = path.join(stateRoot, 'cache', 'desktop-temp');
-process.env.TMP = process.env.TEMP;
-app.commandLine.appendSwitch('disk-cache-dir', path.join(stateRoot, 'cache', 'desktop-browser'));
+if (root) {
+  try { stateRoot = JSON.parse(fs.readFileSync(path.join(root, 'deepsteam-storage.json'), 'utf8').replace(/^\uFEFF/, '')).state_root || root; } catch {}
+  try {
+    for (const directory of [path.join(stateRoot, 'runtime', 'desktop-profile'), path.join(stateRoot, 'cache', 'desktop-session'), path.join(stateRoot, 'cache', 'desktop-browser'), path.join(stateRoot, 'cache', 'desktop-temp'), path.join(stateRoot, 'cache', 'desktop-crash'), path.join(stateRoot, 'logs', 'desktop')]) fs.mkdirSync(directory, { recursive: true });
+    app.setPath('userData', path.join(stateRoot, 'runtime', 'desktop-profile'));
+    app.setPath('sessionData', path.join(stateRoot, 'cache', 'desktop-session'));
+    app.setPath('temp', path.join(stateRoot, 'cache', 'desktop-temp'));
+    app.setPath('crashDumps', path.join(stateRoot, 'cache', 'desktop-crash'));
+    app.setAppLogsPath(path.join(stateRoot, 'logs', 'desktop'));
+    process.env.TEMP = path.join(stateRoot, 'cache', 'desktop-temp');
+    process.env.TMP = process.env.TEMP;
+    app.commandLine.appendSwitch('disk-cache-dir', path.join(stateRoot, 'cache', 'desktop-browser'));
+  } catch {
+    // A missing data drive or a read-only folder: explain it, never crash.
+    bootProblem = bootProblem || { reason: 'boot_storage', services: [] };
+  }
+}
+const preferences = createPreferences({ fs, folder: stateRoot ? path.join(stateRoot, 'runtime', 'desktop-profile') : path.join(os.tmpdir(), 'deepsteam-unavailable') });
+let language = 'zh';
 
 let window = null;
 let closing = false;
@@ -63,7 +79,7 @@ const workspaceDirectoryGrants = new Map();
 const claim = `${process.pid}-${Date.now()}`;
 const startupFile = path.join(__dirname, 'starting.html');
 const startupURL = pathToFileURL(startupFile).href;
-const projectLogs = path.join(stateRoot, 'logs');
+const projectLogs = stateRoot ? path.join(stateRoot, 'logs') : null;
 function recordCaptionEvent(event, details = {}) {
   // Fixed diagnostic labels only; never log credentials, URLs or caption text.
   const entry = { at: new Date().toISOString(), event, ...details };
@@ -106,14 +122,26 @@ function createTray() {
   // DeepSteam 2026-10-15: brand icon file; the drawn bitmap stays as a fallback.
   const fileIcon = nativeImage.createFromPath(path.join(__dirname, 'tray.png'));
   tray = new Tray(fileIcon.isEmpty() ? nativeImage.createFromBitmap(pixels, { width: size, height: size }) : fileIcon);
-  tray.setToolTip('DeepSteam · 后台任务继续运行');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 DeepSteam', click: showMainWindow },
-    { type: 'separator' },
-    { label: '退出并暂停', click: requestQuit },
-  ]));
   tray.on('double-click', showMainWindow);
   tray.on('click', showMainWindow);
+  refreshTrayMenu();
+}
+
+// The tray menu also changes what closing the window does (see the close
+// prompt in makeWindow); the same choice is stored for the next launch.
+function refreshTrayMenu() {
+  if (!tray || !Menu) return;
+  const words = startupCopy.shellCopy(language);
+  try {
+    tray.setToolTip(words.trayTooltip);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: words.trayOpen, click: showMainWindow },
+      { label: words.trayKeep, type: 'checkbox', checked: preferences.read().close_action === 'tray',
+        click: (item) => { preferences.write({ close_action: item?.checked ? 'tray' : 'quit' }); refreshTrayMenu(); } },
+      { type: 'separator' },
+      { label: words.trayQuit, click: requestQuit },
+    ]));
+  } catch {}
 }
 
 function failureCode(error) {
@@ -123,7 +151,7 @@ function failureCode(error) {
 
 function recordStartupFailure(phase, error, port = null) {
   // Never persist stderr, arbitrary error messages, URLs, or stack traces.
-  if (!['service_start', 'page_open', 'owned_cleanup', 'asset_cache', 'video_observer', 'ui_token'].includes(phase)) return;
+  if (!['service_start', 'page_open', 'owned_cleanup', 'asset_cache', 'video_observer', 'ui_token', 'boot', 'main_process'].includes(phase)) return;
   const entry = { timestamp: new Date().toISOString(), phase, port: port === 3792 ? port : null, code: failureCode(error) };
   try { fs.appendFileSync(path.join(projectLogs, 'desktop', 'startup-events.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8'); } catch {}
 }
@@ -209,14 +237,30 @@ async function frontendCacheVersion() {
   return 'desktop-static-v3-' + hash.digest('hex');
 }
 
+// Each service start gets a fresh attempt id; desktop_runtime.py writes the
+// structured result (codes, services, ports; never log text or secrets) to
+// logs/desktop/startup-report.json and the window reads back only its own.
+function readStartupReport(attempt) {
+  if (!projectLogs || !attempt) return null;
+  try { return readReport(JSON.parse(fs.readFileSync(path.join(projectLogs, 'desktop', 'startup-report.json'), 'utf8')), { claim, attempt }); }
+  catch { return null; }
+}
+
 function runLifecycle(action) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.endsWith('_API_KEY') || ['ANTHROPIC_AUTH_TOKEN', 'OPENAI_BASE_URL'].includes(key)) delete env[key];
-    const child = spawn(python, ['-I', '-B', path.join(root, 'scripts', 'desktop_runtime.py'), action, '--claim', claim], { cwd: root, env, windowsHide: true, stdio: 'ignore' });
+    const attempt = action === 'stop-owned' ? null : randomBytes(8).toString('hex');
+    const args = ['-I', '-B', path.join(root, 'scripts', 'desktop_runtime.py'), action, '--claim', claim];
+    if (attempt) args.push('--attempt', attempt);
+    const child = spawn(python, args, { cwd: root, env, windowsHide: true, stdio: 'ignore' });
     lifecycle = child;
     child.once('error', (error) => { if (lifecycle === child) lifecycle = null; reject(error); });
-    child.once('exit', (code) => { if (lifecycle === child) lifecycle = null; code === 0 ? resolve() : reject(Object.assign(new Error('Local service lifecycle failed.'), { code: Number.isInteger(code) ? `EXIT_${code}` : 'PROCESS_INTERRUPTED' })); });
+    child.once('exit', (code) => {
+      if (lifecycle === child) lifecycle = null;
+      if (code === 0) { resolve(); return; }
+      reject(Object.assign(new Error('Local service lifecycle failed.'), { code: Number.isInteger(code) ? `EXIT_${code}` : 'PROCESS_INTERRUPTED', report: readStartupReport(attempt) }));
+    });
   });
 }
 
@@ -306,10 +350,9 @@ function fadeInFrontend(contents) {
   setTimeout(() => contents.removeListener('dom-ready', onReady), 15000);
 }
 
-function loadHomepage() {
+function loadHomepage(target = 'deepsteam://app/connect') {
   const activeWindow = window;
   const contents = activeWindow.webContents;
-  const target = 'deepsteam://app/connect';
   return new Promise((resolve, reject) => {
     let settled = false;
     let aborted = false;
@@ -377,25 +420,92 @@ function loadHomepage() {
   });
 }
 
+// The learner sees a calm explanation: what failed, the likely cause and one
+// concrete fix, in their language. The raw error never leaves this process.
+let lastFailure = null;
+function failureReport(stage, error) {
+  if (error?.report && !error.report.ok) return error.report;
+  if (stage === 'error-page') return { reason: 'page', services: [] };
+  if (stage === 'error-cleanup') return { reason: 'cleanup', services: [] };
+  if (stage === 'error-boot') return bootProblem || { reason: 'boot_install', services: [] };
+  return { reason: 'unknown', services: [] };
+}
+function sendStartupFailure() {
+  if (!lastFailure || !window || window.isDestroyed() || window.webContents.getURL() !== startupURL) return;
+  try { window.webContents.send('deepsteam:startup-failure', startupCopy.describeFailure(lastFailure.report, language)); } catch {}
+}
+function sendStartupCopy() {
+  if (!window || window.isDestroyed() || window.webContents.getURL() !== startupURL) return;
+  try { window.webContents.send('deepsteam:startup-copy', { language, ...startupCopy.splashCopy(language) }); } catch {}
+}
+
 async function showStartupFailure(stage, phase, error, port = null) {
   recordStartupFailure(phase, error, port);
+  clearStartupSlowTimer();
+  const visibleStage = stage === 'error-boot' ? 'error-services' : stage;
+  lastFailure = { stage: visibleStage, report: failureReport(stage, error), code: failureCode(error), at: new Date().toISOString() };
   if (closing || !window || window.isDestroyed()) return false;
-  updateStartupStage(stage);
+  updateStartupStage(visibleStage);
   if (window.webContents.getURL() !== startupURL) {
     try { await window.loadFile(startupFile); }
     catch {
-      dialog.showErrorBox('DeepSteam 页面未能打开', '本机页面未能打开。已有数据和模型设置已保留，请重新打开应用或查看本项目日志。');
+      const words = startupCopy.shellCopy(language);
+      dialog.showErrorBox(words.pageErrorTitle, words.pageErrorBody);
       return false;
     }
   }
-  updateStartupStage(stage);
+  updateStartupStage(visibleStage);
+  sendStartupFailure();
   return false;
+}
+
+// A long first start (after installing or updating) gets a reassuring note
+// instead of an unexplained wait; it never changes the real readiness.
+let startupSlowTimer = null;
+function clearStartupSlowTimer() {
+  if (startupSlowTimer !== null) clearTimeout(startupSlowTimer);
+  startupSlowTimer = null;
+}
+function armStartupSlowTimer() {
+  clearStartupSlowTimer();
+  startupSlowTimer = setTimeout(() => {
+    startupSlowTimer = null;
+    if (!closing && window && !window.isDestroyed() && window.webContents.getURL() === startupURL && startupStage === 'starting') {
+      try { window.webContents.send('deepsteam:startup-slow'); } catch {}
+    }
+  }, 45000);
+}
+
+// Opening page: a configured, usable model goes straight back to the last
+// learning page (or the chat home); a first run or a missing model opens the
+// connection page. The check is one local read of the portal's connection
+// summary, never a model request, and it is bounded so it cannot stall.
+async function checkModelUsable() {
+  try {
+    const response = await loopbackFetch('http://127.0.0.1:3791/api/models/connection', { redirect: 'error', signal: AbortSignal.timeout(2500) });
+    if (!response.ok || Number(response.headers.get('content-length') || 0) > 65536) { await response.body?.cancel?.(); return null; }
+    const body = await response.text();
+    return body.length > 65536 ? null : modelUsable(JSON.parse(body));
+  } catch {
+    return null; // unknown: the previous launch's knowledge decides
+  }
+}
+async function chooseHomepage() {
+  const usable = await checkModelUsable();
+  const saved = preferences.read();
+  if (usable !== null && usable !== saved.model_ready) preferences.write({ model_ready: usable });
+  return `deepsteam://app${chooseStartRoute({ usable, preferences: saved })}`;
+}
+function rememberRoute(url) {
+  const route = isFrontendPage(url) ? safeRoute(url) : null;
+  if (route && route !== preferences.read().last_route) preferences.write({ last_route: route });
 }
 
 function startStartup() {
   if (closing || !window || window.isDestroyed()) return Promise.resolve(false);
   if (startupAttempt) return startupAttempt;
   startupAttempt = Promise.resolve().then(async () => {
+    if (bootProblem) return showStartupFailure('error-boot', 'boot', { code: bootProblem.reason.toUpperCase() });
     if (!servicesStarted || startupStage.startsWith('error-')) {
       const rechecking = servicesStarted;
       updateStartupStage('starting');
@@ -407,13 +517,19 @@ function startStartup() {
       claimNeedsCleanup = true;
       recordStartupProgress('service_starting');
       watchStartupServices();
-      try { await runLifecycle(rechecking ? 'ensure-owned' : 'start-owned'); servicesStarted = true; stopStartupServices(true); recordStartupProgress('services_ready'); }
-      catch (error) { stopStartupServices(false); return showStartupFailure('error-services', 'service_start', error); }
+      armStartupSlowTimer();
+      try { await runLifecycle(rechecking ? 'ensure-owned' : 'start-owned'); servicesStarted = true; clearStartupSlowTimer(); stopStartupServices(true); recordStartupProgress('services_ready'); }
+      catch (error) { clearStartupSlowTimer(); stopStartupServices(false); return showStartupFailure('error-services', 'service_start', error); }
     }
     if (closing || !window || window.isDestroyed()) return false;
+    lastFailure = null;
     updateStartupStage('opening');
     recordStartupProgress('page_opening');
-    try { await migrateApplicationStorage(); await playStartupExit(); await loadHomepage(); recordStartupProgress('page_loaded'); return true; }
+    try {
+      const homepage = chooseHomepage();
+      await migrateApplicationStorage(); await playStartupExit(); await loadHomepage(await homepage);
+      recordStartupProgress('page_loaded'); return true;
+    }
     catch (error) {
       if (closing || error?.code === 'CANCELLED') return false;
       return showStartupFailure('error-page', 'page_open', error, 3792);
@@ -539,6 +655,25 @@ async function openExternalPage(value) {
   }
 }
 
+// The first close asks once whether to keep DeepSteam in the tray or quit,
+// remembers the answer, and points to the tray menu for changing it (18).
+let closePromptOpen = false;
+function askCloseAction() {
+  if (closePromptOpen || !window || window.isDestroyed()) return;
+  closePromptOpen = true;
+  const owner = window;
+  const words = startupCopy.shellCopy(language);
+  Promise.resolve().then(() => dialog.showMessageBox(owner, { type: 'question', title: words.closeTitle, message: words.closeMessage, detail: words.closeDetail,
+    buttons: [words.closeKeep, words.closeQuit, words.closeCancel], defaultId: 0, cancelId: 2, noLink: true }))
+    .then(({ response }) => {
+      closePromptOpen = false;
+      if (closing || owner !== window || owner.isDestroyed()) return;
+      if (response === 0) { preferences.write({ close_action: 'tray' }); refreshTrayMenu(); owner.hide(); }
+      else if (response === 1) { preferences.write({ close_action: 'quit' }); refreshTrayMenu(); requestQuit(); }
+    })
+    .catch(() => { closePromptOpen = false; if (!closing && owner === window && !owner.isDestroyed()) owner.hide(); });
+}
+
 function makeWindow() {
   const loginPlaceholders = new Set();
   workspaceDirectoryWindowClosing = false;
@@ -611,10 +746,23 @@ function makeWindow() {
     void dialog.showMessageBox(window, { type: 'question', title: 'DeepSteam 麦克风访问', message: '是否允许这次学习使用麦克风？', detail: '仅用于你打开的本机学习页面。', buttons: ['不允许', '允许'], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
   window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin) => (permission === 'media' || permission === 'fullscreen') && contents === window?.webContents && isLocalPage(requestingOrigin));
-  window.webContents.on('did-finish-load', () => { updateStartupStage(startupStage); sendStartupServices(); });
+  window.webContents.on('did-finish-load', () => { sendStartupCopy(); updateStartupStage(startupStage); sendStartupServices(); sendStartupFailure(); });
+  window.webContents.on('dom-ready', sendStartupCopy);
+  // Remember the learning page so the next launch can reopen it (17).
+  window.webContents.on('did-navigate', (_event, url) => rememberRoute(url));
+  window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame !== false) rememberRoute(url); });
   void window.loadFile(startupFile).catch((error) => recordStartupFailure('page_open', error));
   window.on('close', (event) => {
-    if (tray && !explicitQuit) { event.preventDefault(); window.hide(); return; }
+    if (tray && !explicitQuit && !closing) {
+      // Nothing useful runs in the background until the services are up, so
+      // a close during a start or after a failed start simply quits.
+      const action = servicesStarted && !bootProblem ? preferences.read().close_action : 'quit';
+      event.preventDefault();
+      if (action === 'tray') { window.hide(); return; }
+      if (action === 'quit') { requestQuit(); return; }
+      askCloseAction();
+      return;
+    }
     workspaceDirectoryWindowClosing = true;
     storageMigrationAbort?.abort();
     for (const child of loginPlaceholders) if (!child.isDestroyed()) child.close();
@@ -622,6 +770,34 @@ function makeWindow() {
   window.on('query-session-end', () => { explicitQuit = true; });
   window.on('closed', () => { workspaceDirectoryGrants.clear(); window = null; });
   return window;
+}
+
+// The startup language follows the learner's saved interface language, then
+// the Windows display language (Chinese, English or Japanese).
+function detectStartupLanguage() {
+  let saved = null;
+  for (const file of stateRoot ? [path.join(stateRoot, 'runtime', 'deeptutor-home', 'data', 'user', 'settings', 'interface.json'),
+    path.join(stateRoot, 'data', 'deeptutor', 'user', 'settings', 'interface.json')] : []) {
+    try { saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); break; } catch {}
+  }
+  let system = [];
+  try { system = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : []; } catch {}
+  try { if (!system.length && typeof app.getLocale === 'function') system = [app.getLocale()]; } catch {}
+  return startupCopy.detectLanguage({ saved, system });
+}
+
+// An unexpected main-process exception must never surface as Electron's raw
+// error dialog. Record a fixed code; before the app page is open, show the
+// calm startup failure with a retry instead.
+let relaunchAfterStop = false;
+if (typeof process.on === 'function') {
+  const onMainProcessError = (error) => {
+    recordStartupFailure('main_process', error);
+    if (!closing && window && !window.isDestroyed() && window.webContents.getURL() === startupURL && !startupAttempt && !startupStage.startsWith('error-'))
+      void showStartupFailure('error-services', 'main_process', error);
+  };
+  process.on('uncaughtException', onMainProcessError);
+  process.on('unhandledRejection', onMainProcessError);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -680,6 +856,9 @@ else {
   }
   app.on('second-instance', (_event, args = []) => {
     if (quitTargetsThisInstall(args)) requestQuit();
+    // Opened again while the previous window is still stopping its services:
+    // open a fresh window as soon as that stop finishes, instead of nothing.
+    else if (closing) relaunchAfterStop = relaunchAfterStop || !args.includes('--background');
     else if (!args.includes('--background')) showMainWindow();
   });
   ipcMain.handle('deepsteam:open-official', (event, url) => isWorkspaceDirectorySender(event) && openOfficial(url));
@@ -690,14 +869,38 @@ else {
   ipcMain.handle('deepsteam:open-uninstaller', openUninstaller);
   ipcMain.handle('deepsteam:retry-startup', (event) => {
     if (!isStartupSender(event) || startupAttempt || !startupStage.startsWith('error-')) return false;
+    if (bootProblem) {
+      // Paths are fixed when the process starts; a repaired install or a
+      // reconnected data drive is picked up by a fresh launch.
+      if (typeof app.relaunch === 'function') { app.relaunch(); app.exit(0); return true; }
+      return false;
+    }
     void startStartup();
     return true;
   });
+  ipcMain.handle('deepsteam:copy-startup-details', (event) => {
+    if (!isStartupSender(event) || !lastFailure || !clipboard) return false;
+    try {
+      clipboard.writeText(supportText(lastFailure.report, { stage: lastFailure.stage, phaseCode: lastFailure.code, at: lastFailure.at,
+        version: typeof app.getVersion === 'function' ? app.getVersion() : null, platform: process.platform, release: os.release() }));
+      return true;
+    } catch { return false; }
+  });
   ipcMain.handle('deepsteam:open-startup-logs', async (event) => {
-    if (!isStartupSender(event)) return false;
+    if (!isStartupSender(event) || !projectLogs) return false;
     try { return (await shell.openPath(projectLogs)) === ''; } catch { return false; }
   });
   app.whenReady().then(async () => {
+    language = detectStartupLanguage();
+    if (bootProblem) {
+      makeWindow();
+      // No services and no tray on this path: a login autostart
+      // (--background) would otherwise leave an invisible process. The
+      // learner sees what is wrong and can quit from the window.
+      if (startInBackground) showMainWindow();
+      await startStartup();
+      return;
+    }
     // Existing installations reuse chunk URLs. Clear only the HTTP cache
     // once. A locked cache or read-only marker must never strand startup.
     const cacheVersionFile = path.join(stateRoot, 'runtime', 'video-follow-cache-version');
@@ -750,6 +953,7 @@ else {
     event.preventDefault();
     if (closing) return;
     closing = true;
+    clearStartupSlowTimer();
     storageMigrationAbort?.abort();
     cancelPageLoad?.();
     if (window && !window.isDestroyed()) window.webContents.stop();
@@ -759,10 +963,13 @@ else {
     tray = null;
     // Wait for any in-progress start to record its ownership before cleanup.
     const wait = startupAttempt || Promise.resolve();
-    void wait.catch(() => {}).then(() => runLifecycle('stop-owned')).catch(() => {}).finally(() => {
+    void wait.catch(() => {}).then(() => (bootProblem ? null : runLifecycle('stop-owned'))).catch(() => {}).finally(() => {
       stopped = true;
       tray?.destroy();
       tray = null;
+      if (relaunchAfterStop && typeof app.relaunch === 'function') {
+        try { app.relaunch({ args: process.argv.slice(1).filter(item => item !== '--background' && item !== '--quit') }); } catch {}
+      }
       app.quit();
     });
   });

@@ -23,6 +23,7 @@ import {
 } from "@/lib/session-api";
 import { normalizeMessageContent, truncateText } from "@/lib/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
+import { interfaceLocale } from "@/lib/datetime";
 
 export interface SelectedHistorySession {
   sessionId: string;
@@ -43,7 +44,7 @@ interface HistorySessionPickerProps {
 function formatSessionTimestamp(value?: number): string {
   if (!value || value <= 0) return "";
   // Backend stores REAL seconds. JS Date expects milliseconds.
-  return new Date(value * 1000).toLocaleString('en-US');
+  return new Date(value * 1000).toLocaleString(interfaceLocale());
 }
 
 function sessionKey(session: SessionSummary): string {

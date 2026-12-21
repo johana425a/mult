@@ -5,7 +5,7 @@
   "common.save": "保存",
   "common.cancel": "取消",
   "common.close": "关闭",
-  "Suggestions could not be generated. Please try again.": "暂时无法生成探索方向，请重试。",
+  "Suggestions could not be generated. Please try again.": "暂时没有推荐方向。连接好模型后，再点一次即可。",
   "Assigned resources": "分配资源",
   "Resources are managed in Learning Space. Assigning them creates references; removing an assignment keeps the original resource.": "资源在学习空间统一管理。分配仅建立引用；取消分配会保留原资源。",
   "MCP services": "MCP 服务",

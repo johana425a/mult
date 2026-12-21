@@ -43,6 +43,7 @@ import { PermanentDeleteMenu } from '@/components/ui/PermanentDeleteMenu'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { WorkspaceMaterialPicker, sourceRangeLabel } from './WorkspaceMaterialPicker'
+import { interfaceLocale } from '@/lib/datetime'
 
 const API = `${deepsteamService(3791)}/api`
 const inputClass =
@@ -177,7 +178,7 @@ function json(value: unknown): RequestInit {
   }
 }
 function date(value: string) {
-  return new Date(value).toLocaleString('en-US', {
+  return new Date(value).toLocaleString(interfaceLocale(), {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
@@ -983,7 +984,7 @@ export function EducationStudio() {
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words text-sm font-medium">{item.title}</h3>
                     <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                      {item.filename} · {item.char_count.toLocaleString('en-US')} {standaloneCopy("characters")}
+                      {item.filename} · {item.char_count.toLocaleString(interfaceLocale())} {standaloneCopy("characters")}
                       {item.page_count ? ` · ${item.page_count} ${standaloneCopy("reading units")}` : ''}
                     </p>
                     {item.source_kind && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{item.source_kind === 'workspace' ? 'Original workspace file · ' : 'Upload materials · '}{sourceRangeLabel(item.source_locators)}{item.preview_truncated ? standaloneCopy(" · Selected range") : ''}</p>}

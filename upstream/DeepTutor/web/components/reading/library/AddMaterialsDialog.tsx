@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import { WatchingBrowser } from "@/components/watching/WatchingBrowser";
 import { uploadMaterial } from "@/lib/reading-api";
+import { isDeepSteamDesktopLocation } from "@/lib/deepsteam-transport";
 import {
   addReadingWorkspaceMaterial,
   checkReadingDuplicates,
@@ -45,7 +46,7 @@ import {
 const ACCEPT =
   ".pdf,.epub,.ppt,.pptx,.doc,.docx,.txt,.md,.html,.htm,.mp3,.wav,.m4a,.aac,.ogg,.mp4,.mov,.m4v,.webm,.mkv";
 
-type PendingItem = {
+export type PendingItem = {
   key: string;
   kind: "file" | "url" | "library";
   label: string;
@@ -72,16 +73,19 @@ export function AddMaterialsDialog({
   workspaceId,
   onClose,
   onDone,
+  initialItems,
 }: {
   mode: AddMaterialsMode;
   workspaceId?: string;
   onClose: () => void;
   onDone: (result: { workspace?: ReadingWorkspace }) => void;
+  /** Items already chosen when the dialog opens, e.g. the library row a new collection starts from. */
+  initialItems?: PendingItem[];
 }) {
   const { t } = useTranslation();
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = useState("");
-  const [items, setItems] = useState<PendingItem[]>([]);
+  const [items, setItems] = useState<PendingItem[]>(() => initialItems ?? []);
   const [linkDraft, setLinkDraft] = useState("");
   const [dragging, setDragging] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -457,14 +461,17 @@ export function AddMaterialsDialog({
             </div>
           </div>
 
-          <button
+          {/* The desktop app pastes YouTube and Bilibili links directly; public
+              Invidious instances are often unreachable there, so the browser
+              entry is offered only in the web version. */}
+          {!isDeepSteamDesktopLocation() && <button
             type="button"
             onClick={() => setShowInvidious(true)}
             className="mt-3 flex w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[11.5px] text-[var(--muted-foreground)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
           >
             <Rss size={13} />
             {t("Browse Invidious")}
-          </button>
+          </button>}
 
           {!!items.length && (
             <ul className="mt-3.5 space-y-1.5">

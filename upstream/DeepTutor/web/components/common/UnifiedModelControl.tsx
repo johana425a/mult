@@ -6,6 +6,7 @@ import ModelSelector from '@/components/chat/home/ModelSelector'
 import { useLLMOptions } from '@/hooks/useLLMOptions'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { resolveModel, type ResolvedModel } from '@/lib/resolved-model'
+import { interfaceLocale } from '@/lib/datetime'
 
 export function UnifiedModelControl({ value, onChange, surface, disabled = false, label, placement = 'top' }: {
   value: LLMSelection | null
@@ -24,6 +25,7 @@ export function UnifiedModelControl({ value, onChange, surface, disabled = false
   const [result, setResult] = useState<{ key: string; resolved: ResolvedModel | null; error: string } | null>(null)
   const resolved = result?.key === requestKey ? result.resolved : null
   const error = result?.key === requestKey ? result.error : ''
+  const noModelConnected = !models.loading && models.options.length === 0
   useEffect(() => {
     let alive = true
     void resolveModel(selection, surface).then(response => { if (alive) setResult({ key: requestKey, resolved: response.resolved_model, error: '' }) }).catch(() => { if (alive) setResult({ key: requestKey, resolved: null, error: 'The model is unavailable. Check the connection or select another model.' }) })
@@ -32,7 +34,10 @@ export function UnifiedModelControl({ value, onChange, surface, disabled = false
   return <div className="min-w-0 space-y-1.5" data-model-surface={surface}>
     {label && <p className="text-xs font-medium text-[var(--muted-foreground)]">{label}</p>}
     <ModelSelector options={models.options} activeDefault={models.activeDefault} value={value} loading={models.loading} error={models.error} disabled={disabled} allowSystemDefault pinned placement={placement} onChange={onChange} onRefresh={() => void models.refresh({ force: true })} />
-    {error && <p role="status" className="text-xs text-[var(--destructive)]">{t(error)}</p>}
-    {resolved && <p className="text-[11px] text-[var(--muted-foreground)]">{resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })}k` : t('Context capacity not provided')}{resolved.reasoning_effort ? ` · ${t('Reasoning')} ${resolved.reasoning_effort}` : ''}</p>}
+    {error && (noModelConnected
+      // First run: nothing is connected yet, which is a next step, not a fault.
+      ? <p role="status" className="text-xs text-[var(--muted-foreground)]">{t("No model is connected yet. Open Connect model, pick a provider and add its key to get started.")}</p>
+      : <p role="status" className="text-xs text-[var(--destructive)]">{t(error)}</p>)}
+    {resolved && <p className="text-[11px] text-[var(--muted-foreground)]">{resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString(interfaceLocale(), { maximumFractionDigits: 1 })}k` : t('Context capacity not provided')}{resolved.reasoning_effort ? ` · ${t('Reasoning')} ${resolved.reasoning_effort}` : ''}</p>}
   </div>
 }
