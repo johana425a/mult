@@ -22,10 +22,16 @@ WEB_SOURCE = ROOT / "upstream" / "DeepTutor" / "web"
 MANIFEST = ROOT / "runtime" / "native-frontend.json"
 
 
+# Copied from node_modules by scripts/copy-pdfjs-assets.mjs inside every build
+# (git-ignored); counting it made a first build on a clean checkout fail.
+GENERATED_DIRS = {Path("public") / "pdfjs"}
+
+
 def source_fingerprint():
     digest = hashlib.sha256()
     for directory, dirs, files in os.walk(WEB_SOURCE):
-        dirs[:] = sorted(d for d in dirs if d != "node_modules" and not d.startswith(".next") and d != ".git")
+        dirs[:] = sorted(d for d in dirs if d != "node_modules" and not d.startswith(".next") and d != ".git"
+                         and (Path(directory) / d).relative_to(WEB_SOURCE) not in GENERATED_DIRS)
         for name in sorted(files):
             path = Path(directory) / name
             if path.suffix not in {".tsx", ".ts", ".js", ".mjs", ".cjs", ".json", ".css"}:

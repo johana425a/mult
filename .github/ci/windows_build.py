@@ -491,7 +491,12 @@ def cmd_classroom(args) -> None:
     import stage_frontend_payload
     stage_frontend_payload.STAGE = workspace
     sharp = stage_frontend_payload.supplement_sharp_native_libs()
+    # The generated-entry check follows recorded links through installer/junctions.json.
+    recorded = workspace / 'installer' / 'junctions.json'
+    write_json(recorded, list(unique.values()))
     policy = stage_frontend_payload.configure_next_image_cache(target / 'server.js')
+    recorded.unlink()
+    recorded.parent.rmdir()
     build_id = (target / '.next' / 'BUILD_ID').read_text('utf-8').strip()
     receipt = {'component': 'classroom', 'source': before, 'source_after': after, 'exit_code': 0,
                'build_id': build_id, 'default_language': 'zh',

@@ -50,3 +50,30 @@ build frontend
 - 動作の修正は、新しいインストーラーを作らずに、動作中のインストール環境へ反映できます。
 - インストーラーの再作成はリリースとして扱います。識別情報を更新し、再作成し、何もない状態からインストールし直します。
 - 以前のインストーラーを、現在の修正を含むものとして示さないでください。
+
+## GitHub Actions での候補版のビルド
+
+`.github/workflows/windows-installer.yml` は、新しくチェックアウトしたソースだけから Windows 用インストーラーの候補版を作成し、別の新しいランナーで導入から削除までを確認します。ここで作るものは**未公開の候補版**であり、リリースではありません。成果物は 7 日で消えるワークフローの成果物として保存し、GitHub のリリースは作成しません。
+
+ジョブは次の順に進みます。処理の本体は `.github/ci/windows_build.py` と `.github/ci/windows_smoke.ps1` です。
+
+| ジョブ | 内容 |
+| --- | --- |
+| DeepTutor frontend | 固定した Node.js で `npm ci` を実行し、`scripts/deeptutor_frontend_build.py --auth-enabled false` で画面をビルドします。 |
+| OpenMAIC classroom | `packageManager` で固定した pnpm で `pnpm install --frozen-lockfile` と `pnpm run build` を実行します。ビルド時の環境変数は `scripts/openmaic_runtime.py` の起動環境と同じです。pnpm のディレクトリー接続は一覧として記録します。 |
+| Assemble and build installer | 実行環境を組み立て、同梱の Python で `installer/build_standalone_release.py --candidate-only` を実行します。インストーラーの自己診断までをこのジョブで行います。 |
+| Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止、アンインストール画面の操作を順に行います。 |
+
+取得する依存物はすべて固定した公式の配布元から入手し、ハッシュを照合します。
+
+- Python 3.13 の埋め込み版、pip、各パッケージ: `installer/python-runtime-manifest.json` の URL と SHA-256
+- 文書処理と OCR のパッケージ、`tzdata`: `installer/document-runtime-requirements.txt` と `requirements-demo.txt` の版を PyPI で取得し、PyPI が公開するハッシュと照合
+- Node.js と Chrome for Testing: `installer/vendor-runtime-manifest.json`
+- Electron: `installer/build_desktop_runtime.py` に記載した SHA-256
+- npm と pnpm のパッケージ: 各ディレクトリーのロックファイル
+- トークナイザーの表: `scripts/offline_tokenizer.py` に記載した SHA-256
+- FFmpeg: `scripts/render_runtime.py` と同じ Gyan 版と公開元の SHA-256。ワークフローの `FFMPEG_VERSION` と `FFMPEG_SHA256` で版を固定します。
+
+任意の MinerU 実行環境とモデルは含めません。ビルド結果は `installer/compiled-source.json` に記録し、`installer/release_runtime_binding.py` がソースとの対応を検査します。
+
+この確認では、モデルの認証情報を使いません。会話、授業生成、デスクトップ画面の表示、実際のモデルによる推論は確認の対象外です。リリースの判定には、前述の手順と `docs/release-gate.md` の検査が引き続き必要です。

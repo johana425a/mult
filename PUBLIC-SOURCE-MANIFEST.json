@@ -22,9 +22,9 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 35539,
-      "sha256": "4b027720a26b3ee930263e9476bcd80b9243a2b5497c144b405a64369ed3ba30",
-      "git_blob_sha": "f7334761944b2115422e1811ef55b87ced8176e9"
+      "bytes": 35784,
+      "sha256": "1f95f6badc215912a16a0e5b0edf56735394c08782c244173f5186deb1863687",
+      "git_blob_sha": "52861c78b81090da8e1a45be0141234f9661f36e"
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
@@ -544,9 +544,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 1723,
-      "sha256": "c621c3dcb039c0792c38f0f209b54f4c523a58f79690eb5babd3d5414a15594b",
-      "git_blob_sha": "8d6d88a95f4d4dff7e1e2e198f1d5eec0ed23f40"
+      "bytes": 4911,
+      "sha256": "d52df4a232916868c4684e8a69a7704ffdcfeb26c8f9b52b5351563f828ab11d",
+      "git_blob_sha": "6cd6d2dda7932ab12410796d5faf02cd28b10f6b"
     },
     {
       "path": "docs/review-guide.md",
@@ -5758,9 +5758,9 @@
     },
     {
       "path": "scripts/deeptutor_frontend_build.py",
-      "bytes": 5357,
-      "sha256": "433c129c7fe2fb70eb42e091657c26cfff6effe461cded62c44ebdd10761daa5",
-      "git_blob_sha": "a17071f2025df1dd6028267ee01cb26d379bb1c4"
+      "bytes": 5653,
+      "sha256": "99cf1e5e693dbf00c210fc983da0d962149ac2aa53157149c1ddc2a32d8eb055",
+      "git_blob_sha": "d6d1cba64dcfe2c8e3ac00aec8a55ebaf80355f2"
     },
     {
       "path": "scripts/deeptutor_runtime.py",
