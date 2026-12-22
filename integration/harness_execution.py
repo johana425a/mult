@@ -39,8 +39,9 @@ DEFAULT_JOB_STALL_SECONDS = 3600.0
 # admitted. This bounds the wait for the stopped task to settle.
 BUSY_SECONDS_ENV = 'DEEPSTEAM_HARNESS_BUSY_SECONDS'
 DEFAULT_BUSY_SECONDS = 20.0
-# Longer than the portal needs to start a Host (harness_recovery.py).
-ENSURE_HOST_SECONDS = 110
+# Longer than the portal needs to watch, replace and start a Host
+# (harness_recovery.py).
+ENSURE_HOST_SECONDS = 180
 # Statuses of a Host task that still occupies its conversation.
 OCCUPYING = frozenset({'queued', 'running', 'awaiting_input', 'cancelling'})
 # Asks the Host to end a task whose turn failed on the learning side as a

@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'scripts')]
 
 from fastapi.testclient import TestClient
 import desktop_runtime
+import harness_runtime
 import portal_runtime
 import runtime_lifecycle
 from storage_paths import StoragePaths
@@ -49,7 +50,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         def run():
             self.starts += 1
             self.up = result
-            return result
+            return 0 if result else 1
         return patch.object(self.recovery, '_start', side_effect=run)
 
     async def test_simultaneous_conversations_share_one_start(self):
@@ -88,10 +89,32 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_launcher_problem_is_a_failed_start(self):
         for effect in (OSError('missing'), subprocess.TimeoutExpired('x', 1)):
             with patch.object(harness_recovery.subprocess, 'run', side_effect=effect):
-                self.assertFalse(self.recovery._start())
+                self.assertIsNone(self.recovery._start())
         with patch.object(harness_recovery.subprocess, 'run', return_value=NS(returncode=0)) as run:
-            self.assertTrue(self.recovery._start())
-        self.assertEqual(run.call_args.args[0][-1], 'ensure-harness')
+            self.assertEqual(self.recovery._start(), 0)
+            self.assertEqual(run.call_args.args[0][-1], 'ensure-harness')
+            self.recovery._start(True)
+        self.assertEqual(run.call_args.args[0][-2:], ['ensure-harness', '--replace-hung'])
+
+    async def test_silent_host_is_replaced_only_after_it_stays_silent(self):
+        for answers_again in (False, True):
+            self.up, self.recovery.retry_at = False, 0
+            calls = []
+            def start(replace=False):
+                calls.append(replace)
+                if replace:
+                    self.up = True
+                return 0 if replace else harness_recovery.HOST_HUNG
+            checks = 0
+            async def pause(_seconds):
+                nonlocal checks
+                checks += 1
+                self.up = self.up or answers_again
+            with patch.object(self.recovery, '_start', side_effect=start), \
+                    patch.object(harness_recovery.asyncio, 'sleep', pause), \
+                    self.assertLogs(harness_recovery.logger):
+                self.assertTrue(await self.recovery.ensure(self))
+            self.assertEqual((calls, checks), ([False], 1) if answers_again else ([False, True], 5))
 
     async def test_client_reports_an_unreachable_portal_as_unavailable(self):
         with patch('integration.harness_execution._internal_http_client', side_effect=HarnessError('x', 'x')):
@@ -200,6 +223,36 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0], 'harness_runtime.py')
             launch.return_value = {'exit_code': 1}
             self.assertEqual(portal_runtime.main(['ensure-harness']), 1)
+            launch.return_value = {'exit_code': harness_runtime.HOST_HUNG}
+            self.assertEqual(portal_runtime.main(['ensure-harness']), harness_recovery.HOST_HUNG)
+            launch.return_value = {'exit_code': 0}
+            self.assertEqual(portal_runtime.main(['ensure-harness', '--replace-hung']), 0)
+            self.assertEqual(launch.call_args.args[-1], ('--replace-hung',))
+
+    def test_only_this_installations_silent_host_is_stopped(self):
+        state = self.storage.process_root / 'harness-state'
+        mine = Mock()
+        self.enterContext(patch.multiple(harness_runtime, STORAGE=self.storage, STATE=state,
+                                         RECORD=state / 'runtime.json', PROFILE=state / 'profile'))
+        self.enterContext(patch.object(harness_runtime, 'status', return_value={'running': False}))
+        connection = self.enterContext(patch.object(harness_runtime.socket, 'socket'))
+        connection.return_value.__enter__.return_value.connect_ex.return_value = 0
+        owned = self.enterContext(patch.object(harness_runtime, '_owned_listener'))
+        # Stop the start itself right after the decision about the old process.
+        self.enterContext(patch.object(harness_runtime, 'private_directory', side_effect=InterruptedError))
+        stop = self.enterContext(patch.object(harness_runtime, 'terminate_owned'))
+        harness_runtime.RECORD.write_text('{}', 'utf-8')
+        for problem in (RuntimeError('not ours'), KeyError('entry')):
+            owned.side_effect = problem
+            with self.assertRaisesRegex(RuntimeError, 'occupied'):
+                harness_runtime.start(replace_hung=True)
+        owned.side_effect, owned.return_value = None, mine
+        with self.assertRaises(harness_runtime.HostHung):
+            harness_runtime.start()
+        stop.assert_not_called()
+        with self.assertRaises(InterruptedError):
+            harness_runtime.start(replace_hung=True)
+        stop.assert_called_once_with(mine)
 
     def test_closing_the_window_also_stops_a_restarted_host(self):
         import psutil

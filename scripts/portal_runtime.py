@@ -383,7 +383,7 @@ def _write_startup_timings(timings):
         pass
 
 
-def _start_upstream_service(filename, cancelled, origin):
+def _start_upstream_service(filename, cancelled, origin, options=()):
     started = time.monotonic()
     result = {'service': filename}
     try:
@@ -400,6 +400,7 @@ def _start_upstream_service(filename, cancelled, origin):
                 command = [str(interpreter), '-I', '-B', str(script), 'start']
                 if filename != 'harness_runtime.py':
                     command.append('--coordinated')
+                command.extend(options)
                 child = subprocess.run(command, cwd=ROOT,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, check=False)
@@ -535,7 +536,9 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['start', 'start-browser', 'stop', 'status', 'start-portal', 'stop-portal', 'ensure-harness'])
-    action = parser.parse_args(argv).action
+    parser.add_argument('--replace-hung', action='store_true')
+    args = parser.parse_args(argv)
+    action = args.action
     if action in ('start', 'start-browser'):
         try:
             report = start_for_browser() if action == 'start-browser' else start_services()
@@ -554,11 +557,11 @@ def main(argv=None):
     if action == 'status':
         print(json.dumps(status(), ensure_ascii=False, indent=2))
         return 0
-    return _change_services(action)
+    return _change_services(action, args.replace_hung)
 
 
 @serialized(lambda: (STORAGE, STORAGE.process_root / 'services.lock'))
-def _change_services(action):
+def _change_services(action, replace_hung=False):
     if action == 'stop':
         results = []
         try:
@@ -580,7 +583,10 @@ def _change_services(action):
         # portal the app is closing, and a new Host would be left behind.
         if not harness_installed() or _portal_process() is None:
             return 1
-        return 0 if _start_upstream_service('harness_runtime.py', None, time.monotonic()).get('exit_code') == 0 else 1
+        result = _start_upstream_service('harness_runtime.py', None, time.monotonic(),
+                                         ('--replace-hung',) if replace_hung else ())
+        # Its own code for a silent Host tells the portal to keep watching it.
+        return 1 if result.get('exit_code') is None else result['exit_code']
     return 0
 
 
