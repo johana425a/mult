@@ -544,9 +544,9 @@
     },
     {
       "path": "docs/adr-0025-host-recovery-and-state-files.md",
-      "bytes": 3892,
-      "sha256": "1d9d86bf8bddb82d6cd94e133f4116a0253147753e39c5b2d8e8570e574f376f",
-      "git_blob_sha": "8c10a4d88cce9310ed36c18169d1f481478f211a"
+      "bytes": 4316,
+      "sha256": "f2dfb47f9c734411e4f62f6ce350dabb657033fa91c0fc1f18429694c2e682b8",
+      "git_blob_sha": "03cf0ed2a23ea3c8eda5cf8329e48aa135630939"
     },
     {
       "path": "docs/architecture.md",
@@ -1630,15 +1630,15 @@
     },
     {
       "path": "integration/harness_execution.py",
-      "bytes": 32668,
-      "sha256": "f7f7f10be1c0e7164e84d4a7f4107a306ec260d46a9d1bcf4707faf563b758aa",
-      "git_blob_sha": "e329bfc3af8ea1aa2a038b1dd2d26e6fff14aa64"
+      "bytes": 32689,
+      "sha256": "5c86a67d849b8733f37ab02301bab158712f7f7d0bb5f0c9f88c95ad6e5dd5b5",
+      "git_blob_sha": "0d0cbb74ecd49f8509d09c747e02943a46ce0420"
     },
     {
       "path": "integration/harness_recovery.py",
-      "bytes": 3009,
-      "sha256": "51cf141e76899bc792b6ef7f0b6781d2b1b36dfc94f4ec852c952fcc6bd794ef",
-      "git_blob_sha": "4bf0a2052328f585741f78f2e8da1c73ac29fa60"
+      "bytes": 3949,
+      "sha256": "97e3b5bbb097ac3789e590e917453c2dd6354a628fdc655ff2fb422607bf4f97",
+      "git_blob_sha": "90b52c4731f3624f30d5a6c64add22b792647a81"
     },
     {
       "path": "integration/harness_turn.py",
@@ -5980,9 +5980,9 @@
     },
     {
       "path": "scripts/harness_runtime.py",
-      "bytes": 8431,
-      "sha256": "d482514dc6d3f8a5cb6b9cfcedd7a1c29b41c498f8e45b38a889f467db5f6520",
-      "git_blob_sha": "735b9579273b31fbb1ba42c7cc5cf79c553669f8"
+      "bytes": 9484,
+      "sha256": "eab434fd62445230dacd0e021ad720513cfcfd2d7004b40fed8886eda16ddba0",
+      "git_blob_sha": "b692b314b6a0021379fd98a576051d544d68ed47"
     },
     {
       "path": "scripts/initialize_deepsteam.py",
@@ -6070,9 +6070,9 @@
     },
     {
       "path": "scripts/portal_runtime.py",
-      "bytes": 26719,
-      "sha256": "fde4b9ebb2c989230b0b062353a23cdfd8336642134709f103d64d975d89eb84",
-      "git_blob_sha": "4545012ead49e986abd21706c6543c625d93eff4"
+      "bytes": 27099,
+      "sha256": "de7e6ca56175aceb5e7a2aac1c415f1c4506dc79da7f4b4b99058b5377e21374",
+      "git_blob_sha": "e8dbf4dd521a35a209959f3f76a0ef7a3e2c59d5"
     },
     {
       "path": "scripts/previous_install_migration.py",
@@ -7318,9 +7318,9 @@
     },
     {
       "path": "tests/test_host_recovery.py",
-      "bytes": 12086,
-      "sha256": "b8c91105dd2db5c86ab08ea9280d52c0f2f8b2deb77d3e5681a8e990b387da6c",
-      "git_blob_sha": "91d4c2741a5598538a76fbdfabca81865a8bafe8"
+      "bytes": 15207,
+      "sha256": "9ba28b2078226268b32b1ba422252df3e478d1c820f63b4b696633e4b2aee4bd",
+      "git_blob_sha": "405292c07faeb4e6effcd2ec40921464de141c6e"
     },
     {
       "path": "tests/test_install_document_ocr.py",
