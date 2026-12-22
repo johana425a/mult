@@ -16,6 +16,7 @@
 - **モデルを選ぶ前の送信がやり直せない。** モデルがない状態で送った文章は、一般的な説明だけで断られました。モデルを選んで送り直しても同じ理由で断られ、空の会話が残りました。
 - **質問に付けたファイルを失う。** 回答が早い段階で失敗または停止すると、画像とファイルが質問から消えました。文書を付けた質問を再生成すると、モデルには「内容を読み取れない」と伝わりました。質問を編集すると、ファイルと参照が外れました。
 - **別のモデルを選んでも同じ失敗が続く。** 失敗した回答の「再生成」は、選び直したモデルではなく、失敗したモデルをもう一度使いました。
+- **質問カードで行き止まりになる。** AI が利用者に質問している間は「停止」がなく、入力欄で Enter を押しても答えを送れませんでした。読み込み直すと「完了」と表示し、停止した後の古いカードには答えを入力できました。
 
 ## 決定
 
@@ -29,6 +30,7 @@
 | 失敗の分類、待ち時間、再試行の回数、利用者への説明 | `deeptutor/services/llm/turn_recovery.py`。画面の文言は `web/lib/learner-failure.ts` |
 | 質問に付けたファイルの保存と読み取り | `deeptutor/services/session/turns/executor.py`。保存先の URL を中身に変える処理は `deeptutor/services/storage/attachment_store.py` |
 | モデルの無応答を判断する時間 | `deeptutor/services/llm/provider_core/base.py` |
+| 質問カードが答えを待っているかの判断 | `web/lib/ask-user-state.ts` |
 | 過去の回答の一覧に含める記録 | `deeptutor/services/session/event_preview.py`。画面が保持する分は `web/features/chat/trace/memory.ts` が同じ規則を使う |
 
 ### 長い会話
@@ -55,6 +57,12 @@
 - 画像を読めないモデルに画像を送った場合は、そのことを伝えます。
 - 失敗した回答を再試行するときは、会話で現在選ばれているモデルを使います。そのほかの内容は、失敗した依頼と同じです。
 - 回答が始まる前に停止した質問は、読み込み直した後も「停止しました」と表示し、再生成できます。
+
+### AI からの質問
+
+- 答えを待つ間は「回答を待っています」と表示します。カードで答えるか、入力欄に書いて送れます。何も書いていない場合は、同じボタンで停止できます。読み込み直した後も同じです。
+- 停止または失敗した質問のカードは、記録として表示するだけにします。正常に終わった質問のカードには、これまでどおり後から答えられます。
+- 質問は一つのカードとして表示し、同じ内容のツールの行は加えません。
 
 ### 質問に付けたファイル
 
@@ -89,6 +97,6 @@ python -m pytest tests/test_turn_recovery.py tests/test_history_preview.py tests
 node --test tests/learner-failure.test.mjs
 ```
 
-`upstream/DeepTutor/web` で `npx vitest run tests/chat-kept-answer.spec.tsx tests/chat-turn-failure-line.spec.tsx tests/chat-failed-submission-recovery.spec.tsx` を実行します。
+`upstream/DeepTutor/web` で `npx vitest run tests/chat-kept-answer.spec.tsx tests/chat-turn-failure-line.spec.tsx tests/chat-failed-submission-recovery.spec.tsx tests/composer-draft-restore-failure.spec.tsx` を実行します。
 
 実機の Windows、インストール済みのアプリ、実際のモデルでの確認は別途必要です。

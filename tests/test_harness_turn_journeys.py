@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import importlib
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -992,6 +993,27 @@ class QuestionJourneys(JourneyCase):
 
         self.assertEqual(await self.ask(waiter), {'answers': [{'id': 'level', 'selected': ['Exam']}]})
         self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+
+    async def test_the_card_is_the_only_row_of_a_question(self):
+        async def waiter():
+            return {'answers': [{'questionId': 'level', 'text': 'Exam'}]}
+
+        async def round_one(kw):
+            asked = {'tool_name': 'ask_user_question', 'call_id': 'c1', 'call_seq': 3}
+            await kw['on_event']({'type': 'tool/call', **asked, 'arguments': self.QUESTION})
+            await kw['on_question'](self.QUESTION)
+            await kw['on_event']({'type': 'tool/result', **asked, 'text': 'Exam'})
+            await tool(kw, 'read', 'c2', 5)
+            await say(kw, 's1', 'Thanks.')
+            return task('t1', 'Thanks.')
+
+        await self.run_turn(Host(round_one), context=make_context('en', waiter=waiter))
+        self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+        rows = [event for kind in ('tool_call', 'tool_result') for event in self.stream.of(kind)]
+        self.assertEqual([event[1] for event in rows], ['read', 'read'])
+        policy = (Path(turns.__file__).parent / 'harness/permission_policy.mjs').read_text(encoding='utf-8')
+        named = re.search(r'MODEL_QUESTION_TOOLS = Object\.freeze\(new Set\(\[(.*?)\]\)\)', policy)[1]
+        self.assertEqual({name.strip(" '") for name in named.split(',')}, turns._QUESTION_TOOLS)
 
     async def test_typed_answer_is_free_text(self):
         async def waiter():

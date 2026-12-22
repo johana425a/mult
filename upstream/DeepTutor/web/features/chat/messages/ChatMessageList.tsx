@@ -72,6 +72,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
+import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
 import { readingPassageHref } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -2499,7 +2500,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
-                editDisabled={isStreaming}
+                editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
                 siblingInfo={sib}
                 onSwitchBranch={onSwitchBranch}
                 availableKbNames={availableKbNames}
@@ -2556,7 +2557,8 @@ export const ChatMessageList = memo(function ChatMessageList({
 
         const isActiveAssistant =
           isStreaming && i === lastRenderedAssistantIndex;
-        const msgDone = !isActiveAssistant;
+        // A reload shows a turn that is parked on a question without a stream.
+        const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
         const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
         const events = msg.events ?? [];
         const terminalError = [...events].reverse().find(

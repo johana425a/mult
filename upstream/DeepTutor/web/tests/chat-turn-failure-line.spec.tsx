@@ -69,3 +69,44 @@ it("offers to ask a question again that was stopped before its answer, also afte
     view.unmount();
   }
 });
+
+const question = {
+  type: "tool_result", content: "", turn_id: "t", seq: 1, timestamp: 1,
+  metadata: { tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "从哪里开始？", options: [{ label: "膜运输" }] }] } } },
+};
+
+function askedTurn(...after: object[]) {
+  return render(
+    <ChatMessageList
+      messages={[
+        { id: 1, role: "user", content: "帮我复习" },
+        { id: 2, role: "assistant", content: "先问一句。", parentMessageId: 1, events: [question, ...after] },
+      ] as unknown as MessageItem[]}
+      isStreaming={false}
+      sessionId="session"
+      onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={async () => undefined}
+      onEditMessage={async () => undefined}
+      onDeleteTurn={async () => undefined}
+    />,
+  );
+}
+
+it("says after a reload that a turn waits for the answer, and offers nothing that would end it", () => {
+  askedTurn();
+  expect(screen.getByText("等你回答")).toBeInTheDocument();
+  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.getByRole("button", { name: "提交" })).toBeInTheDocument();
+  expect(screen.queryByText("重新生成")).toBeNull();
+  expect(screen.queryByText("编辑")).toBeNull();
+});
+
+it("shows the open question of a stopped turn as history", () => {
+  const metadata = { turn_terminal: true, status: "cancelled" };
+  askedTurn({ type: "error", content: "", metadata, turn_id: "t", seq: 2, timestamp: 2 });
+  expect(screen.getByText("从哪里开始？")).toBeInTheDocument();
+  expect(screen.queryByText("等你回答")).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交" })).toBeNull();
+  expect(screen.getByText("重新生成")).toBeInTheDocument();
+  expect(screen.getByText("编辑")).toBeInTheDocument();
+});
