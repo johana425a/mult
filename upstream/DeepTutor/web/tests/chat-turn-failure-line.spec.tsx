@@ -75,12 +75,12 @@ const question = {
   metadata: { tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "从哪里开始？", options: [{ label: "膜运输" }] }] } } },
 };
 
-function askedTurn(...after: object[]) {
+function askedTurn(content: string, ...after: object[]) {
   return render(
     <ChatMessageList
       messages={[
         { id: 1, role: "user", content: "帮我复习" },
-        { id: 2, role: "assistant", content: "先问一句。", parentMessageId: 1, events: [question, ...after] },
+        { id: 2, role: "assistant", content, parentMessageId: 1, events: [question, ...after] },
       ] as unknown as MessageItem[]}
       isStreaming={false}
       sessionId="session"
@@ -93,7 +93,7 @@ function askedTurn(...after: object[]) {
 }
 
 it("says after a reload that a turn waits for the answer, and offers nothing that would end it", () => {
-  askedTurn();
+  askedTurn("先问一句。");
   expect(screen.getByText("等你回答")).toBeInTheDocument();
   expect(screen.queryByText("已完成")).toBeNull();
   expect(screen.getByRole("button", { name: "提交" })).toBeInTheDocument();
@@ -101,12 +101,34 @@ it("says after a reload that a turn waits for the answer, and offers nothing tha
   expect(screen.queryByText("编辑")).toBeNull();
 });
 
-it("shows the open question of a stopped turn as history", () => {
+it.each(["先问一句。", ""])("shows the open question of a stopped turn as history (text: %s)", (text) => {
   const metadata = { turn_terminal: true, status: "cancelled" };
-  askedTurn({ type: "error", content: "", metadata, turn_id: "t", seq: 2, timestamp: 2 });
+  askedTurn(text, { type: "error", content: "", metadata, turn_id: "t", seq: 2, timestamp: 2 });
   expect(screen.getByText("从哪里开始？")).toBeInTheDocument();
   expect(screen.queryByText("等你回答")).toBeNull();
   expect(screen.queryByRole("button", { name: "提交" })).toBeNull();
   expect(screen.getByText("重新生成")).toBeInTheDocument();
   expect(screen.getByText("编辑")).toBeInTheDocument();
+});
+
+it("says when the record of an old answer could not be read, and reads it again on request", async () => {
+  const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  render(
+    <ChatMessageList
+      messages={[
+        { id: 1, role: "user", content: "问" },
+        { id: 2, role: "assistant", content: "答", parentMessageId: 1, events: [], trace: { turn_id: "t", total: 9, truncated: true } },
+      ] as unknown as MessageItem[]}
+      isStreaming={false}
+      sessionId="session"
+      onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={async () => undefined}
+      onLoadMessageTrace={load}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+  expect(await screen.findByText("完整推理轨迹没能载入。")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("完整推理轨迹没能载入。")).toBeNull();
 });

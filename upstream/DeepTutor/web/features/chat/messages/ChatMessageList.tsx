@@ -705,7 +705,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   researchRequestSnapshot?: MessageRequestSnapshot | null;
   /** Notified when a persisted trace is opened or collapsed. Takes the id so
    *  the list can hand one callback to every row — see ``handleTraceToggle``. */
-  onTraceToggle?: (messageId: number, open: boolean) => void;
+  onTraceToggle?: (messageId: number, open: boolean) => void | Promise<void>;
   onConfirmOutline?: (
     outline: Array<{ title: string; overview: string }>,
     topic: string,
@@ -2337,13 +2337,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   // outright: every message in the conversation re-rendered on every streamed
   // delta of the turn at the bottom.
   const handleTraceToggle = useCallback(
-    (messageId: number, open: boolean) => {
-      if (open) {
-        void onLoadMessageTrace?.(messageId);
-      } else {
-        onReleaseMessageTrace?.(messageId);
-      }
-    },
+    (messageId: number, open: boolean) =>
+      open ? onLoadMessageTrace?.(messageId) : onReleaseMessageTrace?.(messageId),
     [onLoadMessageTrace, onReleaseMessageTrace],
   );
 
@@ -2679,7 +2674,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               if (stopped) return (
                 <StoppedLine
                   language={language}
-                  onRegenerate={emptyResponse && !isStreaming && isLastAssistant &&
+                  // Without text there is no action row under the reply to offer it.
+                  onRegenerate={!showActions && !isStreaming && isLastAssistant &&
                     pairedUserMessage && isChatQuestion(pairedUserMessage)
                     ? () => onRegenerateMessage()
                     : undefined}
