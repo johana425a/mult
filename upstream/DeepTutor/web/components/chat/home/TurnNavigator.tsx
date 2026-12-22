@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getModeBadgeLabel } from "@/features/chat/messages";
-import type { ChatOutlineEntry } from "@/lib/chat-outline";
+import { turnAtLine, type ChatOutlineEntry } from "@/lib/chat-outline";
 
 /**
  * A rail of ticks in the transcript's left gutter — one per question the
@@ -149,29 +149,19 @@ export function TurnNavigator({
   }, [scrollRootRef, entries.length]);
 
   // ─── Which tick is current? ───
-  // Rect-based and coalesced to one pass per animation frame. Reading n
-  // rects costs a single layout (they are read back-to-back with no
-  // interleaved writes), which is cheaper and far less fragile than
-  // caching offsets that every mid-stream reflow would invalidate.
+  // Rect-based and coalesced to one pass per animation frame: caching offsets
+  // is fragile, because every mid-stream reflow would invalidate them.
   useEffect(() => {
     const container = scrollRootRef.current;
     if (!container) return;
+    const known = new Set(keyList);
     let rafId = 0;
 
     const recompute = () => {
       rafId = 0;
-      const containerTop = container.getBoundingClientRect().top;
-      let current: string | null = null;
-      for (const key of keyList) {
-        const el = container.querySelector<HTMLElement>(
-          `[data-turn-key="${key}"]`,
-        );
-        if (!el) continue;
-        if (el.getBoundingClientRect().top - containerTop <= ACTIVE_LINE_PX) {
-          current = key;
-        } else break;
-      }
-      setActiveKey(current ?? keyList[0] ?? null);
+      setActiveKey(
+        turnAtLine(container, known, ACTIVE_LINE_PX) ?? keyList[0] ?? null,
+      );
     };
     const schedule = () => {
       if (!rafId) rafId = requestAnimationFrame(recompute);

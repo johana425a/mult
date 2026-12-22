@@ -3195,13 +3195,27 @@ export function ChatStateAdapterProvider({
           return Promise.resolve(false);
         }
         return new Promise<boolean>((resolve) => {
-          const timerId = setTimeout(() => {
+          let timerId: ReturnType<typeof setTimeout>;
+          const tryAgainIn = (delay: number) => {
+            timerId = setTimeout(() => {
+              stopWaiting();
+              retryTimersRef.current.delete(timerId);
+              resolve(
+                dispatchToRunner(key, command, { ...options, owner: runner, attempt: attempt + 1 }),
+              );
+            }, delay);
+            retryTimersRef.current.add(timerId);
+          };
+          // A connection opens within some milliseconds. The question leaves
+          // then, not at the end of the interval. The client says "connected"
+          // before it empties its queue, so this waits until that is done.
+          const stopWaiting = runner.client.onConnectionState((connection) => {
+            if (connection !== "connected") return;
+            clearTimeout(timerId);
             retryTimersRef.current.delete(timerId);
-            resolve(
-              dispatchToRunner(key, command, { ...options, owner: runner, attempt: attempt + 1 }),
-            );
-          }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
-          retryTimersRef.current.add(timerId);
+            tryAgainIn(0);
+          });
+          tryAgainIn(SUBMIT_CONNECT_RETRY_INTERVAL_MS);
         });
       }
       if (start) {
