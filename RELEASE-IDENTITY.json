@@ -7,7 +7,7 @@
   "publication_date": "2026-12-21",
   "release_status": "source_only",
   "execution_core": "official-harness",
-  "paired_installed_version": "2026.10.19-r11.6-settings",
+  "paired_installed_version": "2026.12.21-r11.7",
   "paired_openmaic_build": "lV59ejHKbO5G4AQBWBf_j",
   "default_language": "en",
   "source_default_language": "en",
@@ -33,12 +33,13 @@
   "credentials_copied": false,
   "runtime_binaries_included": false,
   "new_binary_release": false,
-  "full_clean_installer_rebuild_verified": false,
+  "full_clean_installer_rebuild_verified": true,
   "source_provenance": "docs/source-provenance.md",
   "validation": "docs/validation.md",
   "known_issues": "docs/project-status.md",
   "packaging_note": "RELEASE.md",
   "full_release_acceptance_completed": false,
   "documentation_language": "ja",
-  "merged_branch_commit": "61fa154b3dc3e9240f709b18f58808f37caa704b"
+  "merged_branch_commit": "61fa154b3dc3e9240f709b18f58808f37caa704b",
+  "installer_build": ".github/workflows/windows-installer.yml"
 }

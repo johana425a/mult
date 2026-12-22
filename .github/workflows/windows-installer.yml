@@ -1,15 +1,22 @@
 name: windows-installer
 
-# Builds an unreleased DeepSteam installer candidate from this checkout, then installs,
-# starts, probes, stops and uninstalls it on a second clean runner. The installer is kept
-# only as a short-lived workflow artifact; nothing here publishes a release.
+# Builds a DeepSteam installer candidate from this checkout, then installs, starts, probes,
+# stops and uninstalls it on a second clean runner. With a release tag (pushed tag r*, or the
+# release_tag input), an installer that passed the smoke test is attached to a DRAFT
+# pre-release for that tag. Nothing here makes a release public: a maintainer reviews the
+# draft and publishes it by hand.
 on:
   push:
-    branches: [claude/windows-installer-ci]
+    branches: [claude/windows-installer-ci, 'claude/release-*']
+    tags: ['r*']
   workflow_dispatch:
     inputs:
       reuse_run:
         description: 'Smoke-test the installer artifact of this earlier run id instead of building'
+        required: false
+        default: ''
+      release_tag:
+        description: 'Attach the tested installer to a draft pre-release with this tag (for example r11.7)'
         required: false
         default: ''
 
@@ -192,3 +199,75 @@ jobs:
           name: smoke-logs
           path: D:\ci\smoke
           retention-days: 7
+
+  installer-tests:
+    name: Installer folder choice (compiled)
+    if: ${{ !inputs.reuse_run }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Compile the installer and run its folder-choice checks
+        run: python -I tests/release/test_installer_upgrade_folder.py
+
+  draft-release:
+    name: Draft pre-release (not published)
+    needs: [smoke, installer-tests]
+    if: ${{ always() && needs.smoke.result == 'success' && (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') && (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/r')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.release_tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: dist
+          run-id: ${{ inputs.reuse_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Check tag, version and notes
+        run: |
+          set -euo pipefail
+          case "$TAG" in r[0-9]*) ;; *) echo "Release tags look like r11.7, got '$TAG'"; exit 1 ;; esac
+          version=$(sed -n 's/.*internal const string Version = "\([^"]*\)";.*/\1/p' installer/DeepSteamSetup.cs)
+          short="${version#*-}"
+          if [ "$short" != "$TAG" ]; then echo "Installer version $version does not match tag $TAG"; exit 1; fi
+          test -f "docs/release-$TAG.md" || { echo "Missing docs/release-$TAG.md"; exit 1; }
+          ls -l dist
+          test "$(ls dist/*.exe | wc -l)" = 1
+          case "$(basename dist/*.exe)" in "DeepSteam-Setup-$version-x64.exe") ;; *) echo 'Unexpected installer name'; exit 1 ;; esac
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "A release named $TAG already exists"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Checksums and notes
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- * > ../SHA256SUMS.txt
+          cd ..
+          mv SHA256SUMS.txt dist/
+          {
+            cat "docs/release-$TAG.md"
+            echo
+            echo '## SHA-256'
+            echo
+            echo '```text'
+            grep -v 'SHA256SUMS' dist/SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "Source: $GITHUB_SHA · Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ inputs.reuse_run || github.run_id }}"
+          } > notes.md
+          cat notes.md
+      - name: Create the draft pre-release
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease \
+            --target "$GITHUB_SHA" --title "DeepSteam $TAG" --notes-file notes.md
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, size}]}'
