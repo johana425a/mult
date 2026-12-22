@@ -1,13 +1,14 @@
 """An answer may only claim a lookup or a file read that really happened (ADR-0024)."""
-import importlib.util
 from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('evidence_guard', ROOT / 'integration' / 'evidence_guard.py')
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
-MATERIAL, WEB, ANY = guard.MATERIAL, guard.WEB, guard.ANY
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from integration import evidence_guard as guard, learner_record as record  # noqa: E402
+
+MATERIAL, WEB, RAN, ANY = guard.MATERIAL, guard.WEB, guard.RAN, guard.ANY
 
 
 def missing(answer, question='解释一下 Km。', tools=(), **kwargs):
@@ -50,7 +51,7 @@ class FalseClaims(unittest.TestCase):
 
     def test_planning_writing_and_loading_tools_prove_nothing(self):
         for name in ('todo_write', 'write', 'ask_user_question', 'load_harness_tools', 'surface_tools',
-                     'invoke_surface_tool', 'read_skill', 'mastery_status', ''):
+                     'invoke_surface_tool', 'read_skill', 'mastery_quiz', ''):
             with self.subTest(tool=name):
                 self.assertEqual(missing('以上内容已核实。', tools=[name]), ANY)
 
@@ -79,10 +80,24 @@ class SkippedRequests(unittest.TestCase):
         self.assertEqual(missing('搜索结果显示一共 3 处。', '搜索一下我的笔记里的 Km', tools=['grep']), '')
 
     def test_saying_that_nothing_was_looked_up_is_honest(self):
-        for answer in ('我没有查到这个分数线。', '这次无法联网搜索，下面凭已有知识回答，未经查证。',
+        for answer in ('这次无法联网搜索，下面凭已有知识回答，未经查证。',
                        'I could not open that file.', 'I was not able to search the web.'):
             with self.subTest(answer=answer):
                 self.assertEqual(missing(answer, '上网查一下，并读一下 notes.md'), '')
+
+    def test_finding_nothing_is_a_result_that_needs_a_search(self):
+        self.assertEqual(missing('我没有查到这个分数线。', '上网查一下分数线'), WEB)
+        self.assertEqual(missing('我没有查到这个分数线。', '上网查一下分数线', ['web_search']), '')
+
+    def test_claims_of_running_something(self):
+        for answer in ('我运行了代码，输出为 5。', '我调用了工具查询，结果为空。', '经测试，代码可以正常运行。', 'I ran the code and it prints 5.'):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer), RAN)
+                self.assertEqual(missing(answer, tools=['read']), RAN)
+                self.assertEqual(missing(answer, tools=['exec']), '')
+
+    def test_japanese_answers_are_not_read_as_chinese_claims(self):
+        self.assertEqual(missing('資料によると、根拠を確認しました。検索結果は次のとおりです。'), '')
 
     def test_asking_back_is_not_an_answer(self):
         self.assertEqual(missing('你想查哪一年的分数线？', '帮我查一下分数线'), '')
@@ -136,8 +151,13 @@ class ContextEvidence(unittest.TestCase):
         self.assertEqual(guard.split_question('解释 Km'), ('解释 Km', False))
         self.assertEqual(guard.split_question('[Attached Documents]\nKm = 5\n\n[User Question]\n总结'), ('总结', True))
         self.assertEqual(guard.split_question('[History Context]\nold\n\n[User Question]\n总结'), ('总结', False))
-        self.assertTrue(guard.split_question('长' * 500)[1])
 
+    def test_text_pasted_into_the_message_is_a_source(self):
+        pasted = '根据下面这段话回答：酶是一类具有催化功能的蛋白质，少数为 RNA，它们降低反应的活化能，而不改变平衡。什么是酶？'
+        self.assertEqual(missing('根据原文，酶是蛋白质。', pasted), '')
+        self.assertEqual(missing('联网搜索结果显示，酶是蛋白质。', pasted), WEB)
+        # A file that the message names still has to be opened.
+        self.assertEqual(missing('这份文档介绍了酶。', '请读取 notes.md 并总结。要求：' + '写得详细一点。' * 80), MATERIAL)
 
     def test_the_learners_own_work_is_not_a_source(self):
         self.assertEqual(missing('我核对了你的答案，第二步的符号写反了。'), '')
@@ -146,6 +166,129 @@ class ContextEvidence(unittest.TestCase):
         self.assertEqual(missing('我核对了教材，你的答案是对的。'), ANY)
         self.assertEqual(missing('以上内容已核实，你的答案正确。'), ANY)
         self.assertEqual(missing('联网搜索结果显示你的答案是对的。'), WEB)
+
+
+class LearnerRecord(unittest.TestCase):
+    """Asked about the learner's own record, the answer needs a read of that record."""
+    ASKS = {
+        record.STATUS: ('查询当前的学习状态', '请查询我当前的学习状态。', '查看学习状态', '我现在学到哪了', '我上次学到哪里了？',
+                       '我的學習狀態怎麼樣', 'What is my current learning status?', 'Where did we leave off?'),
+        record.MASTERY: ('帮我检查一下学习进度', '课程掌握情况怎么样', '哪些知识点我还没掌握', '我的酶动力学掌握得怎么样',
+                        '我的薄弱点在哪', 'Check my progress', 'Which topics have I mastered?'),
+        record.MISTAKES: ('我的错题有哪些？', '看看我的错题记录', '錯題記錄有多少', '我答错了哪些题', 'Show my mistakes',
+                         'Which questions did I get wrong?'),
+    }
+    READS = {record.STATUS: 'learning_status', record.MASTERY: 'mastery_topics', record.MISTAKES: 'question_bank'}
+
+    def test_the_reported_case(self):
+        # Round 13 of the final test: the tools were offered, none was called.
+        question = '查询当前的学习状态'
+        for answer in ('当前学习状态为空。', '当前学习状态为空。想从哪里开始？', '你还没有开始学习。', '没有找到你的学习记录。'):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer, question), record.STATUS)
+                self.assertEqual(missing(answer, question, ['web_search', 'read_memory']), record.STATUS)
+                self.assertEqual(missing(answer, question, ['learning_status']), '')
+
+    def test_each_question_needs_its_own_record(self):
+        for kind, questions in self.ASKS.items():
+            for question in questions:
+                with self.subTest(question=question):
+                    self.assertEqual(record.asks(question), {kind})
+                    self.assertEqual(missing('目前是空的。', question), kind)
+                    self.assertEqual(missing('目前是空的。', question, [self.READS[kind]]), '')
+                    self.assertEqual(missing('目前是空的。', question, ['course_overview']), '')
+        # The soft journal says nothing about mastery or wrong answers.
+        self.assertEqual(missing('你没有错题。', '我的错题有哪些？', ['learning_status']), record.MISTAKES)
+        self.assertEqual(missing('都掌握了。', '课程掌握情况怎么样', ['learning_status']), record.MASTERY)
+
+    def test_questions_that_are_not_about_the_record(self):
+        for question in ('怎么保持良好的学习状态', '我的学习状态不好怎么办', '如何掌握酶动力学', '讲解一下这道错题',
+                         '把这题记到错题本', '帮我制定学习进度表', '我掌握了米氏方程', '错题本怎么用', '写一个查询学习进度的程序',
+                         '给我出三道题', '掌握酶动力学需要多久', 'How do I improve my study progress?', '解释一下 Km。'):
+            with self.subTest(question=question):
+                self.assertEqual(record.asks(question), frozenset())
+
+    def test_an_unasked_statement_about_the_record_needs_a_read_too(self):
+        for answer, kind in (('当前学习状态为空。', record.STATUS), ('你的错题本是空的，先做几道题吧。', record.MISTAKES),
+                             ('根据你的学习记录，上次讲到 Km。', record.STATUS), ('当前课程进度显示已完成一半。', record.MASTERY),
+                             ('Your question bank is empty.', record.MISTAKES), ('Based on your progress, start here.', record.MASTERY)):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer, '继续'), kind)
+        for answer in ('如果你的错题本为空，可以先做题。', '你可以把它记进错题本。', '学习状态对记忆很重要。', '要看看你的学习记录吗？'):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer, '继续'), '')
+
+    def test_what_the_server_put_in_the_prompt(self):
+        status = frozenset({record.STATUS})
+        self.assertEqual(missing('根据你的学习记录，上次讲到 Km。', '继续', known=status), '')
+        self.assertEqual(missing('你上次学到 Km。', '查询当前的学习状态', known=status), record.STATUS)
+
+    def test_only_failing_to_read_is_an_admission(self):
+        question = '查询当前的学习状态'
+        for answer in ('这次无法读取你的学习状态。', '我没有读取学习记录，不能确定。', 'I could not read your learning status.'):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer, question), '')
+        self.assertEqual(missing('你想查哪门课的进度？', '查询学习进度'), '')
+
+    def test_texts_name_the_record_and_its_tools(self):
+        self.assertIn('question_bank', guard.correction_prompt(record.MISTAKES, 'zh'))
+        self.assertIn('错题记录', guard.unverified_note(record.MISTAKES, 'zh'))
+        self.assertIn('learning state', guard.unverified_note(record.STATUS, 'en'))
+
+
+class TurnContext(unittest.IsolatedAsyncioTestCase):
+    """What the prompt of a DeepTutor turn already holds."""
+    CITES = '根据讲义，Km 等于 5。'
+
+    async def judge(self, answer, message='继续', *, rows=(), **fields):
+        store = SimpleNamespace(get_messages=AsyncMock(return_value=list(rows)))
+        module = ModuleType('deeptutor.services.session')
+        module.get_session_store = lambda: store
+        context = SimpleNamespace(user_message=message, session_id='s', **fields)
+        with patch.dict(sys.modules, {'deeptutor': ModuleType('deeptutor'), 'deeptutor.services': ModuleType('deeptutor.services'),
+                                      'deeptutor.services.session': module}):
+            return await guard.missing_for_turn(context, answer, frozenset())
+
+    async def test_quoted_source_text(self):
+        self.assertEqual(await self.judge(self.CITES), MATERIAL)
+        self.assertEqual(await self.judge(self.CITES, metadata={'reading_viewport': {'locator': 3}}), MATERIAL)
+        self.assertEqual(await self.judge(self.CITES, metadata={'reading_viewport': {'selection': 'Km = 5'}}), '')
+        self.assertEqual(await self.judge(self.CITES, sidebar_context="x\n[Learner's exact selection]\nKm = 5"), '')
+        self.assertEqual(await self.judge(self.CITES, sidebar_context='No course is selected.'), MATERIAL)
+
+    async def test_a_preview_counts_only_when_it_is_the_whole_file(self):
+        row = "- id=a  type=attachment  name='a.md'\n  preview: '{}'"
+        self.assertEqual(await self.judge(self.CITES, source_manifest=row.format('Km = 5')), '')
+        self.assertEqual(await self.judge(self.CITES, source_manifest=row.format('Km…')), MATERIAL)
+        self.assertEqual(await self.judge(self.CITES, source_manifest=row.format('Km = 5') + '\n' + row.format('v…')), MATERIAL)
+
+    async def test_search_hits_support_a_citation_but_not_a_skipped_read(self):
+        metadata = {'reading_excerpts_supplied': True}
+        self.assertEqual(await self.judge(self.CITES, metadata=metadata), '')
+        self.assertEqual(await self.judge('它讲了酶。', '总结这份讲义', metadata=metadata), MATERIAL)
+
+    async def test_attachments_of_earlier_turns(self):
+        def row(capability='chat', **attachment):
+            return {'role': 'user', 'capability': capability, 'attachments': [attachment]}
+        self.assertEqual(await self.judge(self.CITES, rows=[row(type='image')]), '')
+        self.assertEqual(await self.judge(self.CITES, rows=[row(type='file', extracted_text='Km = 5')]), '')
+        self.assertEqual(await self.judge(self.CITES, rows=[row(type='file', extracted_text='长' * 5000)]), MATERIAL)
+        self.assertEqual(await self.judge(self.CITES, rows=[row('deep_solve', type='file', extracted_text='长' * 5000)]), '')
+        self.assertEqual(await self.judge(self.CITES, rows=[row(type='file')]), MATERIAL)
+
+    async def test_the_record_read_by_the_server(self):
+        question = '课程掌握情况怎么样'
+        self.assertEqual(await self.judge('都掌握了。', question), record.MASTERY)
+        self.assertEqual(await self.judge('都掌握了。', question, metadata={'server_read_tools': ['mastery_status']}), '')
+        self.assertEqual(await self.judge('没有错题。', '我的错题有哪些？', metadata={'server_read_tools': ['mastery_status']}),
+                         record.MISTAKES)
+        self.assertEqual(await self.judge('没有错题。', '我的错题有哪些？', metadata={'server_read_tools': ['course_overview']}), '')
+
+    async def test_a_journal_or_memory_in_the_prompt_does_not_replace_the_read(self):
+        carried = {'learning_journal_context': 'Mission: enzymes', 'memory_context': '常把 Km 和 Vmax 弄错'}
+        self.assertEqual(await self.judge('根据你的学习记录，上次讲到 Km。', **carried), '')
+        self.assertEqual(await self.judge('你的错题主要集中在 Km。', **carried), '')
+        self.assertEqual(await self.judge('当前学习状态为空。', '查询当前的学习状态', **carried), record.STATUS)
 
 
 class Classroom(unittest.TestCase):

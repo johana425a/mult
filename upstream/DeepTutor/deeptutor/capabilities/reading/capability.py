@@ -431,6 +431,8 @@ class ReadingCapability:
         if not hits:
             return None
 
+        # DeepSteam (ADR-0024): the prompt now quotes the document.
+        context.metadata["reading_excerpts_supplied"] = True
         own = _load_prompts(context.language or "en")
         header = str(own.get("locate_header") or "").strip() or (
             "Search of the open document for the user's question found:"
