@@ -154,14 +154,15 @@ process.exit(0);
 NOT_BUNDLED = {'deeptutor.partners.channels.matrix', 'deeptutor.partners.channels.slack',
                'deeptutor.partners.channels.telegram', 'deeptutor.services.rag.pipelines.lightrag.parser'}
 
-# The same worker and message as lib/server/agent-runtime/import-pptx.ts.
+# The same worker and message as lib/server/agent-runtime/import-pptx.ts. A worker inherits this
+# script's --input-type, which Node.js refuses for a file, so it starts without options.
 POWERPOINT = '''
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 const file = readFileSync(process.env.PROBE_DECK);
 const buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
-const worker = new Worker(join(process.cwd(), 'lib/server/agent-runtime/import-pptx-worker.mjs'), {workerData: {buffer}});
+const worker = new Worker(join(process.cwd(), 'lib/server/agent-runtime/import-pptx-worker.mjs'), {workerData: {buffer}, execArgv: []});
 worker.once('error', error => { console.error(error); process.exit(1); });
 worker.once('message', ({slides, error}) => {
   const read = JSON.stringify(slides ?? '').includes('Probe slide');

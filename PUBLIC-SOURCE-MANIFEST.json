@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/feature_probe.py",
-      "bytes": 19367,
-      "sha256": "30dbd1a87b157441e58804e0c771c8e9b129834d9c1fd64cc4bcb82d13c0db04",
-      "git_blob_sha": "e78095a0ab8d760a1cdc8cddec0ee446a0bedb6d"
+      "bytes": 19493,
+      "sha256": "4e972512bc42a7b8895087ff46be7f85c56af753971639ef8d4bef725c190ae2",
+      "git_blob_sha": "baf374548221574a713fc3c4024f080492a45160"
     },
     {
       "path": ".github/ci/payload_trace.py",
