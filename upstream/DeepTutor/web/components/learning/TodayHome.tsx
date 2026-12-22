@@ -242,6 +242,17 @@ export function TodayHome() {
   )
 }
 
+/** The classroom studio, with this objective preset so the lesson's quiz counts toward it. */
+function classroomHref(item: TodayLearnNext): string {
+  const query = new URLSearchParams({
+    mastery_path: item.path_id,
+    objective: item.objective_id,
+    objective_name: item.objective_name,
+    objective_workspace: item.content_workspace_id,
+  })
+  return `/education?${query}`
+}
+
 function reviewKey(review: TodayReview): string {
   return review.kind === 'objective'
     ? `review:${review.content_workspace_id}:${review.path_id}:${review.objective_id}`
@@ -396,6 +407,12 @@ function LearnRow({
             .join(' · ')}
         </p>
       </div>
+      <Link
+        href={classroomHref(item)}
+        className="hidden shrink-0 rounded-lg px-2 py-1.5 text-xs text-[var(--muted-foreground)] hover:bg-muted hover:text-foreground sm:inline-flex"
+      >
+        {t('Make a classroom lesson')}
+      </Link>
       <button
         type="button"
         onClick={onStart}

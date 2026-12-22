@@ -272,6 +272,39 @@ async def _persist_answer_images(
     return records
 
 
+class ClassroomAnswerBatch(BaseModel):
+    answers: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+
+
+@router.post("/classroom-assessments")
+async def record_classroom_assessments(payload: ClassroomAnswerBatch):
+    """Record graded classroom quiz answers in the shared learning record (ADR 0021)."""
+    from pydantic import ValidationError
+
+    from deeptutor.learning.assessment import RecordAssessmentError
+    from deeptutor.learning.classroom_evidence import ClassroomAnswer, record_classroom_answers
+
+    try:
+        answers = [ClassroomAnswer.model_validate(item) for item in payload.answers]
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid classroom answer") from exc
+    try:
+        outcomes = await record_classroom_answers(answers)
+    except RecordAssessmentError as exc:
+        raise HTTPException(status_code=503, detail="The answer could not be saved yet") from exc
+    return {
+        "recorded": [
+            {
+                "question_id": answer.question_id,
+                "entry_id": outcome.entry_id,
+                "new": outcome.attempt_recorded,
+                "linked": "linked_retention_updated" in outcome.diagnostics,
+            }
+            for answer, outcome in zip(answers, outcomes, strict=True)
+        ]
+    }
+
+
 @router.post("/entries/upsert")
 async def upsert_single_entry(payload: UpsertEntryRequest):
     store = get_sqlite_session_store()

@@ -15,7 +15,7 @@ installed copy creates empty data on first launch (installer/prepare_install.py)
 The installation itself is never modified.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, stat, struct, subprocess, sys, time, zipfile
+import argparse, hashlib, json, os, shutil, stat, struct, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / 'installer'))
 import release_gate
 CSC = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
 TRAILER_MAGIC = b'DeepSteamZip64v1'
+BOOT_MAGIC = b'DeepSteamBoot001'
+# Room for the trailer and an Authenticode certificate table added after the build.
 MAX_PE_BYTES = 4 * 1024**3 - 65536 - 64
 
 # Personal or machine state: excluded wherever the program writes it.
@@ -148,6 +150,32 @@ def compile_exe(dest: Path):
                    check=True, creationflags=0x08000000)
 
 
+def sign_file(signer: str | None, path: Path, log) -> None:
+    """Sign one PE in place with the CI signing script (Authenticode, timestamped)."""
+    if not signer:
+        return
+    log('signing ' + path.name)
+    powershell = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    # A PowerShell 7 parent's module path breaks Windows PowerShell 5.1's certificate drive.
+    env = {key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'}
+    subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                    '-File', signer, '-Path', str(path)], check=True, timeout=1800, env=env)
+
+
+def append_payload(exe: Path, bootstrap: bytes, archive: Path, zip_bytes: int, zip_sha: str) -> None:
+    """EXE layout: program | copy of the program | boot record | Zip64 payload | trailer.
+
+    The copy (signed on its own when signing is configured) becomes DeepSteam.exe and
+    Uninstall-DeepSteam.exe after installation. Both 64-byte records carry SHA-256."""
+    with open(exe, 'ab') as output, open(archive, 'rb') as payload_stream:
+        boot_offset = output.tell()
+        output.write(bootstrap)
+        output.write(struct.pack('<16sQQ32s', BOOT_MAGIC, boot_offset, len(bootstrap), hashlib.sha256(bootstrap).digest()))
+        offset = output.tell()
+        while block := payload_stream.read(8 * 1024 * 1024): output.write(block)
+        output.write(struct.pack('<16sQQ32s', TRAILER_MAGIC, offset, zip_bytes, bytes.fromhex(zip_sha)))
+
+
 def build_zip(files, links, version, archive: Path, log, source_binding=None):
     rows = []
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6) as package:
@@ -190,6 +218,7 @@ def main():
     parser.add_argument('--candidate-only', action='store_true')
     parser.add_argument('--source-root', help='Exact source checkout to bind to this candidate')
     parser.add_argument('--runtime-root', help='Complete staged runtime; defaults to the containing installation')
+    parser.add_argument('--signer', help='PowerShell script that Authenticode-signs the file given as -Path; unsigned without it')
     args = parser.parse_args()
     if args.runtime_root:
         ROOT = Path(args.runtime_root).resolve(strict=True)
@@ -222,19 +251,25 @@ def main():
         if existing.exists():
             raise RuntimeError('Output already exists; choose a new --out folder: ' + str(existing))
     log('compiling installer EXE'); compile_exe(exe)
+    with tempfile.TemporaryDirectory(prefix='deepsteam-bootstrap-') as scratch:
+        copy = Path(scratch) / 'DeepSteam.exe'
+        shutil.copyfile(exe, copy)
+        sign_file(args.signer, copy, log)
+        bootstrap = copy.read_bytes()
     log('packing payload'); rows = build_zip(files, links, version, archive, log, source_binding)
     zip_bytes = archive.stat().st_size; zip_sha = sha256_of(archive)
     exe_bytes = exe.stat().st_size
-    if exe_bytes + zip_bytes + 64 <= MAX_PE_BYTES:
-        with open(exe, 'ab') as output, open(archive, 'rb') as payload_stream:
-            offset = output.tell()
-            while block := payload_stream.read(8 * 1024 * 1024): output.write(block)
-            output.write(struct.pack('<16sQQ32s', TRAILER_MAGIC, offset, zip_bytes, bytes.fromhex(zip_sha)))
+    if exe_bytes + len(bootstrap) + 64 + zip_bytes + 64 <= MAX_PE_BYTES:
+        append_payload(exe, bootstrap, archive, zip_bytes, zip_sha)
         archive.unlink(); container = 'embedded in EXE'
     else:
+        # The EXE stays a small program; installed copies are this same (signed) file.
+        exe.write_bytes(bootstrap)
         with open(archive, 'ab') as output:
             output.write(struct.pack('<16sQQ32s', TRAILER_MAGIC, 0, zip_bytes, bytes.fromhex(zip_sha)))
         archive.rename(payload); container = 'EXE + payload.dat (keep both files in one folder)'
+    if container == 'embedded in EXE':
+        sign_file(args.signer, exe, log)
     log('payload ' + container + f', {round(zip_bytes / 1024**3, 2)} GB compressed')
     self_test = out / 'self-test.txt'
     result = subprocess.run([str(exe), '--self-test', str(self_test)], timeout=3600)
@@ -243,6 +278,7 @@ def main():
     passed = result.returncode == 0 and test_text.startswith('PASS') and release_gate.source_identity(args.source_root) == source
     report.update(release_status='UNRELEASED_CANDIDATE', source_binding=source_binding,
                   container=container, compressed_bytes=zip_bytes, payload_sha256=zip_sha, exe=str(exe),
+                  signed=bool(args.signer),
                   exe_sha256=sha256_of(exe), self_test=test_text, self_test_exit=result.returncode)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), 'utf-8')
     log('CANDIDATE ' + ('BUILT; NOT RELEASED' if passed else 'FAILED'))
