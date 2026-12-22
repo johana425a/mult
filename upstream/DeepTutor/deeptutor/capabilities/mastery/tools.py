@@ -58,7 +58,7 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 # are imported lazily inside the call paths instead (same pattern as the other
 # builtin tools).
 from deeptutor.learning.classroom_evidence import CORRECT_SHARE
-from deeptutor.learning.grading import gives_up, is_explanation, said_by_learner
+from deeptutor.learning.grading import copies_lesson, gives_up, is_explanation, said_by_learner
 from deeptutor.learning.mastery import REQUIRED_STREAK, correct_streak
 from deeptutor.learning.models import (
     InteractionStatus,
@@ -73,7 +73,12 @@ from deeptutor.learning.objective_relations import (
     RelationRefs,
     normalize_refs,
 )
-from deeptutor.learning.pending import is_typed_choice, positional_label, public_pending_question
+from deeptutor.learning.pending import (
+    is_typed_choice,
+    option_key,
+    positional_label,
+    public_pending_question,
+)
 from deeptutor.learning.control_plane import (
     _trace as trace_control,
     apply_quiz_result as apply_control_quiz_result,
@@ -183,7 +188,7 @@ def _question_bank_type(question_type: str) -> str:
 
 
 def _duplicate_option_body(options: dict[str, str]) -> str:
-    """The first option body that appears twice, ignoring case and spacing.
+    """The first option body that appears twice (see ``pending.option_key``).
 
     A model does occasionally emit the same answer under two labels, and a
     choice card with identical options is unanswerable: the learner picks the
@@ -192,7 +197,7 @@ def _duplicate_option_body(options: dict[str, str]) -> str:
     """
     seen: set[str] = set()
     for body in options.values():
-        key = "".join(str(body or "").split()).casefold()
+        key = option_key(body)
         if not key:
             continue
         if key in seen:
@@ -347,20 +352,83 @@ def _nothing_to_assess(learner_message: str | None, passed: bool) -> bool:
     return passed or not gives_up(learner_message)
 
 
-def _normalize_teaching_text(raw_value: Any) -> tuple[str, str | None]:
+_PLANNING_NOTE_RE = re.compile(
+    r"\bdue_reviews\b|^\s*Next:\s*m|^\s*Ask:\s|^\s*Good item:|^\s*Pose\."
+    r"|\bCorrect\s+[A-D]\b|Mastery\b.*\bneed\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _normalize_teaching_text(
+    raw_value: Any, field: str = "mastery_quiz.teaching_text"
+) -> tuple[str, str | None]:
     text = str(raw_value or "").strip()
     if not text:
         return "", None
     if len(text) > 20000:
-        return "", "mastery_quiz.teaching_text must be at most 20,000 characters."
-    forbidden = (
-        r"\bdue_reviews\b", r"^\s*Next:\s*m", r"^\s*Ask:\s", r"^\s*Good item:",
-        r"^\s*Pose\.", r"\bCorrect\s+[A-D]\b", r"Mastery\b.*\bneed\b",
-    )
-    for pattern in forbidden:
-        if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
-            return "", "mastery_quiz.teaching_text contains planning notes; put planning in reasoning."
+        return "", f"{field} must be at most 20,000 characters."
+    if _PLANNING_NOTE_RE.search(text):
+        return "", f"{field} contains planning notes; put planning in reasoning."
     return text, None
+
+
+def _lesson_on_the_card(progress: LearningProgress, kp_id: str) -> str:
+    """The lesson above the explanation being answered, ``""`` when there is none."""
+    lesson = (getattr(progress, "teaching_cache", None) or {}).get(kp_id)
+    on_card = isinstance(lesson, dict) and lesson.get("on_explain_card")
+    return str(lesson.get("text") or "") if on_card else ""
+
+
+async def _remember_lesson(
+    service: LearningService,
+    path_id: str,
+    kp_id: str,
+    source_key: str,
+    text: str,
+    *,
+    on_explain_card: bool = False,
+) -> None:
+    """Keep the lesson for later cards, and whether the open card shows it."""
+
+    def remember(tx):
+        cache = getattr(tx.progress, "teaching_cache", None)
+        if not isinstance(cache, dict):
+            cache = tx.progress.teaching_cache = {}
+        if text:
+            cache[kp_id] = {"source_key": source_key, "text": text}
+        if kp_id in cache:
+            cache[kp_id]["on_explain_card"] = on_explain_card
+            tx.touch()
+
+    try:
+        await asyncio.to_thread(service.store.mutate, path_id, remember)
+    except Exception:
+        logger.debug("teaching cache write failed", exc_info=True)
+
+
+def _lesson_left_out(kwargs: dict[str, Any], teaching_text: str, tool: str) -> ToolResult | None:
+    """Ask once for the lesson when the learner wants one and the card has none.
+
+    The desktop app shows the card alone, so a lesson written around the call
+    never reaches them.
+    """
+    state = kwargs.get("_mastery_loop_state")
+    if (
+        teaching_text
+        or not kwargs.get("_mastery_wants_teaching")
+        or kwargs.get("_mastery_fallback")
+        or not isinstance(state, dict)
+        or state.get("lesson_asked_for")
+    ):
+        return None
+    state["lesson_asked_for"] = True
+    return ToolResult(
+        content=(
+            "The learner asked to be taught, and this card has no lesson. Text outside the "
+            f"card is not shown to them: call {tool} again with the lesson in teaching_text."
+        ),
+        success=False,
+    )
 
 
 def _normalize_explain_prompt(raw_value: Any) -> tuple[str, str | None]:
@@ -455,9 +523,9 @@ def choice_shape_error(
 
 #: Contract attempts the model gets per turn before the server recovers.
 QUIZ_CONTRACT_ATTEMPTS = 2
-#: Quality-contract codes that are heuristics rather than structural faults.
+#: Quality-contract codes that judge the wording rather than the structure.
 #: A recovered card may carry them; a model-authored card may not.
-_SOFT_CONTRACT_CODES = frozenset({"no-entity"})
+_SOFT_CONTRACT_CODES = frozenset({"no-entity", "unnamed-object"})
 _FALLBACK_HISTORY_PER_OBJECTIVE = 3
 _REJECTED_PAYLOAD_KEYS = (
     "knowledge_point_id",
@@ -610,16 +678,18 @@ def repair_choice_card(
                 repairs.append("expected-labelled-body")
             else:
                 needle = _squeeze(_ANSWER_LEAD_RE.sub("", expected, count=1))
-                exact = [body for _, body in labelled if needle and _squeeze(body) == needle]
+                exact = [body for _, body in labelled if body.strip() == expected] or [
+                    body for _, body in labelled if needle and _squeeze(body) == needle
+                ]
                 contained = [
                     body
                     for _, body in labelled
                     if len(needle) >= 2 and (needle in _squeeze(body) or _squeeze(body) in needle)
                     and _squeeze(body)
                 ]
-                if len({_squeeze(body) for body in exact}) == 1:
+                if len({option_key(body) for body in exact}) == 1:
                     key_body = exact[0]
-                elif len({_squeeze(body) for body in contained}) == 1:
+                elif not exact and len({option_key(body) for body in contained}) == 1:
                     key_body = contained[0]
                 if key_body:
                     repairs.append("expected-option-text")
@@ -632,10 +702,10 @@ def repair_choice_card(
     kept: list[str] = []
     seen: set[str] = set()
     for label, body in labelled:
-        squeezed = _squeeze(body)
+        squeezed = option_key(body)
         if (
             not squeezed
-            or squeezed == label.casefold()
+            or squeezed.casefold() == label.casefold()
             or _PLACEHOLDER_BODY_RE.match(body.strip())
             or is_vague_option(body)
         ):
@@ -646,11 +716,11 @@ def repair_choice_card(
             continue
         seen.add(squeezed)
         kept.append(body)
-    key_squeezed = _squeeze(key_body)
+    key_squeezed = option_key(key_body)
     if key_squeezed not in seen:
         return None
     if len(kept) > 4:
-        key_index = next(i for i, body in enumerate(kept) if _squeeze(body) == key_squeezed)
+        key_index = next(i for i, body in enumerate(kept) if option_key(body) == key_squeezed)
         others = [body for i, body in enumerate(kept) if i != key_index][:3]
         trimmed = others[:]
         trimmed.insert(min(key_index, len(trimmed)), kept[key_index])
@@ -659,7 +729,7 @@ def repair_choice_card(
     if len(kept) < 2:
         return None
     options = [{"label": positional_label(i), "body": body} for i, body in enumerate(kept)]
-    key_label = next(o["label"] for o in options if _squeeze(o["body"]) == key_squeezed)
+    key_label = next(o["label"] for o in options if option_key(o["body"]) == key_squeezed)
     return {
         "question_type": "choice",
         "options": options,
@@ -747,6 +817,18 @@ _NO_CARD_NOTICE = (
     "not be generated. Continue teaching the objective in your own words and "
     "end the turn normally; the next turn will pose the question."
 )
+_NO_EXPLAIN_CARD_NOTICE = (
+    "No explanation card can be posed this turn. Do not call mastery_explain "
+    "again, and do not tell the learner that anything failed, was rejected, or "
+    "could not be generated. Continue teaching the objective in your own words "
+    "and end the turn normally."
+)
+_NO_DRILL_CARD_NOTICE = (
+    "No drill card can be posed this turn. Do not call mastery_micro_drill "
+    "again, and do not tell the learner that anything failed, was rejected, or "
+    "could not be generated. Go over the queued point in your own words and end "
+    "the turn normally; the next turn poses the drill."
+)
 
 
 def _remember_quiz_rejection(kwargs: dict[str, Any]) -> tuple[int, int] | None:
@@ -795,7 +877,11 @@ def _default_fallback_objective(kwargs: dict[str, Any]) -> str:
 
 def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """Cards the server can pose without the model, best first."""
+    from deeptutor.learning.question_contract import validate_question
+
     candidates: list[tuple[str, dict[str, Any]]] = []
+    # "某分子" may be impossible to answer, so an earlier question goes first.
+    unnamed: list[tuple[str, dict[str, Any]]] = []
     state = kwargs.get("_mastery_loop_state")
     payloads = state.get("quiz_rejected_payloads") if isinstance(state, dict) else None
     default_kp = ""
@@ -833,20 +919,29 @@ def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[st
         teaching, teaching_error = _normalize_teaching_text(payload.get("teaching_text"))
         if teaching and not teaching_error:
             overrides["teaching_text"] = teaching
-        candidates.append(("repaired:" + ",".join(repaired["repairs"] or ["none"]), overrides))
+        contract = validate_question(
+            prompt=question,
+            question_type="choice",
+            options=repaired["options"],
+            expected=repaired["expected_answer"],
+        )
+        doubtful = any(issue.code == "unnamed-object" for issue in contract.issues)
+        (unnamed if doubtful else candidates).append(
+            ("repaired:" + ",".join(repaired["repairs"] or ["none"]), overrides)
+        )
     if default_kp:
         objectives.append(default_kp)
     objectives = list(dict.fromkeys(objectives))
     path_id = _resolve_path_id(kwargs)
     if not path_id or not objectives:
-        return candidates
+        return [*candidates, *unnamed]
     from deeptutor.learning.service import answered_this_sitting
 
     try:
         interactions = _new_service().store.list_interactions(path_id, limit=200)
     except Exception:
         logger.debug("fallback history unavailable", exc_info=True)
-        return candidates
+        return [*candidates, *unnamed]
     progress = _load_path(_new_service(), path_id)
     if progress is not None:
         # A question answered a moment ago proves nothing when repeated, so it
@@ -886,7 +981,7 @@ def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[st
             found += 1
             if found >= _FALLBACK_HISTORY_PER_OBJECTIVE:
                 break
-    return candidates
+    return [*candidates, *unnamed]
 
 
 async def post_fallback_quiz(
@@ -994,6 +1089,189 @@ async def _quiz_contract_rejection(
     return ToolResult(content=_NO_CARD_NOTICE, success=False)
 
 
+def _own_words_ask(progress: LearningProgress, kp_id: str, kind: str) -> str:
+    """The question an explanation card asks when the model wrote none that fits.
+
+    A concept is checked by the learner's own explanation of it, so its name is
+    all the question needs.
+    """
+    kp, module_id, _ = find_knowledge_point(progress, kp_id)
+    name = " ".join(str(getattr(kp, "name", "") or "").split()).rstrip("\u3002.;\uff1b")
+    if not name:
+        return ""
+    module = next((row for row in progress.modules if row.id == module_id), None)
+    around = f"{name}{getattr(module, 'name', '')}{getattr(module, 'objective', '')}"
+    if not re.search(r"[\u4e00-\u9fff]", around):
+        if name.endswith("?"):
+            return f"Answer in your own words: {name}"
+        if kind == "restate":
+            return f"Without looking back, restate the key points of: {name}"
+        return f"Explain in your own words: {name}"
+    if name.endswith(("?", "\uff1f")):
+        return f"请用自己的话回答：{name}"
+    if kind == "restate":
+        return f"请不看资料，用自己的话复述「{name}」的要点。"
+    return f"请用自己的话解释「{name}」。"
+
+
+#: "好的，我们继续。" is a reply, not a lesson to put on a card.
+_SHORTEST_LESSON = 40
+
+
+def _without_planning_notes(raw_value: Any) -> str:
+    """A lesson with the lines that are notes to the tutor taken out."""
+    lines = str(raw_value or "").splitlines()
+    return "\n".join(line for line in lines if not _PLANNING_NOTE_RE.search(line)).strip()[:20000]
+
+
+def _fallback_explain_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Explanation cards the server can pose on the current step, best first."""
+    from deeptutor.learning.question_contract import infer_question_type, validate_question
+
+    path_id = _resolve_path_id(kwargs)
+    progress = _load_path(_new_service(), path_id) if path_id else None
+    if progress is None:
+        return []
+    control = build_control_state(progress, mode=_mode_of(kwargs))
+    kp_id = str(control.objective_id or "")
+    kp, _module_id, _ = find_knowledge_point(progress, kp_id)
+    if kp is None or kp.type not in QUALITATIVE_TYPES:
+        return []
+    kind = "restate" if control.state_id == "study_restate" else "explain"
+    state = kwargs.get("_mastery_loop_state")
+    rejected = state.get("explain_rejected_payloads") if isinstance(state, dict) else None
+    candidates: list[tuple[str, dict[str, Any]]] = []
+    lesson = _without_planning_notes(kwargs.get("teaching_text"))
+    if len(lesson) < _SHORTEST_LESSON:
+        lesson = ""
+    focus: list[str] = []
+    for payload in reversed(rejected if isinstance(rejected, list) else []):
+        if str(payload.get("knowledge_point_id") or "").strip() not in {"", kp_id}:
+            continue
+        lesson = lesson or _without_planning_notes(payload.get("teaching_text"))
+        if not focus:
+            raw = payload.get("focus")
+            points = raw.splitlines() if isinstance(raw, str) else raw
+            if isinstance(points, (list, tuple)):
+                focus = [str(point).strip()[:300] for point in points if str(point).strip()][:8]
+        prompt, error = _normalize_explain_prompt(" ".join(str(payload.get("prompt") or "").split()))
+        if (
+            not error
+            and payload.get("code") != "semantic-insufficient"
+            and not _restate_needs_context(prompt)
+            and validate_question(prompt=prompt, question_type=infer_question_type(prompt)).ok
+        ):
+            candidates.append(("repaired", {"prompt": prompt}))
+    ask = _own_words_ask(progress, kp_id, kind)
+    if ask:
+        candidates.append(("objective", {"prompt": ask}))
+    common = {"knowledge_point_id": kp_id, "kind": kind, "focus": focus, "teaching_text": lesson}
+    return [(source, {**common, **overrides}) for source, overrides in candidates]
+
+
+async def post_fallback_explain(
+    kwargs: dict[str, Any], *, requirement: str = "explain_contract"
+) -> ToolResult | None:
+    """Pose a server-built explanation card, or return ``None``. Never raises.
+
+    The twin of :func:`post_fallback_quiz` for the objectives a learner shows
+    by explaining: a turn that owes this card must not end without it because
+    of how the model worded the question.
+    """
+    from deeptutor.learning.question_contract import record_card_recovery
+
+    if kwargs.get("_mastery_card_already"):
+        return None
+    workspace = str(kwargs.get("_workspace_root") or "")
+    base = {
+        key: value
+        for key, value in kwargs.items()
+        if key.startswith("_") and key not in {"_mastery_policy", "_mastery_next_kp_id"}
+    }
+    try:
+        candidates = await asyncio.to_thread(
+            _fallback_explain_candidates, {**base, "teaching_text": kwargs.get("teaching_text")}
+        )
+    except Exception:
+        logger.warning("mastery fallback: no explanation candidates", exc_info=True)
+        candidates = []
+    tried: list[str] = []
+    for source, overrides in candidates:
+        try:
+            result = await MasteryExplainTool().execute(
+                **{**base, **overrides, "_mastery_fallback": True}
+            )
+        except Exception:
+            logger.warning("mastery fallback: candidate %s raised", source, exc_info=True)
+            tried.append(f"{source}:raised")
+            continue
+        if result.success and (result.metadata or {}).get("mastery_explain"):
+            logger.warning(
+                "mastery fallback explanation posted (requirement=%s, source=%s)",
+                requirement,
+                source,
+            )
+            record_card_recovery(
+                workspace,
+                outcome="fallback_posted",
+                requirement=requirement,
+                source=source,
+                knowledge_point_id=str(overrides["knowledge_point_id"]),
+                detail="; ".join(tried),
+            )
+            return result
+        tried.append(f"{source}:{str(result.content or '')[:80]}")
+    record_card_recovery(
+        workspace,
+        outcome="card_missing",
+        requirement=requirement,
+        detail="; ".join(tried) or "no candidate",
+    )
+    return None
+
+
+def _first_rejection(kwargs: dict[str, Any]) -> bool:
+    """Whether the model still has its one rewrite of an unregistered card.
+
+    A call without loop state (CLI/SDK) cannot be counted across calls, so it
+    always has one.
+    """
+    state = kwargs.get("_mastery_loop_state")
+    if not isinstance(state, dict):
+        return True
+    first = not state.get("question_contract_retry_used")
+    state["question_contract_retry_used"] = True
+    return first
+
+
+def _no_card(kwargs: dict[str, Any], notice: str) -> ToolResult:
+    state = kwargs.get("_mastery_loop_state")
+    if isinstance(state, dict):
+        state["quiz_blocked"] = True
+    return ToolResult(content=notice, success=False)
+
+
+async def _explain_rejection(kwargs: dict[str, Any], message: str, *, code: str) -> ToolResult:
+    """Send an explanation card back once; after that the server poses it."""
+    if kwargs.get("_mastery_fallback"):
+        return ToolResult(content=message, success=False)
+    state = kwargs.get("_mastery_loop_state")
+    if isinstance(state, dict):
+        state.setdefault("explain_rejected_payloads", []).append(
+            {
+                "knowledge_point_id": kwargs.get("knowledge_point_id"),
+                "prompt": kwargs.get("prompt"),
+                "focus": kwargs.get("focus"),
+                "teaching_text": kwargs.get("teaching_text"),
+                "code": code,
+            }
+        )
+    if _first_rejection(kwargs):
+        return ToolResult(content=message, success=False)
+    posted = await post_fallback_explain(kwargs, requirement=f"explain_contract:{code}")
+    return posted or _no_card(kwargs, _NO_EXPLAIN_CARD_NOTICE)
+
+
 def _key_consistency_error(expected_label: str, options: list[dict[str, str]], explanation: str) -> str | None:
     """Reject a choice answer key that contradicts its own explanation.
 
@@ -1082,12 +1360,6 @@ def _normalize_quiz_contract(
             "(for example {'label': 'A', 'body': 'first answer'}), not only "
             "the labels A/B/C/D — the card renders the label itself, so a bare "
             "label leaves the learner with nothing to read."
-        )
-    normalized_bodies = {" ".join(body.split()).casefold() for body in choice_options.values()}
-    if len(normalized_bodies) != len(choice_options):
-        raise ValueError(
-            "Choice option bodies must be unique; retry mastery_quiz with "
-            "distinct answer text for every option."
         )
     resolved_expected = resolve_answer(expected_answer, choice_options)
     if not resolved_expected:
@@ -1479,12 +1751,13 @@ def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
     )
 
 
-def _contract_reject_result(
+def _record_contract_rejection(
     kwargs: dict[str, Any],
     contract: Any,
     *,
     question_type: str,
-) -> ToolResult:
+) -> str:
+    """Log a refused question for the audit scripts; what to tell the model."""
     from deeptutor.learning.question_contract import (
         record_rejection,
         record_validation,
@@ -1504,27 +1777,7 @@ def _contract_reject_result(
         ok=False,
         code=issue.code,
     )
-    loop_state = kwargs.get("_mastery_loop_state")
-    if isinstance(loop_state, dict) and loop_state.get("question_contract_retry_used"):
-        loop_state["quiz_blocked"] = True
-        return ToolResult(
-            content=(
-                "Question rejected twice by the quality contract. Stop posing "
-                "this card. Do not tell the learner that anything failed, was "
-                "rejected, or could not be generated; continue teaching the "
-                "objective in your own words and end the turn normally."
-            ),
-            success=False,
-        )
-    if isinstance(loop_state, dict):
-        loop_state["question_contract_retry_used"] = True
-    return ToolResult(
-        content=(
-            "Question rejected by the quality contract: "
-            f"{contract.reason()} Rewrite it once, then stop."
-        ),
-        success=False,
-    )
+    return f"Question rejected by the quality contract: {contract.reason()} Rewrite it once."
 
 
 def _replayed_explanation_result(kwargs: dict[str, Any]) -> ToolResult:
@@ -2181,7 +2434,9 @@ class MasteryQuizTool(BaseTool):
                         "actual lesson here; do not include planning notes such as due_reviews, "
                         "Next:, Ask:, Correct, or Pose. Do not write any free assistant prose. "
                         "If this objective was already taught at the same revision, omit this "
-                        "field and the engine reuses the cached lesson."
+                        "field and the engine reuses the cached lesson. The lesson stands above "
+                        "the question the first time, and that answer does not count towards the "
+                        "gate; afterwards it is shown once the question is answered."
                     ),
                     required=False,
                 ),
@@ -2383,28 +2638,18 @@ class MasteryQuizTool(BaseTool):
             and str(cached.get("source_key") or "") == source_key
         ):
             teaching_text = str(cached.get("text") or "")
+        left_out = _lesson_left_out(kwargs, teaching_text, "mastery_quiz")
+        if left_out is not None:
+            return left_out
+        # The lesson usually states the answer. Once it has been shown, it waits
+        # until the question is answered, unless the learner asks for it again.
+        shown_before = isinstance(cached, dict) and cached.get("source_key") == source_key
+        lesson_after = shown_before and not kwargs.get("_mastery_wants_teaching")
         if teaching_text:
-            cached_text = teaching_text
-            cache_key = source_key
-
-            def remember(tx):
-                store_cache = getattr(tx.progress, "teaching_cache", None)
-                if not isinstance(store_cache, dict):
-                    store_cache = {}
-                    tx.progress.teaching_cache = store_cache
-                store_cache[kp_id] = {
-                    "source_key": cache_key,
-                    "text": cached_text,
-                }
-                tx.touch()
-
-            try:
-                await asyncio.to_thread(service.store.mutate, path_id, remember)
-                progress = _load_path(service, path_id)
-                if progress is None:
-                    return _no_built_path_result("mastery_quiz")
-            except Exception:
-                logger.debug("teaching cache write failed", exc_info=True)
+            await _remember_lesson(service, path_id, kp_id, source_key, teaching_text)
+            progress = _load_path(service, path_id)
+            if progress is None:
+                return _no_built_path_result("mastery_quiz")
         source_footer = ""
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         glossary_warnings: list[dict[str, str]] = []
@@ -2534,6 +2779,7 @@ class MasteryQuizTool(BaseTool):
             difficulty=_normalize_difficulty(kwargs.get("difficulty")),
             lead_in=lead_in,
             teaching_text=teaching_text,
+            teaching_after=lesson_after,
             source_footer=source_footer,
             visual_context=visual_context,
             accepted_answers=accepted_answers,
@@ -2543,6 +2789,9 @@ class MasteryQuizTool(BaseTool):
         if previous is not None and same_question(previous, pending):
             # Put back in front of the learner after they asked about it.
             pending.hints_used = previous.hints_used
+        if teaching_text and not lesson_after:
+            # An answer given under its own lesson is practice, not proof.
+            pending.hints_used = max(1, pending.hints_used)
 
         try:
             progress, interaction, created = service.register_question(
@@ -2558,6 +2807,7 @@ class MasteryQuizTool(BaseTool):
             # An already-pending question keeps its identity and lead_in, but the
             # lesson displayed with it must describe this turn's teaching.
             pending.teaching_text = teaching_text
+            pending.teaching_after = lesson_after
             pending.source_footer = source_footer
         public_question = public_pending_question(pending)
         # ``kp`` is the objective this call asked for. When an older question
@@ -2749,6 +2999,83 @@ def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
     return rows
 
 
+_DRILL_LABEL_RE = re.compile(r"^([A-D])\s*[.)\u3001\uff1a:\uff09]\s*")
+
+
+def _drill_options(raw_options: Any, question: str) -> list[str]:
+    """Up to four options as "A. body"; read from the question if none were sent.
+
+    Letters the options carry are kept, because the key names one of them.
+    """
+    rows = raw_options if isinstance(raw_options, list) else str(raw_options or "").splitlines()
+    options = [str(row).strip() for row in rows if str(row).strip()]
+    options = options or [
+        f"{letter}. {body.strip()}"
+        for letter, body in re.findall(
+            r"([A-D])(?:[.)、：:]|\s)\s*(.*?)(?=\s*[A-D](?:[.)、：:]|\s)\s*|$)",
+            question,
+            re.S,
+        )
+    ]
+    if all(_DRILL_LABEL_RE.match(option) for option in options):
+        return [_DRILL_LABEL_RE.sub(r"\1. ", option) for option in options[:4]]
+    return [f"{positional_label(i)}. {option}" for i, option in enumerate(options[:4])]
+
+
+def _read_drill(
+    kwargs: dict[str, Any],
+) -> tuple[tuple[str, list[str], str] | None, str, str]:
+    """``((question, options, key), "", "")``, or ``(None, code, what is wrong)``."""
+    from deeptutor.learning.question_contract import record_validation, validate_question
+
+    question, error = _normalize_explain_prompt(kwargs.get("question"))
+    if error:
+        return None, "prompt-format", error.replace(
+            "mastery_explain.prompt", "mastery_micro_drill.question"
+        ).replace("mastery_explain needs a prompt", "mastery_micro_drill needs a question")
+    expected = str(kwargs.get("expected_answer") or "").strip().upper()[:2]
+    if not expected:
+        return None, "expected-answer", "expected_answer is required."
+    options = _drill_options(kwargs.get("options"), question)
+    contract = validate_question(
+        prompt=question, question_type="choice", options=options, expected=expected
+    )
+    if not contract.ok:
+        message = _record_contract_rejection(kwargs, contract, question_type="choice")
+        return None, contract.issues[0].code, message
+    record_validation(
+        str(kwargs.get("_workspace_root") or ""), question_type="choice", ok=True
+    )
+    return (question, options, expected), "", ""
+
+
+def _recovered_drill(
+    kwargs: dict[str, Any], item: dict[str, Any]
+) -> tuple[str, list[str], str] | None:
+    """The drill with its options repaired, else the one posed on this point before."""
+    from deeptutor.learning.question_contract import validate_question
+
+    sent = str(kwargs.get("question") or "")
+    for prompt, raw_options, key in (
+        (sent, _drill_options(kwargs.get("options"), sent), kwargs.get("expected_answer")),
+        (item.get("question"), item.get("options"), item.get("expected_answer")),
+    ):
+        question, error = _normalize_explain_prompt(" ".join(str(prompt or "").split()))
+        card = None if error else repair_choice_card("choice", raw_options, key)
+        if card is None:
+            continue
+        contract = validate_question(
+            prompt=question,
+            question_type="choice",
+            options=card["options"],
+            expected=card["expected_answer"],
+        )
+        if all(issue.code in _SOFT_CONTRACT_CODES for issue in contract.issues):
+            options = [f"{option['label']}. {option['body']}" for option in card["options"]]
+            return question, options, card["expected_answer"]
+    return None
+
+
 class MasteryMicroDrillTool(BaseTool):
     """Serve one queued error point as a server-graded practice card."""
 
@@ -2803,61 +3130,23 @@ class MasteryMicroDrillTool(BaseTool):
                     success=False,
                 )
             return ToolResult(content="All queued error points are covered.", success=True)
-        question, error = _normalize_explain_prompt(kwargs.get("question"))
-        if error:
-            return ToolResult(content=error, success=False)
-        if re.search(r"某(分子|蛋白|多肽|物质|化合物)", question) and not re.search(
-            r"(氨基|羧基|残基|侧链|基团|Asp|Glu|His|Lys|Cys|Tyr|Arg)", question, re.I
-        ):
-            return ToolResult(
-                content=(
-                    "The micro-drill question refers to an unnamed molecule or group. "
-                    "Rewrite it so the stem names the molecule/residue/functional groups "
-                    "and gives every value needed to answer; never ask about “某分子” alone."
-                ),
-                success=False,
-            )
-        expected = str(kwargs.get("expected_answer") or "").strip().upper()[:2]
-        if not expected:
-            return ToolResult(content="expected_answer is required.", success=False)
-        raw_options = kwargs.get("options")
-        if isinstance(raw_options, list):
-            options = [str(line).strip() for line in raw_options if str(line).strip()]
-        else:
-            options = [line.strip() for line in str(raw_options or "").splitlines() if line.strip()]
-        letters = "ABCD"
-        if not options:
-            options = [
-                f"{letter}. {body.strip()}"
-                for letter, body in re.findall(
-                    r"([A-D])(?:[.)、：:]|\s)\s*(.*?)(?=\s*[A-D](?:[.)、：:]|\s)\s*|$)",
-                    question,
-                    re.S,
-                )
-            ][:4]
-        options = [
-            option if re.match(r"^[A-D][.)]", option) else f"{letters[index]}. {option}"
-            for index, option in enumerate(options[:4])
-        ]
-        from deeptutor.learning.question_contract import (
-            record_rejection,
-            record_validation,
-            validate_question,
-        )
+        drill, code, problem = _read_drill(kwargs)
+        if drill is None:
+            if _first_rejection(kwargs):
+                return ToolResult(content=problem, success=False)
+            drill = _recovered_drill(kwargs, item)
+            if drill is None:
+                return _no_card(kwargs, _NO_DRILL_CARD_NOTICE)
+            from deeptutor.learning.question_contract import record_card_recovery
 
-        contract = validate_question(
-            prompt=question,
-            question_type="choice",
-            options=options,
-            expected=expected,
-        )
-        if not contract.ok:
-            return _contract_reject_result(kwargs, contract, question_type="choice")
-        record_validation(
-            str(kwargs.get("_workspace_root") or ""),
-            question_type="choice",
-            ok=True,
-        )
+            record_card_recovery(
+                str(kwargs.get("_workspace_root") or ""),
+                outcome="fallback_posted",
+                requirement=f"micro_contract:{code}",
+                source="drill",
+                knowledge_point_id=str(kwargs.get("knowledge_point_id") or ""),
+            )
+        question, options, expected = drill
 
         def store(tx):
             tx.progress.pending_question = None
@@ -3062,8 +3351,8 @@ class MasteryExplainTool(BaseTool):
             description=(
                 "Pose an explanation question for a CONCEPT or DESIGN objective "
                 "and put it on the learner's card as a structured block. Pass "
-                "the question in 'prompt' and the points a complete answer must "
-                "cover in 'focus'. Do not write the question as free assistant "
+                "the lesson in 'teaching_text', the question in 'prompt' and the "
+                "points a complete answer must cover in 'focus'. Do not write the question as free assistant "
                 "prose, and do not use ask_user for it. THE TURN ENDS HERE: call "
                 "it last and plan nothing after it. Their answer arrives as the "
                 "next message; read it, then record your judgement with "
@@ -3087,6 +3376,17 @@ class MasteryExplainTool(BaseTool):
                         "due_reviews, Next:, Ask:, Pose., or Correct A-D. Put "
                         "planning in reasoning, never here."
                     ),
+                ),
+                ToolParameter(
+                    name="teaching_text",
+                    type="string",
+                    description=(
+                        "The lesson, shown above the question (Markdown, at most 20,000 "
+                        "characters, no planning notes). This is the only place for it: text "
+                        "outside the card is not shown to the learner. Leave it out when they "
+                        "are to answer without help. A restate card never shows a lesson."
+                    ),
+                    required=False,
                 ),
                 ToolParameter(
                     name="focus",
@@ -3148,22 +3448,28 @@ class MasteryExplainTool(BaseTool):
             logger.info("mastery_explain without knowledge_point_id; showing card unattributed")
         prompt, prompt_error = _normalize_explain_prompt(kwargs.get("prompt"))
         if prompt_error:
-            return ToolResult(content=prompt_error, success=False)
+            return await _explain_rejection(kwargs, prompt_error, code="prompt-format")
         focus, focus_error = _normalize_explain_focus(kwargs.get("focus"))
         if focus_error:
-            return ToolResult(content=focus_error, success=False)
+            return await _explain_rejection(kwargs, focus_error, code="focus-format")
         card_kind = str(kwargs.get("kind") or "explain").strip().lower()
         if card_kind not in {"explain", "restate", "chapter_test"}:
             card_kind = "explain"
+        teaching_text, teaching_error = _normalize_teaching_text(
+            kwargs.get("teaching_text"), "mastery_explain.teaching_text"
+        )
+        if teaching_error:
+            return await _explain_rejection(kwargs, teaching_error, code="teaching-text-format")
+        if card_kind == "restate" and not kwargs.get("_mastery_wants_teaching"):
+            teaching_text = ""
         if card_kind == "restate" and _restate_needs_context(prompt):
-            return ToolResult(
-                content=(
-                    "This restatement refers to teaching that is not on the card. "
-                    "Make the prompt self-contained: include the framework or the "
-                    "points the learner must restate, or teach them first with a "
-                    "separate explanation card."
-                ),
-                success=False,
+            return await _explain_rejection(
+                kwargs,
+                "This restatement refers to teaching that is not on the card. "
+                "Make the prompt self-contained: include the framework or the "
+                "points the learner must restate, or teach them first with a "
+                "separate explanation card.",
+                code="restate-context",
             )
         from deeptutor.learning.question_contract import (
             infer_question_type,
@@ -3174,16 +3480,21 @@ class MasteryExplainTool(BaseTool):
 
         contract_type = infer_question_type(prompt)
         contract = validate_question(prompt=prompt, question_type=contract_type)
-        if not contract.ok:
-            return _contract_reject_result(
-                kwargs, contract, question_type=contract_type
+        # The server's own card was checked where it was built; an objective's
+        # name is what it is.
+        recovered = bool(kwargs.get("_mastery_fallback"))
+        if not contract.ok and not recovered:
+            return await _explain_rejection(
+                kwargs,
+                _record_contract_rejection(kwargs, contract, question_type=contract_type),
+                code=contract.issues[0].code,
             )
         record_validation(
             str(kwargs.get("_workspace_root") or ""),
             question_type=contract_type,
             ok=True,
         )
-        if contract.warnings:
+        if contract.warnings and not recovered:
             missing = await _semantic_review(
                 str(kwargs.get("_workspace_root") or ""),
                 prompt=prompt,
@@ -3203,12 +3514,10 @@ class MasteryExplainTool(BaseTool):
                     ok=False,
                     code="semantic-insufficient",
                 )
-                return ToolResult(
-                    content=(
-                        "Question rejected by semantic review: "
-                        f"{missing} Rewrite it once, then stop."
-                    ),
-                    success=False,
+                return await _explain_rejection(
+                    kwargs,
+                    f"Question rejected by semantic review: {missing} Rewrite it once.",
+                    code="semantic-insufficient",
                 )
 
         service = _new_service()
@@ -3246,6 +3555,18 @@ class MasteryExplainTool(BaseTool):
                 ),
                 success=False,
             )
+        left_out = _lesson_left_out(kwargs, teaching_text, "mastery_explain")
+        if left_out is not None:
+            return left_out
+        source_revision = _source_revision(service, path_id, progress, kp_id)
+        await _remember_lesson(
+            service,
+            path_id,
+            kp_id,
+            _teaching_cache_key(progress, kp_id, source_revision),
+            teaching_text,
+            on_explain_card=bool(teaching_text),
+        )
         focus_id = str(getattr(progress, "focus_objective_id", "") or "")
         if (
             focus_id
@@ -3267,13 +3588,16 @@ class MasteryExplainTool(BaseTool):
             "prompt": prompt,
             "focus": focus,
             "kind": card_kind,
+            "teaching_text": teaching_text,
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
         }
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         if workspace_root:
             try:
                 from deeptutor.learning.question_card import teaching_sources
-                _, source_footer = teaching_sources(workspace_root, "\n".join([prompt, *focus]))
+                _, source_footer = teaching_sources(
+                    workspace_root, "\n".join([teaching_text, prompt, *focus])
+                )
                 if source_footer:
                     payload["source_footer"] = source_footer
             except Exception:
@@ -3360,7 +3684,9 @@ class MasteryReteachTool(BaseTool):
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
         if not kp_id:
             return ToolResult(content="mastery_reteach needs a knowledge_point_id.", success=False)
-        text, error = _normalize_teaching_text(kwargs.get("remediation_text"))
+        text, error = _normalize_teaching_text(
+            kwargs.get("remediation_text"), "mastery_reteach.remediation_text"
+        )
         if error:
             return ToolResult(content=error, success=False)
         if not text:
@@ -3393,6 +3719,8 @@ class MasteryReteachTool(BaseTool):
         payload = {
             "knowledge_point_id": kp_id,
             "prompt": text,
+            # A card with feedback shows its lesson from here, not from the prompt.
+            "teaching_text": text,
             "focus": [],
             "kind": "reteach",
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
@@ -3724,8 +4052,9 @@ class MasteryGradeTool(BaseTool):
             )
             if is_correct and not counted:
                 next_move += (
-                    " This answer repeated a question whose key the learner had "
-                    "just seen, or came after help with it, so it did not count towards the gate."
+                    " This answer repeated a question whose key the learner had just "
+                    "seen, came after help with it, or was given with the lesson on the "
+                    "same card, so it did not count towards the gate."
                 )
         if interaction.result.get("result") == "ungraded":
             next_move = "going with source clarification or an explanation. This was ungraded, created no negative evidence and did not change mastery. Do not turn uncertainty into a wrong answer."
@@ -3763,7 +4092,7 @@ class MasteryGradeTool(BaseTool):
                 result=str(interaction.result.get("result") or ""),
                 independent=interaction.result.get("independent")
                 if pending.visual_context
-                else None,
+                else (None if counted else False),
             ),
             # A graded card is not an answer to the learner. The verdict and
             # the explanation are now on it, so the model that stops here
@@ -3947,8 +4276,19 @@ class MasteryAssessTool(BaseTool):
                 content=(
                     "Nothing was recorded, neither a pass nor a fail: the learner's message "
                     "does not explain this objective. Answer what they said, then ask them to "
-                    "explain the idea in their own words. Do not call mastery_assess again "
-                    "until they have."
+                    "explain the idea in their own words with mastery_explain. Do not call "
+                    "mastery_assess again until they have."
+                ),
+                success=False,
+            )
+        said = kwargs.get("_mastery_learner_message")
+        if passed and said and copies_lesson(said, _lesson_on_the_card(progress, kp_id)):
+            return ToolResult(
+                content=(
+                    "Nothing was recorded: the learner's answer repeats the lesson word for "
+                    "word, which does not show that they understand it. Say so kindly, then "
+                    "call mastery_explain without teaching_text, so that they answer without "
+                    "the lesson in front of them."
                 ),
                 success=False,
             )

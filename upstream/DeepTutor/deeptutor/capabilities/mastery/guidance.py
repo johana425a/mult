@@ -18,6 +18,7 @@ _ROUTE_COMPLETE = (
     "This was the last module: every objective on this path is mastered, and its summary "
     "is shown above the conversation. Say so and what the learner can do now. There is no "
     "next module, so do not promise one and pose no question this turn. "
+    "They can write that they want another question; "
     f"{MODE_BUTTONS} let them review, or extend the outline."
 )
 
@@ -29,8 +30,9 @@ _OUTLINE = (
 
 _ACTIONS = {
     "explain": (
-        "Teach{target}, then call mastery_explain so the learner explains it in "
-        "their own words on a card. That call ends the turn."
+        "Teach{target} and have the learner explain it in their own words, in one "
+        "mastery_explain call: the lesson goes in teaching_text, the question in prompt. "
+        "That call ends the turn, and text outside the card is not shown."
     ),
     "restate": (
         "Call mastery_explain with kind='restate' so the learner puts{target} into "
@@ -55,8 +57,8 @@ _ACTIONS = {
         "Pose no question this turn."
     ),
     "ack_review": (
-        "Nothing needs reviewing now. Say so, and that "
-        f"{MODE_BUTTONS} lead back to studying."
+        "Nothing needs reviewing now. Say so, that writing how many more questions they "
+        f"want is enough to go on practising, and that {MODE_BUTTONS} lead back to studying."
     ),
 }
 

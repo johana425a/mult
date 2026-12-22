@@ -1232,6 +1232,7 @@ export const AssistantMessage = memo(function AssistantMessage({
               <div key={block.key}>
                 <MasteryExplainCard
                   prompt={block.segment.data.prompt}
+                  teachingText={block.segment.data.teachingText}
                   focus={block.segment.data.focus}
                   sourceFooter={block.segment.data.sourceFooter}
                   readOnly={block.segment.data.kind === "reteach"}

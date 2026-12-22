@@ -33,7 +33,7 @@ module_summary` を組み合わせてはいけません。
 
 | state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
-| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です | 復習キューに基づく制御層 | `quiz` |
+| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません | 復習キューに基づく制御層 | `quiz`、`ack_review` |
 | `study_explain` | 採点の前に、まだ習得していない概念・設計の内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
 | `study_quiz` | 選択問題を一問出します。期限の来た習得済みの概念・設計もここで復習します | 制御層 + `PendingQuestion` | `quiz` |
 | `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に教え直します | 制御層。カードは reteach が投稿します | `reteach` |
@@ -66,6 +66,8 @@ module_summary` を組み合わせてはいけません。
 | `chapter_test` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
 | `module_summary` | done/review/continue を確認 | `next_module` または `review_due` | 確認を保存済み |
 | `module_summary` | 学習者が「続けて」と書く | 次のモジュールの最初の段階を導出 | 回答の開始時に `turn_policy` が行います |
+| `module_summary` | 学習者が練習を頼む | 同じモジュールの最も弱い項目を一問 | 変化問題を頼まれたとき、または最後のモジュール |
+| `review_due`（`ack_review`） | 学習者が練習を頼む | `review_due`（`quiz`）を頼まれた数だけ | 回答の開始時に `turn_policy` が `extra_questions` を保存 |
 | `next_module` | モジュールを切り替え | 次のモジュールの最初の段階を導出 | 次のモジュールが存在 |
 
 表にないイベントはすべて不正です。その場合は状態を変えずに、現在の `next_action` を返す必要があります。
@@ -84,6 +86,9 @@ module_summary` を組み合わせてはいけません。
 8. A refusal returns {error, next_action}; the model must not guess.
 9. Every action that can advance state has exactly one writer.
 10. Frontend reads the snapshot; it does not infer a state from several fields.
+11. A card refused twice for its wording is posed by the program (ADR 0029, section 8).
+12. The lesson is on the card: the desktop app shows no text beside one.
+    An answer given with the lesson in view is recorded, not counted (ADR 0029, section 3).
 ```
 
 ## 5. 拒否時の形式

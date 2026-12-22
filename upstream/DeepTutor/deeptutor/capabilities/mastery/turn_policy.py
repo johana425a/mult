@@ -11,6 +11,7 @@ import asyncio
 from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, normalize_mode
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.models import LearningProgress
+from deeptutor.learning.requests import own_words
 
 
 def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None:
@@ -45,14 +46,21 @@ def _leaves_for_study(progress: LearningProgress, message: str, mode: str) -> bo
 
 
 def _load(path_id: str, message: str, mode: str) -> LearningProgress:
-    """Read the path, opening the next module when the learner asks to go on.
+    """Read the path, taking the step past a finished sitting the learner asks for.
 
-    The summary card has a button for that, but a closed card must not leave
-    the learner with no way forward, and the tutor has no tool for it: moving
-    along the path belongs to the program (docs/mastery-control-plane.md).
+    A finished module opens the next one, or asks once more about itself when
+    it was the last or they want practice; a finished review goes on for as
+    many questions as they want. The
+    cards have buttons for that, but a closed card must not leave the learner
+    with no way forward, and the tutor has no tool for it: moving along the
+    path belongs to the program (docs/mastery-control-plane.md).
     """
-    from deeptutor.learning.control_plane import build_state
-    from deeptutor.learning.requests import asks_to_go_on
+    from deeptutor.learning.control_plane import ROUTE_COMPLETE, build_state
+    from deeptutor.learning.requests import (
+        asks_for_more_questions,
+        asks_for_practice,
+        asks_to_go_on,
+    )
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.storage import LearningStore
 
@@ -60,12 +68,16 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     progress = store.load(path_id)
     if progress is None:
         return LearningProgress(book_id=path_id)
-    if (
-        mode == STUDY
-        and asks_to_go_on(message)
-        and build_state(progress, mode=mode).state_id == "module_summary"
-    ):
-        progress = LearningService(store).open_next_module(path_id, progress.current_module_id)
+    state = build_state(progress, mode=mode)
+    more = asks_for_more_questions(message)
+    if state.pending_action == "ack_review" and more:
+        return LearningService(store).ask_extra_questions(path_id, more)
+    if state.state_id != "module_summary":
+        return progress
+    if more and (ROUTE_COMPLETE in state.blockers or asks_for_practice(message)):
+        return LearningService(store).review_module(path_id)[0]
+    if asks_to_go_on(message):
+        return LearningService(store).open_next_module(path_id, progress.current_module_id)
     return progress
 
 
@@ -76,7 +88,7 @@ async def prepare_turn_policy(context: UnifiedContext) -> None:
     if not path_id or metadata.get("mastery_policy") is not None:
         return
     said = metadata.get("learner_message")
-    message = str(context.user_message or "") if said is None else str(said)
+    message = own_words(context.user_message if said is None else said)
     mode = normalize_mode(metadata.get("mastery_session_mode"))
     progress = await asyncio.to_thread(_load, path_id, message, mode)
     if _leaves_for_study(progress, message, mode):

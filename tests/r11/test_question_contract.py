@@ -9,12 +9,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "upstream" / "DeepTutor"))
 
 from deeptutor.learning.question_contract import (  # noqa: E402
-    ContractIssue,
-    ContractResult,
     infer_question_type,
     validate_question,
 )
-from deeptutor.capabilities.mastery.tools import _contract_reject_result  # noqa: E402
+from deeptutor.learning.pending import resolve_answer, resolve_choice_submission  # noqa: E402
 from deeptutor.capabilities.mastery.loop import _looks_like_plain_choice_quiz  # noqa: E402
 from deeptutor.capabilities.mastery.tools import choice_shape_error  # noqa: E402
 from deeptutor.capabilities.mastery.tools import review_card_contract_error  # noqa: E402
@@ -26,25 +24,6 @@ from deeptutor.capabilities.mastery import tools as mastery_tools  # noqa: E402
 
 
 class QuestionContractTests(unittest.TestCase):
-    def test_rejection_can_only_retry_once(self):
-        import tempfile
-
-        contract = ContractResult(
-            ok=False,
-            issues=[ContractIssue(code="unnamed-object", message="缺少对象")],
-        )
-        with tempfile.TemporaryDirectory() as root:
-            state = {}
-            kwargs = {
-                "_workspace_root": root,
-                "_mastery_loop_state": state,
-            }
-            first = _contract_reject_result(kwargs, contract, question_type="choice")
-            second = _contract_reject_result(kwargs, contract, question_type="choice")
-        self.assertIn("Rewrite it once", first.content)
-        self.assertIn("rejected twice", second.content)
-        self.assertTrue(kwargs["_mastery_loop_state"].get("quiz_blocked"))
-
     def test_micro_tool_refuses_unnamed_question(self):
         import asyncio
         import tempfile
@@ -266,10 +245,111 @@ class QuestionContractTests(unittest.TestCase):
         )
         self.assertTrue(result.ok, result.issues)
 
-    def test_essay_requires_answerable_length(self):
-        result = validate_question(prompt="请论述。", question_type="essay")
-        codes = {issue.code for issue in result.issues}
-        self.assertIn("essay-short", codes)
+    def test_a_choice_question_of_any_subject_may_be_posed(self):
+        for prompt in (
+            "内质网的主要功能是什么？",
+            "线粒体内膜上发生了什么？",
+            "有丝分裂和减数分裂有什么区别？",
+            "胰岛素怎样降低血糖？",
+            "唐朝建立于哪一年？",
+            "牛顿第二定律说明了什么？",
+            "二次方程有两个相等实根的条件是什么？",
+            "供给增加时，均衡价格会怎样变化？",
+            "熵是什么？",
+            "1+1=？",
+            "下列关于《红楼梦》的说法，正确的是",
+            "下列哪一项属于侵权责任的构成要件？",
+            "“落霞与孤鹜齐飞”出自哪篇作品？",
+            "函数 y=x^2 在 x=1 处的导数是多少？",
+            "某生物的基因型为 AaBb，自交后代中 aabb 占多少？",
+            "某商品价格上升 10%，需求量下降 5%，需求价格弹性是多少？",
+            "栈和队列的区别是什么？",
+            "What year did the Tang dynasty begin?",
+            "Which of the following is a prime number?",
+            "光合作用在哪里进行？",
+            "民法典第几条规定了诚信原则？",
+            "什么是概念？",
+            "光年是什么单位？",
+            "下列词语中加点的字读音全都正确的一项是",
+            "地球自转方向是？",
+        ):
+            self.assertEqual(self.choice(prompt), [], prompt)
+
+    def test_a_choice_question_that_names_nothing_is_refused(self):
+        for prompt in (
+            "下面哪个说法是正确的？",
+            "以下选项中正确的是哪一项？",
+            "下列叙述错误的是",
+            "关于它，下列说法正确的是",
+            "这道题的答案是什么？",
+            "请选择正确答案。",
+            "它为什么会这样？",
+            "上述过程的结果是什么？",
+            "Which of the following statements is correct?",
+            "What is the correct answer?",
+            "某分子的净电荷是多少？",
+            "某细胞会怎样变化？",
+        ):
+            self.assertTrue({"no-entity", "unnamed-object"} & set(self.choice(prompt)), prompt)
+
+    def test_an_explanation_of_any_subject_may_be_asked_for(self):
+        for prompt in (
+            "请用自己的话解释半保留复制。",
+            "请用自己的话说明：为什么需要氧气",
+            "解释牛顿第一定律。",
+            "请比较有丝分裂、减数分裂的异同。",
+            "比较两次世界大战的起因。",
+            "谈谈你对“知行合一”的理解。",
+            "机会成本是什么意思？举一个例子。",
+            "推导一元二次方程的求根公式。",
+            "请描述工业革命对城市的影响。",
+            "什么是递归？",
+            "请解释变量的作用域。",
+            "包豪斯设计的理念有哪些？",
+            "Explain opportunity cost in your own words.",
+            "为什么夏天比冬天热？",
+            "如果需求增加 10%，价格会怎样变化？为什么？",
+            "请设计一个实验，验证光照影响植物生长。",
+            "阐述商鞅变法的历史意义。",
+        ):
+            result = validate_question(prompt=prompt, question_type=infer_question_type(prompt))
+            self.assertTrue(result.ok, (prompt, result.issues))
+
+    def test_an_explanation_of_nothing_is_refused(self):
+        for prompt in (
+            "请论述。",
+            "请用自己的话解释这个概念。",
+            "请说明上面的内容。",
+            "请比较两者的区别。",
+            "请说明原因。",
+            "请解释一下。",
+            "Explain this concept in your own words.",
+            "请用自己的话复述。",
+            "某分子为什么会这样？",
+        ):
+            result = validate_question(prompt=prompt, question_type=infer_question_type(prompt))
+            self.assertFalse(result.ok, prompt)
+
+    def test_case_tells_symbols_apart_but_not_words(self):
+        prompt = "显性纯合子的基因型是哪一个？"
+        self.assertEqual(self.choice(prompt, "AA", "Aa", "aa"), [])
+        self.assertEqual(self.choice(prompt, "AABBCCDD", "AaBbCcDd", "aabbccdd"), [])
+        self.assertIn("choice-duplicate", self.choice(prompt, "AA", "Aa", "A a"))
+        self.assertIn("choice-duplicate", self.choice(prompt, "Dominant", "dominant ", "x"))
+        genotypes = {"A": "AA", "B": "Aa", "C": "aa"}
+        self.assertEqual(resolve_choice_submission("aa", genotypes), "C")
+        self.assertEqual(resolve_answer("Aa", genotypes), "B")
+        self.assertEqual(resolve_choice_submission("nadh", {"A": "NADH", "B": "FADH2"}), "A")
+
+    def choice(self, prompt, *bodies):
+        options = [
+            {"label": label, "body": body}
+            for label, body in zip("ABCD", bodies or ("甲", "乙", "丙", "丁"))
+        ]
+        result = validate_question(
+            prompt=prompt, question_type="choice", options=options, expected="A"
+        )
+        return [issue.code for issue in result.issues]
 
 
 if __name__ == "__main__":

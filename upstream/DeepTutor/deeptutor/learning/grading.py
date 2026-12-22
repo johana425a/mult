@@ -79,6 +79,26 @@ def is_explanation(message: str) -> bool:
     )
 
 
+def copies_lesson(message: str, lesson: str) -> bool:
+    """Whether most of an explanation is lifted from the lesson word for word.
+
+    For a lesson on the very card being answered. Sharing its terms is natural;
+    runs of eight words or characters for four fifths of the answer show that
+    the learner can copy. Without the lesson in view the same words are recall.
+    """
+    run = 8
+    words = [word.casefold() for word in _WORDS_RE.findall(message)]
+    taught = [word.casefold() for word in _WORDS_RE.findall(lesson)]
+    if len(words) < run:
+        return False
+    runs = {tuple(taught[i : i + run]) for i in range(len(taught) - run + 1)}
+    copied: set[int] = set()
+    for i in range(len(words) - run + 1):
+        if tuple(words[i : i + run]) in runs:
+            copied.update(range(i, i + run))
+    return len(copied) >= 0.8 * len(words)
+
+
 def gives_up(message: str) -> bool:
     """Whether the learner answers a request to explain with "I don't know"."""
     return not is_explanation(message) and bool(_GIVES_UP_RE.search(message))

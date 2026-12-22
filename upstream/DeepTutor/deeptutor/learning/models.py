@@ -279,6 +279,8 @@ class PendingQuestion(BaseModel):
     difficulty: str = ""
     lead_in: str = ""
     teaching_text: str = ""
+    # The lesson was shown before, so the card holds it back until the answer.
+    teaching_after: bool = False
     source_footer: str = ""
     created_at: float = Field(default_factory=time.time)
     visual_context: dict[str, Any] = Field(default_factory=dict)
@@ -616,6 +618,9 @@ class LearningProgress(BaseModel):
     # answer cannot silently move the session to another module.
     focus_objective_id: str = ""
     focus_reason: str = ""
+    # Review questions the learner asked for although their target is reached
+    # and nothing is due. Each answered or skipped question takes one off.
+    extra_questions: int = Field(default=0, ge=0)
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Reusable teaching text keyed by objective; revision invalidates it.
     teaching_cache: dict[str, dict[str, Any]] = Field(default_factory=dict)

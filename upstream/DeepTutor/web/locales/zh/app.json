@@ -5582,6 +5582,7 @@
   "Scoring points": "评分要点",
   "Source notes ({{count}})": "教材依据（{{count}} 处）",
   "Knowledge explanation": "知识讲解",
+  "This one does not count towards mastery: the lesson, a hint or the same question came just before.": "这题不计入掌握进度：作答前刚看过讲解、提示或同一道题。",
   "Book generation model": "书籍生成模型",
   "Current task model": "当前任务模型",
   "Pause generation before changing the model": "请先暂停生成，再更换模型",

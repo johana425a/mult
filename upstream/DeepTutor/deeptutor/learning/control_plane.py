@@ -12,7 +12,12 @@ import time
 from typing import Any
 
 from deeptutor.learning import policy as learning_policy
-from deeptutor.learning.models import LearningModule, LearningProgress, ReviewTask
+from deeptutor.learning.models import (
+    KnowledgePoint,
+    LearningModule,
+    LearningProgress,
+    ReviewTask,
+)
 from deeptutor.learning.module_summary import build_module_summary
 
 STATE_ACTIONS: dict[str, tuple[str, ...]] = {
@@ -239,7 +244,11 @@ def weakest_objective(progress: LearningProgress, module: LearningModule | None)
     an objective of its own the chapter test fell through to
     ``next_objective``, which is already in the next, untaught module.
     """
-    if module is None or not module.knowledge_points:
+    return _weakest(progress, module.knowledge_points if module is not None else [])
+
+
+def _weakest(progress: LearningProgress, points: list[KnowledgePoint]) -> str:
+    if not points:
         return ""
     wrong: dict[str, int] = {}
     last_at: dict[str, float] = {}
@@ -250,7 +259,7 @@ def weakest_objective(progress: LearningProgress, module: LearningModule | None)
         wrong[kp_id] = wrong.get(kp_id, 0) + (0 if attempt.is_correct else 1)
         last_at[kp_id] = max(last_at.get(kp_id, 0.0), float(attempt.timestamp or 0.0))
     return min(
-        module.knowledge_points,
+        points,
         key=lambda kp: (
             learning_policy.display_mastery(progress, kp),
             -wrong.get(kp.id, 0),
@@ -395,45 +404,6 @@ def build_state(
             ),
         )
 
-    if mode == "review":
-        projection = progress.score_projection()
-        if projection.get("target_reached"):
-            light = sorted(
-                (
-                    task
-                    for task in (progress.review_queue or [])
-                    if task.state and float(getattr(task, "forgetting_risk", 0.0) or 0.0) >= 0.7
-                ),
-                key=lambda task: -float(getattr(task, "forgetting_risk", 0.0) or 0.0),
-            )[:3]
-            if light:
-                return ControlState(
-                    "review_due",
-                    mode,
-                    light[0].knowledge_point_id,
-                    "quiz",
-                    ("quiz",),
-                    ("target-reached", "light-review"),
-                    {
-                        "review_complete": False,
-                        "light_review": True,
-                        "due_count": len(light),
-                        "projection": projection,
-                    },
-                    objective_name=_objective_name(
-                        progress, light[0].knowledge_point_id
-                    ),
-                )
-            return ControlState(
-                "review_due",
-                mode,
-                "",
-                "ack_review",
-                ("ack_review",),
-                ("target-reached",),
-                {"review_complete": True, "projection": projection},
-            )
-
     uncovered = [
         row for row in (progress.micro_drill_queue or []) if not row.get("covered")
     ]
@@ -483,6 +453,7 @@ def build_state(
         )
         focus_id = str(getattr(progress, "focus_objective_id", "") or "")
         focus_type = _objective_type(progress, focus_id) if focus_id else ""
+        owed = focus_id
         stale_restate = (
             persisted == "study_restate"
             and bool(focus_id)
@@ -494,15 +465,56 @@ def build_state(
             owed = focus_id or str(
                 getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
             )
-            stale_restate = bool(owed) and not _needs_explanation(progress, owed)
+            stale_restate = not _needs_explanation(progress, owed)
         if not (wrong_mode or stale_micro or stale_reteach or stale_restate):
             return ControlState(
                 persisted,
                 mode,
-                focus_id,
+                owed,
                 STATE_ACTIONS[persisted][0],
                 STATE_ACTIONS[persisted],
-                objective_name=_objective_name(progress, focus_id),
+                objective_name=_objective_name(progress, owed),
+            )
+
+    if mode == "review" and not progress.extra_questions:
+        # A correction still owed came first, above: the target is a sum over
+        # the whole path, and one wrong answer rarely moves it.
+        projection = progress.score_projection()
+        if projection.get("target_reached"):
+            light = sorted(
+                (
+                    task
+                    for task in (progress.review_queue or [])
+                    if task.state and float(getattr(task, "forgetting_risk", 0.0) or 0.0) >= 0.7
+                ),
+                key=lambda task: -float(getattr(task, "forgetting_risk", 0.0) or 0.0),
+            )[:3]
+            if light:
+                return ControlState(
+                    "review_due",
+                    mode,
+                    light[0].knowledge_point_id,
+                    "quiz",
+                    ("quiz",),
+                    ("target-reached", "light-review"),
+                    {
+                        "review_complete": False,
+                        "light_review": True,
+                        "due_count": len(light),
+                        "projection": projection,
+                    },
+                    objective_name=_objective_name(
+                        progress, light[0].knowledge_point_id
+                    ),
+                )
+            return ControlState(
+                "review_due",
+                mode,
+                "",
+                "ack_review",
+                ("ack_review",),
+                ("target-reached",),
+                {"review_complete": True, "projection": projection},
             )
 
     if mode == "review":
@@ -532,6 +544,10 @@ def build_state(
     kp_id = reviewing_module or str(
         getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
     )
+    if mode == "review" and not kp_id:
+        # Everything is mastered and nothing has a review date, for instance
+        # because the learner marked it as known.
+        kp_id = _weakest(progress, [kp for m in progress.modules for kp in m.knowledge_points])
     if mode == "study" and _needs_explanation(progress, kp_id):
         # A mastered concept whose review is due gets a question, as it does in
         # review mode. Its explanation is not owed any more, so asking for one

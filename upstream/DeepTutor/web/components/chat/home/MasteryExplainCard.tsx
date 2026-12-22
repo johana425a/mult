@@ -48,6 +48,8 @@ function inlineOptions(text: string): string[] {
 export interface MasteryExplainCardProps {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
+  /** The lesson, shown above the ask; on a reteach card it is the content. */
+  teachingText?: string;
   /** The points a good explanation should cover. */
   focus: string[];
   /** Provenance line, printed as written (it is multi-line). */
@@ -80,6 +82,7 @@ export interface MasteryExplainCardProps {
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
   prompt,
+  teachingText = "",
   focus,
   sourceFooter,
   submitted = false,
@@ -119,7 +122,6 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     summaryText.replace(/\s+/g, " ").trim() ===
       answerText.replace(/\s+/g, " ").trim();
   const textareaId = useId();
-  const explanationRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const focusStartedRef = useRef(false);
@@ -270,6 +272,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             : t("Chapter test", { defaultValue: "小章问答" })}
         </div>
       ) : null}
+      {teachingText && !feedback ? (
+        <div className="mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
+          <MarkdownRenderer content={teachingText} />
+        </div>
+      ) : null}
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         {resultText ? (
           <div className="mb-2 font-sans text-[12px] text-[var(--muted-foreground)]">{resultText}</div>
@@ -309,12 +316,12 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                 </div>
               ) : null}
             </div>
-            {prompt && !feedback ? (
-              <div ref={explanationRef} className="scroll-mt-24 rounded-md border border-[var(--border)] bg-[var(--muted)]/30 p-3">
+            {teachingText ? (
+              <div className="rounded-md border border-[var(--border)] bg-[var(--muted)]/30 p-3 font-sans text-[14.5px] font-normal leading-[1.85]">
                 <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Explanation")}
+                  {t("Knowledge explanation")}
                 </div>
-                <MarkdownRenderer content={prompt} />
+                <MarkdownRenderer content={teachingText} />
               </div>
             ) : null}
             {feedback.verdict === "wrong" ? (

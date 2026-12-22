@@ -12,6 +12,7 @@ vi.mock("@/components/common/InlineMarkdown", () => ({
 }));
 
 import MasteryExplainCard from "../components/chat/home/MasteryExplainCard";
+import { readExplainCard } from "../lib/mastery-explain";
 
 describe("MasteryExplainCard structured feedback", () => {
   it("renders the reference answer and rubric", () => {
@@ -41,6 +42,36 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("Generate variant question")).toBeTruthy();
     fireEvent.click(screen.getByText("Show variant question"));
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
+  });
+
+  it("shows the lesson of a correction card", () => {
+    const card = readExplainCard({
+      type: "tool_result",
+      metadata: {
+        tool_metadata: {
+          mastery_explain: {
+            prompt: "高温时胆固醇限制运动。",
+            teaching_text: "高温时胆固醇限制运动。",
+            kind: "reteach",
+            feedback: { verdict: "wrong", summary: "先看这份讲解。", nextActions: ["continue"] },
+          },
+        },
+      },
+    } as never);
+    expect(card).not.toBeNull();
+    render(<MasteryExplainCard {...card!} readOnly onSubmit={() => undefined} />);
+    expect(screen.getByText("先看这份讲解。")).toBeTruthy();
+    expect(screen.getAllByText("高温时胆固醇限制运动。")).toHaveLength(1);
+  });
+
+  it("puts the lesson above the question it prepares", () => {
+    render(
+      <MasteryExplainCard prompt="什么是机会成本？" teachingText="放弃的最佳选择就是成本。" focus={[]} onSubmit={() => undefined} />,
+    );
+    const lesson = screen.getByText("放弃的最佳选择就是成本。");
+    const ask = screen.getByText("什么是机会成本？");
+    expect(lesson.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
   });
 
   it("labels restate and chapter-test cards", () => {
