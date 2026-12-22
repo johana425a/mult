@@ -68,7 +68,8 @@ module_summary` を組み合わせてはいけません。
 | `module_summary` | 学習者が「続けて」と書く | 次のモジュールの最初の段階を導出 | 回答の開始時に `turn_policy` が行います |
 | `module_summary` | 学習者が練習を頼む | 同じモジュールを頼まれた数だけ、最も弱い項目から | 二問以上か変化問題を頼まれたとき、または最後のモジュール。残りは `extra_questions` |
 | `review_due`（`ack_review`） | 学習者が練習を頼む | `review_due`（`quiz`）を頼まれた数だけ | 回答の開始時に `turn_policy` が `extra_questions` を保存 |
-| `review_due`（`quiz`、頼まれた分） | 学習者が「もう十分」と書く | `review_due`（`ack_review`） | 回答の開始時に `turn_policy` が `extra_questions` を 0 に戻す |
+| `review_due`（`quiz`、頼まれた分） | 学習者が「もう十分」と書く | `review_due`（`ack_review`） | 回答の開始時に `turn_policy` が `extra_questions` を 0 に戻す。開いている追加の問題は飛ばした扱い |
+| 大綱以外のすべて | 学習者が「もう十分」とだけ書く | 変わらない | その回答に限り、カードのツールを外す（`LEARNER_STOPS`） |
 | `next_module` | モジュールを切り替え | 次のモジュールの最初の段階を導出 | 次のモジュールが存在 |
 
 表にないイベントはすべて不正です。その場合は状態を変えずに、現在の `next_action` を返す必要があります。

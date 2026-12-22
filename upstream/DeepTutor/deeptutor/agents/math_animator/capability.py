@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import importlib.util
 import time
 from typing import Any
 
-from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.capability_result import emit_capability_result, emit_plain_reply
+from deeptutor.agents.math_animator.availability import manim_available
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.trace import build_trace_metadata, merge_trace_metadata, new_call_id
@@ -39,12 +39,21 @@ class MathAnimatorCapability(TurnCapability):
     )
 
     async def run(self, context: UnifiedContext, stream: StreamBus) -> None:
-        if importlib.util.find_spec("manim") is None:
-            raise RuntimeError(
-                "math_animator requires optional dependencies. "
-                "Install with `pip install 'deeptutor[math-animator]'` "
-                "or `pip install -r requirements/math-animator.txt`."
+        if not manim_available():
+            # Only a conversation from another installation still asks for this:
+            # the composer no longer offers it (runtime/capability_availability.py).
+            i18n = StatusI18n(self.name, context.language, module="math_animator")
+            await emit_plain_reply(
+                stream,
+                i18n.t(
+                    "unavailable",
+                    "This version has no animation renderer. Choose Visualize to get the same "
+                    "idea as a diagram or an interactive page.",
+                ),
+                source=self.name,
+                stage="concept_analysis",
             )
+            return
         from deeptutor.agents.math_animator.pipeline import MathAnimatorPipeline
         from deeptutor.agents.math_animator.request_config import (
             validate_math_animator_request_config,

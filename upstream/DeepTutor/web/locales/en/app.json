@@ -5871,5 +5871,7 @@
   "Cancelled.": "Cancelled.",
   "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.",
   "Used for your next message.": "Used for your next message.",
-  "Audio Overview": "Audio Overview"
+  "Audio Overview": "Audio Overview",
+  "Create a grounded two-voice audio overview and transcript from a knowledge base.": "Create a grounded two-voice audio overview and transcript from a knowledge base.",
+  "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim."
 }

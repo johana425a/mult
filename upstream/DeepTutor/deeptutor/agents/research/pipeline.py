@@ -258,6 +258,10 @@ def _is_citable_tool(name: str) -> bool:
 # Token budget for the note summarization sidecar.
 # How much of the raw tool output we feed into the note summarizer.
 NOTE_RAW_INPUT_TRUNCATE_CHARS = 8000
+#: What the conclusion writer reads of all sections together.
+CONCLUSION_RECAP_CHARS = 12000
+#: A shorter report part is asked for again. In Latin letters, see ``_reading_length``.
+MIN_REPORT_PART_LENGTH = 60
 
 # ---------------------------------------------------------------------------
 # Defaults — preserved from the legacy presets so refactor is config-stable.
@@ -1643,7 +1647,7 @@ class ResearchPipeline:
         """
         block_summaries = []
         for rb in blocks:
-            preview = (rb.knowledge or "").strip().split("\n\n")[0][:400]
+            preview = _opening_text(rb.knowledge or "", 600)
             block_summaries.append(f"- [{rb.block.block_id}] {rb.block.sub_topic}\n  {preview}")
         system_prompt = self._t("report.outline.system")
         user_prompt = self._t(
@@ -1900,14 +1904,16 @@ class ResearchPipeline:
         stream: StreamBus,
         client: Any,
     ) -> str:
-        # Recap: first paragraph of each rendered sub-topic section so the
-        # conclusion writer can land the answer without re-reading the full
-        # raw evidence. ``section_bodies`` contains only the middle sections
-        # (title block and intro are intentionally excluded).
-        recap_chunks: list[str] = []
-        for sec, body in zip(outline.sections, section_bodies, strict=False):
-            snippet = (body or "").strip().split("\n\n", 1)[0]
-            recap_chunks.append(f"### {sec.title}\n{snippet[:300]}")
+        # Recap: how each rendered sub-topic section begins, so the conclusion
+        # writer can land the answer without re-reading the full raw evidence.
+        # ``section_bodies`` contains only the middle sections (title block and
+        # intro are intentionally excluded).
+        share = CONCLUSION_RECAP_CHARS // max(1, len(section_bodies))
+        limit = max(400, min(2000, share))
+        recap_chunks = [
+            f"### {sec.title}\n{_opening_text(body or '', limit)}"
+            for sec, body in zip(outline.sections, section_bodies, strict=False)
+        ]
         system_prompt = self._t("report.conclusion.system", section_number=section_number)
         user_prompt = self._t(
             "report.conclusion.user_template",
@@ -2020,6 +2026,8 @@ class ResearchPipeline:
                     step,
                     expected_label=expected_label,
                     body=body,
+                    # Asked for more and told the same: that is what it has to say.
+                    short_is_enough=attempt == DEFAULT_REPORT_STEP_MAX_ATTEMPTS,
                 )
                 if not last_reason:
                     await stream.content(
@@ -2550,7 +2558,38 @@ def _whole_paragraphs(body: str) -> str:
     kept, _, last = body.rpartition("\n\n")
     if last.rstrip().endswith((".", "!", "?", "\u3002", "\uff01", "\uff1f", "|", "```")):
         kept = body
-    return kept.strip() if len(kept.strip()) >= 80 else ""
+    kept = kept.strip()
+    return kept if _reading_length(_below_heading(kept)) >= MIN_REPORT_PART_LENGTH else ""
+
+
+def _below_heading(body: str) -> str:
+    """What a report part says under its own heading."""
+    first, _, rest = body.strip().partition("\n")
+    return rest.strip() if _MARKDOWN_HEADING_RE.match(first) else body.strip()
+
+
+def _reading_length(text: str) -> int:
+    """How much there is to read, in Latin letters: a Chinese one says about three times as much."""
+    return len(text) + 2 * len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", text))
+
+
+def _opening_text(body: str, limit: int) -> str:
+    """How *body* begins: whole paragraphs up to *limit* characters, without headings."""
+    kept: list[str] = []
+    left = limit
+    for paragraph in re.split(r"\n\s*\n", body.strip()):
+        text = "\n".join(
+            line for line in paragraph.splitlines() if not _MARKDOWN_HEADING_RE.match(line.strip())
+        ).strip()
+        if not text:
+            continue
+        if len(text) > left:
+            if not kept:
+                kept.append(text[: left - 1].rstrip() + "…")
+            break
+        kept.append(text)
+        left -= len(text) + 2
+    return "\n\n".join(kept)
 
 
 def _report_step_incomplete_reason(
@@ -2558,6 +2597,7 @@ def _report_step_incomplete_reason(
     *,
     expected_label: str,
     body: str,
+    short_is_enough: bool = False,
 ) -> str:
     """Return why a generated report part is unsafe to persist, or ``""``.
 
@@ -2574,8 +2614,9 @@ def _report_step_incomplete_reason(
     finish_reason = (step.finish_reason or "").strip().lower()
     if finish_was_truncated(finish_reason):
         return f"provider stopped at its output limit ({finish_reason})"
-    if len(body) < 80:
-        return f"body is too short ({len(body)} characters)"
+    said = _reading_length(_below_heading(body))
+    if said == 0 or (said < MIN_REPORT_PART_LENGTH and not short_is_enough):
+        return f"body is too short (reads like {said} letters)"
     if not _REPORT_SECTION_HEADING_RE.match(body):
         return "numbered report heading is missing"
     return ""
