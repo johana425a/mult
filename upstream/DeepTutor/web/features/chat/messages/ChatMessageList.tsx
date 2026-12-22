@@ -2618,7 +2618,9 @@ export const ChatMessageList = memo(function ChatMessageList({
           isLastAssistant &&
           Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
           (showActions || terminalErrorRetryable);
+        // One way to ask again is enough: both buttons look the same.
         const showResend =
+          !showRegenerate &&
           !isStreaming &&
           isLastAssistant &&
           canResendLastTurn &&

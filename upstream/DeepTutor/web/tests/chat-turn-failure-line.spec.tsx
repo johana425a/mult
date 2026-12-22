@@ -42,6 +42,40 @@ it("still says when the model of an answer is unknown", () => {
   expect(screen.getByText("未记录模型")).toBeInTheDocument();
 });
 
+it.each([
+  ["an answer cut off halfway", "写到一半的回答", "chat"],
+  ["an answer without any text", "", "chat"],
+  ["another mode, which only has Resend", "写到一半的回答", "deep_research"],
+])("offers one way to ask again after a lost turn: %s", (_name, answer, capability) => {
+  const metadata = { turn_terminal: true, status: "failed", error_code: "worker_lost", retryable: true };
+  const regenerate = vi.fn();
+  const resend = vi.fn();
+  render(
+    <ChatMessageList
+      messages={[
+        { id: 1, role: "user", content: "问", capability, requestSnapshot: { content: "问", capability } },
+        {
+          id: 2, role: "assistant", content: answer, parentMessageId: 1,
+          events: [{ type: "error", content: "", metadata, turn_id: "t", seq: 1 }],
+        },
+      ] as unknown as MessageItem[]}
+      isStreaming={false}
+      sessionId="session"
+      onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={regenerate}
+      canResendLastTurn
+      onResendLastTurn={resend}
+    />,
+  );
+  // Two round arrows side by side look like the same button twice.
+  const row = document.querySelectorAll('[aria-label="重新生成"], [aria-label="重新发送"]');
+  expect(row).toHaveLength(answer ? 1 : 0);
+  const line = document.querySelector("[data-turn-failure]") as HTMLElement;
+  fireEvent.click(within(line).getByRole("button"));
+  expect(regenerate).toHaveBeenCalledTimes(capability === "chat" ? 1 : 0);
+  expect(resend).toHaveBeenCalledTimes(capability === "chat" ? 0 : 1);
+});
+
 it("offers to ask a question again that was stopped before its answer, also after a reload", () => {
   const events = [{ type: "error", content: "", metadata: { turn_terminal: true, status: "cancelled" }, turn_id: "t", seq: 1 }];
   const answered = [
