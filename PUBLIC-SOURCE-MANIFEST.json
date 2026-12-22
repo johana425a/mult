@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12214,
+  "file_count": 12215,
   "files": [
     {
       "path": ".gitattributes",
@@ -445,6 +445,12 @@
       "bytes": 3788,
       "sha256": "a8952087b5315cc98940c24d663f01326bde1409fbb27325d67c0e02386cf465",
       "git_blob_sha": "691cff9128c3b53f47542d60a5ca6662011cd03f"
+    },
+    {
+      "path": "docs/adr-0020-classroom-cancellation-and-capacity.md",
+      "bytes": 2607,
+      "sha256": "329a547977c933136897ec14389c2543c84b915f7fbdae23d71b7791823fd8c3",
+      "git_blob_sha": "d5a5084051510c9bdd526de510675cfb2b1e227b"
     },
     {
       "path": "docs/architecture.md",
@@ -61603,21 +61609,21 @@
     },
     {
       "path": "upstream/OpenMAIC/app/api/generate/scene-actions/route.ts",
-      "bytes": 7706,
-      "sha256": "64d68778d5a7fae4928b32682a0d5e0be21e50a74356433358d788fdaaabb76b",
-      "git_blob_sha": "13341afddbcf0ca9e494fb62cdc1765f38274b87"
+      "bytes": 7750,
+      "sha256": "46a6edc7e57e9a34de69a1dfb38f7140694aff4234483a736824cd5b80265493",
+      "git_blob_sha": "1d5ae828850de1d2b24ca2177cf314a57ec2c263"
     },
     {
       "path": "upstream/OpenMAIC/app/api/generate/scene-content/route.ts",
-      "bytes": 18093,
-      "sha256": "32a5174ceebc9049ac8c2a3379e784c639633a50f19a22f4038d59a7690d9468",
-      "git_blob_sha": "4423b3bcc66568aafe5f06b6d944f45961d4d754"
+      "bytes": 18137,
+      "sha256": "c0b9bb67f80cd571e9d126e425481d8649f696cec4700288608e61f84174ac22",
+      "git_blob_sha": "98bddff9afd9565cbd5f084601d39ffe68a06778"
     },
     {
       "path": "upstream/OpenMAIC/app/api/generate/scene-outlines-stream/route.ts",
-      "bytes": 30546,
-      "sha256": "29bc8e0b03178e4219e181aa2b9f2bf98dada4b6c36351ee46fb47cbd0a9c9e4",
-      "git_blob_sha": "4a7fa0e48d56e88b422ec5bb5162793f22b8c88c"
+      "bytes": 30590,
+      "sha256": "7de47164cdd791b19f568070a5bbc87a4ef1af633db55a81d59ae32fbf3e6513",
+      "git_blob_sha": "b4c2d80221a976a53514175ac0e7e5c4d2513c93"
     },
     {
       "path": "upstream/OpenMAIC/app/api/generate/tts/route.ts",
@@ -61915,9 +61921,9 @@
     },
     {
       "path": "upstream/OpenMAIC/app/generation-preview/page.tsx",
-      "bytes": 66593,
-      "sha256": "ae76b4398e764c562754e8d7cc0fb6798223a2093cf53a33268296ff33d1efcc",
-      "git_blob_sha": "09ab1071f1f8806f4cde9f8b0a05c369ba8b4b57"
+      "bytes": 68017,
+      "sha256": "791a72a936c3833909f0e24ccd2b08156c13625f308ca9e8dbb194c1825a9532",
+      "git_blob_sha": "0cd3e84fe038cc9d08ee075027fe4e8693880e5d"
     },
     {
       "path": "upstream/OpenMAIC/app/generation-preview/types.ts",
@@ -62011,9 +62017,9 @@
     },
     {
       "path": "upstream/OpenMAIC/components/agent/agent-reveal-modal.tsx",
-      "bytes": 16729,
-      "sha256": "d6aa18d486d894f0bd16648a5a96f7da6f72ff5a60bcf0ce5887c98121be3e17",
-      "git_blob_sha": "eda2041999eadc2ffec4c22a5e24a1176968bc58"
+      "bytes": 17196,
+      "sha256": "5569ae23a51382896b74f93eee3cee6eb68ef26bce29874caff58705fa223c25",
+      "git_blob_sha": "6982991fbafde6638e071c4012a6e5dc4357f6d3"
     },
     {
       "path": "upstream/OpenMAIC/components/ai-elements/artifact.tsx",
@@ -62305,9 +62311,9 @@
     },
     {
       "path": "upstream/OpenMAIC/components/deepsteam-workspace-link.tsx",
-      "bytes": 804,
-      "sha256": "57f9fa60d1d8d7a2d0525520a4c534764af4954113fc66086489b480c6c31dab",
-      "git_blob_sha": "4eedbe5d7516926f91cdae68a4ae3acfcd6252c1"
+      "bytes": 984,
+      "sha256": "0b15a7303a3f7007b55350dba231d62ee78edee43d756d76d690581b2a742ba3",
+      "git_blob_sha": "05556f06481386b91980c9e8b28d91f55836337d"
     },
     {
       "path": "upstream/OpenMAIC/components/discovery/folder-card.tsx",
@@ -62473,9 +62479,9 @@
     },
     {
       "path": "upstream/OpenMAIC/components/edit/PlaybackChromeRoot.tsx",
-      "bytes": 100002,
-      "sha256": "dfee700d8be2cc58d6287c123060b1655acf3efdc8cc5dbf8b917925cc0d127c",
-      "git_blob_sha": "f8f84678dcf54369743f990d53fce6fd64407c08"
+      "bytes": 100011,
+      "sha256": "b467424ed4ba4c32d9657fb6885840d86008dd92030dba410287daffbb0ae736",
+      "git_blob_sha": "c007ceaa572e9fd7c03d533af918b359d03e2b86"
     },
     {
       "path": "upstream/OpenMAIC/components/edit/SlideNavRail/InsertionZone.tsx",
@@ -63661,9 +63667,9 @@
     },
     {
       "path": "upstream/OpenMAIC/components/stage/video-export-dialog.tsx",
-      "bytes": 13456,
-      "sha256": "3b46c03395a8e296cc73874719a44278e61e58a1052f95d039084f5b88588e90",
-      "git_blob_sha": "f1cb78c696ea4188fd6ffc7c1d44f9fabc12c3f1"
+      "bytes": 13921,
+      "sha256": "16094f6484561336fb3d17d44317b4774ca13c84e81e0132e0a03511ee2336de",
+      "git_blob_sha": "077941ac51245373177d2fa2873e8b2238ebc05c"
     },
     {
       "path": "upstream/OpenMAIC/components/storage-health-notice.tsx",
@@ -64309,9 +64315,9 @@
     },
     {
       "path": "upstream/OpenMAIC/eslint.config.mjs",
-      "bytes": 32041,
-      "sha256": "35d9880fd2d8c6e280ca6cac5fa7f5805a89d37d97d27baac43b0d36a42b2a40",
-      "git_blob_sha": "c9b9540fa3e1dae44fa6e4365dff3b5681b17e81"
+      "bytes": 32925,
+      "sha256": "4b4a6f3de97bb543f423040d0d76fb2ceee203456a5db4e9c3320b83fa1d4e55",
+      "git_blob_sha": "8f6920ebc7547b916dcc3d5f5d07af5086d16977"
     },
     {
       "path": "upstream/OpenMAIC/instrumentation.node.ts",
@@ -64327,9 +64333,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/action/engine.ts",
-      "bytes": 29322,
-      "sha256": "42571c0ecf062b0044880b7f57d73b95eaaaf848fa5f475930a535ed7b2e9fb3",
-      "git_blob_sha": "5694cca661dbc1dd2a6961d2ecd6de2f17fc9dc3"
+      "bytes": 32605,
+      "sha256": "518dbee130bcd07e95405b0a2ab0054b5e9b9d8a1e0551ff659df625ccbb161f",
+      "git_blob_sha": "9124b7284277124a7270b635d5dd0fd1a53adda4"
     },
     {
       "path": "upstream/OpenMAIC/lib/agent-runtime/lifecycle.ts",
@@ -64447,9 +64453,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/ai/thinking-config.ts",
-      "bytes": 7160,
-      "sha256": "b94f2d0d4084100ded5b1db02d775bd476bf7ed92c69a8440089df20a694db64",
-      "git_blob_sha": "03ef04722b92b499e2cb3643fc4ab309d2597254"
+      "bytes": 10266,
+      "sha256": "06dd870a053d6b359694563da931d9e6da44f1e8b5c977b64af65ac5b8c9fe45",
+      "git_blob_sha": "6093eb832f8b2c9575ac7069b3e1c947ac04b344"
     },
     {
       "path": "upstream/OpenMAIC/lib/ai/thinking-context.ts",
@@ -64531,9 +64537,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/asr-providers.ts",
-      "bytes": 22044,
-      "sha256": "a37889a70c41cafd85f5f74f9e7d5056b4bd03ce6e2c070a22670bad09412767",
-      "git_blob_sha": "f1aa8194935251bd5818531aa34299743971f4c1"
+      "bytes": 23410,
+      "sha256": "a156b849f9ff3f46869c9dd356fa3a50279788561af616c8aff5a0ab37535486",
+      "git_blob_sha": "882a60e3c264172ef9842fdac6a6bf8f51ddb58c"
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/audio-duration.ts",
@@ -64615,9 +64621,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/tts-providers.ts",
-      "bytes": 45848,
-      "sha256": "d63bd7c01a2d6fc3867b7edcab0773c3dec8df8c714b82ae10b5309764217540",
-      "git_blob_sha": "64c9d82c5c0270917cadfbf6b05d86ca16fe4b68"
+      "bytes": 47103,
+      "sha256": "ce479bd05bc6ce5bf5f7416358d2c523b4d2a7ba92cb63de2ff3f2ef60a6f186",
+      "git_blob_sha": "29c199115cd54208e8f9b6ffee6b34bf742d9264"
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/tts-utils.ts",
@@ -64627,9 +64633,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/types.ts",
-      "bytes": 8577,
-      "sha256": "7955d0a31b382fabbf568002a9b053c0056925f7b5f2ebeee4fc20091c9df433",
-      "git_blob_sha": "b183f771603dbe7c2f43e8ee9dc5553749f363f6"
+      "bytes": 9307,
+      "sha256": "9c0f3547625eb4cb7fc4467c310210e59dd037122a1371fa7155b27d65a0188b",
+      "git_blob_sha": "5968b04598d931dea09b5a93def789d8cd171009"
     },
     {
       "path": "upstream/OpenMAIC/lib/audio/unavailable-voice-bindings.ts",
@@ -64993,9 +64999,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/constants/generation.ts",
-      "bytes": 637,
-      "sha256": "317a54c82bf4107ba9aa70c40bad87eeabaa6cdb04836c1123b97de71a167699",
-      "git_blob_sha": "4f4ba86d56fceae485d616b687509be80665c826"
+      "bytes": 969,
+      "sha256": "5f026ac3e67fccb373ad129395bf6fe5383914270f159b281919c3fc32bdc625",
+      "git_blob_sha": "4134aa4c06b1a64c0b2bfef451b8fbd7157b2b76"
     },
     {
       "path": "upstream/OpenMAIC/lib/contexts/media-stage-context.tsx",
@@ -65071,9 +65077,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/document/bundle.ts",
-      "bytes": 8684,
-      "sha256": "94b3f773e80883b63aa181407773083e9c85bcee8884dd1a042290a4a34e6adb",
-      "git_blob_sha": "bd03f3c61f0cac392a27ee3dfbdb2f9d0a4302d6"
+      "bytes": 9043,
+      "sha256": "eb8e97c9f9938f7056bcec4b09282c5a7ffabf9466aaf9ae6834614caf6bc337",
+      "git_blob_sha": "9a4e2a7c4432ced86ef3e79e6bcafd809d2e0b87"
     },
     {
       "path": "upstream/OpenMAIC/lib/document/course-materials.ts",
@@ -65149,9 +65155,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/document/index.ts",
-      "bytes": 1998,
-      "sha256": "bcf72a567aea1ef27aaa732621ade361ffaa6d588e69ce50ba79814ae100b74c",
-      "git_blob_sha": "cda5847e86dd6ae1680813dd3c23f1850eeae43f"
+      "bytes": 2026,
+      "sha256": "77ce3dc752db19b3d459ef41f70e5a54773a83f10ef2d2159ae39f079f08bf99",
+      "git_blob_sha": "c7c05d4ee3ba8bc8fae883a591c16804876f377d"
     },
     {
       "path": "upstream/OpenMAIC/lib/document/mime.ts",
@@ -65161,9 +65167,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/document/pdf-compat.ts",
-      "bytes": 5976,
-      "sha256": "6f6bfe9c5d8f7d9663a94a060ff83df64ccbf667feced0acc3fae110830c0648",
-      "git_blob_sha": "d8b112fe4f7c97e49746329f330e8781ad7a8862"
+      "bytes": 7612,
+      "sha256": "3b56802a1f7545bcd6adeb241b1a0dd48d428d28ea9b988daff934387b9f2232",
+      "git_blob_sha": "3f4da59706caa8bd828dccb771e9433c5c282af5"
     },
     {
       "path": "upstream/OpenMAIC/lib/document/session-sources.ts",
@@ -65521,9 +65527,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/hooks/use-audio-recorder.ts",
-      "bytes": 11903,
-      "sha256": "a2f4b0d1df9e59c6471ee80010fab15a5a46be6c5b662614211471da5be797ee",
-      "git_blob_sha": "b742123283f3ac1480dc103c6eea1de171bb8e19"
+      "bytes": 15380,
+      "sha256": "96fc74b9b5f798c743b8b50fa1c5e426f2f9e4166aa6733552c1360e98cb5164",
+      "git_blob_sha": "88c88ed6ec58c492830e61438c14030b2a0c317c"
     },
     {
       "path": "upstream/OpenMAIC/lib/hooks/use-browser-asr.ts",
@@ -65635,75 +65641,75 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/ar-SA.json",
-      "bytes": 124379,
-      "sha256": "2ea8027ab1506803a2d86277de220ea6ec233916cd9c9c6acf55a0055ae4fe56",
-      "git_blob_sha": "767becd9c7a76f09327abf5f11f20f37ead26b47"
+      "bytes": 125564,
+      "sha256": "ddd75df0aa487328edbabaa2719f0c3817588f9251c70b51deb8e209dd821a0d",
+      "git_blob_sha": "0558bb4d785d70b6be2ea2f6f77a3c204e734db2"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/de-DE.json",
-      "bytes": 107452,
-      "sha256": "439420f001ba4c926a4d4c4a256251afe7764e0248a12c0ddbbe2fae5f24f82e",
-      "git_blob_sha": "83f48c6d818c1feddbac70cf32f6db33aaa100b0"
+      "bytes": 108530,
+      "sha256": "b6b89daf1586f34ff8454971916485df602f34ddf98133e41e96a48068f8a676",
+      "git_blob_sha": "6b6a37eb73d7f0bf658eff39ee865f714c06d763"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/en-US.json",
-      "bytes": 96850,
-      "sha256": "fe5eae4fa81ef7a1ef947451c85da893919eedf89ffc55a8788c7b71b287b05c",
-      "git_blob_sha": "a2980dd33d548bfce979cb82ee08631aaa3254e5"
+      "bytes": 97723,
+      "sha256": "e46cf28adbb1efdb26e66d5a078fd8e63030753d0e8f65afbe4f4b5dafeab11e",
+      "git_blob_sha": "5ae6278e9d47dc4cd919a38923d3dc59ca8d8a04"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/es-MX.json",
-      "bytes": 105744,
-      "sha256": "d07a43466a37dd95503ee598e00e9e271b055a745fbd102ccfdfb181a9a74cdd",
-      "git_blob_sha": "d69b971a4416d5f606ad5e9b229d160d056c727f"
+      "bytes": 106791,
+      "sha256": "8637cf37116f2bdbc0d5a863f3ef44be6aa362e91398aba70b775f7147dfce18",
+      "git_blob_sha": "58ad1b709ea3be0a34c5422fdd38e616becc708e"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/fr-FR.json",
-      "bytes": 110273,
-      "sha256": "06877ab17190fc66053d815657bf8a02a21422e32d9f72bbccb33c6c9916c322",
-      "git_blob_sha": "10c9b3ce2d0d75bcd85759af5af27df14637bab1"
+      "bytes": 111385,
+      "sha256": "85627c3e0d13d2c2656f73e411c70e9e4d8d1dc51a73dde163cd21236cda95eb",
+      "git_blob_sha": "d6f6e687b28063c0ccc7b66bd3e3fde293a6837c"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/ja-JP.json",
-      "bytes": 115500,
-      "sha256": "8b77ab817386d725a654855572eb42e8d4948390090c86653d86ac6b554c90a0",
-      "git_blob_sha": "84790e0e83392f1a81cb66d5d3c0f94a6241b4a0"
+      "bytes": 116710,
+      "sha256": "ad4c1269eb86ba6027a847fa66bf6e8b3efd6c9a2fa97fce87706668fe50614c",
+      "git_blob_sha": "9e086ce4c0ea21c15f77bdfed80c0c27f561a5f6"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/ko-KR.json",
-      "bytes": 109244,
-      "sha256": "d2f4121a813af6aee07513ac9482d4feb7006722efb2a133e99922578eb2f7d6",
-      "git_blob_sha": "657717657fe29cf84406b573f5971c0788065c27"
+      "bytes": 110360,
+      "sha256": "e7403eb9142e5e1633d40b37010cebc008a54630af412c239809548a27c0e697",
+      "git_blob_sha": "8036ab6933d1a75ad0988e8257ef62b6c0aec957"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/pt-BR.json",
-      "bytes": 104058,
-      "sha256": "c3219b94a54d9bfd16880834b556f1ae90f7b39cb9e5799b10c3bfb4960cac5e",
-      "git_blob_sha": "5ede7a481321573a5c7e4c545fcfc94c6deeb880"
+      "bytes": 105047,
+      "sha256": "f807d18999e2839d8e35cd9f6c67c2cfabf0e6125fc9b8f92f78a8e0a78af628",
+      "git_blob_sha": "e6ecb3a52e8cdf6b4b3eeeef8b3a593faf429eb2"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/ru-RU.json",
-      "bytes": 137124,
-      "sha256": "b84b16b56b5110531ac4212e807008f95449b1fe9bdbd54367a78d9f5de469cc",
-      "git_blob_sha": "a589943e34c2b03d3c9736e0dc98769ff74c6d32"
+      "bytes": 138684,
+      "sha256": "9f777be666a0ecc08ba065a03277b45601fbbff262ef72b744cd74f1bfbaaea9",
+      "git_blob_sha": "e5bd486abb0b0b02120121b5f93ad7aa7514c0d0"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/vi-VN.json",
-      "bytes": 113104,
-      "sha256": "ffe1bd567bb09007955e6b8063cca555dd5c1116d0f03c07fb4cde77a2e5dd70",
-      "git_blob_sha": "75885a2fad8c38a4f9f4e248947c01ab7608ad0b"
+      "bytes": 114291,
+      "sha256": "d43240dfaab92dbb28f1754f0f6e3690f82ba952ca16a7b7756923648e29f1f7",
+      "git_blob_sha": "2366a49019e8f9d8670be9de883c990ce36565cd"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/zh-CN.json",
-      "bytes": 94727,
-      "sha256": "055495a7ff38f0c6ddf430ad727ed6cc701e402d7b9a7d798ddf9f37c5bc1650",
-      "git_blob_sha": "071b941b933889df373dfeea6b0471d9268784a9"
+      "bytes": 95559,
+      "sha256": "167326e4ad37c863a0ac72e4bffdfbd62d6f8e0e22c93ffd06f447b209c57af9",
+      "git_blob_sha": "9c63cb0119ba8a58f10628de91871817ddf6d2a0"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/locales/zh-TW.json",
-      "bytes": 94911,
-      "sha256": "33633f65e497ca5eebf0f45c53cb31c9fa211dd1d3505ace76e29c397ddcb4e6",
-      "git_blob_sha": "e13b3e8952c5f485c4fa02a1172e1269f48d5f26"
+      "bytes": 95746,
+      "sha256": "af5effe8c678033699799b91615f3e81485c3c5968d70190e80d806ec5856c8f",
+      "git_blob_sha": "a03efdc5a746cd56e753d9fa1d0e28f67762e118"
     },
     {
       "path": "upstream/OpenMAIC/lib/i18n/types.ts",
@@ -66721,9 +66727,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/playback/engine.ts",
-      "bytes": 32920,
-      "sha256": "01fcddfeb41db2140c2b5083f095d8e9d765ed805370ca45032c7dde9e371506",
-      "git_blob_sha": "d3c57c1b12370d97885176ed974c71aea9e5678c"
+      "bytes": 35108,
+      "sha256": "20f11b257235a2367e99810f9950a07a4939b22485aa06e334ecc6c325f3456d",
+      "git_blob_sha": "0eb980af82abeec19e16d26218f075ab869cbb99"
     },
     {
       "path": "upstream/OpenMAIC/lib/playback/index.ts",
@@ -67441,9 +67447,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/api-response.ts",
-      "bytes": 3240,
-      "sha256": "d10adaf318623885cbd285a815d942b2535f4ae3c6fa5a4d5e2cb115c737aaf6",
-      "git_blob_sha": "a1ca5b2817f158ca268f20d55efdcf251c938efa"
+      "bytes": 3575,
+      "sha256": "ffab277c3c3339a8c7a14936f29969150d13d21560480ddbb7be9a20f07dac54",
+      "git_blob_sha": "4244f9146dd94fe6c8bddf7e6a46fdfff57fcd7e"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/attempt-limiter.ts",
@@ -67453,9 +67459,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/audio-provider-fetch.ts",
-      "bytes": 13619,
-      "sha256": "fae2c109c7e4eb683d697776c47b8c23073529f81584f0f232003681b53a9e23",
-      "git_blob_sha": "0e13af8da72d573c9e0418cdd7bda088fd652e7d"
+      "bytes": 15368,
+      "sha256": "32bdd92981c043c02bdc03071a7d7de6872ce30308d3ef1a6fbe492cf220ac2f",
+      "git_blob_sha": "22c2bb705f4d36aacbfff45b401dab5900e0c22f"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/bounded-download.ts",
@@ -67489,9 +67495,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/classroom-image-input.ts",
-      "bytes": 5078,
-      "sha256": "c9a612d0c1b23eebbb2776512b921f5c416483975d86cc6d577fec9e0a0e2137",
-      "git_blob_sha": "61dfa17be1c6d04c9463d0e871821346f073634b"
+      "bytes": 5611,
+      "sha256": "f6351ee1511a153a31b52de0c8cef117dc2581c0046f2822307e45031f966436",
+      "git_blob_sha": "0c4a36e0858007aaa12f89a2e995f4a0eb3bd7d0"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/classroom-image-sources.ts",
@@ -67669,9 +67675,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/llm-error-response.ts",
-      "bytes": 2566,
-      "sha256": "97288e5aa3046f8a9089217f5f5d003dea81a7cf3ba4f711991b05fa75e8a630",
-      "git_blob_sha": "ec2b148944ba9a2bcb80dc31fbd032c2a34b2b6e"
+      "bytes": 4021,
+      "sha256": "ed461bd810df3b9f81d61bec25c674f295683b0e30f2059496da8802eb5c7cfc",
+      "git_blob_sha": "86decd132788bcbd67de0f3d873af1706e186d54"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/llm-provider-fetch.ts",
@@ -67765,9 +67771,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/resolve-model.ts",
-      "bytes": 14518,
-      "sha256": "d1ba97ad4da4f2e4a57930affe9266adbf57ac11f7a55053bcc64612d060dafc",
-      "git_blob_sha": "5db20fafd954dbbcebea0540ac52103d470e1ca5"
+      "bytes": 15572,
+      "sha256": "cc610aca6dcb522c25bb6b9c3c83ed3f4c71db09f2fc744ecdf9d0eacd85377e",
+      "git_blob_sha": "690f838c6043435e0f192af3934752196f4a7b83"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/sanitize-scene-content.ts",
@@ -67795,9 +67801,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/source-grounding.ts",
-      "bytes": 35655,
-      "sha256": "5c13d82765120c663a7cac821facc1b3318bb1584efc22514e0ded35d60515d5",
-      "git_blob_sha": "8260b455daed4f2b9f467facd8fd160eb0e940ca"
+      "bytes": 38425,
+      "sha256": "e49cc89828bf82c62cdf860969fe8492ffd149efef12f5230feae8860d62a8bb",
+      "git_blob_sha": "75ddfcfa118b60370f0d10fcdb66148bdc162e2f"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/ssrf-guard.ts",
@@ -68005,9 +68011,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/types/pdf.ts",
-      "bytes": 2083,
-      "sha256": "8182d61e8dee1a62f40245006bde80a0a4103b928ea6053c3773bf36469ebe34",
-      "git_blob_sha": "0eaf786b0cc235624ccb89815acd3a7fa44acc5e"
+      "bytes": 2795,
+      "sha256": "c0081d7a529e4f2065a06aa5f65208372f9c44e66da24fc05087d8a37870b929",
+      "git_blob_sha": "242171d2178ad4213dff4b4b194cdeb60a91283c"
     },
     {
       "path": "upstream/OpenMAIC/lib/types/provider.ts",
@@ -68161,9 +68167,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/utils/model-config.ts",
-      "bytes": 3342,
-      "sha256": "8b912b73e2a3bfe3af01005b6810a59e5c1a0b50b93c3347a0b050fbc7d76861",
-      "git_blob_sha": "180a2f0dc47d7aa3a064f2658a5e7672bd9f2e44"
+      "bytes": 3714,
+      "sha256": "5bb0a8ca92de1f8f506c7ea48e33a58d99ad4440c46dcdb66b3653ceb779e1ae",
+      "git_blob_sha": "be63c8fa68aa54fb415264696c8c3344eed8e511"
     },
     {
       "path": "upstream/OpenMAIC/lib/utils/rejected-redirect.ts",
@@ -73159,9 +73165,9 @@
     },
     {
       "path": "upstream/OpenMAIC/tests/deepsteam-live-settings.test.ts",
-      "bytes": 1211,
-      "sha256": "6bb462f2117284cd6af4c3a76294beea136841dcd28dec2363ec57e516055383",
-      "git_blob_sha": "479680c9d3070ae44ec4cc7542d20004b2fddb40"
+      "bytes": 1633,
+      "sha256": "d5066a17e70fb3ea395724b084236270aa5b174907993287aee6693734ffdc0f",
+      "git_blob_sha": "993392bae8fe3eb7d5cfc108a2ca2d51cb9d6892"
     },
     {
       "path": "upstream/OpenMAIC/tests/deepsteam-video-controls.test.ts",
@@ -73171,21 +73177,21 @@
     },
     {
       "path": "upstream/OpenMAIC/tests/r11-review-harness.test.ts",
-      "bytes": 11386,
-      "sha256": "8fae18ce21039d1a1839106c8e6e29ce8949c67bfca3d8a8b22f02787ca6780c",
-      "git_blob_sha": "bb0eec679a33918e50e02168920a61f3d8fa8b23"
+      "bytes": 12317,
+      "sha256": "c48bfd8ac25d35a606870514b8d266aeedddbb679c8838c369cd84d33d950da2",
+      "git_blob_sha": "4874157d0cc3935dd2578c173af0253fbec0b7b3"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-audio-provider-cancellation.test.ts",
-      "bytes": 8002,
-      "sha256": "3173113cc2e3e476afebef427d0fe36766a3c934cf797aed77c169ad6411b80f",
-      "git_blob_sha": "b2b29bc5aa62f299ed8b750049296eaca227f8f1"
+      "bytes": 8175,
+      "sha256": "d57dba3df4428b6fc39989f03adc7d5556c536597ee547208f20df01fad6c616",
+      "git_blob_sha": "a578ddc78e741c6d3e7d663d23156beef80cb87a"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-audio-recorder-retirement.test.ts",
-      "bytes": 6712,
-      "sha256": "e599ca08c66389ac6dc6f4bea383aab41fe6bc667c188ee7d9447c5fbbdb571b",
-      "git_blob_sha": "3a540092fd8ea7952ab1f3097590cef7096d2b5b"
+      "bytes": 6808,
+      "sha256": "57bb87d6b9ccdd784b66e027f70d1e79b00074f9010dbc3cc3e93d4f43c5ee29",
+      "git_blob_sha": "01fd8cd7ec237e80c9eb399c6d22bc79d04611ee"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-audio-route-cancellation.test.ts",
@@ -73207,9 +73213,9 @@
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-classroom-budget.test.ts",
-      "bytes": 5995,
-      "sha256": "97ced44855d875d3c42a3aa486b17079faec6b75828b17d0e921de42de6d1bd2",
-      "git_blob_sha": "42361f523ddc1898b41262cca5673441fe8c5f0f"
+      "bytes": 6915,
+      "sha256": "1ecb175512ff1af2f2ffb484bda91a73867a42b7eb95214dedb6d4d94889a7c9",
+      "git_blob_sha": "b6305b0b769844fd6528f493b14f4c9e1befb772"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-classroom-exit-lifecycle.test.ts",
@@ -73225,15 +73231,15 @@
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-classroom-resolver-budget.test.ts",
-      "bytes": 3742,
-      "sha256": "06c24895cfc1e49db366024d465874d95bb2c3f213298f453de7eaa84f73f29f",
-      "git_blob_sha": "98bf78c4530fdff6dc475b7ace1231b478269ced"
+      "bytes": 3874,
+      "sha256": "686a699ea8ab8811a1b741cd2c316853280b7869fa446a9e0bb18d5fd4f8f6ea",
+      "git_blob_sha": "bdcf645c72a458b7edca05126d3054138fb0c441"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-generation-cancellation.test.ts",
-      "bytes": 14805,
-      "sha256": "9a04c4272242fc8e5e4480c10719c66139c65e716a8797e90d15f92b263f976d",
-      "git_blob_sha": "a8efee49ad378a15fd8919bad409ba23c0a84745"
+      "bytes": 15211,
+      "sha256": "f494851e0966c7eb5af8d7e946bf8704c1c1d2f1b62e7753cd4a6594d2e72eb3",
+      "git_blob_sha": "a22716300e352d8d8ed13b4e9ca80cb8ffedd632"
     },
     {
       "path": "upstream/OpenMAIC/tests/r9-playback-action-retirement.test.ts",
@@ -73273,21 +73279,21 @@
     },
     {
       "path": "upstream/OpenMAIC/vitest.config.ts",
-      "bytes": 279,
-      "sha256": "ddd4ff6e21af527d4e2226b02066090b5462b2299c23c9adc96a955a763f23ac",
-      "git_blob_sha": "29c4eb5fcdf5c684178a84b860d0db5dad0ca6d3"
+      "bytes": 239,
+      "sha256": "2cd545aa8f5f11692da66d040a37a93e4e76628c272d48e978892995a2252d8b",
+      "git_blob_sha": "3f7d602b656afaa3160483cb035fd054f1e2a16d"
     },
     {
       "path": "upstream/OpenMAIC/vitest.eval.config.ts",
-      "bytes": 284,
-      "sha256": "77d8c6a49eb8a86b2c71409a194e2c23d9c3f689ba1007b39278501a37ca6b3b",
-      "git_blob_sha": "7f793bfb30bef2f7c81f3d7e9781c71420a87c00"
+      "bytes": 244,
+      "sha256": "33adc5d3423119ceaa36f9bccbaaa000d0eab4d9dedeb74c69e7dcbe329f0492",
+      "git_blob_sha": "991dd1f1ad2be6cb3a768a8b0970e22169f8a071"
     },
     {
       "path": "upstream/OpenMAIC/vitest.experience.config.ts",
-      "bytes": 321,
-      "sha256": "024e9087cc15d6888c4fe54a9d2febbc89440ba0a49ee99178bd4b6c7e710a8f",
-      "git_blob_sha": "3a0f0925f470619148bc8147bf04f53b6825047c"
+      "bytes": 457,
+      "sha256": "5297fa45e3e43b9503eb77cd7a914988aea6ba20e6e117e7a66ef6cf42d736e8",
+      "git_blob_sha": "baa4389daccadb977a21a0257ea0bf1644bbdc1b"
     },
     {
       "path": "upstream/OpenMAIC/vitest.r9.config.ts",
