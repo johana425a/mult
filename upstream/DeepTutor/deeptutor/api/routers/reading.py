@@ -66,6 +66,7 @@ from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
 from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
+from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
 
 logger = logging.getLogger(__name__)
@@ -996,6 +997,7 @@ async def organize_reading_notes(
             material_ids=payload.material_ids,
             catalog=catalog,
             reading_store=ReadingStore(catalog.root),
+            language=get_ui_language(),
         )
         return {"notes": notes.to_dict()}
     except Exception as exc:
@@ -1018,6 +1020,7 @@ async def capture_reading_to_notebook(
             summary=payload.summary,
             catalog=catalog,
             reading_store=ReadingStore(catalog.root),
+            language=get_ui_language(),
         )
         return {"success": True, **result}
     except Exception as exc:

@@ -36,6 +36,7 @@ from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.context import UnifiedContext
+from deeptutor.learning.document_pieces import text_pieces
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.llm.types import StreamOutcome
@@ -643,49 +644,46 @@ class SourceExplorer(BaseAgent):
                 records = notebook_manager.get_records_by_references(
                     [r.model_dump() for r in inputs.notebook_refs]
                 )
-                for rec in records[:24]:
+                for rec in records:
+                    # The note itself, not its summary: it is the material.
                     text = str(
-                        rec.get("summary")
-                        or rec.get("output")
-                        or rec.get("content")
-                        or rec.get("title")
-                        or ""
+                        rec.get("output") or rec.get("summary") or rec.get("title") or ""
                     ).strip()
-                    if not text:
-                        continue
                     rid = str(rec.get("id") or rec.get("title") or "notebook")
-                    chunks.append(
-                        SourceChunk(
-                            chunk_id=f"nb::{rid}",
-                            source="notebook",
-                            ref=rid[:200],
-                            text=_clip(text, 1200),
-                            metadata={
-                                "notebook_name": rec.get("notebook_name") or "",
-                                "title": rec.get("title") or "",
-                            },
+                    for index, piece in enumerate(text_pieces(text)):
+                        chunks.append(
+                            SourceChunk(
+                                chunk_id=f"nb::{rid}::{index}",
+                                source="notebook",
+                                ref=rid[:200],
+                                text=piece["text"].strip(),
+                                metadata={
+                                    "notebook_name": rec.get("notebook_name") or "",
+                                    "title": rec.get("title") or "",
+                                },
+                            )
                         )
-                    )
         except Exception as exc:
             logger.debug(f"Notebook chunk collection skipped: {exc}")
 
-        # Chat snapshots
-        for msg in (inputs.chat_history or [])[-24:]:
+        # The conversations the book was asked for, whole answers included.
+        for number, msg in enumerate(inputs.chat_history or []):
             text = (msg.content or "").strip()
             if len(text) < 20:
                 continue
-            chunks.append(
-                SourceChunk(
-                    chunk_id=f"chat::{int(msg.created_at) or len(chunks)}",
-                    source="chat",
-                    ref=msg.role or "chat",
-                    text=_clip(text, 1200),
-                    metadata={
-                        "role": msg.role,
-                        "capability": msg.capability or "",
-                    },
+            for index, piece in enumerate(text_pieces(text)):
+                chunks.append(
+                    SourceChunk(
+                        chunk_id=f"chat::{number}::{index}",
+                        source="chat",
+                        ref=msg.role or "chat",
+                        text=piece["text"].strip(),
+                        metadata={
+                            "role": msg.role,
+                            "capability": msg.capability or "",
+                        },
+                    )
                 )
-            )
 
         return chunks
 

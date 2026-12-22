@@ -1252,12 +1252,14 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
             name="list_notebook",
             description=(
                 "Discover the user's notebooks and the records inside "
-                "them. Call with no arguments to list every notebook "
+                "them, and read a record. Call with no arguments to list every notebook "
                 "the user owns (id + name + record count). Call with a "
                 "specific `notebook_id` to drill in and list its "
                 "records (record_id + title + summary + timestamp). "
-                "Use this BEFORE `write_note` in edit mode so you have "
-                "valid record ids."
+                "Call with a `record_id` to read that record's text: the "
+                "list only shows summaries. Use this BEFORE `write_note` in "
+                "edit mode: you need a valid record id, and new content "
+                "replaces the whole text."
             ),
             parameters=[
                 ToolParameter(
@@ -1266,9 +1268,21 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "Optional. When omitted, returns the notebook "
                         "index. When supplied, returns the records in "
-                        "that notebook. Must be a valid id from the "
-                        "notebook index — do not invent ids."
+                        "that notebook. Must be a valid id or name from "
+                        "the notebook index — do not invent ids."
                     ),
+                    required=False,
+                ),
+                ToolParameter(
+                    name="record_id",
+                    type="string",
+                    description="Optional. Id of the record to read in full.",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="page",
+                    type="integer",
+                    description="Optional. Page of a long record, from 1.",
                     required=False,
                 ),
             ],
@@ -1277,8 +1291,14 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.list_notebook import list_notebooks_or_records
 
+        try:
+            page = int(kwargs.get("page") or 1)
+        except (TypeError, ValueError):
+            page = 1
         outcome = list_notebooks_or_records(
             notebook_id=str(kwargs.get("notebook_id") or ""),
+            record_id=str(kwargs.get("record_id") or ""),
+            page=page,
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
@@ -1467,8 +1487,8 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
     * ``edit`` — patch an existing record's title / body / summary.
       Requires a known ``record_id`` (obtained via ``list_notebook``).
 
-    Auto-mounted only when the user has at least one notebook. The
-    pipeline injects ``conversation_history`` + ``current_user_message``
+    Mounted in every chat; the first note of a user without a notebook makes
+    one. The pipeline injects ``conversation_history`` + ``current_user_message``
     so the model never has to fabricate the saved chat.
     """
 
@@ -1478,8 +1498,10 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
             description=(
                 "Save or edit a notebook record. mode='append' creates "
                 "a NEW record (default body = the actual recent chat "
-                "transcript built by the tool; pass `content` instead "
-                "to save an agent-authored markdown body). "
+                "transcript built by the tool, up to the last finished "
+                "answer; pass `content` instead to save an agent-authored "
+                "markdown body, or anything from the answer you are writing "
+                "now). "
                 "mode='edit' patches an existing record's title / body "
                 "/ summary — `record_id` is required (call `list_notebook` "
                 "first to discover valid ids)."
@@ -1495,8 +1517,20 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
                     name="notebook_id",
                     type="string",
                     description=(
-                        "Id of the target notebook from the schema enum (do not invent ids)."
+                        "Id of the target notebook, or its exact name. Leave empty when the "
+                        "user has one notebook or none: the only one is used, or a first one "
+                        "is created. Do not invent ids."
                     ),
+                    required=False,
+                ),
+                ToolParameter(
+                    name="new_notebook",
+                    type="string",
+                    description=(
+                        "Append mode only. Name of a notebook to create for this record, when "
+                        "the user asks for a new one."
+                    ),
+                    required=False,
                 ),
                 ToolParameter(
                     name="record_id",
@@ -1552,22 +1586,35 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.write_note import write_note
+        from deeptutor.tools.write_note import whole_conversation, write_note
 
+        history = kwargs.get("conversation_history") or []
+        if kwargs.get("session_id") and not str(kwargs.get("content") or "").strip():
+            try:
+                stored = await whole_conversation(
+                    str(kwargs["session_id"]), kwargs.get("history_leaf")
+                )
+                history = stored or history
+            except Exception:
+                logger.warning("write_note: the stored conversation is unreadable", exc_info=True)
         outcome = write_note(
-            mode=str(kwargs.get("mode") or ""),
+            mode=str(kwargs.get("mode") or "append"),
             notebook_id=str(kwargs.get("notebook_id") or ""),
+            new_notebook=str(kwargs.get("new_notebook") or ""),
             record_id=str(kwargs.get("record_id") or ""),
             title=str(kwargs.get("title") or ""),
             content=str(kwargs.get("content") or ""),
             turns_to_include=kwargs.get("turns_to_include") or 3,
             note=str(kwargs.get("note") or ""),
-            conversation_history=kwargs.get("conversation_history") or [],
+            conversation_history=history,
             current_user_message=str(kwargs.get("current_user_message") or ""),
+            language=str(kwargs.get("language") or "en"),
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
         action = "Saved new record" if outcome.mode == "append" else "Updated record"
+        if outcome.created_notebook:
+            action = "Created the notebook and saved new record"
         return ToolResult(
             content=(
                 f"{action} in notebook {outcome.notebook_name!r} (record id: {outcome.record_id})."

@@ -5922,5 +5922,7 @@
   "Create a grounded two-voice audio overview and transcript from a knowledge base.": "Create a grounded two-voice audio overview and transcript from a knowledge base.",
   "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim.",
   "It could not be written again, so this is still the earlier version.": "It could not be written again, so this is still the earlier version.",
-  "Nothing usable was found in the selected sources.": "Nothing usable was found in the selected sources."
+  "Nothing usable was found in the selected sources.": "Nothing usable was found in the selected sources.",
+  "Saved. The summary is being written; you can close this window.": "Saved. The summary is being written; you can close this window.",
+  "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.": "The file of this notebook is damaged. Restore it from a backup, or delete the notebook."
 }

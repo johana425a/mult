@@ -29,7 +29,6 @@ from deeptutor.services.workspace.activity import workspace_writer
 from .._turn_runtime_shared import (
     _assemble_persisted_answer,
     _build_question_bank_context,
-    _clip_text,
     _count_branch_user_turns,
     _extract_followup_question_context,
     _extract_memory_references,
@@ -1160,21 +1159,6 @@ class TurnExecutor:
                         if not transcript:
                             continue
 
-                        history_summary = str(
-                            history_session.get("compressed_summary", "") or ""
-                        ).strip()
-                        if not history_summary:
-                            history_summary = _clip_text(
-                                " ".join(
-                                    str(message.get("content", "") or "").strip()
-                                    for message in history_messages[-4:]
-                                    if str(message.get("content", "") or "").strip()
-                                ),
-                                limit=400,
-                            )
-                        if not history_summary:
-                            history_summary = f"{len(history_messages)} messages"
-
                         history_records.append(
                             {
                                 "id": history_session_id,
@@ -1183,7 +1167,6 @@ class TurnExecutor:
                                 "title": str(
                                     history_session.get("title", "") or "Untitled session"
                                 ),
-                                "summary": history_summary,
                                 "output": transcript,
                                 "metadata": {
                                     "session_id": history_session_id,
@@ -1201,23 +1184,6 @@ class TurnExecutor:
                             records=history_records,
                             emit=_emit_context_event,
                         )
-                        if not history_context.strip():
-                            MAX_FALLBACK_CHARS = 8000
-                            parts: list[str] = []
-                            total = 0
-                            for record in history_records:
-                                output = record.get("output")
-                                if not output:
-                                    continue
-                                part = f"## Session: {record.get('title', 'Untitled')}\n{output}"
-                                if total + len(part) > MAX_FALLBACK_CHARS:
-                                    remaining = MAX_FALLBACK_CHARS - total
-                                    if remaining > 100:
-                                        parts.append(part[:remaining] + "\n...(truncated)")
-                                    break
-                                parts.append(part)
-                                total += len(part)
-                            history_context = "\n\n".join(parts)
 
                 if question_notebook_references:
                     question_bank_context = await _build_question_bank_context(
@@ -1442,6 +1408,7 @@ class TurnExecutor:
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
                     "_harness_history_branch": history_branch,
+                    "_history_leaf": history_leaf,
                     "_learner_messages": learner_messages,
                     "_summary_covers": getattr(history_result, "summary_covers", None),
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),

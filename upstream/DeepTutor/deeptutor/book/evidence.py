@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from deeptutor.reading.search import terms_of
+from deeptutor.utils.passages import best_passage
 
 from .models import SourceChunk
 
@@ -80,29 +80,6 @@ def excerpt_of(chunk: Any, *, limit: int, query: str = "") -> str:
     metadata = chunk.metadata or {}
     place = " ".join(f"{key} {value}" for key, value in (metadata.get("locator") or {}).items())
     return f"[{', '.join(filter(None, (str(metadata.get('path') or chunk.ref), place)))}] {text}"
-
-
-def best_passage(text: str, query: str, limit: int) -> str:
-    """The stretch of *text* that shares the most words with *query*."""
-    text = (text or "").strip()
-    if len(text) <= limit:
-        return text
-    terms = terms_of(query)
-    start = 0
-    if terms:
-        lowered = text.lower()
-        step = max(1, limit // 2)
-        start = max(
-            range(0, max(1, len(text) - step), step),
-            key=lambda at: (sum(term in lowered[at : at + limit] for term in terms), -at),
-        )
-    if start:
-        # Begin with a sentence, when one begins nearby.
-        window = text[start : start + limit // 4]
-        opening = re.search(r"[\n。！？.!?]\s*", window)
-        start += opening.end() if opening else 0
-    piece = text[start : start + limit].rstrip()
-    return ("…" if start else "") + piece + ("…" if start + limit < len(text) else "")
 
 
 __all__ = ["balanced_slice", "best_passage", "excerpt_of", "source_text"]

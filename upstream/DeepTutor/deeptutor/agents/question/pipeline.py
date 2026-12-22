@@ -1674,6 +1674,7 @@ class QuestionPipeline:
             has_sources=bool(self._source_index(context)),
             has_memory=user_has_memory(),
             has_notebooks=user_has_notebooks(),
+            can_save_notes=user_has_notebooks(),
             has_question_bank=user_has_question_bank(),
             has_exec=exec_capability_available(),
         )
@@ -1774,6 +1775,9 @@ class QuestionPipeline:
         elif tool_name == "write_note":
             kwargs["conversation_history"] = list(context.conversation_history or [])
             kwargs["current_user_message"] = context.user_message or ""
+            kwargs["session_id"] = context.session_id
+            kwargs["history_leaf"] = context.metadata.get("_history_leaf")
+            kwargs["language"] = context.language or "en"
         if getattr(self, '_reading_grounding', None):
             from deeptutor.capabilities.reading.capability import ReadingCapability
             kwargs = ReadingCapability().augment_kwargs(tool_name, kwargs, context)

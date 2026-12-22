@@ -44,6 +44,7 @@ from deeptutor.learning.storage import LearningConflictError, LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
 from deeptutor.services.settings.interface_settings import get_response_language
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.passages import shares
 
 router = APIRouter()
 ws_router = APIRouter()
@@ -1505,6 +1506,20 @@ class NotebookRecordInput(BaseModel):
     output: str = ""
 
 
+#: Of all notes together, what a route is planned from. It used to be the first
+#: 500 characters of each: a route knew how every note begins and nothing else.
+_NOTEBOOK_ROUTE_CHARS = 60_000
+
+
+def _outline_of(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    from deeptutor.learning.document_pieces import overview, text_pieces
+
+    pieces = overview(text_pieces(text), limit=limit, overhead=1)
+    return "\n".join(piece["text"].strip() for piece in pieces)
+
+
 class GenerateFromNotebookRequest(BaseModel):
     notebook_id: str
     records: list[NotebookRecordInput]
@@ -1521,13 +1536,15 @@ async def generate_from_notebook(book_id: str, body: GenerateFromNotebookRequest
     if not body.records:
         raise HTTPException(status_code=400, detail="No records provided")
 
+    records = body.records[:20]
+    given = shares([len(r.output) for r in records], _NOTEBOOK_ROUTE_CHARS)
     records_data = [
         {
             "type": html.escape(r.type[:50], quote=False),
             "title": html.escape(r.title[:200], quote=False),
-            "output": html.escape(r.output[:500], quote=False),
+            "output": html.escape(_outline_of(r.output, share), quote=False),
         }
-        for r in body.records[:20]
+        for r, share in zip(records, given, strict=True)
     ]
     records_json = json.dumps(records_data, ensure_ascii=False)
     from deeptutor.services.llm import complete
@@ -1554,7 +1571,8 @@ async def generate_from_notebook(book_id: str, body: GenerateFromNotebookRequest
         fallback_name = learning_prompts.default_module_name(language, i + 1)
         module_name = str(m.get("name") or fallback_name).strip()[:200] or fallback_name
         kps = []
-        for j, kp in enumerate(m.get("knowledge_points", [])):
+        points = m.get("knowledge_points")
+        for j, kp in enumerate(points if isinstance(points, list) else []):
             if not isinstance(kp, dict) or "name" not in kp:
                 continue
             kp_name = str(kp["name"]).strip()[:200]

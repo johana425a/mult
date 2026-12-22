@@ -49,6 +49,9 @@ export interface NotebookDetail extends NotebookSummary {
   records: NotebookRecordItem[];
 }
 
+/** The notebook is there, but its file cannot be parsed. */
+export class NotebookUnreadableError extends Error {}
+
 export async function listNotebooks(): Promise<NotebookSummary[]> {
   const response = await apiFetch(apiUrl("/api/notebooks"), {
     cache: "no-store",
@@ -62,6 +65,7 @@ export async function getNotebook(notebookId: string): Promise<NotebookDetail> {
   const response = await apiFetch(apiUrl(`/api/notebooks/${notebookId}`), {
     cache: "no-store",
   });
+  if (response.status === 409) throw new NotebookUnreadableError(notebookId);
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
   return (await response.json()) as NotebookDetail;
 }

@@ -200,6 +200,7 @@ def _load_book_materials(source_id: str, label: str, budget: int) -> list[TopicM
 def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMaterial:
     """A notebook stays one material: its records are already record-sized."""
     from deeptutor.services.notebook import get_notebook_manager
+    from deeptutor.services.notebook.record_text import records_text
 
     records = get_notebook_manager().get_records_by_references(
         [{"notebook_id": source_id, "record_ids": []}]
@@ -212,20 +213,14 @@ def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMat
             available=False,
             note="notebook is empty or unreadable",
         )
-    blocks: list[str] = []
-    spent = 0
-    limit = min(MAX_NOTEBOOK_CHARS, budget)
-    for record in records:
-        title = _clean_name(str(record.get("title") or record.get("name") or "")) or "Untitled"
-        body = str(record.get("output") or record.get("summary") or "").strip()
-        if not body:
-            continue
-        block = f"## {title}\n{body}"
-        if spent + len(block) > limit:
-            break
-        blocks.append(block)
-        spent += len(block)
-    if not blocks:
+    # One long note used to end the notebook here, and a notebook whose first
+    # note was long counted as unreadable. Now they share the room.
+    named = [
+        {**record, "title": _clean_name(str(record.get("title") or "")), "notebook_name": ""}
+        for record in records
+    ]
+    text, _ = records_text(named, limit=min(MAX_NOTEBOOK_CHARS, budget))
+    if not text:
         return TopicMaterial(
             sid="",
             kind="notebook",
@@ -244,9 +239,9 @@ def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMat
     return TopicMaterial(
         sid=f"nb-topic-{source_id}",
         kind="notebook",
-        name=f"{label} ({len(blocks)} records)",
+        name=f"{label} ({len(records)} records)",
         outline=outline,
-        full_text="\n\n".join(blocks),
+        full_text=text,
     )
 
 

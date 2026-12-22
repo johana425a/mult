@@ -217,22 +217,10 @@ async def _resolve_notebook_context(
     if not records:
         return "", 0
 
-    try:
-        from deeptutor.agents.notebook import NotebookAnalysisAgent
+    from deeptutor.agents.notebook import NotebookAnalysisAgent
 
-        agent = NotebookAnalysisAgent(language=language)
-        context = await agent.analyze(user_question=user_intent, records=records)
-    except Exception as exc:
-        logger.warning(f"NotebookAnalysisAgent failed: {exc}; using raw record summary fallback")
-        # Fallback: list titles/summaries so we still inject *something*
-        lines = []
-        for record in records[:8]:
-            title = str(record.get("title") or record.get("id") or "(untitled)")
-            summary = _clip_text(str(record.get("summary") or record.get("output") or ""), 400)
-            notebook = str(record.get("notebook_name") or "")
-            lines.append(f"- [{notebook}] {title}: {summary}")
-        context = "\n".join(lines)
-
+    agent = NotebookAnalysisAgent(language=language)
+    context = await agent.analyze(user_question=user_intent, records=records)
     return context, len(records)
 
 
