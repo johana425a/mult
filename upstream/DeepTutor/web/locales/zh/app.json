@@ -5878,5 +5878,12 @@
   "Introductory": "入门",
   "Intermediate": "进阶",
   "Mixed levels": "混合",
-  "Page Q&A model": "页面问答模型"
+  "Page Q&A model": "页面问答模型",
+  "The provider did not accept the API key. Check the key, then test again.": "服务商没有接受这个 API 密钥。检查密钥后再测一次。",
+  "The account has reached its usage limit or has no balance. Check it with the provider.": "账号额度用完了或余额不足，请到服务商那边查看。",
+  "The provider does not know this model. Check the model ID and the address.": "服务商那边没有这个模型。检查模型 ID 和接口地址。",
+  "The provider could not be reached. Check the address and your network.": "连不上服务商。检查接口地址和网络。",
+  "The provider is busy right now. Wait a moment, then test again.": "服务商这会儿很忙，稍等一下再测。",
+  "The provider refused the request. Check the model ID, the address and the reasoning effort.": "服务商拒绝了这次请求。检查模型 ID、接口地址和推理强度。",
+  "The test did not succeed. The reason is in the test details.": "测试没有通过，原因写在「测试详情」里。"
 }

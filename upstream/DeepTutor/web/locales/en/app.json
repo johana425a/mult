@@ -5878,5 +5878,12 @@
   "Introductory": "Introductory",
   "Intermediate": "Intermediate",
   "Mixed levels": "Mixed levels",
-  "Page Q&A model": "Page Q&A model"
+  "Page Q&A model": "Page Q&A model",
+  "The provider did not accept the API key. Check the key, then test again.": "The provider did not accept the API key. Check the key, then test again.",
+  "The account has reached its usage limit or has no balance. Check it with the provider.": "The account has reached its usage limit or has no balance. Check it with the provider.",
+  "The provider does not know this model. Check the model ID and the address.": "The provider does not know this model. Check the model ID and the address.",
+  "The provider could not be reached. Check the address and your network.": "The provider could not be reached. Check the address and your network.",
+  "The provider is busy right now. Wait a moment, then test again.": "The provider is busy right now. Wait a moment, then test again.",
+  "The provider refused the request. Check the model ID, the address and the reasoning effort.": "The provider refused the request. Check the model ID, the address and the reasoning effort.",
+  "The test did not succeed. The reason is in the test details.": "The test did not succeed. The reason is in the test details."
 }

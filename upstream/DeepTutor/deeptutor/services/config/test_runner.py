@@ -43,6 +43,25 @@ def _coerce_float(value: Any, default: float) -> float:
         return default
 
 
+def _failure_code(exc: Exception) -> str:
+    """The code of a failed test, the same one a failed answer would carry."""
+    from deeptutor.services.llm.turn_recovery import (
+        classify_failure,
+        exception_chain,
+        failure_code_for,
+        failure_text,
+        is_missing_model,
+    )
+
+    code = failure_code_for(classify_failure(exc))
+    if code == "provider_rejected" and is_missing_model(failure_text(exc)):
+        return "model_not_found"
+    names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
+    if code == "provider_unavailable" and ("connect" in names or "timeout" in names):
+        return "model_connection_failed"
+    return code
+
+
 @dataclass
 class TestRun:
     id: str
@@ -149,7 +168,9 @@ class ConfigTestRunner:
                 run.emit("completed", message)
         except Exception as exc:
             run.status = "failed"
-            run.emit("failed", str(exc))
+            # The page says what to do in plain words; the text of the provider
+            # stays in the details of the test.
+            run.emit("failed", str(exc), code=_failure_code(exc))
 
     def _persist_embedding_dimension(
         self,

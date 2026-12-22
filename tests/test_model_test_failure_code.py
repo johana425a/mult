@@ -1,0 +1,49 @@
+"""A failed connection test names its cause, so the page can say what to check."""
+
+import unittest
+
+import httpx
+import openai
+
+from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, _failure_code
+
+
+def refused(status, message):
+    request = httpx.Request("POST", "https://provider.example/v1/chat/completions")
+    response = httpx.Response(status, request=request)
+    return openai.APIStatusError(message, response=response, body=None)
+
+
+class ModelTestFailureCodeTests(unittest.TestCase):
+    def test_each_cause_has_its_code(self):
+        request = httpx.Request("POST", "https://provider.example/v1")
+        for error, code in (
+            (refused(401, "Incorrect API key provided"), "account_sign_in_required"),
+            (refused(402, "Insufficient Balance"), "model_rate_or_quota_limit"),
+            (refused(404, "The model `x` does not exist"), "model_not_found"),
+            (refused(400, "Unsupported parameter"), "provider_rejected"),
+            (refused(503, "Service unavailable"), "provider_unavailable"),
+            (openai.APIConnectionError(request=request), "model_connection_failed"),
+            (openai.APITimeoutError(request=request), "model_connection_failed"),
+            (ValueError("LLM returned an empty response."), "internal_error"),
+        ):
+            with self.subTest(code=code, error=type(error).__name__):
+                self.assertEqual(code, _failure_code(error))
+
+    def test_the_failed_event_carries_the_code_and_the_original_text(self):
+        run = TestRun(id="r", service="llm")
+
+        async def fail(*_args, **_kwargs):
+            raise refused(401, "Incorrect API key provided")
+
+        runner = ConfigTestRunner()
+        runner._test_llm = fail
+        runner._run_sync(run, {"services": {"llm": {"profiles": []}}})
+        last = run.events[-1]
+        self.assertEqual("failed", last["type"])
+        self.assertEqual("account_sign_in_required", last["code"])
+        self.assertIn("Incorrect API key", last["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()
