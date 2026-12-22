@@ -4,6 +4,7 @@ import csv
 import io
 
 from fastapi import UploadFile
+from openpyxl import Workbook
 import pytest
 
 from deeptutor.api.routers import practice as api
@@ -102,6 +103,65 @@ class TestTheSheet:
         file = asyncio.run(api.import_template(format, language))
         result = preview(file.body, f"template.{format}")
         assert (len(result["questions"]), result["errors"]) == (4, [])
+
+
+class TestAWorkbook:
+    """Papers keep each kind of question on a sheet of its own."""
+
+    CHOICE = [["第八章 酶"], ["题目", "A", "B", "答案"], ["题一", "甲", "乙", "A"], ["题二", "甲", "乙", "乙"]]
+    JUDGE = [["题干", "答案"], ["酶的本质都是蛋白质。", "错误"], ["米氏方程适用于别构酶。", "×"]]
+
+    def read(self, sheets, change=lambda book: None):
+        book = Workbook()
+        book.remove(book.active)
+        for name, rows in sheets.items():
+            page = book.create_sheet(name)
+            for row in rows:
+                page.append(row)
+        change(book)
+        file = io.BytesIO()
+        book.save(file)
+        return preview(file.getvalue(), "题.xlsx")
+
+    def test_every_sheet_is_read_and_its_name_can_tell_the_kind(self):
+        result = self.read({"单选": self.CHOICE, "判断题": self.JUDGE})
+        assert result["errors"] == []
+        assert [(row["question_type"], row["correct_answer"]) for row in result["questions"]] == [
+            ("single_choice", "A"), ("single_choice", "B"), ("true_false", "F"), ("true_false", "F"),
+        ]
+
+    def test_the_kind_in_a_row_goes_before_the_name_of_the_sheet(self):
+        rows = [["题目", "题型", "答案"], ["同工酶", "名词解释", "一组酶"], ["酶是蛋白质。", "", "对"]]
+        kinds = [row["question_type"] for row in self.read({"判断": rows})["questions"]]
+        assert kinds == ["short_answer", "true_false"]
+
+    def test_what_is_left_out_is_said_with_its_sheet(self):
+        rows = [*self.JUDGE, [None, None], ["没有答案的题", ""]]
+        result = self.read({"说明": [["请先填写答案"]], "单选": self.CHOICE, "判断": rows})
+        assert len(result["questions"]) == 4
+        assert [(error["sheet"], error["row"]) for error in result["errors"]] == [("说明", 1), ("判断", 5)]
+        assert "must name the columns" in result["errors"][0]["message"]
+
+    def test_a_single_sheet_needs_no_name(self):
+        assert self.read({"Sheet1": [*self.CHOICE, ["题三", "甲", "乙", ""]]})["errors"][0]["sheet"] == ""
+        with pytest.raises(ValueError, match="must name the columns"):
+            self.read({"Sheet1": [["请先填写答案"]]})
+
+    def test_hidden_sheets_and_formatted_empty_rows_do_not_count(self):
+        def change(book):
+            book["选项"].sheet_state = "hidden"
+            for number in range(5, 700):
+                book["单选"].cell(number, 1).number_format = "0.00"
+            book["单选"].cell(3, 90).number_format = "0.00"
+
+        result = self.read({"单选": self.CHOICE, "选项": [["甲", "乙"]]}, change)
+        assert (len(result["questions"]), result["errors"]) == (2, [])
+
+    def test_five_hundred_questions_over_all_sheets(self):
+        rows = [["题目", "答案"], *([f"题 {index}", "略"] for index in range(300))]
+        assert len(self.read({"上": rows})["questions"]) == 300
+        with pytest.raises(ValueError, match="at most 500 questions"):
+            self.read({"上": rows, "下": rows})
 
 
 @pytest.fixture

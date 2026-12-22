@@ -129,7 +129,9 @@ export default function CategoryManager({
                       // deletes them. Say so — the wording is the whole point
                       // of the prompt.
                       const sure = await askConfirm(
-                        t("Delete this tag? The questions themselves stay in your bank."),
+                        t('Delete the tag "{{name}}"? The questions themselves stay in your bank.', {
+                          name: category.name,
+                        }),
                       );
                       if (sure) void run(() => onDelete(category.id));
                     }}

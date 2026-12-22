@@ -78,6 +78,27 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+#: Marks that write a formula and are not seen in it: "$K_m$" reads "Km".
+_FORMULA_MARKS = "$\\{}_^"
+#: Words of one search that are looked for; a whole pasted page is no search.
+_SEARCHED_WORDS = 40
+
+
+def _search_condition(word: str) -> tuple[str, list[str]]:
+    """The question bank's rows with one word, in the question, its options or an answer."""
+    columns = [
+        f"n.{name}"
+        for name in ("question", "options_json", "user_answer", "correct_answer", "explanation")
+    ]
+    plain = "".join(char for char in word if char not in _FORMULA_MARKS)
+    if plain:
+        for mark in _FORMULA_MARKS:
+            columns = [f"REPLACE({column}, '{mark}', '')" for column in columns]
+    needle = f"%{_escape_like(plain or word)}%"
+    condition = " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns)
+    return f"({condition})", [needle] * len(columns)
+
+
 @contextmanager
 def _migration_lock(db_path: Path) -> Iterator[None]:
     """Serialize idempotent schema upgrades across worker processes."""
@@ -4386,15 +4407,12 @@ class SQLiteSessionStore:
             placeholders = ",".join("?" for _ in query.session_ids) or "NULL"
             conditions.append(f"n.session_id IN ({placeholders})")
             params.extend(query.session_ids)
-        if query.search:
-            # ESCAPE so a learner searching for "50%" or "a_b" gets literal
-            # matches instead of the wildcards those characters would be.
-            needle = f"%{_escape_like(query.search)}%"
-            conditions.append(
-                "(n.question LIKE ? ESCAPE '\\' OR n.user_answer LIKE ? ESCAPE '\\' "
-                "OR n.correct_answer LIKE ? ESCAPE '\\' OR n.explanation LIKE ? ESCAPE '\\')"
-            )
-            params.extend([needle] * 4)
+        for word in list(dict.fromkeys(query.search.split()))[:_SEARCHED_WORDS]:
+            # Every word has to be there, wherever it stands: "Km unit" is not
+            # a phrase that any question holds as such.
+            condition, needles = _search_condition(word)
+            conditions.append(condition)
+            params.extend(needles)
 
         join_sql = "".join(joins)
         where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""

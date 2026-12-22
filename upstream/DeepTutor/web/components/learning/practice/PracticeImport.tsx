@@ -115,7 +115,7 @@ export function PracticeImport({
       </div>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
         {t(
-          "Import XLSX, CSV, TSV or JSON. Up to 500 questions and 5 MB per file. XLSX uses the active sheet. Chinese and English column names are supported.",
+          "Import XLSX, CSV, TSV or JSON. Up to 500 questions and 5 MB per file. Every sheet of a workbook is read. Chinese and English column names are supported.",
         )}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -218,8 +218,11 @@ export function PracticeImport({
                   : t("Nothing has been imported. Fix these rows and select the file again.")}
               </p>
               {preview.errors.map(error => (
-                <p key={error.row}>
-                  {t("Row {{row}}", { row: error.row })}: {serviceMessage(error.message)}
+                <p key={`${error.sheet}:${error.row}`}>
+                  {error.sheet
+                    ? t("{{sheet}}, row {{row}}", { sheet: error.sheet, row: error.row })
+                    : t("Row {{row}}", { row: error.row })}
+                  : {serviceMessage(error.message)}
                 </p>
               ))}
             </div>

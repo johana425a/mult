@@ -4680,7 +4680,7 @@
   "Page {{page}} of {{pages}}": "第 {{page}} / {{pages}} 页",
   "Import questions": "导入题目",
   "Close import": "关闭导入",
-  "Import XLSX, CSV, TSV or JSON. Up to 500 questions and 5 MB per file. XLSX uses the active sheet. Chinese and English column names are supported.": "支持 XLSX、CSV、TSV 和 JSON，每个文件最多 500 道题、5 MB。Excel 读取当前活动工作表，支持中英文列名。",
+  "Import XLSX, CSV, TSV or JSON. Up to 500 questions and 5 MB per file. Every sheet of a workbook is read. Chinese and English column names are supported.": "支持 XLSX、CSV、TSV 和 JSON，每个文件最多 500 道题、5 MB。Excel 里的每个工作表都会读，支持中英文列名。",
   "Import into": "导入到",
   "Download {{format}} template": "下载 {{format}} 模板",
   "Choose a question file": "选择题目文件",
@@ -5972,5 +5972,8 @@
   "Withdrawn, the question was faulty": "题目有误，已作废",
   "Untitled discussion": "未命名讨论",
   "Chosen materials": "已选资料",
-  "{{count}} files of the workspace chosen before were left out. Only files of the workspace you save to can be used.": "之前那个工作区的 {{count}} 个文件没有带过来：只能用保存所在工作区里的文件。"
+  "{{count}} files of the workspace chosen before were left out. Only files of the workspace you save to can be used.": "之前那个工作区的 {{count}} 个文件没有带过来：只能用保存所在工作区里的文件。",
+  "Delete the tag \"{{name}}\"? The questions themselves stay in your bank.": "删除标签“{{name}}”？题目本身仍保留在题库中。",
+  "Delete {{count}} questions? This cannot be undone.": "删除选中的 {{count}} 道题？删除后无法恢复。",
+  "{{sheet}}, row {{row}}": "工作表“{{sheet}}”第 {{row}} 行"
 }

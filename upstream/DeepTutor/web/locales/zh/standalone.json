@@ -812,7 +812,6 @@
   "Invalid CSV data or a cell exceeds the supported size": "这个 CSV 文件的格式不对，或者有一格内容太长",
   "The expanded workbook exceeds 30 MB": "这个表格解压后超过 30 MB",
   "The workbook contains too many parts": "这个表格里的内容太多，请把题目单独存成一个文件",
-  "The workbook has no active worksheet": "这个表格里没有可以读取的工作表",
   "Replace spreadsheet formulas with values before importing": "表格里有公式，请先把公式改成数值再导入",
   "Supported formats: .xlsx, .csv, .tsv and .json": "只支持 .xlsx、.csv、.tsv 和 .json 文件",
   "The file is empty": "这个文件是空的",

@@ -115,6 +115,7 @@ export interface QuestionBankController {
   toggleBookmark: (entry: NotebookEntry) => Promise<boolean>;
   toggleResolved: (entry: NotebookEntry) => Promise<boolean>;
   removeEntry: (entry: NotebookEntry) => Promise<boolean>;
+  removeEntries: (ids: number[]) => Promise<boolean>;
   fileEntries: (ids: number[], categoryId: number) => Promise<boolean>;
   unfileEntries: (ids: number[], categoryId: number) => Promise<boolean>;
   fileIntoNewCategory: (ids: number[], name: string) => Promise<boolean>;
@@ -359,6 +360,18 @@ export function useQuestionBank(
     [refresh, withPending],
   );
 
+  const removeEntries = useCallback(
+    async (ids: number[]) =>
+      withPending(ids, async () => {
+        // One that cannot be deleted does not keep the others.
+        const results = await Promise.allSettled(ids.map(id => deleteNotebookEntry(id)));
+        await refresh();
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+      }),
+    [refresh, withPending],
+  );
+
   const fileEntries = useCallback(
     async (ids: number[], categoryId: number) => {
       if (!ids.length) return false;
@@ -474,6 +487,7 @@ export function useQuestionBank(
       toggleBookmark,
       toggleResolved,
       removeEntry,
+      removeEntries,
       fileEntries,
       unfileEntries,
       fileIntoNewCategory,
@@ -507,6 +521,7 @@ export function useQuestionBank(
       toggleBookmark,
       toggleResolved,
       removeEntry,
+      removeEntries,
       fileEntries,
       unfileEntries,
       fileIntoNewCategory,
