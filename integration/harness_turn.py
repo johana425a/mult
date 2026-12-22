@@ -100,11 +100,12 @@ def _needs_visible_finish(entry):
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
 
 
+_WORKS = r'(?:去|来|來)?(?:看|查|读|讀|翻(?![译譯])|核|确认|確認|打开|打開|检|檢|找|搜|整理|改|重|把|用|换|換|精简|精簡|压缩|壓縮|缩短|縮短|写|寫|给|給|取|调|調)'
 _ANNOUNCES = re.compile(
-    r'^\W*(?:好的?|明白|收到|没问题|沒問題|嗯|抱歉|对不起|對不起)?\W*$|(?:^|[，,、：:])\s*(?:好的?|那|我|现在|現在|这就|這就|马上|馬上|需要|想|得|要|应该|應該|首先)*(?:先|正在|这就|這就|马上|馬上|重新|改成|换成|換成|来|來|去|会|會|再)|'
-    r'让我|讓我|我(?:来|來|查|看|去|这就|這就)|稍等|[换換]一?[种種个個]|下面(?:用|改|重)|这次(?:不|改|用)|這次(?:不|改|用)|'
-    r'^\W*(?:sure|okay|ok|right|got it|understood|sorry|of course)?\W*$|\b(?:let me(?! know)|I[\'’]?ll|I will|I(?: am|[\'’]m) going to|I (?:first )?(?:need|have|want) to|one moment|just a (?:moment|second)|this time)\b|'
-    r'^\W*(?:(?:sure|okay|ok|first)\W+)?(?:now )?(?:checking|looking|reading|searching|opening|rewriting|fetching)\b', re.IGNORECASE)
+    r'[：:]\W*$|^\W*(?:好的?|明白|收到|没问题|沒問題|嗯|抱歉|对不起|對不起)?\W*$|(?:^|[，,、：:])\s*(?:好的?|那|我|现在|現在|这就|這就|马上|馬上|需要|想|得|要|应该|應該|首先|正在)*(?:先|正在|这就|這就|马上|馬上|来|來|去|再|会|會)' + _WORKS + '|'
+    r'重新(?:讲|講|说|說|写|寫|整理|组织|組織|回答|给|給|来|來|排|用|做)|改成|换成|換成|我(?:去|来|來|会|會|这就|這就|先|再|查|看)|让我|讓我|稍等|容我|已(?:读取|讀取|打开|打開|查到|找到)|^\W*(?:打开|打開|读取|讀取|查看|翻阅|翻閱)|[换換]一?[种種个個](?:方式|说法|說法|写法|寫法|讲法|講法)?\W*$|下面(?:用|改|重|是)|以下是|如下|这次(?:不|改|用)|這次(?:不|改|用)|(?:精简|精簡|缩短|縮短|压缩|壓縮|整理|简化|簡化)一下|'
+    r'^\W*(?:sure|okay|ok|right|got it|understood|sorry|of course)?\W*$|\b(?:let me(?! know)|I[\'’]?ll|I will|I(?: am|[\'’]m) going to|I (?:first )?(?:need|have|want) to|one moment|just a (?:moment|second)|this time|here(?:[\'’]s| is| are) (?:the|a|an|your))\b|'
+    r'^\W*(?:(?:sure|okay|ok|first)\W+)?(?:now )?(?:checking|looking|searching|opening|rewriting|fetching|shortening|reading (?:the|your|through|it))\b', re.IGNORECASE)
 
 
 def _only_announces(text):
@@ -1802,10 +1803,10 @@ async def run_pipeline(pipeline, context, stream):
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
             # "Let me look first", a tool call and then nothing is no answer either.
-            # A rewrite for the form alone is about as long as the first answer.
+            # A rewrite for the form alone is never much shorter than the answer.
             restored = bool(correction and complete_answer and not _structured_card_posted(entry)
                             and (not final.strip() or entry.get('unanswered_tool') and (
-                                _only_announces(final) or form_only and len(final) * 5 < len(complete_answer))))
+                                _only_announces(final) or form_only and len(final) <= 40 and len(final) * 5 < len(complete_answer))))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)

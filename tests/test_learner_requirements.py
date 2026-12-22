@@ -123,6 +123,10 @@ class CollectTests(unittest.TestCase):
                             ('From now on please follow these rules:', ['Reading: let me try first' + ' and then explain' * 5, 'Translate: go sentence by sentence' + ' with the key words' * 5,
                                                                         'Essays: score first' + ' and then correct' * 5, 'Tone: be direct' + ' and do not praise me' * 5])):
             self.assertEqual(texts(head + '\n' + '\n'.join(rules), '继续'), [head, *rules])
+        for label in ('题目', '例句', '句子', '材料', '课文', '原文', 'Question', 'Text'):
+            rules = [f'{label}：每次配一道真题', '批改：按采分点给分', '不要用表格']
+            self.assertEqual(texts('以后上课都按这个来：\n' + '\n'.join(f'{i}. {rule}' for i, rule in enumerate(rules, 1)), '继续')[1:], rules, label)
+        self.assertEqual(texts('翻译：Never put off till tomorrow what you can do today.\n生词：put off', '继续'), [])
         block = lr.prompt_block(context('我想这样学。\n讲课：一次一个知识点\n翻译：逐句对照\n批改：按采分点给分', '继续'))
         self.assertNotIn('pasted material', block)
         self.assertIn('翻译：逐句对照', block)
@@ -136,6 +140,24 @@ class CollectTests(unittest.TestCase):
                 later = [f'翻译：\nYou must remember rule {i}. ' + 'Never expect quick results from anybody. ' * 6 for i in range(20)]
                 self.assertIn('先给分再改错', lr.prompt_block(context(text, '长句给我拆开讲', *later, '继续')))
                 self.assertIn('长句给我拆开讲', lr.prompt_block(context(text, '长句给我拆开讲', *later, '继续')))
+
+    def test_a_rule_beside_a_text_is_never_replaced_by_the_text(self):
+        essay = '我的家乡在一个小镇上，镇子不大，却有一条很长的河。' * 9 + '有一天爷爷对我说，以后你要多回来看看，不要忘了这里。'
+        rule = '每次都先给总分，再指出三个最大的问题'
+        for text in (f'批改我的作文\n{rule}\n\n{essay}', f'批改我的作文：\n{essay}\n{rule}', f'批改我的作文，{rule}\n\n{essay}', f'批改我的作文\n{rule}\n{essay * 3}'):
+            with self.subTest(text=text[:20]):
+                block = lr.prompt_block(context(text, *(f'翻译：\nYou must remember rule {i}. ' + 'Never expect quick results. ' * 6 for i in range(8)), '继续'))
+                self.assertIn(rule, block)
+                self.assertFalse([line for line in texts(text, '继续') if '爷爷' in line or '家乡' in line])
+        # What is not shown is announced.
+        self.assertIn('were long or contained pasted text', lr.prompt_block(context(f'批改我的作文\n{rule}\n\n{essay}', '继续')))
+
+    def test_the_limits_of_an_exercise_are_not_for_good(self):
+        for text in ('请用一句话概括本文主旨，不要超过20个字。', '请用自己的话解释划线句子的含义，不超过30字。', '用英语写一篇短文，不少于120词，不要出现真实姓名。',
+                     '论述真核生物转录调控，字数控制在800字左右。', '写出电极反应式，必须标明条件。', '作文要求：文体不限，不少于800字，不要套作，不得抄袭。'):
+            with self.subTest(text=text):
+                self.assertEqual(texts(text, '什么是酶？'), [])
+                self.assertEqual(lines(text, '什么是酶？'), ['- ' + text])
 
     def test_a_long_text_in_front_of_a_request_is_never_cut_silently(self):
         block = lr.prompt_block(context('这是我的笔记。' * 200 + '\n翻译这句：以后请用中文回答', '继续'))
@@ -375,14 +397,15 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '竞争性抑制有什么特点？'), text)
         # Words such as 别, 改变, 恢复 and "back" belong to the subject here.
         for text in ('竞争性抑制和非竞争性抑制有什么区别', '什么是别构效应', '构象改变怎么影响活性', '变性的蛋白能恢复活性吗？', '反馈抑制怎么解除？', '正常人空腹血糖多少',
-                     'Why does lactate go back to the liver?', 'What is the normal pH of blood?', '第二题为什么错？', 'Is that right?'):
+                     'Why does lactate go back to the liver?', 'What is the normal pH of blood?', '第二题为什么错？', 'Is that right?',
+                     '时间为什么会变慢', '什么是必要条件', '这个词怎么用', 'what is a class'):
             self.assertTrue(self.broken(TABLE, '以后不要用表格', text), text)
             self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '竞争性抑制有什么特点？'), text)
 
     def test_a_ban_taken_back_in_a_roundabout_way_is_not_forced(self):
         for text in ('现在能用了吗？', '还能用吗？', '能重新用吗？', '你怎么不用了？', '有那个不是更清楚吗？', '能放开吗？', '我是开玩笑的', '我是说上一题不要',
                      '为什么现在没有了？', '之前的样式怎么没了？', '没它真不行', '按原来的来', 'Why are you not using them?', 'Is it possible to have them back?',
-                     'Can they come back?', 'I was wrong about that', "I'm on my laptop now", '听你的', '加回来', '那只针对第一章', '我反悔了', '怎么变样了？', '这谁看得懂？', '偶尔来一个可以',
+                     'Can they come back?', 'I was wrong about that', "I'm on my laptop now", '听你的', '加回来', '加回来吧，我要打印出来背', '换回原来那种吧，背起来快', '糖酵解那节才不要', '那只针对第一章', '我反悔了', '怎么变样了？', '这谁看得懂？', '偶尔来一个可以',
                      'Use your judgment', 'Why did the style change?', 'One now and then is fine'):
             for rule, answer in (('以后不要用表格', TABLE), ('以后每个回答不超过100字', '酶' * 400)):
                 self.assertEqual(self.broken(answer, rule, text, '比较两种抑制有什么区别？'), [], text)

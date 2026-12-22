@@ -1826,10 +1826,19 @@ class LearnerRequirementJourneys(JourneyCase):
                         self.assertEqual(await self.ends_after_a_tool(first, text, name, closing=closing), first)
 
     async def test_a_short_rewrite_followed_by_a_tool_call_is_kept(self):
-        for text in ('酶是生物催化剂，能降低活化能，不改变平衡点。需要的话我再举个例子。', '酶是生物催化剂，降低活化能。我会把它记进你的笔记。',
+        for text in ('酶是生物催化剂，能降低活化能，不改变平衡点。需要的话我再举个例子。', '酶是生物催化剂，降低活化能。我会把它记进你的笔记。', '先转录，再翻译。', '会，Km 升高。',
                      'Enzymes lower the activation energy. Let me know if you want an example.'):
             with self.subTest(text=text):
                 self.assertEqual(await self.ends_after_a_tool('酶是生物催化剂，能降低活化能。' * 30, text, _learner_messages=['以后每个回答不超过100字']), text)
+        table = '| 抑制 | Km | Vmax |\n| --- | --- | --- |\n' + '| 竞争性抑制剂与底物争夺活性中心 | 升高 | 不变 |\n' * 20
+        prose = '竞争性抑制剂与底物争夺活性中心，使 Km 升高而 Vmax 不变；非竞争性抑制剂结合在别处，使 Vmax 降低。'
+        self.assertEqual(await self.ends_after_a_tool(table, prose), prose)
+
+    async def test_a_lead_in_is_no_short_answer_either(self):
+        for text in ('以下是精简版：', '好的，精简一下。', 'Here is the short version:', '我先压缩一下。'):
+            with self.subTest(text=text):
+                first = '酶是生物催化剂，能降低活化能。' * 30
+                self.assertEqual(await self.ends_after_a_tool(first, text, _learner_messages=['以后每个回答不超过100字']), first)
 
     async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
         async def stopped(kw):
