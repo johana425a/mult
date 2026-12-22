@@ -1561,14 +1561,14 @@ async def export_records():
 
 @app.get('/')
 async def index():
-    return RedirectResponse('http://127.0.0.1:3792/chat', status_code=307)
+    return RedirectResponse('http://127.0.0.1:3792/today', status_code=307)
 
 
 @app.get('/open/{entry}')
 async def application_entry(entry: str):
     # Browser development fallback only. The desktop rewrites these known
     # internal destinations to its application scheme, never an arbitrary URL.
-    entries = {'learning': 'http://127.0.0.1:3792/chat',
+    entries = {'learning': 'http://127.0.0.1:3792/today',
                'settings': 'http://127.0.0.1:3792/settings',
                'classroom': OM_URL + '/'}
     if entry not in entries:
