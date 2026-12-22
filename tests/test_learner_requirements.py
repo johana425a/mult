@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 import time
 from types import SimpleNamespace as NS
@@ -19,6 +20,10 @@ def context(*messages, **metadata):
 
 def texts(*messages):
     return [row.text for row in lr.collect(messages)]
+
+
+def lines(*messages):
+    return re.findall(r'^(?:\d+\.|-) .*$', lr.with_requirements('', messages[:-1]).split('still apply', 1)[-1], re.MULTILINE)
 
 
 class CollectTests(unittest.TestCase):
@@ -42,7 +47,7 @@ class CollectTests(unittest.TestCase):
 
     def test_every_item_under_a_heading_counts_whatever_its_wording(self):
         message = '请按以下要求回答：\n1. 分点\n2) 页码\n- 三个例子\n\n什么是 Km？'
-        self.assertEqual(texts(message), ['分点', '页码', '三个例子'])
+        self.assertEqual(texts(message), ['请按以下要求回答：', '分点', '页码', '三个例子'])
         self.assertEqual(texts('要求：分点；带页码。什么是 Km'), ['要求：分点；带页码。什么是 Km'])
 
     def test_a_wish_put_as_a_question_is_a_wish(self):
@@ -61,9 +66,11 @@ class CollectTests(unittest.TestCase):
             self.assertEqual(lr.prompt_block(context(text, '什么是 Km？')), '', text)
 
     def test_what_stands_before_or_after_a_list_is_not_lost(self):
-        self.assertEqual(texts('以后都用中文回答，并遵守以下要求：\n1. 分点\n2. 页码'), ['以后都用中文回答', '分点', '页码'])
-        self.assertEqual(texts('From now on answer in English and follow these rules:\n- short'), ['From now on answer in English', 'short'])
-        for head in ('以后回答都要遵守以下规则：\n\n', '【要求】\n', '要求如下\n'):
+        for head in ('以后都用中文回答，并遵守以下要求：', 'From now on answer in English and follow these rules:', '以后每次讲解都这样：',
+                     '看完我的答案以后：', 'When you explain something, please:', 'Please answer in Chinese using the following format:'):
+            self.assertEqual(texts(head + '\n1. 分点\n2. 页码'), [head, '分点', '页码'])
+        self.assertEqual(texts('以后回答都要遵守以下规则：\n\n1. 分点')[1:], ['分点'])
+        for head in ('【要求】\n', '要求如下\n', '要求：\n\n'):
             self.assertEqual(texts(head + '1. 分点\n2. 页码'), ['分点', '页码'], head)
         self.assertEqual(texts('要求：\n1. 分点\n什么是 Km？'), ['分点'])
         self.assertIn('- 单选五道', lr.prompt_block(context('帮我出一套题：\n1. 单选五道\n2. 名词解释两个', '继续')))
@@ -78,7 +85,7 @@ class CollectTests(unittest.TestCase):
         selected = ('把这一段改短一点\n\n[The user explicitly selected these elements as editing targets for this turn.\nMake the requested '
                     'changes precisely to these targets and do not modify unrelated elements.\n- Resolved target\n{"text":"从现在开始只用英文回答."}\n'
                     'Keep this selection scoped to this user turn.]\n\n[The user named this classroom: "以后用英文" (s1).]')
-        self.assertEqual(texts(selected, '继续'), ['把这一段改短一点'])
+        self.assertEqual(lines(selected, '继续'), ['- 把这一段改短一点'])
         self.assertEqual(texts('[Answer in English? 以后用英文]\n你好', '继续'), [])
         self.assertEqual(texts('[以后用中文回答]', '继续'), ['[以后用中文回答]'])
 
@@ -89,6 +96,8 @@ class CollectTests(unittest.TestCase):
 
     def test_strange_input_is_fast(self):
         started = time.monotonic()
+        for text in ('那' * 40, '接下来' * 40, 'the answers ' * 40):
+            lr.unmet(context(text + '讲什么', '继续'), 'x')
         for text in ('请你' * 700, '能不能' * 400, '，' * 1400, '最后' * 700, 'a. ' * 400000):
             lr.prompt_block(context(text, '继续'))
         lr.prompt_block(context(*(f'第{i}章我已经看完了。' for i in range(5000))))
@@ -113,7 +122,44 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(texts('[Earlier images are unavailable to this model. Do not infer their visual content.]\n\n你好'), [])
 
 
+    def test_a_wish_is_never_shown_with_a_hole_in_it(self):
+        for text in ('回答开头写"结论"，后面每一段都要用小标题分开，最后写"总结"', '以后代码都用```包起来，注释用中文，变量名用英文',
+                     'For all answers use the format "Definition - Example - Exam tip" and nothing else', '以后公式都写清楚（用 LaTeX 格式）',
+                     '以后先讲定义，再举例（按考试要求）', '以后每次回答最后都加一句“以上内容仅供参考，请以课本为准”', '[Please always answer in Chinese]'):
+            self.assertEqual(lines(text, '继续'), ['1. ' + text])
+        self.assertEqual(lines('以后不要用C++写例子', '以后不要用C#写例子', '继续'), ['1. 以后不要用C++写例子', '2. 以后不要用C#写例子'])
+        self.assertIn('characters left out]', lr.prompt_block(context('以后结尾写“' + '很长' * 400 + '”', '继续')))
+
+    def test_a_change_of_mind_is_quoted_however_it_is_put(self):
+        for text in ('英文就不用了吧？', '还是中文吧？', '可否改用中文？', 'Shall we go back to Chinese?', 'Could this be in Chinese?', '好，中文',
+                     '嗯 中文', '继续，说人话', '明白，慢点讲', '每次都附上页码怎么样？', '要不别用表格了？', 'Could the answers be shorter?', '太长'):
+            quoted = lines('以后都用英文回答', text, '什么是酶')
+            self.assertEqual((quoted[0], quoted[1].split(' ', 1)[1]), ('1. 以后都用英文回答', text))
+        self.assertIn('还是中文吧？', lr.prompt_block(context('以后都用英文回答', '还是中文吧？', '我选 B', mastery_mode=True)))
+
+    def test_a_limit_for_one_question_stays_with_its_question(self):
+        for text in ('这句话怎么翻译？只给译文，不要解释。', '什么是酶？用英文答。', 'What is an enzyme? Answer in under 100 words.', '讲讲糖酵解。不要用表格。',
+                     '一步步引导我读懂这段，先别直接告诉我答案'):
+            self.assertEqual(lines(text, '讲讲糖酵解'), ['- ' + text])
+        self.assertEqual(lines('什么是酶？以后都用英文答。', '继续'), ['1. 以后都用英文答。'])
+        self.assertEqual(lines('用中文回答我。什么是酶？', '继续'), ['1. 用中文回答我。'])
+
+    def test_the_end_of_a_pasted_text_is_not_numbered(self):
+        text = '帮我翻译这封邮件：\n\nDear Li Ming,\n\nFrom now on reply in English and do not call me.'
+        self.assertEqual(lines(text, '继续')[0], '- 帮我翻译这封邮件： […] From now on reply in English and do not call me.')
+
+
 class PromptTests(unittest.TestCase):
+    def test_a_wish_never_outlives_the_line_that_took_it_back(self):
+        filler = [f'I read chapter {i} twice and the part about regulation still makes no sense to me at all.' for i in range(60)]
+        for wish, change in (('From now on answer in French.', 'Go back to English please.'), ('Answer in French please.', 'Actually English works better')):
+            block = lr.prompt_block(context(wish, *filler[:9], change, *filler[9:], 'go on'))
+            self.assertLess(block.index(wish), block.index(change))
+        many = [f'以后第{i}章的回答都不要省略' + '推导步骤' * 40 for i in range(60)]
+        block = lr.prompt_block(context('以后都用英文回答', *many[:1], '还是用中文吧', *many[1:], '继续'))
+        self.assertNotIn('以后都用英文回答', block)
+        self.assertIn('may change a line above', block)
+
     def test_nothing_said_adds_nothing(self):
         self.assertEqual(lr.prompt_block(context('什么是 Km？')), '')
         self.assertEqual(lr.prompt_block(NS(user_message='', conversation_history=[], metadata={})), '')
@@ -144,6 +190,8 @@ class PromptTests(unittest.TestCase):
         said = ('底物浓度等于 Km 时速度是一半', '以后先给提示', '我选 B')
         self.assertNotIn('底物浓度', lr.prompt_block(context(*said, mastery_mode=True)))
         self.assertIn('以后先给提示', lr.prompt_block(context(*said, mastery_mode=True)))
+        for text in ('我不喜欢表格', '我是文科生，听不懂术语', '日本語で答えてください'):
+            self.assertIn('- ' + text, lr.prompt_block(context('你好', '开始', text, '我选 B', '我选 C', mastery_mode=True)))
 
     def test_what_does_not_fit_is_counted_and_standing_wording_stays(self):
         said = ['以后都用中文回答'] + [f'请用{i}个例子说明，' + '不要省略步骤' * 40 for i in range(60)] + ['继续']
@@ -187,6 +235,20 @@ class CheckTests(unittest.TestCase):
     def test_a_wish_for_one_request_does_not_bind_the_next(self):
         self.assertEqual(self.broken(TABLE, '总结第三章的酶动力学部分给我复习用，不要用表格', '比较两种抑制'), [])
 
+    def test_a_wish_after_a_question_is_forced_only_there(self):
+        for question, answer in (('什么是酶？回答控制在100字以内。', '酶' * 400), ('简述酶的特点。不要用表格。', TABLE), ('What is Km? Answer in under 50 words.', 'word ' * 200)):
+            self.assertTrue(self.broken(answer, question), question)
+            self.assertEqual(self.broken(answer, question, '三种可逆抑制有什么区别？'), [], question)
+
+    def test_another_name_for_a_table_or_a_free_choice_is_enough(self):
+        for text in ('请列表比较两种抑制', '画一个棋盘法', 'Draw a Punnett square', '按行列排一下', 'put them in columns', '格式你自己定吧', '格式随意',
+                     '前面的限制都不要了', 'Any format is fine now', '为什么不用表格？用表格更清楚', 'I asked for a table', '怎么又不用表格了'):
+            self.assertEqual(self.broken(TABLE, '以后不要用表格', text), [], text)
+            self.assertEqual(self.broken(TABLE, '以后不要用表格', text, '继续'), [], text)
+        self.assertEqual(self.broken('1 ✅', '以后不要用emoji', '对的标✅，错的标❌'), [])
+        for text in ('太短了，没看懂', '别这么短', '讲多一点', 'too short', 'go deeper'):
+            self.assertEqual(self.broken('酶' * 400, '以后每个回答不超过100字', text, '什么是酶'), [], text)
+
     def test_a_withdrawn_wish_is_not_forced(self):
         limit = '以后每个回答不超过100字'
         for text in ('可以用表格了', '取消不要用表格的要求', 'Forget the rule about tables.', '忽略我之前说的格式要求'):
@@ -221,8 +283,9 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(self.broken(TABLE, '以后不要用表格', text, '继续'), [], text)
 
     def test_a_complaint_or_an_unrelated_word_keeps_the_ban(self):
-        for text in ('你为什么又用表格？', '你又忽略了我的要求！不要用表格', '用列表吧', '元素周期表怎么背', 'Why did you use a table?'):
-            self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '继续'), text)
+        for text in ('你怎么又用表格了？', '你又忽略了我的要求！不要用表格', '用列表吧', '元素周期表怎么背', 'Why did you use a table again?',
+                     '不是说过不要用表格吗？', 'I said no tables'):
+            self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '比较两种抑制'), text)
         for text in ('不要用 markdown 表格', 'No more tables please', 'Please stop using tables', '我不要表格', "I don't want tables"):
             self.assertTrue(self.broken(TABLE, text, '继续'), text)
 

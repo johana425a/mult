@@ -1671,13 +1671,47 @@ class LearnerRequirementJourneys(JourneyCase):
         self.assertTrue(outcome.completed)
         self.assertEqual(self.stream.shown(), self.TABLE)
 
-    async def test_an_empty_rewrite_keeps_the_first_answer(self):
-        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), self.round('t2', '')), context=self.asked())
-        self.assertEqual(outcome.final_text, self.TABLE)
+    async def test_an_unusable_rewrite_keeps_the_first_answer(self):
+        async def failed(kw):
+            await say(kw, 't2-s', '竞争')
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        async def not_started(kw):
+            raise RuntimeError('HOST_GONE')
+
+        claim = '以上内容已核实。\n\n' + self.TABLE
+        labelled = claim + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
+        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed), ('not started', not_started)):
+            for first, expected in ((self.TABLE, self.TABLE), (claim, labelled)):
+                with self.subTest(second=name, first=first):
+                    outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked())
+                    self.assertEqual((outcome.completed, outcome.final_text), (True, expected))
+                    self.assertEqual(self.stream.shown(), expected)
+
+    async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
+        async def stopped(kw):
+            return task('t2', status='cancelled')
+
+        async def torn_down(kw):
+            raise asyncio.CancelledError
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), stopped), context=self.asked())
+        self.assertFalse(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+        with self.assertRaises(asyncio.CancelledError):
+            await self.run_turn(Host(self.round('t1', self.TABLE), torn_down), context=self.asked())
         self.assertEqual(self.stream.shown(), self.TABLE)
 
+    async def test_the_rewrite_replaces_the_answer_even_when_it_was_never_streamed(self):
+        async def silent(kw):
+            return task('t2', self.PROSE)
+
+        await self.run_turn(Host(self.round('t1', self.TABLE), silent), context=self.asked())
+        self.assertEqual(self.stream.shown(), self.PROSE)
+
     async def test_a_newer_request_a_condition_or_a_lesson_is_never_rewritten(self):
-        for context in (self.asked('把上面的内容总结成表格'), self.asked('再来一张对比表'), self.asked(mastery_mode=True),
+        for context in (self.asked('把上面的内容总结成表格'), self.asked('再来一张对比表'), self.asked('请列表比较两种抑制'),
+                        self.asked('我不是说了要表格吗'), self.asked(mastery_mode=True),
                         make_context('zh', message='比较两种抑制', metadata={'_learner_messages': ['以后不要用表格，除非是对比题']})):
             with self.subTest(message=context.user_message):
                 host = Host(self.round('t1', self.TABLE))
