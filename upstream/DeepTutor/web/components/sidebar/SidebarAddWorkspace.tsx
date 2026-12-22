@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FolderPlus, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useHydrated } from "@/hooks/useHydratedState";
 import Tooltip from "@/shared/ui/Tooltip";
 import { canPickWorkspaceDirectory, pickWorkspaceDirectory } from "@/lib/deepsteam-desktop";
 import { openWorkspaceFolder } from "@/lib/workspaces-api";
@@ -23,11 +24,10 @@ function useAddWorkspace() {
   const { t } = useTranslation();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    setMounted(true);
     return () => { alive.current = false; };
   }, []);
 

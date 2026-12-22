@@ -37,6 +37,7 @@ import {
   type MessageAttachment,
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
+import { useHydratedState } from "@/hooks/useHydratedState";
 import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
 import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
@@ -74,6 +75,15 @@ import { ProgressRing } from "./ProgressRing";
 import { StudyOutline } from "./StudyOutline";
 
 const OUTLINE_STORAGE_KEY = "dt.mastery.outline";
+
+function readOutlineOpen(): boolean {
+  try {
+    return browserStorage.readRaw("local", OUTLINE_STORAGE_KEY) !== "0";
+  } catch {
+    // Private mode / blocked storage: the default (open) stands.
+    return true;
+  }
+}
 
 /**
  * How each kind of session presents itself, and what it opens with.
@@ -452,17 +462,7 @@ export function MasteryStudy({
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
-  const [outlineOpen, setOutlineOpen] = useState(true);
-  useEffect(() => {
-    try {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setOutlineOpen(
-        browserStorage.readRaw("local", OUTLINE_STORAGE_KEY) !== "0",
-      );
-    } catch {
-      // Private mode / blocked storage: the default (open) stands.
-    }
-  }, []);
+  const [outlineOpen, setOutlineOpen] = useHydratedState(readOutlineOpen, true);
   const toggleOutline = useCallback(() => {
     setOutlineOpen((open) => {
       const next = !open;
@@ -473,7 +473,7 @@ export function MasteryStudy({
       }
       return next;
     });
-  }, []);
+  }, [setOutlineOpen]);
 
   // A Course Study hand-off may have written the opening line before sending
   // the learner here. `useMasteryOpening` is the single consumer and sender;
