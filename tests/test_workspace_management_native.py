@@ -23,15 +23,23 @@ class NativeWorkspaceManagementTests(unittest.TestCase):
         self.lease = False
         self.busy = False
         self.recovery = False
+        self.unavailable = False
+        self.activity_requests = 0
         self.calls = []
         owner = self
 
         class Service:
-            def list_workspaces(self):
+            def assert_available(self):
+                if owner.unavailable:
+                    raise RuntimeError('fixture catalog unavailable')
+
+            def list_workspaces(self, *, include_previous_paths=False):
                 return copy.deepcopy(owner.rows)
 
             def update_workspace(self, identity, **patch):
-                assert owner.lease
+                # Registry edits are transactional on their own; they must not
+                # wait for chats or imports in other workspaces to finish.
+                assert not owner.lease
                 row = next(item for item in owner.rows if item['workspace_id'] == identity)
                 if 'name' in patch:
                     row['display_name'] = patch['name'].strip()
@@ -43,6 +51,7 @@ class NativeWorkspaceManagementTests(unittest.TestCase):
         @contextmanager
         def activity(*, exclusive):
             assert exclusive
+            owner.activity_requests += 1
             if owner.busy:
                 raise RuntimeError('fixture busy')
             owner.lease = True
@@ -52,7 +61,6 @@ class NativeWorkspaceManagementTests(unittest.TestCase):
                 owner.lease = False
 
         def guard():
-            assert owner.lease
             if owner.recovery:
                 raise RuntimeError('fixture pending recovery')
 
@@ -129,16 +137,31 @@ class NativeWorkspaceManagementTests(unittest.TestCase):
         snapshot['kind'] = 'workspace'
         self.assertEqual(self.patch(archived=True, expected=snapshot).status_code, 200)
 
-    def test_busy_or_pending_recovery_rejects_without_changes(self):
+    def test_pending_recovery_rejects_without_changes(self):
         before = copy.deepcopy(self.rows)
-        self.busy = True
-        self.assertEqual(self.patch(archived=True).status_code, 409)
-        self.busy = False
         self.recovery = True
-        self.assertEqual(self.patch(name='Changed').status_code, 409)
+        for payload in ({'archived': True}, {'name': 'Changed'}):
+            response = self.patch(**payload)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()['detail']['code'], 'workspace_update_failed')
         self.assertEqual(self.rows, before)
         self.assertEqual(self.calls, [])
+
+    def test_chat_finishing_elsewhere_does_not_block_registry_change(self):
+        # A chat or import still holding the shared data lease used to make
+        # removing a workspace fail right after chatting. Registry edits no
+        # longer take that exclusive lease.
+        self.busy = True
+        self.assertEqual(self.patch(archived=True).status_code, 200)
+        self.assertTrue(self.rows[0]['archived'])
+        self.assertEqual(self.activity_requests, 0)
         self.assertFalse(self.lease)
+
+    def test_unavailable_catalog_is_reported_without_listing(self):
+        self.unavailable = True
+        response = self.client.get(self.endpoint, headers=self.headers)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['detail']['code'], 'workspace_catalog_unavailable')
 
 
 class ProviderContextMetadataTests(unittest.TestCase):
