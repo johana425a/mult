@@ -230,6 +230,21 @@ class WrittenCard(MasteryCase):
         model.assert_not_awaited()
 
 
+class CardOfAnExplanation(MasteryCase):
+    async def test_a_drill_is_offered_only_for_a_point_to_put_right(self):
+        for passed, second, offered in ((True, "correct", False), (False, "partial", True)):
+            with self.subTest(second=second):
+                self.build(CONCEPT, MEMORY)
+                self.change(qualitative_mastery={}, learning_evidence=[], control_state="")
+                await self.explain_card()
+                points = f"高温 | correct | 限制运动\n低温 | {second} | 防止堆积"
+                result = await self.assess(passed, points=points, feedback="两种温度都说到了。")
+                self.assertTrue(result.success, result.content)
+                actions = result.metadata["mastery_explain"]["feedback"]["nextActions"]
+                self.assertEqual("micro_drill" in actions, offered)
+                self.assertEqual(actions[-2:], ["variant", "continue"])
+
+
 class DrillOfAnUnknownPoint(MasteryCase):
     async def test_the_next_waiting_point_is_posed(self):
         self.build(CONCEPT, MEMORY)

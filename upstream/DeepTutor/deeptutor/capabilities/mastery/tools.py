@@ -4453,7 +4453,12 @@ class MasteryAssessTool(BaseTool):
                     ),
                     "errorPattern": error_pattern,
                     "variantQuestion": variant_question,
-                    "nextActions": ["micro_drill", "variant", "continue"],
+                    # Nothing to put right when every point was right.
+                    "nextActions": [
+                        *(["micro_drill"] if missing_points else []),
+                        "variant",
+                        "continue",
+                    ],
                     "recommended": "micro_drill" if drill_question else "continue",
                     "drill": {
                         "point": drill_point,
