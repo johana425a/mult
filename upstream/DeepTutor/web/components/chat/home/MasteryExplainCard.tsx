@@ -75,6 +75,8 @@ export interface MasteryExplainCardProps {
   sourceFooter?: string;
   /** This card's answer has already been sent. */
   submitted?: boolean;
+  /** The course went on below this card, so nothing waits for its answer. */
+  replaced?: boolean;
   /**
    * Deliver the answer. Resolving marks the card submitted; rejecting leaves
    * it open with the learner's text intact, so a refused send is one click
@@ -105,6 +107,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   focus,
   sourceFooter,
   submitted = false,
+  replaced = false,
   onSubmit,
   disabled = false,
   readOnly = false,
@@ -429,21 +432,23 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                     >
                       {t("Show variant question", { defaultValue: "查看变式题" })}
                     </button>
-                    <button
-                      type="button"
-                      disabled={disabled || sending}
-                      onClick={() =>
-                        onSubmit(t("Give me a practice variant of this point, not graded."))
-                      }
-                      className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-40"
-                    >
-                      {t("Generate variant question", { defaultValue: "生成变式题" })}
-                    </button>
+                    {replaced ? null : (
+                      <button
+                        type="button"
+                        disabled={disabled || sending}
+                        onClick={() =>
+                          onSubmit(t("Give me a practice variant of this point, not graded."))
+                        }
+                        className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-40"
+                      >
+                        {t("Generate variant question", { defaultValue: "生成变式题" })}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             ) : null}
-            {feedback.nextActions?.length && !submitted ? (
+            {feedback.nextActions?.length && !submitted && !replaced ? (
               <div className="mt-1 flex flex-wrap gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2">
                 {feedback.nextActions.map((action) => {
                   const label =
@@ -534,7 +539,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </details>
       ) : null}
 
-      {!readOnly ? (
+      {!readOnly && !(replaced && !progress) ? (
         <>
       {!effectiveOptions.length ? (
         <label htmlFor={textareaId} className="sr-only">
@@ -593,7 +598,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         >
           {status}
         </span>
-        {done && progress && !submitted ? (
+        {done && progress && !submitted && !replaced ? (
           <button
             type="button"
             onClick={() =>

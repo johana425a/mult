@@ -1,4 +1,8 @@
 {
+  "Voice recording is not available here.": "Voice recording is not available here.",
+  "DeepSteam may not use the microphone. Allow desktop apps to use it in the Windows privacy settings, then try again.": "DeepSteam may not use the microphone. Allow desktop apps to use it in the Windows privacy settings, then try again.",
+  "No microphone was found. Connect one and try again.": "No microphone was found. Connect one and try again.",
+  "The microphone could not be started. Another program may be using it.": "The microphone could not be started. Another program may be using it.",
   "Theme and code preferences save automatically when selected.": "Theme and code preferences save automatically when selected.",
   "Choose how code snippets look across the app. Changes save automatically.": "Choose how code snippets look across the app. Changes save automatically.",
   "Language preferences save automatically. Model and provider changes use the Apply button.": "Language preferences save automatically. Model and provider changes use the Apply button.",

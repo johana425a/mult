@@ -12,6 +12,7 @@ vi.mock("@/components/common/InlineMarkdown", () => ({
 }));
 
 import MasteryExplainCard from "../components/chat/home/MasteryExplainCard";
+import { lastMessageWithLearningCard } from "../lib/mastery-explain";
 
 describe("MasteryExplainCard structured feedback", () => {
   it("renders the reference answer and rubric", () => {
@@ -169,5 +170,51 @@ describe("MasteryExplainCard structured feedback", () => {
       expect(await screen.findByText("Correct")).toBeTruthy();
       expect(screen.queryByText("Submit")).toBeNull();
     });
+  });
+});
+
+describe("MasteryExplainCard once the course went on", () => {
+  it("takes no answer and offers no next step any more", () => {
+    const { rerender } = render(
+      <MasteryExplainCard prompt="什么是机会成本？" focus={[]} replaced onSubmit={() => undefined} />,
+    );
+    expect(screen.getByText("什么是机会成本？")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    rerender(
+      <MasteryExplainCard
+        prompt=""
+        focus={[]}
+        readOnly
+        replaced
+        feedback={{ verdict: "wrong", summary: "你错在碳源", nextActions: ["continue"] }}
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(screen.getByText("你错在碳源")).toBeTruthy();
+    expect(screen.queryByText("I understand, continue")).toBeNull();
+  });
+});
+
+describe("lastMessageWithLearningCard", () => {
+  const card = (key: string, body: object) => ({
+    role: "assistant",
+    events: [{ type: "tool_result", metadata: { tool_metadata: { [key]: body } } } as never],
+  });
+  const plain = { role: "assistant", events: [] };
+  const learner = { role: "user" };
+
+  it("finds the newest card and looks past plain replies", () => {
+    const explain = card("mastery_explain", { prompt: "什么是机会成本？" });
+    const question = card("mastery_question", {
+      question_id: "q1", prompt: "哪一项是机会成本？",
+      options: [{ label: "A", body: "放弃的收入" }, { label: "B", body: "学费" }],
+    });
+    expect(lastMessageWithLearningCard([])).toBe(-1);
+    expect(lastMessageWithLearningCard([learner, plain])).toBe(-1);
+    // A side question does not close the card above it.
+    expect(lastMessageWithLearningCard([explain, learner, plain])).toBe(0);
+    expect(lastMessageWithLearningCard([explain, learner, question, learner, plain])).toBe(2);
   });
 });

@@ -87,6 +87,7 @@ import {
 } from "@/components/chat/home/AskUserOptions";
 import { MasteryQuestionCard } from "@/components/chat/home/MasteryQuestionCard";
 import { MasteryExplainCard } from "@/components/chat/home/MasteryExplainCard";
+import { lastMessageWithLearningCard } from "@/lib/mastery-explain";
 import {
   collectMasteryGrades,
   collectMasterySkips,
@@ -677,6 +678,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   openMasteryQuestion,
   hostsOpenQuestion = false,
   hasLaterAnswer = false,
+  hasLaterCard = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -755,6 +757,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hostsOpenQuestion?: boolean;
   /** A later answer follows this message. */
   hasLaterAnswer?: boolean;
+  /** The course posed its next card further down. */
+  hasLaterCard?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1271,6 +1275,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   pointId={block.segment.data.pointId}
                   options={block.segment.data.options}
                   submitted={submittedExplains.has(block.key)}
+                  replaced={hasLaterCard}
                   onSubmit={(text) =>
                     submitExplain(
                       block.key,
@@ -2398,6 +2403,10 @@ export const ChatMessageList = memo(function ChatMessageList({
         : -1,
     [openMasteryQuestion, visibleMessages],
   );
+  const lastCardIndex = useMemo(
+    () => lastMessageWithLearningCard(visibleMessages),
+    [visibleMessages],
+  );
 
   const outlineStatusByIndex = useMemo(() => {
     const map = new Map<
@@ -2659,6 +2668,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 openMasteryQuestion={openMasteryQuestion}
                 hostsOpenQuestion={i === openQuestionIndex}
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
+                hasLaterCard={i < lastCardIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
