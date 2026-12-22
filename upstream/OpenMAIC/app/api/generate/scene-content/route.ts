@@ -367,7 +367,7 @@ export async function POST(req: NextRequest) {
     const userLocale = req.headers?.get('x-user-locale') ?? '';
 
     const content = await generateSceneContent(effectiveOutline,
-      wrapGroundedAiCall(aiCall, groundingContract, [], 'content'), {
+      wrapGroundedAiCall(aiCall, groundingContract, 'content'), {
       assignedImages,
       imageMapping: visionImageMapping,
       visionEnabled: hasVision,

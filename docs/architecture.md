@@ -163,4 +163,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0056 | [チャットの Web 検索は、設定で選んだ検索サービスを使う](adr-0056-chat-web-search-with-the-learners-service.md) |
 | 0057 | [OpenAI のモデルが受け付ける設定は、名前の版番号で判断する](adr-0057-what-openai-models-accept.md) |
 | 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
+| 0059 | [互動授業は、最後まで読み直した 1 本の授業として渡す](adr-0059-lessons-made-to-be-learned-from.md) |
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
+| 0080 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0080-what-claude-models-accept.md) |

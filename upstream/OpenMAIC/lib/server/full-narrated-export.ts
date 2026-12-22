@@ -12,6 +12,7 @@ import {
   CLASSROOMS_DIR, isValidClassroomId, readClassroom, writeJsonFileAtomic,
   type PersistedClassroomData,
 } from '@/lib/server/classroom-storage';
+import { isFailedReviewDraft } from '@/lib/source-material';
 import { inspectWindowsPcmWav } from '@/lib/server/windows-system-tts';
 import type { ContestProviderOptions } from '@/lib/server/contest-provider';
 
@@ -45,7 +46,7 @@ export interface FullNarratedExport {
   sourceSha256: string;
   exportSha256: string;
   originalCourseId?: string;
-  provenance: { kind: 'saved-classroom' | 'export-snapshot'; sourceFidelity?: 'verified' | 'needs_review' };
+  provenance: { kind: 'saved-classroom' | 'export-snapshot'; sourceFidelity?: NonNullable<PersistedClassroomData['stage']['sourceFidelity']>['status'] };
   scenes: NarratedExportScene[];
   coverage: {
     sceneCount: number;
@@ -351,7 +352,7 @@ async function assertSourceReviewComplete(course: PersistedClassroomData, deps: 
   let saved: PersistedClassroomData | null = course;
   while (saved && !visited.has(saved.stage.id)) {
     visited.add(saved.stage.id);
-    if (saved.stage.sourceFidelity?.status === 'needs_review') {
+    if (isFailedReviewDraft(saved.stage)) {
       throw new NarratedExportError('source_review_required', '课堂来源审核尚未通过，请先完成来源审核再导出完整配音视频。', 409);
     }
     // Export snapshots deliberately do not copy an audit verdict. Read their

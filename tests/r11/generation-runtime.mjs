@@ -6,4 +6,4 @@ const entry = process.env.DEEPSTEAM_GENERATION_DIST
   ? pathToFileURL(path.join(process.env.DEEPSTEAM_GENERATION_DIST, 'index.js'))
   : new URL('../../upstream/OpenMAIC/packages/@openmaic/generation/dist/index.js', import.meta.url);
 const runtime = await import(entry.href);
-export const {generateSceneContent, expandGeneratedSlidePages, layoutGeneratedSlidePages} = runtime;
+export const {GENERATED_SLIDE_LAYOUT, generateSceneContent, expandGeneratedSlidePages, layoutGeneratedSlidePages} = runtime;

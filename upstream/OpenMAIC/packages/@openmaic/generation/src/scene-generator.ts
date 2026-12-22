@@ -57,6 +57,7 @@ import type {
 import { noopGenerationLogger, type GenerationLogger } from './logger.js';
 import { isAbortError } from './generation-retry.js';
 import { imageDimensionsFromDataUrl, layoutGeneratedSlidePages, SlideLayoutError } from './slide-layout.js';
+import { describePlot, drawPlots, plotOf } from './plot.js';
 import { generatePBLV2ProjectSingleCall } from './pbl/planner-single-call.js';
 import { PlannerV2Error } from './pbl/planner-core.js';
 import type { PBLPlannerV2Input } from './pbl/types.js';
@@ -819,7 +820,10 @@ async function generateSlideContent(
   }
 
   // Fix elements with missing required fields + aspect ratio correction (while src is still img_id)
-  const fixedElements = fixElementDefaults(generatedData.elements, assignedImages, log);
+  let drawnElements: GeneratedSlideData['elements'];
+  try { drawnElements = drawPlots(generatedData.elements); }
+  catch (error) { throw new SlideLayoutError('SLIDE_LAYOUT_UNSUPPORTED', error instanceof Error ? error.message : String(error)); }
+  const fixedElements = fixElementDefaults(drawnElements, assignedImages, log);
   log.debug(`After element fixing: ${fixedElements.length} elements`);
 
   // Process LaTeX elements: render latex string → HTML via KaTeX
@@ -1913,7 +1917,8 @@ function formatElementsForPrompt(elements: PPTElement[]): string {
       } else if (el.type === 'chart' && 'chartType' in el) {
         summary = `Chart type: ${el.chartType}`;
       } else if (el.type === 'image') {
-        summary = 'Image element';
+        const plot = plotOf(el);
+        summary = plot ? `Plot: ${describePlot(plot)}` : 'Image element';
       } else if (el.type === 'shape' && 'shapeName' in el) {
         summary = `Shape: ${el.shapeName || 'unknown'}`;
       } else if (el.type === 'latex' && 'latex' in el) {

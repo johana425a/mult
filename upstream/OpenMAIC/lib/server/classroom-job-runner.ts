@@ -1,8 +1,6 @@
 import { createLogger, registerTransientLogSecrets } from '@/lib/logger';
 import { redactContestSecrets, type ContestProviderOptions } from '@/lib/server/contest-provider';
 import { generateClassroom, type GenerateClassroomInput } from '@/lib/server/classroom-generation';
-import { SourceFidelityError } from '@/lib/server/source-grounding';
-import { isValidClassroomId, readClassroom } from '@/lib/server/classroom-storage';
 import { registerClassroomRunner, withClassroomJob } from './classroom-lifecycle';
 import {
   markClassroomGenerationJobFailed,
@@ -13,7 +11,6 @@ import {
   assertClassroomGenerationAttempt,
   heartbeatClassroomGenerationJob,
   CLASSROOM_JOB_HEARTBEAT_MS,
-  type ClassroomReviewDraftResult,
 } from '@/lib/server/classroom-job-store';
 
 const log = createLogger('ClassroomJob');
@@ -72,30 +69,7 @@ export function runClassroomGenerationJob(
       const message = input.webSearchApiKey ? safeMessage.split(input.webSearchApiKey).join('[REDACTED]') : safeMessage;
       log.error(`Classroom generation job ${jobId} failed:`, message);
       try {
-        let reviewDraft: ClassroomReviewDraftResult | undefined;
-        if (error instanceof SourceFidelityError && error.classroomId
-            && isValidClassroomId(error.classroomId)) {
-          // The exception names a persisted draft. Verify the actual saved
-          // document before presenting any review link; placeholders and
-          // unrelated failures must keep their original no-draft behavior.
-          try {
-            const saved = await readClassroom(error.classroomId);
-            if (saved && saved.id === error.classroomId && saved.stage.id === error.classroomId
-                && saved.reserved !== true && saved.stage.sourceFidelity?.status === 'needs_review'
-                && Array.isArray(saved.scenes) && saved.scenes.length > 0) {
-              reviewDraft = {
-                classroomId: saved.id,
-                url: new URL(`/classroom/${encodeURIComponent(saved.id)}`, baseUrl).toString(),
-                scenesCount: saved.scenes.length,
-                reviewRequired: true,
-                sourceFidelity: 'needs_review',
-              };
-            }
-          } catch {
-            log.error(`Could not verify retained review draft for job ${jobId}`);
-          }
-        }
-        await markClassroomGenerationJobFailed(jobId, message, reviewDraft, ownedAttempt);
+        await markClassroomGenerationJobFailed(jobId, message, ownedAttempt);
       } catch (markFailedError) {
         log.error(`Failed to persist failed status for job ${jobId}:`, markFailedError);
       }

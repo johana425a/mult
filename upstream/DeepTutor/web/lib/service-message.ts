@@ -14,12 +14,11 @@ import { safeServiceError } from './deepsteam-transport'
 export const SERVICE_MESSAGE_TEMPLATES = [
   // Classroom generation progress
   'Generated {{total}} scene outlines',
-  'Generating scene {{page}}/{{total}}: {{title}}',
   'Generating outline {{page}}/{{total}}, page {{part}}/{{parts}}: {{title}}',
   'Completed {{page}}/{{total}} outlines; {{pages}} pages generated',
   'Retrying scene {{page}}/{{total}} content ({{attempt}}/{{limit}}): {{title}}',
   'Retrying scene {{page}}/{{total}} actions ({{attempt}}/{{limit}}): {{title}}',
-  'Verifying source conditions, mechanisms, claims and figures ({{attempt}}/2)',
+  'Checking the lesson against your material and goal ({{round}}/{{rounds}})',
   'Generating TTS audio ({{written}}/{{total}})',
   'TTS generation INCOMPLETE: {{written}} written, {{silent}} speech actions left silent',
   // Model calls (integration/model_failures.py)

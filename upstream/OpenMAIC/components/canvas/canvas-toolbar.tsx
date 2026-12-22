@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { useStageStore } from '@/lib/store';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { OpenPoints } from '@/components/canvas/open-points';
 import { useSoftCloseCountdown } from '@/components/chat/use-soft-close-countdown';
 
 export interface CanvasToolbarProps {
@@ -170,7 +171,8 @@ export function CanvasToolbar({
                 ? 'text-gray-400 dark:text-gray-500'
                 : 'text-gray-600 dark:text-gray-300',
             )}
-            aria-label="Toggle sidebar"
+            aria-label={t('playerControls.toggleSidebar')}
+            title={t('playerControls.toggleSidebar')}
           >
             <LayoutList className="w-3.5 h-3.5" />
           </button>
@@ -180,6 +182,7 @@ export function CanvasToolbar({
           <span className="opacity-35 mx-px">/</span>
           {scenesCount}
         </span>
+        <OpenPoints />
       </div>
 
       <CtrlDivider />
@@ -214,7 +217,7 @@ export function CanvasToolbar({
                       ? 'text-red-500 dark:text-red-400'
                       : 'text-gray-500 dark:text-gray-400',
                 )}
-                aria-label={ttsMuted ? 'Unmute' : 'Mute'}
+                aria-label={t(ttsMuted ? 'playerControls.unmute' : 'playerControls.mute')}
               >
                 <VolumeIcon muted={!!ttsMuted} volume={ttsVolume} disabled={!ttsEnabled} />
               </button>
@@ -277,7 +280,7 @@ export function CanvasToolbar({
                         ? 'text-violet-600 dark:text-violet-400 bg-violet-500/10 dark:bg-violet-400/10'
                         : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200',
                     )}
-                    aria-label="Playback speed"
+                    aria-label={t('roundtable.speed')}
                   >
                     {playbackSpeed === 1.5 ? '1.5x' : `${playbackSpeed}x`}
                   </button>
@@ -300,7 +303,8 @@ export function CanvasToolbar({
                 ctrlBtn,
                 'w-6 h-6 text-gray-500 dark:text-gray-400 disabled:opacity-20 disabled:pointer-events-none',
               )}
-              aria-label="Previous scene"
+              aria-label={t('playerControls.previousPage')}
+              title={t('playerControls.previousPage')}
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -353,7 +357,8 @@ export function CanvasToolbar({
                   ? 'text-violet-600 dark:text-violet-400'
                   : 'text-gray-500 dark:text-gray-400',
               )}
-              aria-label={engineState === 'playing' ? 'Pause' : 'Play'}
+              aria-label={t(engineState === 'playing' ? 'playerControls.pause' : 'playerControls.play')}
+              title={t(engineState === 'playing' ? 'playerControls.pause' : 'playerControls.play')}
             >
               {engineState === 'playing' ? (
                 <Pause className="w-3.5 h-3.5" />
@@ -372,7 +377,8 @@ export function CanvasToolbar({
                 ctrlBtn,
                 'w-6 h-6 text-gray-500 dark:text-gray-400 disabled:opacity-20 disabled:pointer-events-none',
               )}
-              aria-label="Next scene"
+              aria-label={t('playerControls.nextPage')}
+              title={t('playerControls.nextPage')}
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -394,7 +400,7 @@ export function CanvasToolbar({
                         ? 'text-violet-600 dark:text-violet-400'
                         : 'text-gray-500 dark:text-gray-400',
                     )}
-                    aria-label="Auto-play"
+                    aria-label={t('roundtable.autoPlay')}
                   >
                     <Repeat className="w-3.5 h-3.5" />
                   </button>
@@ -490,7 +496,8 @@ export function CanvasToolbar({
                 ? 'text-gray-400 dark:text-gray-500'
                 : 'text-gray-600 dark:text-gray-300',
             )}
-            aria-label="Toggle chat"
+            aria-label={t('playerControls.toggleChat')}
+            title={t('playerControls.toggleChat')}
           >
             <MessageSquare className="w-3.5 h-3.5" />
           </button>

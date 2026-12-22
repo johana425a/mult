@@ -74,7 +74,7 @@ describe('r9 selected classroom image input (fixtures; no provider calls)', () =
     expect(underlying.mock.calls[0][2].map((image: { id: string }) => image.id)).toEqual(['img_1', 'img_2']);
     expect(underlying.mock.calls[0][1]).toContain('Original full source text.');
     expect(createSourceContract('', originals, 500_000)?.images).toHaveLength(2);
-    expect(createSourceContract('', originals, 500_000)?.text).toContain('visual content requires recognition');
+    expect(createSourceContract('', originals, 500_000)?.text).toContain('Read it from its pictures');
   });
 
   it('imports image-ready partial sources while preserving pending status and real locations', () => {

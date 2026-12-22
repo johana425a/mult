@@ -34,15 +34,6 @@ export class ClassroomJobRecoveryError extends Error {
 
 type RecoverableInput = Omit<GenerateClassroomInput, 'webSearchApiKey'>;
 
-/** A saved draft remains failed; this result only exposes its review location. */
-export interface ClassroomReviewDraftResult {
-  classroomId: string;
-  url: string;
-  scenesCount: number;
-  reviewRequired: true;
-  sourceFidelity: 'needs_review';
-}
-
 export interface ClassroomGenerationJob {
   id: string;
   status: ClassroomGenerationJobStatus;
@@ -67,8 +58,6 @@ export interface ClassroomGenerationJob {
     scenesCount: number;
     ttsCoverage?: GenerateClassroomResult['ttsCoverage'];
     warning?: string;
-    reviewRequired?: true;
-    sourceFidelity?: 'needs_review';
     resolvedModel?: GenerateClassroomResult['resolvedModel'];
     modelSnapshot?: GenerateClassroomResult['modelSnapshot'];
     stageModels?: GenerateClassroomResult['stageModels'];
@@ -150,11 +139,14 @@ function recoverableInput(input: GenerateClassroomInput): RecoverableInput | und
       image_index: source.image_index, asset_id: source.asset_id,
       document_sha256: source.document_sha256,
       ...(source.source_document_name !== undefined ? { source_document_name: source.source_document_name } : {}),
+      ...(source.role !== undefined ? { role: source.role } : {}),
+      ...(source.has_figure !== undefined ? { has_figure: source.has_figure } : {}),
+      ...(source.shows !== undefined ? { shows: source.shows } : {}),
       locator: Object.fromEntries(Object.entries(source.locator).filter(([key]) =>
         ['page', 'page_kind', 'slide', 'paragraph', 'table', 'line_start', 'line_end', 'row', 'sheet', 'image', 'part', 'section'].includes(key))),
     })) } : {}),
   };
-  for (const key of ['enableWebSearch', 'enableImageGeneration', 'enableVideoGeneration', 'enableTTS', 'allowSupplementaryExamples'] as const) {
+  for (const key of ['enableWebSearch', 'enableImageGeneration', 'enableVideoGeneration', 'enableTTS'] as const) {
     if (typeof input[key] === 'boolean') saved[key] = input[key];
   }
   if (input.webSearchProviderId) saved.webSearchProviderId = input.webSearchProviderId;
@@ -391,17 +383,13 @@ export async function markClassroomGenerationJobSucceeded(
 export async function markClassroomGenerationJobFailed(
   jobId: string,
   error: string,
-  reviewDraft?: ClassroomReviewDraftResult,
   attemptId?: string,
 ): Promise<ClassroomGenerationJob> {
   return updateClassroomGenerationJob(jobId, {
     status: 'failed',
     step: 'failed',
-    message: reviewDraft ? 'Classroom generation failed; a source-unverified draft is retained for review' : 'Classroom generation failed',
+    message: 'Classroom generation failed',
     completedAt: new Date().toISOString(),
     error,
-    // No success, TTS coverage, or READY state is inferred from retained scenes.
-    result: reviewDraft,
-    ...(reviewDraft ? { scenesGenerated: reviewDraft.scenesCount } : {}),
   }, attemptId);
 }

@@ -34,6 +34,12 @@ export interface ClassroomImageSource {
   locator: SourceDocumentLocator;
   document_sha256: string;
   source_document_name?: string;
+  /** `page` is a whole page as it looks, `figure` a picture of its own. */
+  role?: 'page' | 'figure' | 'original_formula_crop';
+  /** Whether a whole page holds a figure; absent when nobody looked. */
+  has_figure?: boolean;
+  /** What a figure shows, in one short sentence. */
+  shows?: string;
 }
 
 export interface ClassroomDocumentContent {

@@ -98,7 +98,6 @@ export async function POST(req: NextRequest) {
         : {}),
       ...(rawBody.enableTTS != null ? { enableTTS: rawBody.enableTTS } : {}),
       ...(rawBody.agentMode ? { agentMode: rawBody.agentMode } : {}),
-      ...(typeof rawBody.allowSupplementaryExamples === 'boolean' ? { allowSupplementaryExamples: rawBody.allowSupplementaryExamples } : {}),
     };
     const { requirement } = body;
 

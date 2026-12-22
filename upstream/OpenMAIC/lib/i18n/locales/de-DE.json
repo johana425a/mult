@@ -2189,5 +2189,17 @@
     "mediaHint": "Bild- und Videoerzeugung lassen sich in den Einstellungen getrennt wählen.",
     "madeWithAi": "Mit KI-Unterstützung erstellt · Hauptwerkzeug: Codex",
     "localDocuments": "Dokumente werden auf diesem Computer gelesen, eine Analyse-API ist nicht nötig. Gescannte Seiten nutzen die mitgelieferte OCR. Vergleiche Diagramme, Formeln und komplexe Layouts mit dem Original. Lesehinweise bleiben beim Ergebnis."
+  },
+  "playerControls": {
+    "toggleSidebar": "Seitenliste ein- oder ausblenden",
+    "toggleChat": "Chat ein- oder ausblenden",
+    "previousPage": "Vorherige Seite",
+    "nextPage": "Nächste Seite",
+    "play": "Abspielen",
+    "pause": "Pause",
+    "mute": "Stummschalten",
+    "unmute": "Ton einschalten",
+    "openPoints": "Mit dem Material vergleichen ({{count}})",
+    "openPointsHint": "Das ließ sich beim Erstellen der Lektion nicht klären. Vergleiche es mit deinem Material:"
   }
 }
