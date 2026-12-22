@@ -5143,8 +5143,9 @@ class MasteryProfileTool(BaseTool):
                     name="teaching_strategy",
                     type="string",
                     description=(
-                        "Use 'teach_first' only when the learner explicitly asks to be taught "
-                        "before being quizzed; use 'probe_first' to restore the diagnostic default."
+                        "Use 'teach_first' only when the learner asks to be taught before being "
+                        "quizzed, or says the subject is new to them; use 'probe_first' when "
+                        "they want the question first."
                     ),
                     required=False,
                 ),

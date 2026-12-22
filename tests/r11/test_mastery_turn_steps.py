@@ -41,6 +41,7 @@ from deeptutor.learning.control_plane import (  # noqa: E402
     STATE_ACTIONS,
     ControlState,
     build_state,
+    lesson_owed,
     next_step,
 )
 from deeptutor.learning.grading import is_explanation  # noqa: E402
@@ -63,9 +64,11 @@ from deeptutor.learning.requests import (  # noqa: E402
     asks_for_more_questions,
     asks_for_practice,
     asks_for_question,
+    asks_to_be_tested_first,
     asks_to_go_on,
     asks_to_start_studying,
     asks_to_stop,
+    is_new_to_subject,
     just_goes_on,
     just_leaves,
     just_passes,
@@ -464,6 +467,8 @@ class OpeningDiagnosis(TurnCase):
                 self.assertEqual((policy.state_id, policy.objective_id), ("study_quiz", "m1k1"))
                 refused = await self.pose(context, "m1k1")
                 self.assertIn("teaching_text", refused.content)
+                # Asking for one lesson is about this step. "Teach me first" is about the course.
+                self.assertEqual(lesson_owed(self.progress, "m2k1"), open_first)
 
     async def test_today_names_the_lesson_that_its_button_starts(self):
         self.course([MEMORY], [MEMORY])
@@ -511,6 +516,38 @@ class OpeningDiagnosis(TurnCase):
         self.assertTrue(result.success, result.content)
         await self.grade(self.pick(False))
         self.assertEqual(self.policy().state_id, "wrong_reteach", "a mistake in a lesson is corrected")
+
+    async def test_who_starts_from_nothing_is_taught_first_in_every_module(self):
+        # The tutor wrote down "完全从零" and still opened the third module with a question.
+        self.course([MEMORY], [MEMORY])
+        context = await self.turn("我每天有一小时")
+        result = await self.call(
+            context, T.MasteryProfileTool(), prior_knowledge="完全从零", teaching_strategy="probe_first"
+        )
+        self.assertIn("teaching_strategy", json.loads(result.content)["updated_fields"])
+        for kp_id in ("m1k1", "m2k1"):
+            context = await self.turn("继续")
+            self.assertEqual(self.policy().objective_id, kp_id)
+            refused = await self.pose(context, kp_id)
+            self.assertIn("teaching_text", refused.content)
+            result = await self.pose(context, kp_id, teaching_text="先看讲解。")
+            self.assertTrue(result.success, result.content)
+            self.service.abandon_active_question(PATH)
+            await self.finish_module(kp_id)
+            self.service.open_next_module(PATH)
+
+    def test_the_order_follows_what_the_learner_says(self):
+        def order(**fields):
+            progress, _ = self.service.record_learner_profile(PATH, fields=fields)
+            return progress.learner_profile.teaching_strategy
+
+        self.course([MEMORY])
+        self.assertEqual(order(prior_knowledge="学过一遍，忘了不少"), "probe_first")
+        self.assertEqual(order(prior_knowledge="零基础", preferences="先考我，再讲"), "probe_first")
+        self.assertEqual(order(prior_knowledge="没有任何基础"), "teach_first")
+        # What they choose afterwards stays, also when the same answer comes again.
+        self.assertEqual(order(teaching_strategy="probe_first"), "probe_first")
+        self.assertEqual(order(prior_knowledge="没有任何基础", time_budget="每天一小时"), "probe_first")
 
     async def test_known_and_postponed_objectives_are_left_out(self):
         self.course([MEMORY, MEMORY], [MEMORY], [MEMORY])
@@ -1531,6 +1568,20 @@ class QuestionsOutsideTheMaterials(TurnCase):
 
 
 class WhatTheLearnerAsks(unittest.TestCase):
+    def test_nothing_learned_yet(self):
+        self.check(
+            is_new_to_subject,
+            ("完全从零", "0基础", "我是第一次学，高中学过一点生物", "没有任何生物基础", "没学过细胞生物学",
+             "什么都不会", "无", "complete beginner", "no prior knowledge", "never studied it"),
+            ("学过膜，没学过信号通路", "有高中生物基础", "不是零基础", "基础薄弱", "没系统学过，但看过视频",
+             "从零散的笔记里学过", "not a beginner", "know the basics", ""),
+        )
+        self.check(
+            asks_to_be_tested_first,
+            ("先考我再讲", "希望先做题", "Quiz me first"),
+            ("先讲再考", "不要先考我", "多做题", "先考虑例子"),
+        )
+
     def check(self, asks, yes, no):
         for message in yes:
             self.assertTrue(asks(message), message)
@@ -1639,8 +1690,8 @@ class WhatTheLearnerAsks(unittest.TestCase):
                 "不想做题", "Teach me first", "skip the quiz", "please don't test me",
             ),
             (
-                "先出一道题，看看我已经会了什么", "解释一下胆固醇", "先不要讲，考我", "不要考虑温度", "不用测定浓度",
-                "跳过这道题", "先学到这里", "继续", "The answer is no test tube", "没学过",
+                "先出一道题，看看我已经会了什么", "解释一下胆固醇", "Teach me what osmosis is", "先不要讲，考我", "不要考虑温度", "不用测定浓度",
+                "跳过这道题", "先学到这里", "不是零基础", "继续", "The answer is no test tube", "没学过",
             ),
         )
         self.check(
@@ -1664,11 +1715,11 @@ class WhatTheLearnerAsks(unittest.TestCase):
         )
 
     def test_the_same_words_again_and_again_take_no_time(self):
-        words = "这题 不会 没学过 别 考 懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 ok i the stop enough".split()
+        words = "这题 不会 没学过 别 考 懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 没有 完全 ok i the stop enough".split()
         asks = (
             is_explanation, just_goes_on, just_leaves, asks_to_stop, asks_for_more_questions, asks_for_question,
             asks_for_explanation, asks_for_practice, asks_for_micro_drill, asks_to_go_on, asks_to_start_studying,
-            asks_for_lessons_first, just_passes, just_skips,
+            asks_for_lessons_first, just_passes, just_skips, is_new_to_subject, asks_to_be_tested_first,
         )
         for first in words:
             for second in words:
