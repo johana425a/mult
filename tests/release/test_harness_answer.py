@@ -40,9 +40,12 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
             _has_capability_finish_guard=Mock(return_value=False),
             _capability_finish_instruction=Mock(return_value=''),
             _capability_final_text_override=Mock(return_value=None),
+            _exclusive_capability_active=Mock(return_value=False), _is_partner_turn=Mock(return_value=False),
             llm_config=NS(), event_source='chat',
         )
+        # allowed_builtin_tools=None is UnifiedContext's default: no per-turn grant list.
         context = NS(active_capability='chat', metadata={}, language='en', session_id='test-only',
+            allowed_builtin_tools=None,
             user_message='Question', capability_output=NS(answer_published=False),
             runtime=NS(turn_id='test-turn', workspace=NS(workspace_id='test-only', output_dir=APP)))
         stream = Capture()
@@ -57,7 +60,7 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(harness_turn, 'execution_available', return_value=True), \
              patch('integration.execution_workspace_binding.owner_workspace_binding', return_value={'owner':'fixture','path':'synthetic-test-workspace'}), \
-             patch('deeptutor.multi_user.context.get_current_user', return_value=NS(id='fixture')), \
+             patch('deeptutor.multi_user.context.get_current_user', return_value=NS(id='fixture', is_admin=True)), \
              patch('integration.harness_execution.selection_for_config', return_value={}), \
              patch('deeptutor.services.model_selection.runtime.resolved_model_snapshot', return_value={}), \
              patch('integration.harness_execution.ExecutionClient.execute', side_effect=execute):
