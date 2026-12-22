@@ -36,7 +36,7 @@ import { sameLLMSelection } from "@/lib/llm-options";
 import { useWorkspaceChatActions } from "@/hooks/useWorkspaceChatActions";
 import {
   hasPendingAskUser,
-  REPLY_SENT_AS_NEW_MESSAGE,
+  newMessageNotice,
   keptReplyNotice,
 } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
@@ -128,13 +128,15 @@ export function MasteryComposer({
           if (sent) return false;
           // Still waiting (a permission review, a newer question, a Stop on
           // its way): the text was meant for it, so it goes back in the box.
-          const kept = keptReplyNotice(takeReplyRefusal());
+          const refusal = takeReplyRefusal();
+          const kept = keptReplyNotice(refusal);
           if (kept) {
             notify(t(kept), { tone: "info" });
             replyInputRef.current?.(submission.content);
             return false;
           }
-          notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+          const notice = newMessageNotice(refusal);
+          if (notice) notify(t(notice));
           sendAsNewMessage();
           return true;
         }).catch(() => {

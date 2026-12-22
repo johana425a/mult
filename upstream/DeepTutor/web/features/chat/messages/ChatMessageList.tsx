@@ -73,7 +73,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
-import { isWaitingForAnswer } from "@/lib/ask-user-state";
+import { hasOpenQuestion, isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
 import { readingPassageHref } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -413,10 +413,12 @@ type MessageBlock =
 function buildMessageBlocks(
   segments: MessageSegment[],
   answerStart: number,
+  endsWithQuestion = false,
 ): MessageBlock[] {
   const teaching = new Set<number>();
   segments.forEach((segment, index) => {
-    if (segment.kind !== "mastery_question") return;
+    if (segment.kind !== "mastery_question" &&
+        !(endsWithQuestion && segment.kind === "ask_user")) return;
     let before = index - 1;
     // Recording a grade or updating state can share the round with the quiz.
     // Those rows do not turn the preceding teaching into working notes.
@@ -435,7 +437,7 @@ function buildMessageBlocks(
   };
   segments.slice(0, answerStart).forEach((segment, index) => {
     if (
-      (segment.kind === "ask_user" && !segment.data.resolved) ||
+      (segment.kind === "ask_user" && (!segment.data.resolved || segment.data.passed)) ||
       segment.kind === "mastery_question" ||
       segment.kind === "mastery_explain"
     ) {
@@ -678,6 +680,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterAnswer = false,
   hasLaterCard = false,
   replyRunning = false,
+  hasLaterMessage = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -760,6 +763,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterCard?: boolean;
   /** A later reply is being written, which may settle this message's card. */
   replyRunning?: boolean;
+  /** The conversation went on, so an open question here is history. */
+  hasLaterMessage?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1006,9 +1011,10 @@ export const AssistantMessage = memo(function AssistantMessage({
       useInlineSegments
         ? extractMessageSegments(msg.events, msg.content, {
             streaming: isStreaming,
+            passed: hasLaterMessage,
           })
         : [],
-    [useInlineSegments, msg.events, msg.content, isStreaming],
+    [useInlineSegments, msg.events, msg.content, isStreaming, hasLaterMessage],
   );
   // Either card kind: a clarifying ask_user, a posed mastery question, or a
   // mastery explanation. All three are rendered per segment, so the pinned
@@ -1074,12 +1080,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   // one thing that does need the terminal-round signal, since it is the claim
   // that there is no more work coming at all.
   const settledIntoAnswer = !isStreaming || hasSettledFinalRound(events);
+  // The app was closed at this question, so it is what the message ends with.
+  const endsWithQuestion = !isStreaming && hasOpenQuestion(events);
   // Pending questions stay outside the disclosure so they remain answerable.
   // Once answered, a clarification joins the surrounding process so resumed
   // work continues under the original activity header.
   const messageBlocks = useMemo(
-    () => buildMessageBlocks(messageSegments, answerStart),
-    [messageSegments, answerStart],
+    () => buildMessageBlocks(messageSegments, answerStart, endsWithQuestion),
+    [messageSegments, answerStart, endsWithQuestion],
   );
   // The leading run rides in the activity header, which is already pinned at
   // the top and already is a disclosure — giving it the process keeps the
@@ -1162,6 +1170,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           headerProcess ? renderSegments(headerProcess.segments) : undefined
         }
         processSummary={headerProcessSummary}
+        questionOpen={endsWithQuestion && !hasLaterMessage}
       />
       {outlinePreview && outlinePreview.sub_topics.length > 0 ? (
         <>
@@ -2588,6 +2597,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
                 hasLaterCard={i < lastCardIndex}
                 replyRunning={isStreaming && i === lastCardIndex}
+                hasLaterMessage={rowIndex < messageRows.length - 1}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }

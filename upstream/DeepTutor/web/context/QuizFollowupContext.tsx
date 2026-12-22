@@ -112,7 +112,8 @@ export interface SendMessageInput {
   questionNotebookReferences?: number[];
   /** Behavior persona name to apply for this turn (single, optional). */
   persona?: string;
-  /** Pinned LLM selection — when null/undefined the server default applies. */
+  /** Pinned LLM selection: null is the server default, undefined what the
+   *  conversation used before. */
   llmSelection?: LLMSelection | null;
 }
 
@@ -272,7 +273,7 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         // one. Explicit "" keeps each follow-up turn persona-free unless
         // picked for that turn.
         persona: input.persona ?? "",
-        llm_selection: input.llmSelection ?? null,
+        ...(input.llmSelection === undefined ? {} : { llm_selection: input.llmSelection }),
       }, { role: "user", content });
     },
     [runnerFor],

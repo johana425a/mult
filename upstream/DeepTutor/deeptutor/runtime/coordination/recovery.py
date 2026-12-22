@@ -20,15 +20,55 @@ _ACTIVE_STATUSES = frozenset(
 )
 
 
-def _worker_lost_events(
-    turn: dict[str, Any], failure: dict[str, Any], retry_flags: dict[str, Any]
+# Here an ordinary message goes on with the conversation, so the answer to a
+# card can be one. The other capabilities would take it for a new request.
+_CONVERSATIONS = frozenset({"", "chat", "mastery_path", "immersive_reading"})
+
+
+def _question_left_open(turn: dict[str, Any], events: list[dict[str, Any]]) -> bool:
+    """The turn only waited for the learner, who can still answer (ADR 0049)."""
+    from deeptutor.services.session.ask_user_trace import open_question
+
+    regenerates = any(
+        event.get("type") == "session"
+        and (event.get("metadata") or {}).get("regenerated_from_message_id") is not None
+        for event in events
+    )
+    return (
+        turn.get("status") == TurnStatus.WAITING_INPUT.value
+        and str(turn.get("capability") or "") in _CONVERSATIONS
+        # The answer that this turn was to replace stays the good one.
+        and not regenerates
+        and open_question(events) is not None
+    )
+
+
+def _ending_events(
+    turn: dict[str, Any], failure: dict[str, Any] | None, retry_flags: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """The error and the DONE that end a turn whose owner is gone."""
-    done = {
-        "status": TurnStatus.FAILED.value,
-        "error_code": TurnFailureCode.WORKER_LOST.value,
-        "retryable": True,
-    }
+    """What ends a turn whose owner is gone: an error and DONE, or an open question."""
+    if failure is None:
+        ends = [
+            (
+                StreamEventType.DONE,
+                "",
+                {"status": TurnStatus.COMPLETED.value, "open_question": True},
+            )
+        ]
+    else:
+        done = {
+            "status": TurnStatus.FAILED.value,
+            "error_code": TurnFailureCode.WORKER_LOST.value,
+            "retryable": True,
+        }
+        ends = [
+            (
+                StreamEventType.ERROR,
+                failure["content"],
+                {**failure["metadata"], **retry_flags},
+            ),
+            (StreamEventType.DONE, "", {**done, **retry_flags}),
+        ]
     # Complete envelopes: the page refuses an event without a timestamp, and
     # would then wait for the end of this turn for good.
     return [
@@ -37,21 +77,26 @@ def _worker_lost_events(
             source="turn_recovery",
             stage="recovery",
             content=content,
-            metadata={**metadata, **retry_flags},
+            metadata=metadata,
             session_id=str(turn.get("session_id") or ""),
             turn_id=str(turn["id"]),
         ).to_dict()
-        for kind, content, metadata in (
-            (StreamEventType.ERROR, failure["content"], failure["metadata"]),
-            (StreamEventType.DONE, "", done),
-        )
+        for kind, content, metadata in ends
     ]
 
 
 async def end_lost_turn(
-    coordinator: RuntimeCoordinator, repository: TurnRepository, turn: dict[str, Any]
+    coordinator: RuntimeCoordinator,
+    repository: TurnRepository,
+    turn: dict[str, Any],
+    *,
+    stopped: bool = False,
 ) -> bool:
     """End one unfinished turn whose owner is gone and keep the text it wrote.
+
+    A turn that only waited for the learner's answer did not fail. It ends with
+    its question open, and the answer starts the next turn. ``stopped`` says
+    that the learner gave the question up.
 
     The status changes first, under the fencing token of the lost owner:
     whoever ended the turn before keeps the outcome, and nothing is added to
@@ -76,6 +121,7 @@ async def end_lost_turn(
     streamed = await coordinator.read_events(turn_id)
     if streamed:
         await repository.append_events(turn_id, streamed, fencing_token=fencing_token)
+        seen = streamed
         # A turn that already ran a tool or posted a card must not be
         # regenerated silently by a client; Retry stays available.
         retry_flags = auto_retry_flags_from_events(streamed)
@@ -85,24 +131,32 @@ async def end_lost_turn(
         seen = await repository.get_events(turn_id, 0)
         retry_flags = {**auto_retry_flags_from_events(seen), "auto_retry": False}
 
-    logger.warning("Ending turn %s: its worker is gone", turn_id)
+    asks = not stopped and _question_left_open(turn, seen)
+    logger.warning(
+        "Ending turn %s: its worker is gone%s", turn_id, "; its question stays open" if asks else ""
+    )
+    outcome: dict[str, Any] = {
+        "error": failure["content"],
+        "failure_code": TurnFailureCode.WORKER_LOST.value,
+        "retryable": True,
+    }
     if not await repository.transition_turn(
         turn_id,
-        TurnStatus.FAILED.value,
+        TurnStatus.COMPLETED.value if asks else TurnStatus.FAILED.value,
         expected_status=str(turn["status"]),
         fencing_token=fencing_token,
-        error=failure["content"],
-        failure_code=TurnFailureCode.WORKER_LOST.value,
-        retryable=True,
+        **({} if asks else outcome),
     ):
         return False
     # Keep the answer text the learner already saw before the loss.
-    await save_recovered_answer(repository, turn_id)
+    await save_recovered_answer(repository, turn_id, open_question=asks)
     # A page that misses these still learns the outcome from the turn itself.
     try:
         # Numbered by the repository, which outlives the coordinator's journal.
         for event in await repository.append_events(
-            turn_id, _worker_lost_events(turn, failure, retry_flags), fencing_token=fencing_token
+            turn_id,
+            _ending_events(turn, None if asks else failure, retry_flags),
+            fencing_token=fencing_token,
         ):
             await coordinator.publish_event(turn_id, event)
     except Exception:

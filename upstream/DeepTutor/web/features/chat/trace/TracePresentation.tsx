@@ -1596,10 +1596,13 @@ export function StreamingStatus({
   agentName,
   showMark = true,
   traceBounds,
+  questionOpen = false,
 }: {
   events: StreamEvent[];
   isStreaming?: boolean;
   content?: string;
+  /** The turn is over, but the learner can still answer its question. */
+  questionOpen?: boolean;
   /** The turn's real span, when ``events`` is only a preview of it. */
   traceBounds?: { started_at?: number | null; ended_at?: number | null } | null;
   // Extra layout classes from the call site (e.g. ``mt-3`` when the row
@@ -1683,7 +1686,7 @@ export function StreamingStatus({
     }
   }
 
-  const waiting = isWaitingForAnswer(events);
+  const waiting = questionOpen || isWaitingForAnswer(events);
   const label =
     terminalLabel ??
     (waiting ? t("Waiting for your answer") : null) ??
@@ -1874,6 +1877,7 @@ export function AssistantActivity({
   hasStoredTrace = false,
   processContent,
   processSummary,
+  questionOpen = false,
 }: {
   events: StreamEvent[];
   /**
@@ -1925,6 +1929,8 @@ export function AssistantActivity({
   processContent?: ReactNode;
   /** One line naming what ``processContent`` holds, for the folded header. */
   processSummary?: ReactNode;
+  /** The turn is over, but the learner can still answer its question. */
+  questionOpen?: boolean;
 }) {
   const shownTraceEvents = traceEvents ?? events;
   const hasTrace = useMemo(
@@ -1976,6 +1982,7 @@ export function AssistantActivity({
         showMark={showMark}
         className={headerClassName}
         traceBounds={traceBounds}
+        questionOpen={questionOpen}
       />
       {expandable ? (
         <ActivityFold open={open}>

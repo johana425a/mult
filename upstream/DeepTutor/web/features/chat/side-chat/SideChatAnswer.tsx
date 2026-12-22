@@ -10,6 +10,7 @@ import { StoppedLine, TurnFailureLine } from "@/features/chat/messages/TurnEndLi
 import { StreamingStatus, TraceFlow } from "@/features/chat/trace";
 import { useSmoothStreamText } from "@/hooks/useSmoothStreamText";
 import type { SubmitUserReply } from "@/hooks/use-card-submission";
+import { hasOpenQuestion } from "@/lib/ask-user-state";
 
 import type { SideChatEnd, SideChatMessage } from "./SideChatRunner";
 
@@ -20,11 +21,14 @@ import type { SideChatEnd, SideChatMessage } from "./SideChatRunner";
 export function SideChatAnswer({
   message,
   isStreaming,
+  isLast,
   renderText,
   onSubmitUserReply,
 }: {
   message: SideChatMessage;
   isStreaming: boolean;
+  /** Nothing follows, so an open question can still be answered. */
+  isLast: boolean;
   renderText: (text: string) => ReactNode;
   onSubmitUserReply: SubmitUserReply;
 }) {
@@ -32,8 +36,9 @@ export function SideChatAnswer({
     () =>
       extractMessageSegments(message.events, message.content, {
         streaming: isStreaming,
+        passed: !isLast,
       }),
-    [message.events, message.content, isStreaming],
+    [message.events, message.content, isStreaming, isLast],
   );
   const hasInlineAskUser = segments.some((segment) => segment.kind === "ask_user");
   // Rounds that ran after a card render below it, so this top trace keeps
@@ -67,6 +72,7 @@ export function SideChatAnswer({
         isStreaming={isStreaming}
         content={message.content}
         traceBounds={message.trace}
+        questionOpen={isLast && !isStreaming && hasOpenQuestion(message.events)}
       />
     </div>
   );

@@ -93,8 +93,8 @@ import {
   hasPendingAskUser,
   hasPendingUserCard,
   keptReplyNotice,
+  newMessageNotice,
   REPLY_LEFT_ATTACHMENTS,
-  REPLY_SENT_AS_NEW_MESSAGE,
 } from "@/lib/ask-user-state";
 import {
   CHAT_PAGE_SOURCE_MARKER,
@@ -1883,6 +1883,7 @@ export default function ChatWorkspace() {
       // a new message. Routing it here means the card is one way to answer,
       // not the only one — and a card that never rendered no longer strands
       // the learner with a turn they can only cancel.
+      let replyRefused = false;
       if (awaitingUserReplyRef.current) {
         if (!content.trim()) return;
         try {
@@ -1898,7 +1899,8 @@ export default function ChatWorkspace() {
         // Refused while the question is still there (a permission review only
         // its buttons can settle, a newer question, a Stop on its way): the
         // text was meant for that question, so keep it in the box.
-        const kept = keptReplyNotice(takeReplyRefusal());
+        const refusal = takeReplyRefusal();
+        const kept = keptReplyNotice(refusal);
         if (kept) {
           notify(t(kept), { tone: "info" });
           prefillInputRef.current?.(content);
@@ -1909,7 +1911,9 @@ export default function ChatWorkspace() {
         // they typed — while the error told them to "send a new message",
         // which is exactly what this branch was preventing them from doing.
         // Fall through and send it as one.
-        notify(t(REPLY_SENT_AS_NEW_MESSAGE));
+        const notice = newMessageNotice(refusal);
+        if (notice) notify(t(notice));
+        replyRefused = true;
       }
       if (
         (!content &&
@@ -1920,7 +1924,8 @@ export default function ChatWorkspace() {
           !selectedHistorySessions.length &&
           !selectedQuestionEntries.length &&
           !selectedMemoryFiles.length) ||
-        state.isStreaming
+        // This render still shows the turn that has just refused the reply.
+        (state.isStreaming && !replyRefused)
       ) {
         // The composer has already emptied its box.
         if (content) prefillInputRef.current?.(content);

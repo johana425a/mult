@@ -4,6 +4,7 @@ import { gateUserReply, WAITING_PERMISSION, waitingVersionOf } from "@/features/
 import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
 import { apiFetch } from "@/lib/api";
+import { hasOpenQuestion } from "@/lib/ask-user-state";
 import {
   classifyTurnFailure,
   failureInputFromEvent,
@@ -147,7 +148,7 @@ function endOf(messages: SideChatMessage[], event: StreamEvent, previous: SideCh
       empty: false,
     };
   }
-  return written ? null : { kind: "failed", failure: "incomplete", partial: false, empty: true };
+  return written || hasOpenQuestion([event]) ? null : { kind: "failed", failure: "incomplete", partial: false, empty: true };
 }
 
 /** What one stream event changes in a side conversation. */

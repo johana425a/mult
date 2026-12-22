@@ -1,9 +1,13 @@
-"""Recover resolved ``ask_user`` exchanges from persisted assistant rows.
+"""Recover ``ask_user`` exchanges from persisted assistant rows.
 
 Card replies resume the same backend turn, so they are stored in the assistant
 message's event trace rather than as standalone user messages. Rehydrate them
 into future model context or later turns would forget the answers and could ask
 the same questions again.
+
+A question that its turn never got an answer to is kept as well (ADR 0049):
+the learner's next message may be that answer, which says nothing without the
+question.
 """
 
 from __future__ import annotations
@@ -11,10 +15,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from deeptutor.tools.host_permission import is_reserved_question_id
+
 #: Raw-text probe run before parsing a stored trace. An assistant row can hold
 #: a thousand streamed content deltas, and only the rare row that paused on
 #: ``ask_user`` is worth the JSON parse.
-_RESOLVED_MARKER = '"ask_user_resolved"'
+_CARD_MARKER = '"ask_user'
 
 
 def _ask_user_payload(metadata: dict[str, Any]) -> dict[str, Any] | None:
@@ -47,7 +53,7 @@ def filter_ask_user_events(events: Any) -> list[dict[str, Any]]:
 
 def select_ask_user_events(raw_events: str | None) -> list[dict[str, Any]]:
     """Filter a stored ``events_json`` blob down to its ask_user exchanges."""
-    if not raw_events or _RESOLVED_MARKER not in raw_events:
+    if not raw_events or _CARD_MARKER not in raw_events:
         return []
     try:
         return filter_ask_user_events(json.loads(raw_events))
@@ -119,15 +125,53 @@ def extract_ask_user_clarification_blocks(
     return blocks
 
 
-def extract_ask_user_clarifications(message: dict[str, Any]) -> str:
-    """Render all of a message's resolved ask_user exchanges as context text."""
+def open_question(events: Any) -> dict[str, Any] | None:
+    """The card that is still waiting at the end of ``events``, if there is one.
 
-    return "\n\n".join(text for _, text in extract_ask_user_clarification_blocks(message))
+    An approval of a command is no such question: it may only be answered while
+    the command itself waits (ADR 0017).
+    """
+    waiting: dict[str, Any] | None = None
+    for event in events or []:
+        metadata = event.get("metadata") if isinstance(event, dict) else None
+        if not isinstance(metadata, dict):
+            continue
+        if metadata.get("ask_user_resolved"):
+            waiting = None
+        elif event.get("type") == "tool_result":
+            waiting = _ask_user_payload(metadata) or waiting
+    questions = [
+        question
+        for question in (waiting or {}).get("questions") or []
+        if isinstance(question, dict) and str(question.get("prompt") or "").strip()
+    ]
+    if not questions or any(is_reserved_question_id(str(q.get("id") or "")) for q in questions):
+        return None
+    return waiting
+
+
+def extract_unanswered_question(message: dict[str, Any]) -> str:
+    """Render the question that an assistant message ended with, unanswered."""
+    waiting = open_question(message.get("events"))
+    if waiting is None:
+        return ""
+    lines = ["[Asked the learner on a question card, which was closed without an answer]"]
+    for question in waiting["questions"]:
+        prompt = str(question.get("prompt") or "").strip()
+        options = [
+            str(option.get("label") or "").strip()
+            for option in question.get("options") or []
+            if isinstance(option, dict) and str(option.get("label") or "").strip()
+        ]
+        if prompt:
+            lines.append(f"- {prompt}" + (f" ({' / '.join(options)})" if options else ""))
+    return "\n".join(lines)
 
 
 __all__ = [
-    "extract_ask_user_clarifications",
     "extract_ask_user_clarification_blocks",
+    "extract_unanswered_question",
     "filter_ask_user_events",
+    "open_question",
     "select_ask_user_events",
 ]

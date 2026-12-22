@@ -111,3 +111,16 @@ it("gives a refused answer back to the reader", async () => {
   await waitFor(() => expect(box().value).toBe("With its history"));
   expect(wire.sent).toHaveLength(1);
 });
+
+it("sends the answer to a question that outlived its turn as the next one (ADR 0049)", async () => {
+  render(<BookChatPanel book={book} page={page} open onClose={() => {}} />);
+  write("Teach me");
+  send("session", { session_id: "s1", turn_id: "t1" });
+  send("tool_result", question);
+  send("done", { status: "completed", open_question: true });
+  expect(screen.queryByText(/No answer/)).toBeNull();
+  fireEvent.click(screen.getByText("Transport"));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await waitFor(() => expect(wire.sent.at(-1)).toMatchObject({ type: "start_turn", content: "Transport", session_id: "s1" }));
+  expect(wire.acked).toHaveLength(0);
+});

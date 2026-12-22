@@ -249,6 +249,27 @@ def hang(*chunks, gate=None):
     return step
 
 
+def card_then_answer(intro="请选择：", question_id="q1"):
+    """Ask on a card, wait for the learner, then answer."""
+
+    async def step(context, bus):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+
+        if intro:
+            await bus.content(intro, source="chat")
+        await bus.emit(StreamEvent(
+            type=StreamEventType.TOOL_RESULT, source="chat", content="",
+            metadata={"tool": "ask_user", "call_id": "card-1", "tool_call_id": "card-1",
+                      "tool_metadata": {"ask_user": {"questions": [
+                          {"id": question_id, "prompt": "A/B?",
+                           "options": [{"label": "A"}, {"label": "B"}]}]}}},
+        ))
+        reply = await context.runtime.wait_for_user_reply()
+        await bus.content(f"你选了{(reply or {}).get('text')}。", source="chat")
+
+    return step
+
+
 class ScriptedCapability:
     """A fake provider: one scripted step per attempt, then ``fallback``."""
 
@@ -444,6 +465,14 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
             return self.answer_of(await self.app.coordinator.read_events(turn_id)) == text
 
         await self.wait_until(reached, f"the learner sees {text!r}")
+
+    async def waiting(self, turn_id):
+        """The turn's row once it waits for the learner's answer."""
+        async def reached():
+            return (await self.app.store.get_turn(turn_id))["status"] == "waiting_input"
+
+        await self.wait_until(reached, "the card parks the turn")
+        return await self.app.store.get_turn(turn_id)
 
     async def worker_stopped(self):
         async def reached():
@@ -1409,34 +1438,10 @@ class SessionStateTests(JourneyCase):
         self.assertEqual("completed", turn["status"])
         await self.assertNextSendWorks()
 
-    @staticmethod
-    def card_then_answer():
-        async def step(context, bus):
-            from deeptutor.core.stream import StreamEvent, StreamEventType
-
-            await bus.content("请选择：", source="chat")
-            await bus.emit(StreamEvent(
-                type=StreamEventType.TOOL_RESULT, source="chat", content="",
-                metadata={"tool": "ask_user", "call_id": "card-1",
-                          "tool_metadata": {"ask_user": {"questions": [{"id": "q1", "prompt": "A/B?"}]}}},
-            ))
-            reply = await context.runtime.wait_for_user_reply()
-            await bus.content(f"你选了{(reply or {}).get('text')}。", source="chat")
-
-        return step
-
-    async def _waiting(self, turn_id):
-        for _ in range(200):
-            row = await self.app.store.get_turn(turn_id)
-            if row["status"] == "waiting_input":
-                return row
-            await asyncio.sleep(0.01)
-        self.fail("the card never parked the turn")
-
     async def test_card_answered_from_two_windows_and_again_after(self):
-        self.cap.script(self.card_then_answer())
+        self.cap.script(card_then_answer())
         turn = await self.app.send("考考我")
-        row = await self._waiting(turn["id"])
+        row = await self.waiting(turn["id"])
         version = row["state_version"]
         self.assertFalse(await self.app.service.submit_user_reply(
             turn["id"], "B", waiting_version=version - 1, command_id="stale"))
@@ -1452,9 +1457,9 @@ class SessionStateTests(JourneyCase):
         await self.assertNextSendWorks()
 
     async def test_stop_while_a_card_waits(self):
-        self.cap.script(self.card_then_answer())
+        self.cap.script(card_then_answer())
         turn = await self.app.send("考考我")
-        await self._waiting(turn["id"])
+        await self.waiting(turn["id"])
         self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop"))
         await self.assertJourneyHealthy(turn["id"], status="cancelled", answer="请选择：")
         self.assertFalse(await self.app.service.submit_user_reply(turn["id"], "A", command_id="after-stop"))
@@ -1614,6 +1619,8 @@ class RestartTests(JourneyCase):
 
     async def killed(self):
         """The process dies: it writes nothing more, and a new one starts on its data."""
+        # Unwinding a waiting question would otherwise mark the turn running again.
+        self.app.store.transition_turn = AsyncMock(return_value=False)
         for execution in list(self.app.runtime._executions.values()):
             execution.lease_lost = True
             execution.task.cancel()
@@ -1705,6 +1712,75 @@ class RestartTests(JourneyCase):
             # What ran after the last save is unknown: never start it again silently.
             self.assertIs(False, ending[-1]["metadata"]["auto_retry"])
         await self.assertNextSendWorks()
+
+    async def recovered(self):
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        return await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once()
+
+    async def killed_at_a_card(self, *, intro="请选择：", question_id="q1", ask=None):
+        """Ask a question, let the card wait, and kill the process there."""
+        self.cap.script(card_then_answer(intro, question_id))
+        turn = await (ask or self.app.send)("考考我")
+        await self.waiting(turn["id"])
+
+        async def on_disk():
+            return any(event["type"] == "tool_result"
+                       for event in await self.app.store.get_events(turn["id"], 0))
+
+        await self.wait_until(on_disk, "the card is on disk")
+        await self.killed()
+        return turn
+
+    async def test_a_question_that_waits_when_the_app_closes_stays_open(self):
+        from deeptutor.services.session.context_builder import expand_message_context
+
+        for intro in ("请选择：", ""):
+            with self.subTest(intro=intro):
+                turn = await self.killed_at_a_card(intro=intro)
+                page = asyncio.create_task(self.app.stream(turn["id"]))
+                self.assertEqual(1, await self.recovered())
+                row, events = await self.assertJourneyHealthy(
+                    turn["id"], status="completed", answer=intro, events=await page)
+                self.assertFalse(row["failure_code"] or row["error"])
+                self.assertIs(True, events[-1]["metadata"]["open_question"])
+                # The card needs its message, with or without text.
+                shown = (await self.app.store.get_messages("s"))[-1]
+                self.assertEqual((row["assistant_message_id"], intro), (shown["id"], shown["content"]))
+                self.assertNotIn("recovered_partial_answer", shown["metadata"])
+                self.assertTrue(any(event["type"] == "done" and event["metadata"].get("open_question")
+                                    for event in shown["events"]))
+                # The answer is the next message, and the model reads what it answers.
+                await self.assertNextSendWorks()
+                history = await self.app.store.get_messages_for_context("s")
+                asked = next(m for m in history if m["id"] == shown["id"])
+                self.assertEqual([{"role": "assistant", "content": (
+                    f"{intro}\n\n[Asked the learner on a question card, which was closed without an "
+                    "answer]\n- A/B? (A / B)").strip()}], expand_message_context(asked))
+
+    async def test_a_question_that_nobody_can_answer_any_more_ends_its_turn_as_before(self):
+        # Stopped by the learner; an approval, which only its own command may
+        # take; a request that an ordinary message would not go on with.
+        turn = await self.killed_at_a_card()
+        self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop"))
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True, answer="请选择：")
+        turn = await self.killed_at_a_card(question_id="terminal_permission")
+        self.assertEqual(1, await self.recovered())
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        turn = await self.killed_at_a_card(
+            ask=lambda text: self.app.send(text, capability="deep_solve"))
+        self.assertEqual(1, await self.recovered())
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        await self.assertNextSendWorks()
+
+    async def test_a_question_asked_by_a_regenerate_does_not_replace_the_good_answer(self):
+        await self.assertNextSendWorks()
+        good = (await self.app.store.get_messages("s"))[-1]
+        turn = await self.killed_at_a_card(
+            ask=lambda _: self.app.regenerate(target_assistant_id=good["id"]))
+        self.assertEqual(1, await self.recovered())
+        self.assertEqual("failed", (await self.app.store.get_turn(turn["id"]))["status"])
+        self.assertIn(good["id"], [m["id"] for m in await self.app.store.get_messages("s")])
 
     async def test_a_running_answer_goes_on_when_saving_it_fails_for_a_while(self):
         going = asyncio.Event()

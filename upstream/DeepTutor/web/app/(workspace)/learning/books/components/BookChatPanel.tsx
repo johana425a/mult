@@ -36,6 +36,7 @@ import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 import {
   hasPendingAskUser,
+  openQuestionAnswer,
   REPLY_KEPT_FOR_NEWER_QUESTION,
   REPLY_LEFT_ATTACHMENTS,
   REPLY_SENT_AS_NEW_MESSAGE,
@@ -46,6 +47,7 @@ import {
   emptySideChat,
   savedSideChat,
   SideChatRunner,
+  type SideChatReply,
   type SideChatState,
 } from "@/features/chat/side-chat/SideChatRunner";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
@@ -327,6 +329,13 @@ export default function BookChatPanel({
     notify(t(REPLY_KEPT_FOR_NEWER_QUESTION), { tone: "info" });
   }
 
+  /** The card of a turn that is over sends its answer as the next question. */
+  async function answerCard(answer: SideChatReply): Promise<boolean> {
+    const text = busy ? null : openQuestionAnswer(
+      messages[messages.length - 1]?.events, answer.answers ?? [], t("Skip this question and go on."));
+    return text ? ask(text) : runner().reply(answer);
+  }
+
   function send() {
     const text = input.trim();
     if (!sendable || modelSaving || historyLoading) return;
@@ -504,6 +513,7 @@ export default function BookChatPanel({
                     <SideChatAnswer
                       message={m}
                       isStreaming={busy && i === messages.length - 1}
+                      isLast={i === messages.length - 1}
                       renderText={(text) => (
                         <AssistantResponse
                           content={text}
@@ -511,7 +521,7 @@ export default function BookChatPanel({
                           className="text-sm leading-relaxed"
                         />
                       )}
-                      onSubmitUserReply={(answer) => runner().reply(answer)}
+                      onSubmitUserReply={answerCard}
                     />
                     <ResolvedModelBadge value={messageResolvedModel(m)} className="mt-2" />
                     </>

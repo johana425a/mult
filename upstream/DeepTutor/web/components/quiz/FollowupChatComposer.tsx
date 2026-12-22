@@ -46,6 +46,21 @@ const FOLLOWUP_CAPABILITIES = [
   },
 ];
 
+/** What a send tells the tutor about the question or passage of the tab. */
+export function followupConfig(context: QuizFollowupTabContext): Record<string, unknown> {
+  if (context.tutorSelection) return buildSelectionTutorConfig(context.tutorSelection);
+  return buildQuizFollowupConfig(
+    context.question,
+    context.userAnswer,
+    context.verdict,
+    context.parentQuizSessionId,
+    {
+      userAnswerImageFilenames: context.answerImages.map((image) => image.filename),
+      aiJudgment: context.aiJudgment,
+    },
+  );
+}
+
 interface FollowupChatComposerProps {
   context: QuizFollowupTabContext;
 }
@@ -95,24 +110,9 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
             )
         : [];
 
-      const baseConfig = context.tutorSelection
-        ? buildSelectionTutorConfig(context.tutorSelection)
-        : buildQuizFollowupConfig(
-            context.question,
-            context.userAnswer,
-            context.verdict,
-            context.parentQuizSessionId,
-            {
-              userAnswerImageFilenames: context.answerImages.map(
-                (image) => image.filename,
-              ),
-              aiJudgment: context.aiJudgment,
-            },
-          );
-
       // Memory references ride on ``config`` — same convention as the
       // main chat sendMessage path.
-      const config: Record<string, unknown> = { ...baseConfig };
+      const config = followupConfig(context);
       if (submission.memoryReferences.length > 0) {
         config.memory_references = submission.memoryReferences;
       }

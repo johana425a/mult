@@ -382,7 +382,7 @@ class TurnApplicationService:
             # the row is what blocks the session — reap it here for the same
             # reason ``submit_user_reply`` does, and report the stop as done
             # rather than as a refusal the UI cannot act on.
-            return await self._reap_unowned_live_turn(turn_id)
+            return await self._reap_unowned_live_turn(turn_id, stopped=True)
         await self.coordinator.submit_command(turn_id, "cancel", {}, command_id=command_id)
         # A duplicate command ID means the mutation was already accepted. The
         # WebSocket adapter must acknowledge that retry as success so a client
@@ -526,7 +526,7 @@ class TurnApplicationService:
                 reclaimed = True
         return reclaimed
 
-    async def _reap_unowned_live_turn(self, turn_id: str) -> bool:
+    async def _reap_unowned_live_turn(self, turn_id: str, *, stopped: bool = False) -> bool:
         """Fail a persisted live turn that has no live lease.
 
         ``queued``, ``running`` and ``waiting_input`` are all rows
@@ -550,7 +550,7 @@ class TurnApplicationService:
         from deeptutor.runtime.coordination.recovery import end_lost_turn
 
         try:
-            return await end_lost_turn(self.coordinator, store, turn)
+            return await end_lost_turn(self.coordinator, store, turn, stopped=stopped)
         except Exception:
             logger.warning("Could not end unowned turn %s", turn_id, exc_info=True)
             return False

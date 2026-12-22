@@ -93,7 +93,13 @@ import {
   recomputeAnswerContent,
   shouldAppendEventContent,
 } from "@/lib/stream";
-import { hasPendingAskUserInMessages, pendingAskUserKeyInMessages } from "@/lib/ask-user-state";
+import {
+  hasOpenQuestion,
+  hasPendingAskUserInMessages,
+  openQuestionAnswer,
+  pendingAskUserKeyInMessages,
+  QUESTION_OPEN,
+} from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
 import { subscribeScheduledTurns } from "@/lib/scheduled-turns";
 import { displaySessionTitle } from "@/lib/session-title";
@@ -525,6 +531,9 @@ type Action =
       /** The DONE's `auto_retry: false` / `side_effects: true`, kept on the
        *  terminal error so no silent retry repeats this turn's work. */
       recovery?: { auto_retry?: false; side_effects?: true };
+      /** The DONE of a turn whose question still waits (ADR 0049). It stays
+       *  with the answer, so that the card is answerable at once. */
+      openQuestion?: StreamEvent;
     }
   | {
       type: "BIND_SERVER_SESSION";
@@ -1273,6 +1282,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
             };
           }
         }
+        if (action.openQuestion) events = [...events, action.openQuestion];
         if (repaired === last.content && trace === last.trace && events === last.events) return messages;
         messages[messages.length - 1] = { ...last, content: repaired, trace, events };
         return messages;
@@ -2012,6 +2022,7 @@ function asReadingSelection(
 
 export type ReplyRefusal =
   | "no_question"
+  | typeof QUESTION_OPEN
   | "stopping"
   | "stale_card"
   | "answered"
@@ -2025,6 +2036,21 @@ function waitingVersionForView(
   if (!view?.activeTurnId) return null;
   const tip = buildVisiblePath(view.messages, view.selectedBranches).messages.at(-1);
   return waitingVersionOf(tip?.events, view.activeTurnId, checkPermission);
+}
+
+/** Wait a moment for the end of a turn that no longer takes replies. */
+async function turnHasEnded(
+  session: () => { activeTurnId: string | null; isStreaming: boolean } | undefined,
+  turnId: string,
+): Promise<boolean> {
+  const running = () => {
+    const now = session();
+    return now?.isStreaming === true && now.activeTurnId === turnId;
+  };
+  for (const until = Date.now() + 5_000; running() && Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return !running();
 }
 
 /** One turn's connection and what this tab knows about that turn. */
@@ -2629,6 +2655,7 @@ export function ChatStateAdapterProvider({
             status: (status as SessionRuntimeStatus) || "completed",
             turnId: event.turn_id || null,
             ...(Object.keys(recovery).length ? { recovery } : {}),
+            ...(hasOpenQuestion([event]) ? { openQuestion: event } : {}),
           });
         }
         if (kept) markAutoRetry(effectiveKey, "retried", false);
@@ -4239,6 +4266,24 @@ export function ChatStateAdapterProvider({
       };
       replyRefusalRef.current = null;
       if (!key) return refuse("no_question");
+      // The app was closed while a question waited: its card sends the answer
+      // as the next message. Typed text goes the composer's own way, which
+      // also carries what the learner attached to it.
+      const sendAsNextMessage = async (): Promise<boolean> => {
+        const view = stateRef.current.sessions[key];
+        if (!view || view.isStreaming || stateRef.current.selectedKey !== key) return refuse("no_question");
+        const tip = buildVisiblePath(view.messages, view.selectedBranches).messages.at(-1);
+        const cardTurn = typeof reply === "string" ? null : reply.waiting_turn_id;
+        if (!hasOpenQuestion(tip?.events) ||
+            (cardTurn && !tip?.events?.some((event) => event.turn_id === cardTurn))) {
+          return refuse("no_question");
+        }
+        const answers = typeof reply === "string" ? undefined : reply.answers;
+        const text = answers &&
+          openQuestionAnswer(tip?.events, answers, i18n.t("Skip this question and go on."));
+        if (!text) return refuse(QUESTION_OPEN);
+        return (await sendMessage(text)) !== false;
+      };
       const session = currentState.sessions[key];
       const turnId = session?.activeTurnId;
       const pendingAskUser = session
@@ -4248,7 +4293,7 @@ export function ChatStateAdapterProvider({
       // silent long enough for the socket to reconnect, so allow submission
       // whenever the unresolved card and active turn id are still present.
       if (!session || !turnId || (!session.isStreaming && !pendingAskUser)) {
-        return refuse("no_question");
+        return sendAsNextMessage();
       }
       const existingRunner = runnersRef.current.get(key);
       // A Stop is on its way: an answer must not race it.
@@ -4302,13 +4347,19 @@ export function ChatStateAdapterProvider({
       const delivery: NonNullable<TurnRunner["replyCommand"]> = { fingerprint, question, commandId };
       runner.replyCommand = delivery;
       delivery.pending = sendThroughRunner(key, message, { awaitAck: true });
+      let accepted: boolean;
       try {
-        return await delivery.pending;
+        accepted = await delivery.pending;
       } finally {
         delivery.pending = null;
       }
+      if (accepted) return true;
+      // Nobody waits any more. If the backend was started again, it is just
+      // ending that turn, and only then can anything else be sent.
+      if (!(await turnHasEnded(() => stateRef.current.sessions[key], turnId))) return refuse("stale_card");
+      return sendAsNextMessage();
     },
-    [ensureRunner, sendThroughRunner],
+    [ensureRunner, i18n, sendMessage, sendThroughRunner],
   );
 
   const takeReplyRefusal = useCallback(() => {

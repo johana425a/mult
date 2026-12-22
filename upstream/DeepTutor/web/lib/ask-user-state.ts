@@ -54,10 +54,21 @@ export const REPLY_KEPT_FOR_NEWER_QUESTION =
 export const REPLY_LEFT_ATTACHMENTS =
   "Your answer was sent without the attachments. They stay in the box and go with your next message.";
 
+/** Why a reply was refused: the app was closed, and the question waits again. */
+export const QUESTION_OPEN = "question_open";
+
+/**
+ * The notice for a composer reply that goes out as a new message, or null when
+ * that message is still the answer to the question.
+ */
+export function newMessageNotice(refusal: string | null | undefined): string | null {
+  return refusal === QUESTION_OPEN ? null : REPLY_SENT_AS_NEW_MESSAGE;
+}
+
 /**
  * The notice for a composer reply that was refused while its question is
  * still waiting, or null when the question is gone (then the text is sent as
- * a new message, see {@link REPLY_SENT_AS_NEW_MESSAGE}). `refusal` is the
+ * a new message, see {@link newMessageNotice}). `refusal` is the
  * chat adapter's `takeReplyRefusal()`.
  */
 export function keptReplyNotice(refusal: string | null | undefined): string | null {
@@ -114,6 +125,43 @@ function askUserToolCallId(event: StreamEvent): string {
   return typeof meta?.tool_call_id === "string" ? meta.tool_call_id.trim() : "";
 }
 
+/**
+ * The app was closed while the turn waited for this answer (ADR 0049). The
+ * turn is over, but its question is not: the next message can answer it.
+ */
+function leavesQuestionOpen(event: StreamEvent): boolean {
+  return event.type === "done" && asRecord(event.metadata)?.open_question === true;
+}
+
+export function hasOpenQuestion(events: StreamEvent[] | undefined): boolean {
+  return Boolean(events?.some(leavesQuestionOpen));
+}
+
+/**
+ * The message that answers an open question from its card: the chosen text, or
+ * each question with its answer when there are several. Null: nothing is open.
+ */
+export function openQuestionAnswer(
+  events: StreamEvent[] | undefined,
+  answers: Array<{ questionId: string; text?: string }>,
+  skipped: string,
+): string | null {
+  if (!hasOpenQuestion(events)) return null;
+  const payload = [...events!].reverse().map((event) =>
+    event.type === "tool_result" ? askUserPayloadFrom(event) : null).find(Boolean);
+  if (!payload) return null;
+  const given = answers
+    .map((answer) => ({ questionId: answer.questionId, text: answer.text?.trim() ?? "" }))
+    .filter((answer) => answer.text);
+  if (given.length === 0) return skipped;
+  const questions = Array.isArray(payload.questions) ? payload.questions.map(asRecord) : [];
+  if (questions.length < 2) return given[0].text;
+  return given.map((answer) => {
+    const prompt = questions.find((question) => question?.id === answer.questionId)?.prompt;
+    return typeof prompt === "string" ? `${prompt.trim()}\n${answer.text}` : answer.text;
+  }).join("\n\n");
+}
+
 /** A stopped or failed turn has ended: it cannot take an answer any more. */
 export function endsTurnUnfinished(event: StreamEvent): boolean {
   const meta = asRecord(event.metadata);
@@ -133,7 +181,7 @@ function pendingCards(
     if (!eventBelongsToTurn(event, turnId)) continue;
     const meta = asRecord(event.metadata);
 
-    if (endsTurnUnfinished(event)) {
+    if (endsTurnUnfinished(event) || leavesQuestionOpen(event)) {
       for (const card of pending) if (!card.startsWith("mastery:")) pending.delete(card);
       continue;
     }

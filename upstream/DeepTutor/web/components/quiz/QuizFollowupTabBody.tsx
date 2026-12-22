@@ -23,9 +23,9 @@ import {
 import { GraduationCap, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
-import FollowupChatComposer from "@/components/quiz/FollowupChatComposer";
+import FollowupChatComposer, { followupConfig } from "@/components/quiz/FollowupChatComposer";
 import { SideChatAnswer, SideChatEndLine } from "@/features/chat/side-chat/SideChatAnswer";
-import { savedSideChat } from "@/features/chat/side-chat/SideChatRunner";
+import { savedSideChat, type SideChatReply } from "@/features/chat/side-chat/SideChatRunner";
 import {
   type QuizFollowupTabContext,
   useFollowupThread,
@@ -33,6 +33,7 @@ import {
 } from "@/context/QuizFollowupContext";
 import { apiUrl } from "@/lib/api";
 import { QUIZ_TYPE_LABEL_KEYS } from "@/lib/quiz-types";
+import { openQuestionAnswer } from "@/lib/ask-user-state";
 import { getSession } from "@/lib/session-api";
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one. */
@@ -113,6 +114,23 @@ export default function QuizFollowupTabBody({
   ]);
 
   const visibleMessages = thread.messages.filter((m) => m.role !== "system");
+
+  /** The card of a turn that is over sends its answer as the next message. */
+  const answerCard = async (reply: SideChatReply): Promise<boolean> => {
+    const text = thread.isStreaming ? null : openQuestionAnswer(
+      visibleMessages[visibleMessages.length - 1]?.events,
+      reply.answers ?? [],
+      t("Skip this question and go on."),
+    );
+    if (!text) return controller.submitAskUserReply(context.questionKey, reply);
+    return controller.sendMessage({
+      questionKey: context.questionKey,
+      content: text,
+      attachments: [],
+      config: followupConfig(context),
+      language: context.language,
+    });
+  };
   const isCoding = context.question.question_type === "coding";
   const isSelectionTutor = Boolean(context.tutorSelection);
 
@@ -265,14 +283,13 @@ export default function QuizFollowupTabBody({
                     key={`assistant-${index}`}
                     message={message}
                     isStreaming={index === visibleMessages.length - 1 && thread.isStreaming}
+                    isLast={index === visibleMessages.length - 1}
                     renderText={(text) => (
                       <div className="text-[13px] leading-[1.6] text-[var(--foreground)]">
                         <MarkdownRenderer content={text} variant="compact" />
                       </div>
                     )}
-                    onSubmitUserReply={(reply) =>
-                      controller.submitAskUserReply(context.questionKey, reply)
-                    }
+                    onSubmitUserReply={answerCard}
                   />
                 );
               })

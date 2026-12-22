@@ -70,20 +70,26 @@ async def _question_id(store: Any, session_id: str, turn_id: str, events: list[d
     return None
 
 
-async def save_recovered_answer(store: Any, turn_id: str) -> int | str | None:
-    """Save a lost turn's streamed answer text; return the new message id."""
+async def save_recovered_answer(
+    store: Any, turn_id: str, *, open_question: bool = False
+) -> int | str | None:
+    """Save a lost turn's streamed answer text; return the new message id.
+
+    With ``open_question`` the turn ended on a card that the learner can still
+    answer. The card needs its message even when no text came with it.
+    """
     try:
         turn = await store.get_turn(turn_id)
         if not turn or turn.get("assistant_message_id") is not None:
             return None
-        if str(turn.get("status") or "") not in {"failed", "cancelled"}:
+        if str(turn.get("status") or "") not in {"failed", "cancelled"} and not open_question:
             return None
         get_events = getattr(store, "get_turn_events", None) or getattr(store, "get_events", None)
         if not callable(get_events) or not callable(getattr(store, "add_message", None)):
             return None
         events = await get_events(turn_id, 0)
         text = _answer_text(events)
-        if not text.strip():
+        if not text.strip() and not open_question:
             return None
         session_id = str(turn.get("session_id") or "")
         parent = await _question_id(store, session_id, turn_id, events)
@@ -94,7 +100,10 @@ async def save_recovered_answer(store: Any, turn_id: str) -> int | str | None:
             content=text,
             capability=str(turn.get("capability") or ""),
             events=[],
-            metadata={"recovered_partial_answer": True, **_answering_model(events)},
+            metadata={
+                **({} if open_question else {"recovered_partial_answer": True}),
+                **_answering_model(events),
+            },
             **kwargs,
         )
         link = getattr(store, "link_turn_message", None)
