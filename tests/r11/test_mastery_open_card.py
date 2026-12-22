@@ -115,6 +115,20 @@ class OpenCard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answered["correct_answer"], "B")
         self.assertEqual((answered["covered"], answered["total"]), (2, 2))
 
+    def test_conversations_of_two_goals_do_not_share_a_name(self):
+        def rename(tx):
+            tx.progress.name = "细胞呼吸"
+            tx.touch()
+
+        self.store.mutate(PATH, rename)
+        progress = self.store.load(PATH)
+        with patch.object(router, "get_response_language", return_value="zh"):
+            title = router._study_session_title
+            self.assertEqual(title(progress, "outline", ""), "大纲 · 细胞呼吸")
+            self.assertEqual(title(progress, "study", ""), "细胞呼吸")
+            self.assertEqual(title(progress, "study", "糖酵解的场所"), "糖酵解的场所")
+            self.assertEqual(title(None, "study", ""), "")
+
 
 if __name__ == "__main__":
     unittest.main()

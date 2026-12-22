@@ -881,6 +881,20 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     return {"session_id": session_id, "mode": normalize_mode(requested)}
 
 
+def _study_session_title(progress: LearningProgress | None, kind: str, objective: str) -> str:
+    """The sidebar name of a study conversation.
+
+    Every goal starts with an outline and a diagnostic. Named after the step,
+    the sidebar filled with conversations called the same, so those two carry
+    the goal's name.
+    """
+    goal = learning_policy.path_display_name(progress) if progress is not None else ""
+    if kind == "outline" and goal:
+        chinese = str(get_response_language(default="en")).lower().startswith("zh")
+        return f"{'大纲' if chinese else 'Outline'} · {goal}"[:100]
+    return (objective or goal)[:100]
+
+
 @router.put("/topics/{path_id}/sessions/{session_id}/context")
 async def set_session_context(path_id: str, session_id: str, body: SetSessionContextRequest):
     """Attach the goal/objective/kind that made this conversation.
@@ -923,9 +937,12 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
     }
     await session_store.update_session_preferences(session_id, preferences)
     current_title = str(session.get("title") or "").strip()
-    if objective_name and current_title.casefold() in {"new conversation", "新对话", ""}:
-        await session_store.update_session_title(session_id, objective_name[:100])
-    return {"session_id": session_id, **preferences, "title": objective_name or current_title}
+    title = _study_session_title(
+        LearningStore().load(path_id), kind, objective_name if objective_id else ""
+    )
+    if title and current_title.casefold() in {"new conversation", "新对话", ""}:
+        await session_store.update_session_title(session_id, title)
+    return {"session_id": session_id, **preferences, "title": title or current_title}
 
 
 @router.get("/topics/{path_id}/ask-hint")
