@@ -15,7 +15,7 @@
 | 動作 | 担当するモジュール |
 |---|---|
 | どこがコードかの判断 | `lib/markdown-code.ts` |
-| 文章を整える処理 | `lib/markdown-display.ts`、`lib/latex.ts` |
+| 文章を整える処理 | `lib/markdown-display.ts`、`lib/latex.ts`、`lib/latex-normalize.ts` |
 | 数式と化学式の描画 | `lib/markdown-math.ts` |
 
 - 整える処理は、文章だけに行います。コードは一文字も変えません。判断は一か所にまとめ、これまでの別々の正規表現を外しました。
@@ -24,10 +24,11 @@
 - 回答の HTML からクラス名を外します。コードの言語を示す `language-…` だけを残します。
 - 回答の中のボタンや入力欄は、文字だけを表示します。
 - 化学式は、数式と同じ KaTeX に `mhchem` を加えて描きます。区切り記号のない `\ce{…}` も化学式として扱います。`D:\ce\a.txt` のようなパスは変えません。
+- Co-Writer のプレビューは編集欄と行をそろえて動くので、行の数を変える整え方を使えません。以前は何も整えず、`\(V_{\max}\)` のような数式が記号のまま見えました。いまは数式の区切りだけを、どの行も動かさずに直します（`normalizeMathMarkup` の `keepLines`）。
 
 ## 確認方法
 
-- `tests/answers-as-written.spec.tsx`
+- `tests/answers-as-written.spec.tsx`、`tests/preview-formulas.spec.tsx`
 - 実際の画面で、台本どおりに答えるモデルを使い、26 種類の回答の表示を確認しました。
 - インストールした Windows 版では確認していません（NOT RUN）。
 

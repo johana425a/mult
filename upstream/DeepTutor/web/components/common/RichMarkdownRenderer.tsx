@@ -12,6 +12,7 @@ import {
   convertSequenceFenceToMermaid,
   processMarkdownContent,
 } from "@/lib/latex";
+import { normalizeMathMarkup } from "@/lib/latex-normalize";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
@@ -190,12 +191,16 @@ export default function RichMarkdownRenderer({
   const processedContent = useMemo(() => {
     // `processMarkdownContent` aggressively rewrites the source: it expands
     // `[TOC]`, converts `flow`/`seq` fences into multi-line mermaid blocks,
-    // turns `\(...\)` / `\[...\]` into multi-line `$$...$$`, and collapses
-    // runs of blank lines. Every one of those transformations changes line
-    // numbers, which would invalidate the source line attributes we expose
-    // for scroll sync. So when `trackSourceLines` is on we render the raw
-    // markdown verbatim and rely on standard fences (` ```mermaid `, `$$`).
-    if (trackSourceLines) return normalizedContent;
+    // puts formulas on lines of their own, and collapses runs of blank lines.
+    // Every one of those transformations changes line numbers, which would
+    // invalidate the source line attributes we expose for scroll sync. So
+    // when `trackSourceLines` is on only the maths is rewritten, and every
+    // line stays where it is.
+    if (trackSourceLines) {
+      return enableMath
+        ? normalizeMathMarkup(normalizedContent, { keepLines: true })
+        : normalizedContent;
+    }
     return enableMath || enableMermaid
       ? processMarkdownContent(normalizedContent)
       : normalizedContent;

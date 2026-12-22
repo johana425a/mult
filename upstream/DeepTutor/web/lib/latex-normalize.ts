@@ -235,11 +235,30 @@ function looksLikeDisplayMath(body: string): boolean {
   return /[=+\-*/<>]/.test(body) && /[A-Za-z0-9]/.test(body);
 }
 
-function convertBracketDelimiters(text: string): string {
-  return text.replace(/\\\[([\s\S]*?)\\\]/g, (match, expr: string) => {
+/** Puts a display formula where `source` stood, `offset` characters into `text`. */
+type PlaceDisplay = (body: string, source: string, offset: number, text: string) => string;
+
+const onLinesOfItsOwn: PlaceDisplay = (body) => `\n$$\n${body}\n$$\n`;
+
+/**
+ * The same without moving a line, for a preview that follows the editor line
+ * by line. A formula that stands alone and has room for it keeps its fences;
+ * any other goes on its first line. The lines it does not need stay blank.
+ */
+const onTheSameLines: PlaceDisplay = (body, source, offset, text) => {
+  const before = text.slice(0, offset).split("\n").at(-1) ?? "";
+  const after = text.slice(offset + source.length).split("\n", 1)[0];
+  const room = source.split("\n").length;
+  const fenced = ["$$", ...body.split("\n"), "$$"];
+  const alone = !before.trim() && !after.trim() && fenced.length <= room;
+  const lines = alone ? fenced : [`$$${body.replace(/\s*\n\s*/g, " ")}$$`];
+  return lines.join(`\n${alone ? before : ""}`) + "\n".repeat(room - lines.length);
+};
+
+function convertBracketDelimiters(text: string, place: PlaceDisplay): string {
+  return text.replace(/\\\[([\s\S]*?)\\\]/g, (match, expr: string, offset: number) => {
     const body = expr.trim();
-    if (!looksLikeDisplayMath(body)) return match;
-    return `\n$$\n${body}\n$$\n`;
+    return looksLikeDisplayMath(body) ? place(body, match, offset, text) : match;
   });
 }
 
@@ -430,17 +449,19 @@ function wrapBareLatexInLine(line: string): string {
  * `\begin{aligned} ... \end{aligned}` written with no delimiters around it —
  * common from models that assume the host renders full LaTeX.
  */
-function wrapBareEnvironments(text: string): string {
-  return text.replace(/\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g, (match) =>
-    commandsAreKnown(match) ? `\n$$\n${match.trim()}\n$$\n` : match,
+function wrapBareEnvironments(text: string, place: PlaceDisplay): string {
+  return text.replace(
+    /\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g,
+    (match, _name: string, offset: number) =>
+      commandsAreKnown(match) ? place(match, match, offset, text) : match,
   );
 }
 
-function wrapBareLatex(text: string): string {
+function wrapBareLatex(text: string, place: PlaceDisplay): string {
   // Promoting an environment creates a `$$` block of its own; mask it before
   // the per-line pass or `\begin{aligned}` gets wrapped a second time, as
   // `$\begin{aligned}$`, and KaTeX is handed an environment with no body.
-  const promoted = maskSpans(wrapBareEnvironments(text), MATH_SPAN_RE, "ENV");
+  const promoted = maskSpans(wrapBareEnvironments(text, place), MATH_SPAN_RE, "ENV");
   return promoted.restore(
     promoted.masked.split("\n").map(wrapBareLatexInLine).join("\n"),
   );
@@ -522,7 +543,7 @@ function escapeStrayDollars(text: string): string {
 // entry points
 // ---------------------------------------------------------------------------
 
-function normalizeProse(text: string, mathContext: boolean): string {
+function normalizeProse(text: string, mathContext: boolean, place: PlaceDisplay): string {
   // Unwrap first: this is the one step that reads code spans rather than
   // hiding them.
   let result = text.replace(
@@ -539,13 +560,14 @@ function normalizeProse(text: string, mathContext: boolean): string {
   // pair rather than nesting delimiters.
   result = result.replace(
     /\$\$\s*\\\(([\s\S]*?)\\\)\s*\$\$/g,
-    (_match, expr: string) => `\n$$\n${expr.trim()}\n$$\n`,
+    (match, expr: string, offset: number, whole: string) =>
+      place(expr.trim(), match, offset, whole),
   );
-  result = convertBracketDelimiters(result);
+  result = convertBracketDelimiters(result, place);
   result = convertParenDelimiters(result);
 
   const math = maskSpans(result, MATH_SPAN_RE, "MATH");
-  result = math.restore(wrapBareLatex(math.masked));
+  result = math.restore(wrapBareLatex(math.masked, place));
   result = escapeStrayDollars(result);
 
   return code.restore(result);
@@ -553,9 +575,10 @@ function normalizeProse(text: string, mathContext: boolean): string {
 
 /**
  * Rewrite a model's maths into delimiters remark-math reads correctly.
- * Idempotent: running it on its own output is a no-op.
+ * Idempotent: running it on its own output is a no-op. With `keepLines`, every
+ * line of the text stays the line it was.
  */
-export function normalizeMathMarkup(content: string): string {
+export function normalizeMathMarkup(content: string, { keepLines = false } = {}): string {
   if (!content) return content;
   const value = String(content);
   // Decided once for the whole document, not per paragraph: the evidence that
@@ -565,7 +588,8 @@ export function normalizeMathMarkup(content: string): string {
     /\$\$/.test(value) ||
     hasInlineMathCandidate(value) ||
     hasBareLatexTrigger(value);
-  return mapMarkdownProse(value, (text) => normalizeProse(text, mathContext));
+  const place = keepLines ? onTheSameLines : onLinesOfItsOwn;
+  return mapMarkdownProse(value, (text) => normalizeProse(text, mathContext, place));
 }
 
 /**
