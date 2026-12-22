@@ -250,6 +250,7 @@ export default function KnowledgeHome({
 
         <div
           role="tablist"
+          data-slide="line"
           aria-label={t("Knowledge Center")}
           className="mt-6 flex border-b border-[var(--border)]"
         >
@@ -301,6 +302,8 @@ export default function KnowledgeHome({
 
         {activeSection === "knowledge-bases" ? (
           <section
+            key="knowledge-bases"
+            data-anim="view"
             id="knowledge-bases-panel"
             role="tabpanel"
             aria-labelledby="knowledge-bases-tab"
@@ -407,6 +410,7 @@ export default function KnowledgeHome({
           </section>
         ) : (
           <div
+            data-anim="view"
             id="knowledge-engines-panel"
             role="tabpanel"
             aria-labelledby="knowledge-engines-tab"

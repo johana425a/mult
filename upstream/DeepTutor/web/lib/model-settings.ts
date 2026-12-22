@@ -141,6 +141,26 @@ export type ModelTestState = {
   supportedDimensions?: number[];
 };
 
+/**
+ * The server returns saved settings normalized, with credentials masked. A test
+ * of exactly the submitted settings stays valid for that copy; later edits
+ * still make it out of date.
+ */
+export function carryModelTests(
+  tests: Record<string, ModelTestState>,
+  submitted: Catalog,
+  saved: Catalog,
+): Record<string, ModelTestState> {
+  return Object.fromEntries(
+    Object.entries(tests).map(([key, result]) => {
+      const [service, profileId, modelId] = JSON.parse(key) as [ServiceName, string, string | null];
+      return result.fingerprint === modelTestFingerprint(submitted, service, profileId, modelId)
+        ? [key, { ...result, fingerprint: modelTestFingerprint(saved, service, profileId, modelId) }]
+        : [key, result];
+    }),
+  );
+}
+
 /** Preserve IDs, names, per-model overrides, and the current default. */
 export function addDiscoveredModels(
   profile: CatalogProfile,

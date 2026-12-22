@@ -462,7 +462,7 @@ export default function SkillsSection() {
         </button>
 
         {tagManagerOpen && (
-          <div className="border-t border-[var(--border)]/70 px-4 pb-4 pt-3">
+          <div data-anim="fold" className="border-t border-[var(--border)]/70 px-4 pb-4 pt-3">
             <p className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
               {t(
                 "Tags help you group skills by purpose. Renaming a tag updates every skill using it.",
@@ -741,6 +741,7 @@ export default function SkillsSection() {
       {/* Viewer modal — read-only content view, available for every skill */}
       {viewer && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
           role="dialog"
           aria-modal="true"
@@ -817,6 +818,7 @@ export default function SkillsSection() {
       {/* Editor modal */}
       {editor && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
           role="dialog"
           aria-modal="true"

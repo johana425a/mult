@@ -62,6 +62,7 @@ export function PracticeImport({
   }
   return (
     <section
+      data-anim="fold"
       aria-labelledby="practice-import-title"
       className="mb-6 rounded-2xl border border-border bg-card p-5 sm:p-6"
     >

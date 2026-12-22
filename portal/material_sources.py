@@ -82,6 +82,63 @@ def window_fields(result, cursor=None):
             'source_snapshot': json.dumps(result, ensure_ascii=False)}
 
 
+_SCOPE_WORDS = {
+    # locator field: (Chinese, English)
+    'page': ('第 {} 页', 'page {}'), 'slide': ('第 {} 张幻灯片', 'slide {}'),
+    'paragraph': ('第 {} 段', 'paragraph {}'), 'table': ('第 {} 个表格', 'table {}'),
+    'line_start': ('第 {} 行', 'line {}'),
+}
+
+
+def scope_words(locators, chinese):
+    """The selected places in words: "第 1–3, 7 页". Neighbours are joined."""
+    spans, sheets = {}, []
+    for locator in locators:
+        field = next((name for name in _SCOPE_WORDS if isinstance((locator or {}).get(name), int)), None)
+        if field:
+            end = locator.get('line_end') if field == 'line_start' else None
+            spans.setdefault(field, []).append((locator[field], max(locator[field], end or 0)))
+        elif (locator or {}).get('sheet') and str(locator['sheet']) not in sheets:
+            sheets.append(str(locator['sheet']))
+    words = []
+    for field, found in spans.items():
+        joined = []
+        for start, end in sorted(found):
+            if joined and start <= joined[-1][1] + 1:
+                joined[-1][1] = max(joined[-1][1], end)
+            else:
+                joined.append([start, end])
+        numbers = ', '.join(str(a) if a == b else f'{a}–{b}' for a, b in joined)
+        words.append(_SCOPE_WORDS[field][0 if chinese else 1].format(numbers))
+    if sheets:
+        words.append(('工作表 ' if chinese else 'sheet ') + ', '.join(sheets))
+    return ('，' if chinese else ', ').join(words)
+
+
+def reader_copy(source):
+    """File name and text of the copy that the learner opens in the reader.
+
+    The learner reads this file, so it holds the selected text under the name of
+    the material. Only a part of a document needs a line that says so; the exact
+    version and positions stay in the portal's own record.
+    """
+    snapshot = decode(source.get('source_snapshot'), {})
+    title = re.sub(r'[\\/:*?"<>|\s\x00-\x1f]+', ' ', str(source.get('title') or '')).strip(' .')
+    name = (title or Path(str(source.get('filename') or '')).stem or 'material')[:80].rstrip(' .')
+    if re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)\d', name, re.IGNORECASE):
+        name += '_'  # Windows keeps these names for devices.
+    name += '.md'
+    text = source.get('text') or ''
+    partial = snapshot.get('truncated') or source.get('source_cursor') or snapshot.get('prepared_pdf_part')
+    if not partial:
+        return name, text
+    chinese = bool(re.search(r'[\u4e00-\u9fff]', name + text[:4000]))
+    scope = scope_words([unit.get('locator') for unit in snapshot.get('units') or []], chinese)
+    note = (f"节选自《{source['filename']}》{scope}，不是整份文件。" if chinese
+            else f"Excerpt from {source['filename']}{', ' + scope if scope else ''}. This is not the whole document.")
+    return name, f'> {note}\n\n{text}'
+
+
 async def classroom_snapshot(source, uploads):
     """Verify the selected version and freeze bounded text plus rendered pictures."""
     verified = await read_source(source, uploads, cursor=source.get('source_cursor'))

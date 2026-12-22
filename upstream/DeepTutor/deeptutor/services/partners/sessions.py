@@ -289,6 +289,12 @@ class PartnerSessionStore:
         kept.reverse()
         return kept
 
+    def learner_messages(self, session_key: str) -> list[str]:
+        """DeepSteam: everything the user wrote here, without the history budget."""
+        return [
+            str(r["content"]) for r in self._read_records(session_key) if r.get("role") == "user"
+        ]
+
     def messages(self, session_key: str, *, limit: int = 100) -> list[dict[str, Any]]:
         """Raw records (role/content/timestamp/...) for the history API."""
         from deeptutor.services.session.provider_response_state import (

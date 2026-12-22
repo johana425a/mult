@@ -7,8 +7,8 @@ other two do. What it *does* have is the conversation itself, and that is
 enough to predict the one thing worth offering — the line the user is likely
 to type next, given what the assistant just said.
 
-That is deliberately not required to be a question. "Keep going", "Say it more
-simply", a straight follow-up question — any of
+That is deliberately not required to be a question. "继续" (keep going), "换
+一种更简洁的说法" (say it more simply), a straight follow-up question — any of
 these is a plausible next turn, and demanding a question mark the way the
 mastery hint does would reject most of them. The one hard rule carried over is
 voice: this writes what the *user* would type, never a description of it
@@ -141,29 +141,29 @@ Bad: "You could ask about the retry limit"  <- describes a line instead of being
 Bad: "That's a great explanation!"          <- not worth typing, continues nothing
 Bad: "Here's a more casual version: ..."    <- the assistant's voice, not the user's"""
 
-_SYSTEM_ZH = """You predict ONE line the user is likely to type next into the chat box — this is the composer's placeholder text, read before they start typing.
+_SYSTEM_ZH = """你要预测用户接下来最可能在聊天框里打出的**一句话**——这是输入框的占位提示，会在他开始打字之前被读到。
 
-You are given the tail of the conversation. Write the single most likely thing the user says next: a follow-up question, a reaction, a further request, a next step in the same task — whatever fits, and NOT necessarily a question.
+给你的是这段对话的结尾。写出用户接下来最可能说的那一句：一个追问、一个反应、一个进一步的要求、同一件事的下一步——只要贴切就行，**不必是问题**。
 
-Rules:
-- Reply with that line alone. No quotes, no prefix, no markdown, no commentary.
-- First person, exactly as the user would type it. Under 14 words.
-- Write what the USER would say, never what the assistant would say back, and never a description of a question ("you could ask...") instead of the question itself.
-- Ground it in what the assistant just said; do not introduce an unrelated subject.
+规则：
+- 只回复那一句话本身。不要引号、不要前缀、不要 markdown、不要任何补充说明。
+- 第一人称，就像用户自己会打出来的样子。不超过 25 个字。
+- 写的是**用户**会说的话，绝不是助手会回的话，也不能只是描述一个问题（比如"你可以问问重试上限"），而要把那句话本身写出来。
+- 要接得上助手刚说的内容，不要引入一个不相关的话题。
 
-Good (assistant just explained a retry policy): "What happens after the third retry fails?"
-Good (assistant just drafted an email): "Make the tone more casual"
-Good (assistant just listed three options): "Let's go with the second one"
-Bad: "You could ask about the retry limit"  <- describes a line instead of being it
-Bad: "That's a great explanation!"          <- not worth typing, continues nothing
-Bad: "Here's a more casual version: ..."    <- the assistant's voice, not the user's"""
+好（助手刚讲完重试策略）："第三次重试失败之后会怎样？"
+好（助手刚起草了一封邮件）："语气改随意一点"
+好（助手刚列出三个选项）："就选第二个吧"
+差："你可以问问重试上限"          <- 描述了一句话，而不是把它写出来
+差："讲得真好！"                  <- 不值得打出来，也没往下接
+差："这是更随意一点的版本：……"    <- 这是助手的口吻，不是用户的"""
 
 
 def _render(material: _Material, zh: bool) -> str:
-    speaker = {"user": "User" if zh else "User", "assistant": "Assistant" if zh else "Assistant"}
+    speaker = {"user": "用户" if zh else "User", "assistant": "助手" if zh else "Assistant"}
     body = "\n".join(f"[{speaker.get(role, role)}] {text}" for role, text in material.transcript)
-    lines = [("# End of the conversation\n" if zh else "# End of the conversation\n") + body]
-    lines.append("\nWrite that single next line." if zh else "\nWrite that single next line.")
+    lines = [("# 对话结尾\n" if zh else "# End of the conversation\n") + body]
+    lines.append("\n请写出用户接下来最可能说的那一句。" if zh else "\nWrite that single next line.")
     return "\n\n".join(lines)
 
 
@@ -172,23 +172,16 @@ _META_EN = re.compile(
     r"\bthe user (?:can|could|should)\b)",
     re.IGNORECASE,
 )
-_META_ZH = re.compile(
-    r"(?:\byou (?:can|could|should)\b|\btry (?:asking|saying)\b|\bconsider asking\b|"
-    r"\bthe user (?:can|could|should)\b)",
-    re.IGNORECASE,
-)
+_META_ZH = re.compile(r"你可以|你能试着|你应该|不妨问|建议问|可以这样问")
 _ASSISTANT_VOICE_EN = re.compile(
     r"^(?:sure|certainly|of course|here(?:'|’)s|here is|as an ai|i(?:'|’)d be happy)\b",
     re.IGNORECASE,
 )
-_ASSISTANT_VOICE_ZH = re.compile(
-    r"^(?:sure|certainly|of course|here(?:'|’)s|here is|as an ai|i(?:'|’)d be happy)\b",
-    re.IGNORECASE,
-)
+_ASSISTANT_VOICE_ZH = re.compile(r"^(?:好的|当然|没问题|作为(?:一个)?(?:人工智能|AI))")
 
 
 def _normal_form(value: str) -> str:
-    return re.sub(r"[^\w]+", "", value).casefold()
+    return re.sub(r"[^\w㐀-鿿]+", "", value).casefold()
 
 
 def _echoes_last_message(hint: str, last_user_message: str) -> bool:

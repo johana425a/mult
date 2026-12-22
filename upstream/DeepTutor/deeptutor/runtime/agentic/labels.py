@@ -29,7 +29,7 @@ LABEL_UNKNOWN = "UNKNOWN"
 LABEL_PROBE_MAX_CHARS = 64
 
 _INVISIBLE_PREFIX_CHARS = "﻿​‌‍"
-_LABEL_SEPARATOR_CHARS = "\n\r \t:\uff1a-–—"
+_LABEL_SEPARATOR_CHARS = "\n\r \t:：-–—"
 
 
 def strip_label_probe_prefix(buffer: str) -> str:
@@ -66,7 +66,7 @@ def classify_label(
     protocol labels are all-uppercase tokens. The wrapped form may be
     followed immediately by body text because Markdown inline-code styling
     visually separates the label even when the raw stream has no whitespace
-    (for example ``\`\`FINISH\`\`Hello``).
+    (for example ``\`\`FINISH\`\`你好``).
 
     ``final=True`` means the caller knows no more chunks are coming, so an
     exact bare label such as ``FINISH`` can be accepted even without a

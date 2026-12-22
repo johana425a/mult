@@ -1,4 +1,4 @@
-"""Aliyun IQS (Information Query Service) search provider.
+"""Aliyun IQS (信息查询服务) search provider.
 
 API: https://cloud-iqs.aliyuncs.com/search/genericSearch
 
@@ -42,7 +42,7 @@ def _publish_date(value: Any) -> str:
 class AliyunIQSProvider(BaseSearchProvider):
     """Aliyun IQS generic search provider."""
 
-    description = "Aliyun IQS search with rerank (Aliyun)"
+    description = "Aliyun IQS search with rerank (阿里云)"
     BASE_URL = "https://cloud-iqs.aliyuncs.com/search/genericSearch"
     API_KEY_ENV_VARS = ("ALIYUN_IQS_API_KEY", "IQS_API_KEY", "SEARCH_API_KEY")
 

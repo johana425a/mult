@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ObjectiveReport } from "@/lib/learning-api";
 
 import { formatAbsolute, formatRelative, type Translate } from "./format";
+import { reviewReason } from "@/lib/review-reason";
 
 /**
  * The evidence behind one objective.
@@ -53,7 +54,7 @@ export function ObjectiveDetail({
           </span>
           {report.review.reason && (
             <span className="block text-[var(--muted-foreground)]">
-              {report.review.reason}
+              {reviewReason(report.review.reason, t)}
             </span>
           )}
         </Row>
@@ -200,7 +201,7 @@ function GateBar({ report }: { report: ObjectiveReport }) {
       </div>
       <div className="relative mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--accent)]">
         <div
-          className={`h-full ${report.mastered ? "bg-[var(--primary)]" : "bg-[var(--muted-foreground)]"}`}
+          className={`h-full transition-[width] duration-500 ${report.mastered ? "bg-[var(--primary)]" : "bg-[var(--muted-foreground)]"}`}
           style={{ width: `${pct}%` }}
         />
         {report.gate === "quantitative" && (

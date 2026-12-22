@@ -177,7 +177,7 @@ def strip_legacy_global_delivery(channels: dict[str, Any]) -> dict[str, Any]:
 def _slugify_id(name: str, *, fallback: str) -> str:
     # Ids ride in URLs (``/partners/<id>``, ``/souls/<id>``) and can become
     # on-disk names, so they must be ASCII/URL-safe: a non-Latin id (e.g.
-    # ``Chinese``) yields a link the browser can't cleanly display or share, which
+    # ``中文``) yields a link the browser can't cleanly display or share, which
     # left CJK-named entities unreachable. Keep ASCII letters/digits
     # (lower-cased) and collapse every other run to a single hyphen —
     # ``isascii`` drops CJK/other scripts and ``isalnum`` excludes underscore,

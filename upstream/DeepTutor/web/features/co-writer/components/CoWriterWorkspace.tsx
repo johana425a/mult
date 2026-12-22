@@ -2057,9 +2057,10 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
 
       {selectionPopover.visible && selectedRange && (
         <div
+          data-anim="pop"
           ref={selectionPopoverRef}
           onMouseDown={handleSelectionPopoverDragStart}
-          className={`dt-popup-up fixed z-50 rounded-2xl border border-[var(--border)] bg-[var(--popover)] p-2.5 shadow-lg backdrop-blur-md ${
+          className={`fixed z-50 rounded-2xl border border-[var(--border)] bg-[var(--popover)] p-2.5 shadow-lg backdrop-blur-md ${
             isDraggingSelectionPopover ? "cursor-grabbing" : "cursor-grab"
           }`}
           style={{
@@ -2130,7 +2131,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
                 />
               </button>
               {isToolMenuOpen && (
-                <div className="dt-popup-up absolute left-0 top-full z-20 mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg backdrop-blur-md">
+                <div data-anim="pop" className="absolute left-0 top-full z-20 mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg backdrop-blur-md">
                   {TOOL_OPTIONS.map((tool) => {
                     const active = selectionTools.includes(tool.name);
                     return (
@@ -2172,7 +2173,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
                 />
               </button>
               {isModeMenuOpen && (
-                <div className="dt-popup-up absolute left-0 top-full z-20 mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg backdrop-blur-md">
+                <div data-anim="pop" className="absolute left-0 top-full z-20 mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg backdrop-blur-md">
                   {MODE_OPTIONS.map((mode) => (
                     <button
                       key={mode.value}
@@ -2322,12 +2323,13 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       {/* ── AI Edit modal ── */}
       {isEditModalOpen && (
         <div
-          className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] backdrop-blur-sm"
+          data-anim="overlay"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] backdrop-blur-sm"
           onClick={(e) => {
             if (e.target === e.currentTarget) setIsEditModalOpen(false);
           }}
         >
-          <div className="animate-in zoom-in-95 w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--foreground)]">
                 {t("Full Draft AI Edit")}
@@ -2449,7 +2451,8 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
 
       {confirmActionCopy && (
         <div
-          className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4 backdrop-blur-sm"
+          data-anim="overlay"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4 backdrop-blur-sm"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPendingConfirmAction(null);
           }}
@@ -2459,7 +2462,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
             aria-modal="true"
             aria-labelledby="co-writer-confirm-title"
             aria-describedby="co-writer-confirm-description"
-            className="animate-in zoom-in-95 w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
           >
             <div className="border-b border-[var(--border)] px-4 py-3">
               <h2

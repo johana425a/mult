@@ -82,7 +82,9 @@ function AccessLevelSelector({ disabled, onChange, onSaving, compact }: AccessSe
     return <>
       <Tooltip label={hint} side="top">
       <button type="button" disabled={disabled || locked || saving} onClick={() => choose(next)}
-        aria-label={`Agent access: ${current.label}. ${locked ? 'Fixed by this installation.' : `Switch to ${next === 'full' ? 'Full computer' : 'Workspace only'}.`}`}
+        aria-label={locked
+          ? standaloneCopy('Agent access: {{level}}. Fixed by this installation.', { level: standaloneCopy(current.label) })
+          : standaloneCopy('Agent access: {{level}}. Switch to {{next}}.', { level: standaloneCopy(current.label), next: standaloneCopy(next === 'full' ? 'Full computer' : 'Workspace only') })}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-[var(--muted-foreground)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)] active:scale-[0.97] disabled:opacity-50">
         <Icon key={level} size={15} strokeWidth={1.7} aria-hidden className="ds-pop-icon" />
         <span className="hidden sm:inline">{standaloneCopy(current.label)}</span>

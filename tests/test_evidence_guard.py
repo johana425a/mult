@@ -56,7 +56,7 @@ class FalseClaims(unittest.TestCase):
                 self.assertEqual(missing('以上内容已核实。', tools=[name]), ANY)
 
     def test_a_failed_script_proves_nothing(self):
-        self.assertEqual(guard.evidence_of('exec', '{"status":"failed","exit_code":1}'), frozenset())
+        self.assertEqual(guard.evidence_of('exec', '{"status":"failed","exit_code":1}'), {guard.TOOL})
         self.assertIn(MATERIAL, guard.evidence_of('exec', '{"status":"completed","exit_code":0}'))
 
     def test_an_unknown_extension_tool_is_not_accused(self):
@@ -90,11 +90,35 @@ class SkippedRequests(unittest.TestCase):
         self.assertEqual(missing('我没有查到这个分数线。', '上网查一下分数线', ['web_search']), '')
 
     def test_claims_of_running_something(self):
-        for answer in ('我运行了代码，输出为 5。', '我调用了工具查询，结果为空。', '经测试，代码可以正常运行。', 'I ran the code and it prints 5.'):
+        for answer in ('我运行了代码，输出为 5。', '经测试，代码可以正常运行。', 'I ran the code and it prints 5.'):
             with self.subTest(answer=answer):
                 self.assertEqual(missing(answer), RAN)
                 self.assertEqual(missing(answer, tools=['read']), RAN)
                 self.assertEqual(missing(answer, tools=['exec']), '')
+
+    def test_claims_of_calling_a_tool(self):
+        for answer in ('工具返回了：第一行是 Km。', '我调用了工具查询，结果为空。', 'I called the write tool and saved it.'):
+            with self.subTest(answer=answer):
+                self.assertEqual(missing(answer), guard.TOOL)
+                for tool in ('read', 'write', 'todo_write', 'web_search', 'mastery_quiz', 'exec'):
+                    self.assertEqual(missing(answer, tools=[tool]), '', tool)
+        # The tool that reads the record has to be the one that ran.
+        self.assertEqual(missing('我调用了 learning_status，你的记录为空。', tools=['write']), record.STATUS)
+
+    def test_a_correction_never_asks_for_a_second_write(self):
+        for kind in (ANY, record.STATUS):
+            self.assertIn('不要重复执行', guard.correction_prompt(kind, 'zh'))
+            self.assertIn('Do not repeat a write', guard.correction_prompt(kind, 'en'))
+
+    def test_a_paper_found_on_the_web_can_be_quoted(self):
+        self.assertEqual(missing('这篇论文指出 Km 是 5。', tools=['web_search']), '')
+        self.assertEqual(missing('这篇论文指出 Km 是 5。', earlier=guard.evidence_of('web_search')), '')
+        self.assertEqual(missing('根据教材，Km 是 5。', tools=['web_search']), MATERIAL)
+
+    def test_a_file_written_earlier_can_be_described(self):
+        self.assertEqual(missing('笔记里介绍了三点。'), MATERIAL)
+        self.assertEqual(missing('笔记里介绍了三点。', earlier=guard.evidence_of('write')), '')
+        self.assertEqual(missing('笔记里介绍了三点。', earlier=guard.evidence_of('todo_write')), MATERIAL)
 
     def test_japanese_answers_are_not_read_as_chinese_claims(self):
         self.assertEqual(missing('資料によると、根拠を確認しました。検索結果は次のとおりです。'), '')
@@ -297,9 +321,9 @@ class Classroom(unittest.TestCase):
     def test_tools(self):
         self.assertIn(MATERIAL, guard.evidence_of('extract_material'))
         self.assertIn(WEB, guard.evidence_of('fetch_url'))
-        self.assertEqual(guard.evidence_of('wb_read'), {ANY})
+        self.assertEqual(guard.evidence_of('wb_read'), {ANY, guard.TOOL})
         for tool in ('call_agent', 'wb_draw_text', 'generate_scene', 'create_stage', 'patch_scene', 'read_skill'):
-            self.assertEqual(guard.evidence_of(tool), frozenset(), tool)
+            self.assertFalse(guard.evidence_of(tool) & {ANY, MATERIAL, WEB, RAN}, tool)
 
     def test_note(self):
         self.assertIn('未经查证', guard.classroom_note(self.CLAIM, []))
@@ -309,6 +333,8 @@ class Classroom(unittest.TestCase):
         self.assertEqual(guard.classroom_note('根据教材，Km 等于 5。', [], earlier_tools=['read_scene']), '')
         self.assertNotIn('未经查证', guard.classroom_note('I have verified this.', []))
         self.assertTrue(guard.classroom_note('I have verified this.', []))
+        self.assertEqual(guard.classroom_note('课件已生成，课件第 3 页介绍了米氏方程。', ['generate_scene']), '')
+        self.assertTrue(guard.classroom_note('教材第 3 页介绍了米氏方程。', ['generate_scene']))
         self.assertEqual(guard.classroom_note('同学们好，今天学习酶动力学。', []), '')
 
 

@@ -40,6 +40,8 @@ OTHER = "other"
 MAX_TRANSIENT_RETRIES = 2
 #: Base backoff per transient retry, seconds. A small jitter is added.
 TRANSIENT_BACKOFF = (1.0, 2.5)
+#: Providers count requests per minute, so a refused rate needs longer pauses.
+RATE_LIMIT_BACKOFF = (8.0, 25.0)
 #: A rejected request is repaired and retried exactly once.
 MAX_REPAIR_RETRIES = 1
 #: Hard ceiling on capability attempts for one turn.
@@ -96,6 +98,9 @@ _AUTH_CODES = frozenset(
         "account_sign_in_required",
         "provider_auth_required",
         "authentication_error",
+        # The Host's names for a refused key or a missing sign-in.
+        "auth",
+        "invalid_credential",
     }
 )
 _QUOTA_CODES = frozenset({"insufficient_quota", "insufficient_balance", "billing_hard_limit_reached"})
@@ -110,7 +115,10 @@ _AUTH_MARKERS = (
     "api key is invalid",
     "unauthorized",
     "authentication_error",
+    "invalid x-api-key",
     "signed out",
+    # integration/model_failures.py; the Host passes on only its message.
+    "account needs authorization",
 )
 _QUOTA_MARKERS = (
     "insufficient quota",
@@ -122,6 +130,7 @@ _QUOTA_MARKERS = (
     "exceeded your current quota",
     "billing",
     "余额不足",
+    "a usage limit for this account",
 )
 _STRONG_REJECT_MARKERS = (
     "invalid_request",
@@ -151,6 +160,7 @@ _STRONG_REJECT_MARKERS = (
     "unsupported parameter",
     "extra inputs are not permitted",
     "unsupported value",
+    "could not accept this request",
 )
 _TRANSIENT_MARKERS = (
     "timeout",
@@ -189,6 +199,13 @@ _TRANSIENT_MARKERS = (
     "try again",
     "network",
     "unable to reach",
+)
+_RATE_LIMIT_MARKERS = (
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    # integration/model_failures.py
+    "the model service is busy",
 )
 _TRANSIENT_TYPE_MARKERS = (
     "timeout",
@@ -367,8 +384,21 @@ class RecoveryBudget:
     other_retries: int = 0
 
 
-def backoff_delay(retry_index: int, *, rand: random.Random | None = None) -> float:
-    base = TRANSIENT_BACKOFF[min(retry_index, len(TRANSIENT_BACKOFF) - 1)]
+def is_rate_limited(*, text: str = "", code: str = "") -> bool:
+    """Whether the provider refused the request rate, not the request itself."""
+    words = (text or "").lower()
+    return (
+        (code or "").strip().lower() == "rate_limit"
+        or status_from_text(words) == 429
+        or any(marker in words for marker in _RATE_LIMIT_MARKERS)
+    )
+
+
+def backoff_delay(
+    retry_index: int, *, rand: random.Random | None = None, rate_limited: bool = False
+) -> float:
+    delays = RATE_LIMIT_BACKOFF if rate_limited else TRANSIENT_BACKOFF
+    base = delays[min(retry_index, len(delays) - 1)]
     jitter = (rand or random).uniform(0.0, 0.25 * base)
     return round(base + jitter, 3)
 
@@ -380,6 +410,7 @@ def plan_recovery(
     visible_output: bool,
     side_effects: bool,
     resumable: bool,
+    rate_limited: bool = False,
 ) -> RecoveryPlan | None:
     """Decide whether one failed attempt is retried inside the same turn.
 
@@ -396,7 +427,8 @@ def plan_recovery(
     if not resumable and (visible_output or side_effects):
         return None
     if kind == TRANSIENT and budget.transient_retries < MAX_TRANSIENT_RETRIES:
-        return RecoveryPlan(delay=backoff_delay(budget.transient_retries), reason="transient")
+        delay = backoff_delay(budget.transient_retries, rate_limited=rate_limited)
+        return RecoveryPlan(delay=delay, reason="transient")
     if kind == REJECTED and budget.repair_retries < MAX_REPAIR_RETRIES:
         return RecoveryPlan(delay=0.3, repair=True, reason="rejected")
     if kind == OTHER and resumable and budget.other_retries < 1:
@@ -443,9 +475,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "ja": "今回は回答を完成できませんでした。質問は保存されています。「再試行」でもう一度お試しください。",
     },
     "auth": {
-        "en": "The model account needs to be connected again. Reconnect it in model settings, then press Retry; your question is saved.",
-        "zh": "模型账号需要重新连接。请在模型设置中重新连接后点「重试」，你的问题已经保存。",
-        "ja": "モデルのアカウントを再接続する必要があります。モデル設定で再接続してから「再試行」を押してください。質問は保存されています。",
+        "en": "The model account or API key was not accepted. Reconnect the account or check the key in model settings, then press Retry; your question is saved.",
+        "zh": "模型账号或 API 密钥没有通过验证。请在模型设置中重新连接账号或检查密钥，然后点「重试」；你的问题已经保存。",
+        "ja": "モデルのアカウントまたは API キーが認証されませんでした。モデル設定でアカウントを再接続するかキーを確認してから「再試行」を押してください。質問は保存されています。",
     },
     "quota": {
         "en": "The model service has reached its usage limit for now. Your question is saved; check the account or press Retry a little later.",
@@ -478,6 +510,8 @@ FINISH_REJECTED = "capability_finish_rejected"
 SURFACE_TOOL_UNAVAILABLE = "surface_tool_unavailable"
 HARNESS_UNAVAILABLE = "harness_unavailable"
 INPUT_REQUIRED = "input_required"
+CONTENT_TOO_LONG = "content_too_long"
+MODEL_NOT_FOUND = "model_not_found"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -490,6 +524,10 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     HARNESS_UNAVAILABLE: True,
     # Resending an empty request cannot succeed; the learner types something.
     INPUT_REQUIRED: False,
+    # The Host already shortened the conversation; the message itself is too long.
+    CONTENT_TOO_LONG: False,
+    # The learner corrects the model settings, then retries the same question.
+    MODEL_NOT_FOUND: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -508,6 +546,9 @@ _CAUSE_ALIASES: dict[str, str] = {
     "execution_task_stalled": HARNESS_UNAVAILABLE,
     "harness_input_required": INPUT_REQUIRED,
     INPUT_REQUIRED: INPUT_REQUIRED,
+    CONTENT_TOO_LONG: CONTENT_TOO_LONG,
+    "context_window_exceeded": CONTENT_TOO_LONG,
+    MODEL_NOT_FOUND: MODEL_NOT_FOUND,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -547,6 +588,16 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "Type a question or attach a readable file, then send it.",
         "zh": "请输入问题或附上一个可以读取的文件，然后再发送。",
         "ja": "質問を入力するか、読み取れるファイルを添付してから送信してください。",
+    },
+    CONTENT_TOO_LONG: {
+        "en": "This is more text than the current model can read at once. Send it in smaller parts, attach it as a file, or choose a model with a larger context; your question and conversation are kept.",
+        "zh": "这次的内容超过了当前模型一次能读的长度。请分成几段发送、作为文件附上，或者换一个上下文更长的模型；你的问题和聊天记录都还在。",
+        "ja": "現在のモデルが一度に読める長さを超えています。分けて送るか、ファイルとして添付するか、より長い文脈に対応したモデルを選んでください。質問と会話は残っています。",
+    },
+    MODEL_NOT_FOUND: {
+        "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
+        "zh": "服务商那边找不到所选的模型。请在模型设置中检查模型名称和接口地址，或换一个模型，然后点「重试」；你的问题已经保存。",
+        "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
@@ -591,7 +642,14 @@ def is_learner_safe(text: Any) -> bool:
     return isinstance(text, str) and text in _LEARNER_SAFE
 
 
-def failure_code_for(kind: str) -> str:
+def failure_code_for(kind: str, code: str = "") -> str:
+    """The code a client gets: ``code`` as reported, else the one of ``kind``.
+
+    Every layer names a refused key or an empty account in its own way. The
+    learner has to act on these two, so clients always get the same code.
+    """
+    if code and kind not in (AUTH, QUOTA):
+        return code
     return _FAILURE_CODES.get(kind, "internal_error")
 
 
@@ -687,7 +745,7 @@ def public_failure(
             **({"partial_response": True} if partial else {}),
         }
     return {
-        "error_code": code or failure_code_for(kind),
+        "error_code": failure_code_for(kind, code),
         "retryable": True,
         "message": learner_message(kind, language, partial=partial),
         **({"partial_response": True} if partial else {}),
@@ -824,8 +882,9 @@ def sanitize_terminal_error(
         if not is_learner_safe(text):
             kind = kind_of_terminal(meta.get("error_code"), text)
             text = learner_message(kind, language, partial=partial)
-            if not meta.get("error_code"):
-                meta["error_code"] = failure_code_for(kind if kind != "shutdown" else OTHER)
+            meta["error_code"] = failure_code_for(
+                kind if kind != "shutdown" else OTHER, str(meta.get("error_code") or "")
+            )
             changed = True
         retryable = terminal_retryable(meta.get("error_code"))
     if meta.get("retryable") is not retryable:
@@ -869,6 +928,21 @@ _OPTIONAL_PARAMS = (
     "user",
 )
 _REASONING_PARAMS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
+_MISSING_MODEL = re.compile(
+    r"\bmodel\b[^\n]{0,160}?\b(?:not exist|not found|not available)\b|not found the model|模型不存在",
+    re.IGNORECASE,
+)
+
+
+def is_missing_model(text: str) -> bool:
+    """Whether a provider says that it does not know the model name."""
+    return bool(_MISSING_MODEL.search(text or ""))
+
+
+def is_oversized_request(text: str) -> bool:
+    """Whether a rejection says that the text itself is too long for the model."""
+    hints = request_hints(text)
+    return "context" in hints and "image" not in hints
 
 
 def request_hints(text: str) -> set[str]:

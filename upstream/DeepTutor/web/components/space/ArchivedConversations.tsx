@@ -69,6 +69,7 @@ export default function ArchivedConversations({
     const busy = restoringId === session.session_id;
     return (
       <div
+        data-anim="fold"
         key={session.session_id}
         className="flex items-center justify-between gap-4 border-t border-[var(--border)]/50 py-2.5 first:border-t-0"
       >

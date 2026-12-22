@@ -171,7 +171,7 @@ def status():
         manifest, _ = read_native_frontend(NATIVE_FRONTEND_MANIFEST)
         result.update(frontend_mode="native-source", native_build_id=manifest["build_id"])
     else:
-        result["frontend_mode"] = "official-wheel"
+        result["frontend_mode"] = "missing"
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if any(c["address"] != "127.0.0.1" for c in listeners):
         raise SystemExit("Unexpected non-loopback listener. Stop the competition services.")
@@ -193,14 +193,14 @@ def start(*, coordinated=False):
         with socket.socket() as sock:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 raise SystemExit(f"Port {port} belongs to another process; not replacing it.")
-    enabled = initialize()
+    initialize()
     backend_code = ('import sys,runpy; sys.path.insert(0, ' + repr(str(ROOT / "scripts")) + '); '
                     'runpy.run_path(' + repr(str(ROOT / "scripts" / "deeptutor_backend.py")) + ', run_name="__main__")')
     commands = []
     if "backend" not in retained:
         commands.append(("backend", [sys.executable, "-I", "-B", "-c", backend_code], HOME))
     if "frontend" not in retained:
-        frontend = resolve_frontend(enabled)
+        frontend = resolve_frontend()
         commands.append(("frontend", frontend.command, frontend.cwd))
     processes = list(retained.values())
     for name, command, cwd in commands:
@@ -235,14 +235,15 @@ def read_native_frontend(manifest_path):
     return manifest, root
 
 
-def resolve_frontend(enabled):
-    from deeptutor.runtime.launcher import FrontendRuntime, _resolve_frontend
-    if NATIVE_FRONTEND_MANIFEST.exists():
-        _, root = read_native_frontend(NATIVE_FRONTEND_MANIFEST)
-        # Native auth status is fetched by the browser at runtime; the Next
-        # proxy prefers DEEPTUTOR_AUTH_ENABLED exported by initialize().
-        return FrontendRuntime("native-source", [str(NODE / "node.exe"), str(root / "server.js")], root)
-    return _resolve_frontend(HOME, 3792, api_base=API, auth_enabled=enabled, dev=False)
+def resolve_frontend():
+    if not NATIVE_FRONTEND_MANIFEST.exists():
+        # The stock DeepTutor screens are not DeepSteam's and are not shipped (ADR 0027).
+        raise RuntimeError("DeepSteam's screens are missing. Repair or reinstall DeepSteam.")
+    from deeptutor.runtime.launcher import FrontendRuntime
+    _, root = read_native_frontend(NATIVE_FRONTEND_MANIFEST)
+    # Native auth status is fetched by the browser at runtime; the Next
+    # proxy prefers DEEPTUTOR_AUTH_ENABLED exported by initialize().
+    return FrontendRuntime("native-source", [str(NODE / "node.exe"), str(root / "server.js")], root)
 
 
 @serialized(lambda: (STORAGE, STATE.with_suffix(".lock")))
@@ -302,8 +303,7 @@ def activate_native_frontend(manifest_path):
               "new_frontend_command": [str(NODE / "node.exe"), str(new_root / "server.js")],
               "backend_before": backend_before,
               "backend_after": [p for p in state["processes"] if p["name"] == "backend"],
-              "backend_process_preserved": all(owned_process(p) is not None for p in backend_before),
-              "original_wheel_frontend_retained": True}
+              "backend_process_preserved": all(owned_process(p) is not None for p in backend_before)}
     (ROOT / "reports" / "native-ui-runtime-activation.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return status()
 

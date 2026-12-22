@@ -23,9 +23,8 @@ export function toolAvailabilityCopy(
   if (reason === "search_provider_not_configured") {
     return language === "zh"
       ? {
-          badge: "Not configured",
-          detail:
-            "Choose a provider in Search settings first. DuckDuckGo needs no API key.",
+          badge: "未配置",
+          detail: "请先在搜索设置中选择提供商。DuckDuckGo 无需 API 密钥。",
           href: "/settings#search",
         }
       : {
@@ -38,9 +37,8 @@ export function toolAvailabilityCopy(
   if (reason === "search_credentials_missing") {
     return language === "zh"
       ? {
-          badge: "Credentials missing",
-          detail:
-            "The selected search provider needs credentials. Check Search settings.",
+          badge: "缺少凭证",
+          detail: "当前搜索提供商缺少所需凭证，请检查搜索设置。",
           href: "/settings#search",
         }
       : {
@@ -51,10 +49,7 @@ export function toolAvailabilityCopy(
         };
   }
   return language === "zh"
-    ? {
-        badge: "Unavailable",
-        detail: "This tool's runtime service is unavailable.",
-      }
+    ? { badge: "暂不可用", detail: "该工具的运行服务当前不可用。" }
     : {
         badge: "Unavailable",
         detail: "This tool's runtime service is unavailable.",

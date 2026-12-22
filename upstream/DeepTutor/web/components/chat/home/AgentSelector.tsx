@@ -117,10 +117,11 @@ export default function AgentSelector({
 
       {open && (
         <div
+          data-anim="pop"
           className={
             embedded
               ? "w-full"
-              : `dt-popup-up absolute right-0 z-50 ${menuPlacementClass} w-[min(280px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`
+              : `absolute right-0 z-50 ${menuPlacementClass} w-[min(280px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`
           }
         >
           {embedded && (

@@ -124,9 +124,10 @@ def _squeezed(value: str) -> str:
 def _mentioned_labels(text: str, labels: Iterable[str]) -> list[str]:
     """Labels named in *text* as standalone tokens, not inside another word.
 
-    Unicode word boundaries vary across scripts. The guard is therefore
-    "not glued to another Latin letter or digit", which accepts ``pick C`` / ``answer C`` /
-    ``C.`` and rejects the ``C`` inside ``ABC``.
+    ``\\b`` is useless here: Chinese is word-character too, so ``"选C"`` has no
+    word boundary before the ``C``. The guard is therefore "not glued to
+    another latin letter or digit", which accepts ``选C`` / ``答案是 C`` /
+    ``C。`` and rejects the ``C`` inside ``ABC``.
     """
     return [
         label
@@ -135,11 +136,43 @@ def _mentioned_labels(text: str, labels: Iterable[str]) -> list[str]:
     ]
 
 
+_PICK_WORDS = (
+    r"(?:\b(?:answer(?:\s+is)?|choose|pick|select|think(?:\s+it(?:'s|\s+is))?|go\s+with)"
+    r"\s*(?:option\s*)?|(?:答案(?:是|为)?|我?选(?:择)?|应该是|我觉得是)\s*)"
+)
+
+
+def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
+    """Labels the learner says they pick, clause by clause.
+
+    Ruling an option out ("不选 C", "I wouldn't pick C") is the opposite of
+    choosing it, so a clause that says no picks nothing.
+    """
+    clauses = [
+        clause
+        for clause in re.split(r"[，。,.；;!！\n]|但是?|\bbut\b", text, flags=re.IGNORECASE)
+        if not re.search(
+            r"(?:不|没|别)[^选]{0,4}选|"
+            r"(?:n't|\bnot|\bnever)\s+(?:\w+\s+)?(?:choose|pick|select|go\s+with)\b",
+            clause,
+            re.IGNORECASE,
+        )
+    ]
+    return [
+        label
+        for label in labels
+        if any(
+            re.search(rf"{_PICK_WORDS}{re.escape(label)}(?![0-9A-Za-z])", clause, re.IGNORECASE)
+            for clause in clauses
+        )
+    ]
+
+
 def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     """Resolve a learner submission to the option label it picked, or ``""``.
 
     A learner typing into the composer instead of tapping the card writes
-    ``"pick C"``, ``"answer C"`` or the option body itself — none of which the
+    ``"选C"``, ``"答案是 C"`` or the option body itself — none of which the
     label-only comparison could read, so a correct answer was graded wrong.
     Every form that identifies exactly ONE option is accepted; anything
     ambiguous (two labels named, a body fragment matching several) resolves to
@@ -162,6 +195,9 @@ def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     if len(exact) == 1:
         return exact[0]
     mentioned = _mentioned_labels(candidate, options)
+    if len(mentioned) > 1:
+        # "Ruling out A, I pick B" names two options and still picks one.
+        mentioned = _picked_labels(candidate, mentioned)
     return mentioned[0] if len(mentioned) == 1 else ""
 
 
@@ -189,21 +225,37 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
     if _squeezed(candidate) == _squeezed(option_map[resolved]):
         return True
 
+    # The label and the reason for it: "B, because it makes protein". The reason
+    # may hold words such as "how", so this comes before the question check.
+    if "?" not in candidate and "？" not in candidate and re.match(
+        rf"{re.escape(resolved)}\s*[,，:：、]?\s*(?:因为|because\b|since\b)",
+        candidate,
+        re.IGNORECASE,
+    ):
+        return True
+
     # Merely mentioning one label is not an answer. In particular, questions
     # such as "why is B wrong?" used to resolve to B and freeze the gate.
     if re.search(
-        r"[?\uff1f]|\b(?:why|what|how|can|could|would|explain)\b",
+        r"[?？]|\b(?:why|what|how|can|could|would|explain)\b|"
+        r"(?:为什么|为何|怎么|如何|什么|解释一下|请解释)",
         candidate,
         re.IGNORECASE,
     ):
         return False
+    return _picked_labels(candidate, [resolved]) == [resolved]
 
-    label = re.escape(resolved)
-    return bool(
-        re.search(
-            rf"(?:\b(?:answer(?:\s+is)?|choose|pick|select|"
-            rf"think(?:\s+it(?:'s|\s+is))?|go\s+with)\s*(?:option\s*)?{label}\b)",
-            candidate,
+
+def is_typed_choice(message: str, options: dict[str, str]) -> bool:
+    """Whether a composer message picks one option rather than discussing it."""
+    if is_readable_choice_answer(message, options):
+        return True
+    label = resolve_choice_submission(message, options)
+    return bool(label) and bool(
+        re.fullmatch(
+            rf"\s*(?:我|那|应该|觉得|认为|答案|正确|是|就|选项?|选择|的|为|[:：,，\s])*{re.escape(label)}"
+            r"(?:选项|吧|啊|呢|了|项|[。.!！\s])*",
+            message,
             re.IGNORECASE,
         )
     )
@@ -271,6 +323,7 @@ __all__ = [
     "PublicPendingQuestion",
     "has_option_bodies",
     "is_readable_choice_answer",
+    "is_typed_choice",
     "option_label_intent",
     "parse_options",
     "positional_label",

@@ -15,7 +15,14 @@ from typing import Any
 
 import json_repair
 
-from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
+from deeptutor.services.llm.provider_core.base import (
+    STREAM_IDLE_TIMEOUT_S,
+    LLMProvider,
+    LLMResponse,
+    ToolCallRequest,
+    is_delta_event,
+    until_silent,
+)
 from deeptutor.services.provider_registry import ANTHROPIC_EFFORT_BASED_FAMILIES
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
@@ -562,7 +569,6 @@ class AnthropicProvider(LLMProvider):
         for key in ("response_format", "seed", "logit_bias", "stream", "stream_options"):
             extra_kwargs.pop(key, None)
         kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
-        idle_timeout_s = 90
         try:
             async with self._client.messages.stream(**kwargs) as stream:
                 if on_content_delta or on_reasoning_delta:
@@ -572,15 +578,7 @@ class AnthropicProvider(LLMProvider):
                     # reasoning — the part a reader most wants to watch arrive —
                     # was silently dropped, and ``on_reasoning_delta`` went
                     # unused despite being accepted.
-                    stream_iter = stream.__aiter__()
-                    while True:
-                        try:
-                            event = await asyncio.wait_for(
-                                stream_iter.__anext__(),
-                                timeout=idle_timeout_s,
-                            )
-                        except StopAsyncIteration:
-                            break
+                    async for event in until_silent(stream, is_delta_event):
                         if getattr(event, "type", "") != "content_block_delta":
                             continue
                         delta = getattr(event, "delta", None)
@@ -595,12 +593,12 @@ class AnthropicProvider(LLMProvider):
                                 await on_reasoning_delta(thinking)
                 response = await asyncio.wait_for(
                     stream.get_final_message(),
-                    timeout=idle_timeout_s,
+                    timeout=STREAM_IDLE_TIMEOUT_S,
                 )
             return self._parse_response(response)
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling LLM: stream stalled for more than {idle_timeout_s} seconds",
+                content="Error calling LLM: stream stalled",
                 finish_reason="error",
             )
         except Exception as e:

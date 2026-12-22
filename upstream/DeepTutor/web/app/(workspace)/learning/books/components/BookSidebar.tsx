@@ -223,7 +223,7 @@ export default function BookSidebar({
                 : t("Rebuild book")}
           </button>
           {confirmRebuild && !rebuilding && (
-            <p className="px-1 text-[10px] leading-snug text-[var(--muted-foreground)]">
+            <p data-anim="fold" className="px-1 text-[10px] leading-snug text-[var(--muted-foreground)]">
               {t(
                 "Replaces every generated chapter and clears your reading progress, bookmarks, notes and edits.",
               )}

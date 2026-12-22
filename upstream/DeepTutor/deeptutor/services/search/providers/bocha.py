@@ -1,4 +1,4 @@
-"""Bocha (Bocha) search provider.
+"""Bocha (博查) search provider.
 
 API: https://api.bochaai.com/v1/web-search
 
@@ -26,7 +26,7 @@ _FRESHNESS = {"noLimit", "oneDay", "oneWeek", "oneMonth", "oneYear"}
 class BochaProvider(BaseSearchProvider):
     """Bocha web search provider."""
 
-    description = "China-hosted SERP for AI apps (Bocha)"
+    description = "China-hosted SERP for AI apps (博查)"
     BASE_URL = "https://api.bochaai.com/v1/web-search"
     API_KEY_ENV_VARS = ("BOCHA_API_KEY", "SEARCH_API_KEY")
 

@@ -517,7 +517,7 @@
    "name": "jimeng",
    "display_name": "Jimeng / Dreamina CLI",
    "version": "latest",
-   "description": "Official ByteDance AI image and video generation CLI — text-to-image, text-to-video, image-to-video, digital human, and intelligent canvas; domestic brand is Jimeng (Jimeng), international brand is Dreamina",
+   "description": "Official ByteDance AI image and video generation CLI — text-to-image, text-to-video, image-to-video, digital human, and intelligent canvas; domestic brand is Jimeng (即梦), international brand is Dreamina",
    "requires": "Jimeng / Dreamina account and API key",
    "homepage": "https://jimeng.jianying.com/",
    "install_cmd": "curl -s https://jimeng.jianying.com/cli | bash",

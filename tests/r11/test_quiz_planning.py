@@ -131,7 +131,7 @@ class QuizPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(later['max_tokens'],6000)
         self.assertNotIn('reasoning_effort',later)
         self.assertIn('SOURCE_MARKER_73',json.dumps(later['messages']))
-        self.assertIn('honour that request',later['messages'][0]['content'])
+        self.assertIn('以用户当次的要求为准',later['messages'][0]['content'])
         self.assertIn('Please keep questions and explanations in Chinese.',json.dumps(later['messages']))
 
 class QuizReadingTests(unittest.IsolatedAsyncioTestCase):

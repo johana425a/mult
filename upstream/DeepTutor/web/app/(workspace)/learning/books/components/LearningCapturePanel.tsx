@@ -126,6 +126,7 @@ export default function LearningCapturePanel({
             const canReview = reviewableStatuses.has(capture.status);
             return (
               <article
+                data-anim="fold"
                 key={capture.id}
                 className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-2"
               >

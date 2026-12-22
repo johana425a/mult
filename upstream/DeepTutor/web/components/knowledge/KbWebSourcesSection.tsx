@@ -231,7 +231,7 @@ export default function KbWebSourcesSection({
       )}
 
       {showForm && (
-        <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+        <div data-anim="fold" className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
           <label className="block">
             <span className="mb-1 block text-[11px] font-medium text-[var(--muted-foreground)]">
               {t("Documentation URL")}

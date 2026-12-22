@@ -104,7 +104,9 @@ def configure_tokenizer_cache(root: Path | None = None, *, repair: bool = True) 
     a restart; verified evidence is never invented for a corrupt resource.
     """
     cache = ((root or ROOT) / 'runtime' / 'tiktoken-cache').resolve()
-    os.environ['TIKTOKEN_CACHE_DIR'] = str(cache)
+    # On import, LiteLLM points tiktoken at its own folder unless CUSTOM_... is set. Child
+    # processes, which do not have read_local below, would then rewrite program files there.
+    os.environ['TIKTOKEN_CACHE_DIR'] = os.environ['CUSTOM_TIKTOKEN_CACHE_DIR'] = str(cache)
     import tiktoken.load
     original = getattr(tiktoken.load.read_file_cached, '_deepsteam_original', tiktoken.load.read_file_cached)
     known = {url: expected for _, url, expected in TABLES}

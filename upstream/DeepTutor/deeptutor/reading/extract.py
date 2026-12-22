@@ -103,7 +103,7 @@ class Extraction:
 def _media_for_units(
     units: tuple[str, ...], images: tuple[EmbeddedImage, ...]
 ) -> tuple[MediaItem, ...]:
-    """Map ``[Image N]`` markers in unit texts to their image bytes.
+    """Map ``[图片 N]`` markers in unit texts to their image bytes.
 
     A marker names the image it belongs to, so the mapping needs no position
     bookkeeping: scan each unit, look the name up, and pin the image to that
@@ -277,7 +277,7 @@ def _extract_pdf(source: Path) -> Extraction:
 def _pdf_pages_with_image_markers(
     units: tuple[str, ...], source: Path
 ) -> tuple[tuple[str, ...], tuple[MediaItem, ...]]:
-    """Append the page's ``[Image N: name]`` markers to that page's text tail.
+    """Append the page's ``[图片 N: name]`` markers to that page's text tail.
 
     Markers are appended only at the very end of each unit so the character
     offsets of the page's own prose never move — stored per-character

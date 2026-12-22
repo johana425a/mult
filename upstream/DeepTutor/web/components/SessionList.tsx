@@ -3,7 +3,7 @@
 import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
+import { SESSION_TITLE_MAX, sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
 import { normalizeMessageContent, truncateText } from "@/lib/message-content";
 import {
   deriveSessionMark,
@@ -170,6 +170,7 @@ export default function SessionList({
               {isEditing ? (
                 <input
                   value={draftTitle}
+                  maxLength={SESSION_TITLE_MAX}
                   autoFocus
                   onChange={(event) => setDraftTitle(event.target.value)}
                   onBlur={() => void commitEdit()}
@@ -276,6 +277,7 @@ export default function SessionList({
                       {isEditing ? (
                         <input
                           value={draftTitle}
+                          maxLength={SESSION_TITLE_MAX}
                           autoFocus
                           onChange={(event) =>
                             setDraftTitle(event.target.value)

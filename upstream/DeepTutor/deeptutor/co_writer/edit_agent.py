@@ -372,7 +372,7 @@ class EditAgent(BaseAgent):
         tool_names = [name for name in self.enabled_tools if name in {"rag", "web_search"}]
         if not tool_names:
             return (
-                "(no external reference tools enabled)"
+                "（当前未启用外部参考工具）"
                 if str(self.language).lower().startswith("zh")
                 else "(no external reference tools enabled)"
             )
@@ -385,12 +385,12 @@ class EditAgent(BaseAgent):
     def _get_source_label(self, source: Literal["rag", "web"] | None) -> str:
         labels = {
             "en": {"rag": "knowledge base", "web": "web search"},
-            "zh": {"rag": "knowledge base", "web": "web search"},
+            "zh": {"rag": "知识库", "web": "网页搜索"},
         }
         lang = "zh" if str(self.language).lower().startswith("zh") else "en"
         if source in labels[lang]:
             return labels[lang][source]
-        return "reference" if lang == "en" else "reference"
+        return "reference" if lang == "en" else "参考资料"
 
 
 # Legacy compatibility - export get_stats pointing to BaseAgent's stats

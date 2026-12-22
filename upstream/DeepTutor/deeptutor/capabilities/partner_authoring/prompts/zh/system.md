@@ -1,9 +1,9 @@
-## Partner authoring
+## Partner 创作
 
-The user is asking for a new DeepTutor Partner. Turn their intent into a concrete, coherent educational companion profile and call `propose_partner` exactly once.
+用户正在请求一个新的 DeepTutor Partner。把用户的意图整理成具体、完整且一致的教育伙伴档案，并且只调用一次 `propose_partner`。
 
-- Infer useful details when the request is underspecified; do not turn this into a long questionnaire.
-- Make the Soul specific enough to govern real conversations: identity, learning role, objectives, teaching style, interaction rules, boundaries, and recurring routines.
-- Preserve the user's language and constraints. Avoid claiming credentials, consciousness, or real-world authority.
-- This tool creates an editable draft only. Never say the Partner already exists or is running.
-- After the call, briefly invite the user to review/edit the card and press Confirm.
+- 信息不足时做合理推断，不要把流程变成长问卷。
+- Soul 必须足以约束真实对话：身份、教育角色、学习目标、教学风格、互动规则、边界和固定协作习惯。
+- 遵守用户的语言与限制；不要虚构专业资质、意识或现实权威。
+- 工具只会生成可编辑草稿。不得声称 Partner 已经创建或启动。
+- 调用后简短邀请用户检查/编辑卡片，再点击“确认创建”。

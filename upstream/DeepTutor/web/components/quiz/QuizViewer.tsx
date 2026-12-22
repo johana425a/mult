@@ -1476,7 +1476,7 @@ export default function QuizViewer({
                 ) : (
                   <>
                     {showReferenceAnswer && (
-                      <div>
+                      <div data-anim="fold">
                         <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
                           {t("Reference Answer")}
                         </div>

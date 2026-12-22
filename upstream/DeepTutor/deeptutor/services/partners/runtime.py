@@ -67,7 +67,7 @@ _TOOL_HINT_MAX_CHARS = 120
 # Channels that post the "thinking…" notice and retract it when the answer
 # starts arriving. Opt-in: a channel that cannot retract would leave it behind.
 _THINKING_NOTICE_CHANNELS = frozenset({"feishu"})
-_THINKING_NOTICES = {"zh": "🤔 Thinking…", "en": "🤔 Thinking…"}
+_THINKING_NOTICES = {"zh": "🤔 正在思考…", "en": "🤔 Thinking…"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -735,6 +735,8 @@ class PartnerRunner:
             # NOTE: no ``wait_for_user_reply`` — an ask_user pause makes
             # the pending question the turn's reply (IM semantics).
         }
+        if options.conversation_history is None:
+            metadata["_learner_messages"] = store.learner_messages(session_key)
         channel_meta: dict[str, Any] = {}
         for key, value in (msg.metadata or {}).items():
             key_text = str(key)

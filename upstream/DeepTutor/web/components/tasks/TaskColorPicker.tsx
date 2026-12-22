@@ -112,11 +112,12 @@ function ColorPanel({
 
   return (
     <div
+      data-anim="pop"
       ref={dialogRef}
       role="dialog"
       aria-label={t('tasks.colors')}
       style={{ boxShadow: 'var(--shadow-raised)' }}
-      className="ds-menu-down absolute left-0 top-full z-50 mt-2 w-[min(320px,calc(100vw-48px))] overflow-hidden rounded-2xl border border-border/70 bg-popover text-foreground backdrop-blur-xl md:left-auto md:right-0"
+      className="absolute left-0 top-full z-50 mt-2 w-[min(320px,calc(100vw-48px))] overflow-hidden rounded-2xl border border-border/70 bg-popover text-foreground backdrop-blur-xl md:left-auto md:right-0"
     >
       <div className="flex items-center justify-between px-4 pb-3 pt-4">
         <h2 className="text-[13px] font-semibold">{t('tasks.colors')}</h2>
@@ -134,7 +135,8 @@ function ColorPanel({
         <div
           role="group"
           aria-label={t('tasks.status')}
-          className="flex gap-1 rounded-xl bg-muted/65 p-1"
+          data-slide="fill"
+          className="flex gap-1 rounded-xl bg-muted/65 p-1 [--slide-bg:var(--card)] [--slide-radius:0.5rem] [--slide-shadow:var(--ds-elev-1)]"
         >
           {statuses.map(key => (
             <button

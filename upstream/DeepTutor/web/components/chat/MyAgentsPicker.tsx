@@ -449,7 +449,7 @@ export default function MyAgentsPicker({
                       </div>
 
                       {isOpen && (
-                        <div className="divide-y divide-[var(--border)]">
+                        <div data-anim="fold" className="divide-y divide-[var(--border)]">
                           {group.rows.map((row) => {
                             const selected = selectedIds.includes(row.id);
                             return (
