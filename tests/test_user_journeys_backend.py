@@ -901,6 +901,24 @@ class StopAndRegenerateTests(JourneyCase):
         await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的，我们继续。")
         self.assertEqual([None], await shown())
 
+    async def test_a_conversation_without_a_complete_answer_can_be_told_apart(self):
+        store = self.app.store
+        # The title is written after the first complete answer only.
+        await store.update_session_title("s", "New conversation")
+        self.cap.script(hang("部分"))
+        turn = await self.app.send("线粒体有什么用？")
+        await self.streamed(turn["id"], "部分")
+        await self.app.service.cancel_turn(turn["id"])
+        await self.app.settle(turn["id"])
+        for sessions in (
+            await store.list_sessions(),
+            await store.get_session_summaries(["s"]),
+            (await store.search_sessions("线粒体"))["sessions"],
+        ):
+            self.assertEqual(["线粒体有什么用？"], [row["first_message"] for row in sessions])
+        await store.update_session_title("s", "线粒体")
+        self.assertEqual([""], [row["first_message"] for row in await store.list_sessions()])
+
     async def test_stop_twice_and_stop_after_finish_are_harmless(self):
         self.cap.script(hang("开始"))
         turn = await self.app.send("问题")

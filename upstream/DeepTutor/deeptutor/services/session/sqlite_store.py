@@ -3184,6 +3184,18 @@ class SQLiteSessionStore:
     ) -> list[dict[str, Any]]:
         return await self._run(self._get_messages_for_context_sync, session_id, leaf_message_id)
 
+    # What an unnamed conversation is about. The title is written after the
+    # first complete answer, which a stopped, failed or waiting one never gave.
+    _FIRST_MESSAGE_SQL = """
+            CASE WHEN TRIM(s.title) IN ('', 'New conversation') THEN COALESCE(
+                (SELECT SUBSTR(TRIM(m3.content), 1, 200) FROM messages m3
+                 WHERE m3.session_id = s.id AND m3.role = 'user'
+                   AND TRIM(COALESCE(m3.content, '')) != ''
+                 ORDER BY m3.id LIMIT 1),
+                ''
+            ) ELSE '' END AS first_message
+    """
+
     # Imported conversations live in the same tables as native chats (so the
     # chat loop can re-open and continue them) but carry an ``imported_`` id
     # prefix. That prefix is the discriminator — it travels with the primary
@@ -3220,7 +3232,8 @@ class SQLiteSessionStore:
                    AND TRIM(COALESCE(m2.content, '')) != ''
                  ORDER BY m2.id DESC LIMIT 1),
                 ''
-            ) AS last_message
+            ) AS last_message,
+    """ + _FIRST_MESSAGE_SQL + """
         FROM sessions s
         LEFT JOIN messages m ON m.session_id = s.id
         {where}
@@ -3408,6 +3421,7 @@ class SQLiteSessionStore:
                          ORDER BY latest.id DESC LIMIT 1),
                         ''
                     ) AS last_message,
+                    {self._FIRST_MESSAGE_SQL},
                     bm.id AS match_message_id,
                     bm.role AS match_role,
                     bm.created_at AS match_created_at,

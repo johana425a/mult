@@ -2,6 +2,7 @@ import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
+import { isPlaceholderSessionTitle } from "@/lib/session-title";
 import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
 import { browserReturnPath, loginHref } from "@/shared/auth/return-url";
 
@@ -142,6 +143,8 @@ export interface SessionSummary {
   updated_at: number;
   message_count: number;
   last_message: string;
+  /** How a conversation without a title begins; empty once it has one. */
+  first_message?: string;
   status?:
     "idle" | "running" | "completed" | "failed" | "cancelled" | "rejected";
   active_turn_id?: string;
@@ -216,6 +219,13 @@ async function expectJson<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** Title a conversation by its first message until it has a title. */
+function nameByFirstMessage<T extends SessionSummary>(session: T): T {
+  const name = isPlaceholderSessionTitle(session.title) &&
+    session.first_message?.trim().replace(/\s+/g, " ").slice(0, 80);
+  return name ? { ...session, title: name } : session;
+}
+
 export async function listSessions(
   limit = 50,
   offset = 0,
@@ -237,7 +247,7 @@ export async function listSessions(
         },
       );
       const data = await expectJson<{ sessions: SessionSummary[] }>(response);
-      return data.sessions ?? [];
+      return (data.sessions ?? []).map(nameByFirstMessage);
     },
     {
       force: options?.force,
@@ -283,7 +293,8 @@ export async function searchSessions(
     cache: "no-store",
     signal,
   });
-  return expectJson<SessionSearchPage>(response);
+  const page = await expectJson<SessionSearchPage>(response);
+  return { ...page, sessions: (page.sessions ?? []).map(nameByFirstMessage) };
 }
 
 /** Fetch every full-text search hit in bounded pages for the history console. */
