@@ -1,5 +1,6 @@
 /** Durable display/archive overlays. Never deletes an official workspace or session. */
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { writeStateFile } from './state_files.mjs';
 import { join, normalize } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -39,9 +40,7 @@ export async function createWorkspaceManagement(profile) {
     const run = queue.then(async () => {
       const next = clone(state); const result = change(next);
       await mkdir(profile, { recursive: true });
-      const temporary = path + '.' + randomUUID() + '.tmp';
-      await writeFile(temporary, JSON.stringify(next), { mode: 0o600 });
-      await rename(temporary, path);
+      await writeStateFile(path, JSON.stringify(next), { mode: 0o600 });
       state = next; return result;
     });
     queue = run.catch(() => {}); return run;

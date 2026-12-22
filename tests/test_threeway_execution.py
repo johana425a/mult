@@ -42,7 +42,8 @@ def portal_routes(host):
         node.decorator_list = []
     bridge = HarnessBridge(None, transport=SimpleNamespace(host=host))
     scope = dict(json=json, re=re, Request=object, HarnessError=HarnessError, urlencode=urlencode,
-                 authenticate_service=Mock(), harness_bridge=lambda: bridge)
+                 authenticate_service=Mock(), harness_bridge=lambda: bridge,
+                 execution_host=host, TASK_BODY_LIMIT=1024 * 1024)
     exec(compile(tree, str(path), 'exec'), scope)
     return SimpleNamespace(**{name: scope[name] for name in names})
 
