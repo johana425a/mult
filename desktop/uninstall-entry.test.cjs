@@ -31,7 +31,7 @@ async function fixture(options = {}) {
       contents.isDestroyed = () => contents.destroyed;
       contents.isLoadingMainFrame = () => false;
       contents.send = () => {}; contents.stop = () => {}; contents.setWindowOpenHandler = () => {};
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return this.destroyed; }

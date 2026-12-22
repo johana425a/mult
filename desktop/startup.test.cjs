@@ -63,7 +63,7 @@ async function desktopFixture(options = {}) {
       contents.send = (...args) => this.sent.push(args);
       contents.setWindowOpenHandler = () => {};
       contents.stop = () => { contents.loading = false; };
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return false; }

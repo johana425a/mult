@@ -44,6 +44,6 @@ export function deriveTitle(text: string, max = 80): string {
 
 /** Last path segment of a working directory, for a compact project label. */
 export function projectLabel(cwd: string): string {
-  const parts = cwd.split("/").filter(Boolean);
+  const parts = cwd.split(/[\\/]/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : cwd || "(unknown)";
 }

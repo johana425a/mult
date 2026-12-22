@@ -838,15 +838,29 @@ function makeWindow() {
     event.preventDefault();
     if (local) void window.loadURL(local);
   });
+  // Electron checks a folder without naming the page's contents, so there the
+  // origin decides. A page may read what the learner picks, never write to it.
+  const mayReadPickedFolder = (contents, from, details) => (!contents || contents === window?.webContents) && isLocalPage(from) && details?.fileAccessType === 'readable';
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
     // User-initiated lesson and video fullscreen is a local display action.
     // Automatic fullscreen and requests from external frames stay denied.
-    if (permission === 'fullscreen') return callback(contents === window?.webContents && isLocalPage(details.requestingUrl || contents.getURL()));
+    // The copy buttons only write text, and only after a click.
+    if (permission === 'fullscreen' || permission === 'clipboard-sanitized-write') return callback(contents === window?.webContents && isLocalPage(details.requestingUrl || contents.getURL()));
+    // Reading a folder the learner has just picked, to import old conversations.
+    if (permission === 'fileSystem') return callback(mayReadPickedFolder(contents, details.requestingUrl || contents.getURL(), details));
     if (contents !== window?.webContents || permission !== 'media' || !isLocalPage(details.requestingUrl || contents.getURL()) || !details.mediaTypes?.length || details.mediaTypes.some(type => type !== 'audio')) return callback(false);
     const words = startupCopy.shellCopy(language);
     void dialog.showMessageBox(window, { type: 'question', title: words.micTitle, message: words.micMessage, detail: words.micDetail, buttons: [words.micDeny, words.micAllow], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
-  window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin) => (permission === 'media' || permission === 'fullscreen') && contents === window?.webContents && isLocalPage(requestingOrigin));
+  window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => permission === 'fileSystem'
+    ? mayReadPickedFolder(contents, requestingOrigin, details)
+    : ['media', 'fullscreen', 'clipboard-sanitized-write'].includes(permission) && contents === window?.webContents && isLocalPage(requestingOrigin));
+  // Chromium refuses a whole user folder. Without an answer the page waits for good.
+  window.webContents.session.on('file-system-access-restricted', (_event, _details, callback) => {
+    const words = startupCopy.shellCopy(language);
+    void dialog.showMessageBox(window, { type: 'info', title: words.folderTitle, message: words.folderTitle, detail: words.folderBody })
+      .then(() => callback('tryAgain')).catch(() => callback('deny'));
+  });
   // Reached when a page objects to being left. Without an answer Electron keeps it.
   window.webContents.on('will-prevent-unload', (event) => {
     if (closing || explicitQuit || !window || window.isDestroyed() || !window.isVisible()

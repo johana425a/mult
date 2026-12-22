@@ -110,8 +110,7 @@ export default function ScopeEditorModal({
       // also backfills agent attribution on already-imported ones.
       const normalized = await parseSessions(agent.source, selectedRefs);
       await importChatHistory(agent.source, normalized, {
-        id: agent.id,
-        name: agent.name,
+        agent: { id: agent.id, name: agent.name },
       });
 
       // Anything this agent owned whose unit is no longer selected is now out

@@ -35,7 +35,7 @@ async function pickerFixture(options = {}) {
       contents.send = () => {};
       contents.stop = () => {};
       contents.setWindowOpenHandler = () => {};
-      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+      contents.session = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} };
       windows.push(this);
     }
     isDestroyed() { return this.destroyed; }

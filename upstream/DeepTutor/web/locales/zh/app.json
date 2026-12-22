@@ -2383,6 +2383,7 @@
   "Already up to date": "已是最新",
   "Refresh failed — try re-adding the agent.": "刷新失败——请尝试重新添加该智能体。",
   "Hidden folders like .claude won't show by default — press ⌘⇧. (Command-Shift-Period) in the picker to reveal them.": "默认不显示 .claude 这类隐藏文件夹——在选择器中按 ⌘⇧.（Command-Shift-句号）即可显示。",
+  "Claude Code and Codex keep their conversations in your user folder, in .claude and .codex. Choose one of these two folders, not the whole user folder.": "Claude Code 和 Codex 的对话保存在你的用户文件夹里的 .claude 和 .codex 中。请选择这两个文件夹之一，不要选择整个用户文件夹。",
   "Select agent conversations": "选择智能体对话",
   "Search conversations by title or last message": "按标题或最后一条消息搜索对话",
   "No imported conversations found.": "未找到导入的对话。",
