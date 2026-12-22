@@ -650,7 +650,9 @@ async def test_skip_question_stays_on_the_same_objective(path_id):
         expected_answer="4",
     )
     skipped = json.loads(
-        (await MasterySkipQuestionTool().execute(_mastery_path_id=path_id)).content
+        (await MasterySkipQuestionTool().execute(
+            _mastery_path_id=path_id, _mastery_card_skip={"question_id": "open"}
+        )).content
     )
     progress = LearningStore().load(path_id)
     assert progress is not None

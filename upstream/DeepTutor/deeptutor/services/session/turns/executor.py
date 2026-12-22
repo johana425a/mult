@@ -1175,6 +1175,7 @@ class TurnExecutor:
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     answer=payload.get("mastery_answer") or {},
+                    session_mode=str(payload.get("mastery_session_mode") or ""),
                 )
                 # And its counterpart: a question the learner declined instead
                 # of answering. Dropped here for the same reason a card answer
@@ -1341,6 +1342,9 @@ class TurnExecutor:
                     # The ruling this turn opened with, when it opened with one.
                     # The tutor reads it as a seed rather than grading again.
                     "mastery_card_grade": mastery_card_grade or {},
+                    # The learner's words alone. ``user_message`` can carry
+                    # attached context, which is not something they said.
+                    "learner_message": raw_user_content,
                     # The question this turn opened by dropping, if it did.
                     "mastery_card_skip": mastery_card_skip or {},
                     # Whether the message is a pick on the open card at all,

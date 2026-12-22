@@ -212,6 +212,21 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
     )
 
 
+def is_typed_choice(message: str, options: dict[str, str]) -> bool:
+    """Whether a composer message picks one option rather than discussing it."""
+    if is_readable_choice_answer(message, options):
+        return True
+    label = resolve_choice_submission(message, options)
+    return bool(label) and bool(
+        re.fullmatch(
+            rf"\s*(?:我|那|应该|觉得|认为|答案|正确|是|就|选项?|选择|的|为|[:：,，\s])*{re.escape(label)}"
+            r"(?:选项|吧|啊|呢|了|项|[。.!！\s])*",
+            message,
+            re.IGNORECASE,
+        )
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PublicPendingOption:
     """One learner-visible option; ``id`` and ``label`` are intentionally stable."""
@@ -274,6 +289,7 @@ __all__ = [
     "PublicPendingQuestion",
     "has_option_bodies",
     "is_readable_choice_answer",
+    "is_typed_choice",
     "option_label_intent",
     "parse_options",
     "positional_label",

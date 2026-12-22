@@ -14,6 +14,7 @@ from deeptutor.learning.control_plane import (
     ACTION_TOOLS,
     STATE_ACTIONS,
     ControlState,
+    awaits_explanation,
     build_state,
 )
 from deeptutor.learning.models import LearningProgress
@@ -84,11 +85,24 @@ def resolve_mastery_policy(
         mode == "review"
         and control.state_id == "assess"
         and getattr(progress, "pending_question", None) is None
+        and not awaits_explanation(progress)
     ):
         # A persisted assess state without a learner answer is stale. Review
         # asked for a question; do not trap the turn on a tool that needs an
         # answer that does not exist.
         actions = ("quiz",)
+    tools = list(tools_for_actions(actions))
+    if mode == "outline":
+        tools += ["mastery_build", "mastery_revise"]
+    else:
+        if progress.pending_question is not None:
+            # The learner may type the answer instead of picking it on the card.
+            tools.append("mastery_grade")
+        if control.state_id == "assess":
+            # Asked for more teaching instead of explaining.
+            tools.append("mastery_explain")
+        # The two honest ways past a stuck objective. Neither gives credit.
+        tools += ["mastery_defer_objective", "mastery_repair_question"]
     return MasteryTurnPolicy(
         state_id=control.state_id,
         mode=control.mode,
@@ -96,7 +110,7 @@ def resolve_mastery_policy(
         objective_name=control.objective_name,
         pending_action=control.pending_action,
         allowed_actions=actions,
-        allowed_tools=tools_for_actions(actions),
+        allowed_tools=tuple(dict.fromkeys(tools)),
         coverage=coverage,
         brief_hash=brief_hash,
         blockers=tuple(control.blockers),
