@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam 里没有自带的语音识别。请在设置的“语音识别”里选择一个服务，或者直接打字。",
     "reading": "正在读取 DeepSteam 当前模型…",
     "unavailable": "暂时无法读取当前连接，请确认桌面服务已启动后重试。",
     "routeAccount": "账号登录",

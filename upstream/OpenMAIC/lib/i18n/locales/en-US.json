@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam has no built-in speech recognition. Choose a service under Speech Recognition in Settings, or type your answer.",
     "reading": "Reading DeepSteam's current model…",
     "unavailable": "The current connection could not be read. Make sure the desktop services are running, then try again.",
     "routeAccount": "Account sign-in",

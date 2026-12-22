@@ -13,6 +13,8 @@
 - 画像を読めないモデルにも「画像も合わせて判定してください」と伝え、画像は送りませんでした。モデルは見ていない画像を評価しました。反対に、画像の読み取りを確認済みの独自接続にも、画像を送りませんでした。
 - 添付した Word、Excel、テキストを読めなかったとき、知っていたのはモデルだけでした。画面には何も表示しないので、ファイルを読まない回答が、読んだ回答と同じに見えました。PDF だけは失敗を表示しましたが、理由は英語のまま折りたたまれ、パスワードが必要なことも分かりませんでした。
 - 長いファイルは、一回の質問に入る文字数（既定で合計 15 万字）で切りました。モデルには伝えましたが、利用者には伝えませんでした。モデルに伝えた全体の文字数も、二回切ると誤っていました。
+- デスクトップアプリは、ページがクリップボードへ直接書き込む権限を断っていました。図のコード、ファイルのリンク、診断情報、接続用のコマンドなどの「コピー」ボタンは、押しても何も起きないか、失敗しました。回答のコピーだけは、別の方法に切り替わって動いていました。
+- 教室の音声入力は、初期設定でブラウザーの音声認識を使います。Electron にはその画面側の機能だけがあり、認識するサービスがないため、いつも「ネットワークエラー」で終わりました。
 
 ## 決定
 
@@ -26,6 +28,8 @@
 | その表示 | `web/components/chat/home/AttachmentProcessingStatus.tsx`、訳は `web/lib/service-message.ts` |
 | 添付できないファイルの案内 | `web/features/chat/controllers/pending-attachments.ts` の `attachmentRejectionText` |
 | 接続画面への移動手段 | `web/features/chat/messages/TurnEndLine.tsx` の `ConnectModelLink` |
+| デスクトップアプリがページに許可すること | `desktop/main.cjs` の `setPermissionRequestHandler` と `setPermissionCheckHandler` |
+| 教室の音声入力の失敗の文 | `upstream/OpenMAIC/lib/hooks/use-audio-recorder.ts` |
 | 履歴を読み込めないときの表示と再試行 | `web/components/sidebar/SessionsNotLoaded.tsx` |
 
 - 会話に属する依頼は、その会話で選んだモデルを使います。小さな依頼用のモデルを設定している場合、ヒントはそれを優先します。選んだモデルが使えないときは、別のモデルに替えません。ヒントは出さず、評価は理由を伝えます。
@@ -36,6 +40,8 @@
 - 履歴を一度も読み込めていないときは、そのことを表示し、5 秒ごとに読み直します。
 - 「ホーム」は「新しい会話」に変えました。空の画面でだけ選択中になり、Ctrl+N でも開きます。
 - 入力欄では、実行中のジョブがあるときだけ件数を表示します。通常のアクセス範囲はアイコンで示し、「コンピューター全体」は常に名前で示します。
+- デスクトップアプリは、アプリのページに、クリップボードへの書き込みだけを許可します。読み取りは許可しません。
+- 教室で音声認識のサービスがないときは、設定の「音声認識」でサービスを選ぶか、文字で入力するように伝えます。
 - 削除の確認は Esc で取り消せます。最初の選択は「キャンセル」です。
 
 ## 確認方法
@@ -43,5 +49,6 @@
 - `tests/test_requests_beside_a_turn.py`：ヒントと評価のモデル、見えない画像。
 - `tests/test_turn_pictures.py`、`tests/test_user_journeys_backend.py`、`web/tests/attachment-processing-status.spec.tsx`、`web/tests/pending-attachments.test.ts`：読めない添付ファイルの理由と表示。
 - `integration/harness/test/workspaces.test.mjs`、`tests/test_turn_recovery.py`、`web/tests/harness-workspace-agent.spec.tsx`、`web/tests/chat-small-annoyances.spec.tsx`、`web/tests/starter-suggestions.spec.tsx`、`web/tests/sidebar-lazy-history.spec.tsx`。
+- `tests/release/test_fullscreen_policy.cjs`、`upstream/OpenMAIC/tests/deepsteam-speech-notice.test.ts`：クリップボードの権限と音声入力の文。クリップボードは、同じ版の Electron（44.7.0、Linux）でも確認しました。
 - 実際の画面で、台本どおりに 503 を返すモデルを使い、表示を確認しました。
 - インストールした Windows 版では確認していません（NOT RUN）。

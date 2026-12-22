@@ -2170,6 +2170,7 @@
     }
   },
   "deepsteam": {
+    "speechNeedsService": "DeepSteam hat keine eingebaute Spracherkennung. Wählen Sie in den Einstellungen unter Spracherkennung einen Dienst oder tippen Sie Ihre Antwort.",
     "reading": "Das aktuelle Modell von DeepSteam wird abgefragt…",
     "unavailable": "Die aktuelle Verbindung konnte nicht gelesen werden. Prüfe, ob die Desktop-Dienste laufen, und versuche es erneut.",
     "routeAccount": "Anmeldung mit Konto",
