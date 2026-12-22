@@ -46,6 +46,15 @@ def _answer_text(events: list[dict[str, Any]]) -> str:
     return "".join(parts)
 
 
+def _answering_model(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """The model the turn announced, stored the way a finished answer stores it."""
+    for event in reversed(events):
+        model = (event.get("metadata") or {}).get("resolved_model")
+        if event.get("source") == "model" and isinstance(model, dict) and model:
+            return {"resolved_model": model}
+    return {}
+
+
 async def _question_id(store: Any, session_id: str, turn_id: str, events: list[dict[str, Any]]) -> Any:
     for event in events:
         if event.get("type") == "session":
@@ -85,7 +94,7 @@ async def save_recovered_answer(store: Any, turn_id: str) -> int | str | None:
             content=text,
             capability=str(turn.get("capability") or ""),
             events=[],
-            metadata={"recovered_partial_answer": True},
+            metadata={"recovered_partial_answer": True, **_answering_model(events)},
             **kwargs,
         )
         link = getattr(store, "link_turn_message", None)
