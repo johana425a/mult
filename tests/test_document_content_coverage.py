@@ -163,6 +163,25 @@ class ContentCoverageTests(unittest.TestCase):
         self.assertEqual(no_ocr["status"], "partial")
         self.assertIn("raster_or_vector_text_unverified", no_ocr["coverage"]["unresolved"])
 
+    def test_ocr_furniture_removal_keeps_distinct_page_text(self):
+        pages = [
+            "Photosynthesis converts light energy into chemical energy.\nThe light reactions occur in the thylakoid membrane.\nChemical Technology",
+            "Cellular respiration releases energy stored in glucose.\nGlycolysis takes place in the cytoplasm of the cell.\nnical Technology",
+            "Enzymes lower the activation energy of reactions.\nTheir active site binds a specific substrate.\nshnology",
+        ]
+        removed = reader.Document.boilerplate_lines(pages)
+        kept = [line for page in pages for line in page.splitlines()
+                if reader.Document.line_key(line) not in removed]
+        # The re-recognized watermark repeats on most pages and is furniture;
+        # sentences that merely share words with other pages are content.
+        self.assertEqual(kept, [line for page in pages for line in page.splitlines()[:2]])
+        # Lines that differ only in their numbers are page-specific.
+        self.assertEqual(reader.Document.boilerplate_lines(["SCANNED PAGE 01", "SCANNED PAGE 02"]), set())
+        self.assertEqual(reader.Document.boilerplate_lines(["Exercise 3.1 answers", "Exercise 3.2 answers"]), set())
+        # A furniture line that is truly repeated is still removed.
+        self.assertEqual(reader.Document.boilerplate_lines(["Lecture Notes\nalpha helix", "Lecture Notes\nbeta sheet"]),
+                         {"lecturenotes"})
+
     def test_visual_only_pdf_retains_page_without_fake_formula_text(self):
         import pymupdf
         document = pymupdf.open()

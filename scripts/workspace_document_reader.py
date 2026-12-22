@@ -732,15 +732,35 @@ class Document:
     def line_key(line: str) -> str:
         return re.sub(r"[^0-9a-z\u3400-\u9fff]+", "", line.lower())
 
+    @staticmethod
+    def shingles(key: str) -> set[str]:
+        return {key[start:start + 5] for start in range(len(key) - 4)}
+
+    @classmethod
+    def same_furniture(cls, first: str, second: str) -> bool:
+        """Whether two recognized ASCII line keys are one re-recognized item."""
+        short, long = sorted((first, second), key=len)
+        short_digits, long_digits = re.sub(r"\D", "", short), re.sub(r"\D", "", long)
+        if short_digits and long_digits and short_digits != long_digits:
+            return False  # "page 01" and "page 02" are page-specific content.
+        if len(short) * 5 < len(long) * 2:
+            return False  # A short word inside a sentence is not that sentence.
+        if short in long:
+            return True
+        own = cls.shingles(short)
+        return bool(own) and len(own & cls.shingles(long)) * 5 >= len(own) * 3
+
     @classmethod
     def boilerplate_lines(cls, pages: list[str]) -> set[str]:
         """Recognized lines repeated across most pages: viewer chrome and watermarks.
 
         A slide watermark is re-recognized slightly differently on every page
-        ("chemical Technology", "nical Technology", "shnology"), so ASCII lines
-        also group by a shared five-character run. Only a line that still appears
-        on most pages of this window is treated as furniture, so a page-specific
-        sentence can never be removed for resembling another one.
+        ("chemical Technology", "nical Technology", "shnology"), so two ASCII
+        lines also group when one is mostly a fragment of the other
+        (``same_furniture``). A single shared word is not enough: grouping by any
+        common five-character run chained every English sentence into one group
+        and erased whole scanned pages. Only a group that still appears on most
+        pages of this window is treated as furniture.
         """
         if len(pages) < 2:
             return set()
@@ -769,20 +789,25 @@ class Document:
         # Containment and five-character runs are meaningful only for the Latin
         # furniture of a slide template. Two Chinese clauses that merely share a
         # topic word ("发酵工程") are content, so they must repeat verbatim.
-        if len(ordered) <= 1200:
-            ascii_keys = [key for key in ordered if len(key) >= 4 and key.isascii()]
+        ascii_keys = [key for key in ordered if len(key) >= 4 and key.isascii()]
+        candidates: set[tuple[str, str]] = set()
+        if len(ascii_keys) <= 1200:
             for index, key in enumerate(ascii_keys):
                 for other in ascii_keys[index + 1:]:
                     if key in other or other in key:
-                        union(key, other)
-        shingles: dict[str, str] = {}
-        for key in ordered:
-            if len(key) >= 5 and key.isascii():
-                for start in range(len(key) - 4):
-                    shingle = key[start:start + 5]
-                    owner = shingles.setdefault(shingle, key)
-                    if owner != key:
-                        union(key, owner)
+                        candidates.add((key, other))
+        postings: dict[str, list[str]] = {}
+        for key in ascii_keys:
+            for shingle in cls.shingles(key):
+                postings.setdefault(shingle, []).append(key)
+        for keys in postings.values():
+            # A run shared by a large share of all lines is ordinary language,
+            # never the identity of one watermark.
+            if 1 < len(keys) <= 64:
+                candidates.update((key, other) for index, key in enumerate(keys) for other in keys[index + 1:])
+        for key, other in candidates:
+            if cls.same_furniture(key, other):
+                union(key, other)
         groups: dict[str, set[str]] = {}
         for key in ordered:
             groups.setdefault(find(key), set()).add(key)
