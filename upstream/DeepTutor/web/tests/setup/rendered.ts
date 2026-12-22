@@ -2,6 +2,17 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
+import { registerLanguageCatalogs } from "@/i18n/init";
+import enApp from "@/locales/en/app.json";
+import enStandalone from "@/locales/en/standalone.json";
+import zhApp from "@/locales/zh/app.json";
+import zhStandalone from "@/locales/zh/standalone.json";
+
+// The app loads catalogs as lazy chunks. Rendered tests register them up
+// front so `initI18n` translates on the first synchronous render.
+registerLanguageCatalogs("en", { app: enApp, deepsteam: enStandalone });
+registerLanguageCatalogs("zh", { app: zhApp, deepsteam: zhStandalone });
+
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
   configurable: true,
   value: true,

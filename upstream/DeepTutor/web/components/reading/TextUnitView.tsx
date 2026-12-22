@@ -3,6 +3,8 @@
 import { calmActionError } from "@/lib/learner-copy";
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -15,7 +17,6 @@ import {
   Loader2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
 import type { AnnotationItem, UnitKind } from "@/lib/reading-api";
 import {
   getMaterialMedia,
@@ -50,6 +51,11 @@ import {
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
+
+// Web articles are the only units rendered as rich markdown, so its parser
+// loads as its own chunk instead of with every reading session.
+const loadRichMarkdownRenderer = () => import("@/components/common/RichMarkdownRenderer");
+const RichMarkdownRenderer = lazy(loadRichMarkdownRenderer);
 
 const COLOR_INK: Record<string, string> = {
   yellow: "250 220 90",
@@ -570,15 +576,17 @@ export function TextUnitView({
                 {t("This section has no extractable text.")}
               </span>
             ) : isWebMarkdown ? (
-              <RichMarkdownRenderer
-                content={text}
-                allowHtml={false}
-                enableMath
-                enableCode
-                enableMermaid={false}
-                enableImages
-                variant="prose"
-              />
+              <Suspense fallback={<p className="whitespace-pre-wrap break-words">{text}</p>}>
+                <RichMarkdownRenderer
+                  content={text}
+                  allowHtml={false}
+                  enableMath
+                  enableCode
+                  enableMermaid={false}
+                  enableImages
+                  variant="prose"
+                />
+              </Suspense>
             ) : (
               <TextWithHeadings
                 text={text}
