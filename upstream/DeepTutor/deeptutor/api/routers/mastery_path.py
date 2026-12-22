@@ -465,7 +465,7 @@ def _topic_payload_from_snapshot(
 
 
 def _open_question_card(progress: LearningProgress, question: PendingQuestion) -> dict:
-    """The whole card of the open question, without its answer key (ADR 0034)."""
+    """The whole card of the open question, without its answer key (ADR 0038)."""
     from deeptutor.learning.pending import public_pending_question
     from deeptutor.learning.question_card import attempt_number, build_question_card
 

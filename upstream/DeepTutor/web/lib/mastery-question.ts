@@ -198,7 +198,7 @@ export function readSnapshotQuestion(value: unknown): MasteryQuestion | null {
 }
 
 /**
- * The card for the open question (ADR 0034): the snapshot says what is asked.
+ * The card for the open question (ADR 0038): the snapshot says what is asked.
  * The turn that posed it adds only what the snapshot does not keep — the terms
  * to confirm, and a lesson that was written again for the same question.
  */
