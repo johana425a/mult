@@ -5714,5 +5714,6 @@
   "{{count}} saved wrong questions": "已存 {{count}} 道错题",
   "Redo saved questions": "重做错题",
   "{{mastered}} of {{total}} mastered": "已掌握 {{mastered}}/{{total}}",
-  "Answer the open question": "回答未完成的题"
+  "Answer the open question": "回答未完成的题",
+  "Make a classroom lesson": "生成课堂"
 }

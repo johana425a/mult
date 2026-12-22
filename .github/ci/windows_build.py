@@ -699,9 +699,18 @@ def cmd_package(args) -> None:
                {'schema': 1, 'builder': '.github/ci/windows_build.py', 'components': receipts,
                 'dependencies_reused': False, 'clean_checkout': True})
     # 9. Build the candidate EXE with the project's own builder and the bundled Python.
+    #    With a signing step configured (DEEPSTEAM_SIGNER, see windows_sign.ps1), our own
+    #    desktop executable, the installed launcher copy and the installer are signed.
     candidate = out / 'DeepSteam.candidate'
+    signer = os.environ.get('DEEPSTEAM_SIGNER', '')
+    signing = ['--signer', signer] if signer else []
+    if signer:
+        # Windows PowerShell 5.1 with its own module path (a PowerShell 7 parent's breaks Cert:).
+        env = {key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'}
+        run(['powershell', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', signer,
+             '-Path', stage / 'runtime/desktop/DeepSteam Desktop.exe', '-OnlyIfUnsigned'], env=env)
     run([python, '-I', '-B', SOURCE / 'installer/build_standalone_release.py', '--candidate-only',
-         '--source-root', SOURCE, '--runtime-root', stage, '--out', candidate], cwd=SOURCE)
+         '--source-root', SOURCE, '--runtime-root', stage, '--out', candidate, *signing], cwd=SOURCE)
 
 
 def main() -> None:

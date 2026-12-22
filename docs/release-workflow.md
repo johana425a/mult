@@ -76,4 +76,6 @@ build frontend
 
 任意の MinerU 実行環境とモデルは含めません。ビルド結果は `installer/compiled-source.json` に記録し、`installer/release_runtime_binding.py` がソースとの対応を検査します。
 
+コード署名の方式、署名する条件、管理者が登録するシークレットは [コード署名](code-signing.md) にまとめています。
+
 この確認では、モデルの認証情報を使いません。会話、授業生成、デスクトップ画面の表示、実際のモデルによる推論は確認の対象外です。リリースの判定には、前述の手順と `docs/release-gate.md` の検査が引き続き必要です。
