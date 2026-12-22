@@ -121,3 +121,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
 | 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
 | 0027 | [使わない同梱ファイルをインストーラーから外す](adr-0027-unused-payload.md) |
+| 0028 | [実行時に読み込むパッケージをビルドで確かめる](adr-0028-runtime-packages.md) |

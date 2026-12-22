@@ -1,8 +1,9 @@
 """Use an installed, running DeepSteam the way its features do, without a model account.
 
 windows_smoke.ps1 runs this with the installed Python after the services are healthy.
-Each check touches a feature that sits next to files installer/unused_payload.py removes,
-so a removal that breaks a feature fails here and not on a user's computer.
+Each check touches a feature that sits next to files installer/unused_payload.py removes
+(ADR 0027) or that loads packages no bundler checks (ADR 0028), so a file missing from the
+installer fails here and not on a user's computer.
 """
 import argparse
 import http.server
@@ -12,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -81,6 +83,8 @@ PAGEINDEX = '''
 import json, sys, tempfile
 from pathlib import Path
 if __name__ == '__main__':
+    from offline_tokenizer import configure_tokenizer_cache
+    configure_tokenizer_cache()   # as scripts/deeptutor_runtime.py does for the app
     from reportlab.pdfgen.canvas import Canvas
     from pageindex import PageIndexLocalClient
     folder = Path(tempfile.mkdtemp(prefix='probe-pageindex-'))
@@ -111,9 +115,8 @@ import deeptutor
 names, failures = [], {}
 def broken(name): pass
 for item in pkgutil.walk_packages(deeptutor.__path__, 'deeptutor.', onerror=broken):
-    names.append(item.name)
+    if not item.name.endswith('.__main__') and '.tests' not in item.name: names.append(item.name)
 for name in names:
-    if name.endswith('__main__'): continue
     try:
         with contextlib.redirect_stdout(io.StringIO()): importlib.import_module(name)
     except BaseException as error:
@@ -146,6 +149,34 @@ console.log(JSON.stringify({tools: tools.length, list_windows_bytes: answer.rawJ
 await driver.shutdown();
 process.exit(0);
 '''
+
+# Upstream options whose own package DeepSteam does not bundle; the app reports them as not installed.
+NOT_BUNDLED = {'deeptutor.partners.channels.matrix', 'deeptutor.partners.channels.slack',
+               'deeptutor.partners.channels.telegram', 'deeptutor.services.rag.pipelines.lightrag.parser'}
+
+# The same worker and message as lib/server/agent-runtime/import-pptx.ts.
+POWERPOINT = '''
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
+const file = readFileSync(process.env.PROBE_DECK);
+const buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
+const worker = new Worker(join(process.cwd(), 'lib/server/agent-runtime/import-pptx-worker.mjs'), {workerData: {buffer}});
+worker.once('error', error => { console.error(error); process.exit(1); });
+worker.once('message', ({slides, error}) => {
+  const read = JSON.stringify(slides ?? '').includes('Probe slide');
+  console.log(JSON.stringify({slides: slides?.length, read, error}));
+  process.exit(slides?.length === 1 && read ? 0 : 1);
+});
+'''
+DECK = '''
+import sys
+from pptx import Presentation
+deck = Presentation()
+deck.slides.add_slide(deck.slide_layouts[0]).shapes.title.text = 'Probe slide'
+deck.save(sys.argv[1])
+'''
+MISSING_MODULE = re.compile(r'Cannot find (?:module|package) .{0,120}|ModuleNotFoundError: .{0,120}')
 
 # Every font a screen declares is loaded, not only those its first view happens to use.
 SCREEN = '''async () => {
@@ -261,13 +292,33 @@ def checks(app, work):
         output = run([*python, '-c', MODULES, app / 'runtime/deeptutor-packages'], 420, cwd=work,
                      env={**os.environ, **home})   # never the installation's own learner data
         found = json.loads(next(line for line in output.splitlines() if line.startswith('PROBE '))[6:])
-        if found['failed']:
+        if found['failed'].keys() != NOT_BUNDLED:
             raise RuntimeError(json.dumps(found, ensure_ascii=False)[:3000])
-        return found
+        return {'modules': found['modules'], 'not_bundled': len(NOT_BUNDLED)}
 
-    def script(source):
-        output = run([node, '--input-type=module', '-e', source], 90, cwd=harness)
+    def script(source, folder=harness, **environment):
+        output = run([node, '--input-type=module', '-e', source], 90, cwd=folder, env={**os.environ, **environment})
         return json.loads(output.strip().splitlines()[-1])
+
+    def classroom_database():
+        with DIRECT.open(SCREENS['OpenMAIC'] + 'api/agent/sessions', timeout=60) as response:
+            answer = json.load(response)
+        return {'answer': json.dumps(answer)[:200]}
+
+    def powerpoint():
+        deck = work / 'probe.pptx'
+        run([*python, '-c', DECK, deck], 60)
+        return script(POWERPOINT, app / 'runtime/openmaic-standalone', PROBE_DECK=str(deck))
+
+    def service_logs():
+        found = {}
+        for log in (app / 'logs').rglob('*.log'):
+            for line in MISSING_MODULE.findall(log.read_text('utf-8', errors='replace')):
+                found.setdefault(log.name, {}).setdefault(line, 0)
+                found[log.name][line] += 1
+        if found:
+            raise RuntimeError(json.dumps(found)[:2000])
+        return {'missing_modules': 0}
 
     def browser():
         session, seen = Browser(app, work), {}
@@ -317,7 +368,9 @@ def checks(app, work):
 
     return {'libraries': libraries, 'local PageIndex': local_pageindex, 'DeepTutor modules': modules,
             'terminal': lambda: script(TERMINAL), 'desktop control': lambda: script(DESKTOP),
-            'AI browser and fonts': browser, 'video export': video}
+            'AI browser and fonts': browser, 'video export': video,
+            'classroom database': classroom_database, 'PowerPoint import': powerpoint,
+            'service logs': service_logs}
 
 
 def main():
