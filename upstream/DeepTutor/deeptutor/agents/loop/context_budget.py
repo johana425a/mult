@@ -39,6 +39,7 @@ _BLOCK_SEGMENTS: dict[str, str] = {
     "runtime_policy": "system_prompt",
     "loop": "system_prompt",
     "runtime_snapshot_policy": "system_prompt",
+    "learner_requirements": "system_prompt",
     "persona_style": "persona_style",
     "partner_turn_policy": "partner_turn_policy",
     "memory": "memory",

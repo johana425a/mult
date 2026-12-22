@@ -1220,7 +1220,14 @@ class TurnExecutor:
                     )
 
             conversation_history = list(history_result.conversation_history)
-            conversation_context_text = history_result.context_text
+            # DeepSteam: quiz, drawing and animation turns read this text instead
+            # of the loop prompt, so the learner's instructions travel in it.
+            from integration.learner_requirements import with_requirements
+
+            learner_messages = getattr(history_result, "learner_messages", None)
+            conversation_context_text = with_requirements(
+                history_result.context_text, learner_messages
+            )
 
             # SQLite returns integer rowids; PocketBase returns its string
             # record ids. Both are opaque to this layer — they only flow into
@@ -1319,6 +1326,7 @@ class TurnExecutor:
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
                     "_harness_history_branch": history_branch,
+                    "_learner_messages": learner_messages,
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
                     "question_followup_context": followup_question_context or {},

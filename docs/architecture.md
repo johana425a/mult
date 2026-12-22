@@ -123,3 +123,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0027 | [使わない同梱ファイルをインストーラーから外す](adr-0027-unused-payload.md) |
 | 0028 | [実行時に読み込むパッケージをビルドで確かめる](adr-0028-runtime-packages.md) |
 | 0029 | [習得済みの判定には、学習者本人の証拠を必要とする](adr-0029-mastery-needs-real-evidence.md) |
+| 0028 | [学習者の指示を履歴から分けて届ける](adr-0028-learner-requirements.md) |
