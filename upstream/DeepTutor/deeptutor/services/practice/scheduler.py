@@ -1,7 +1,8 @@
-"""Deterministic, daily spaced repetition with adaptive recall intervals.
+"""Calendar helpers and the rating vocabulary of the practice surface.
 
-This is an SM-2-style cold-start policy, not a fitted FSRS model. Review events
-are retained so a future scheduler can replay them without losing evidence.
+Scheduling itself is not done here. Every review, on every surface, is one
+piece of evidence for :class:`deeptutor.learning.scheduler.SpacedRepetitionScheduler`
+(ADR 0019). This module only maps a learner's self-rating onto that evidence.
 """
 
 from __future__ import annotations
@@ -12,6 +13,23 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DAY = 86400
 Rating = Literal["again", "hard", "good", "easy"]
+
+# result + quality fed to the shared retention scheduler. ``hard`` is a pass
+# with effort (quality just above the scheduler's failure line), so it grows
+# stability a little; ``again`` is a lapse.
+RATING_EVIDENCE: dict[str, tuple[str, float]] = {
+    "again": ("incorrect", 0.0),
+    "hard": ("partial", 0.6),
+    "good": ("correct", 0.85),
+    "easy": ("correct", 1.0),
+}
+
+
+def rating_evidence(rating: str) -> tuple[str, float]:
+    try:
+        return RATING_EVIDENCE[rating]
+    except KeyError as exc:
+        raise ValueError("Unknown review rating") from exc
 
 
 def day_bounds(timezone: str, now: float) -> tuple[float, float]:
@@ -25,36 +43,3 @@ def day_bounds(timezone: str, now: float) -> tuple[float, float]:
         datetime.combine(today, time.min, zone).timestamp(),
         datetime.combine(today + timedelta(days=1), time.min, zone).timestamp(),
     )
-
-
-def schedule(state: dict, rating: Rating, now: float) -> dict:
-    interval = float(state.get("interval_days", 1))
-    ease = float(state.get("ease", 2.5))
-    streak = int(state.get("streak", 0))
-    lapses = int(state.get("lapses", 0))
-    if rating == "again":
-        interval, streak, lapses = 10 / 1440, 0, lapses + 1
-        ease = max(1.3, ease - 0.2)
-    elif rating == "hard":
-        interval = max(1.0, interval * 1.2)
-        ease = max(1.3, ease - 0.15)
-        streak = 0
-    elif rating in {"good", "easy"}:
-        interval = 3.0 if interval <= 1 or not state.get("review_count") else interval * ease
-        if rating == "easy":
-            interval *= 1.3
-            ease = min(3.0, ease + 0.15)
-        streak += 1
-    else:
-        raise ValueError("Unknown review rating")
-    interval = min(365.0, round(interval, 3))
-    return {
-        "interval_days": interval,
-        "ease": ease,
-        "streak": streak,
-        "lapses": lapses,
-        "due_at": now + interval * DAY,
-        "last_review_at": now,
-        "review_count": int(state.get("review_count", 0)) + 1,
-        "version": int(state.get("version", 0)) + 1,
-    }

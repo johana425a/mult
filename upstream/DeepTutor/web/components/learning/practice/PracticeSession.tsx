@@ -22,7 +22,7 @@ import { interfaceLocale } from '@/lib/datetime'
 const RATINGS: { value: PracticeRating; label: string; description: string }[] = [
   { value: 'again', label: 'Again', description: 'Practice again this round' },
   { value: 'hard', label: 'Hard', description: 'I needed a hint' },
-  { value: 'good', label: 'Mastered', description: 'Review in a few days' },
+  { value: 'good', label: 'Remembered', description: 'Comes back when it is due again' },
   { value: 'easy', label: 'Easy', description: 'I knew it confidently' },
 ]
 
@@ -341,7 +341,7 @@ function PracticeTurn({
                 onClick={() => void rate('good', true)}
                 className="rounded-xl border border-border px-4 py-2.5 text-sm hover:bg-muted"
               >
-                {t('I have mastered this')}
+                {t('I already remember this')}
               </button>
               <button
                 type="button"
@@ -383,7 +383,7 @@ function PracticeTurn({
                   <p className="text-xs text-muted-foreground">
                     {correct
                       ? t(
-                          'Mastered questions leave this round and return when your next review is due.'
+                          'Questions you remember leave this round and come back when they are due again.'
                         )
                       : t('Practice again this round')}
                   </p>
@@ -393,7 +393,7 @@ function PracticeTurn({
                     onClick={() => void rate(correct ? 'good' : 'again')}
                     className="rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
                   >
-                    {correct ? t('Mastered · Next question') : t('Practice again')}
+                    {correct ? t('Remembered · Next question') : t('Practice again')}
                   </button>
                 </div>
               ) : (
@@ -401,7 +401,7 @@ function PracticeTurn({
                   <h3 className="text-sm font-medium">{t('How well did you remember?')}</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {t(
-                      'Mastered questions leave this round and return when your next review is due.'
+                      'Questions you remember leave this round and come back when they are due again.'
                     )}
                   </p>
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">

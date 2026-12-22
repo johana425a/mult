@@ -172,7 +172,7 @@ export function ReviewHome() {
                 </div>
                 <p className="mt-4 max-w-md text-sm leading-6 text-muted-foreground">
                   {t(
-                    'Mastered questions leave this round and return when your next review is due.'
+                    'Questions you remember leave this round and come back when they are due again.'
                   )}
                 </p>
               </div>

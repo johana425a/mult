@@ -6889,7 +6889,9 @@
               "immersive_reading",
               "book",
               "partner_chat",
-              "import"
+              "import",
+              "practice_review",
+              "classroom"
             ],
             "title": "Source",
             "type": "string"
@@ -12444,7 +12446,9 @@
               "immersive_reading",
               "book",
               "partner_chat",
-              "import"
+              "import",
+              "practice_review",
+              "classroom"
             ],
             "title": "Source",
             "type": "string"
@@ -41408,7 +41412,9 @@
                     "immersive_reading",
                     "book",
                     "partner_chat",
-                    "import"
+                    "import",
+                    "practice_review",
+                    "classroom"
                   ],
                   "type": "string"
                 },
