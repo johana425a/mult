@@ -869,6 +869,12 @@ class AgenticLoopPipeline:
     def _compose_enabled_tools(self, context: UnifiedContext) -> list[str]:
         is_partner = self._is_partner_turn(context)
         from deeptutor.tools.research_tools import scientific_context
+        from integration import evidence_guard, learner_record
+
+        # DeepSteam (ADR-0024): a learner who asks about their record gets the
+        # tool that reads it even when the record is empty, so that "empty" is
+        # a result and not a guess.
+        asked = learner_record.asks(evidence_guard.split_question(context.user_message)[0])
 
         composed = compose_enabled_tools(
             registry=self.tool_lookup,
@@ -894,7 +900,11 @@ class AgenticLoopPipeline:
                 # the tool's record action must be available to file the FIRST
                 # wrong question the learner owns up to (#1244). Product chat
                 # keeps the entries-exist gate.
-                has_question_bank=user_has_question_bank() or partner_can_record_questions(),
+                has_question_bank=(
+                    learner_record.MISTAKES in asked
+                    or user_has_question_bank()
+                    or partner_can_record_questions()
+                ),
                 has_skills=bool(context.skills_manifest),
                 has_deferred_tools=getattr(self, "_deferred_loader", None) is not None,
                 has_exec=getattr(self, "_exec_enabled", False),
@@ -905,7 +915,10 @@ class AgenticLoopPipeline:
                 # its own through ``mastery_paths``.
                 has_mastery_nav=self._mastery_nav_available(context),
                 has_mastery_topics=(
-                    self._mastery_nav_available(context)
+                    (
+                        bool(asked & {learner_record.STATUS, learner_record.MASTERY})
+                        or self._mastery_nav_available(context)
+                    )
                     and not context.metadata.get("mastery_mode")
                 ),
             ),
