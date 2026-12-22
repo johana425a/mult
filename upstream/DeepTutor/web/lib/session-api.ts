@@ -486,6 +486,6 @@ export async function updateBranchSelection(
   await expectJson<{ selected_branches: Record<string, number> }>(response);
 }
 
-export function sessionWorkspaceId(session?: SessionSummary): string {
+export function sessionWorkspaceId(session?: Partial<SessionSummary>): string {
   return session?.content_workspace_id ?? session?.preferences?.workspace_id ?? '';
 }

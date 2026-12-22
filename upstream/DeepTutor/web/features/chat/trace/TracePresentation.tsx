@@ -1,5 +1,6 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
+import { planText } from "@/lib/plan-text";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -488,15 +489,19 @@ function getTraceText(
       (includeChatLoopContent || !isChatLoopAnswerContent(event)),
   );
   if (!textEvents.length) return "";
+  const readable = (text: string) =>
+    String(getTraceMeta(textEvents[0]).call_kind || "") === "llm_planning"
+      ? planText(text)
+      : text;
 
   const explicitOutputs = textEvents.filter(
     (event) => String(getTraceMeta(event).trace_kind || "") === "llm_output",
   );
   if (explicitOutputs.length > 0) {
-    return explicitOutputs[explicitOutputs.length - 1].content;
+    return readable(explicitOutputs[explicitOutputs.length - 1].content);
   }
 
-  return textEvents.map((event) => event.content).join("");
+  return readable(textEvents.map((event) => event.content).join(""));
 }
 
 // Long string values in tool args are almost always base64 payloads

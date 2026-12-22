@@ -107,6 +107,7 @@ import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
 import { useContextBudget } from "@/hooks/useContextBudget";
 import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
+import { useOwnSurface } from "@/hooks/useOwnSurface";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
@@ -698,6 +699,12 @@ export default function ChatWorkspace() {
       router.replace(watchingRoute(sessionIdParam, state.workspaceId || ""), { scroll: false });
     }
   }, [state.activeCapability, state.sessionId, state.workspaceId, sessionIdParam, router]);
+  useOwnSurface({
+    sessionId: sessionIdParam,
+    loaded: state.sessionId === sessionIdParam && state.messages.length > 0,
+    ownsSurface: Boolean(state.workspaceMode),
+    replace: router.replace,
+  });
   const capabilityNeedsConfig = isQuizMode || isVisualizeMode || isResearchMode;
   const returnedResearchTurnRef = useRef<string | null>(null);
 

@@ -43,7 +43,17 @@ export function normalizeResearchConfig(
       raw?.depth === "manual"
         ? raw.depth
         : defaults.depth,
+    ...(isCount(raw?.manual_subtopics)
+      ? { manual_subtopics: raw.manual_subtopics }
+      : {}),
+    ...(isCount(raw?.manual_max_iterations)
+      ? { manual_max_iterations: raw.manual_max_iterations }
+      : {}),
   };
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 export function buildResearchWSConfig(
