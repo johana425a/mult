@@ -369,7 +369,8 @@ class ControlPlaneTests(unittest.TestCase):
         class Tx:
             def __init__(self):
                 self.progress = SimpleNamespace(
-                    control_state="study_quiz", pending_question=object(), extra_questions=2
+                    control_state="study_quiz", pending_question=object(), extra_questions=2,
+                    focus_objective_id="", focus_reason="",
                 )
                 self.touches = 0
                 self.emitted = []

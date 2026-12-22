@@ -6676,9 +6676,9 @@
     },
     {
       "path": "tests/r11/test_control_plane.py",
-      "bytes": 37651,
-      "sha256": "91d66a6071848252905c0f92cf16d89ba2de7fda7289fb0f686eb376e6e8afbf",
-      "git_blob_sha": "c68c8559f5d644226608575d2da2dd7cf6bd6cc6"
+      "bytes": 37712,
+      "sha256": "4ca5508953605f7b95ba168378be299cb9524225ab881986e480a95d74494025",
+      "git_blob_sha": "e86e3effe4940272a25c5b53b3a7716fca3a6e8f"
     },
     {
       "path": "tests/r11/test_corpus_index.py",
