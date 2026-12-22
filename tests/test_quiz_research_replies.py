@@ -2,6 +2,9 @@
 
 A scripted model answers through the real loop, parser and report writer.
 """
+import asyncio
+import functools
+import inspect
 import json
 import re
 import sys
@@ -27,7 +30,20 @@ from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm import turn_recovery
 
-pytestmark = pytest.mark.asyncio
+
+def _run_async_tests(names):
+    """The release test runner has plain pytest without an asyncio plugin."""
+
+    def runner(test):
+        @functools.wraps(test)
+        def run(*args, **kwargs):
+            return asyncio.run(test(*args, **kwargs))
+
+        return run
+
+    for name, test in list(names.items()):
+        if name.startswith("test_") and inspect.iscoroutinefunction(test):
+            names[name] = runner(test)
 
 LLM = NS(binding='openai', model='gpt-x', api_key='k', base_url='u', api_version=None, extra_headers={},
          reasoning_effort=None, max_output_tokens=None)
@@ -417,3 +433,6 @@ async def test_a_model_that_will_not_search_is_asked_once(monkeypatch):
 async def test_reasoning_only_and_empty_replies_are_not_answers():
     assert research._recover_report_step_reply(LabeledStepResult(label=LABEL_UNKNOWN, text=''), expected_label='INTRO', expected_section_number=1,
                                                expected_title='引言', repeated=True) == (LABEL_UNKNOWN, '')
+
+
+_run_async_tests(globals())

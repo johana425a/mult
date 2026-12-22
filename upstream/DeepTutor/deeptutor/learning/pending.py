@@ -170,6 +170,10 @@ _PICK_WORDS = (
 )
 
 
+def _clauses(text: str) -> list[str]:
+    return re.split(r"[，。,.；;!！\n]|但是?|\bbut\b", text, flags=re.IGNORECASE)
+
+
 def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
     """Labels the learner says they pick, clause by clause.
 
@@ -178,7 +182,7 @@ def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
     """
     clauses = [
         clause
-        for clause in re.split(r"[，。,.；;!！\n]|但是?|\bbut\b", text, flags=re.IGNORECASE)
+        for clause in _clauses(text)
         if not re.search(
             r"(?:不|没|别)[^选]{0,4}选|"
             r"(?:n't|\bnot|\bnever)\s+(?:\w+\s+)?(?:choose|pick|select|go\s+with)\b",
@@ -201,14 +205,15 @@ def _rules_out(text: str, label: str) -> bool:
 
     Naming the one option the learner excluded is the opposite of picking it.
     """
-    return bool(
+    return any(
         re.search(
             rf"(?:(?:不|别|没有?|排除)(?:应该|会|能|想|要|可能)?(?:是|选(?:择)?){{0,2}}|"
-            rf"\b(?:not|isn't|don't|doesn't|won't|never|except|exclude)\b[^,.;，。；]{{0,20}}?)"
+            rf"\b(?:not|isn't|don't|doesn't|won't|never|except|exclude)\b.{{0,20}}?)"
             rf"\s*{re.escape(label)}(?![0-9A-Za-z])",
-            text,
+            clause,
             re.IGNORECASE,
         )
+        for clause in _clauses(text)
     )
 
 
