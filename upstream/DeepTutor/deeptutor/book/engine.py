@@ -483,9 +483,14 @@ class BookEngine:
             raise ValueError("Book not found")
         book = book.model_copy(deep=True)
         runtime = self._runtimes.get(book_id)
+        # A book whose chapters are written as they are opened has no run that
+        # could be paused. Only a chapter at work holds its model.
+        whole_run = book.status == BookStatus.COMPILING and not (book.metadata or {}).get(
+            "lazy_compile"
+        )
         if (
             getattr(self, "_model_operations", {}).get(book_id)
-            or book.status == BookStatus.COMPILING
+            or whole_run
             or runtime
             and (
                 (runtime.worker and not runtime.worker.done())

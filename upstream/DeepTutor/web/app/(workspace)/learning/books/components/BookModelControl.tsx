@@ -10,14 +10,17 @@ import { bookApi } from "@/lib/book-api";
 import type { Book } from "@/lib/book-types";
 
 /** DeepSteam: a saved task's execution identity is distinct from its next selection. */
-export function BookModelControl({ book, disabled = false, onUpdated }: {
+export function BookModelControl({ book, disabled = false, onDemand = false, onUpdated }: {
   book: Book;
   disabled?: boolean;
+  /** Chapters are written as they are opened, and none is being written now. */
+  onDemand?: boolean;
   onUpdated: (book: Book) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const running = book.status === "compiling" && !onDemand;
   const change = async (selection: LLMSelection | null) => {
     setSaving(true);
     setError("");
@@ -37,12 +40,12 @@ export function BookModelControl({ book, disabled = false, onUpdated }: {
         onChange={(value) => void change(value)}
         surface="book"
         label={t("Book generation model", { defaultValue: "Book generation model" })}
-        disabled={disabled || saving || book.status === "compiling"}
+        disabled={disabled || saving || running}
         placement="bottom"
       />}
       <span className="text-[var(--muted-foreground)]">{t("Current task model", { defaultValue: "Current task model" })}</span>
       <ResolvedModelBadge value={book.metadata?.generation_model} showUnknown />
-      {book.status === "compiling" && <span className="text-[var(--muted-foreground)]">{t("Pause generation before changing the model", { defaultValue: "Pause generation before changing the model" })}</span>}
+      {running && <span className="text-[var(--muted-foreground)]">{t("Pause generation before changing the model", { defaultValue: "Pause generation before changing the model" })}</span>}
       {error && <span role="alert" className="text-red-500">{error}</span>}
     </div>
   );

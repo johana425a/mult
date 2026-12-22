@@ -300,6 +300,15 @@ class ABookWrittenAsItIsRead(ABook):
         self.assertTrue(overview['interrupted'])
         self.assertFalse(overview['on_demand'])
 
+    async def test_its_model_can_be_changed_without_a_pause(self):
+        self.confirmed(on_demand=True)
+        with mock.patch.object(engine_module, 'apply_book_model_snapshot'):
+            book = self.engine.set_model_selection('b1', None)
+        self.assertEqual(BookStatus.COMPILING, book.status)
+        self.confirmed(on_demand=False)
+        with self.assertRaises(engine_module.BookPausedError):
+            self.engine.set_model_selection('b1', None)
+
     async def test_an_open_chapter_hears_it_too(self):
         self.confirmed(on_demand=True)
         with mock.patch.object(

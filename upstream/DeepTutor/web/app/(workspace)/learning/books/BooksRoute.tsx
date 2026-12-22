@@ -1106,6 +1106,7 @@ function BookPageInner() {
               key={(detail?.book || pendingBook)!.id}
               book={(detail?.book || pendingBook)!}
               disabled={confirmingProposal || confirmingSpine || rebuildingBook}
+              onDemand={Boolean(detail?.generation?.on_demand)}
               onUpdated={(book) => {
                 setPendingBook(current => current?.id === book.id ? book : current)
                 setDetail(current => current?.book.id === book.id ? { ...current, book } : current)
