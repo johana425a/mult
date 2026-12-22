@@ -459,11 +459,9 @@ async def _sync_material(material_id):
             # second upload of the original PDF or Office document.
             import tempfile
             with tempfile.TemporaryDirectory(prefix='selected-source-', dir=UPLOADS) as directory:
-                selected = Path(directory) / 'selected-source.md'
-                selected_snapshot = material_sources.decode(source.get('source_snapshot'), {})
-                selected_locators = json.dumps([unit.get('locator') for unit in selected_snapshot.get('units', [])], ensure_ascii=False)
-                selected.write_text('Material: ' + source['filename'] + '\nVersion: ' + (source.get('document_sha256') or '')
-                                    + '\nSelected scope: ' + selected_locators + '\nThis is a local parsing snapshot of the selected scope, not the entire source document.\n\n' + source['text'], encoding='utf-8')
+                name, text = material_sources.reader_copy(source)
+                selected = Path(directory) / name
+                selected.write_text(text, encoding='utf-8')
                 result = await dt_bridge().import_material(selected, title=source['title'])
         else:
             result = await dt_bridge().import_material(Path(source['path']), title=source['title'])
