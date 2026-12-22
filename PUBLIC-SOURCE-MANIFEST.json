@@ -55309,9 +55309,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/education/HarnessWorkspaceAgent.tsx",
-      "bytes": 35783,
-      "sha256": "a8c5b1ad73676ec39cf81ead5356221a910a9124626b4185271088a131e13627",
-      "git_blob_sha": "490cbf654145acfaccb076ec3153dcd64695363c"
+      "bytes": 35859,
+      "sha256": "fa2235ea3d29a1936cbc3b050b46018845189618985f17749666bb58acb6f1d2",
+      "git_blob_sha": "80bb898d9d77ed88f352638aaf74e18750d7d554"
     },
     {
       "path": "upstream/DeepTutor/web/components/education/ModelConnectionChip.tsx",
@@ -61363,9 +61363,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/harness-workspace-agent.spec.tsx",
-      "bytes": 2771,
-      "sha256": "21c25b42c48160607834d2cae8275c02cc5a2abb85ff552d6b16d93b081a474d",
-      "git_blob_sha": "b1b458148146f85fad68b55a768ffbf5beaaa1f9"
+      "bytes": 2790,
+      "sha256": "33e1744c7d15b2ebc1d64b4f12ce1721a3bf5bd158e6f32bfa099667b8e281d8",
+      "git_blob_sha": "4ecace1a3e73b8aef0507eff40e57e950fb1a7c1"
     },
     {
       "path": "upstream/DeepTutor/web/tests/history-session-search.spec.tsx",
