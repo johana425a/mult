@@ -180,6 +180,8 @@ class ContextBuildResult:
     budget: int
     model_history: list[dict[str, Any]] | None = None
     previous_model_turn: dict[str, Any] | None = None
+    # DeepSteam: every learner message on this branch, before any summary or cut.
+    learner_messages: list[str] | None = None
 
 
 class _ContextSummaryAgent(BaseAgent):
@@ -506,6 +508,9 @@ class ContextBuilder:
         if session is None:
             return ContextBuildResult([], "", "", [], 0, self._history_budget(llm_config))
 
+        learner_messages = [
+            str(item.get("content") or "") for item in messages if item.get("role") == "user"
+        ]
         budget = self._history_budget(llm_config)
         summary_budget = self._summary_budget(budget, llm_config)
         recent_budget = self._recent_budget(budget)
@@ -545,6 +550,7 @@ class ContextBuilder:
                 budget=budget,
                 model_history=replay_history(unsummarized, stored_summary, route),
                 previous_model_turn=previous_model_turn,
+                learner_messages=learner_messages,
             )
 
         older_unsummarized, recent_messages = self._select_recent_messages(
@@ -639,6 +645,7 @@ class ContextBuilder:
             budget=budget,
             model_history=replay_history(retained_rows, stored_summary, route),
             previous_model_turn=previous_model_turn,
+            learner_messages=learner_messages,
         )
 
 

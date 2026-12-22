@@ -650,6 +650,18 @@ async def internal_evidence_note(request: Request, claim: ClassroomClaim):
                                    earlier_tools=claim.earlier_tools)}
 
 
+class LearnerMessages(BaseModel):
+    messages: list[str] = Field(max_length=20_000)
+
+
+@app.post('/api/harness/internal/learner-requirements')
+async def internal_learner_requirements(request: Request, body: LearnerMessages):
+    """The learner's standing instructions for a workbench turn (ADR 0028)."""
+    from integration.learner_requirements import block_for
+    authenticate_service(request)
+    return {'block': block_for(body.messages)}
+
+
 @app.post('/api/harness/internal/workspace-provider')
 async def internal_workspace_provider(request: Request):
     authenticate_service(request)

@@ -188,3 +188,29 @@ test('trusted relative, absolute and material aliases share only their owner and
   owner='two';await ledger.recordDocument('s','book.pdf',result);
   assert.equal((await ledger.read('s')).coverage.source_count,2);
 });
+
+test('a new session receives the visible conversation with its instructions still in force', async () => {
+  const f = await fixture();
+  try {
+    const seed = async (key, history) => {
+      await f.tasks.create({ owner: 'fixture', source: 'chat', task_key: key, workspace_id: 'ws', text: 'Now', conversation_id: key, surface: 'chat',
+        interaction: { surface: 'chat', history, native_branch: { turn: key, path: key } } });
+      return (await until(() => f.calls.find(call => call.payload.task_context.conversation_id === key))).payload.task_context.interaction.runtime_context;
+    };
+    const short = await seed('short', JSON.stringify([{ role: 'user', content: 'No tables, please.' }]));
+    assert.match(short, /No tables, please\./);
+    assert.match(short, /still apply unless changed later/);
+    assert.doesNotMatch(short, /historical data only/);
+    // A long conversation keeps its newest messages inline and says what is missing.
+    const rows = Array.from({ length: 100 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(900) }));
+    rows.splice(98, 1, { role: 'assistant', content: 'HEAD' + 'y'.repeat(60000) + 'TAIL' });
+    const long = await seed('long', JSON.stringify(rows));
+    assert.ok(long.length < 26000, String(long.length));
+    for (const shown of ['row-99', 'row-97', 'HEAD', 'TAIL', 'characters left out here', 'of 100 messages', 'section=history']) assert.ok(long.includes(shown), shown);
+    assert.ok(!long.includes('row-3 '));
+    // History in an unknown form still gets the pointer and never stops the turn.
+    assert.match(await seed('odd', 'z'.repeat(30000)), /section=history/);
+    assert.match(await seed('object', JSON.stringify({ text: 'z'.repeat(30000) })), /section=history/);
+    assert.equal(await seed('empty', '[]'), undefined);
+  } finally { await f.tasks.close(); }
+});

@@ -735,6 +735,8 @@ class PartnerRunner:
             # NOTE: no ``wait_for_user_reply`` — an ask_user pause makes
             # the pending question the turn's reply (IM semantics).
         }
+        if options.conversation_history is None:
+            metadata["_learner_messages"] = store.learner_messages(session_key)
         channel_meta: dict[str, Any] = {}
         for key, value in (msg.metadata or {}).items():
             key_text = str(key)

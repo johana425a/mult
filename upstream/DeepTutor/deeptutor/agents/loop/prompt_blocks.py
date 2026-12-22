@@ -158,6 +158,13 @@ class LoopPromptAssembler:
             blocks.append(PromptBlock("learner_profile", learner_profile))
         if context.persona_context:
             blocks.append(PromptBlock("persona_style", context.persona_context))
+        # DeepSteam: what the learner asked to be kept is an instruction, not
+        # history, so it is a stable block and never a runtime snapshot.
+        from integration.learner_requirements import prompt_block
+
+        requirements = prompt_block(context)
+        if requirements:
+            blocks.append(PromptBlock("learner_requirements", requirements))
         partner_policy = self._partner_turn_policy(context)
         if partner_policy:
             blocks.append(PromptBlock("partner_turn_policy", partner_policy))

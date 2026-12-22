@@ -1619,5 +1619,56 @@ class EvidenceJourneys(JourneyCase):
             self.assertEqual(len(self.host.calls), 2)
 
 
+
+class LearnerRequirementJourneys(JourneyCase):
+    TABLE = '| 抑制 | Km |\n| --- | --- |\n| 竞争性 | 升高 |'
+    PROSE = '竞争性抑制使 Km 升高。'
+    BAN = '以后不要用表格'
+
+    def asked(self, message='比较两种抑制', **metadata):
+        return make_context('zh', message=message, metadata={'_learner_messages': [self.BAN, '什么是 Km？'], **metadata})
+
+    def round(self, task_id, text):
+        async def script(kw):
+            await say(kw, task_id + '-s', text)
+            return task(task_id, text)
+        return script
+
+    async def test_an_answer_against_an_earlier_wish_is_rewritten_once(self):
+        host = Host(self.round('t1', self.TABLE), self.round('t2', self.PROSE))
+        outcome = await self.run_turn(host, context=self.asked())
+        self.assertEqual(host.calls[1]['text'], turns.learner_requirements.correction_prompt([self.BAN], 'zh'))
+        self.assertEqual(outcome.final_text, self.PROSE)
+        self.assertEqual(self.stream.shown(), self.PROSE, 'the answer with the table is retracted')
+
+    async def test_a_second_miss_ends_the_turn_calmly(self):
+        host = Host(self.round('t1', self.TABLE), self.round('t2', self.TABLE))
+        outcome = await self.run_turn(host, context=self.asked())
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+        self.assertEqual(len(host.calls), 2, 'never a third model round')
+
+    async def test_a_failed_rewrite_keeps_an_answer_on_screen(self):
+        async def broken(kw):
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), broken), context=self.asked())
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+
+    async def test_an_answer_that_follows_the_wish_or_a_newer_one_costs_nothing(self):
+        for message, answer in (('比较两种抑制', self.PROSE), ('用表格比较两种抑制', self.TABLE)):
+            with self.subTest(message=message):
+                host = Host(self.round('t1', answer))
+                await self.run_turn(host, context=self.asked(message))
+                self.assertEqual(self.stream.shown(), answer)
+
+    async def test_a_missing_lookup_and_a_missed_wish_share_one_rewrite(self):
+        host = Host(self.round('t1', '以上内容已核实。\n\n' + self.TABLE), self.round('t2', self.PROSE))
+        await self.run_turn(host, context=self.asked())
+        self.assertIn(self.BAN, host.calls[1]['text'])
+        self.assertIn(turns.evidence_guard.correction_prompt('any', 'zh'), host.calls[1]['text'])
+        self.assertEqual(self.stream.shown(), self.PROSE)
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -120,3 +120,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
 | 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
 | 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
+| 0028 | [学習者の指示を履歴から分けて届ける](adr-0028-learner-requirements.md) |

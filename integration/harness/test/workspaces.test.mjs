@@ -111,6 +111,27 @@ test('review: provider-call budgets stop before the second actual transport', {s
   }finally{await f.close();}
 });
 
+test('fixed rules are sent once, and the learner instructions close every request (ADR 0028)', {skip:!python,timeout:60000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    let previous;
+    for(let turn=1;turn<=3;turn++){
+      const branch={turn:'t'+turn,path:'p'+turn,...(previous?{parent_turn:previous.turn,parent_path:previous.path}:{})};previous=branch;
+      const {task}=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'rules-'+turn,conversation_id:'rules',workspace_id:f.workspace.id,
+        text:'FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}}),
+        interaction:{surface:'chat',context_ref:'fixture-'+turn,tools:[],output_dir:join(f.folder,'out-'+turn),history:'[]',native_branch:branch,
+          system_prompt:'FIXED-TEACHING-RULES',learner_requirements:'LEARNER-LIST-'+turn}});
+      const done=await until(async()=>{const {task:value}=await f.host.tasks.get(task.id,'fixture');return ['completed','failed'].includes(value.status)?value:false;});
+      assert.equal(done.status,'completed',JSON.stringify(done.error));
+    }
+    const messages=JSON.parse(f.prompts.at(-1)),all=JSON.stringify(messages);
+    assert.equal(all.split('FIXED-TEACHING-RULES').length-1,1);
+    assert.equal(messages[0].role,'system');assert.match(JSON.stringify(messages[0]),/FIXED-TEACHING-RULES/);
+    const lastUser=JSON.stringify(messages.findLast(message=>message.role==='user'));
+    assert.match(lastUser,/LEARNER-LIST-3"/);
+  }finally{await f.close();}
+});
+
 // Exercises eleven real parser/process launches, not one model request.
 test('shared document tools return PDF page evidence and model-visible image in the official agent loop', { skip: !python, timeout: 120000 }, async () => {
   const f = await fixture();
