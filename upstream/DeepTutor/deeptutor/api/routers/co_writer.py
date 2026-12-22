@@ -48,6 +48,23 @@ logger = logging.getLogger(__name__)
 _edit_agent: "EditAgent | None" = None
 
 
+def _model_failure(exc: Exception) -> HTTPException:
+    """Why the text was not written, in a sentence the web client translates."""
+    from deeptutor.co_writer.edit_agent import UnfinishedEditError
+    from deeptutor.services.llm.exceptions import LLMConfigError
+    from integration.model_failures import failure_details
+
+    if isinstance(exc, HTTPException):
+        return exc
+    logger.warning("Co-writer edit failed", exc_info=exc)
+    if isinstance(exc, UnfinishedEditError):
+        return HTTPException(status_code=502, detail=str(exc))
+    if isinstance(exc, LLMConfigError):
+        return HTTPException(status_code=409, detail="Connect or choose a model first.")
+    # Always 502: the client reads a 401 as its own session having ended.
+    return HTTPException(status_code=502, detail=str(failure_details(exc)["message"]))
+
+
 def _current_language() -> str:
     # Prefer UI settings, fall back to main.yaml system.language
     return get_response_language(default=config.get("system", {}).get("language", "en"))
@@ -393,10 +410,15 @@ async def _run_react_edit(
             context="\n\n".join(context_blocks),
         )
 
-        response_chunks: list[str] = []
+        raw_text = ""
         pageindex_sources: list[dict[str, object]] = []
 
+        async def _show(text: str) -> None:
+            if stream is not None:
+                await stream.content(text, source="co_writer_react_edit", stage="responding")
+
         async def _consume() -> None:
+            nonlocal raw_text
             if pageindex_source and request.kb_name:
                 from deeptutor.services.rag.pipelines.pageindex.reasoning import (
                     read_pageindex_with_agent,
@@ -411,30 +433,19 @@ async def _run_react_edit(
                     stage="responding",
                 )
                 if reading.text:
-                    response_chunks.append(reading.text)
+                    raw_text = reading.text
                     pageindex_sources.extend(reading.sources)
                     tools_used.append("rag")
-                    if stream is not None:
-                        await stream.content(
-                            reading.text,
-                            source="co_writer_react_edit",
-                            stage="responding",
-                        )
+                    await _show(reading.text)
                 return
-            async for chunk in agent.stream_llm(
+            raw_text = await agent.write_whole(
                 user_prompt=prompt,
                 system_prompt=system_prompt,
                 stage=f"react_edit_{request.mode}",
-            ):
-                if not chunk:
-                    continue
-                response_chunks.append(chunk)
-                if stream is not None:
-                    await stream.content(
-                        chunk,
-                        source="co_writer_react_edit",
-                        stage="responding",
-                    )
+                replaces=selected_text,
+                action=request.mode,
+                on_chunk=_show,
+            )
 
         if stream is not None:
             async with stream.stage("responding", source="co_writer_react_edit"):
@@ -442,10 +453,8 @@ async def _run_react_edit(
         else:
             await _consume()
 
-        edited_text = _clean_react_edit_output(
-            "".join(response_chunks),
-            binding=agent.binding,
-            model=agent.get_model(),
+        edited_text = agent.whole_text(
+            _clean_react_edit_output(raw_text, binding=agent.binding, model=agent.get_model())
         )
 
         append_history(
@@ -496,10 +505,8 @@ async def _stream_react_edit(
                 llm_selection=llm_selection,
                 stream=bus,
             )
-        except HTTPException as exc:
-            error_holder["detail"] = str(exc.detail)
         except Exception as exc:
-            error_holder["detail"] = str(exc)
+            error_holder["detail"] = str(_model_failure(exc).detail)
         finally:
             await bus.close()
 
@@ -541,9 +548,8 @@ async def edit_text(request: EditRequest):
 
         return result
 
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        raise _model_failure(exc) from exc
 
 
 @router.post("/documents/actions/edit-react", response_model=ReactEditResponse)
@@ -554,11 +560,8 @@ async def edit_text_react(request: ReactEditRequest):
             language=_current_language(),
             llm_selection=_validated_llm_selection(request.llm_selection),
         )
-    except HTTPException:
-        raise
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        raise _model_failure(exc) from exc
 
 
 @router.post("/documents/actions/edit-react/stream")
@@ -592,9 +595,8 @@ async def auto_mark_text(request: AutoMarkRequest):
         print_stats()
 
         return result
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        raise _model_failure(exc) from exc
 
 
 @router.get("/documents/history")

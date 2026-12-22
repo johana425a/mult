@@ -16,6 +16,10 @@ RETRY_REASONING_EFFORT = "low"
 #: budget on thinking and answers nothing, so thinking is off, and there is
 #: room for the models that think anyway.
 SHORT_REPLY: dict[str, Any] = {"max_tokens": 400, "reasoning_effort": "none"}
+#: DeepSteam: repeats of a call whose result somebody is waiting for on the page.
+#: The usual number suits work in the background: with it, a provider that is
+#: overloaded kept the learner waiting for over two minutes before the page said so.
+WAITED_FOR_RETRIES = 1
 
 _THINKING_STYLE_MAP = {
     "thinking_type": lambda enabled: {"thinking": {"type": "enabled" if enabled else "disabled"}},

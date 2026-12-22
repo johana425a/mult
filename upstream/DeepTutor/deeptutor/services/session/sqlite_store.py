@@ -5,8 +5,8 @@ SQLite-backed unified chat session store.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import errno
 import hashlib
@@ -1207,6 +1207,27 @@ class SQLiteSessionStore:
     async def _run(self, fn, *args):
         async with self._lock:
             return await asyncio.to_thread(fn, *args)
+
+    @asynccontextmanager
+    async def kept_open(self) -> AsyncIterator[None]:
+        """Hold one idle connection while a turn runs.
+
+        Every call opens and closes its own connection. SQLite writes the whole
+        log back and deletes it whenever the last one closes, so each small step
+        of a turn cost five flushes to disk and two deleted files.
+        """
+
+        def hold() -> sqlite3.Connection:
+            conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+            # Reading joins the log. All rows are fetched, so no snapshot stays open.
+            conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
+            return conn
+
+        conn = await asyncio.to_thread(hold)
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(conn.close)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

@@ -177,4 +177,5 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
 | 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
+| 0074 | [途中で終わった文章を、完成した文章として扱わない](adr-0074-unfinished-text.md) |
 | 0080 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0080-what-claude-models-accept.md) |

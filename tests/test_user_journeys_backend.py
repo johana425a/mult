@@ -338,6 +338,11 @@ def learner_text_problems(text: str, language: str) -> list[str]:
     return problems
 
 
+#: Seconds until a wait counts as a hang. The disk of a test machine can be slow
+#: for a minute; a turn waited more than 10 s for its last writes then.
+PATIENCE = 45.0
+
+
 class Journey:
     """One desktop app instance: store, coordinator, runtime and service."""
 
@@ -382,13 +387,13 @@ class Journey:
         _, turn = await self.service.regenerate_last_turn(session_id, overrides or None)
         return turn
 
-    async def stream(self, turn_id, after_seq=0, timeout=10.0):
+    async def stream(self, turn_id, after_seq=0, timeout=PATIENCE):
         async def collect():
             return [event async for event in self.service.subscribe_turn(turn_id, after_seq)]
 
         return await asyncio.wait_for(collect(), timeout)
 
-    async def settle(self, turn_id, timeout=10.0):
+    async def settle(self, turn_id, timeout=PATIENCE):
         execution = self.runtime._executions.get(turn_id)
         if execution is not None and execution.task is not None:
             _done, waiting = await asyncio.wait({execution.task}, timeout=timeout)
@@ -453,7 +458,7 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
     def answer_of(events):
         return "".join(e.get("content") or "" for e in events if e.get("type") == "content")
 
-    async def wait_until(self, reached, what, timeout=10.0):
+    async def wait_until(self, reached, what, timeout=PATIENCE):
         deadline = time.monotonic() + timeout
         while not await reached():
             if time.monotonic() > deadline:
@@ -1617,6 +1622,21 @@ async def _collect(iterator):
 
 
 class RestartTests(JourneyCase):
+    async def test_a_running_turn_does_not_start_the_database_over_for_each_write(self):
+        log = Path(f"{self.db}-wal")
+        self.cap.script(hang("一半"))
+        turn = await self.app.send("问题")
+        await self.streamed(turn["id"], "一半")
+        kept = log.stat().st_ino
+        await self.app.store.update_session_title("s", "线粒体")
+        self.assertEqual(kept, log.stat().st_ino)
+        await self.app.service.cancel_turn(turn["id"])
+        await self.assertJourneyHealthy(turn["id"], status="cancelled", answer="一半")
+        # Nothing holds the file afterwards: it can be moved, copied or deleted.
+        self.assertFalse(log.exists())
+        self.db.rename(self.db.with_name("moved.db"))
+        self.db.with_name("moved.db").rename(self.db)
+
     async def test_app_shutdown_mid_turn_then_reopen(self):
         self.cap.script(hang("关机前的", "文字"))
         turn = await self.app.send("问题")

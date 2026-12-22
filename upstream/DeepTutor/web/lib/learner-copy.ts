@@ -5,14 +5,20 @@
  * The copy itself lives only in lib/learner-failure.ts.
  */
 import i18n from "i18next";
+import { isKnownServiceMessage, serviceMessage } from "@/lib/service-message";
 import {
   learnerActionErrorText,
   learnerActionNotice,
   type LearnerActionKind,
 } from "@/lib/learner-failure";
 
-/** The calm line for a caught error of a learner action. Never raw. */
+/**
+ * The line for a caught error of a learner action. Never raw: a sentence of the
+ * app's own services says what happened, anything else becomes the calm line.
+ */
 export function calmActionError(error: unknown, kind: LearnerActionKind = "action"): string {
+  const message = error instanceof Error ? error.message : "";
+  if (isKnownServiceMessage(message)) return serviceMessage(message);
   return learnerActionErrorText(error, kind, i18n?.language);
 }
 

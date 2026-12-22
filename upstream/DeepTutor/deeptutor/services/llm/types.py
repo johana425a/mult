@@ -28,15 +28,26 @@ class StreamOutcome:
     cut off at ``max_tokens`` — which is how a reasoning model's truncated JSON
     surfaced as an undiagnosable parse error (#1545, #1547). Pass one of these
     in and the stream fills it once the provider reports the finish.
+
+    A connection that breaks after some text ends the stream quietly for a
+    caller that passed one, with the reason in ``error``; any other caller gets
+    the exception, because it could not tell half a text from a whole one
+    (ADR 0074).
     """
 
     finish_reason: str = ""
     usage: dict[str, int] = field(default_factory=dict)
+    error: Exception | None = None
 
     @property
     def truncated(self) -> bool:
         """Whether the provider stopped at an output cap."""
         return finish_was_truncated(self.finish_reason)
+
+    @property
+    def unfinished(self) -> bool:
+        """Whether the text is only the beginning of what was asked for."""
+        return self.truncated or self.error is not None
 
 
 class TutorResponse(BaseModel):

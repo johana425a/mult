@@ -1,6 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
+import { LearnerFacingError } from "@/lib/learner-failure";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { scopedUrl } from "@/lib/workspace-scope";
 import dynamic from "next/dynamic";
@@ -1093,7 +1094,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       const editedText = finalResult.edited_text ?? "";
 
       if (markdownRef.current !== selectedRange.snapshot) {
-        throw new Error(
+        throw new LearnerFacingError(
           t(
             "The draft changed before AI edit finished. Please reselect the text and try again.",
           ),
@@ -1156,7 +1157,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       if (!response.ok)
         throw new Error(data?.detail || t("Failed to edit document."));
       if (markdownRef.current !== snapshot) {
-        throw new Error(
+        throw new LearnerFacingError(
           t("The draft changed while AI edit was running. Please try again."),
         );
       }
@@ -1202,7 +1203,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       if (!response.ok)
         throw new Error(data?.detail || t("Failed to auto-mark document."));
       if (markdownRef.current !== snapshot) {
-        throw new Error(
+        throw new LearnerFacingError(
           t("The draft changed while AI edit was running. Please try again."),
         );
       }

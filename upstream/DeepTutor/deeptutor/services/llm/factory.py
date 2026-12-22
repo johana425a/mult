@@ -538,7 +538,9 @@ async def stream(
 
     ``outcome``, when given, is filled with the provider's terminal reason and
     usage once the stream ends. A caller that parses the streamed text needs it
-    to tell a complete response from one cut off at ``max_tokens`` (#1545).
+    to tell a complete response from one cut off at ``max_tokens`` (#1545) or by
+    a broken connection. Without it, a stream that breaks raises, also after
+    some text.
     """
     caller_extra_headers = kwargs.pop("extra_headers", None)
     reasoning_effort = kwargs.pop("reasoning_effort", None)
@@ -607,6 +609,13 @@ async def stream(
             await queue.put("</think>")
         await queue.put(chunk)
 
+    async def _fail(exc: Exception) -> None:
+        error = map_error(exc, provider=config.provider_name)
+        if saw_output and outcome is not None:
+            outcome.error = error
+        else:
+            await queue.put(error)
+
     async def _runner() -> None:
         nonlocal saw_output, in_think_block
         try:
@@ -639,15 +648,10 @@ async def stream(
             ):
                 saw_output = True
                 await queue.put(response.content)
-            if response.finish_reason == "error" and not saw_output:
-                await queue.put(
-                    map_error(
-                        RuntimeError(response.content or "LLM request failed"),
-                        provider=config.provider_name,
-                    )
-                )
+            if response.finish_reason == "error":
+                await _fail(RuntimeError(response.content or "LLM request failed"))
         except Exception as exc:
-            await queue.put(map_error(exc, provider=config.provider_name))
+            await _fail(exc)
         finally:
             await queue.put(None)
 
