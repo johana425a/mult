@@ -5824,5 +5824,6 @@
   "This text is too long for the input box, so all of it was attached as a file.": "这段文字太长，输入框放不下，已经完整地作为文件附上了。",
   "This box is full: the last {{cut}} characters of the text you pasted were left out.": "这个输入框放不下全部内容，粘贴的文字最后 {{cut}} 个字没有放进来。",
   "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "这个引擎需要的组件版本与 DeepSteam 自身使用的不一致，因此没有安装。原有内容没有变化。",
-  "Cancelled.": "已取消。"
+  "Cancelled.": "已取消。",
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。"
 }

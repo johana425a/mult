@@ -169,5 +169,82 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(parse_target_duration_seconds("做一个 1 分 30 秒的动画"), 90.0)
 
 
+class OutlineEditTests(unittest.TestCase):
+    """The outline editor never undoes what the tutor did while it was open."""
+
+    def setUp(self):
+        import os
+
+        from deeptutor.api.routers import mastery_path
+
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        environment = mock.patch.dict(os.environ, {"DEEPTUTOR_HOME": folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name, value in (
+            ("_cancel_active_learning_turn", mock.AsyncMock()),
+            ("LearningStore", lambda: self.store),
+        ):
+            patched = mock.patch.object(mastery_path, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        self.store = LearningStore(root=Path(folder.name) / "learning")
+        self.service = LearningService(self.store)
+        self.api = mastery_path
+        self.service.replace_modules_for_path("bio", self.outline("Km"))
+
+    @staticmethod
+    def outline(*objectives):
+        from deeptutor.learning.models import KnowledgePoint, LearningModule
+
+        points = [
+            KnowledgePoint(
+                id=f"bio_m0_kp{index}", name=name, type="concept", module_id="bio_m0"
+            )
+            for index, name in enumerate(objectives)
+        ]
+        return [LearningModule(id="bio_m0", name="Enzymes", order=0, knowledge_points=points)]
+
+    def names(self):
+        progress = self.store.load("bio")
+        return progress and [p.name for m in progress.modules for p in m.knowledge_points]
+
+    def save(self, name, revision):
+        import asyncio
+
+        progress = self.store.load("bio")
+        module = {"id": "bio_m0", "name": "Enzymes", "knowledge_points": [
+            {"id": progress.modules[0].knowledge_points[0].id if progress else "bio_m0_kp0", "name": name}]}
+        body = self.api.EditTopicMapRequest(modules=[module], expected_revision=revision)
+        with mock.patch.object(self.api, "_topic_payload", return_value={}):
+            return asyncio.run(self.api.edit_topic_map("bio", body))
+
+    def test_a_save_from_an_old_window_changes_nothing(self):
+        from fastapi import HTTPException
+
+        opened = self.store.load("bio").version
+        self.service.replace_modules_for_path("bio", self.outline("Km", "Vmax"))
+        with self.assertRaises(HTTPException) as refused:
+            self.save("Michaelis constant", opened)
+        self.assertEqual(refused.exception.status_code, 409)
+        self.assertEqual(self.names(), ["Km", "Vmax"])
+        self.save("Michaelis constant", self.store.load("bio").version)
+        self.assertEqual(self.names(), ["Michaelis constant"])
+
+    def test_a_deleted_course_does_not_come_back(self):
+        from fastapi import HTTPException
+
+        opened = self.store.load("bio").version
+        self.api._cancel_active_learning_turn.side_effect = lambda _id: self.store.delete("bio")
+        with self.assertRaises(HTTPException) as refused:
+            self.save("Michaelis constant", opened)
+        self.assertEqual(refused.exception.status_code, 404)
+        self.assertIsNone(self.names())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
