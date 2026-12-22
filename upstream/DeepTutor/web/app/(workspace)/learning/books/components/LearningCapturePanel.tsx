@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, ListFilter, X } from "lucide-react";
+import { ChevronDown, ListFilter, NotebookPen, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,11 +10,12 @@ import Tooltip from "@/shared/ui/Tooltip";
 interface LearningCapturePanelProps {
   captures: LearningCapture[];
   loading: boolean;
-  onApprove: (capture: LearningCapture) => Promise<void> | void;
+  onSave: (capture: LearningCapture) => void;
   onReject: (capture: LearningCapture) => Promise<void> | void;
 }
 
-const reviewableStatuses = new Set<LearningCapture["status"]>([
+/** Highlights the reader has not decided about yet. */
+export const reviewableStatuses = new Set<LearningCapture["status"]>([
   "captured",
   "drafted",
   "pending_confirmation",
@@ -53,7 +54,7 @@ function statusText(
 export default function LearningCapturePanel({
   captures,
   loading,
-  onApprove,
+  onSave,
   onReject,
 }: LearningCapturePanelProps) {
   const { t } = useTranslation();
@@ -147,25 +148,25 @@ export default function LearningCapturePanel({
                   </p>
                 ) : null}
                 <div className="mt-2 flex items-center gap-2">
+                  {capture.status !== "rejected" && (
+                    <button
+                      type="button"
+                      onClick={() => onSave(capture)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2 py-1 text-[11px] font-medium text-[var(--primary-foreground)] hover:opacity-90"
+                    >
+                      <NotebookPen className="h-3.5 w-3.5" />
+                      {t("Save to Notebook")}
+                    </button>
+                  )}
                   {canReview && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void onApprove(capture)}
-                        className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2 py-1 text-[11px] font-medium text-[var(--primary-foreground)] hover:opacity-90"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {t("Approve")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void onReject(capture)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--foreground)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        {t("Reject")}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => void onReject(capture)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--foreground)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      {t("Reject")}
+                    </button>
                   )}
                 </div>
               </article>
@@ -176,7 +177,7 @@ export default function LearningCapturePanel({
       {open && reviewable.length > 0 && (
         <p className="text-[11px] leading-snug text-[var(--muted-foreground)] opacity-70">
           {t(
-            "Text you select in a chapter is saved here first. Confirmed highlights are exported to MarginNote.",
+            "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.",
           )}
         </p>
       )}

@@ -5,9 +5,12 @@ import Tooltip from "@/shared/ui/Tooltip";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import {
+  BookOpen,
   Bot,
   ChevronRight,
   ExternalLink,
+  Lightbulb,
+  ListChecks,
   MessageSquare,
   NotebookPen,
   Pencil,
@@ -71,6 +74,24 @@ const BADGES: Record<
     className:
       "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
     icon: Pencil,
+  },
+  solve: {
+    labelKey: "Solve",
+    className:
+      "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
+    icon: Lightbulb,
+  },
+  question: {
+    labelKey: "Quiz",
+    className:
+      "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
+    icon: ListChecks,
+  },
+  reading: {
+    labelKey: "Reading",
+    className:
+      "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
+    icon: BookOpen,
   },
   video_learning: {
     labelKey: "Video Learning",

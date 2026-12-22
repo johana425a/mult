@@ -3976,10 +3976,8 @@
   "{{count}} awaiting confirmation": "{{count}} 条待确认",
   "{{count}} saved": "已保存 {{count}} 条",
   "Nothing left to confirm — switch to All to see saved highlights.": "没有待确认的了，切到「全部」可查看已保存的划选。",
-  "Text you select in a chapter is saved here first. Confirmed highlights are exported to MarginNote.": "你在章节里划选的文字会先存到这里，确认后导出到 MarginNote。",
   "Approve": "采纳",
   "Approved": "已采纳",
-  "Capture approved": "已采纳该划选",
   "Capture rejected": "已忽略该划选",
   "Captured": "已划选",
   "Could not load learning captures: {{message}}": "无法加载划选记录：{{message}}",
@@ -3990,11 +3988,9 @@
   "Imported": "已导入",
   "Loading captures…": "正在加载划选…",
   "Pending confirmation": "待确认",
-  "Please select some text before saving.": "请先选中一段文字再保存。",
   "Reject": "忽略",
   "Rejected": "已忽略",
   "Save selection": "保存划选",
-  "Selected text is empty.": "选中的内容为空。",
   "Show all captures": "显示全部划选",
   "Show only reviewable captures": "只看待确认",
   "Unknown chapter": "未知章节",
@@ -5963,5 +5959,7 @@
   "Illustration": "插图",
   "Answer again": "重新作答",
   "Check answer": "检查答案",
-  "Not finished": "未完成"
+  "Not finished": "未完成",
+  "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.": "你在章节里保存的划选先放在这里，以后还要看的可以存进笔记本。",
+  "From {{book}}, {{chapter}}": "出自《{{book}}》「{{chapter}}」"
 }

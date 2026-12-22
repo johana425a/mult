@@ -27,7 +27,8 @@ type RecordType =
   | "research"
   | "chat"
   | "co_writer"
-  | "tutorbot";
+  | "tutorbot"
+  | "reading";
 
 export interface NotebookSavePayload {
   recordType: RecordType;

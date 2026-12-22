@@ -93,13 +93,15 @@ export function textFromDomSelection(selection: Selection | null): string {
     return "";
   }
   return normalizeSelectedText(
-    rewriteRangePreferringKatexLatex(selection.getRangeAt(0)),
+    rewriteRangePreferringKatexLatex(selection),
   );
 }
 
-function rewriteRangePreferringKatexLatex(range: Range): string {
+function rewriteRangePreferringKatexLatex(selection: Selection): string {
+  const range = selection.getRangeAt(0);
   const roots = intersectingKatexRoots(range);
-  if (roots.length === 0) return range.toString();
+  // Unlike the range, the selection breaks the line between two paragraphs.
+  if (roots.length === 0) return selection.toString();
 
   if (roots.length === 1) {
     const root = roots[0];
@@ -135,6 +137,9 @@ function rewriteRangePreferringKatexLatex(range: Range): string {
     );
   });
 
+  holder
+    .querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, tr, pre, blockquote")
+    .forEach((element) => element.after("\n"));
   return holder.textContent ?? range.toString();
 }
 

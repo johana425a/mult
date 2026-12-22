@@ -3976,10 +3976,8 @@
   "{{count}} awaiting confirmation": "{{count}} awaiting confirmation",
   "{{count}} saved": "{{count}} saved",
   "Nothing left to confirm — switch to All to see saved highlights.": "Nothing left to confirm — switch to All to see saved highlights.",
-  "Text you select in a chapter is saved here first. Confirmed highlights are exported to MarginNote.": "Text you select in a chapter is saved here first. Confirmed highlights are exported to MarginNote.",
   "Approve": "Approve",
   "Approved": "Approved",
-  "Capture approved": "Capture approved",
   "Capture rejected": "Capture rejected",
   "Captured": "Captured",
   "Could not load learning captures: {{message}}": "Could not load learning captures: {{message}}",
@@ -3990,11 +3988,9 @@
   "Imported": "Imported",
   "Loading captures…": "Loading captures…",
   "Pending confirmation": "Pending confirmation",
-  "Please select some text before saving.": "Please select some text before saving.",
   "Reject": "Reject",
   "Rejected": "Rejected",
   "Save selection": "Save selection",
-  "Selected text is empty.": "Selected text is empty.",
   "Show all captures": "Show all captures",
   "Show only reviewable captures": "Show only reviewable captures",
   "Unknown chapter": "Unknown chapter",
@@ -5963,5 +5959,7 @@
   "Illustration": "Illustration",
   "Answer again": "Answer again",
   "Check answer": "Check answer",
-  "Not finished": "Not finished"
+  "Not finished": "Not finished",
+  "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.": "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.",
+  "From {{book}}, {{chapter}}": "From {{book}}, {{chapter}}"
 }

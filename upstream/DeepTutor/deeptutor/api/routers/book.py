@@ -488,7 +488,9 @@ def _persist_requested_block_types(
 
 
 def _normalize_capture_text(value: str) -> str:
-    return " ".join((value or "").strip().split())
+    """One space between words, but a paragraph stays a paragraph."""
+    lines = (" ".join(line.split()) for line in (value or "").splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 def _build_capture_hash(book_id: str, page_id: str, block_id: str, locator: str, text: str) -> str:
