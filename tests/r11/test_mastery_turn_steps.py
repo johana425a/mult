@@ -43,6 +43,7 @@ from deeptutor.learning.control_plane import (  # noqa: E402
     build_state,
     next_step,
 )
+from deeptutor.learning.grading import is_explanation  # noqa: E402
 from deeptutor.learning.lesson_brief import answer_is_worded  # noqa: E402
 from deeptutor.learning.mastery_policy import (  # noqa: E402
     SHARED_TOOLS,
@@ -63,6 +64,8 @@ from deeptutor.learning.requests import (  # noqa: E402
     asks_to_start_studying,
     asks_to_stop,
     just_goes_on,
+    just_leaves,
+    just_stops,
 )
 
 from deeptutor.learning.today import _path_items  # noqa: E402
@@ -450,6 +453,104 @@ class PractisingWithNothingLeftToDo(TurnCase):
         self.assertEqual(self.policy().state_id, "module_summary")
         context = await self.turn("这门课讲了什么？")
         self.assertEqual(context.metadata["mastery_policy"].state_id, "module_summary")
+
+
+class SayingEnough(TurnCase):
+    """"够了" ends the turn without another card, whatever is open."""
+
+    CARDS = {"mastery_quiz", "mastery_explain", "mastery_reteach", "mastery_micro_drill",
+             "mastery_practice", "mastery_assess", "mastery_grade"}
+
+    async def stop(self, mode="study", message="够了，今天先到这里，谢谢"):
+        context = await self.turn(message, mode=mode)
+        policy = context.metadata["mastery_policy"]
+        self.assertFalse(self.CARDS & set(policy.offered_tools), policy.state_id)
+        self.assertIn("Pose no", next_action(policy))
+        self.assertIsNone(self.loop.finish_instruction(context, "好的，明天见。"))
+        await self.loop.settle_finish(context)
+        self.assertFalse(context.metadata.get("_settled_cards"))
+        return policy
+
+    async def test_an_open_extra_question_is_dropped(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        self.service.open_next_module(PATH)
+        await self.finish_module("later")
+        attempts = len(self.progress.quiz_attempts)
+        for mode, state in (("review", "review_due"), ("study", "module_summary")):
+            context = await self.turn("再来五道", mode=mode)
+            await self.pose(context, context.metadata["mastery_policy"].objective_id)
+            context = await self.turn("够了，不练了", mode=mode)
+            policy = context.metadata["mastery_policy"]
+            self.assertEqual(policy.state_id, state)
+            self.assertIn(policy.pending_action, ("ack_review", "ack_summary"))
+            self.assertIsNone(self.progress.pending_question, mode)
+            self.assertEqual(self.progress.extra_questions, 0, mode)
+            self.assertIsNone(self.loop.finish_instruction(context, "好的，明天见。"))
+        self.assertEqual(len(self.progress.quiz_attempts), attempts, "nothing was graded")
+
+    async def test_the_next_module_opens_although_an_extra_question_is_open(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        await self.pose(await self.turn("考我三道"), "k0")
+        context = await self.turn("开始下一模块。")
+        self.assertEqual(self.progress.current_module_id, "m2")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+
+    async def test_an_answer_given_with_it_is_still_graded(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        await self.pose(await self.turn("再练 3 题"), "k0")
+        context = await self.turn("选 A，做完这题就够了，不练了")
+        self.assertIsNotNone(self.progress.pending_question)
+        self.assertTrue(context.metadata["mastery_policy"].allows_tool("mastery_grade"))
+        await self.grade(self.pick(True))
+        self.assertEqual(self.policy().state_id, "module_summary")
+
+    async def test_a_question_of_the_lesson_waits(self):
+        self.build(MEMORY)
+        await self.stop()
+        await self.pose(await self.turn("继续"), "k0")
+        question_id = self.progress.pending_question.question_id
+        await self.stop()
+        self.assertEqual(self.progress.pending_question.question_id, question_id)
+        self.assertEqual((await self.turn("继续")).metadata["mastery_policy"].pending_action, "quiz")
+
+    async def test_it_is_not_judged_as_an_explanation(self):
+        self.build(CONCEPT)
+        context = await self.turn("继续")
+        await self.call(
+            context, T.MasteryExplainTool(), knowledge_point_id="k0", prompt=PROMPT, teaching_text="讲解" * 30
+        )
+        self.assertEqual(self.policy().state_id, "assess")
+        await self.stop(message="今天先到这里吧，我累了")
+        self.assertEqual(self.policy().state_id, "assess", "the explanation is still owed")
+        context = await self.turn(EXPLANATION + "先到这里吧。")
+        self.assertTrue(context.metadata["mastery_policy"].allows_tool("mastery_assess"))
+
+    async def test_a_correction_can_wait(self):
+        self.build(MEMORY)
+        await self.quiz()
+        await self.grade(self.pick(False))
+        await self.stop()
+        self.assertEqual(self.policy().pending_action, "reteach")
+
+    async def test_the_answer_on_a_card_is_not_a_request(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        await self.turn("再练 3 题")
+        context = UnifiedContext(
+            session_id="session",
+            user_message="停",
+            metadata={
+                "mastery_path_id": PATH,
+                "mastery_session_mode": "study",
+                "learner_message": "停",
+                "mastery_card_answered": True,
+            },
+        )
+        await prepare_turn_policy(context)
+        self.assertEqual(self.progress.extra_questions, 3)
 
 
 class ToolsAndInstructionsAgree(TurnCase):
@@ -1146,9 +1247,44 @@ class WhatTheLearnerAsks(unittest.TestCase):
     def test_enough(self):
         self.check(
             asks_to_stop,
-            ("够了", "不练了", "不想练了，今天到这里", "不要再出题了", "先休息一下", "stop", "enough for today", "no more questions"),
-            ("不要停", "还不够", "继续", "再练 3 题", "它停留在膜上吗？", "don't stop"),
+            (
+                "够了", "不练了", "不想练了，今天到这里", "不要再出题了", "先休息一下", "stop", "enough for today",
+                "no more questions", "够了 不练了", "我有点累了", "今天就先这样吧", "明天再继续", "I'm done for today",
+                "ok, let's stop here", "选 A，够了",
+            ),
+            (
+                "不要停", "还不够", "继续", "再练 3 题", "它停留在膜上吗？", "don't stop", "够了吗？",
+                # Answers, and explanations, that contain the words.
+                "stop codon", "翻译停止", "能量够了", "反应到这里结束", "There is enough ATP", "细胞停在 G1 期",
+                "酶不做功", "结束",
+            ),
         )
+        self.check(
+            just_stops,
+            ("够了，不练了", "好的，今天先到这里，谢谢！", "I'm tired. Thanks!"),
+            ("选 A，够了", "够了，开始下一模块", "谢谢", "胆固醇限制磷脂乱动，先到这里"),
+        )
+        self.check(
+            just_leaves,
+            ("够了", "开始下一模块。", "跳到下一章吧", "ok, go to the next module"),
+            ("DNA 聚合酶加上下一个单元", "下一章讲什么？", "继续", "选 B，然后开始下一章"),
+        )
+
+    def test_the_same_words_again_and_again_take_no_time(self):
+        words = "懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 ok i the stop enough".split()
+        asks = (
+            is_explanation, just_goes_on, just_leaves, asks_to_stop, asks_for_more_questions, asks_for_question,
+            asks_for_explanation, asks_for_practice, asks_for_micro_drill, asks_to_go_on, asks_to_start_studying,
+        )
+        for first in words:
+            for second in words:
+                started = time.perf_counter()
+                for joint in ("", " "):
+                    message = joint.join([first, second] * 12)
+                    for ask in asks:
+                        ask(message + "，酶")
+                        ask(message + "酶")
+                self.assertLess(time.perf_counter() - started, 2, first + second)
 
     def test_nothing_but_going_on(self):
         self.check(
