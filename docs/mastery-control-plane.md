@@ -33,15 +33,17 @@ module_summary` を組み合わせてはいけません。
 
 | state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
-| `review_due` | 期限が来た項目が再テストを待っています | 復習キューに基づく制御層 | `quiz` |
-| `study_explain` | 採点の前に新しい内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
-| `study_quiz` | 選択問題が一つ開いています | 制御層 + `PendingQuestion` | `quiz` |
+| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です | 復習キューに基づく制御層 | `quiz` |
+| `study_explain` | 採点の前に、まだ習得していない概念・設計の内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
+| `study_quiz` | 選択問題を一問出します。期限の来た習得済みの概念・設計もここで復習します | 制御層 + `PendingQuestion` | `quiz` |
 | `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に教え直します | 制御層。カードは reteach が投稿します | `reteach` |
 | `micro_drill` | 誤答した項目のキューを解消しています | 制御層 + micro キュー | `micro_drill` |
 | `study_restate` | 学習者が項目を自分の言葉で言い換えます | 制御層。カードは `kind=restate` | `restate` |
-| `chapter_test` | 記述式の正式なテスト | 制御層。カードは `kind=chapter_test` | `chapter_test` |
+| `chapter_test` | 章のすべての項目を習得した後の一問。その章で最も弱い項目を出題します | 制御層（`weakest_objective`）+ `PendingQuestion` | `quiz` |
 | `module_summary` | モジュールに合格し、まとめのカードが確認を待っています | 制御層 + `module_summary` | `ack_summary` |
 | `next_module` | まとめが確認され、次のモジュールを開始できます | 制御層 | `start_module` |
+
+保存した状態を読み戻すのは `wrong_reteach`、`micro_drill`、`study_restate`、`assess` だけです。ほかの状態は `build_state` が学習の記録から毎回求めます。「次は何か」を示す画面と、出題の対象の確認は `control_plane.next_step` を使います。
 
 現在の状態を決めるのはこの表だけです。既存のフラグ（`review_handoff`、`pending_assess_kind`、`next_kp_required`、`explain_requested`、`quiz_requested`）は、スナップショットに統合されるまでは**派生した入力**であり、独立した担当ではありません。
 
@@ -60,10 +62,11 @@ module_summary` を組み合わせてはいけません。
 | `assess` | 合格 / 不合格 | `mastered` / `study_explain` | 本人の説明があること（ADR 0029） |
 | `study_restate` | assess に合格 | `mastered` | 採点基準に合格 |
 | `study_restate` | assess に不合格 | `study_explain` | 採点基準に不合格 |
-| `chapter_test` | assess に合格 | モジュールが完了していれば `module_summary` | モジュールのすべての KP を習得済み |
-| `chapter_test` | assess に不合格 | `study_explain` | 弱点を特定済み |
+| `chapter_test` | quiz に正答 | `module_summary` | その章の項目についての問題であること |
+| `chapter_test` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
 | `module_summary` | done/review/continue を確認 | `next_module` または `review_due` | 確認を保存済み |
-| `next_module` | モジュールを切り替え | `study_explain` | 次のモジュールが存在 |
+| `module_summary` | 学習者が「続けて」と書く | 次のモジュールの最初の段階を導出 | 回答の開始時に `turn_policy` が行います |
+| `next_module` | モジュールを切り替え | 次のモジュールの最初の段階を導出 | 次のモジュールが存在 |
 
 表にないイベントはすべて不正です。その場合は状態を変えずに、現在の `next_action` を返す必要があります。
 
@@ -95,7 +98,12 @@ module_summary` を組み合わせてはいけません。
 }
 ```
 
-モデルが受け取るのは `next_action` と一つのツールです。状態が一つの操作しか認めないときに、すべてのツールの一覧を渡すことはありません。
+モデルが受け取るのは `next_action` と、その段階のツールです。すべてのツールの一覧を渡すことはありません。
+
+- `allowed_tools`：今の段階で実行できるツール。段階が変わると、同じ回答の中でも変わります。
+- `offered_tools`：回答の開始時にモデルへ示すツール。`allowed_tools` に、次の段階を始める `mastery_quiz` と `mastery_explain` などを加えたものです。回答の途中では変えられないため、先に示します。
+
+まだその段階でないツールを呼ぶと、`MasteryTurnPolicy.refusal` が、今使えるツールを返します。
 
 ## 6. まとめのカード
 
@@ -107,7 +115,7 @@ actions  = done | review | continue
 owner    = POST /progress/{id}/module-summary/action
 ```
 
-`continue`、`review`、`done` は API の操作です。チャットのメッセージを送ることも、モデルを呼び出すこともありません。
+`continue`、`review`、`done` は API の操作です。チャットのメッセージを送ることも、モデルを呼び出すこともありません。カードを閉じた後でも、学習者が「続けて」と書けば次のモジュールが開きます。`review` は、そのモジュールで最も弱い項目を一問だけ出題します。最後のモジュールでは、次のモジュールがあるとは案内しません。
 
 ## 7. コンテキストの扱い方
 

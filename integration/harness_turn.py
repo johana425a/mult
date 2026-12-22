@@ -604,12 +604,9 @@ async def _dispatch_surface_tool(entry, name, args, call_id):
         raise RuntimeError('MASTERY_BINDING_CHANGED: ' + entry['terminal_override'])
     initial_path = context.metadata.get('mastery_path_id') if name in {'mastery_switch', 'mastery_leave'} else None
     policy = context.metadata.get('mastery_policy')
-    if policy is not None and name not in set(getattr(policy, 'allowed_tools', ()) or ()):
+    if policy is not None and not policy.allows_tool(name):
         return {
-            'content': (
-                f"Tool {name!r} is not allowed in mastery state "
-                f"{getattr(policy, 'state_id', '')}; use mastery_status."
-            ),
+            'content': policy.refusal(name),
             'sources': [],
             'model_messages': [],
             'metadata': {},
@@ -1075,16 +1072,8 @@ async def run_pipeline(pipeline, context, stream):
         # path, otherwise the schema falls back to the full chat surface.
         context.metadata['mastery_mode'] = True
         if context.metadata.get('mastery_policy') is None:
-            # Never re-import asyncio here: a local import would make the name
-            # local to the whole function and break the health check above.
-            from deeptutor.learning.mastery_policy import resolve_mastery_policy
-            from deeptutor.learning.storage import LearningStore
-            progress = await asyncio.to_thread(LearningStore().load, path_id)
-            if progress is not None:
-                context.metadata['mastery_policy'] = resolve_mastery_policy(
-                    progress,
-                    mode=str(context.metadata.get('mastery_session_mode') or 'study'),
-                )
+            from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
+            await prepare_turn_policy(context)
     await pipeline._prepare_deferred_tools(context)
     await pipeline._prepare_kb_manifests(context)
     catalog, deferred, disabled = _surface_catalog(pipeline, context)

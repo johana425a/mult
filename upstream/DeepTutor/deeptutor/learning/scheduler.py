@@ -145,6 +145,26 @@ class SpacedRepetitionScheduler:
         retention = min(max(desired_retention, _EPS), 1.0 - _EPS)
         return max(_EPS, max(stability, _EPS) * -math.log(retention))
 
+    def _same_session_days(self, state: RepetitionState) -> float:
+        """How long after a review another one is still the same practice."""
+        interval_days = self._interval_from_stability(state.stability, DEFAULT_DESIRED_RETENTION)
+        return min(_SAME_SESSION_DAYS, interval_days * 0.5)
+
+    def is_due(self, task: ReviewTask, *, now: float) -> bool:
+        """Whether asking about ``task`` now is a review.
+
+        Practice inside one session keeps the due date. When that date passes
+        during the session, the next correct answer keeps it as well, and the
+        objective would stay due however often the learner answers it. It rests
+        until an answer counts as a new review.
+        """
+        if task.due_at > now:
+            return False
+        last = task.state.last_review_at if task.state else None
+        if last is None or last < task.due_at:
+            return True
+        return (now - last) / self._seconds_per_unit() >= self._same_session_days(task.state)
+
     def _scheduled_interval_days(
         self, state: RepetitionState, knowledge_type: KnowledgeType
     ) -> float:
@@ -260,10 +280,7 @@ class SpacedRepetitionScheduler:
             if state.last_review_at is not None
             else 0.0
         )
-        same_session_days = min(
-            _SAME_SESSION_DAYS,
-            self._interval_from_stability(previous_stability, DEFAULT_DESIRED_RETENTION) * 0.5,
-        )
+        same_session_days = self._same_session_days(state)
         if state.last_review_at is not None and elapsed_days < same_session_days:
             if quality >= _FAIL_QUALITY:
                 # Repeated practice refreshes recall, but must not repeatedly
@@ -397,7 +414,7 @@ class SpacedRepetitionScheduler:
 
     def get_due_tasks(self, progress: LearningProgress, max_tasks: int = 5) -> list[ReviewTask]:
         now = time.time()
-        due = [t for t in progress.review_queue if t.due_at <= now]
+        due = [t for t in progress.review_queue if self.is_due(t, now=now)]
         due.sort(key=lambda t: review_sort_key(t, now=now))
         return due[:max_tasks]
 

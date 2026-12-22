@@ -1340,8 +1340,7 @@ class MasteryJourneys(JourneyCase):
             with self.subTest(language=language):
                 pipeline = self.mastery_pipeline()
                 context = make_context(language, mastery=True, metadata={'mastery_path_id': 'path-old'})
-                context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_switch', 'mastery_quiz'),
-                                                        state_id='study')
+                context.metadata['mastery_policy'] = NS(allows_tool=lambda name: True)
 
                 async def round_one(kw):
                     await say(kw, 's1', 'Switching you to the new course. Next: m2_kp1')
@@ -1365,13 +1364,14 @@ class MasteryJourneys(JourneyCase):
     async def test_policy_blocks_a_tool_without_breaking_the_turn(self):
         pipeline = self.mastery_pipeline()
         context = make_context('en', mastery=True)
-        context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_status',), state_id='review')
+        context.metadata['mastery_policy'] = NS(allows_tool=lambda name: name == 'mastery_status',
+                                                refusal=lambda name: f'{name} is not part of this step')
 
         async def round_one(kw):
             entry = turns._contexts[kw['interaction']['context_ref']]
             result = await turns._invoke(entry, 'mastery_quiz', {}, 'quiz-blocked')
             self.assertFalse(result['terminate'])
-            self.assertIn('not allowed', result['content'])
+            self.assertEqual(result['content'], 'mastery_quiz is not part of this step')
             await say(kw, 's1', 'Let us check your status first.')
             return task('t1', 'Let us check your status first.')
 
