@@ -804,9 +804,11 @@ def auto_retry_flags_from_events(events: Any, *, code: Any = "") -> dict[str, An
 
     An explicit ``auto_retry`` on the last terminal error wins. Otherwise a
     tool call, tool result or posted question in the journal means an action
-    already happened.
+    already happened. A lost turn is marked before its closing events are
+    written: until they are there, what it did after the last save is unknown.
     """
     side_effects = False
+    closed = False
     explicit: dict[str, Any] = {}
     for event in events or ():
         if not isinstance(event, dict):
@@ -815,11 +817,15 @@ def auto_retry_flags_from_events(events: Any, *, code: Any = "") -> dict[str, An
         metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
         if kind in _SIDE_EFFECT_EVENT_TYPES:
             side_effects = True
-        elif kind in ("error", "done") and "auto_retry" in metadata:
-            explicit = {key: metadata[key] for key in TERMINAL_RETRY_KEYS if key in metadata}
+        elif kind in ("error", "done"):
+            closed = closed or kind == "done"
+            if "auto_retry" in metadata:
+                explicit = {key: metadata[key] for key in TERMINAL_RETRY_KEYS if key in metadata}
     if explicit.get("auto_retry") is False:
         explicit.setdefault("side_effects", side_effects)
         return explicit
+    if normalize_failure_code(code) == "worker_lost" and not closed:
+        return {"auto_retry": False, "side_effects": side_effects}
     return auto_retry_flags(side_effects=side_effects, code=code)
 
 

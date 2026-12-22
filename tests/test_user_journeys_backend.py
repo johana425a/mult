@@ -1521,6 +1521,10 @@ class RestartTests(JourneyCase):
                 self.assertIsInstance(event["timestamp"], float)
                 self.assertEqual(turn_id, event["turn_id"])
 
+    async def inner_stream(self, turn_id, after_seq):
+        """What the turn runtime itself tells, below the application service."""
+        return [event async for event in self.app.runtime.subscribe_turn(turn_id, after_seq)]
+
     async def killed(self):
         """The process dies: it writes nothing more, and a new one starts on its data."""
         for execution in list(self.app.runtime._executions.values()):
@@ -1534,6 +1538,46 @@ class RestartTests(JourneyCase):
             return self.answer_of(await self.app.store.get_events(turn_id, 0)) == text
 
         await self.wait_until(reached, f"{text!r} is on disk while the answer still runs")
+
+    async def test_a_page_that_looks_before_the_closing_events_are_written_starts_nothing(self):
+        """The lost turn is marked failed first, and its events follow a moment later."""
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+        from deeptutor.services.session.turns import lifecycle
+
+        self.cap.script(hang("第一句。"))
+        turn = await self.app.send("问题")
+        await self.saved(turn["id"], "第一句。")
+        seen = (await self.app.coordinator.read_events(turn["id"]))[-1]["seq"]
+        await self.killed()
+        told, write = asyncio.Event(), self.app.store.append_events
+
+        async def late(turn_id, events, **options):
+            if any(event.get("source") == "turn_recovery" for event in events):
+                await asyncio.wait_for(told.wait(), 10)
+            return await write(turn_id, events, **options)
+
+        with (
+            patch.object(lifecycle, "_SUBSCRIPTION_POLL_SECONDS", 0.05),
+            patch.object(self.app.store, "append_events", late),
+        ):
+            readers = [
+                asyncio.create_task(read)
+                for read in (
+                    self.app.stream(turn["id"], seen),
+                    self.inner_stream(turn["id"], seen),
+                )
+            ]
+            recovery = asyncio.create_task(
+                TurnRecoveryService(self.app.coordinator, self.app.store).recover_once()
+            )
+            endings = [await reader for reader in readers]
+            told.set()
+            self.assertEqual(1, await recovery)
+        for ending in endings:
+            self.assertEqual("done", ending[-1]["type"])
+            for event in ending:
+                self.assertEqual("worker_lost", event["metadata"]["error_code"])
+                self.assertIs(False, event["metadata"].get("auto_retry"), event)
 
     async def test_a_killed_app_keeps_the_answer_and_the_next_start_ends_the_turn(self):
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService
