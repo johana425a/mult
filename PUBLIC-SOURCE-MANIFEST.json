@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12293,
+  "file_count": 12295,
   "files": [
     {
       "path": ".gitattributes",
@@ -100,9 +100,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 18829,
-      "sha256": "9b949afd63c0020c39234f37b1a1c350877dcad9cd23debd4f1f809de5a49f47",
-      "git_blob_sha": "42de4e267b1725e2209bb378d0fb1eeb581099d9"
+      "bytes": 18926,
+      "sha256": "7da01c5826276a749744eb332b9b82fb918e24708294bb4d91aeb5aa61c53747",
+      "git_blob_sha": "5bc3ffbd19e6ea8a1652b429ae4040c53fddae48"
     },
     {
       "path": ".gitignore",
@@ -784,9 +784,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 286583,
-      "sha256": "5d87328bcba6e15d392f0fc59ec5f28f8b720100a17935b5c61704d771f78289",
-      "git_blob_sha": "5a21857a6829dc03b3d03556f2b0c6d012f7318e"
+      "bytes": 290183,
+      "sha256": "00273fa433fb883a97dcea5d14c6c8d054b0bbf7197a835e8f5568514f2c12c6",
+      "git_blob_sha": "82ee77bf96f0272d6b927afadd25b9bb4a359be1"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -6795,6 +6795,12 @@
       "git_blob_sha": "4c53acb00843f1528ddf2d8fbf908422597cde55"
     },
     {
+      "path": "tests/release/InstallerExtractTests.cs",
+      "bytes": 4010,
+      "sha256": "65fdf86fe8790f98e2d92575113b0f6154f42cc5d97530cf070ac2e3bfc73ded",
+      "git_blob_sha": "e26f3ae052377809bc985244627059e262095fb7"
+    },
+    {
       "path": "tests/release/InstallerFinalizationTests.cs",
       "bytes": 4688,
       "sha256": "20d274eb749563e64f1ac2c7629e89c2fe550fefa5c4f77fb5b82f59ebb2ebc1",
@@ -6949,6 +6955,12 @@
       "bytes": 3717,
       "sha256": "3224021136fa6f8fac0b90aa0bc7a32243aa7f3a86fa2ab02d80447a45d08e1c",
       "git_blob_sha": "7979476f5b735af56422732577d68f6a78fcbc52"
+    },
+    {
+      "path": "tests/release/test_installer_extract.py",
+      "bytes": 3958,
+      "sha256": "ae532f6f4b629b5f833789ad6d3947106f402b8ea8f0bbff598f7f4650f2d027",
+      "git_blob_sha": "14b058a5f79a2b161bce61dbb295d19e91d06812"
     },
     {
       "path": "tests/release/test_installer_finalization.py",
