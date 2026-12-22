@@ -18,6 +18,8 @@ r11.7 のインストーラーは 1.26 GB で、82,987 ファイル、3.08 GB �
 | 同じ書体の `.woff2` がある `.woff` | 同梱のブラウザーは `.woff2` を読み込む |
 | 表示言語（ADR 0019）以外の Chromium の言語ファイル | ない言語は en-US で表示される |
 | botocore の AWS サービス定義（Bedrock と認証を除く） | LiteLLM から到達できるのは Bedrock と認証だけ |
+| 教室サーバーの TypeScript ソース（`public/` を除く） | 起動するのはコンパイル済みの `.next` |
+| LiteLLM が持つトークナイザーの表 3 つ | `runtime/tiktoken-cache` の検証済みの表を使う。Windows 用の配布物では改行が変換されて壊れている |
 | LiteLLM の管理画面、OpenCV の動画用 DLL、ARM64 用の端末ライブラリ、MuPDF の C ヘッダー、Pythonwin | 起動も読み込みもしない |
 
 DeepTutor 標準の画面は、`native-frontend.json` がないときの代替にもなっていました。DeepSteam ではない画面が黙って開くより、修復を案内する方が適切なので、`scripts/deeptutor_runtime.py` の代替経路は削除しました。

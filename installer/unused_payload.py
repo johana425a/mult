@@ -44,6 +44,9 @@ LOCALE_FOLDERS = ('runtime/desktop/locales/', 'runtime/chromium/chrome-win64/loc
 LOCALES_KEPT = frozenset({'en-US', 'en-GB', 'zh-CN', 'zh-TW', 'ja', 'ko', 'de', 'fr', 'es', 'es-419',
                           'pt-BR', 'pt-PT', 'ru', 'vi', 'ar'})
 
+# The classroom server runs its compiled .next folder. What it reads beside that is Markdown,
+# JSON, JavaScript and public/, never the TypeScript it was compiled from.
+CLASSROOM_SOURCE = re.compile(r'runtime/openmaic-standalone/(?!public/).+\.tsx?$')
 DEVELOPMENT_FILE = re.compile(r'(?:\.d\.[cm]?ts|\.map|\.pdb)$')
 
 
@@ -65,6 +68,8 @@ def unused_reason(name: str) -> str | None:
                 return 'browser languages the app does not offer'
     if name.startswith('runtime/') and '/node_modules/' in name and DEVELOPMENT_FILE.search(name):
         return 'type declarations, source maps and debug symbols'
+    if '/node_modules/' not in name and CLASSROOM_SOURCE.match(name):
+        return 'TypeScript sources of the compiled classroom'
     return None
 
 
