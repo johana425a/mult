@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12352,
+  "file_count": 12353,
   "files": [
     {
       "path": ".gitattributes",
@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/feature_probe.py",
-      "bytes": 21929,
-      "sha256": "0c50571ded5fc38acad2ba5d2b30569d896426b234da16cb203601c029520923",
-      "git_blob_sha": "6dd295478f9205fc65a76c4fee64745a7204d3ef"
+      "bytes": 24118,
+      "sha256": "8ccd3304020441cd5662e6c499e69eaca84ba572190e78f272480efe88dc93cc",
+      "git_blob_sha": "43b6dcb54d40c2b7c3365b9c688aafad5f9e8627"
     },
     {
       "path": ".github/ci/installer_artifact.py",
@@ -46,9 +46,9 @@
     },
     {
       "path": ".github/ci/runtime_modules.mjs",
-      "bytes": 3326,
-      "sha256": "1b9e7157661175c3cc92b83b7f8ef3aca83d52c2f410494bfc20a282cddb97db",
-      "git_blob_sha": "854ef7208a065e5cd8a3cb1d8133140b92118f19"
+      "bytes": 3654,
+      "sha256": "f01058ae972cc046a447ec95faba76e1ad717c379e026f686f453e7bb13eea8e",
+      "git_blob_sha": "c860a0e6183cd60873f05f2bd0c500d263b59d20"
     },
     {
       "path": ".github/ci/upgrade_seed.py",
@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 38572,
-      "sha256": "34b822a06d0deb36e5c36ee6e70af34aba9dd7e5b66d581210915b27873309b3",
-      "git_blob_sha": "ab8b6c51682690fd0cb973928bd38aefcdbf8392"
+      "bytes": 38842,
+      "sha256": "d2c73bf85ee7309e805dea81145fa129d1c6f8eaba7a8daec2594c83aca82878",
+      "git_blob_sha": "cb90c72189c6f68e0bac13f05e96b8ca7ef16480"
     },
     {
       "path": ".github/ci/windows_compare.ps1",
@@ -604,9 +604,9 @@
     },
     {
       "path": "docs/adr-0027-unused-payload.md",
-      "bytes": 8232,
-      "sha256": "9758a53cb74700ca5698e58f4eca43e62770b644a2f65a846667ba463a468baa",
-      "git_blob_sha": "ac0882a7ee6358454f5726152712ea72ad630b31"
+      "bytes": 10328,
+      "sha256": "447727d9c26a5e184365c6e7731e17481be6c81d14db70fcce5d1285cecc270d",
+      "git_blob_sha": "7ad78b0a5802c14bbd50d8d01613bb62d2a02ba4"
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
@@ -1306,9 +1306,9 @@
     },
     {
       "path": "installer/unused_payload.py",
-      "bytes": 6712,
-      "sha256": "1b7cf5cdb6142540a642cb1ebab598ae04775c33c2501e3cc9ff8fa3b2fdd298",
-      "git_blob_sha": "8aab1d74210894a928ddbf3296f6b0a1266c7cc3"
+      "bytes": 7078,
+      "sha256": "64de0f69733e81c8c90045c3b4592ec215d412f2d130ed242e153f1d2bc3e668",
+      "git_blob_sha": "8c1ef09506589225c8c6ca7549770bd70b7bdefe"
     },
     {
       "path": "installer/vendor-runtime-manifest.json",
@@ -7222,9 +7222,9 @@
     },
     {
       "path": "tests/release/test_runtime_modules.py",
-      "bytes": 4366,
-      "sha256": "96a558fc42b4f98c645a8d729719ec913e20dedf714e613010332d994bb7d93b",
-      "git_blob_sha": "ec2151aac5115b9592c9b6745b9cae611e61b661"
+      "bytes": 4621,
+      "sha256": "4ed22e82af28787bd8e28599af5dec1a4f9e583fa89aaa407579b47c7bf3b486",
+      "git_blob_sha": "bcdd5ecc7c084cc512d2211078b54573529f04ed"
     },
     {
       "path": "tests/release/test_server_event_loop.py",
@@ -7288,9 +7288,9 @@
     },
     {
       "path": "tests/release/test_unused_payload.py",
-      "bytes": 6472,
-      "sha256": "a5bdcc3d8cc4f265440d0c8c31a630567d2ff573331209a289a4f7cfc49285e3",
-      "git_blob_sha": "c501a14d3889e4d27b990af143013be23750ff08"
+      "bytes": 6803,
+      "sha256": "68fa7e4c1737bfa4e9a5d3fa8b300061707d549755367074734fe4c4e9c348a8",
+      "git_blob_sha": "a73f15f1812c1d4fba80ac19d05686eee09a867b"
     },
     {
       "path": "tests/release/test_video_components.cjs",
@@ -69673,9 +69673,9 @@
     },
     {
       "path": "upstream/OpenMAIC/next.config.ts",
-      "bytes": 4327,
-      "sha256": "5b069ce5ef9c8dd689917e3fb9e2e1a3d1a22cb6c0beceda27eed1fed4d21ab6",
-      "git_blob_sha": "e9e9d351ad1555d454b128cc4be8797e3794961d"
+      "bytes": 4542,
+      "sha256": "3754c0b5036a4a9a9a4d16511356e6f8ea006d4f1028ac2370d952a9c8ff63ff",
+      "git_blob_sha": "cf0c8aab37c2f5d10f70edf1d00b414b7331748d"
     },
     {
       "path": "upstream/OpenMAIC/package.json",
@@ -73290,6 +73290,12 @@
       "git_blob_sha": "e8f9a37e17e3685e201d1233285d6ce66afc69c9"
     },
     {
+      "path": "upstream/OpenMAIC/render-service/scripts/build-slide-client.ts",
+      "bytes": 685,
+      "sha256": "32e6406ab03ccb5d1f8cf560c9f8c463ebacd4e2b260a4aa612665f9123eee1f",
+      "git_blob_sha": "404a8fe3402b6cea200237e445b363e6dd0118c7"
+    },
+    {
       "path": "upstream/OpenMAIC/render-service/scripts/egress-smoke.sh",
       "bytes": 2023,
       "sha256": "d47d1431babf1d0f1d9a136a18528d57a1aad0b53b5a4d5cb1fbac98341ac204",
@@ -73363,9 +73369,9 @@
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/main.ts",
-      "bytes": 26277,
-      "sha256": "3e93493ae8acc4a951c88559ed3ffead278b339236c4535c1c2c58d7a2f19cb9",
-      "git_blob_sha": "bb072a48be57b6c6d4ca54a6ea6e263bb1e541ba"
+      "bytes": 26432,
+      "sha256": "9f5d3dbd682549ba96b981f3658b0524f26490f3d76f7aa7134e5ce95555513f",
+      "git_blob_sha": "4e68ec8fbf1b4dfd6c88aef5dabdc989dbec70e0"
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-gate.ts",
@@ -73375,9 +73381,9 @@
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-renderer.ts",
-      "bytes": 22508,
-      "sha256": "8341e0749f1a8a69a1e7c2989c62fd691aede54370adcb22cee167cdd0ba68e1",
-      "git_blob_sha": "4affdff54afac446ae6d4d040265fb3e24899070"
+      "bytes": 23070,
+      "sha256": "e6dd91d6e2f835c47728c3c83d7f6c079d138269d998183aadab7d9e83a8c8d5",
+      "git_blob_sha": "348003db44bad989d25ed201081976de1495cda8"
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-validation.ts",

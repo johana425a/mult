@@ -62,6 +62,9 @@ const nextConfig: NextConfig = {
   ],
   experimental: {
     proxyClientMaxBodySize: '200mb',
+    // DeepSteam starts this server with the app, often without opening a lesson. Load a page
+    // or route when it is first asked for, not all of them at every start (ADR 0027).
+    preloadEntriesOnStart: false,
   },
   async headers() {
     // Next freezes these headers into the standalone build. DeepSteam's
