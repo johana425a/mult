@@ -33,6 +33,7 @@ from deeptutor.utils.plain_math import plain_math
         (r"\[E+S \rightleftharpoons ES\]", "E+S ⇌ ES"),
         (r"$\text{A} \xrightarrow{\text{酶}} \text{B}$", "A → B"),
         (r"$\sqrt{x^2+1}$，$\tfrac12$", "√(x²+1)，1/2"),
+        (r"斜率 $\frac{K_m}{V_{\max}[S]}$，$\frac{zF}{2.303RT}$", "斜率 Km/(Vmax[S])，zF/(2.303RT)"),
         (r"$e^{-kt}$，$x_{n+1}$，$[S]_0$", "e^(-kt)，xₙ₊₁，[S]₀"),
         (r"$\overline{x}$，$\hat{y}$，$\{a, b\}$", "x̄，ŷ，{a, b}"),
         (r"$$K_m$$", "Km"),

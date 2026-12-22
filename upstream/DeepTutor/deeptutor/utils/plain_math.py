@@ -8,6 +8,7 @@ between the maths delimiters the way a person types it: Km, Vmax, Ca²⁺, ΔG°
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from typing import Annotated
 from unicodedata import normalize
@@ -94,7 +95,10 @@ def _script(match: re.Match[str]) -> str:
 
 def _fraction(match: re.Match[str]) -> str:
     over, under = (match.group(1) or match.group(2), match.group(3) or match.group(4))
-    return f"{_grouped(over or '')}/{_grouped(under or '')}"
+    under = _grouped(under or "")
+    if re.search(r"\d[A-Za-z]|[^(]\[|[^(]\(", under) and not under.startswith("("):
+        under = f"({under})"  # Km/(Vmax[S]): both factors stand under the line
+    return f"{_grouped(over or '')}/{under}"
 
 
 def _marked(match: re.Match[str]) -> str:
@@ -110,7 +114,8 @@ def _reaction(match: re.Match[str]) -> str:
     return re.sub(r"(?<=[A-Za-z₀-₉)\]])([+-])(?=\s|/|$)", r"^{\1}", text)
 
 
-def _written(tex: str) -> str:
+def written_formula(tex: str) -> str:
+    """The formula *tex*, without its delimiters, as plain characters."""
     text = _CHEMISTRY.sub(_reaction, tex)
     text = _LOOK.sub("", text)
     text = _LETTER.sub(lambda letter: _GREEK[letter.group(1)], text)
@@ -130,12 +135,12 @@ def _written(tex: str) -> str:
     return " ".join(text.translate({0: "{", 1: "}", 2: "^", 3: "_"}).split())
 
 
-def plain_math(text: str) -> str:
-    """*text* with every formula in delimiters written as plain characters."""
+def plain_math(text: str, write: Callable[[str], str] = written_formula) -> str:
+    """*text* with every formula in delimiters written as plain characters, by *write*."""
     if "$" not in text and "\\" not in text:
         return text
-    return _MATHS.sub(lambda maths: _written(next(filter(None, maths.groups()))), text)
+    return _MATHS.sub(lambda maths: write(next(filter(None, maths.groups()))), text)
 
 
 #: The field of a model that is shown as one plain line: a name, a title.
-PlainLine = Annotated[str, AfterValidator(plain_math)]
+PlainLine = Annotated[str, AfterValidator(lambda text: plain_math(text))]

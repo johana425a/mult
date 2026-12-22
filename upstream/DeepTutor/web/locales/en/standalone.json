@@ -319,6 +319,7 @@
   "Agent": "Agent",
   " · Operation incomplete": " · Operation incomplete",
   "View tool arguments": "View tool arguments",
+  "View tool result": "View tool result",
   "The workspace service is currently unavailable.": "The workspace service is currently unavailable.",
   "The operation did not finish.": "The operation did not finish.",
   "The workspace has not been restored. Retry under Removed workspaces.": "The workspace has not been restored. Retry under Removed workspaces.",

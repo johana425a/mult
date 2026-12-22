@@ -319,6 +319,7 @@
   "Agent": "智能体",
   " · Operation incomplete": " · 执行未完成",
   "View tool arguments": "查看工具参数",
+  "View tool result": "查看执行结果",
   "The workspace service is currently unavailable.": "工作区服务暂时不可用。",
   "The operation did not finish.": "操作未完成。",
   "The workspace has not been restored. Retry under Removed workspaces.": "工作区尚未恢复，请在“已删除的工作区”中重试。",
