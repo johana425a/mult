@@ -1,7 +1,8 @@
 /** Content-addressed delivery snapshots; validation and download use identical bytes. */
-import {mkdir,readFile,writeFile,rename,stat} from 'node:fs/promises';
+import {mkdir,readFile,stat} from 'node:fs/promises';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 import {join,basename,extname,isAbsolute,relative} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 export const DELIVERY_MAX_BYTES=64*1024*1024;
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const fail=(code)=>Object.assign(new Error(code),{code,status:409});
@@ -18,9 +19,9 @@ export function deliveryKey(sessionId, call) {
 export async function createImmutableDeliveries(profile,validate) {
   const root=join(profile,'delivery-snapshots'), catalog=join(root,'catalog.json');
   await mkdir(root,{recursive:true});
-  let records={};try{records=JSON.parse(await readFile(catalog,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+  const records=await readStateFile(catalog)??{};
   let writes=Promise.resolve();
-  const save=()=>{const data=JSON.stringify(records);const job=writes.then(async()=>{const temp=catalog+'.'+randomUUID()+'.tmp';await writeFile(temp,data,{mode:0o600});await rename(temp,catalog);});writes=job.catch(()=>{});return job;};
+  const save=()=>{const data=JSON.stringify(records);const job=writes.then(()=>writeStateFile(catalog,data,{mode:0o600}));writes=job.catch(()=>{});return job;};
   return {
     eventKey(session, event, call) {
       if (call?.data.name !== 'present') return undefined;
@@ -54,8 +55,7 @@ export async function createImmutableDeliveries(profile,validate) {
         const digest=sha(bytes), extension=extname(path).toLowerCase();
         if(extension&&!/^\.[a-z0-9_-]+$/.test(extension))throw fail('DELIVERABLE_EXTENSION_INVALID');
         const snapshot=join(root,digest+extension);
-        const temp=snapshot+'.'+randomUUID()+'.tmp';
-        await writeFile(temp,bytes,{mode:0o600});await rename(temp,snapshot);
+        await writeStateFile(snapshot,bytes,{mode:0o600});
         const [metadata]=await validate([snapshot],signal);
         if(metadata.sha256!==digest||metadata.size_bytes!==bytes.length)throw fail('DELIVERABLE_VALIDATION_CHANGED');
         files.push({...metadata,filename:basename(path),path,delivery_id:digest+extension,snapshot_path:snapshot});

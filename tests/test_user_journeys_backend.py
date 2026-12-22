@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack, nullcontext
+from dataclasses import replace
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -40,6 +41,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import time
 import types
 import unittest
 from types import SimpleNamespace as NS
@@ -306,7 +308,7 @@ def learner_text_problems(text: str, language: str) -> list[str]:
 class Journey:
     """One desktop app instance: store, coordinator, runtime and service."""
 
-    def __init__(self, db_path: Path, capability: ScriptedCapability, *, lease_ttl: float = 30.0):
+    def __init__(self, db_path: Path, capability: ScriptedCapability, *, quick_renewal: bool = False):
         from deeptutor.app.service import TurnApplicationService
         from deeptutor.runtime.coordination.memory import MemoryCoordinator
         from deeptutor.runtime.turn_engine import TurnEngine
@@ -314,7 +316,14 @@ class Journey:
         from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 
         self.store = SQLiteSessionStore(db_path)
-        self.coordinator = MemoryCoordinator(lease_ttl_seconds=lease_ttl)
+        self.coordinator = MemoryCoordinator()
+        if quick_renewal:
+            # The worker renews after a third of this value, so it notices a lost
+            # lease within a fraction of a second. The leases themselves keep their
+            # full length: only expire_lease ends one, never a slow test machine.
+            full_length = self.coordinator.lease_ttl_seconds
+            self.coordinator.lease_ttl_seconds = 0.75
+            self.coordinator._expires_at = lambda: time.time() + full_length
         self.runtime = TurnRuntimeManager(
             store=self.store,
             coordinator=self.coordinator,
@@ -351,6 +360,12 @@ class Journey:
         if execution is not None and execution.task is not None:
             await asyncio.wait({execution.task}, timeout=timeout)
         return await self.store.get_turn(turn_id)
+
+    def expire_lease(self, turn_id):
+        """End the turn's lease, unless the stopping worker already gave it back."""
+        leases = self.coordinator._turn_leases
+        if turn_id in leases:
+            leases[turn_id] = replace(leases[turn_id], expires_at=0.0)
 
     async def close(self):
         await self.runtime.close(drain_timeout_seconds=2.0)
@@ -393,6 +408,25 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def answer_of(events):
         return "".join(e.get("content") or "" for e in events if e.get("type") == "content")
+
+    async def wait_until(self, reached, what, timeout=10.0):
+        deadline = time.monotonic() + timeout
+        while not await reached():
+            if time.monotonic() > deadline:
+                self.fail(f"not reached within {timeout:g} s: {what}")
+            await asyncio.sleep(0.01)
+
+    async def streamed(self, turn_id, text):
+        async def reached():
+            return self.answer_of(await self.app.coordinator.read_events(turn_id)) == text
+
+        await self.wait_until(reached, f"the learner sees {text!r}")
+
+    async def worker_stopped(self):
+        async def reached():
+            return not await self.app.runtime.has_live_executions()
+
+        await self.wait_until(reached, "the worker stops after losing its lease")
 
     async def assertJourneyHealthy(
         self, turn_id, *, status, retryable=None, cause=None, answer=None, session_id="s",
@@ -604,11 +638,7 @@ class StopAndRegenerateTests(JourneyCase):
     async def test_stop_mid_stream_keeps_text_then_regenerate(self):
         self.cap.script(hang("一半的", "回答"))
         turn = await self.app.send("讲讲细胞")
-        for _ in range(100):
-            events = await self.app.coordinator.read_events(turn["id"])
-            if self.answer_of(events) == "一半的回答":
-                break
-            await asyncio.sleep(0.01)
+        await self.streamed(turn["id"], "一半的回答")
         self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop-1"))
         stopped, events = await self.assertJourneyHealthy(
             turn["id"], status="cancelled", answer="一半的回答"
@@ -1012,10 +1042,7 @@ class SessionStateTests(JourneyCase):
         gate = asyncio.Event()
         self.cap.script(hang("第一段", "第二段", gate=gate))
         turn = await self.app.send("问题")
-        for _ in range(100):
-            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "第一段第二段":
-                break
-            await asyncio.sleep(0.01)
+        await self.streamed(turn["id"], "第一段第二段")
         first_seen = await self.app.coordinator.read_events(turn["id"])
         resume_after = max(e["seq"] for e in first_seen)
         tail = asyncio.create_task(self.app.stream(turn["id"], after_seq=resume_after))
@@ -1062,10 +1089,7 @@ class RestartTests(JourneyCase):
     async def test_app_shutdown_mid_turn_then_reopen(self):
         self.cap.script(hang("关机前的", "文字"))
         turn = await self.app.send("问题")
-        for _ in range(100):
-            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "关机前的文字":
-                break
-            await asyncio.sleep(0.01)
+        await self.streamed(turn["id"], "关机前的文字")
         await self.app.runtime.close(drain_timeout_seconds=0)
         # Reopen: a new app instance on the same database.
         self.app = Journey(self.db, self.cap)
@@ -1082,23 +1106,16 @@ class RestartTests(JourneyCase):
     async def test_lease_lost_mid_turn_then_recovery_and_reopen(self):
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 
-        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+        self.app = Journey(self.db, self.cap, quick_renewal=True)
         self.cap.script(hang("丢失前的", "文字"))
         turn = await self.app.send("问题")
-        for _ in range(100):
-            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "丢失前的文字":
-                break
-            await asyncio.sleep(0.01)
+        await self.streamed(turn["id"], "丢失前的文字")
         # The worker can no longer prove ownership (Redis flake / process freeze).
         renew = self.app.coordinator.renew_turn
         self.app.coordinator.renew_turn = AsyncMock(return_value=None)
-        for _ in range(200):
-            if not await self.app.runtime.has_live_executions():
-                break
-            await asyncio.sleep(0.02)
-        self.assertFalse(await self.app.runtime.has_live_executions())
+        await self.worker_stopped()
         self.assertEqual("running", (await self.app.store.get_turn(turn["id"]))["status"])
-        await asyncio.sleep(0.8)  # lease expires
+        self.app.expire_lease(turn["id"])
         self.assertEqual(1, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
         events = await self.app.stream(turn["id"])
         _, events = await self.assertJourneyHealthy(
@@ -1113,7 +1130,7 @@ class RestartTests(JourneyCase):
     async def test_worker_lost_after_a_tool_ran_is_never_auto_regenerated(self):
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 
-        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+        self.app = Journey(self.db, self.cap, quick_renewal=True)
 
         async def write_then_hang(context, bus):
             await bus.tool_call("shell", {"command": "mkdir notes"}, source="chat")
@@ -1123,17 +1140,11 @@ class RestartTests(JourneyCase):
 
         self.cap.script(write_then_hang)
         turn = await self.app.send("建个目录")
-        for _ in range(100):
-            if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "建好了":
-                break
-            await asyncio.sleep(0.01)
+        await self.streamed(turn["id"], "建好了")
         renew = self.app.coordinator.renew_turn
         self.app.coordinator.renew_turn = AsyncMock(return_value=None)
-        for _ in range(200):
-            if not await self.app.runtime.has_live_executions():
-                break
-            await asyncio.sleep(0.02)
-        await asyncio.sleep(0.8)
+        await self.worker_stopped()
+        self.app.expire_lease(turn["id"])
         self.assertEqual(1, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
         _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
         for event in [e for e in events if e["type"] in ("error", "done")]:
@@ -1146,7 +1157,7 @@ class RestartTests(JourneyCase):
         """An owner that lost its fencing token leaves the outcome to recovery."""
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 
-        self.app = Journey(self.db, self.cap, lease_ttl=0.75)
+        self.app = Journey(self.db, self.cap)
         store = self.app.store
         real_add, real_link = store.add_message, store.link_turn_message
         calls = {"assistant": 0, "link": 0}
@@ -1172,7 +1183,7 @@ class RestartTests(JourneyCase):
         self.assertEqual(0, calls["link"])
         self.assertEqual("running", (await store.get_turn(turn["id"]))["status"])
         store.add_message, store.link_turn_message = real_add, real_link
-        await asyncio.sleep(0.8)
+        self.app.expire_lease(turn["id"])
         await TurnRecoveryService(self.app.coordinator, store).recover_once()
         reopened = await self.app.service.check_active_turn("s")
         self.assertNotEqual("running", (reopened or {}).get("status"))
