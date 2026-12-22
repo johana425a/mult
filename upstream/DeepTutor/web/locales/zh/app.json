@@ -5855,5 +5855,8 @@
   "Historical account": "历史脉络",
   "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "这个引擎需要的组件版本与 DeepSteam 自身使用的不一致，因此没有安装。原有内容没有变化。",
   "Cancelled.": "已取消。",
-  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。"
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。",
+  "Audio Overview": "音频概览",
+  "Create a grounded two-voice audio overview and transcript from a knowledge base.": "根据知识库生成双人音频讲解和文字稿。",
+  "Generate math animations or storyboard images with Manim.": "生成数学动画或分镜图。"
 }

@@ -345,6 +345,36 @@ async def test_a_part_cut_at_the_limit_gets_more_room_and_is_kept():
     assert limits == [1000, 2000, 4000]
 
 
+async def test_a_short_chinese_part_is_a_whole_part():
+    said = '内共生学说有结构、遗传和生化三方面的证据支持，它们指向同一个结论。'
+    body, model = await write_part('``INTRO``\n## 1. 引言\n\n' + said)
+    assert body.endswith(said) and len(model.requests) == 1
+
+
+async def test_a_part_that_stays_very_short_is_kept_in_the_end():
+    body, model = await write_part('``INTRO``\n## 1. 引言\n\n证据不足。')
+    assert body == '## 1. 引言\n\n证据不足。' and len(model.requests) == research.DEFAULT_REPORT_STEP_MAX_ATTEMPTS
+    with pytest.raises(research.ReportPartError):
+        await write_part('``INTRO``\n## 1. 引言\n')
+
+
+async def test_the_conclusion_is_written_from_what_the_sections_say():
+    pipeline, asked = report_pipeline(), {}
+
+    async def step(*, user_prompt, **_kwargs):
+        asked['prompt'] = user_prompt
+        return '## 4. 结论'
+    pipeline._stream_report_step = step
+    sections = tuple(research.ReportSectionPlan(f'S{n}', f'第{n}节', '', ()) for n in (1, 2))
+    bodies = [f'## {n}. 第{n}节\n\n### {n}.1 证据\n\n第{n}节的发现。\n\n第{n}节的第二段。' for n in (2, 3)]
+    await pipeline._write_conclusion(topic='酶', outline=research.ReportOutline(title='酶', sections=sections),
+                                     section_bodies=bodies, section_number=4, stream=StreamBus(), client=None)
+    for said in ('第2节的发现。', '第2节的第二段。', '第3节的发现。'):
+        assert said in asked['prompt']
+    assert '2.1 证据' not in asked['prompt']
+    assert len(research._opening_text('句。' * 3000, 500)) == 500
+
+
 async def write_report(tmp_path, *failing, error=None, cited=False):
     pipeline, stream = report_pipeline(), StreamBus()
     sections = tuple(research.ReportSectionPlan(f'S{n}', f'第{n}节', '', ()) for n in (1, 2))
