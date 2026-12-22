@@ -147,7 +147,9 @@ import {
   gateUserReply,
   isMirroredControlAction,
   listedTurnStatus,
+  controlsKnownToServer,
   mergeChangedControls,
+  messageControls,
   needsSingleDelivery,
   regenerateReceiptMatches,
   regenerateTarget,
@@ -434,6 +436,8 @@ interface SessionEntry extends Omit<ChatState, "sessionKey"> {
   /** Edit-branching: maps a parent_message_id (stringified, or "null" for
    *  the session root) to the chosen child id at that branch point. */
   selectedBranches: Record<string, number>;
+  /** The message controls the server has; see controlsKnownToServer. */
+  serverControls?: ReturnType<typeof messageControls>;
 }
 
 interface ProviderState {
@@ -466,6 +470,7 @@ interface SessionSnapshot {
   language?: string;
   replyLanguageOverride?: string | null;
   selectedBranches?: Record<string, number>;
+  serverControls?: SessionEntry["serverControls"];
 }
 
 type Action =
@@ -919,6 +924,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               parentId,
               userId,
             ),
+            serverControls: messageControls(session),
             updatedAt: Date.now(),
           },
         },
@@ -1414,6 +1420,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               action.resourceSelection !== undefined
                 ? action.resourceSelection
                 : existing.resourceSelection,
+            serverControls: action.serverControls ?? existing.serverControls,
             messages: action.messages,
             isStreaming: (action.status || "idle") === "running",
             currentStage: "",
@@ -3496,7 +3503,7 @@ export function ChatStateAdapterProvider({
           restoredStatus = "failed";
         }
       }
-      const loaded: Action & SessionSnapshot = {
+      const snapshot: Action & SessionSnapshot = {
         type: options?.revalidate ? "REVALIDATE_SESSION" : "LOAD_SESSION",
         key,
         sessionId: key,
@@ -3557,10 +3564,20 @@ export function ChatStateAdapterProvider({
           session.preferences?.selected_branches,
         ),
       };
-      // Controls the learner changed during the read keep their new value.
+      const loaded = {
+        ...snapshot,
+        serverControls: messageControls({
+          activeCapability: snapshot.capability,
+          knowledgeBases: snapshot.knowledgeBases,
+          personaSelection: snapshot.personaSelection,
+          resourceSelection: snapshot.resourceSelection,
+        }),
+      };
+      // Controls the learner changed since the server last heard of them keep
+      // their new value.
       const merged = mergeChangedControls(
         loaded,
-        controlsAtRead,
+        controlsKnownToServer(controlsAtRead),
         stateRef.current.sessions[key],
       );
       dispatch(merged);

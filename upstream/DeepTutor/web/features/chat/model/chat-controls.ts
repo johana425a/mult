@@ -83,6 +83,42 @@ export function mergeChangedControls<A extends object>(
   return merged ?? loaded;
 }
 
+/** Choices of the message box that reach the server only with a message. */
+const MESSAGE_CONTROLS = [
+  "activeCapability",
+  "knowledgeBases",
+  "personaSelection",
+  "resourceSelection",
+] as const;
+type MessageControl = (typeof MESSAGE_CONTROLS)[number];
+type MessageControls = Readonly<Record<MessageControl, unknown>>;
+
+/** What the server knows of them, from a message or from its own answer. */
+export function messageControls(from: MessageControls): MessageControls {
+  return Object.fromEntries(
+    MESSAGE_CONTROLS.map((name) => [name, from[name]]),
+  ) as MessageControls;
+}
+
+/**
+ * The controls a transcript read may replace. A mode or a knowledge base that
+ * was chosen for the next message is newer than the server's last message,
+ * also when it was chosen before the read, so it counts as changed. A study
+ * or reading workspace sets its own controls; the server's hold there.
+ */
+export function controlsKnownToServer<
+  S extends MessageControls & { workspaceMode: unknown; serverControls?: MessageControls },
+>(session: S | undefined): S | undefined {
+  const known = session?.serverControls;
+  if (!session || !known || session.workspaceMode) return session;
+  const changed = MESSAGE_CONTROLS.filter(
+    (name) => JSON.stringify(known[name]) !== JSON.stringify(session[name]),
+  );
+  return changed.length
+    ? { ...session, ...Object.fromEntries(changed.map((name) => [name, known[name]])) }
+    : session;
+}
+
 /* ------------------------------------------------------------------ v1 --- */
 
 /**
