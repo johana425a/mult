@@ -1,4 +1,4 @@
-"""Card delivery must end a Harness turn without hiding its preceding lesson."""
+"""Card delivery must end a Harness turn; a lesson that is not a structured card is still published."""
 import asyncio
 import unittest
 from types import SimpleNamespace as NS
@@ -15,7 +15,9 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
             language='en', session_id='test-mastery', user_message='Teach then quiz.',
             knowledge_bases=[], capability_output=NS(answer_published=False),
             extension=lambda name: extensions.setdefault(name, {}),
-            runtime=NS(turn_id='test-card', workspace=NS(workspace_id='test-only', output_dir=APP)))
+            allowed_builtin_tools=None,
+            runtime=NS(turn_id='test-card', workspace=NS(workspace_id='test-only', output_dir=APP),
+                       wait_for_user_reply=None))
         cap = MasteryLoopCapability()
         stream = Capture()
 
@@ -35,8 +37,15 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
             _has_capability_finish_guard=Mock(return_value=True),
             _capability_finish_instruction=cap.finish_instruction,
             _capability_final_text_override=cap.final_text_override,
+            _exclusive_capability_active=Mock(return_value=False), _is_partner_turn=Mock(return_value=False),
             _dispatch_tool_calls=dispatch, llm_config=NS(), event_source='mastery')
         return pipeline, context, stream
+
+    @staticmethod
+    def entry(pipeline, context, stream):
+        """A teaching-callback entry with the fields run_pipeline gives it."""
+        return {'pipeline': pipeline, 'context': context, 'stream': stream, 'calls': {},
+                'dispatch_lock': asyncio.Lock(), 'model_binding': (pipeline.llm_config, {}, {}, None)}
 
     async def test_success_card_ends_turn_and_lesson_is_visible_before_card(self):
         pipeline, context, stream = self.make()
@@ -44,18 +53,20 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def execute(**kwargs):
             calls.append(kwargs)
-            await kwargs['on_live']({'id': 'lesson', 'text': 'Km is the substrate concentration at half Vmax.'})
-            shown = ''.join(e.content for e in stream.events if _should_capture_assistant_content(e))
-            self.assertIn('substrate concentration', shown)
+            lesson = 'Km is the substrate concentration at half Vmax.'
+            await kwargs['on_live']({'id': 'lesson', 'text': lesson})
+            # Mastery prose is held until the round settles, so planning notes
+            # can be stripped and a structured card can replace it.
+            self.assertEqual(''.join(e.content for e in stream.events if _should_capture_assistant_content(e)), '')
             entry = harness_turn._contexts[kwargs['interaction']['context_ref']]
             result = await harness_turn._invoke(entry, 'mastery_quiz', {}, 'test-card-call')
             self.assertTrue(result['terminate'], 'A registered card must prevent another model call')
-            await kwargs['on_event']({'type': 'assistant/message', 'stream_id': 'lesson', 'text': shown})
-            return {'id': 'card-task', 'status': 'completed', 'result': shown}
+            await kwargs['on_event']({'type': 'assistant/message', 'stream_id': 'lesson', 'text': lesson})
+            return {'id': 'card-task', 'status': 'completed', 'result': lesson}
 
         with patch.object(harness_turn, 'execution_available', return_value=True), \
              patch('integration.execution_workspace_binding.owner_workspace_binding', return_value={'owner':'fixture','path':'synthetic-test-workspace'}), \
-             patch('deeptutor.multi_user.context.get_current_user', return_value=NS(id='fixture')), \
+             patch('deeptutor.multi_user.context.get_current_user', return_value=NS(id='fixture', is_admin=True)), \
              patch('integration.harness_execution.selection_for_config', return_value={}), \
              patch('deeptutor.services.model_selection.runtime.resolved_model_snapshot', return_value={}), \
              patch('integration.harness_execution.ExecutionClient.execute', side_effect=execute):
@@ -68,17 +79,23 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_registration_does_not_end_turn_or_bypass_guard(self):
         pipeline, context, stream = self.make(posted=False)
-        entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'calls': {}}
+        entry = self.entry(pipeline, context, stream)
         result = await harness_turn._invoke(entry, 'mastery_quiz', {}, 'failed-card')
         self.assertFalse(result['terminate'])
         self.assertNotIn('terminal_override', entry)
-        self.assertIn('no question card', pipeline._capability_finish_instruction(context, ''))
+        # The refused call marks no card. It does not poison the turn either
+        # (quiz_requested is recorded only after registration), so the guard
+        # judges the reply itself: an announced question with no card under it
+        # is still sent back.
+        self.assertFalse(context.extension('mastery').get('card_posted'))
+        self.assertIn('never posed one',
+                      pipeline._capability_finish_instruction(context, 'Let us see what you already know:'))
 
     async def test_unrelated_tool_does_not_end_turn(self):
         pipeline, context, stream = self.make()
         pipeline._dispatch_tool_calls = AsyncMock(return_value=NS(pause=False, terminate=False,
             sources=[], model_messages=[], tool_messages=[], tool_metadata_by_id={}))
-        entry = {'pipeline': pipeline, 'context': context, 'stream': stream, 'calls': {}}
+        entry = self.entry(pipeline, context, stream)
         result = await harness_turn._invoke(entry, 'read_source', {}, 'source-call')
         self.assertFalse(result['terminate'])
         self.assertNotIn('terminal_override', entry)
