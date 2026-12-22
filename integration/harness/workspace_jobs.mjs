@@ -2,7 +2,8 @@
  * credentials, output paths, or arbitrary command output in the global UI. */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
+import { writeStateFile } from './state_files.mjs';
 import { dirname } from 'node:path';
 import { managementError } from './workspace_management.mjs';
 
@@ -70,8 +71,7 @@ export function fileJobStore(path) {
       const content = JSON.stringify({ schema: 1, jobs: rows });
       writing = writing.then(async () => {
         await mkdir(dirname(path), { recursive: true });
-        const temp = path + '.' + randomUUID() + '.tmp';
-        await writeFile(temp, content, 'utf8'); await rename(temp, path);
+        await writeStateFile(path, content);
       }).catch(() => {}); // A lost history write never affects a running job.
       return writing;
     },
