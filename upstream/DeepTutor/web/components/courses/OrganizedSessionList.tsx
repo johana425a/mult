@@ -55,7 +55,7 @@ import {
   isPlaceholderSessionTitle,
 } from "@/lib/session-title";
 import { useDragSort } from "@/hooks/useDragSort";
-import { placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
+import { movesAnchor, placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
 import {
   buildSidebarEntries,
   type SidebarGroupEntry,
@@ -339,21 +339,18 @@ export default function OrganizedSessionList({
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeMenu();
     };
-    const closeOnViewportChange = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node && menuRootRef.current?.contains(target))
-        return;
-      closeMenu();
+    const closeOnScroll = (event: Event) => {
+      if (movesAnchor(event, menuAnchorRef.current)) closeMenu();
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", closeOnEscape);
     window.addEventListener("resize", closeMenu);
-    window.addEventListener("scroll", closeOnViewportChange, true);
+    window.addEventListener("scroll", closeOnScroll, true);
     return () => {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", closeOnEscape);
       window.removeEventListener("resize", closeMenu);
-      window.removeEventListener("scroll", closeOnViewportChange, true);
+      window.removeEventListener("scroll", closeOnScroll, true);
     };
   }, [openMenuId]);
 
