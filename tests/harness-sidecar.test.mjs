@@ -364,3 +364,35 @@ test('official agent loop uses a single frozen direct route, current tools, cont
   assert.equal(keySignal.aborted,false);
   assert.equal(host.requestSignal('account',caller.signal).aborted,false);
 });
+
+test('any model but DeepSeek searches with the service of the learner settings', async t => {
+  let host;
+  const dir = await temp(t, () => host?.ctx.fiber.dispose());
+  const originalHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = dir;
+  t.after(() => { if (originalHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = originalHome; });
+  const { createHost } = await import('../integration/harness/host.mjs');
+  const { requestCredential } = await import('../integration/harness/credentials.mjs');
+  const asked = [];
+  let answer = async () => ({provider:'duckduckgo',sources:[{url:'https://example.org/a',title:'A',snippet:'found'}]});
+  host = await createHost({
+    profile:dir, sessions:join(dir,'sessions'), port:0, python:join(root,'runtime','python','python.exe'),
+    credentialHelper:join(root,'integration','harness','credential_store.py'),
+    async searchWeb(query) { asked.push(query); return answer(); },
+  });
+  const search = route => requestCredential.run({apiKey:'no-key',searchRoute:route}, () => host.ctx.web.search({query:'mitochondria'}));
+  for (const route of [undefined, {eligible:false,kind:'none'}]) {
+    const found = await search(route);
+    assert.deepEqual(found.sources.map(source => [source.url,source.snippet]), [['https://example.org/a','found']]);
+  }
+  assert.deepEqual(asked, ['mitochondria','mitochondria']);
+  // Nothing that was not looked up may read like an empty result.
+  answer = async () => { throw Object.assign(new Error('The search service duckduckgo failed: timeout'), {code:'web_search_failed'}); };
+  await assert.rejects(search(undefined), error => /duckduckgo failed: timeout/.test(error.message) && error.code === 'WEB_PROVIDER_ERROR');
+  answer = async () => { throw Object.assign(new Error('Web search is switched off'), {code:'web_search_off'}); };
+  await assert.rejects(search(undefined), {code:'WEB_PROVIDER_UNAVAILABLE'});
+  // A DeepSeek connection keeps the official search.
+  t.mock.method(globalThis,'fetch', async () => new Response('fixture',{status:401}));
+  await assert.rejects(search({eligible:true,kind:'apikey',api_key:'fixture-key',model:'deepseek-flash'}));
+  assert.equal(asked.length, 4);
+});

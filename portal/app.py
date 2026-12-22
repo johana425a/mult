@@ -680,6 +680,13 @@ async def harness_workspace_search_status(request: Request):
     return await harness_bridge().workspace_search_status(**body)
 
 
+@app.post('/api/harness/internal/web-search')
+async def harness_web_search(request: Request):
+    authenticate_service(request)
+    body = await workspace_input(request, {'query'})
+    return await harness_bridge().transport.native_service('POST', 'web-search', body)
+
+
 async def ensure_execution_host():
     bridge = harness_bridge()
     if not await HOST_RECOVERY.ensure(bridge.transport):
