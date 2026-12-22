@@ -8,6 +8,7 @@ import base64
 from collections.abc import Callable
 import contextlib
 from contextvars import Token
+from functools import wraps
 import logging
 from typing import TYPE_CHECKING, Any
 import uuid
@@ -321,6 +322,17 @@ async def _insert_turn_message(store, persisted_ids, **row):
         raise
 
 
+def _keeps_store_open(function):
+    """A turn makes dozens of small writes; the store need not start over for each."""
+
+    @wraps(function)
+    async def run(self, *args):
+        async with getattr(self.store, "kept_open", contextlib.nullcontext)():
+            return await function(self, *args)
+
+    return run
+
+
 class TurnExecutor:
     if TYPE_CHECKING:
         store: SessionStoreProtocol
@@ -497,6 +509,7 @@ class TurnExecutor:
             await self._flush_buffered_events(execution)
 
     @workspace_writer
+    @_keeps_store_open
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
         session_id = execution.session_id

@@ -94,9 +94,10 @@ async def llm_prose(
 ) -> str:
     """One finished text for the reader.
 
-    An empty reply, or one that stopped at the output limit, is asked for once
-    more with twice the room. The cut-off text is kept only when the second
-    reply is no better: half a sentence is a poor page, an empty one is worse.
+    An empty reply, or one that stopped at the output limit or with the
+    connection, is asked for once more with twice the room. The cut-off text is
+    kept only when the second reply is no better: half a sentence is a poor
+    page, an empty one is worse.
     """
     budget = max(max_tokens, _REPLY_TOKEN_FLOOR)
     kept = ""
@@ -118,9 +119,11 @@ async def llm_prose(
             if kept:
                 return kept
             raise
-        if text and not outcome.truncated:
+        if text and not outcome.unfinished:
             return text
         kept = max(kept, text, key=len)
+    if not kept and outcome.error is not None:
+        raise outcome.error
     return kept
 
 
@@ -233,7 +236,7 @@ async def llm_json(
             reasoning_effort=reasoning_effort,
             outcome=outcome,
         )
-        if outcome.truncated:
+        if outcome.unfinished:
             return {}
         # First pass: strip thinking preamble (Qwen outputs thinking text
         # even with json_object format), then let parse_json_response handle

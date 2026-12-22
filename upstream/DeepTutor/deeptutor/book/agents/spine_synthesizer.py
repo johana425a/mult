@@ -351,7 +351,7 @@ class SpineSynthesizer(BaseAgent):
                 outcome=outcome,
             ):
                 chunks.append(chunk)
-            if outcome.truncated:
+            if outcome.unfinished:
                 return ""
             return "".join(chunks)
 

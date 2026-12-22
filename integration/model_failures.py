@@ -56,7 +56,7 @@ def failure_details(exc):
         # The provider itself answered: nothing is wrong with the connection.
         status=status or 503;code='model_overloaded';phase='provider';retryable=True
         message='The model service is overloaded right now. Wait a moment and try again.'
-    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:

@@ -49,6 +49,7 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { calmActionError } from "@/lib/learner-copy";
 import {
   DIFFICULTY_LABEL_KEYS,
   QUIZ_TYPE_LABEL_KEYS,
@@ -1453,7 +1454,7 @@ export default function QuizViewer({
                   <div>
                     {judgment.error ? (
                       <div className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[12px] text-red-700 dark:border-red-950/50 dark:bg-red-950/20 dark:text-red-300">
-                        {judgment.error}
+                        {calmActionError(new Error(judgment.error))}
                       </div>
                     ) : judgment.text ? (
                       <div className="text-[13px] leading-relaxed text-[var(--foreground)]">
