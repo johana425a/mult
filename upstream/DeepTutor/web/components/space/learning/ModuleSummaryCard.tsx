@@ -19,9 +19,23 @@ export function ModuleSummaryCard({
   onReview: () => void;
   onDone: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!summary.complete) return null;
   const risks = summary.retained_risks.slice(0, 3);
+  const nextReview = summary.next_review_at ? new Date(summary.next_review_at * 1000) : null;
+  const facts = [
+    // A module passed without a single miss had nothing to drill.
+    summary.micro_total
+      ? `${t("Micro drills", { defaultValue: "错点补救" })}: ${summary.micro_covered}/${summary.micro_total}`
+      : "",
+    nextReview
+      ? `${t("Next review", { defaultValue: "下次复习" })}: ${
+          nextReview.getTime() <= Date.now() || nextReview.toDateString() === new Date().toDateString()
+            ? t("Today")
+            : nextReview.toLocaleDateString(i18n?.language || undefined)
+        }`
+      : "",
+  ].filter(Boolean);
   return (
     <section className="mx-3 mt-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-4 text-[13px] shadow-sm">
       <div className="flex items-baseline justify-between gap-3">
@@ -32,15 +46,9 @@ export function ModuleSummaryCard({
           {summary.mastered_count}/{summary.total_count}
         </span>
       </div>
-      <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-        {t("Micro drills", { defaultValue: "错点补救" })}: {summary.micro_covered}/
-        {summary.micro_total}
-        {summary.next_review_at
-          ? ` · ${t("Next review", { defaultValue: "下次复习" })}: ${new Date(
-              summary.next_review_at * 1000,
-            ).toLocaleDateString()}`
-          : ""}
-      </p>
+      {facts.length ? (
+        <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">{facts.join(" · ")}</p>
+      ) : null}
       {summary.abilities.length ? (
         <div className="mt-3">
           <div className="text-[12px] font-medium">

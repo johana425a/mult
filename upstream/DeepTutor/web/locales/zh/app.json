@@ -5604,7 +5604,6 @@
   "Generate variant question": "生成变式题",
   "Only the top error point": "只补最关键的 1 个错点",
   "Selected: {{answer}}": "已选：{{answer}}",
-  "Choose one answer, then submit.": "选择一个答案，然后提交。",
   "Suspected OCR term": "疑似 OCR 识别错误的术语",
   "Use {{term}}": "改用 {{term}}",
   "Keep original": "保留原文",

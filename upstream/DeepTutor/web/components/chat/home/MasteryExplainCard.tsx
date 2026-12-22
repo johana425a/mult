@@ -303,9 +303,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       ? t("Sending your answers…")
       : failed
         ? t("Not sent")
-      : effectiveOptions.length
-        ? t("Choose an answer to continue.")
-        : t("Write your answer to continue.");
+      : text.trim()
+        ? ""
+        : effectiveOptions.length
+          ? t("Choose an answer to continue.")
+          : t("Write your answer to continue.");
 
   return (
     <div ref={cardRef} data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
@@ -571,9 +573,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
       {effectiveOptions.length ? (
-        <div className="mb-2 text-[11.5px] text-[var(--muted-foreground)]">
-          {text.trim() ? t("Selected: {{answer}}", { answer: text.trim() }) : t("Choose one answer, then submit.")}
-        </div>
+        text.trim() ? (
+          <div className="mb-2 text-[11.5px] text-[var(--muted-foreground)]">
+            {t("Selected: {{answer}}", { answer: text.trim() })}
+          </div>
+        ) : null
       ) : (
         <textarea
           id={textareaId}
