@@ -4923,6 +4923,8 @@
   "Choose from all workspaces. Sources stay where they are; new content is saved to your chosen workspace.": "可从所有工作区选择资料。原资料保留在原处，新内容保存到你选择的工作区。",
   "Search materials": "搜索资料",
   "No matching materials": "没有找到符合条件的资料",
+  "To use textbooks from this computer, press “Add workspace” in the sidebar, choose their folder, and save the new content to that workspace.": "想用电脑里的教材，请点侧栏的“添加工作区”，选教材所在的文件夹，再把新内容保存到那个工作区。",
+  "Unnamed workspace": "未命名的工作区",
   "A little recall today. Remember more tomorrow.": "每天练习一点，让学过的内容记得更久。",
   "Review scope": "复习范围",
   "Ready to review": "道题待复习",

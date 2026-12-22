@@ -10,7 +10,8 @@ import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import type { LearningOrigin } from '@/lib/learning-library'
 
 export function workspaceName(row: LearningOrigin, t: TFunction) {
-  return row.content_workspace_name || row.content_workspace_id || t('Default workspace')
+  // An internal id tells the learner nothing, so a missing name is said as such.
+  return row.content_workspace_name || t(row.content_workspace_id ? 'Unnamed workspace' : 'Default workspace')
 }
 
 export function WorkspaceLabel({ row }: { row: LearningOrigin }) {

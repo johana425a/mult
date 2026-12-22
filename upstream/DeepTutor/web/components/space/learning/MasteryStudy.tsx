@@ -789,7 +789,8 @@ export function MasteryStudy({
           >
             /
           </span>
-          {waypoint.name ? (
+          {/* Before there is an outline no step has begun, so none is named. */}
+          {waypoint.name && topic.map.counts.total > 0 ? (
             <span className="hidden min-w-0 truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
               {[
                 stepLabel(topic.control?.state_id, t),
