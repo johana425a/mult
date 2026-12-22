@@ -9,6 +9,8 @@ interface AutoScrollOptions {
   messageCount: number;
   lastMessageContent?: string;
   lastEventCount?: number;
+  /** Which conversation is shown. Opening another one starts at its newest message. */
+  conversation?: string | null;
 }
 
 /**
@@ -31,11 +33,14 @@ interface AutoScrollOptions {
  *  - ``handleScroll`` watches the user's scroll position. The instant
  *    they move more than 80px above the bottom we release the pin so
  *    they can browse history without being yanked back. Scrolling
- *    back near the bottom re-arms it.
+ *    back near the bottom re-arms it. Only a move upward counts: the
+ *    event of our own pin arrives a frame later, and by then a picture
+ *    or a side panel may have made the content longer.
  *  - ``composerHeight`` changes (e.g. when the composer grows for a
  *    multi-line draft) re-pin once via a layout effect so the freshly-
  *    revealed content stays on screen.
- *  - A short post-stream window watches for ``childList`` mutations.
+ *  - A short window after a stream ends, or after a conversation opens,
+ *    watches for ``childList`` mutations and size changes.
  *    Several capability viewers (MathAnimator, Quiz, Visualize) are
  *    loaded via ``next/dynamic({ssr:false})`` and only mount after the
  *    final result event lands; if the user is still pinned we follow
@@ -54,10 +59,13 @@ export function useChatAutoScroll({
   messageCount,
   lastMessageContent,
   lastEventCount,
+  conversation,
 }: AutoScrollOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
+  /** The lowest position reached while following; the reader left it by moving above. */
+  const followedTopRef = useRef(0);
 
   const pinToBottom = useCallback(() => {
     const container = containerRef.current;
@@ -68,6 +76,13 @@ export function useChatAutoScroll({
     // content has rendered but the scroll position is still stale.
     container.scrollTop = container.scrollHeight;
   }, []);
+
+  // Before the pin below: where the reader stood in the conversation they
+  // left says nothing about the one they opened.
+  useLayoutEffect(() => {
+    shouldAutoScrollRef.current = true;
+    followedTopRef.current = 0;
+  }, [conversation]);
 
   // Primary pin: runs in layout phase after every render that bumps
   // message count / streaming content / events / composer height /
@@ -86,6 +101,7 @@ export function useChatAutoScroll({
     lastMessageContent,
     lastEventCount,
     composerHeight,
+    conversation,
   ]);
 
   // Companion pin: content-change-driven, active ONLY while the turn is
@@ -198,6 +214,7 @@ export function useChatAutoScroll({
 
     const stop = () => {
       mo.disconnect();
+      ro?.disconnect();
       container.removeEventListener("load", check, true);
       if (rafId) cancelAnimationFrame(rafId);
       if (stopTimer) window.clearTimeout(stopTimer);
@@ -243,20 +260,32 @@ export function useChatAutoScroll({
     // it — a turn that ends with a generated image would settle just
     // above the bottom. The streaming branch already listens for this;
     // mirror it here for the window right after the stream stops.
-    // (Opening a history session is not this path: that effect does not
-    // re-run on a session switch, so the page re-pins there itself.)
     container.addEventListener("load", check, true);
+    // A side panel that opens makes the column narrower and its text longer
+    // without either of the two. The column, not its content: a trace the
+    // reader unfolds must stay where it is.
+    const ro =
+      typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
+    ro?.observe(container);
     armStop();
 
     return stop;
-  }, [hasMessages, isStreaming, pinToBottom]);
+  }, [conversation, hasMessages, isStreaming, pinToBottom]);
 
   const handleScroll = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
     const distanceFromBottom =
       container.scrollHeight - container.scrollTop - container.clientHeight;
-    shouldAutoScrollRef.current = distanceFromBottom < 80;
+    const top = container.scrollTop;
+    if (distanceFromBottom < 80) {
+      shouldAutoScrollRef.current = true;
+      followedTopRef.current = top;
+    } else if (top < followedTopRef.current - 4) {
+      shouldAutoScrollRef.current = false;
+    } else {
+      followedTopRef.current = Math.max(followedTopRef.current, top);
+    }
   }, []);
 
   // Intent-based release. During dense streaming the pin above re-snaps to

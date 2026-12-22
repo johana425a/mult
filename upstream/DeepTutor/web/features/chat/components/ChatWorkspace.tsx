@@ -1006,6 +1006,7 @@ export default function ChatWorkspace() {
     scrollToBottom,
     handleScroll: handleMessagesScroll,
   } = useChatAutoScroll({
+    conversation: state.sessionId,
     hasMessages,
     isStreaming: state.isStreaming,
     composerHeight,

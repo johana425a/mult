@@ -184,6 +184,7 @@ export function ReadingCompanion({
     shouldAutoScrollRef,
     handleScroll: handleMessagesScroll,
   } = useChatAutoScroll({
+    conversation: state.sessionId,
     hasMessages: state.messages.length > 0,
     isStreaming: state.isStreaming,
     composerHeight,
