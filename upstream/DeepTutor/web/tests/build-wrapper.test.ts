@@ -25,18 +25,15 @@ test("npm build routes through the generated-file wrapper", () => {
   assert.equal(scripts.build, "node ./scripts/build.mjs");
 });
 
-test("the build publishes PDF.js decoder assets for standalone deployments", () => {
+test("the build publishes what PDF.js fetches for standalone deployments", () => {
   const scripts = JSON.parse(read("package.json")).scripts as Record<
     string,
     string
   >;
-  assert.equal(scripts.predev, "node ./scripts/copy-pdfjs-assets.mjs");
-  assert.equal(scripts["predev:turbo"], "node ./scripts/copy-pdfjs-assets.mjs");
-
-  const source = read("scripts", "copy-pdfjs-assets.mjs");
-  assert.match(source, /node_modules.*pdfjs-dist.*wasm/);
-  assert.match(source, /public.*pdfjs.*wasm/);
-  assert.match(source, /cpSync\(sourceDir, targetDir, \{ recursive: true \}\)/);
+  const copies =
+    "node ./scripts/copy-pdfjs-assets.mjs && node ./scripts/copy-figure-assets.mjs";
+  assert.equal(scripts.predev, copies);
+  assert.equal(scripts["predev:turbo"], copies);
 
   const result = spawnSync(
     process.execPath,
@@ -45,26 +42,40 @@ test("the build publishes PDF.js decoder assets for standalone deployments", () 
   );
   assert.equal(result.status, 0, result.stderr);
   for (const name of [
-    "openjpeg.wasm",
-    "openjpeg_nowasm_fallback.js",
-    "jbig2.wasm",
-    "qcms_bg.wasm",
+    "wasm/openjpeg.wasm",
+    "wasm/openjpeg_nowasm_fallback.js",
+    "wasm/jbig2.wasm",
+    "wasm/qcms_bg.wasm",
+    // Chinese text of a PDF without embedded fonts.
+    "cmaps/UniGB-UCS2-H.bcmap",
+    "cmaps/GBK-EUC-H.bcmap",
+    "cmaps/Adobe-GB1-UCS2.bcmap",
+    "standard_fonts/FoxitSerif.pfb",
+    "iccs/CGATS001Compat-v2-micro.icc",
   ]) {
     assert.ok(
-      existsSync(path.join(webRoot, "public", "pdfjs", "wasm", name)),
+      existsSync(path.join(webRoot, "public", "pdfjs", name)),
       name,
     );
   }
 });
 
-test("the reader gives PDF.js an absolute same-origin decoder URL", () => {
+test("the reader gives PDF.js absolute same-origin URLs of what it publishes", () => {
   const loader = read("lib", "pdfjs-loader.ts");
   const reader = read("components", "reading", "PdfDocumentView.tsx");
   // location.origin is the string "null" under the desktop deepsteam:// scheme,
-  // so the decoder base resolves against the full page URL (same origin).
-  assert.match(loader, /new URL\(PDFJS_WASM_PATH, window\.location\.href\)/);
+  // so each folder resolves against the full page URL (same origin).
+  assert.match(loader, /new URL\(folder, window\.location\.href\)/);
   assert.doesNotMatch(loader, /window\.location\.origin/);
-  assert.match(reader, /wasmUrl:\s*pdfjsWasmUrl\(\)/);
+  assert.match(reader, /getDocument\(\{[^]*?\.\.\.pdfjsAssetUrls\(\)/);
+  const named = [...loader.matchAll(/^  (\w+Url): "\/pdfjs\/(\w+)\/"/gm)];
+  assert.deepEqual(
+    named.map((match) => match[1]).sort(),
+    ["cMapUrl", "iccUrl", "standardFontDataUrl", "wasmUrl"],
+  );
+  for (const [, , folder] of named) {
+    assert.ok(existsSync(path.join(webRoot, "node_modules", "pdfjs-dist", folder)), folder);
+  }
 });
 
 test("the reader loads the legacy PDF.js library and polyfilled worker", () => {

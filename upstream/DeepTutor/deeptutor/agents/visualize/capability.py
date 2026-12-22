@@ -22,7 +22,9 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config.capabilities_settings import get_visualize_params
 from deeptutor.visualizers.protocol import (
     REQUESTED_VISUALIZER_KEY,
+    VISUALIZATION_DRAFT_KEY,
     VISUALIZATION_RESULT_KEY,
+    VISUALIZE_BY_TEXT_KEY,
     VISUALIZE_MODE_KEY,
 )
 from deeptutor.visualizers.registry import get_visualizer_registry
@@ -33,25 +35,15 @@ logger = logging.getLogger(__name__)
 # Default (English) copy for the tool-calling diagnosis, kept beside the code
 # that emits it. StatusI18n prefers the localized strings in this capability's
 # prompt files and falls back to these.
-_TOOL_CALLING_DISABLED_WARNING = (
-    "Tool calling is disabled for {target}, but a visualization only reaches "
-    "the canvas through the submit_visualization tool call. Enable it in "
-    "Settings → Models → LLM → Capabilities → Tool calling → Supported."
-)
 _NO_PAYLOAD_TOOL_CALLING_DISABLED = (
-    "No visualization was committed: tool calling is disabled for {target}, so "
-    "the model could not call submit_visualization — the only way to hand a "
-    "payload to the canvas. Local servers (LM Studio, Ollama, vLLM, llama.cpp) "
-    "are opted out by default; declare the model as tool-capable in "
-    "Settings → Models → LLM → Capabilities → Tool calling → Supported, "
-    "then run the visualization again."
+    "No drawing came out that can be shown. Tool calling is off for {target}, "
+    "which makes drawing fail more often. Try another model, or set Tool calling "
+    "to Supported in the settings of this model, and try again."
 )
 _NO_PAYLOAD = (
-    "The visualization agent finished without a valid canvas payload. A "
-    "reasoning model can spend most of its output budget on internal "
-    "thinking before the submit_visualization call is even written, which "
-    "cuts the call off mid-argument. If this repeats, raise Max tokens for "
-    "Visualize in Settings → Capabilities → Visualize."
+    "No drawing came out that can be shown. Please try again. If it fails "
+    "again, ask for a smaller drawing, or raise Max tokens for Visualize in "
+    "the settings."
 )
 
 # Stages exposed in the manifest. The first three cover the text-emitting
@@ -147,34 +139,18 @@ class VisualizeCapability(TurnCapability):
         # the shared Chat Engine through VisualizationLoopCapability.
         from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
 
-        # A visualization only reaches the canvas through the
-        # submit_visualization tool call, so a provider that is never handed
-        # tool schemas has no way to commit one: it answers in prose, and the
-        # loop capability's output policy discards that prose. Local
-        # OpenAI-compatible servers (LM Studio, Ollama, vLLM, llama.cpp) are
-        # opted out of native tools by default, which used to surface only as
-        # a bare "no valid canvas payload" error after a full five-round loop.
-        # Say so up front, and keep the finding for the failure message.
-        #
-        # This deliberately does not abort the turn: the DSML fallback still
-        # recovers text-format tool calls from some local DeepSeek
-        # deployments, so a run without native tools can still succeed.
+        # Local OpenAI-compatible servers (LM Studio, Ollama, vLLM, llama.cpp)
+        # get no tool schemas by default and cannot call submit_visualization.
+        # DeepSteam (ADR 0045): such a model writes the payload into its answer
+        # and the loop capability takes it from there. The finding is kept for
+        # the failure message.
         tool_calling_disabled_for = self._tool_calling_disabled_for()
-        if tool_calling_disabled_for:
-            await stream.progress(
-                i18n.t(
-                    "tool_calling_disabled",
-                    _TOOL_CALLING_DISABLED_WARNING,
-                    target=tool_calling_disabled_for,
-                ),
-                source=self.name,
-                stage="generating",
-                metadata={"trace_kind": "warning"},
-            )
 
         context.metadata[VISUALIZE_MODE_KEY] = True
         context.metadata[REQUESTED_VISUALIZER_KEY] = render_mode
+        context.metadata[VISUALIZE_BY_TEXT_KEY] = bool(tool_calling_disabled_for)
         context.metadata.pop(VISUALIZATION_RESULT_KEY, None)
+        context.metadata.pop(VISUALIZATION_DRAFT_KEY, None)
         if context.allowed_builtin_tools is None:
             context.allowed_builtin_tools = list(_VISUALIZE_SAFE_BUILTINS)
         else:
@@ -204,15 +180,31 @@ class VisualizeCapability(TurnCapability):
         loop_result = await pipeline.run(context, stream)
         envelope = context.metadata.get(VISUALIZATION_RESULT_KEY)
         if not isinstance(envelope, dict):
-            if tool_calling_disabled_for:
-                raise RuntimeError(
-                    i18n.t(
-                        "no_payload_tool_calling_disabled",
-                        _NO_PAYLOAD_TOOL_CALLING_DISABLED,
-                        target=tool_calling_disabled_for,
-                    )
+            if not loop_result.get("completed", True):
+                # The turn already ended with its own error or an open question.
+                return
+            note = (
+                i18n.t(
+                    "no_payload_tool_calling_disabled",
+                    _NO_PAYLOAD_TOOL_CALLING_DISABLED,
+                    target=tool_calling_disabled_for,
                 )
-            raise RuntimeError(i18n.t("no_payload", _NO_PAYLOAD))
+                if tool_calling_disabled_for
+                else i18n.t("no_payload", _NO_PAYLOAD)
+            )
+            said = str(loop_result.get("response") or "").strip()
+            await stream.content(f"\n\n{note}" if said else note, source=self.name, stage="reviewing")
+            await emit_capability_result(
+                stream,
+                {
+                    "response": f"{said}\n\n{note}" if said else note,
+                    "engine": "chat_agent_loop",
+                    "loop": loop_result,
+                },
+                source=self.name,
+                usage=pipeline.usage,
+            )
+            return
 
         payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
         data = payload.get("data")

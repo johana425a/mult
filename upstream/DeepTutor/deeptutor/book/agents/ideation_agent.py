@@ -13,6 +13,7 @@ from typing import Any
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.llm.types import StreamOutcome
+from deeptutor.utils.model_replies import first_value, passage, whole_number, words
 
 from ..inputs import IdeationContext
 from ..models import BookProposal
@@ -83,20 +84,20 @@ class IdeationAgent(BaseAgent):
 
     @staticmethod
     def _coerce_proposal(data: dict[str, Any], ctx: IdeationContext) -> BookProposal:
-        chapters_raw = data.get("estimated_chapters", 0) or 0
-        try:
-            estimated = max(2, min(8, int(chapters_raw)))
-        except (TypeError, ValueError):
-            estimated = 4
+        estimated = whole_number(data.get("estimated_chapters") or None, 4, 2, 8)
 
-        title = str(data.get("title") or "Untitled Book").strip() or "Untitled Book"
+        # Without a usable reply the learner's own words are the best title and
+        # description there are; "Untitled Book" said nothing in any language.
+        title = words(first_value(data, ("title", "book_title", "name", "书名", "标题")), 120)
+        intent = " ".join(ctx.user_intent.split())
         return BookProposal(
-            title=title[:120],
-            description=str(data.get("description") or "").strip(),
-            scope=str(data.get("scope") or "").strip(),
-            target_level=str(data.get("target_level") or "mixed").strip(),
+            title=title or words(intent, 40) or "Untitled Book",
+            description=passage(first_value(data, ("description", "summary", "简介")), 2_000)
+            or intent[:400],
+            scope=passage(first_value(data, ("scope", "范围")), 2_000),
+            target_level=words(data.get("target_level"), 80) or "mixed",
             estimated_chapters=estimated,
-            rationale=str(data.get("rationale") or "").strip(),
+            rationale=passage(first_value(data, ("rationale", "reason", "理由")), 2_000),
         )
 
 

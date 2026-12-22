@@ -82,13 +82,13 @@ test("learning progress uses the account reading records contract", async ({
 
   await page.goto("/settings/progress", { waitUntil: "domcontentloaded" });
 
-  await expect(page.getByRole("heading", { name: "Learning progress" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reading progress", level: 1 })).toBeVisible();
   await expect(page.getByText("rm_lesson").first()).toBeVisible();
   await expect(page.getByRole("progressbar").first()).toHaveAttribute(
     "aria-valuenow",
     "50",
   );
-  await expect(page.getByText(/guide · guided_learning · Locator 4/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Exercises while reading" })).toBeVisible();
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({

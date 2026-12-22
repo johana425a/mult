@@ -30,18 +30,30 @@ import {
   useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
 import {
-  isChoiceQuizQuestion,
   isConceptQuizQuestion,
   isFillInBlankQuizQuestion,
   resolveChoiceAnswerKey,
   resolveConceptAnswer,
 } from "@/lib/quiz-question-type";
 import {
+  VERDICT_BADGES,
+  entryVerdict,
+  isMultipleChoice,
+  judgedVerdict,
+  needsJudging,
+  ownVerdict,
+  type QuizVerdict,
+} from "@/lib/quiz-verdict";
+import {
   readFileAsBase64,
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
-import { type QuizQuestion } from "@/lib/quiz-types";
+import {
+  DIFFICULTY_LABEL_KEYS,
+  QUIZ_TYPE_LABEL_KEYS,
+  type QuizQuestion,
+} from "@/lib/quiz-types";
 import CategoryMenu from "@/components/space/question-bank/CategoryMenu";
 import {
   addEntryToCategory,
@@ -60,6 +72,8 @@ import { randomUuid } from "@/lib/random-uuid";
 import { openWorkspaceDraft } from "@/lib/workspace-drafts";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 
+/** The server writes these in lower-case English; the learner reads the
+ *  words of the settings panel. */
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one so
  *  ``<img src>`` works regardless of the API/frontend port pairing. */
 function resolveImageSrc(url: string | null | undefined): string | undefined {
@@ -106,6 +120,8 @@ type AnswerState = {
   typed: string;
   submitted: boolean;
   images: AnswerImage[];
+  /** Said by the learner or the AI judge; the page cannot judge free text. */
+  verdict: QuizVerdict | null;
 };
 
 const EMPTY_ANSWER: AnswerState = {
@@ -113,6 +129,7 @@ const EMPTY_ANSWER: AnswerState = {
   typed: "",
   submitted: false,
   images: [],
+  verdict: null,
 };
 
 function makeAnswerImageId(): string {
@@ -138,28 +155,6 @@ function getQuestionKey(question: QuizQuestion, index: number): string {
   return question.question_id || `question_${index + 1}`;
 }
 
-function isMultipleChoice(question: QuizQuestion): boolean {
-  return (
-    isChoiceQuizQuestion(question.question_type) &&
-    !!question.options &&
-    Object.keys(question.options).length > 0
-  );
-}
-
-/**
- * Auto-gradable question types: choice, concept (T/F), fill_in_blank.
- * Open-ended types (short_answer, written, coding) are excluded — their
- * answers are graded by the learner against the reference, not by exact
- * string match.
- */
-function isAutoGradable(question: QuizQuestion): boolean {
-  return (
-    isMultipleChoice(question) ||
-    isConceptQuizQuestion(question.question_type) ||
-    isFillInBlankQuizQuestion(question.question_type)
-  );
-}
-
 function getUserAnswer(question: QuizQuestion, answer: AnswerState): string {
   // Choice + concept use the ``selected`` field (option key / "true" / "false").
   if (
@@ -172,23 +167,9 @@ function getUserAnswer(question: QuizQuestion, answer: AnswerState): string {
   return answer.typed.trim();
 }
 
-function isAnswerCorrect(question: QuizQuestion, answer: AnswerState): boolean {
-  const userAnswer = getUserAnswer(question, answer);
-  if (!userAnswer) return false;
-  const correct = question.correct_answer.trim();
-  if (isMultipleChoice(question)) {
-    const correctChoiceKey = resolveChoiceAnswerKey(correct, question.options);
-    return (
-      userAnswer.toUpperCase() === correctChoiceKey ||
-      userAnswer.toUpperCase() === correct.toUpperCase() ||
-      userAnswer.toUpperCase() === correct.charAt(0).toUpperCase()
-    );
-  }
-  if (isConceptQuizQuestion(question.question_type)) {
-    const correctTF = resolveConceptAnswer(correct);
-    return userAnswer.toLowerCase() === correctTF;
-  }
-  return userAnswer.toLowerCase() === correct.toLowerCase();
+function verdictOf(question: QuizQuestion, answer: AnswerState): QuizVerdict {
+  const own = ownVerdict(question, getUserAnswer(question, answer));
+  return needsJudging(question) ? (answer.verdict ?? own) : own;
 }
 
 export default function QuizViewer({
@@ -210,6 +191,10 @@ export default function QuizViewer({
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
   const [draftsReady, setDraftsReady] = useState(!sessionId || !turnId);
   const savingRef = useRef(new Set<string>());
+  const queuedRef = useRef(new Map<string, AnswerState>());
+  const upsertRef = useRef<
+    (question: QuizQuestion, answer: AnswerState, index: number) => Promise<void>
+  >(async () => undefined);
   const editedRef = useRef(new Set<number>());
   const draftStoresRef = useRef(new Map<string, ReturnType<typeof openWorkspaceDraft>>());
   const draftTextsRef = useRef(new Map<string, string>());
@@ -345,6 +330,7 @@ export default function QuizViewer({
                   typed: entry.user_answer || "",
                   images: persistedImages,
                   submitted: true,
+                  verdict: entryVerdict(entry),
                 },
               };
             });
@@ -451,26 +437,19 @@ export default function QuizViewer({
   const isChoice = q ? isMultipleChoice(q) : false;
   const isConcept = q ? isConceptQuizQuestion(q.question_type) : false;
   const isFillBlank = q ? isFillInBlankQuizQuestion(q.question_type) : false;
-  const isGradable = q ? isAutoGradable(q) : false;
   // Fill-in-the-blank questions normally use exact text grading, but formulas
   // can be much easier to submit as a photo. Keep the existing image path for
   // open-ended questions and extend it to fill-in-the-blank questions only.
-  const canAttachImage = isFillBlank || !isGradable;
+  const canAttachImage = q ? needsJudging(q) : false;
   const currentUserAnswer = q ? getUserAnswer(q, ans) : "";
-  const canShowCorrectness = isGradable && currentUserAnswer.length > 0;
-
-  const isCorrect = useMemo(() => {
-    // An image-only fill-in-the-blank answer needs the multimodal AI judge;
-    // exact string matching would otherwise label it incorrectly as wrong.
-    if (!q || !ans.submitted || !canShowCorrectness) return null;
-    return isAnswerCorrect(q, ans);
-  }, [ans, canShowCorrectness, q]);
+  const verdict = q ? verdictOf(q, ans) : "ungraded";
 
   const submittedResults = useMemo(
     () =>
       questions.flatMap((question, questionIdx) => {
         const answer = answers[questionIdx];
         if (!answer?.submitted) return [];
+        const result = verdictOf(question, answer);
         return [
           {
             question_id: question.question_id,
@@ -481,7 +460,8 @@ export default function QuizViewer({
             correct_answer: question.correct_answer,
             explanation: question.explanation ?? "",
             difficulty: question.difficulty ?? "",
-            is_correct: isAnswerCorrect(question, answer),
+            is_correct: result === "correct",
+            result,
           },
         ];
       }),
@@ -495,7 +475,11 @@ export default function QuizViewer({
     if (!sessionId || !turnId || total === 0 || completedCount !== total)
       return;
     if (Object.values(saveStates).some((state) => state !== "saved")) return;
-    const signature = JSON.stringify(submittedResults);
+    // A verdict that comes later is saved with its question. It must not add
+    // the whole quiz to the conversation once more.
+    const signature = JSON.stringify(
+      submittedResults.map((item) => [item.question_id, item.user_answer]),
+    );
     if (!signature || signature === lastReportedSignatureRef.current) return;
     lastReportedSignatureRef.current = signature;
     setReportFailed(false);
@@ -532,8 +516,13 @@ export default function QuizViewer({
     ) => {
       if (!sessionId || !turnId) return;
       const key = getQuestionKey(question, questionIndex);
-      // One write per question at a time, including rapid double clicks.
-      if (savingRef.current.has(key)) return;
+      const result = verdictOf(question, answer);
+      // One write per question at a time, including rapid double clicks. A
+      // verdict given meanwhile is written afterwards.
+      if (savingRef.current.has(key)) {
+        queuedRef.current.set(key, answer);
+        return;
+      }
       savingRef.current.add(key);
       setSaveStates((prev) => ({ ...prev, [key]: "saving" }));
       let locallySaved = false;
@@ -567,7 +556,8 @@ export default function QuizViewer({
           difficulty: question.difficulty ?? "",
           user_answer: getUserAnswer(question, answer),
           user_answer_images: imagePayload,
-          is_correct: isAnswerCorrect(question, answer),
+          is_correct: result === "correct",
+          result,
         }, { signal: controller.signal, workspaceId });
         await store.clearIf(text);
         draftTextsRef.current.delete(key);
@@ -605,9 +595,27 @@ export default function QuizViewer({
       } finally {
         clearTimeout(timer);
         savingRef.current.delete(key);
+        const queued = queuedRef.current.get(key);
+        queuedRef.current.delete(key);
+        if (queued) void upsertRef.current(question, queued, questionIndex);
       }
     },
     [sessionId, turnId, getDraftStore, workspaceId],
+  );
+  useEffect(() => {
+    upsertRef.current = upsertSingleQuestion;
+  }, [upsertSingleQuestion]);
+
+  /** What the learner or the AI judge says about answer ``questionIndex``. */
+  const recordVerdict = useCallback(
+    (questionIndex: number, answer: AnswerState, next: QuizVerdict) => {
+      const question = questions[questionIndex];
+      if (!question || !needsJudging(question)) return;
+      const judged = { ...answer, verdict: next };
+      setAnswers((prev) => ({ ...prev, [questionIndex]: judged }));
+      void upsertRef.current(question, judged, questionIndex);
+    },
+    [questions],
   );
 
   const handleSubmit = () => {
@@ -627,7 +635,7 @@ export default function QuizViewer({
     setSaveStates((prev) => { const next = { ...prev }; delete next[questionKey]; return next; });
     // Reset typed/selected state but keep an attached image so the learner
     // doesn't have to re-upload it when retrying.
-    updateAnswer({ selected: null, typed: "", submitted: false });
+    updateAnswer({ selected: null, typed: "", submitted: false, verdict: null });
     setJudgments((prev) => {
       const next = { ...prev };
       delete next[idx];
@@ -776,6 +784,8 @@ export default function QuizViewer({
               () => {},
             );
           }
+          const judged = judgedVerdict(finalText);
+          if (judged) recordVerdict(idx, answer, judged);
         },
         onError: (message) => {
           setJudgments((prev) => {
@@ -790,7 +800,7 @@ export default function QuizViewer({
       },
     );
     judgeHandlesRef.current.set(idx, handle);
-  }, [answers, entryIds, idx, language, q]);
+  }, [answers, entryIds, idx, language, q, recordVerdict]);
 
   const handleStopAiJudge = useCallback(() => {
     judgeHandlesRef.current.get(idx)?.cancel();
@@ -823,7 +833,7 @@ export default function QuizViewer({
       questionKey: key,
       question: q,
       userAnswer: getUserAnswer(q, answer),
-      isCorrect: isAutoGradable(q) ? isAnswerCorrect(q, answer) : null,
+      verdict: verdictOf(q, answer),
       answerImages: answer.images.map((image) => ({
         id: image.id,
         base64: image.base64,
@@ -891,21 +901,9 @@ export default function QuizViewer({
                 followupThreads[getQuestionKey(question, questionIndex)]
                   ?.messages.length,
               );
-            // Color the chip by correctness for auto-gradable types
-            // (choice, concept, fill_in_blank). For open-ended types
-            // (short_answer / written / coding) we'd be guessing — keep
-            // the neutral "completed" tint so we don't mark a thoughtful
-            // answer red just because it doesn't match the reference
-            // string verbatim.
-            const autoGradable = isAutoGradable(question);
-            const hasAutoGradableAnswer =
-              !!answer && getUserAnswer(question, answer).length > 0;
-            const correctness: "correct" | "incorrect" | null =
-              done && answer && autoGradable && hasAutoGradableAnswer
-                ? isAnswerCorrect(question, answer)
-                  ? "correct"
-                  : "incorrect"
-                : null;
+            // Red and green only for a verdict; an answer nobody has judged
+            // keeps the neutral "completed" tint.
+            const correctness = done && answer ? verdictOf(question, answer) : null;
             const baseChip =
               "flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-semibold transition-all";
             const chipClass = isCurrent
@@ -914,6 +912,8 @@ export default function QuizViewer({
                 ? `${baseChip} bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/40 dark:text-green-300`
                 : correctness === "incorrect"
                   ? `${baseChip} bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/40 dark:text-red-300`
+                  : correctness === "partial"
+                    ? `${baseChip} bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-300`
                   : done
                     ? `${baseChip} bg-[var(--primary)]/15 text-[var(--primary)]`
                     : `${baseChip} bg-[var(--muted)] text-[var(--muted-foreground)] hover:bg-[var(--border)]`;
@@ -923,22 +923,9 @@ export default function QuizViewer({
                 onClick={() => setIdx(questionIndex)}
                 className={chipClass}
               >
-                {/* For graded auto-gradable questions we *replace* the ✓
-                    with the sequence number — the color is the
-                    completion signal, and the digit lets the learner
-                    navigate to a specific question by index. The
-                    followup-thread dot still rides along when the
-                    learner asked a follow-up about this question. */}
-                {done && !isCurrent && !autoGradable ? (
-                  hasThread ? (
-                    <span className="relative inline-flex">
-                      <Check size={10} />
-                      <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--primary)]" />
-                    </span>
-                  ) : (
-                    <Check size={10} />
-                  )
-                ) : hasThread && done && !isCurrent ? (
+                {/* Always the number: a lone check mark could not be told
+                    from its neighbours. The colour says how it went. */}
+                {hasThread && done && !isCurrent ? (
                   <span className="relative inline-flex">
                     {questionIndex + 1}
                     <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--primary)]" />
@@ -985,11 +972,11 @@ export default function QuizViewer({
                       : "bg-green-50 text-green-600 dark:bg-green-950/30 dark:text-green-400"
                 }`}
               >
-                {q.difficulty}
+                {t(DIFFICULTY_LABEL_KEYS[q.difficulty] ?? q.difficulty)}
               </span>
             )}
             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
-              {q.question_type}
+              {t(QUIZ_TYPE_LABEL_KEYS[q.question_type] ?? q.question_type)}
             </span>
           </div>
 
@@ -1314,15 +1301,30 @@ export default function QuizViewer({
             </button>
           ) : (
             <>
-              {isGradable && isCorrect !== null && (
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${VERDICT_BADGES[verdict].className}`}
+              >
+                {verdict === "ungraded" && isFillBlank && currentUserAnswer
+                  ? t("Differs from the reference")
+                  : t(VERDICT_BADGES[verdict].label)}
+              </span>
+              {q && needsJudging(q) && (
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                    isCorrect
-                      ? "bg-green-100 text-green-700 dark:bg-green-950/30 dark:text-green-400"
-                      : "bg-red-100 text-red-700 dark:bg-red-950/30 dark:text-red-400"
-                  }`}
+                  role="group"
+                  aria-label={t("How did you do?")}
+                  className="inline-flex items-center gap-1"
                 >
-                  {isCorrect ? t("Correct") : t("Incorrect")}
+                  {(["correct", "incorrect"] as const).map((choice) => (
+                    <button
+                      key={choice}
+                      type="button"
+                      aria-pressed={verdict === choice}
+                      onClick={() => recordVerdict(idx, ans, choice)}
+                      className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] aria-pressed:border-[var(--primary)]/60 aria-pressed:text-[var(--foreground)]"
+                    >
+                      {choice === "correct" ? t("Got it right") : t("Missed it")}
+                    </button>
+                  ))}
                 </span>
               )}
               <button
@@ -1432,7 +1434,11 @@ export default function QuizViewer({
                     className="flex w-full items-center gap-1 pb-1.5 text-left"
                   >
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                      {hasJudgment ? t("AI Judgment") : t("Reference Answer")}
+                      {hasJudgment
+                        ? t("AI Judgment")
+                        : showReferenceAnswer
+                          ? t("Reference Answer")
+                          : t("Explanation")}
                     </span>
                     <ChevronDown
                       size={13}
@@ -1445,16 +1451,6 @@ export default function QuizViewer({
 
                 {collapsed ? null : hasJudgment && view === "judgment" ? (
                   <div>
-                    <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                      <Sparkles size={10} />
-                      {t("AI Judgment")}
-                      {judgment.isStreaming && (
-                        <Loader2
-                          size={10}
-                          className="animate-spin text-[var(--primary)]"
-                        />
-                      )}
-                    </div>
                     {judgment.error ? (
                       <div className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[12px] text-red-700 dark:border-red-950/50 dark:bg-red-950/20 dark:text-red-300">
                         {judgment.error}
@@ -1477,9 +1473,6 @@ export default function QuizViewer({
                   <>
                     {showReferenceAnswer && (
                       <div data-anim="fold">
-                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                          {t("Reference Answer")}
-                        </div>
                         <div className="text-[13px] leading-relaxed text-[var(--foreground)]">
                           <MarkdownRenderer
                             content={
@@ -1496,9 +1489,11 @@ export default function QuizViewer({
                     )}
                     {q.explanation && (
                       <div>
-                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                          {t("Explanation")}
-                        </div>
+                        {(showReferenceAnswer || hasJudgment) && (
+                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+                            {t("Explanation")}
+                          </div>
+                        )}
                         <div className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                           <MarkdownRenderer
                             content={q.explanation}

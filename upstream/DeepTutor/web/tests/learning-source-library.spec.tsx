@@ -61,3 +61,26 @@ it('uses global indexes and pins file expansion and book hydration to their sour
   ).toBe(true)
   expect(window.location.search).toBe('?dt_workspace=destination')
 })
+
+it('names the folder of a workspace file as the learner named it', async () => {
+  vi.mocked(apiFetch).mockImplementation(async url => {
+    const path = new URL(String(url), 'http://localhost').pathname
+    const data = path.endsWith('/documents/list')
+      ? { ok: true, entries: [{ path: 'Books', name: 'Books', is_dir: true }] }
+      : path.endsWith('/workspace/registrations')
+        ? { workspaces: [{ workspace_id: 'ws_1', display_name: '848 Cell biology' }] }
+        : { items: [], unavailable_workspaces: [] }
+    return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+  })
+  const original = globalThis.fetch
+  globalThis.fetch = vi.mocked(apiFetch) as unknown as typeof fetch
+  try {
+    const { result } = renderHook(() => useTopicSourceLibrary(translate, 'ws_1'))
+    await waitFor(() => expect(result.current.library.workspaceFiles).toHaveLength(1))
+    expect(result.current.library.workspaceFiles![0]).toMatchObject({
+      label: 'Books', detail: '', content_workspace_name: '848 Cell biology',
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+})

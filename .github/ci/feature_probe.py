@@ -189,6 +189,29 @@ await database.exec(`CREATE TABLE asset_blobs (content_hash TEXT PRIMARY KEY, by
 await database.close();
 console.log('{}');
 '''
+# A slide whose chart and code are drawn by packages that ship only inside preview-slide-client.js.
+PROBE_SLIDE = {
+    'version': 1, 'stage': {'id': 'probe', 'name': 'Probe'},
+    'viewport': {'width': 1000, 'height': 562, 'deviceScaleFactor': 1},
+    'scene': {'id': 'slide', 'stageId': 'probe', 'type': 'slide', 'title': 'Probe', 'order': 0, 'content': {
+        'type': 'slide', 'canvas': {
+            'id': 'canvas', 'viewportSize': 1000, 'viewportRatio': 0.5625,
+            'theme': {'backgroundColor': '#ffffff', 'themeColors': ['#5b9bd5'], 'fontColor': '#333333', 'fontName': 'Arial'},
+            'elements': [
+                {'id': 'chart', 'type': 'chart', 'left': 40, 'top': 100, 'width': 440, 'height': 400, 'rotate': 0,
+                 'chartType': 'bar', 'themeColors': ['#5b9bd5'],
+                 'data': {'labels': ['a', 'b', 'c'], 'legends': ['s'], 'series': [[3, 5, 2]]}},
+                {'id': 'code', 'type': 'code', 'left': 520, 'top': 220, 'width': 440, 'height': 200, 'rotate': 0,
+                 'language': 'python', 'lines': [{'id': '1', 'content': 'def f(x):'},
+                                                 {'id': '2', 'content': '    return x + 1'}]}]}}}}
+PICTURE = '''
+import json, sys
+from PIL import Image
+image = Image.open(sys.argv[1]).convert('RGB')
+count = lambda box: {color: n for n, color in image.crop(box).getcolors(1 << 24)}
+print(json.dumps({'size': image.size, 'bars': count((40, 100, 480, 500)).get((91, 155, 213), 0),
+                  'code_colors': len(count((560, 256, 800, 310)))}))
+'''
 ENVIRONMENT = '''
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -414,9 +437,20 @@ def checks(app, work):
             raise RuntimeError('Unexpected video: ' + json.dumps(streams))
         return {'bytes': movie.stat().st_size, 'frames': 48, 'codecs': [s['codec_name'] for s in streams]}
 
+    def slide_preview():
+        request = urllib.request.Request(RENDERER + '/preview', data=json.dumps(PROBE_SLIDE).encode(), headers={
+            'Content-Type': 'application/json', 'x-openmaic-client': 'probe'})
+        picture = work / 'slide.png'
+        with DIRECT.open(request, timeout=120) as response:
+            picture.write_bytes(response.read())
+        found = json.loads(run([*python, '-c', PICTURE, picture], 60))
+        if found['bars'] < 10000 or found['code_colors'] < 20:
+            raise RuntimeError('The chart or the code is missing: ' + json.dumps(found))
+        return found
+
     return {'libraries': libraries, 'local PageIndex': local_pageindex, 'DeepTutor modules': modules,
             'terminal': lambda: script(TERMINAL), 'desktop control': lambda: script(DESKTOP),
-            'AI browser and fonts': browser, 'video export': video,
+            'AI browser and fonts': browser, 'video export': video, 'slide preview': slide_preview,
             'classroom database': classroom_database, 'PowerPoint import': powerpoint,
             'classroom cleanup': classroom_cleanup,
             'service logs': service_logs}

@@ -354,8 +354,9 @@ export default function PartnerConfigure({
               onChange={(e) => setLanguage(e.target.value)}
               className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 text-[13px] outline-none focus:border-[var(--ring)]"
             >
-              <option value="">{t("Auto (English)")}</option>
+              <option value="">{t("Same as the replies in the app")}</option>
               <option value="en">English</option>
+              <option value="zh">中文</option>
             </select>
           </div>
           <div className="sm:col-span-2">

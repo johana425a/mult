@@ -387,10 +387,11 @@ export const bookApi = {
     page_id: string,
     topic: string,
     expected_revision?: number,
+    block_id?: string,
   ) =>
     request<{ block: Block; book_revision: number }>("/books/supplement", {
       method: "POST",
-      body: JSON.stringify({ book_id, page_id, topic, expected_revision }),
+      body: JSON.stringify({ book_id, page_id, topic, expected_revision, block_id }),
     }),
 
   setPageChatSession: (book_id: string, page_id: string, session_id: string) =>

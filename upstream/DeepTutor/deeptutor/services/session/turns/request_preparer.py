@@ -223,6 +223,7 @@ class TurnRequestPreparer:
         replace_assistant_message_id: int | str | None = None,
         reapply_tool_manifest: bool = False,
         regeneration_request_id: str | None = None,
+        continues_answer: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -944,6 +945,17 @@ class TurnRequestPreparer:
                 # This value never enters the model input or request snapshot.
                 if regeneration_request_id is not None:
                     session_metadata["regeneration_request_id"] = regeneration_request_id
+            if continues_answer or (
+                payload.get("persist_user_message") is False and not payload.get("regenerate")
+            ):
+                # DeepSteam: no message of the learner holds this request (a
+                # confirmed research outline). Without it here, a failed
+                # report could not be asked for again.
+                session_metadata["continuation"] = {
+                    "content": str(payload.get("content") or ""),
+                    "capability": capability,
+                    "config": dict(payload.get("config") or {}),
+                }
             if capability_route is not None:
                 session_metadata["capability_route"] = capability_route.as_metadata()
             await self._publish_live_event(
@@ -1115,9 +1127,14 @@ class TurnRequestPreparer:
             last_message = await self.store.get_last_message(session_id)
         # A regenerated answer can be the newest row even when its user
         # question is older than questions on a different branch.
+        continued = None
         if (last_message and last_message.get("role") == "assistant"
                 and callable(getattr(type(self.store), "regeneration_pair", None))):
-            last_user, previous_turn_id = await self.store.regeneration_pair(session_id, last_message["id"])
+            continued = await self.store.continued_answer(session_id, last_message["id"])
+            if continued is not None:
+                last_user, previous_turn_id = continued["question"], continued["turn_id"]
+            else:
+                last_user, previous_turn_id = await self.store.regeneration_pair(session_id, last_message["id"])
         else:
             last_user = await self.store.get_last_message(session_id, role="user")
         if last_user is None:
@@ -1137,6 +1154,13 @@ class TurnRequestPreparer:
             candidate = metadata.get("request_snapshot") or metadata.get("requestSnapshot")
             if isinstance(candidate, dict):
                 snapshot = candidate
+        # The message that the new answer follows.
+        replied_to = last_user["id"]
+        if continued is not None:
+            request = continued["request"]
+            replied_to = continued["parent_id"]
+            last_user = {**last_user, "content": request["content"], "capability": request["capability"]}
+            snapshot = {**snapshot, **request, "capabilityRoute": None}
 
         capability = str(
             overrides.get("capability")
@@ -1171,7 +1195,9 @@ class TurnRequestPreparer:
         # explicit conversation selector is applied by start_turn as usual.
         language = str(overrides.get("language") or get_response_language(default="en"))
 
-        config: dict[str, Any] = dict(overrides.get("config") or {})
+        config: dict[str, Any] = dict(
+            overrides.get("config") or (continued["request"]["config"] if continued else {})
+        )
         consultation_fields = {}
         snapshot_config = snapshot.get("config") or {}
         for field, snapshot_key in (
@@ -1293,7 +1319,7 @@ class TurnRequestPreparer:
             **consultation_fields,
             "persist_user_message": False,
             "regenerate": True,
-            "regenerated_from_message_id": last_user["id"],
+            "regenerated_from_message_id": replied_to,
         }
         if previous_turn_id:
             payload["superseded_turn_id"] = previous_turn_id
@@ -1370,7 +1396,7 @@ class TurnRequestPreparer:
             # Regenerate still uses the original question and current choice.
             if callable(getattr(type(self.store), "replay_workspace_access", None)):
                 grant = await self.store.replay_workspace_access(
-                    session_id, last_user["id"], metadata.get("turn_id"),
+                    session_id, replied_to, metadata.get("turn_id"),
                     replace_assistant_message_id, previous_turn_id,
                 )
                 if grant != "full":
@@ -1387,6 +1413,8 @@ class TurnRequestPreparer:
         start_options: dict[str, Any] = {}
         if receipt_id is not None:
             start_options["regeneration_request_id"] = receipt_id
+        if continued is not None:
+            start_options["continues_answer"] = True
         if (
             isinstance(saved_route, dict) and saved_route.get("auto_routed") is True
             and saved_route.get("capability") == payload.get("capability")

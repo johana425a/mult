@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
+import re
 import threading
 from threading import Lock
 import time
@@ -41,6 +43,61 @@ def _coerce_float(value: Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+#: Somebody waits for the result of a test. The defaults of a model call are
+#: made for work in the background: eight repeats, which take many minutes when
+#: the address is wrong. A local model may need its time to load, though.
+_TEST_RETRIES = 1
+_TEST_DEADLINE_SECONDS = 120.0
+
+
+async def _answer_soon(complete: Callable[..., Awaitable[str]], config: Any, **kwargs: Any) -> str:
+    return await asyncio.wait_for(
+        complete(config, max_retries=_TEST_RETRIES, retry_delay=1.0, **kwargs),
+        timeout=_TEST_DEADLINE_SECONDS,
+    )
+
+
+async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
+    """The same for embeddings, whose waits are made for indexing a library."""
+    if hasattr(client.adapter, "_MAX_RETRIES"):
+        client.adapter._MAX_RETRIES = _TEST_RETRIES
+    # The role of a search question also shortens the waits of the client.
+    return await asyncio.wait_for(
+        client.embed(texts, input_type="search_query"), timeout=_TEST_DEADLINE_SECONDS
+    )
+
+
+def connection_failure_code(exc: Exception) -> str:
+    """The code of a failed test, the same one a failed answer would carry."""
+    from deeptutor.services.llm.turn_recovery import (
+        classify_failure,
+        exception_chain,
+        failure_code_for,
+        failure_text,
+        is_missing_model,
+    )
+
+    code = failure_code_for(classify_failure(exc))
+    if code in ("account_sign_in_required", "model_rate_or_quota_limit"):
+        return code
+    # The adapters pass on the words of the provider, but often not its status.
+    text = failure_text(exc).lower()
+    status = re.search(r"\bhttp (\d{3})\b", text)
+    if status and status[1] == "429":
+        return "model_rate_or_quota_limit"
+    if is_missing_model(text) or "not found" in text or (status and status[1] == "404"):
+        return "model_not_found"
+    names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
+    if any(
+        word in names or word in text
+        for word in ("connection error", "connecterror", "connectionerror", "timeout", "timed out")
+    ):
+        return "model_connection_failed"
+    if "too busy" in text or "overloaded" in text:
+        return "provider_unavailable"
+    return code
 
 
 @dataclass
@@ -149,7 +206,9 @@ class ConfigTestRunner:
                 run.emit("completed", message)
         except Exception as exc:
             run.status = "failed"
-            run.emit("failed", str(exc))
+            # The page says what to do in plain words; the text of the provider
+            # stays in the details of the test.
+            run.emit("failed", str(exc), code=connection_failure_code(exc))
 
     def _persist_embedding_dimension(
         self,
@@ -258,7 +317,8 @@ class ConfigTestRunner:
         run.emit("info", f"Token options: {json.dumps(token_kwargs)}")
         if llm_config.reasoning_effort:
             run.emit("info", f"Reasoning effort: {llm_config.reasoning_effort}")
-        response = await complete_with_config(
+        response = await _answer_soon(
+            complete_with_config,
             llm_config,
             prompt="Reply with OK.",
             system_prompt="This is a connection test. Respond briefly.",
@@ -326,7 +386,8 @@ class ConfigTestRunner:
         # points): short prompt, tiny token budget, no context-window probe.
         run.emit("info", "Generating a title-style probe response (short, bounded).")
         token_kwargs: dict[str, Any] = get_token_limit_kwargs(llm_config.model, max_tokens=80)
-        response = await complete_with_config(
+        response = await _answer_soon(
+            complete_with_config,
             llm_config,
             prompt=(
                 "Write a title of at most four words for a conversation about: "
@@ -392,7 +453,7 @@ class ConfigTestRunner:
             "DeepTutor embedding smoke test",
             "DeepTutor retrieval batch probe",
         ]
-        vectors = await client.embed(probe_texts)
+        vectors = await _vectors_soon(client, probe_texts)
         if len(vectors) != len(probe_texts):
             raise ValueError(
                 "Embedding service returned an unexpected number of vectors "

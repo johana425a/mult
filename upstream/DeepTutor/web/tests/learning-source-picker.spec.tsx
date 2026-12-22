@@ -63,3 +63,21 @@ it('shows all origins and preserves chosen sources while filtering and searching
   expect(screen.queryByRole('button', { name: /Research book/ })).not.toBeInTheDocument()
   expect(window.location.search).toBe('?dt_workspace=destination')
 })
+
+it('says how to bring in files of this computer when no folder is linked', () => {
+  render(<Picker />)
+  // The first tab was empty and named no way to add anything.
+  expect(screen.getByText('Nothing here yet.')).toBeInTheDocument()
+  expect(screen.getByText(/press “Add workspace” in the sidebar/)).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Search materials'), { target: { value: 'zzz' } })
+  expect(screen.getByText('No matching materials')).toBeInTheDocument()
+})
+
+it('never shows an internal workspace id', () => {
+  const file = { ...source('ws_60e71566aaa5561e8487acde9bd71a8d', 'Textbooks'), kind: 'workspace_directory' as const, content_workspace_name: undefined }
+  render(
+    <SourcesStep library={{ ...library, workspaceFiles: [file] }} loading={false} selected={new Set()} onToggle={vi.fn()} childLists={{}} onExpand={vi.fn()} />
+  )
+  expect(document.body.textContent).not.toContain('ws_60e7')
+  expect(screen.queryByText(/press “Add workspace”/)).not.toBeInTheDocument()
+})

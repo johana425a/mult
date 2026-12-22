@@ -20,21 +20,15 @@ import CategoryMenu from "./CategoryMenu";
 import { practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
-
-const SOURCE_LABELS: Record<NotebookEntry["source"], string> = {
-  deep_question: "Deep Question",
-  mastery_path: "Mastery Path",
-  immersive_reading: "Immersive Reading",
-  book: "Book",
-  partner_chat: "Partner Chat",
-  import: "Imported",
-};
+import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
+import { ASSESSMENT_SOURCE_LABELS } from "@/lib/assessment-sources";
+import { VERDICT_BADGES, entryVerdict } from "@/lib/quiz-verdict";
 
 const ASSESSMENT_TYPE_LABELS: Record<string, string> = {
   quiz: "Quiz",
   focus_check: "Focus Check",
   qualitative: "Qualitative",
-  review: "Review",
+  review: "Review_learning",
 };
 
 const QUESTION_TYPE_LABELS: Record<string, string> = {
@@ -62,40 +56,6 @@ const TREND_LABELS: Record<NotebookEntry["score_trend"], string> = {
   declined: "Declined",
   unchanged: "Unchanged",
 };
-
-function entryResult(entry: NotebookEntry): string {
-  if (entry.result) return entry.result;
-  return entry.is_correct ? "correct" : "incorrect";
-}
-
-function resultBadge(entry: NotebookEntry): {
-  label: string;
-  className: string;
-} {
-  const result = entryResult(entry);
-  if (result === "partial") {
-    return {
-      label: "Partially Correct",
-      className: "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400",
-    };
-  }
-  if (result === "ungraded") {
-    return {
-      label: "Not Graded",
-      className: "bg-[var(--muted)] text-[var(--muted-foreground)]",
-    };
-  }
-  if (result === "correct" || entry.is_correct) {
-    return {
-      label: "Correct",
-      className: "bg-green-100 text-green-700 dark:bg-green-950/30 dark:text-green-400",
-    };
-  }
-  return {
-    label: "Incorrect",
-    className: "bg-red-100 text-red-700 dark:bg-red-950/30 dark:text-red-400",
-  };
-}
 
 interface QuestionCardProps {
   entry: NotebookEntry;
@@ -188,8 +148,8 @@ export default function QuestionCard({
   const hasOptions = Object.keys(options).length > 0;
   const isCode = entry.question_type === "coding";
   const filed = entry.categories || [];
-  const result = entryResult(entry);
-  const badge = resultBadge(entry);
+  const result = entryVerdict(entry);
+  const badge = VERDICT_BADGES[entryVerdict(entry)];
   const showReviewState =
     !!entry.practice?.is_mistake || mistakesOnly || result === "incorrect" || result === "partial";
   const hasConversationSession =
@@ -245,7 +205,7 @@ export default function QuestionCard({
                       : "bg-green-50 text-green-600 dark:bg-green-950/30 dark:text-green-400"
                 }`}
               >
-                {entry.difficulty}
+                {t(DIFFICULTY_LABEL_KEYS[entry.difficulty] ?? entry.difficulty)}
               </span>
             )}
             {entry.question_type && (
@@ -254,7 +214,7 @@ export default function QuestionCard({
               </span>
             )}
             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
-              {t(SOURCE_LABELS[entry.source] || "Unknown Source")}
+              {t(ASSESSMENT_SOURCE_LABELS[entry.source] || "Unknown Source")}
             </span>
             {entry.assessment_type && ASSESSMENT_TYPE_LABELS[entry.assessment_type] ? (
               <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">

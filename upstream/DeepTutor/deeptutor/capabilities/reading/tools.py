@@ -311,6 +311,7 @@ class SearchMaterialTool(_ReadingToolBase):
                 "material_id": material_id,
                 "material_revision": manifest.revision,
                 "mode": result.mode,
+                "locators": [hit.locator for hit in result.hits],
                 "hits": [hit.to_dict() for hit in result.hits],
             },
         )

@@ -35,6 +35,10 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
  * discards however long the model spent thinking beforehand. A round that
  * thinks and then answers in a single burst has its entire duration in that
  * discarded span, and rendered as ``0s``.
+ *
+ * A research report and its outline are shown as one answer although they are
+ * two turns. The time in which the learner read the outline is not work, so
+ * each turn is timed by itself; ``bounds`` belongs to the first one.
  */
 export function getTurnDurationSeconds(
   events: StreamEvent[],
@@ -42,6 +46,14 @@ export function getTurnDurationSeconds(
   isStreaming: boolean,
   bounds?: { started_at?: number | null; ended_at?: number | null } | null,
 ): number | null {
+  const lastTurn = events.findLast((event) => event.turn_id)?.turn_id;
+  const earlier = events.filter((event) => event.turn_id && event.turn_id !== lastTurn);
+  if (earlier.length) {
+    const own = events.filter((event) => !event.turn_id || event.turn_id === lastTurn);
+    const before = getTurnDurationSeconds(earlier, nowSeconds, false, bounds);
+    const now = getTurnDurationSeconds(own, nowSeconds, isStreaming);
+    return before == null && now == null ? null : (before ?? 0) + (now ?? 0);
+  }
   let min = Number.POSITIVE_INFINITY;
   let max = 0;
   for (const event of events) {

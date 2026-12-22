@@ -6,7 +6,9 @@ transformations and embedding to LlamaIndex's official IngestionPipeline.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+import re
 from typing import Any
 
 from llama_index.core import Document, Settings, VectorStoreIndex
@@ -17,6 +19,27 @@ from llama_index.core.schema import BaseNode
 from . import vector_store
 from .config import should_show_progress, vector_index_config_from_settings
 from .embedding_adapter import current_embedding
+
+
+_SENTENCES = re.compile(r"[^.!?。！？\n]*[.!?。！？\n]*\s*")
+
+
+def _split_sentences(text: str) -> list[str]:
+    """Split into sentences that together are ``text`` again.
+
+    LlamaIndex reads a word list through NLTK before its first split, although
+    the split does not use it. A list that is missing or that NLTK refuses to
+    open must not end the whole knowledge base.
+    """
+    from llama_index.core.node_parser.text.utils import split_by_sentence_tokenizer
+
+    try:
+        return split_by_sentence_tokenizer()(text)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "NLTK sentence splitting is unavailable (%s); using sentence marks.", exc
+        )
+        return [part for part in _SENTENCES.findall(text) if part]
 
 
 def build_ingestion_pipeline() -> IngestionPipeline:
@@ -32,6 +55,7 @@ def build_ingestion_pipeline() -> IngestionPipeline:
             SentenceSplitter(
                 chunk_size=Settings.chunk_size,
                 chunk_overlap=Settings.chunk_overlap,
+                chunking_tokenizer_fn=_split_sentences,
             ),
             current_embedding(),
         ],

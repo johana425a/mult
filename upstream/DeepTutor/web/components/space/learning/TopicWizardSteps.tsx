@@ -242,6 +242,7 @@ export function SourcesStep({
         </p>
       )}
       {tab === 'workspaceFiles' && <p className="text-xs leading-5 text-muted-foreground">{automaticDiscovery ? t('Workspace files are available without uploading. Pick specific files to focus the learning plan; otherwise the tutor can find relevant files when needed.') : t('Pick the workspace files this book should use. Files stay in their original folder; no upload is needed.')}{library.workspaceTruncated && ` ${t('The file list is limited. Open a subfolder to narrow it down.')}`}</p>}
+      {library.workspaceFiles === undefined && <p className="text-xs leading-5 text-muted-foreground">{t('To use textbooks from this computer, press “Add workspace” in the sidebar, choose their folder, and save the new content to that workspace.')}</p>}
       <div
         role="tabpanel"
         id={`${tabId}-panel`}
@@ -256,7 +257,7 @@ export function SourcesStep({
           <SourceSection
             icon={group.icon}
             title=""
-            empty={t('No matching materials')}
+            empty={t(search.trim() ? 'No matching materials' : 'Nothing here yet.')}
             items={visible}
             selected={selected}
             onToggle={onToggle}

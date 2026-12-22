@@ -4,6 +4,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { readReadingAloudAudio } from "@/lib/reading-api";
 
+/** Voices stop without a word somewhere past this length. */
+const UTTERANCE_CHARS = 900;
+
+/** The text in pieces that end where a voice would pause anyway. */
+export function speechPieces(text: string, limit = UTTERANCE_CHARS): string[] {
+  const pieces: string[] = [];
+  let piece = "";
+  for (const sentence of text.match(/[^.!?。！？；\n]*(?:[.!?。！？；\n]+|$)/g) ?? []) {
+    if (piece && piece.length + sentence.length > limit) {
+      pieces.push(piece);
+      piece = "";
+    }
+    piece += sentence;
+    while (piece.length > limit) {
+      pieces.push(piece.slice(0, limit));
+      piece = piece.slice(limit);
+    }
+  }
+  pieces.push(piece);
+  return pieces.map((row) => row.trim()).filter(Boolean);
+}
+
 type Playback = { audio: HTMLAudioElement; url: string; disposed: boolean };
 
 /** Play verified server speech, falling back to browser speech when unavailable. */
@@ -75,15 +97,17 @@ export function useReadAloudSpeech() {
       }
 
       if (!("speechSynthesis" in window) || !fallbackText) return false;
-      const utterance = new SpeechSynthesisUtterance(fallbackText);
-      utterance.lang = locale;
-      utterance.onend = () => {
-        if (tokenRef.current === token) setSpeaking(false);
-      };
-      utterance.onerror = () => {
-        if (tokenRef.current === token) setSpeaking(false);
-      };
-      window.speechSynthesis.speak(utterance);
+      const pieces = speechPieces(fallbackText);
+      pieces.forEach((piece, index) => {
+        const utterance = new SpeechSynthesisUtterance(piece);
+        utterance.lang = locale;
+        const finished = () => {
+          if (tokenRef.current === token) setSpeaking(false);
+        };
+        if (index === pieces.length - 1) utterance.onend = finished;
+        utterance.onerror = finished;
+        window.speechSynthesis.speak(utterance);
+      });
       setSpeaking(true);
       return true;
     },

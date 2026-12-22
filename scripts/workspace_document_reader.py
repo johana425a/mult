@@ -87,6 +87,10 @@ _OCR_WATERMARK_CHARS = frozenset("严禁网上传播盗版版权所有未经许�
 TEXT_FORMATS = {".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log"}
 OFFICE_FORMATS = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
 IMAGE_FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+# These have no pages. Their units are lines, paragraphs and table rows, so a
+# budget of ten pages used to end a read after ten lines.
+FLOWING_FORMATS = TEXT_FORMATS | {".docx", ".xlsx"}
+MAX_FLOWING_UNITS = 1000
 SUPPORTED_FORMATS = TEXT_FORMATS | set(OFFICE_FORMATS) | IMAGE_FORMATS | {".pdf"}
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -192,7 +196,132 @@ def omml_equation(element: Any) -> dict[str, Any]:
     return {"format": "latex", "text": rendered, "source_format": "omml", "status": "partial" if unresolved else "complete", "unresolved": sorted(unresolved)}
 
 
-def word_content(element: Any) -> tuple[str, list[dict[str, Any]]]:
+_CHINESE_DIGITS = "零一二三四五六七八九"
+_ROMAN = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+_CHINESE_FORMATS = {"chineseCounting", "chineseCountingThousand", "chineseLegalSimplified", "ideographTraditional", "taiwaneseCounting", "taiwaneseCountingThousand", "japaneseCounting", "ideographDigital"}
+_CIRCLED_FORMATS = {"decimalEnclosedCircle", "decimalEnclosedCircleChinese"}
+
+
+def list_number(value: int, style: str) -> str:
+    """One counter of a Word list in the notation its level asks for."""
+    if style in {"lowerLetter", "upperLetter"} and value > 0:
+        text = chr(ord("a") + (value - 1) % 26) * ((value - 1) // 26 + 1)
+        return text.upper() if style == "upperLetter" else text
+    if style in {"lowerRoman", "upperRoman"} and 0 < value < 4000:
+        text = ""
+        for size, letters in _ROMAN:
+            text += letters * (value // size)
+            value %= size
+        return text.upper() if style == "upperRoman" else text
+    if style in _CHINESE_FORMATS and 0 < value < 100:
+        tens, ones = divmod(value, 10)
+        head = "" if not tens else "十" if tens == 1 else _CHINESE_DIGITS[tens] + "十"
+        return head + (_CHINESE_DIGITS[ones] if ones else "")
+    if style in _CIRCLED_FORMATS and 0 < value <= 20:
+        return chr(ord("①") + value - 1)
+    return f"{value:02d}" if style == "decimalZero" else str(value)
+
+
+class WordOutline:
+    """Heading levels and list numbers, which Word keeps outside the text.
+
+    A handout says "3." or "第一章" only through its numbering definitions. Without
+    them neither the learner nor the model can find question 3.
+    """
+
+    def __init__(self, doc: Any):
+        self.styles = {
+            style.get(f"{{{WORD_NS}}}styleId"): style
+            for style in doc.styles.element.iter(f"{{{WORD_NS}}}style")
+        }
+        self.numbers: dict[str, tuple[str, dict[int, dict[str, Any]], dict[int, int]]] = {}
+        self.counters: dict[str, dict[int, int]] = {}
+        self.started: set[str] = set()
+        part = next((rel.target_part for rel in doc.part.rels.values() if not rel.is_external and rel.reltype.endswith("/numbering")), None)
+        if part is not None:
+            from lxml import etree
+            self._read_numbering(etree.fromstring(part.blob, parser=etree.XMLParser(resolve_entities=False, no_network=True)))
+
+    @staticmethod
+    def _value(node: Any, path: str) -> str | None:
+        found = node.find("/".join(f"{{{WORD_NS}}}{step}" for step in path.split("/"))) if node is not None else None
+        return None if found is None else found.get(f"{{{WORD_NS}}}val")
+
+    def _read_numbering(self, root: Any) -> None:
+        abstract = {}
+        for item in root.iter(f"{{{WORD_NS}}}abstractNum"):
+            levels = {}
+            for level in item.iter(f"{{{WORD_NS}}}lvl"):
+                levels[int(level.get(f"{{{WORD_NS}}}ilvl") or 0)] = {
+                    "start": int(self._value(level, "start") or 1),
+                    "format": self._value(level, "numFmt") or "decimal",
+                    "text": self._value(level, "lvlText") or "",
+                }
+            abstract[item.get(f"{{{WORD_NS}}}abstractNumId")] = levels
+        for item in root.iter(f"{{{WORD_NS}}}num"):
+            abstract_id = self._value(item, "abstractNumId")
+            restarts = {
+                int(row.get(f"{{{WORD_NS}}}ilvl") or 0): int(value)
+                for row in item.iter(f"{{{WORD_NS}}}lvlOverride")
+                if (value := self._value(row, "startOverride")) is not None
+            }
+            self.numbers[item.get(f"{{{WORD_NS}}}numId")] = (abstract_id, abstract.get(abstract_id, {}), restarts)
+
+    def _property(self, paragraph: Any, path: str) -> str | None:
+        """A paragraph property, from the paragraph or the styles behind it."""
+        value = self._value(paragraph, "pPr/" + path)
+        style_id = self._value(paragraph, "pPr/pStyle")
+        seen = set()
+        while value is None and style_id in self.styles and style_id not in seen:
+            seen.add(style_id)
+            value = self._value(self.styles[style_id], "pPr/" + path)
+            style_id = self._value(self.styles[style_id], "basedOn")
+        return value
+
+    def heading_level(self, paragraph: Any, text: str) -> int:
+        """1 to 9 for a heading, 0 for body text."""
+        if not text.strip() or len(text) > 200:
+            return 0
+        name = (self._value(self.styles.get(self._value(paragraph, "pPr/pStyle")), "name") or "").strip()
+        match = re.fullmatch(r"(?:heading|标题)\s*([1-9])", name, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        if name.casefold() in {"title", "标题"}:
+            return 1
+        level = self._property(paragraph, "outlineLvl")
+        return int(level) + 1 if level and level.isdigit() and int(level) < 9 else 0
+
+    def list_label(self, paragraph: Any) -> str:
+        """Count this paragraph in its list and return the number Word shows."""
+        number_id = self._property(paragraph, "numPr/numId")
+        abstract_id, levels, restarts = self.numbers.get(number_id or "", ("", {}, {}))
+        level = self._property(paragraph, "numPr/ilvl")
+        level = int(level) if level and level.isdigit() else 0
+        if level not in levels:
+            return ""
+        counters = self.counters.setdefault(abstract_id, {})
+        if number_id not in self.started:
+            self.started.add(number_id)
+            for index, start in restarts.items():
+                counters[index] = start - 1
+        counters[level] = counters.get(level, levels[level]["start"] - 1) + 1
+        for deeper in [index for index in counters if index > level]:
+            del counters[deeper]
+        if levels[level]["format"] == "bullet":
+            return "- "
+        if levels[level]["format"] == "none":
+            return ""
+
+        def shown(match: re.Match[str]) -> str:
+            index = int(match.group(1)) - 1
+            row = levels.get(index, {"start": 1, "format": "decimal"})
+            return list_number(counters.get(index, row["start"]), row["format"])
+
+        label = re.sub(r"%([1-9])", shown, levels[level]["text"]).strip()
+        return label + " " if label and label[-1].isascii() else label
+
+
+def word_content(element: Any, labels: dict[Any, str] | None = None) -> tuple[str, list[dict[str, Any]]]:
     equations: list[dict[str, Any]] = []
 
     def visit(node: Any) -> str:
@@ -210,7 +339,9 @@ def word_content(element: Any) -> tuple[str, list[dict[str, Any]]]:
         if tag in {f"{{{WORD_NS}}}del", f"{{{WORD_NS}}}moveFrom", f"{{{WORD_NS}}}instrText"}:
             return ""  # current visible content, never execute fields
         text = "".join(visit(child) for child in node)
-        return text + "\n" if tag == f"{{{WORD_NS}}}p" else text
+        if tag != f"{{{WORD_NS}}}p":
+            return text
+        return (labels or {}).get(node, "") + text + "\n" if text.strip() else text + "\n"
 
     return visit(element).rstrip("\n"), equations
 
@@ -549,6 +680,7 @@ class Document:
         from docx.table import Table
 
         doc = DocxDocument(io.BytesIO(self.content))
+        outline = WordOutline(doc)
         paragraph_number, table_number = 0, 0
         def body_blocks(container: Any):
             for child in container:
@@ -563,16 +695,19 @@ class Document:
 
         for element in body_blocks(doc.element.body):
             table_data = None
+            heading_level = 0
+            labels = {paragraph: outline.list_label(paragraph) for paragraph in element.iter(f"{{{WORD_NS}}}p")}
             if element.tag.endswith("}p"):
                 paragraph_number += 1
                 locator = {"paragraph": paragraph_number}
-                text, equations = word_content(element)
+                text, equations = word_content(element, labels)
+                heading_level = outline.heading_level(element, text)
                 kind = "paragraph"
             elif element.tag.endswith("}tbl"):
                 table_number += 1
                 locator = {"table": table_number}
                 table = Table(element, doc)
-                table_rows = [[word_content(cell._tc)[0] for cell in row.cells] for row in table.rows]
+                table_rows = [[word_content(cell._tc, labels)[0] for cell in row.cells] for row in table.rows]
                 text = "\n".join("\t".join(cells) for cells in table_rows)
                 _, equations = word_content(element)
                 table_data = {"rows": table_rows, "merged_cells": "repeated_in_grid", "source_format": "word_table"}
@@ -581,6 +716,8 @@ class Document:
             row = unit(kind, text, locator, images, equations=equations)
             if table_data is not None:
                 row["table"] = table_data
+            if heading_level:
+                row["heading_level"] = heading_level
             unsupported = []
             for node in element.iter():
                 name = str(node.tag).rsplit("}", 1)[-1]
@@ -1226,7 +1363,10 @@ def handle_request(request: Any) -> dict[str, Any]:
             asset = document.asset(asset_id, bounded_int(request.get("max_dimension"), 1600, 128, 2048))
             return {**common, "status": "ready", "asset": asset, "warnings": document.warnings}
         max_chars = bounded_int(request.get("max_chars"), 12000, 256, 100000)
-        max_units = bounded_int(request.get("max_units"), 10, 1, 40)
+        page_budget = max_units = bounded_int(request.get("max_units"), 10, 1, 40)
+        if suffix in FLOWING_FORMATS and (request.get("max_units") is None or max_units == 40):
+            # max_chars bounds the text; the page budget still bounds pictures.
+            max_units = MAX_FLOWING_UNITS
         index, offset = cursor_decode(request.get("cursor"), digest)
         if request.get("start_unit") is not None:
             if request.get("cursor") is not None:
@@ -1236,8 +1376,8 @@ def handle_request(request: Any) -> dict[str, Any]:
             fail("POSITION_OUT_OF_RANGE", f"The requested position is after the last unit. This document has {document.count} units; use start_unit between 1 and {max(1, document.count)}.")
         begins_document = index == 0 and offset == 0
         rows: list[dict[str, Any]] = []
-        remaining = max_chars
-        while index < document.count and len(rows) < max_units and remaining > 0:
+        remaining, pictured = max_chars, 0
+        while index < document.count and len(rows) < max_units and pictured < page_budget and remaining > 0:
             if rows:
                 remaining -= 2  # Joining units must also respect max_chars.
                 if remaining <= 0:
@@ -1271,6 +1411,7 @@ def handle_request(request: Any) -> dict[str, Any]:
                 row.pop("equations", None)
                 row["coverage"] = {**row.get("coverage", {}), "structured_content": "fragmented", "formulas_extracted": 0, "table_structure": "fragmented"}
             rows.append(row)
+            pictured += bool(row["assets"])
             remaining -= end - offset
             if end < len(text):
                 offset = end

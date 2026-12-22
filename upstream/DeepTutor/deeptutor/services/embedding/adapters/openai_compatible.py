@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 import httpx
 
+from deeptutor.services.embedding.limits import announce_wait, out_of_quota, rate_limit_wait
 from deeptutor.services.embedding.request_options import should_send_embedding_dimensions
 from deeptutor.services.llm.error_mapping import parse_retry_after_seconds
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
@@ -45,6 +46,7 @@ def rejects_absent_encoding_format(status_code: int, body: str) -> bool:
 
 
 class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
+    REPEATS = frozenset({"rate_limit", "transport"})
     NO_KEY_SENTINEL = "sk-no-key-required"
 
     MODELS_INFO = {
@@ -271,28 +273,30 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
                             self._key_pool.mark_429(api_key)
                         # 滑动窗口 429 是瞬态的：长跑（全库 reindex 数小时）里
                         # 单次 429 不该报废整跑。最多 8 轮，每轮等窗口滑过
-                        # （Retry-After 优先，无头保守 60s）。月度额度耗尽的
-                        # 429 会连挂 8 轮后仍然 raise，不会无限空转。
-                        if rate_limit_retries < 8:
-                            rate_limit_retries += 1
-                            retry_after = parse_retry_after_seconds(
-                                response.headers.get("Retry-After")
+                        # （Retry-After 优先）。额度耗尽的 429 等多久都没用，直接报错。
+                        rate_limit_retries += 1
+                        retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
+                        wait = (
+                            None
+                            if out_of_quota(response.text)
+                            else rate_limit_wait(
+                                retry_after, rate_limit_retries, interactive=request.interactive
                             )
-                            await asyncio.sleep(max(retry_after or 0.0, 60))
-                            try:
-                                api_key = self._auth_api_key()
-                            except RuntimeError:
-                                # 池内 key 全在冷却（KeyPool 冷却 60s）。
-                                # 等冷却期过后再取一次；仍取不到才认输。
-                                await asyncio.sleep(65)
-                                api_key = self._auth_api_key()
+                        )
+                        if wait is not None:
+                            logger.warning(
+                                "Embedding service is limiting requests; next try in %.0f s", wait
+                            )
+                            announce_wait(wait)
+                            await asyncio.sleep(wait)
+                            api_key = self._auth_api_key()
                             self._set_auth_header(headers, api_key)
                             continue
-                        retry_after = parse_retry_after_seconds(response.headers.get("Retry-After"))
                         raise EmbeddingProviderError(
-                            "Embedding provider remained rate limited after key rotation"
+                            "Embedding provider remained rate limited"
                             + (f" (Retry-After: {retry_after:g}s)" if retry_after else ""),
                             status=429,
+                            body=response.text,
                             model=model,
                             url=url,
                             provider="openai_compat",

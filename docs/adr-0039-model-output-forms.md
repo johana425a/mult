@@ -8,6 +8,7 @@
 2. **考えている途中の文。** `<think>…</think>` を本文に書くモデルがあります。
 3. **教材ツールの名前。** プロンプトは `rag` や `mastery_quiz` を名前で説明するので、モデルはそれを直接呼びます。Harness が知っているのは入り口の `invoke_surface_tool` だけで、「unknown tool」を返していました。
 4. **JSON の中の数式。** モデルは `"\frac{1}{2}"` のように、`\` を重ねずに書くことがよくあります。`\sqrt` は JSON として誤りなので気づけますが、`\frac`、`\beta`、`\theta`、`\right` は正しい JSON です。`\f`、`\b`、`\t`、`\r` が制御文字に変わり、問題文や本の数式が「rac{1}{2}」「heta」になりました。さらに、`\sqrt` が一つあるだけで全体が読めず、その後ろの問題だけが残ることがありました。
+5. **解く手順の一覧。** 「深く解く」機能は、モデルが先に出す手順の一覧で進みます。一覧を番号付きの文章や、`goal` ではなく `title` の付いたオブジェクトで書くと、手順がないものとして断っていました。12 個を超えた手順は、黙って捨てていました。手順の番号を「1」や「s1」と書くと、「知らない手順」になりました。
 
 ## 決定
 
@@ -17,6 +18,7 @@
 | それを全部の依頼に適用する場所 | `integration/unified_model_runtime.py`（`completion`） |
 | 4 の復元 | `deeptutor/utils/latex_text.py` |
 | 4 を使う場所 | `utils/json_parser.py`、`agents/_shared/json_output.py`、`provider_core/tool_arguments.py`、出題、記憶の整理、画像からの作図、`integration/harness_turn.py` |
+| 5 の読み取り | `capabilities/solve/tools.py`（`_parse_steps`）、`capabilities/solve/session.py` |
 
 - 本文は届いた順に表示します。止めるのは、呼び出しを開く可能性のあるタグが現れてからです。最後まで読んで呼び出しでなければ、そのまま表示します。
 - コードブロックやインラインコードの中の記号は、説明のための例です。呼び出しとして扱いません。
@@ -24,6 +26,7 @@
 - 構造化された呼び出しと文字の呼び出しが両方あるときは、構造化されたほうだけを使います。
 - 一覧にない名前は `invoke_surface_tool` に渡します。その会話で使えない名前なら、使えないという答えがモデルに返ります。`arguments` が文字列のとき、または省かれて同じ階層に並んでいるときは、オブジェクトに直します。
 - 制御文字の後ろに LaTeX の命令の残りが続くときだけ、`\` を戻します。`\ne` や `\to` のように普通の改行やタブとも読めるものは、`$…$` の中だけで戻します。正しくエスケープされた文章は変わりません。
+- 手順は、配列でも文章でも読み、番号は取り除きます。13 個目からの手順は、最後の手順にまとめます。手順の番号を省くと、今の手順を指します。終わった手順のやり取りを一行にまとめるときは、残りの手順も書き添えます。
 
 ## 制限
 
@@ -34,4 +37,4 @@
 
 ## 確認
 
-`tests/test_model_text_protocols.py`、`tests/test_model_latex.py`
+`tests/test_model_text_protocols.py`、`tests/test_model_latex.py`、`tests/test_solve_plan.py`

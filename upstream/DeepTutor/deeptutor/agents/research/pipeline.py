@@ -52,6 +52,7 @@ from deeptutor.agents._shared.tool_runtime import (
     bind_workspace_tool_runtime,
     fallback_task_dir_from_metadata,
 )
+from deeptutor.agents.research.checkpoint import ResearchCheckpoint
 from deeptutor.agents.research.data_structures import (
     DynamicTopicQueue,
     ToolTrace,
@@ -169,6 +170,7 @@ _PROTOCOL_DECOMPOSE = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset({LABEL_OUTLINE}),
     tool_label=None,
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 
 # Per-block research: the headline agentic loop. ``APPEND`` is the
@@ -191,6 +193,7 @@ _PROTOCOL_REPORT_OUTLINE = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset({LABEL_OUTLINE}),
     tool_label=None,
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 _PROTOCOL_REPORT_INTRO = LabelProtocol(
     allowed=(LABEL_INTRO,),
@@ -673,18 +676,27 @@ class ResearchPipeline:
             # there for what the model appends, not for what was asked for.
             max_length=max(self.queue_max_length, len(confirmed_outline)),
         )
-        research_cache = (
-            Path(context.runtime.workspace.output_dir) / "research"
-            if context.runtime.workspace is not None
-            else None
+        checkpoint = self._checkpoint(context, refined_topic, confirmed_outline)
+        found = checkpoint.restore(queue) if checkpoint is not None else {}
+        citations = CitationManager(
+            queue.research_id, cache_dir=checkpoint.folder if checkpoint is not None else None
         )
-        citations = CitationManager(queue.research_id, cache_dir=research_cache)
-        for sub in confirmed_outline:
-            queue.add_block(sub.title, sub.overview)
+        if not found:
+            for sub in confirmed_outline:
+                queue.add_block(sub.title, sub.overview)
 
         async with stream.stage("researching", source=SOURCE):
+            if found:
+                await stream.progress(
+                    self._t("notices.research_resumed", done=len(found), total=len(queue.blocks)),
+                    source=SOURCE,
+                    stage="researching",
+                    metadata={"trace_kind": "warning", "code": "research_resumed"},
+                )
             researched = await self._drive_queue(
                 queue=queue,
+                checkpoint=checkpoint,
+                found=found,
                 citations=citations,
                 topic=refined_topic,
                 context=context,
@@ -740,6 +752,9 @@ class ResearchPipeline:
                 client=client,
             )
 
+        if checkpoint is not None and not incomplete and not self._unwritten_parts:
+            checkpoint.discard()
+
         result_payload: dict[str, Any] = {
             "response": report_text,
             "output_dir": "",
@@ -756,6 +771,23 @@ class ResearchPipeline:
         }
         await emit_capability_result(stream, result_payload, source=SOURCE, usage=self.usage)
         return result_payload
+
+    def _checkpoint(
+        self, context: UnifiedContext, topic: str, outline: list[SubTopicItem]
+    ) -> ResearchCheckpoint | None:
+        """Where this outline's findings wait for a complete report."""
+        if context.runtime.workspace is None:
+            return None
+        return ResearchCheckpoint(
+            Path(context.runtime.workspace.output_dir).parent,
+            {
+                "topic": topic,
+                "outline": [[item.title, item.overview] for item in outline],
+                "knowledge_bases": list(context.knowledge_bases or []),
+                "tools": sorted(self.enabled_tools or []),
+                "iterations": self.block_max_iterations,
+            },
+        )
 
     async def _emit_visible_failure(self, stream: StreamBus, exc: BaseException) -> None:
         """Say which parts of a report are missing.
@@ -784,8 +816,9 @@ class ResearchPipeline:
             metadata=merge_trace_metadata(meta, {"trace_kind": "error"}),
         )
         prefix = self._t("system.warning_prefix", default="⚠ ")
+        # A paragraph of its own: the outline or a part may stand before it.
         await stream.content(
-            f"{prefix}{exc}",
+            f"\n\n{prefix}{exc}",
             source=SOURCE,
             stage="reporting",
             metadata=merge_trace_metadata(meta, {"trace_kind": "llm_output"}),
@@ -1207,8 +1240,29 @@ class ResearchPipeline:
         image_attachments: list[Attachment] | None,
         stream: StreamBus,
         client: Any,
+        checkpoint: ResearchCheckpoint | None = None,
+        found: dict[str, str] | None = None,
     ) -> list[ResearchedBlock]:
-        researched_by_id: dict[str, ResearchedBlock] = {}
+        researched_by_id: dict[str, ResearchedBlock] = {
+            block.block_id: ResearchedBlock(block=block, knowledge=found[block.block_id])
+            for block in queue.blocks
+            if found and block.block_id in found
+        }
+
+        async def research(block: TopicBlock) -> ResearchedBlock:
+            result = await self._research_block(
+                block=block,
+                queue=queue,
+                citations=citations,
+                topic=topic,
+                context=context,
+                stream=stream,
+                client=client,
+            )
+            if checkpoint is not None:
+                checkpoint.save(queue, block, result.knowledge)
+            return result
+
         rounds = 0
         safety_cap = max(20, (self.queue_max_length or 0) * 4)
 
@@ -1221,18 +1275,7 @@ class ResearchPipeline:
             )
             batch = pending[:batch_size]
             results = await asyncio.gather(
-                *[
-                    self._research_block(
-                        block=block,
-                        queue=queue,
-                        citations=citations,
-                        topic=topic,
-                        context=context,
-                        stream=stream,
-                        client=client,
-                    )
-                    for block in batch
-                ],
+                *[research(block) for block in batch],
                 return_exceptions=True,
             )
             for block, result in zip(batch, results, strict=True):
@@ -2234,6 +2277,7 @@ class ResearchPipeline:
                 has_sources=False,
                 has_memory=user_has_memory(),
                 has_notebooks=user_has_notebooks(),
+                can_save_notes=user_has_notebooks(),
                 has_exec=exec_capability_available(),
             ),
         )
@@ -2400,6 +2444,7 @@ class ResearchPipeline:
             usage=self.usage,
             final_meta=final_meta,
             eager_sub_trace=eager_sub_trace,
+            unshown_labels=protocol.unshown,
         )
 
     # ------------------------------------------------------------------

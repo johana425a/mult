@@ -24,7 +24,9 @@ import { masterySessionRoute, readingSessionRoute, watchingRoute } from "@/lib/l
 
 import type { SessionSummary } from "@/lib/session-api";
 
-export function masteryPathIdOf(session: SessionSummary): string {
+type OwnedSession = Pick<SessionSummary, "session_id"> & Partial<SessionSummary>;
+
+export function masteryPathIdOf(session: OwnedSession): string {
   const preferences = session.preferences;
   if (!preferences) return "";
   if (preferences.workspace_mode !== "mastery_path") return "";
@@ -39,7 +41,7 @@ export function masteryPathIdOf(session: SessionSummary): string {
  * collection it was held in. The backend writes both together, on the
  * conversation's first turn and whenever a reading session is attached.
  */
-export function readingWorkspaceIdOf(session: SessionSummary): string {
+export function readingWorkspaceIdOf(session: OwnedSession): string {
   const preferences = session.preferences;
   if (!preferences) return "";
   if (preferences.workspace_mode !== "immersive_reading") return "";
@@ -47,11 +49,11 @@ export function readingWorkspaceIdOf(session: SessionSummary): string {
 }
 
 /** Where clicking this conversation should land. */
-export function sessionRoute(session: SessionSummary): string {
+export function sessionRoute(session: OwnedSession): string {
   return scopedUrl(surfaceRoute(session), sessionWorkspaceId(session));
 }
 
-function surfaceRoute(session: SessionSummary): string {
+function surfaceRoute(session: OwnedSession): string {
   const sessionId = encodeURIComponent(session.session_id);
   const pathId = masteryPathIdOf(session);
   if (pathId) {

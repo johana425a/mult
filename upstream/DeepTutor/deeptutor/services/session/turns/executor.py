@@ -29,7 +29,6 @@ from deeptutor.services.workspace.activity import workspace_writer
 from .._turn_runtime_shared import (
     _assemble_persisted_answer,
     _build_question_bank_context,
-    _clip_text,
     _count_branch_user_turns,
     _extract_followup_question_context,
     _extract_memory_references,
@@ -338,6 +337,12 @@ class TurnExecutor:
             execution: _TurnExecution,
             event: StreamEvent,
         ) -> dict[str, Any]: ...
+
+        async def _typed_card_answer(
+            self, *, path_id: str, session_id: str, message: str
+        ) -> dict[str, str]: ...
+
+        async def _check_typed_drill(self, *, path_id: str, message: str) -> dict[str, Any]: ...
 
         async def _grade_submitted_card_answer(
             self,
@@ -1160,21 +1165,6 @@ class TurnExecutor:
                         if not transcript:
                             continue
 
-                        history_summary = str(
-                            history_session.get("compressed_summary", "") or ""
-                        ).strip()
-                        if not history_summary:
-                            history_summary = _clip_text(
-                                " ".join(
-                                    str(message.get("content", "") or "").strip()
-                                    for message in history_messages[-4:]
-                                    if str(message.get("content", "") or "").strip()
-                                ),
-                                limit=400,
-                            )
-                        if not history_summary:
-                            history_summary = f"{len(history_messages)} messages"
-
                         history_records.append(
                             {
                                 "id": history_session_id,
@@ -1183,7 +1173,6 @@ class TurnExecutor:
                                 "title": str(
                                     history_session.get("title", "") or "Untitled session"
                                 ),
-                                "summary": history_summary,
                                 "output": transcript,
                                 "metadata": {
                                     "session_id": history_session_id,
@@ -1201,23 +1190,6 @@ class TurnExecutor:
                             records=history_records,
                             emit=_emit_context_event,
                         )
-                        if not history_context.strip():
-                            MAX_FALLBACK_CHARS = 8000
-                            parts: list[str] = []
-                            total = 0
-                            for record in history_records:
-                                output = record.get("output")
-                                if not output:
-                                    continue
-                                part = f"## Session: {record.get('title', 'Untitled')}\n{output}"
-                                if total + len(part) > MAX_FALLBACK_CHARS:
-                                    remaining = MAX_FALLBACK_CHARS - total
-                                    if remaining > 100:
-                                        parts.append(part[:remaining] + "\n...(truncated)")
-                                    break
-                                parts.append(part)
-                                total += len(part)
-                            history_context = "\n\n".join(parts)
 
                 if question_notebook_references:
                     question_bank_context = await _build_question_bank_context(
@@ -1278,11 +1250,27 @@ class TurnExecutor:
             # verdict it is waiting for is already server-side.
             mastery_card_grade: dict[str, Any] | None = None
             mastery_card_skip: dict[str, Any] | None = None
+            mastery_drill_check: dict[str, Any] = {}
+            card_answer: dict[str, Any] = {}
             if workspace_mode == WORKSPACE_MODE_MASTERY:
+                card_answer = payload.get("mastery_answer") or {}
+                # A message said again on Regenerate answered an earlier question,
+                # not the one that is open now.
+                if not (card_answer or payload.get("mastery_skip") or payload.get("regenerate")):
+                    typed_path_id = _mastery_path_id(payload.get("mastery_path_id"))
+                    card_answer = await self._typed_card_answer(
+                        path_id=typed_path_id,
+                        session_id=execution.session_id,
+                        message=raw_user_content,
+                    )
+                    if not card_answer:
+                        mastery_drill_check = await self._check_typed_drill(
+                            path_id=typed_path_id, message=raw_user_content
+                        )
                 mastery_card_grade = await self._grade_submitted_card_answer(
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
-                    answer=payload.get("mastery_answer") or {},
+                    answer=card_answer,
                     session_mode=str(payload.get("mastery_session_mode") or ""),
                 )
                 # And its counterpart: a question the learner declined instead
@@ -1293,7 +1281,7 @@ class TurnExecutor:
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     skip=payload.get("mastery_skip") or {},
-                    message="" if payload.get("mastery_answer") else raw_user_content,
+                    message="" if card_answer else raw_user_content,
                 )
 
             # Agentic actions receive workspace behavior through loop
@@ -1321,6 +1309,7 @@ class TurnExecutor:
                         _mastery_path_id(payload.get("mastery_path_id")),
                         source_manifest_text,
                         mastery_topic_source_index,
+                        raw_user_content,
                     )
                 if workspace_context:
                     effective_user_message = (
@@ -1442,6 +1431,7 @@ class TurnExecutor:
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
                     "_harness_history_branch": history_branch,
+                    "_history_leaf": history_leaf,
                     "_learner_messages": learner_messages,
                     "_summary_covers": getattr(history_result, "summary_covers", None),
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
@@ -1472,10 +1462,11 @@ class TurnExecutor:
                     "learner_message": raw_user_content,
                     # The question this turn opened by dropping, if it did.
                     "mastery_card_skip": mastery_card_skip or {},
+                    # The practice drill this message answered, already checked.
+                    "mastery_drill_check": mastery_drill_check,
                     # Whether the message is a pick on the open card at all,
                     # graded or not: "A" is an answer, not something to search.
-                    "mastery_card_answered": workspace_mode == WORKSPACE_MODE_MASTERY
-                    and bool(payload.get("mastery_answer")),
+                    "mastery_card_answered": bool(card_answer),
                     "mastery_path_lease_managed": mastery_lease_managed,
                     # Immersive reading: the open material activates the reading
                     # capability and binds its tools; the viewport tells the

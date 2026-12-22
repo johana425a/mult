@@ -930,6 +930,12 @@ class PartnerRunner:
 
     def _language(self) -> str:
         lang = str(getattr(self.config, "language", "") or "").strip().lower()
+        if not lang:
+            # DeepSteam: a partner without a language of its own answers in the
+            # language chosen for the app, not always in English.
+            from deeptutor.services.settings.interface_settings import get_response_language
+
+            lang = get_response_language(default="en").lower()
         return "zh" if lang.startswith("zh") else "en"
 
     def _channel_delivery_flag(self, channel_name: str, name: str, *, default: bool) -> bool:

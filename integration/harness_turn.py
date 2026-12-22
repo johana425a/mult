@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -194,6 +195,12 @@ def _mastery_grade_fallback(payload, language):
 
 
 
+@functools.lru_cache(maxsize=16)
+def _text_digest(content):
+    """A textbook of millions of characters is checked before every tool call."""
+    return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 def _source_snapshot(context, owner):
     """Freeze authoritative source versions, not the current viewport or prompt."""
     from integration.execution_workspace_binding import owner_workspace_binding
@@ -208,8 +215,9 @@ def _source_snapshot(context, owner):
                      'version': digest([metadata.get('mastery_path_id'), list(context.knowledge_bases or [])])})
     for name in ('source_index', 'mastery_topic_source_index'):
         for source_id, content in sorted((metadata.get(name) or {}).items()):
+            version = _text_digest(content) if isinstance(content, str) else digest(content)
             rows.append({'owner':owner, 'scope':workspace_id, 'source_id':name+':'+source_id,
-                'version':digest(content), 'sha256':digest(content)})
+                'version':version, 'sha256':version})
     material_ids = {metadata.get('reading_material_id')} - {None, ''}
     for name in ('reading_references', 'source_references'):
         for reference in metadata.get(name) or []:
@@ -656,6 +664,8 @@ async def _dispatch_surface_tool(entry, name, args, call_id):
         iteration_index=len(entry['calls']), stage='executing')
     for used in getattr(dispatch, 'succeeded_tools', ()):
         entry.setdefault('evidence', set()).update(evidence_guard.evidence_of(used))
+    for failed in getattr(dispatch, 'failed_tools', ()):
+        entry.setdefault('evidence', set()).update(evidence_guard.tried_in_vain(failed))
     # Keep the structured grade result so an empty final model response can
     # still produce a short visible sentence instead of a blank turn.
     for value in (dispatch.tool_metadata_by_id or {}).values():
@@ -1553,8 +1563,8 @@ async def run_pipeline(pipeline, context, stream):
                 entry['last_assistant_empty'] = False
                 entry['last_tool_name'] = str(name or '')
                 state = 'error' if event.get('is_error') else 'complete'
-                if state == 'complete':
-                    entry['evidence'] |= evidence_guard.evidence_of(name, event.get('text') or event.get('result'))
+                entry['evidence'] |= (evidence_guard.evidence_of(name, event.get('text') or event.get('result'))
+                                      if state == 'complete' else evidence_guard.tried_in_vain(name))
                 if shown:
                     await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
                         source=pipeline.event_source, stage='executing',
@@ -1836,13 +1846,14 @@ async def run_pipeline(pipeline, context, stream):
                     continue
             # What the capability itself refused (its own finish rules) is not kept.
             complete_answer = complete_answer or ('' if text or correction else final)
-            if entry['evidence_missing'] and not correction:
+            look_first = ('' if correction or not entry['evidence_missing']
+                          else evidence_guard.correction_prompt(entry['evidence_missing'], language))
+            if look_first:
                 # The answer claims, or was asked for, a lookup that no tool
                 # made. Withdraw it once so the model can really look.
                 logger.info('Answer lacks %s evidence; asking for a real lookup (session=%s turn=%s)',
                             entry['evidence_missing'], context.session_id, turn_id)
-                text = '\n\n'.join(filter(None, [text,
-                    evidence_guard.correction_prompt(entry['evidence_missing'], language)]))
+                text = '\n\n'.join(filter(None, [text, look_first]))
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
                 form_only = bool(broken) and not (text or learner_requirements.allows_less(broken))
@@ -1870,7 +1881,7 @@ async def run_pipeline(pipeline, context, stream):
             # streamed text and any mastery prose still held back belong to it.
             # An answer that only missed a wish about its form waits for its
             # replacement; an unsupported or refused one leaves at once.
-            if complete_answer and not entry['evidence_missing']:
+            if complete_answer and not look_first:
                 withdrawn.update(visible)
                 visible.clear()
             else:
@@ -1904,7 +1915,7 @@ async def run_pipeline(pipeline, context, stream):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
                 getattr(context, 'language', 'en'))
         read_incomplete = _needs_visible_finish(entry) or entry.get('followup_failed') == 'continuation'
-        if ((read_incomplete or not (final.strip() or visible)) and 'terminal_override' not in entry
+        if ((read_incomplete or not (final.strip() or visible)) and override is None
                 and not entry.get('compaction_seen') and not card_posted):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))

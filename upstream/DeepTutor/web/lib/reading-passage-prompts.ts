@@ -53,17 +53,27 @@ export const PAGE_QUIZ_CONFIG = {
   per_type_counts: {},
 } as const;
 
+const HAN = /\p{Script=Han}/u;
+const KANA_HANGUL = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
 /**
- * Quick translation follows the English public interface. A learner can
- * request any other target language explicitly in the reading conversation.
+ * Which language a "translate" should land in, as a BCP 47 base tag.
+ *
+ * The learner's own language, unless the passage is already in it: then the
+ * other of Chinese and English, the pair the reader is used with most.
  */
-export function translationTarget(_passage: string, _uiLanguage: string): string {
-  return "en";
+export function translationTarget(passage: string, uiLanguage: string): string {
+  const ui = (uiLanguage || "en").toLowerCase().split(/[-_]/)[0] || "en";
+  const kanaOrHangul = KANA_HANGUL.test(passage);
+  const chinese = HAN.test(passage) && !kanaOrHangul;
+  if (ui === "zh") return chinese ? "en" : "zh";
+  if (ui === "en") return chinese || kanaOrHangul ? "en" : "zh";
+  return ui;
 }
 
-function languageName(target: string, _uiLanguage: string): string {
+function languageName(target: string, uiLanguage: string): string {
   try {
-    const names = new Intl.DisplayNames(["en-US"], {
+    const names = new Intl.DisplayNames([uiLanguage || "en"], {
       type: "language",
     });
     return names.of(target) || target;

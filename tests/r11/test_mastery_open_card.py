@@ -7,7 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -128,6 +129,29 @@ class OpenCard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(title(progress, "study", ""), "细胞呼吸")
             self.assertEqual(title(progress, "study", "糖酵解的场所"), "糖酵解的场所")
             self.assertEqual(title(None, "study", ""), "")
+
+    async def test_the_opening_diagnosis_carries_the_name_of_the_goal(self):
+        def diagnose(tx):
+            tx.progress.name = "细胞呼吸"
+            tx.progress.diagnostic_state = "running"
+            tx.touch()
+
+        progress, _ = self.store.mutate(PATH, diagnose)
+        step = router.next_step(progress.model_copy(update={"pending_question": None}))
+        body = router.SetSessionContextRequest(
+            objective_id=step.knowledge_point_id, objective_name=step.knowledge_point_name
+        )
+        sessions = SimpleNamespace(
+            get_session=AsyncMock(return_value={"title": "New conversation"}),
+            update_session_preferences=AsyncMock(),
+            update_session_title=AsyncMock(),
+        )
+        with patch("deeptutor.services.session.get_session_store", return_value=sessions):
+            result = await router.set_session_context(PATH, "session", body)
+            self.assertEqual((result["title"], result["mastery_objective_id"]), ("细胞呼吸", ""))
+            self.store.mutate(PATH, lambda tx: setattr(tx.progress, "diagnostic_state", "done") or tx.touch())
+            result = await router.set_session_context(PATH, "session", body)
+        self.assertEqual(result["mastery_objective_id"], step.knowledge_point_id)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,15 @@
 "use client";
 
+import i18n from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { calmActionError } from "@/lib/learner-copy";
 import {
   createNotebook,
   deleteNotebook,
   deleteNotebookRecord,
   getNotebook,
   listNotebooks,
+  NotebookUnreadableError,
   relocateNotebookRecord,
   updateNotebook,
   updateNotebookRecord,
@@ -55,9 +58,13 @@ export interface NotebookDetailState extends NotebookSummary {
   records: NotebookRecordItem[];
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
+function messageOf(error: unknown, action: "load" | "open"): string {
+  if (error instanceof NotebookUnreadableError) {
+    return i18n.t(
+      "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.",
+    );
+  }
+  return calmActionError(error, action);
 }
 
 export function useNotebookLibrary(
@@ -110,7 +117,7 @@ export function useNotebookLibrary(
     } catch (err) {
       if (detailRequestRef.current !== requestId) return;
       setSelected(null);
-      setDetailError(messageOf(err));
+      setDetailError(messageOf(err, "open"));
     } finally {
       if (detailRequestRef.current === requestId) setDetailLoading(false);
     }
@@ -127,7 +134,7 @@ export function useNotebookLibrary(
         return allowed.length ? allowed[0].id : null;
       });
     } catch (err) {
-      setError(messageOf(err));
+      setError(messageOf(err, "load"));
     } finally {
       setLoading(false);
     }

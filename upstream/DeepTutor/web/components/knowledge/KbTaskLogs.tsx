@@ -67,7 +67,7 @@ export default function KbTaskLogs({
           role="alert"
           className="whitespace-pre-wrap break-words text-xs text-red-600 dark:text-red-300"
         >
-          {safeServiceError(task.error)}
+          {safeServiceError(t(task.error))}
         </p>
       )}
     </section>

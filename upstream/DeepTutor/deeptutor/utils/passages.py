@@ -1,0 +1,45 @@
+"""The part of a long text that a prompt has room for."""
+
+from __future__ import annotations
+
+import re
+
+
+def best_passage(text: str, query: str, limit: int) -> str:
+    """The stretch of *text* that shares the most words with *query*."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    from deeptutor.reading.search import terms_of  # the reading package is heavy
+
+    terms = terms_of(query)
+    start = 0
+    if terms:
+        lowered = text.lower()
+        step = max(1, limit // 2)
+        start = max(
+            range(0, max(1, len(text) - step), step),
+            key=lambda at: (sum(term in lowered[at : at + limit] for term in terms), -at),
+        )
+    if start:
+        # Begin with a sentence, when one begins nearby.
+        window = text[start : start + limit // 4]
+        opening = re.search(r"[\n。！？.!?]\s*", window)
+        start += opening.end() if opening else 0
+    piece = text[start : start + limit].rstrip()
+    return ("…" if start else "") + piece + ("…" if start + limit < len(text) else "")
+
+
+def shares(lengths: list[int], limit: int) -> list[int]:
+    """How much of *limit* each of several texts gets; short ones pass theirs on."""
+    given = [0] * len(lengths)
+    room = limit
+    waiting = sorted(range(len(lengths)), key=lengths.__getitem__)
+    while waiting:
+        index = waiting.pop(0)
+        given[index] = min(lengths[index], room // (len(waiting) + 1))
+        room -= given[index]
+    return given
+
+
+__all__ = ["best_passage", "shares"]

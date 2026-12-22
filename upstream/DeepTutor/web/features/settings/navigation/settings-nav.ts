@@ -509,8 +509,8 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   },
   {
     key: "progress",
-    label: { zh: "学习进度", en: "Learning progress" },
-    blurb: { zh: "查看阅读与学习活动。", en: "Review your reading and learning activity." },
+    label: { zh: "阅读进度", en: "Reading progress" },
+    blurb: { zh: "查看每份资料读到了哪里。", en: "See how far you have read each material." },
     icon: ChartNoAxesCombined,
     href: "/settings/progress",
   },

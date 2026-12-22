@@ -6,7 +6,16 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
-from deeptutor.learning.control_plane import MODULE_REVIEW, weakest_objective
+from deeptutor.learning import policy as learning_policy
+from deeptutor.learning.control_plane import (
+    CHOSEN_REVIEW,
+    MODULE_REVIEW,
+    asked_in_diagnostic,
+    drop_remediation,
+    next_step,
+    skip_diagnostic_question,
+    weakest_objective,
+)
 from deeptutor.learning.grading import classify_error, grade_answer
 from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
@@ -38,11 +47,12 @@ from deeptutor.learning.storage import LearningStore
 
 if TYPE_CHECKING:
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+    from deeptutor.learning.written_answer import Ruling
 
 
 # Answering the same question again within this window repeats a key the learner
 # has just been shown. The scheduler draws the same line for a review sitting.
-_SAME_SITTING_SECONDS = 6 * 3600
+_SAME_SITTING_SECONDS = learning_policy.SAME_SITTING_SECONDS
 # Long enough for a course title, short enough that a list row stays a row.
 # Matches the cap module and objective names already use.
 _MAX_PATH_NAME_LEN = 200
@@ -88,6 +98,7 @@ def _reserved_objective_ids(progress: LearningProgress) -> set[str]:
     ids.update(progress.feynman_explanations)
     ids.update(progress.deferred_objectives)
     ids.update(progress.explained_objectives)
+    ids.update(progress.diagnostic_asked)
     ids.update(attempt.knowledge_point_id for attempt in progress.quiz_attempts)
     ids.update(record.knowledge_point_id for record in progress.error_records)
     ids.update(task.knowledge_point_id for task in progress.review_queue)
@@ -299,13 +310,30 @@ class StaleInteractionError(MasteryInteractionError):
         )
 
 
-def _unpin_module_review(progress: LearningProgress) -> bool:
-    """Let go of the objective picked for another look at a finished module."""
-    if progress.focus_reason != MODULE_REVIEW:
+def _unpin_review(progress: LearningProgress) -> bool:
+    """Let go of the objective picked for a review, or for another look at a module."""
+    if progress.focus_reason not in {MODULE_REVIEW, CHOSEN_REVIEW}:
         return False
     progress.focus_objective_id = ""
     progress.focus_reason = ""
     return True
+
+
+def _pass_over_review(progress: LearningProgress, kp_id: str) -> None:
+    """Do not ask a skipped review again in this sitting.
+
+    The review stays due, so the same objective came back after every skip and
+    the learner never reached the one they were still learning. An objective
+    that is not mastered yet is what they are learning: it stays the next one.
+    """
+    kp, _, _ = learning_policy.find_knowledge_point(progress, kp_id)
+    if kp is None or not learning_policy.is_mastered(progress, kp):
+        return
+    progress.skipped_reviews = {
+        key: at
+        for key, at in progress.skipped_reviews.items()
+        if learning_policy.skipped_this_sitting(progress, key)
+    } | {kp_id: time.time()}
 
 
 class LearningService:
@@ -399,6 +427,12 @@ class LearningService:
         for key in list(progress.explained_objectives):
             if key not in new_kp_ids:
                 del progress.explained_objectives[key]
+        for key in list(progress.skipped_reviews):
+            if key not in new_kp_ids:
+                del progress.skipped_reviews[key]
+        progress.diagnostic_asked = [
+            kp_id for kp_id in progress.diagnostic_asked if kp_id in new_kp_ids
+        ]
         progress.error_records = [
             r for r in progress.error_records if r.knowledge_point_id in new_kp_ids
         ]
@@ -456,8 +490,11 @@ class LearningService:
         review: bool = False,
     ) -> None:
         if not attempt.is_correct:
-            progress.focus_objective_id = attempt.knowledge_point_id
-            progress.focus_reason = "wrong_answer"
+            if not asked_in_diagnostic(progress, attempt.knowledge_point_id):
+                # The diagnosis asks ahead of the lessons. A miss there does not
+                # make a later module the one to study next.
+                progress.focus_objective_id = attempt.knowledge_point_id
+                progress.focus_reason = "wrong_answer"
             # A wrong retrieval is negative evidence even for a qualitative
             # objective that passed earlier. Leaving the qualitative flag true
             # made a failed micro-drill report mastery=1.0 / mastered=true.
@@ -606,10 +643,17 @@ class LearningService:
         visual_context: dict[str, Any] | None = None,
         question_key: str = "",
         hints_used: int = 0,
+        ruled: str = "",
     ) -> bool:
-        """Mutate one aggregate with a grade without performing I/O."""
-        is_correct = bool(expected_answer) and grade_answer(
-            user_answer, expected_answer, question_type
+        """Mutate one aggregate with a grade without performing I/O.
+
+        ``ruled`` is the result of an answer that was already judged.
+        """
+        is_correct = (
+            ruled == "correct"
+            if ruled
+            else bool(expected_answer)
+            and grade_answer(user_answer, expected_answer, question_type)
         )
         # The key is shown the moment a question is graded, so answering the
         # same question again in one sitting proves memory of the card, not the
@@ -627,6 +671,7 @@ class LearningService:
             for rec in progress.error_records
         )
         already_scheduled = knowledge_point_id in progress.repetition_states
+        diagnosing = asked_in_diagnostic(progress, knowledge_point_id)
         self.record_quiz_attempt(
             progress,
             QuizAttempt(
@@ -657,6 +702,8 @@ class LearningService:
                 turn_id=turn_id,
                 assessment_type="review" if already_scheduled else "quiz",
             )
+            if ruled == "partial":
+                evidence.result, evidence.quality = "partial", 0.4
             evidence.hints_used = hints_used
             if visual_context:
                 evidence.visual_context = visual_context
@@ -673,7 +720,9 @@ class LearningService:
             if is_correct:
                 self._release_focus(progress, knowledge_point_id)
             kp_type = progress.knowledge_types.get(knowledge_point_id)
-            if kp_type is not None and scheduler is not None:
+            # What the diagnosis asked about has not been taught, so there is
+            # nothing to review tomorrow.
+            if kp_type is not None and scheduler is not None and not diagnosing:
                 state = progress.repetition_states.get(
                     knowledge_point_id
                 ) or scheduler.get_initial_state(
@@ -691,7 +740,8 @@ class LearningService:
         One correct answer does not master an objective the learner just got
         wrong: it stays pinned until its own gate opens. A quantitative
         objective pinned for any other reason (a review the learner picked) is
-        done when it is answered. A qualitative one still needs explaining.
+        done when it is answered. A qualitative one still needs explaining,
+        unless the learner only came to review it.
         """
         if progress.focus_objective_id != kp_id:
             return
@@ -705,7 +755,11 @@ class LearningService:
         if (
             kp is not None
             and not is_assessed_mastered(progress, kp)
-            and (progress.focus_reason == "wrong_answer" or kp.type in QUALITATIVE_TYPES)
+            and (
+                progress.focus_reason == "wrong_answer"
+                or kp.type in QUALITATIVE_TYPES
+                and progress.focus_reason != CHOSEN_REVIEW
+            )
         ):
             return
         progress.focus_objective_id = ""
@@ -975,6 +1029,7 @@ class LearningService:
         answer_for_grading: str | None = None,
         expected_answer: str | None = None,
         resolved_choice_options: dict[str, str] | None = None,
+        ruling: Ruling | None = None,
         scheduler: SpacedRepetitionScheduler | None = None,
         session_id: str = "",
         turn_id: str = "",
@@ -984,6 +1039,10 @@ class LearningService:
         Returns ``(progress, interaction, replayed)``.  A retry carrying the
         same ``question_id`` returns the stored result and never appends a
         second attempt.
+
+        ``ruling`` is the judgement of a written answer
+        (:mod:`deeptutor.learning.written_answer`); without one the answer is
+        compared with the key.
         """
 
         def grade(tx):
@@ -1081,9 +1140,11 @@ class LearningService:
                     pending.visual_context["teaching_after_question"] = True
                 if visual_result == "correct":
                     graded_answer = authoritative_answer
+            outcome = visual_result or (ruling.result if ruling else "")
+            note = visual_diagnosis or (ruling.note if ruling else "")
             is_correct = (
                 None
-                if visual_result == "ungraded"
+                if outcome == "ungraded"
                 else self._apply_grade(
                     tx.progress,
                     question_id=pending.question_id,
@@ -1098,6 +1159,7 @@ class LearningService:
                     visual_context=pending.visual_context,
                     question_key=_question_key(pending),
                     hints_used=pending.hints_used,
+                    ruled=ruling.result if ruling else "",
                 )
             )
             if (
@@ -1114,18 +1176,18 @@ class LearningService:
                 "is_correct": is_correct,
                 "knowledge_point_id": pending.knowledge_point_id,
             }
+            if outcome:
+                interaction.result.update({"result": outcome, "diagnosis": note})
             if pending.visual_context:
                 interaction.result.update(
                     {
-                        "result": visual_result,
-                        "diagnosis": visual_diagnosis,
                         "visual_context": pending.visual_context,
                         "independent": not bool(pending.visual_context.get("hints_used")),
                     }
                 )
             tx.put_interaction(interaction)
             tx.emit(
-                "practice.ungraded" if visual_result == "ungraded" else "attempt.recorded",
+                "practice.ungraded" if outcome == "ungraded" else "attempt.recorded",
                 {
                     "interaction_id": interaction.interaction_id,
                     "knowledge_point_id": pending.knowledge_point_id,
@@ -1134,7 +1196,7 @@ class LearningService:
                 session_id=interaction.session_id,
                 turn_id=interaction.turn_id,
             )
-            if visual_result != "ungraded" and tx.progress.learning_evidence:
+            if outcome != "ungraded" and tx.progress.learning_evidence:
                 latest = tx.progress.learning_evidence[-1]
                 if latest.knowledge_point_id == pending.knowledge_point_id:
                     tx.emit(
@@ -1462,8 +1524,7 @@ class LearningService:
         """Clear the pinned objective so the next turn can advance."""
 
         def clear(tx):
-            tx.progress.focus_objective_id = ""
-            tx.progress.focus_reason = ""
+            drop_remediation(tx.progress)
             tx.touch()
 
         result = self._store.mutate(book_id, clear)
@@ -1521,7 +1582,7 @@ class LearningService:
         """Go on asking although nothing is due, or stop with ``count`` 0."""
 
         def ask(tx):
-            unpinned = not count and _unpin_module_review(tx.progress)
+            unpinned = not count and _unpin_review(tx.progress)
             if unpinned or tx.progress.extra_questions != count:
                 tx.progress.extra_questions = count
                 tx.touch()
@@ -1533,19 +1594,28 @@ class LearningService:
         """Pin the next question to the review item the learner clicked."""
 
         def set_focus(tx):
+            if tx.progress.focus_objective_id != objective_id:
+                drop_remediation(tx.progress)
             tx.progress.focus_objective_id = objective_id
-            tx.progress.focus_reason = "review_selected"
+            tx.progress.focus_reason = CHOSEN_REVIEW
             tx.touch()
 
         result = self._store.mutate(book_id, set_focus)
         return result[0] if isinstance(result, tuple) else result
 
-    def note_question_help(self, book_id: str) -> None:
-        """Remember that the learner asked for help with the open question."""
+    def note_question_help(self, book_id: str, message: str) -> None:
+        """Remember it when *message* asks for help with the open question."""
+        from deeptutor.learning.grading import asks_for_help
+        from deeptutor.learning.pending import asks_about_options, is_typed_choice
 
         def note(tx):
             interaction = tx.active_interaction()
             pending = tx.progress.pending_question
+            options = getattr(interaction and interaction.question or pending, "choice_map", {})
+            if options and is_typed_choice(message, options):
+                return
+            if not (asks_for_help(message) or options and asks_about_options(message, options)):
+                return
             if interaction is not None:
                 interaction.question.hints_used += 1
                 tx.put_interaction(interaction)
@@ -1556,7 +1626,12 @@ class LearningService:
         self._store.mutate(book_id, note)
 
     def abandon_active_question(
-        self, book_id: str, *, review_reset: bool = False, replaced: bool = False
+        self,
+        book_id: str,
+        *,
+        review_reset: bool = False,
+        replaced: bool = False,
+        skipped: bool = True,
     ) -> tuple[LearningProgress, bool]:
         """Drop the outstanding question so the path can move on.
 
@@ -1569,6 +1644,8 @@ class LearningService:
         unanswered question is normally resumable across turns, so only the
         learner can say this one is not. ``replaced`` says another question
         takes its place, so it uses up none of the extra ones asked for.
+        ``skipped`` is false when the learner only went elsewhere: a review
+        they skip is not asked again in this sitting.
 
         Returns the progress and whether anything was outstanding.
         """
@@ -1576,14 +1653,19 @@ class LearningService:
         def abandon(tx):
             interaction = tx.active_interaction()
             abandoned = tx.abandon_active_interactions() > 0
+            question = tx.progress.pending_question or (interaction and interaction.question)
             if tx.progress.pending_question is not None:
                 tx.progress.pending_question = None
                 abandoned = True
             if not abandoned:
                 return False
             if not replaced:
+                if question and not review_reset:
+                    skip_diagnostic_question(tx.progress, question.knowledge_point_id)
                 tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
-                _unpin_module_review(tx.progress)
+                _unpin_review(tx.progress)
+                if question and skipped:
+                    _pass_over_review(tx.progress, question.knowledge_point_id)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
@@ -1608,7 +1690,14 @@ class LearningService:
             progress.review_queue = []
             progress.learner_mastery_overrides = {}
             progress.deferred_objectives = {}
+            progress.skipped_reviews = {}
             progress.explained_objectives = {}
+            progress.teaching_cache = {}
+            progress.micro_drill_queue = []
+            progress.focus_objective_id = ""
+            progress.focus_reason = ""
+            progress.control_state = ""
+            progress.chapter_test_passed = False
             progress.extra_questions = 0
             progress.pending_question = None
             progress.feynman_retries = {}
@@ -1616,6 +1705,10 @@ class LearningService:
             progress.stage_failure_counts = {}
             progress.stage_failure_notes = {}
             progress.diagnostic = None
+            progress.diagnostic_state = "running"
+            progress.diagnostic_correct = 0
+            progress.diagnostic_total = 0
+            progress.diagnostic_asked = []
             progress.current_kp_index = 0
             progress.current_module_id = progress.modules[0].id if progress.modules else ""
             tx.abandon_active_interactions()
@@ -1623,6 +1716,19 @@ class LearningService:
             tx.emit("path.reset", {})
 
         progress, _ = self._store.mutate(book_id, reset)
+        return progress
+
+    def end_diagnostic(self, book_id: str) -> LearningProgress:
+        """Go straight to the lessons, because the learner asks for one."""
+
+        def end(tx):
+            if tx.progress.diagnostic_state != "running":
+                return
+            tx.progress.diagnostic_state = "done"
+            tx.touch()
+            tx.emit("diagnostic.ended", {"asked": list(tx.progress.diagnostic_asked)})
+
+        progress, _ = self._store.mutate(book_id, end)
         return progress
 
     def set_learner_mastery_override(
@@ -1647,6 +1753,13 @@ class LearningService:
                     note=str(note or "").strip()[:500],
                 )
                 tx.progress.deferred_objectives.pop(kp_id, None)
+                # What was still to be corrected or asked about it goes too.
+                drop_remediation(tx.progress, kp_id)
+                pending, active = tx.progress.pending_question, tx.active_interaction()
+                if pending is not None and pending.knowledge_point_id == kp_id:
+                    tx.progress.pending_question = None
+                if active is not None and active.question.knowledge_point_id == kp_id:
+                    tx.abandon_active_interactions()
                 event_type = "mastery.overridden"
             else:
                 if kp_id not in tx.progress.learner_mastery_overrides:
@@ -1671,7 +1784,10 @@ class LearningService:
         if not kp_id:
             return
         self.update_mastery(progress, kp_id, self.calculate_mastery(progress, kp_id))
-        if scheduler is None:
+        not_taught_yet = (
+            kp_id in progress.diagnostic_asked and kp_id not in progress.repetition_states
+        )
+        if scheduler is None or not_taught_yet:
             return
         kp_type = progress.knowledge_types.get(kp_id)
         attempts = [
@@ -1726,11 +1842,13 @@ class LearningService:
         session_id: str = "",
         turn_id: str = "",
         credit: bool = True,
+        ruling: Ruling | None = None,
     ) -> tuple[LearningProgress, dict]:
         """Void or re-key one question and rebuild that objective's evidence.
 
         ``credit=False`` takes a mistake back without counting the re-keyed
         answer towards the gate, for a key nobody but the caller vouches for.
+        ``ruling`` is the judgement of a written answer against the new key.
         """
 
         action_name = str(action or "").strip().lower()
@@ -1864,10 +1982,13 @@ class LearningService:
                     for attempt in attempts:
                         if attempt.voided:
                             continue
-                        is_correct = bool(new_expected) and grade_answer(
-                            str(attempt.user_answer or ""),
-                            new_expected,
-                            question_type,
+                        is_correct = (
+                            ruling.result == "correct"
+                            if ruling
+                            else bool(new_expected)
+                            and grade_answer(
+                                str(attempt.user_answer or ""), new_expected, question_type
+                            )
                         )
                         if is_correct and not attempt.is_correct and not credit:
                             attempt.independent = False
@@ -1901,6 +2022,7 @@ class LearningService:
                         "is_correct": repaired_correct,
                         "corrected": True,
                         "reason": note,
+                        **({"result": ruling.result, "diagnosis": ruling.note} if ruling else {}),
                     }
                     tx.put_interaction(interaction)
                 _update_quiz_evidence_for_attempts(
@@ -1979,7 +2101,7 @@ class LearningService:
         """Skip this objective for now without recording mastery."""
 
         def defer(tx):
-            from deeptutor.learning.policy import find_knowledge_point, is_mastered, next_objective
+            from deeptutor.learning.policy import find_knowledge_point, is_mastered
 
             target_id = str(kp_id or "").strip()
             if not target_id:
@@ -1987,7 +2109,7 @@ class LearningService:
                 if pending is not None:
                     target_id = pending.knowledge_point_id
                 else:
-                    target_id = next_objective(tx.progress).knowledge_point_id
+                    target_id = next_step(tx.progress).knowledge_point_id
             kp, _, _ = find_knowledge_point(tx.progress, target_id)
             if kp is None:
                 raise MasteryInteractionError(f"Unknown objective {target_id!r}")
@@ -2008,11 +2130,11 @@ class LearningService:
                 knowledge_point_id=target_id,
                 note=str(note or "").strip()[:500],
             )
+            skip_diagnostic_question(tx.progress, target_id)
             # Deferring any objective is a "move on" action. The previous
             # failed target must not stay pinned as next_objective, or the
             # learner sees new material while the engine keeps asking m4.
-            tx.progress.focus_objective_id = ""
-            tx.progress.focus_reason = ""
+            drop_remediation(tx.progress)
             tx.touch()
             tx.emit(
                 "objective.deferred",

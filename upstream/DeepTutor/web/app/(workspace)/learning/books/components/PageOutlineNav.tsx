@@ -56,18 +56,54 @@ const TYPE_LABEL_EN: Record<BlockType, string> = {
   concept_graph: "Concept graph",
 };
 
-function shortLabel(block: Block, fallback: string): string {
+/** The planner's own words for a part. A word it made up is left out. */
+const PART_LABEL_EN: Record<string, string> = {
+  introduction: "Introduction",
+  overview_intro: "Introduction",
+  core: "Core content",
+  definition: "Definition",
+  context: "Background",
+  setup: "Starting point",
+  deep_dive: "In depth",
+  formal_proof: "Derivation",
+  walkthrough: "Step by step",
+  examples: "Examples",
+  narrative: "How it happened",
+  analysis: "Analysis",
+  interpretation: "What it means",
+  synthesis: "Synthesis",
+  brief: "In short",
+  remediation: "Extra explanation",
+  key_idea: "Key idea",
+  common_pitfall: "Common mistake",
+  warning: "Watch out",
+  insight: "Insight",
+  connection: "Connection",
+  summary: "Summary",
+  tip: "Tip",
+  diagram: "Diagram",
+  mindmap: "Mind map",
+  comparison: "Comparison",
+  illustration: "Illustration",
+};
+
+export function shortLabel(
+  block: Pick<Block, "title" | "params" | "payload">,
+  fallback: string,
+  t: (key: string) => string,
+): string {
   const title = (block.title || "").trim();
   if (title) return title;
-  const params = (block.params || {}) as Record<string, unknown>;
-  const focus = typeof params.focus === "string" ? params.focus.trim() : "";
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const focus = text(block.params?.focus);
   if (focus) return focus;
-  const role = typeof params.role === "string" ? params.role.trim() : "";
-  if (role) return `${fallback} · ${role}`;
-  const variant =
-    typeof params.variant === "string" ? params.variant.trim() : "";
-  if (variant) return `${fallback} · ${variant}`;
-  return fallback;
+  // A callout carries the heading that the page shows above it.
+  const heading = text(block.payload?.label);
+  if (heading) return heading;
+  const part = [block.params?.role, block.params?.variant]
+    .map((name) => PART_LABEL_EN[text(name)])
+    .find(Boolean);
+  return part ? `${fallback} · ${t(part)}` : fallback;
 }
 
 function statusDotClass(status: BlockStatus): string {
@@ -241,7 +277,7 @@ export default function PageOutlineNav({
             {visibleBlocks.map((block, idx) => {
               const Icon = TYPE_ICON[block.type] || FileText;
               const fallbackLabel = t(TYPE_LABEL_EN[block.type] || block.type);
-              const label = shortLabel(block, fallbackLabel);
+              const label = shortLabel(block, fallbackLabel, t);
               const isActive = block.id === activeId;
               const isError = block.status === "error";
               const isLoading =

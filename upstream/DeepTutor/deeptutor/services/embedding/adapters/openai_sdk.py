@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 class OpenAISDKEmbeddingAdapter(BaseEmbeddingAdapter):
     """Embedding adapter using the official ``AsyncOpenAI`` client."""
 
+    REPEATS = frozenset({"server", "rate_limit", "transport"})
+
     def _should_send_dimensions(self, model_name: str | None) -> bool:
         """Mirror of the heuristic in :mod:`openai_compatible`.
 

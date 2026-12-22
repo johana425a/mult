@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { InlineMarkdown, MarkdownLine } from "../lib/reading-inline-markdown";
+import {
+  imageMarkerNames,
+  InlineMarkdown,
+  MarkdownLine,
+  TableLines,
+} from "../lib/reading-inline-markdown";
 
 /**
  * Strips tags to approximate `Element.textContent` for markup this module
@@ -94,4 +99,21 @@ test("does not misparse an arithmetic expression as italics", () => {
   const html = renderInline(source);
 
   assert.equal(html, source);
+});
+
+test("a picture marker is recognised in both spellings", () => {
+  assert.deepEqual(
+    [...imageMarkerNames("前\n[图片 1: a.png]\n[Image 2: b.png]\nsee [Image 3: c.png] here")],
+    ["a.png", "b.png"],
+  );
+});
+
+test("tab-separated lines are drawn as a table that still holds the source text", () => {
+  const lines = ["底物\t速度", "1\t**2.5**", "2\t"];
+  const html = renderToStaticMarkup(React.createElement(TableLines, { lines }));
+
+  assert.equal(html.match(/table-row/g)?.length, 3);
+  assert.equal(html.match(/table-cell/g)?.length, 6);
+  assert.match(html, /<strong>2\.5<\/strong>/);
+  assert.equal(flatten(html), lines.join("\n"));
 });

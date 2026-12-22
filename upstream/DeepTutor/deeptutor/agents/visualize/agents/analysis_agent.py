@@ -5,9 +5,9 @@ from __future__ import annotations
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.context import Attachment
 from deeptutor.core.trace import build_trace_metadata, new_call_id
+from deeptutor.utils.model_replies import reply_object
 
 from ..models import VisualizationAnalysis
-from ..utils import extract_json_object
 
 
 class AnalysisAgent(BaseAgent):
@@ -89,7 +89,9 @@ class AnalysisAgent(BaseAgent):
                 trace_kind="llm_output",
             ),
         )
-        result = VisualizationAnalysis.model_validate(extract_json_object(raw))
+        # DeepSteam: a brief nobody can read is no reason to draw nothing. The
+        # drawing stage has the request itself (ADR 0045).
+        result = VisualizationAnalysis.model_validate(reply_object(raw))
         if render_mode in ("svg", "chartjs", "mermaid", "mindmap", "html"):
             result.render_type = render_mode  # type: ignore[assignment]
         elif render_mode == "figure" and result.render_type not in (

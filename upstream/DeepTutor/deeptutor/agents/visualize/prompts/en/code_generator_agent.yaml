@@ -151,8 +151,11 @@ rules_html: |
     and JavaScript in `<script>`.
   - Renders inside a sandboxed iframe (null origin). You MAY load libraries from
     these CDNs only — cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com — anything
-    else is blocked. KaTeX is auto-injected (`$...$` / `$$...$$`). Good picks:
-    Chart.js for charts, d3 + topojson for data viz / maps.
+    else is blocked. KaTeX is auto-injected (`$...$` / `$$...$$`). Prefer
+    Chart.js 4 (`cdn.jsdelivr.net/npm/chart.js@4`) for charts and d3 7
+    (`cdn.jsdelivr.net/npm/d3@7`) for data viz: the host serves both itself, so
+    they work without a network. Every other library, map data included, needs
+    one: use it only when the figure cannot do without.
   - Geographic maps: fetch real topology, never hand-invent coordinates. US
     states: `cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json` (d3.geoAlbersUsa).
     World: `cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json`

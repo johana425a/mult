@@ -12,6 +12,29 @@ from typing import Dict, List, Optional
 from deeptutor.services.rag.service import RAGService
 
 
+def selected_knowledge_base(kb_name: str):
+    """The knowledge base to search, or ``None`` when it was deleted or is not shared.
+
+    A conversation keeps the names it was started with, so this is an ordinary
+    answer for the model and not an error of the turn.
+    """
+    from fastapi import HTTPException
+
+    from deeptutor.multi_user.knowledge_access import resolve_for_rag
+
+    try:
+        return resolve_for_rag(kb_name)
+    except HTTPException:
+        return None
+
+
+def missing_knowledge_base(kb_name: str) -> str:
+    return (
+        f"There is no knowledge base '{kb_name}' any more, or it is no longer shared with this "
+        "account. Tell the learner that nothing was looked up and that another one can be chosen."
+    )
+
+
 async def rag_search(
     query: str,
     kb_name: str,
@@ -34,11 +57,14 @@ async def rag_search(
         raise ValueError("RAG requires an explicit kb_name.")
 
     if kb_base_dir is None:
-        from deeptutor.multi_user.knowledge_access import resolve_for_rag
-
-        resource = resolve_for_rag(kb_name)
+        resource = selected_knowledge_base(kb_name)
         if resource is None:
-            raise ValueError(f"Knowledge base '{kb_name}' is not accessible.")
+            return {
+                "query": query,
+                "answer": missing_knowledge_base(kb_name),
+                "content": "",
+                "error_type": "knowledge_base_missing",
+            }
         kb_base_dir = str(resource.base_dir)
         kb_name = resource.name
 
@@ -49,6 +75,22 @@ async def rag_search(
         event_sink=event_sink,
         **kwargs,
     )
+
+
+class KnowledgeBaseUnavailable(RuntimeError):
+    """The knowledge base could not be searched; the text says why."""
+
+
+async def retrieve_material(query: str, kb_name: str, **kwargs) -> dict:
+    """``rag_search`` for code that uses the answer as source material.
+
+    A failed search explains itself in ``answer``. Books, edits and overviews
+    took that sentence for the content of the knowledge base.
+    """
+    result = await rag_search(query=query, kb_name=kb_name, **kwargs)
+    if result.get("error_type") or result.get("needs_reindex"):
+        raise KnowledgeBaseUnavailable(str(result.get("answer") or result.get("error_type")))
+    return result
 
 
 async def initialize_rag(

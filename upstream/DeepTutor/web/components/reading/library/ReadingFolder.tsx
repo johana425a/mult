@@ -1,5 +1,6 @@
 "use client";
 
+import { displaySessionTitle } from "@/lib/session-title";
 import { calmActionError } from "@/lib/learner-copy";
 import { FeaturePage, PageHeader, PAGE_SECTION_TITLE_CLASS } from '@/components/layout/FeaturePage'
 import {
@@ -305,7 +306,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
                     className="shrink-0 text-[var(--muted-foreground)]"
                   />
                   <span className="min-w-0 flex-1 truncate text-[13px]">
-                    {session.title || t("New reading conversation")}
+                    {displaySessionTitle(session.title, t("New reading conversation"))}
                   </span>
                   <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
                     {relativeDate(session.updated_at, i18n.language)}

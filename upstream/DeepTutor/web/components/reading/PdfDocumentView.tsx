@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { loadPdfjs, pdfjsWasmUrl, type PdfDocument } from "@/lib/pdfjs-loader";
+import { loadPdfjs, pdfjsAssetUrls, type PdfDocument } from "@/lib/pdfjs-loader";
 import type {
   AnnotationItem,
   NormalisedRect,
@@ -141,9 +141,9 @@ export function PdfDocumentView({
           // Feeding the raw file bypasses that repair and can force PDF.js to
           // allocate a whole-file string beyond the browser's limit.
           url: renderMaterialUrl(materialId),
-          // PDF.js loads OpenJPEG/JBIG2/QCMS from these assets when a PDF uses
-          // JPEG2000 or other formats that are not decoded in pure JS.
-          wasmUrl: pdfjsWasmUrl(),
+          // Image decoders, character tables and fonts that the file relies on
+          // without containing them.
+          ...pdfjsAssetUrls(),
           // The render route sits behind the session cookie like every other API
           // route; pdf.js does its own fetching, so it needs telling.
           withCredentials: true,

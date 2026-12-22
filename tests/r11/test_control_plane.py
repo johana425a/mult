@@ -237,6 +237,10 @@ class ControlPlaneTests(unittest.TestCase):
 
     def test_diagnostic_runs_three_questions_then_exits(self):
         p = progress("memory")
+        p.modules[0].knowledge_points += [
+            KnowledgePoint(id=f"extra{i}", name=f"补充{i}", type="memory", module_id="m1")
+            for i in range(3)
+        ]
         p.diagnostic_state = "running"
         p.diagnostic_total = 0
         p.diagnostic_correct = 0
@@ -244,8 +248,11 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(state.state_id, "diagnostic")
         self.assertEqual(state.pending_action, "quiz")
 
-        result = apply_quiz_result(p, correct=True)
+        first = state.objective_id
+        result = apply_quiz_result(p, correct=True, objective_id=first)
         self.assertTrue(result.ok)
+        self.assertNotEqual(result.state.objective_id, first)
+        self.assertEqual(p.focus_objective_id, "")
         self.assertEqual(p.control_state, "diagnostic")
         self.assertEqual(p.diagnostic_total, 1)
         self.assertEqual(p.diagnostic_correct, 1)
@@ -369,8 +376,9 @@ class ControlPlaneTests(unittest.TestCase):
         class Tx:
             def __init__(self):
                 self.progress = SimpleNamespace(
-                    control_state="study_quiz", pending_question=object(), extra_questions=2,
-                    focus_objective_id="", focus_reason="",
+                    control_state="study_quiz", extra_questions=2,
+                    pending_question=SimpleNamespace(knowledge_point_id="k1"),
+                    focus_objective_id="", focus_reason="", diagnostic_state="done", modules=[],
                 )
                 self.touches = 0
                 self.emitted = []

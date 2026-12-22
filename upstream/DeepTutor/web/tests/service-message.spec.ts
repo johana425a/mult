@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import i18n from "i18next";
 import { beforeEach, describe, expect, it } from "vitest";
 import en from "@/locales/en/standalone.json";
 import zh from "@/locales/zh/standalone.json";
-import { SERVICE_MESSAGE_TEMPLATES, serviceMessage } from "@/lib/service-message";
+import { isKnownServiceMessage, SERVICE_MESSAGE_TEMPLATES, serviceMessage } from "@/lib/service-message";
 import { sourceRangeLabel } from "@/lib/source-range";
 
 beforeEach(async () => {
@@ -16,8 +18,17 @@ beforeEach(async () => {
 describe("messages from the desktop's own services", () => {
   it("has both languages for every sentence with a changing part", () => {
     for (const key of SERVICE_MESSAGE_TEMPLATES) {
-      expect(en).toHaveProperty([key], key);
+      expect((en as Record<string, string>)[key], key).toBeTruthy();
       expect((zh as Record<string, string>)[key], key).toMatch(/[\u3400-\u9fff]/);
+    }
+  });
+
+  it("names no internal tool, field or code in either language", () => {
+    const internal = /[a-z]+_[a-z]+|INCOMPLETE|\bVLM\b|\btier\b|\bcursor\b/;
+    for (const [language, words] of Object.entries({ en, zh })) {
+      for (const [key, value] of Object.entries(words)) {
+        expect(value.replace(/\{\{\w+\}\}/g, ""), `${language}: ${key}`).not.toMatch(internal);
+      }
     }
   });
 
@@ -35,6 +46,27 @@ describe("messages from the desktop's own services", () => {
   it("translates a known reason inside another message", () => {
     expect(serviceMessage("Material parsing failed: The file content is not a valid PDF."))
       .toBe("资料解析失败：文件内容不是有效的 PDF。");
+  });
+
+  it("gives one sentence for a failure that starts with a code", () => {
+    const failure =
+      "Error: SOURCE_CONTEXT_LIMIT: complete source and prompt need approximately 27698 input tokens, leaving no answer space in the selected model's 16384-token context.";
+    expect(isKnownServiceMessage(failure)).toBe(true);
+    expect(serviceMessage(failure)).toBe("这份资料对所选模型来说太长，一节课放不下。请缩小阅读范围，或者换一个上下文更大的模型。");
+    expect(isKnownServiceMessage("Error: SOMETHING_ELSE: detail")).toBe(false);
+  });
+
+  it("says in the learner's language why the model service refused a lesson", () => {
+    const source = readFileSync(path.resolve(process.cwd(), "../../../integration/model_failures.py"), "utf8");
+    const sentences = [...source.matchAll(/(?:message=\(?|else\s+)'([A-Z][^']+\.)'/g)].map((match) => match[1]);
+    expect(sentences.length).toBeGreaterThanOrEqual(10);
+    for (const sentence of sentences) {
+      const failure = `AI_RetryError: Failed after 3 attempts. Last error: ${sentence}`;
+      expect(isKnownServiceMessage(failure), sentence).toBe(true);
+      expect(serviceMessage(failure), sentence).not.toMatch(/[A-Za-z]{3}/);
+    }
+    expect(serviceMessage("AI_APICallError: The request exceeds the context window of the selected model. Its maximum context length is 20000 tokens."))
+      .toContain("20000");
   });
 
   it("translates warnings that were joined, even when one holds a semicolon", () => {

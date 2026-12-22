@@ -28,6 +28,8 @@ import {
 } from "@/features/knowledge/api/files";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { interfaceLocale } from "@/lib/datetime";
+import { UNREAD_REASONS } from "@/lib/knowledge-helpers";
+import { formatRelativeTime } from "@/lib/relative-time";
 
 interface KbDocumentListProps {
   kbName: string;
@@ -356,8 +358,13 @@ export default function KbDocumentList({
               </div>
               <div className="truncate text-[10px] text-[var(--muted-foreground)]">
                 {file.size ? formatBytes(file.size) : ""}
-                {file.modified ? ` · ${formatRelative(file.modified)}` : ""}
+                {file.modified ? ` · ${formatRelativeTime(file.modified, interfaceLocale())}` : ""}
               </div>
+              {file.unread && (
+                <div className="text-[10px] leading-snug text-amber-700 dark:text-amber-300">
+                  {t(UNREAD_REASONS[file.unread] ?? UNREAD_REASONS.unreadable)}
+                </div>
+              )}
             </div>
           </button>
           {confirmDeleteFor === node.path ? (
@@ -584,16 +591,4 @@ export default function KbDocumentList({
       </div>
     </aside>
   );
-}
-
-function formatRelative(unixSeconds: number): string {
-  const ts = unixSeconds * 1000;
-  const diff = Date.now() - ts;
-  if (diff < 60_000) return "just now";
-  if (diff < 60 * 60_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 24 * 60 * 60_000)
-    return `${Math.floor(diff / (60 * 60_000))}h ago`;
-  if (diff < 30 * 24 * 60 * 60_000)
-    return `${Math.floor(diff / (24 * 60 * 60_000))}d ago`;
-  return new Date(ts).toLocaleDateString(interfaceLocale());
 }

@@ -33,6 +33,7 @@ from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
 from deeptutor.services.path_service import PathService, get_path_service
 
 from .models import (
+    Block,
     Book,
     BookInputs,
     ExplorationReport,
@@ -340,6 +341,36 @@ class BookStorage:
             self.path_service.get_book_page_file(book_id, page_id),
             page.model_dump(mode="json"),
         )
+
+    def refresh_page(self, page: Page, block: Block | None = None, *, planned: bool = False) -> bool:
+        """Bring *page* up to date with what the reader did to it meanwhile.
+
+        Writing a chapter takes minutes, and the reader uses the page during
+        that time: adds a note, corrects a sentence, moves or removes a block.
+        Saving the copy that generation started with undid all of it. So before
+        every save, generation takes the page from disk and puts in only what it
+        made itself.
+
+        *block* is the one that was just generated. ``planned`` says that the
+        blocks of *page* are new. The status of the page stays the caller's.
+        Returns whether *block* is still on the page. Synchronous on purpose:
+        nothing may run between this and the save that follows it.
+        """
+        current = self.load_page(page.book_id, page.id)
+        if current is None:
+            return True
+        wanted = True
+        if planned:
+            own = {item.id for item in page.blocks}
+            current.blocks = [*page.blocks, *(b for b in current.blocks if b.id not in own)]
+        elif block is not None:
+            wanted = current.block_by_id(block.id) is not None
+            current.blocks = [block if b.id == block.id else b for b in current.blocks]
+        for name in Page.model_fields:
+            if name not in {"status", "error"}:
+                setattr(page, name, getattr(current, name))
+        page.__pydantic_extra__ = current.__pydantic_extra__
+        return wanted
 
     def load_page(self, book_id: str, page_id: str) -> Page | None:
         try:

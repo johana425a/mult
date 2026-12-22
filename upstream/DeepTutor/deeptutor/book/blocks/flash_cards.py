@@ -10,10 +10,32 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.utils.model_replies import first_value, passage, whole_number
+
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json
 from ._prompts import get_book_prompt, load_book_prompts
 from .base import BlockContext, BlockGenerator, GenerationFailure
+
+_FRONT = ("front", "question", "q", "term", "concept", "prompt", "title", "正面", "问题", "概念")
+_BACK = ("back", "answer", "a", "definition", "explanation", "content", "背面", "答案", "解释")
+
+
+def read_card(item: Any) -> dict[str, str] | None:
+    """One card with two sides, in any of the forms models write them."""
+    if isinstance(item, (list, tuple)) and len(item) >= 2:
+        item = {"front": item[0], "back": item[1]}
+    if not isinstance(item, dict):
+        return None
+    front = passage(first_value(item, _FRONT), 300)
+    back = passage(first_value(item, _BACK), 600)
+    if not (front or back) and len(item) == 1:
+        # {"酶": "降低反应的活化能"}
+        ((name, value),) = item.items()
+        front, back = passage(name, 300), passage(value, 600)
+    if not front or not back:
+        return None
+    return {"front": front, "back": back, "hint": passage(first_value(item, ("hint", "提示")), 200)}
 
 
 class FlashCardsGenerator(BlockGenerator):
@@ -26,7 +48,7 @@ class FlashCardsGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
-        count = max(3, min(8, int(params.get("count") or 5)))
+        count = whole_number(params.get("count"), 5, 3, 8)
 
         prompts = load_book_prompts("flash_cards", ctx.language)
         none_label = "(无)" if ctx.language == "zh" else "(none)"
@@ -37,7 +59,7 @@ class FlashCardsGenerator(BlockGenerator):
             objectives_inline="; ".join(objectives) or none_label,
         )
         data = await llm_json(
-            user_prompt=user_prompt,
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=system_prompt,
             max_tokens=900,
             temperature=0.4,
@@ -46,22 +68,8 @@ class FlashCardsGenerator(BlockGenerator):
             reasoning_effort="none",
         )
         cards_raw = data.get("cards") if isinstance(data, dict) else None
-        cards: list[dict[str, str]] = []
-        if isinstance(cards_raw, list):
-            for item in cards_raw[:count]:
-                if not isinstance(item, dict):
-                    continue
-                front = str(item.get("front") or "").strip()
-                back = str(item.get("back") or "").strip()
-                if not front or not back:
-                    continue
-                cards.append(
-                    {
-                        "front": front[:300],
-                        "back": back[:600],
-                        "hint": str(item.get("hint") or "").strip()[:200],
-                    }
-                )
+        rows = cards_raw if isinstance(cards_raw, list) else []
+        cards = [card for card in map(read_card, rows) if card][:count]
         if not cards:
             raise GenerationFailure("LLM did not return any flashcards.")
         return (

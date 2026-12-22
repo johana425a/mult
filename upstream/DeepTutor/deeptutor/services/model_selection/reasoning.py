@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.services.llm.openai_models import openai_reasoning_efforts
 from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
 from deeptutor.services.provider_registry import find_by_name
 
@@ -102,12 +103,7 @@ def supported_reasoning_efforts(
         ):
             levels = ["minimal", "high"]
     elif provider in {"openai", "azure_openai", "openai_codex", "github_copilot"}:
-        if "gpt-5.6-sol" in name:
-            levels = ["none", "low", "medium", "high", "xhigh", "max"]
-        elif "gpt-5" in name or "codex" in name:
-            levels = ["minimal", "low", "medium", "high", "xhigh"]
-        elif any(part in name for part in ("o1", "o3", "o4")):
-            levels = ["low", "medium", "high"]
+        levels = list(openai_reasoning_efforts(name))
     if not levels and capabilities.get("reasoning") is True:
         levels = ["none", "low", "medium", "high"]
     return levels

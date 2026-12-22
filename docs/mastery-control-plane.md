@@ -33,7 +33,8 @@ module_summary` を組み合わせてはいけません。
 
 | state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
-| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません | 復習キューに基づく制御層 | `quiz`、`ack_review` |
+| `diagnostic` | 新しいコースの最初の最大三問。章を順に回り、違う項目を一問ずつ聞きます。講義の前なので、誤答しても補習はありません（ADR 0029 の 9） | 制御層（`diagnostic_objective`）+ `PendingQuestion` | `quiz` |
+| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません。学習者が一覧で押した項目は、点数や期限に関係なく出します（ADR 0035） | 復習キューに基づく制御層 | `quiz`、`ack_review` |
 | `study_explain` | 採点の前に、まだ習得していない概念・設計の内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
 | `study_quiz` | 選択問題を一問出します。期限の来た習得済みの概念・設計もここで復習します | 制御層 + `PendingQuestion` | `quiz` |
 | `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に教え直します | 制御層。カードは reteach が投稿します | `reteach` |
@@ -51,13 +52,16 @@ module_summary` を組み合わせてはいけません。
 
 | 遷移元 | イベント | 遷移先 | 条件 |
 | --- | --- | --- | --- |
+| `diagnostic` | 正答、誤答、または飛ばす | `diagnostic`、終わればコースの最初の項目の段階を導出 | 三問に達したか、聞く項目がなくなると終了 |
+| `diagnostic` | 学習者が「先に教えて」と書く | コースの最初の項目の段階を導出 | 回答の開始時に `turn_policy` が残りの診断を省く。`teach_first` のコースには診断がない |
 | `review_due` | quiz に正答 | 説明が必要な概念・設計は `study_restate`、ほかは `review_due` | 習得済みの判定は ADR 0029 |
 | `review_due` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
 | `study_explain` | explain を投稿 | `assess` | カードの投稿に成功した場合のみ。回答は次のメッセージで届きます |
 | `study_quiz` | 正答 | 説明が必要な概念・設計は `study_restate`、ほかは次の項目を導出 | quiz を採点済み |
 | `study_quiz` | 誤答 | `wrong_reteach` | 誤答を記録済み |
 | `wrong_reteach` | reteach を投稿 | `micro_drill` | カードの投稿に成功した場合のみ |
-| `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total |
+| `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total。練習として出した項目（`posed`）だけを消化できる |
+| `wrong_reteach`、`micro_drill`、`study_restate`、`assess` | 学習者が後回しにするか、別の復習を押すか、「もうできる」を選ぶ | 段階を導出 | `drop_remediation` が残りの訂正と練習を消す（ADR 0035） |
 | `study_restate` | restate を投稿 | `assess` | カードの投稿に成功した場合のみ |
 | `assess` | 合格 / 不合格 | `mastered` / `study_explain` | 本人の説明があること（ADR 0029） |
 | `study_restate` | assess に合格 | `mastered` | 採点基準に合格 |
@@ -67,6 +71,7 @@ module_summary` を組み合わせてはいけません。
 | `module_summary` | done/review/continue を確認 | `next_module` または `review_due` | 確認を保存済み |
 | `module_summary` | 学習者が「続けて」と書く | 次のモジュールの最初の段階を導出 | 回答の開始時に `turn_policy` が行います |
 | `module_summary` | 学習者が練習を頼む | 同じモジュールを頼まれた数だけ、最も弱い項目から | 二問以上か変化問題を頼まれたとき、または最後のモジュール。残りは `extra_questions` |
+| `review_due` | 学習者が期限の来た復習を飛ばす | 学習モードは学習中の項目、復習モードは次の復習 | その項目は 6 時間、後に回す。期限と習得の記録は変えない（ADR 0035） |
 | `review_due`（`ack_review`） | 学習者が練習を頼む | `review_due`（`quiz`）を頼まれた数だけ | 回答の開始時に `turn_policy` が `extra_questions` を保存 |
 | `review_due`（`quiz`、頼まれた分） | 学習者が「もう十分」と書く | `review_due`（`ack_review`） | 回答の開始時に `turn_policy` が `extra_questions` を 0 に戻す。開いている追加の問題は飛ばした扱い |
 | 大綱以外のすべて | 学習者が「もう十分」とだけ書く | 変わらない | その回答に限り、カードのツールを外す（`LEARNER_STOPS`） |
@@ -191,6 +196,8 @@ P7 brief: PASS
 
 P8 injection and checks: PASS
 - brief injected in study_explain / wrong_reteach / study_restate
+- since ADR 0060: from the chosen materials first (PDF and Office included), for every step
+  that has an objective; the note on a card names only passages the tutor had this turn
 - none: explicit "NO TEXTBOOK EVIDENCE", model-supplemented
 - reteach structure check: definition/mechanism/example/confusion/exam
 - explain prose marked when sections are missing

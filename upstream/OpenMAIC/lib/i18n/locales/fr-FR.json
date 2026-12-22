@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "Lecture du modèle actuel de DeepSteam…",
+    "unavailable": "Impossible de lire la connexion actuelle. Vérifiez que les services de bureau sont démarrés, puis réessayez.",
+    "routeAccount": "Connexion par compte",
+    "routeKey": "Accès API",
+    "routeCurrent": "Connexion actuelle",
+    "textVerified": "Texte vérifié",
+    "textPending": "Texte pas encore vérifié",
+    "visionVerified": "Images vérifiées",
+    "visionConfigured": "Images configurées, pas encore testées",
+    "visionPending": "Images non vérifiées",
+    "narration": "Narration : {{mode}}",
+    "narrationWindows": "Voix Windows de cet ordinateur",
+    "narrationBrowser": "Voix du navigateur (l’export vidéo demande sa propre configuration)",
+    "narrationOther": "Service vocal séparé",
+    "narrationOff": "Désactivée",
+    "enableNarration": "Activer la narration de cet ordinateur",
+    "mediaHint": "La génération d’images et de vidéos se choisit séparément dans les paramètres.",
+    "madeWithAi": "Réalisé avec l’aide de l’IA · Outil principal : Codex",
+    "localDocuments": "Les documents sont lus sur cet ordinateur, sans API d’analyse. Les pages numérisées utilisent l’OCR intégré. Comparez les schémas, formules et mises en page complexes avec l’original. Les notes de lecture sont conservées avec le résultat."
   }
 }

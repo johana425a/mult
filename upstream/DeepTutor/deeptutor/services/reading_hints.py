@@ -415,6 +415,7 @@ def _response_language() -> str:
 
 async def _call_llm(material: _Material, language: str) -> str:
     from deeptutor.services.llm import complete
+    from deeptutor.services.llm.reasoning_params import SHORT_REPLY
     from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
     zh = _is_zh(language)
@@ -424,7 +425,7 @@ async def _call_llm(material: _Material, language: str) -> str:
                 prompt=_render(material, zh),
                 system_prompt=_SYSTEM_ZH if zh else _SYSTEM_EN,
                 temperature=0.7,
-                max_tokens=120,
+                **SHORT_REPLY,
                 max_retries=0,
             ),
             timeout=_LLM_TIMEOUT,

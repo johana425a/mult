@@ -41,6 +41,7 @@ CARD_METADATA_KEYS = (
     "partner_draft",
     "course_handoff",
     "mastery_handoff",
+    "reading_evidence",
 )
 #: The same, for keys that hold a list. An empty list is not a card.
 CARD_LIST_METADATA_KEYS = ("workspace_items", "artifacts")
@@ -140,7 +141,8 @@ def _scalars(value: Any) -> dict[str, Any]:
     return {
         key: _clip(item, MAX_SHORT_VALUE_CHARS)
         for key, item in value.items()
-        if item is None or isinstance(item, (str, int, float, bool))
+        # The units a reading tool read are what its citations are linked by.
+        if item is None or isinstance(item, (str, int, float, bool)) or key == "locators"
     }
 
 

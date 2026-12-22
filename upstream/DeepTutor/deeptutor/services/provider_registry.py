@@ -204,7 +204,10 @@ ANTHROPIC_EFFORT_BASED_FAMILIES: tuple[str, ...] = (
 # HTTP 400 to any other value, on Azure deployments as on OpenAI itself. The
 # services providers' ``_supports_temperature`` skips it for the same names;
 # the agentic Chat Completions path relies on these overrides (#2181).
-OPENAI_REASONING_FAMILIES: tuple[str, ...] = ("gpt-5", "o1", "o3", "o4")
+# ``services/llm/openai_models.py`` reads the version instead; both must agree.
+OPENAI_REASONING_FAMILIES: tuple[str, ...] = (
+    "gpt-5", "gpt-6", "gpt-7", "gpt-8", "gpt-9", "chat-latest", "o1", "o3", "o4",
+)
 # ``find_by_model`` maps gpt-* names to OpenAI but not bare o-series ids such
 # as ``o3-mini``, so the bindings that serve them carry the rule themselves.
 _OPENAI_REASONING_OVERRIDES: tuple[tuple[str, dict[str, Any]], ...] = tuple(
@@ -920,6 +923,19 @@ def find_by_name(name: str | None) -> ProviderSpec | None:
         if spec.name == canonical:
             return spec
     return None
+
+
+def provider_display_name(spec: ProviderSpec | None, provider: str, profile_name: str = "") -> str:
+    """How the learner reads this provider.
+
+    "Custom" is the kind of a connection, not whose it is, so an endpoint the
+    learner set up goes by the name they gave it in Settings.
+    """
+    if spec is None:
+        return profile_name.strip() or provider
+    if spec.name in {"custom", "custom_anthropic"} and profile_name.strip():
+        return profile_name.strip()
+    return spec.label
 
 
 def normalize_wire_api(value: Any) -> WireAPI:
