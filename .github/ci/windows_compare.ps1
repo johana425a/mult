@@ -1,25 +1,41 @@
 # Time two DeepSteam installers against each other on one runner (workflow input compare_run).
 # Windows PowerShell 5.1 compatible; ASCII only. Speeds of hosted runners differ by a factor of
-# two, so times of separate runs cannot show what a change to the payload did.
+# two, so times of separate runs cannot show what a change to the payload did. They also switch
+# Windows Defender's scanning off, which home computers have on, so both are measured.
 param(
     [Parameter(Mandatory = $true)][string]$Before,
     [Parameter(Mandatory = $true)][string]$After,
     [string]$InstallRoot = 'D:\i\DeepSteam',
-    [int]$Rounds = 3
+    [int]$Rounds = 3,
+    [int]$ScannedRounds = 1
 )
 $ErrorActionPreference = 'Stop'
 $rows = @()
 
-function Measure-Process([string]$File, [string[]]$Arguments) {
+# Prints what the installer reports as it happens and, every minute, who is using the processor:
+# a run that stalls must show where.
+function Measure-Process([string]$File, [string[]]$Arguments, [int]$TimeoutMinutes = 40) {
+    $out = 'D:\ci\compare.out.txt'; $err = 'D:\ci\compare.err.txt'; $shown = 0; $minute = 0
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -NoNewWindow -RedirectStandardOutput 'D:\ci\compare.out.txt' -RedirectStandardError 'D:\ci\compare.err.txt'
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $process.Handle   # keeps the handle open so ExitCode is available after exit
-    $process.WaitForExit()
+    while (-not $process.WaitForExit(1000)) {
+        if ($watch.Elapsed.TotalMinutes -lt $minute + 1) { continue }
+        $minute = [math]::Floor($watch.Elapsed.TotalMinutes)
+        $lines = @(Get-Content -LiteralPath $out -Encoding UTF8 -ErrorAction SilentlyContinue)
+        $lines | Select-Object -Skip $shown | ForEach-Object { Write-Host "    | $_" }
+        $shown = $lines.Count
+        $busy = Get-CimInstance Win32_Process | Select-Object Name, @{ n = 'Seconds'; e = { ($_.KernelModeTime + $_.UserModeTime) / 1e7 } } |
+            Sort-Object Seconds -Descending | Select-Object -First 6 | ForEach-Object { '{0} {1:n0}s' -f $_.Name, $_.Seconds }
+        Write-Host ("    {0} min: {1}" -f $minute, ($busy -join ', '))
+        if ($minute -ge $TimeoutMinutes) { $process.Kill(); throw "$File did not end within $TimeoutMinutes minutes" }
+    }
+    $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     if ($process.ExitCode -ne 0) {
-        Get-Content -LiteralPath 'D:\ci\compare.out.txt', 'D:\ci\compare.err.txt' -Encoding UTF8 | Select-Object -Last 60 | Write-Host
+        Get-Content -LiteralPath $out, $err -Encoding UTF8 | Select-Object -Last 60 | Write-Host
         throw "$File exit $($process.ExitCode)"
     }
-    return [math]::Round($watch.Elapsed.TotalSeconds, 1)
+    return $seconds
 }
 
 function Measure-Service([string]$Name, [string[]]$Extra = @()) {
@@ -28,20 +44,29 @@ function Measure-Service([string]$Name, [string[]]$Extra = @()) {
 
 # Both installers are read once first, so neither gains from being in the file cache.
 foreach ($setup in $Before, $After) { Write-Host ("{0} {1}" -f (Get-FileHash -LiteralPath $setup).Hash, (Get-Item -LiteralPath $setup).Length) }
-# Hosted runners switch Windows Defender's scanning off; home computers have it on.
-try {
-    $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
-    if ($excluded.Count) { Remove-MpPreference -ExclusionPath $excluded }
-    Set-MpPreference -DisableRealtimeMonitoring $false
-    Start-Sleep -Seconds 10
-} catch { Write-Host "Defender settings unchanged: $($_.Exception.Message)" }
-Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List | Out-String | Write-Host
 
-foreach ($round in 1..$Rounds) {
-    $order = if ($round % 2) { 'before', 'after' } else { 'after', 'before' }
+function Set-Scanning([bool]$On) {
+    if ($On) {
+        $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+        if ($excluded.Count) { Remove-MpPreference -ExclusionPath $excluded }
+        Start-Sleep -Seconds 5
+    }
+    Set-MpPreference -DisableRealtimeMonitoring (-not $On)
+    Start-Sleep -Seconds 10
+    $state = (Get-MpComputerStatus).RealTimeProtectionEnabled
+    if ($state -ne $On) { throw "Windows Defender scanning is $state" }
+}
+
+$plan = @(1..$ScannedRounds | ForEach-Object { @{ Round = $_; Scan = $true } }) + @(1..$Rounds | ForEach-Object { @{ Round = $_; Scan = $false } })
+foreach ($step in $plan) {
+    $round = $step.Round
+    Set-Scanning $step.Scan
+    # The first scanned installer teaches Defender about files both contain, so the new one goes first.
+    $order = if (($round % 2) -eq [int]$step.Scan) { 'after', 'before' } else { 'before', 'after' }
     foreach ($name in $order) {
         $setup = if ($name -eq 'before') { $Before } else { $After }
-        $row = [ordered]@{ Round = $round; Installer = $name }
+        $row = [ordered]@{ Scan = $step.Scan; Round = $round; Installer = $name }
+        Write-Host "  $name, scanning $($step.Scan), round $round"
         $row.Install = Measure-Process $setup @('--install-to', $InstallRoot, '--no-launch')
         $files = Get-ChildItem -LiteralPath $InstallRoot -Recurse -File -Force | Measure-Object -Property Length -Sum
         $row.Files = $files.Count
@@ -63,10 +88,12 @@ foreach ($round in 1..$Rounds) {
 }
 
 Write-Host 'Median seconds'
-foreach ($name in 'before', 'after') {
-    $medians = foreach ($column in 'Install', 'FirstStart', 'Stop', 'SecondStart', 'Delete') {
-        $values = @($rows | Where-Object { $_.Installer -eq $name } | ForEach-Object { $_.$column } | Sort-Object)
-        "$column=$($values[[math]::Floor($values.Count / 2)])"
+foreach ($scan in $true, $false) {
+    foreach ($name in 'before', 'after') {
+        $medians = foreach ($column in 'Install', 'FirstStart', 'Stop', 'SecondStart', 'Delete') {
+            $values = @($rows | Where-Object { $_.Scan -eq $scan -and $_.Installer -eq $name } | ForEach-Object { $_.$column } | Sort-Object)
+            "$column=$($values[[math]::Floor($values.Count / 2)])"
+        }
+        Write-Host "  scanning ${scan}, ${name}: $($medians -join ' ')"
     }
-    Write-Host "  ${name}: $($medians -join ' ')"
 }

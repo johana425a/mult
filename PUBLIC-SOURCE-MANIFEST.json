@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_compare.ps1",
-      "bytes": 4270,
-      "sha256": "46d9431ad16d14b8080c90ae5281ab8191d1452e586bd179708563efd510faba",
-      "git_blob_sha": "82a3d26714eb6e27d6a79c123f111ae96c63a713"
+      "bytes": 5861,
+      "sha256": "85bb994400d8fc03e37bfca6fe21f8be5f702eb2381a56b52251457da1e563c4",
+      "git_blob_sha": "f56d2d286bee25812d7d09d445da20dd4e81584e"
     },
     {
       "path": ".github/ci/windows_sign.ps1",
@@ -100,9 +100,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 18828,
-      "sha256": "00f8aa3b788fac04f9f09a90255311686e1edd9415d735c2554d576e36536d60",
-      "git_blob_sha": "31c846f6f7be423c505a62dfb115110af68fb802"
+      "bytes": 18829,
+      "sha256": "9b949afd63c0020c39234f37b1a1c350877dcad9cd23debd4f1f809de5a49f47",
+      "git_blob_sha": "42de4e267b1725e2209bb378d0fb1eeb581099d9"
     },
     {
       "path": ".gitignore",
@@ -724,9 +724,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 7540,
-      "sha256": "3040dccc8ab5815758b7d2ae388ed774ae552d25e94e24a301e004c3cf7dd253",
-      "git_blob_sha": "539971fdd532ebd6d6454ba41074f9568ebf34f8"
+      "bytes": 7546,
+      "sha256": "f4f6885c3033a4673672520256a594c1ae706468afd6a8f08da8c4c0ae3c1a0d",
+      "git_blob_sha": "f50f34ce6bf1c09ec291c580c6dcc9cc42ea935e"
     },
     {
       "path": "docs/review-guide.md",
