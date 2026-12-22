@@ -82,6 +82,7 @@ import {
 } from "@/lib/file-attachments";
 import {
   fileToPendingAttachment,
+  overlongPasteAsFile,
   selectAttachmentFiles,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
@@ -1551,13 +1552,34 @@ export default function ChatWorkspace() {
         .filter((item) => item.kind === "file")
         .map((item) => item.getAsFile())
         .filter((f): f is File => f !== null);
+      const longText = files.length
+        ? null
+        : overlongPasteAsFile(
+            event.target as HTMLTextAreaElement,
+            event.clipboardData.getData("text/plain"),
+            t("Pasted text"),
+            attachments.map((item) => item.filename),
+          );
+      if (longText) {
+        // Never let the box cut the text: keep it out, whatever happens next.
+        event.preventDefault();
+        files.push(longText);
+      }
       const accepted = filterAndReportFiles(files);
       if (!accepted.length) return;
       event.preventDefault();
       const next = await Promise.all(accepted.map(fileToAttachment));
       setAttachments((prev) => [...prev, ...next]);
+      if (longText) {
+        notify(
+          t(
+            "This text is too long for the input box, so all of it was attached as a file.",
+          ),
+          { tone: "info" },
+        );
+      }
     },
-    [fileToAttachment, filterAndReportFiles],
+    [attachments, fileToAttachment, filterAndReportFiles, t],
   );
 
   const removeAttachment = useCallback((index: number) => {

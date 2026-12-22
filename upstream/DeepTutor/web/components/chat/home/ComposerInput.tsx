@@ -18,6 +18,7 @@ import ChatSpaceMenu, {
   type ChatSpaceSelectionCounts,
 } from "@/components/chat/space/ChatSpaceMenu";
 import { agentGlyph } from "@/components/agents/agent-icons";
+import { COMPOSER_MAX_CHARS } from "@/features/chat/controllers/pending-attachments";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useAutoSizedTextarea } from "@/lib/use-auto-sized-textarea";
 import { useImeComposing } from "@/lib/use-ime-composing";
@@ -728,9 +729,9 @@ export const ComposerInput = memo(
             // Cap input at 32k chars. A bigger paste (e.g. an entire textbook
             // dumped via Cmd+V) would force a layout reflow on every keystroke
             // and lock the page; the cap is a defensive guard, not a real
-            // product limit. Users hit by this cap should be using the
-            // attachment path, not the composer body.
-            maxLength={32000}
+            // product limit. A paste that does not fit is attached as a file by
+            // the owner's `onPaste`, so nothing is cut without a word.
+            maxLength={COMPOSER_MAX_CHARS}
             suppressHydrationWarning
             placeholder={placeholderCompletion ? "" : basePlaceholder}
             aria-haspopup={showSlashPopup || showLanguagePopup ? "listbox" : undefined}

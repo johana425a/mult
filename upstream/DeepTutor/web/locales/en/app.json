@@ -5817,5 +5817,8 @@
   "Instructions for the model": "Instructions for the model",
   "This page does not exist.": "This page does not exist.",
   "It may have been moved or deleted. Your chats and learning records are not affected.": "It may have been moved or deleted. Your chats and learning records are not affected.",
-  "Back to home": "Back to home"
+  "Back to home": "Back to home",
+  "Pasted text": "Pasted text",
+  "This text is too long for the input box, so all of it was attached as a file.": "This text is too long for the input box, so all of it was attached as a file.",
+  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "This box is full: the last {{cut}} characters of the text you pasted were left out."
 }

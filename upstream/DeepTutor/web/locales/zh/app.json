@@ -5817,5 +5817,8 @@
   "Instructions for the model": "给模型的说明",
   "This page does not exist.": "这个页面不存在。",
   "It may have been moved or deleted. Your chats and learning records are not affected.": "它可能已被移动或删除。你的对话和学习记录不受影响。",
-  "Back to home": "返回主页"
+  "Back to home": "返回主页",
+  "Pasted text": "粘贴的文字",
+  "This text is too long for the input box, so all of it was attached as a file.": "这段文字太长，输入框放不下，已经完整地作为文件附上了。",
+  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "这个输入框放不下全部内容，粘贴的文字最后 {{cut}} 个字没有放进来。"
 }

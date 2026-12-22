@@ -22,7 +22,12 @@ import {
   formatBytes,
   isSvgFilename,
 } from "@/lib/doc-attachments";
+import {
+  COMPOSER_MAX_CHARS,
+  overlongPasteAsFile,
+} from "@/features/chat/controllers/pending-attachments";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
+import { notify } from "@/lib/notifications";
 import {
   extractBase64FromDataUrl,
   readFileAsDataUrl,
@@ -247,11 +252,12 @@ export const PartnerComposer = memo(function PartnerComposer({
 
   const addFiles = useCallback(
     async (files: File[]) => {
-      if (disabled) return;
+      if (disabled) return 0;
       const accepted = filterFiles(files);
-      if (!accepted.length) return;
+      if (!accepted.length) return 0;
       const next = await Promise.all(accepted.map(fileToAttachment));
       setAttachments((prev) => [...prev, ...next]);
+      return accepted.length;
     },
     [disabled, fileToAttachment, filterFiles],
   );
@@ -328,11 +334,28 @@ export const PartnerComposer = memo(function PartnerComposer({
         .filter((item) => item.kind === "file")
         .map((item) => item.getAsFile())
         .filter((file): file is File => file !== null);
+      const longText = files.length
+        ? null
+        : overlongPasteAsFile(
+            event.currentTarget,
+            event.clipboardData.getData("text/plain"),
+            t("Pasted text"),
+            attachments.map((item) => item.filename),
+          );
+      if (longText) files.push(longText);
       if (!files.length) return;
       event.preventDefault();
-      await addFiles(files);
+      const added = await addFiles(files);
+      if (longText && added) {
+        notify(
+          t(
+            "This text is too long for the input box, so all of it was attached as a file.",
+          ),
+          { tone: "info" },
+        );
+      }
     },
-    [addFiles],
+    [addFiles, attachments, t],
   );
 
   const handleDragEnter = useCallback(
@@ -474,7 +497,7 @@ export const PartnerComposer = memo(function PartnerComposer({
         onCompositionEnd={onCompositionEnd}
         placeholder={placeholder ?? t("Type a message...")}
         rows={1}
-        maxLength={32000}
+        maxLength={COMPOSER_MAX_CHARS}
         disabled={disabled || streaming}
         className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-relaxed text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] disabled:opacity-50"
       />
