@@ -500,6 +500,9 @@ type Action =
       type: "STREAM_START";
       key: string;
       startedAt: number;
+      /** The mode this turn runs in. "Quiz me on this page" runs a quiz while
+       *  the composer stays in chat, and the reply is drawn by its own mode. */
+      capability: string;
       /** The question a regenerated reply answers (not the flat tail). */
       replyParent?: number | null;
     }
@@ -1056,7 +1059,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
                 events: [],
                 // Include connection and provider latency before the first frame (#1435).
                 trace: { started_at: action.startedAt },
-                capability: session.activeCapability || "",
+                capability: action.capability,
                 parentMessageId: replyParent,
               },
             ],
@@ -1100,7 +1103,8 @@ function reducer(state: ProviderState, action: Action): ProviderState {
           content: "",
           rawContent: "",
           events: [],
-          capability: session.activeCapability || "",
+          // The question knows the mode of its turn; the composer may differ.
+          capability: last?.capability ?? session.activeCapability ?? "",
           parentMessageId: last?.id ?? null,
         });
         last = msgs[msgs.length - 1];
@@ -1131,7 +1135,7 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       // alone, so it reuses the display string as-is. Re-deriving it here was
       // running the Chinese emphasis repair over the whole reply for events
       // that could not have changed a character of it.
-      const capability = last?.capability || session.activeCapability || "";
+      const capability = last?.capability ?? session.activeCapability ?? "";
       msgs[msgs.length - 1] = {
         ...(last || { role: "assistant", content: "" }),
         content,
@@ -3984,7 +3988,12 @@ export function ChatStateAdapterProvider({
           failedSubmissionId: submissionId,
         });
       }
-      dispatch({ type: "STREAM_START", key, startedAt: Date.now() / 1000 });
+      dispatch({
+        type: "STREAM_START",
+        key,
+        startedAt: Date.now() / 1000,
+        capability: effectiveCapability ?? "",
+      });
       const {
         _persist_user_message: legacyPersistUserMessage,
         _course_id: _legacyCourseId,
@@ -4343,6 +4352,10 @@ export function ChatStateAdapterProvider({
       type: "STREAM_START",
       key,
       startedAt: Date.now() / 1000,
+      capability:
+        (target.answer?.capability || target.question.capability) ??
+        session.activeCapability ??
+        "",
       replyParent: question,
     });
     void sendThroughRunner(key, {

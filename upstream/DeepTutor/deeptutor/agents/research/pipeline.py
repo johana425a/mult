@@ -816,8 +816,9 @@ class ResearchPipeline:
             metadata=merge_trace_metadata(meta, {"trace_kind": "error"}),
         )
         prefix = self._t("system.warning_prefix", default="⚠ ")
+        # A paragraph of its own: the outline or a part may stand before it.
         await stream.content(
-            f"{prefix}{exc}",
+            f"\n\n{prefix}{exc}",
             source=SOURCE,
             stage="reporting",
             metadata=merge_trace_metadata(meta, {"trace_kind": "llm_output"}),

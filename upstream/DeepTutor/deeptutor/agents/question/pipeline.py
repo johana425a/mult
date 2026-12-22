@@ -2120,8 +2120,9 @@ class QuestionPipeline:
             metadata=merge_trace_metadata(meta, {"trace_kind": "error"}),
         )
         prefix = "⚠️ " if self.language == "zh" else "⚠ "
+        # A paragraph of its own: the exploration may have written before it.
         await stream.content(
-            f"{prefix}{message}",
+            f"\n\n{prefix}{message}",
             source=SOURCE,
             stage=STAGE_QUIZZING,
             metadata=merge_trace_metadata(meta, {"trace_kind": "llm_output"}),
