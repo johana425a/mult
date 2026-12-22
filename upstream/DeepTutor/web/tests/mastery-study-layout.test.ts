@@ -44,3 +44,15 @@ test("only a chapter summary the learner finished is put away for good", () => {
 
   assert.match(study, /if \(action === "continue"\) ackSummary\(\);\s+else setSummaryAck\(true\);/);
 });
+
+test("the summary and review buttons ask the tutor for what they promise", () => {
+  // The server only moves the course; without a message the learner pressed
+  // "next module" or "3 more questions" and nothing happened. A stored prompt
+  // does not help here: only the ordinary chat page reads it.
+  const study = source("components/space/learning/MasteryStudy.tsx");
+
+  assert.match(study, /if \(action === "continue"\) submit\(t\("Let's start the next module\."\)\);/);
+  assert.match(study, /if \(action === "review"\)\s+submit\(t\("Let's go over my weak points in this module/);
+  assert.match(study, /submit\(t\("Give me 3 more practice questions\."\)\)/);
+  assert.doesNotMatch(study, /setPendingPrompt\(t\(/);
+});

@@ -273,38 +273,6 @@ export function MasteryStudy({
   }, [pathId, topic?.module_summary?.module_id]);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryError, setSummaryError] = useState("");
-  const runSummaryAction = useCallback(
-    async (action: "continue" | "review" | "done") => {
-      const moduleId = topic?.module_summary?.module_id || "";
-      if (!moduleId) return;
-      setSummaryBusy(true);
-      setSummaryError("");
-      const workspaceId =
-        typeof window === "undefined"
-          ? ""
-          : new URLSearchParams(window.location.search).get("dt_workspace") || "";
-      try {
-        await moduleSummaryAction(
-          pathId,
-          {
-            action,
-            module_id: moduleId,
-            session_id: state.sessionId || undefined,
-          },
-          workspaceId,
-        );
-        // Only a finished choice is remembered. After a review or a break the
-        // module is still waiting for "continue", so the card has to come back.
-        if (action === "continue") ackSummary();
-        else setSummaryAck(true);
-      } catch (error) {
-        setSummaryError(learnerErrorText(error, "summary_action", i18n?.language));
-      } finally {
-        setSummaryBusy(false);
-      }
-    },
-    [ackSummary, i18n?.language, pathId, state.sessionId, topic?.module_summary?.module_id],
-  );
   const [showSaveModal, setShowSaveModal] = useState(false);
   const sessionActivity = buildSessionActivity(state.messages);
   /* ── Transcript scrolling ────────────────────────────────────────────
@@ -557,6 +525,43 @@ export function MasteryStudy({
       return true;
     },
     [sendMessage, sessionError, sessionLoading, state.isStreaming],
+  );
+  const runSummaryAction = useCallback(
+    async (action: "continue" | "review" | "done") => {
+      const moduleId = topic?.module_summary?.module_id || "";
+      if (!moduleId) return;
+      setSummaryBusy(true);
+      setSummaryError("");
+      const workspaceId =
+        typeof window === "undefined"
+          ? ""
+          : new URLSearchParams(window.location.search).get("dt_workspace") || "";
+      try {
+        await moduleSummaryAction(
+          pathId,
+          {
+            action,
+            module_id: moduleId,
+            session_id: state.sessionId || undefined,
+          },
+          workspaceId,
+        );
+        // Only a finished choice is remembered. After a review or a break the
+        // module is still waiting for "continue", so the card has to come back.
+        if (action === "continue") ackSummary();
+        else setSummaryAck(true);
+        // The request above only moves the course. Without a question to the
+        // tutor the learner would press the button and see nothing happen.
+        if (action === "continue") submit(t("Let's start the next module."));
+        if (action === "review")
+          submit(t("Let's go over my weak points in this module, starting with a question."));
+      } catch (error) {
+        setSummaryError(learnerErrorText(error, "summary_action", i18n?.language));
+      } finally {
+        setSummaryBusy(false);
+      }
+    },
+    [ackSummary, i18n?.language, pathId, state.sessionId, submit, t, topic?.module_summary?.module_id],
   );
 
   // Answering a question card starts the next turn: posing the question ended
@@ -885,8 +890,7 @@ export function MasteryStudy({
               type="button"
               className="rounded-lg bg-[var(--primary)] px-3 py-2 text-[12px] text-[var(--primary-foreground)]"
               onClick={() => {
-                ackReview();
-                setPendingPrompt(t("Give me 3 more practice questions."));
+                if (submit(t("Give me 3 more practice questions."))) ackReview();
               }}
             >
               {t("guidedLearning.reviewComplete.practice")}
