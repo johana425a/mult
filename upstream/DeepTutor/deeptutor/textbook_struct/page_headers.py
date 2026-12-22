@@ -26,20 +26,31 @@ def _block_text(block: dict) -> str:
 
 #: Running-header variants that embed the chapter token mid-text — some
 #: publishers print the chapter name in the running *header* (embedded
-#: mid-text, e.g. “Sets Chapter 1”, “Vectors and Geometry Chapter 6”), often without a
-#: leading chapter label; others print it in the footer. Header variants are extracted
-#: and normalized to the canonical “Chapter N Title” shape so the level filter and
+#: mid-text, e.g. “集合第1章”, “空间向量与立体几何 第6章”), often without a
+#: leading “第”; others print it in the footer. Header variants are extracted
+#: and normalized to the canonical “第N章 章名” shape so the level filter and
 #: dedupe see the same vocabulary the footer path produces.
-HEADER_CHAPTER_RE = re.compile(r"^(?P<pre>.{0,20}?)\s*(?P<unit>Lesson|Chapter|Section|Unit)\s*(?P<num>\d+)\s*(?P<post>.{0,30}?)\s*$", re.I)
+HEADER_CHAPTER_RE = re.compile(
+    r"^(?P<pre>.{0,20}?)\s*第\s*(?P<num>[一二三四五六七八九十百\d]+)\s*"
+    r"(?P<unit>[课章节单元])\s*(?P<post>.{0,30}?)\s*$"
+)
+ENGLISH_HEADER_CHAPTER_RE = re.compile(
+    r"^(?P<pre>.{0,20}?)\s*\b(?P<unit>Lesson|Chapter|Section|Unit)\s*(?P<num>\d+)\s*"
+    r"(?P<post>.{0,30}?)\s*$",
+    re.IGNORECASE,
+)
 
 
 def normalize_header_chapter(text: str) -> str | None:
-    """Normalize a mid-text chapter header to “Unit N Title” (None = no match)."""
+    """Normalize a mid-text chapter header to “第N单元 章名” (None = no match)."""
     m = HEADER_CHAPTER_RE.match(text)
-    if not m:
+    if m:
+        token = f"第{m.group('num')}{m.group('unit')}"
+    elif m := ENGLISH_HEADER_CHAPTER_RE.match(text):
+        token = f"{m.group('unit').title()} {m.group('num')}"
+    else:
         return None
     name = (m.group("pre") or m.group("post") or "").strip()
-    token = f"{m.group('unit').title()} {m.group('num')}"
     return f"{token} {name}" if name else token
 
 

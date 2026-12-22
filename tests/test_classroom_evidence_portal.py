@@ -61,6 +61,16 @@ class ClassroomEvidencePortalTests(unittest.TestCase):
         return self.client.post('/api/harness/internal/classroom-evidence', json=body,
                                 headers=self.headers if headers is None else headers)
 
+    def test_the_workbench_gets_the_learner_instructions(self):
+        """ADR 0031: one owner in Python; the TypeScript side only forwards the messages."""
+        url = '/api/harness/internal/learner-requirements'
+        body = {'messages': ['以后不要用表格', '什么是 Km？']}
+        response = self.client.post(url, json=body, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('1. 以后不要用表格', response.json()['block'])
+        self.assertEqual(self.client.post(url, json={'messages': ['什么是 Km？']}, headers=self.headers).json(), {'block': ''})
+        self.assertIn(self.client.post(url, json=body, headers={}).status_code, (401, 403))
+
     def test_a_lesson_made_for_an_objective_links_its_answers_to_it(self):
         self.lesson(mastery_path_id='cell', objective_id='atp', objective_name='ATP synthase', objective_workspace_id='ws_848')
         response = self.post({'classroom_id': 'room_1', 'answers': [answer()]})

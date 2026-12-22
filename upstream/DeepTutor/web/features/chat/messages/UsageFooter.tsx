@@ -132,6 +132,7 @@ export function UsageFooter({ turn, session }: { turn: UsageSummary; session: Us
             className="fixed z-[100] w-[272px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs text-[var(--foreground)] shadow-lg outline-none"
           >
             <div
+              data-slide="fill"
               className="mb-3 flex items-center gap-1"
               role="group"
               aria-label={t('Statistics scope')}

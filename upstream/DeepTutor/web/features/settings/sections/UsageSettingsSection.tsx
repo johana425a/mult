@@ -10,7 +10,7 @@ import UsageActivity from '../components/UsageActivity'
 import { interfaceLocale } from '@/lib/datetime'
 
 export default function UsageSettingsSection() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const router = useRouter()
   const search = useSearchParams()
   const currentYear = new Date().getFullYear()
@@ -49,13 +49,12 @@ export default function UsageSettingsSection() {
   const stats = visible?.totals
   const models = visible?.models.filter(model => model.model) ?? []
   const historical = visible?.models.filter(model => !model.model) ?? []
-  const zh = i18n.language.startsWith('zh')
   const errorMessage = snapshot?.error === 'timezone_data_unavailable'
-    ? (zh ? 'The app is missing time-zone data. Repair the app runtime and retry.' : 'The app is missing time-zone data. Repair the app runtime and retry.')
+    ? t('The app is missing time-zone data. Repair the app runtime and retry.')
     : snapshot?.error === 'invalid_timezone'
-      ? (zh ? 'The current time zone is not recognized. Check the system time zone and retry.' : 'The current time zone is not recognized. Check the system time zone and retry.')
+      ? t('The current time zone is not recognized. Check the system time zone and retry.')
       : snapshot?.error === 'authentication_required'
-        ? (zh ? 'Sign in again to view usage statistics.' : 'Sign in again to view usage statistics.')
+        ? t('Sign in again to view usage statistics.')
         : t('Unable to load usage statistics.')
   const knownTotals = visible && (visible.tracked_turns > 0 || visible.turns === 0)
   return (
@@ -91,7 +90,7 @@ export default function UsageSettingsSection() {
             onClick={() => changeYear(currentYear)}
             className="rounded-md border-l border-[var(--border)] px-2 py-1.5 text-xs hover:bg-[var(--muted)] disabled:opacity-40"
           >
-            {zh ? 'Back to this year' : 'Back to this year'}
+            {t('Back to this year')}
           </button>
         </div>
         <button
@@ -105,9 +104,7 @@ export default function UsageSettingsSection() {
         </button>
       </div>
       <p className="mb-5 text-xs text-[var(--muted-foreground)]">
-        {zh
-          ? '— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.'
-          : '— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.'}
+        {t('— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.')}
       </p>
       {error && (
         <div
@@ -132,7 +129,7 @@ export default function UsageSettingsSection() {
       {visible && (
         <div className="space-y-6" aria-busy={loading}>
           {error && <p className="text-xs text-[var(--muted-foreground)]">
-            {zh ? 'Showing the last successfully loaded data.' : 'Showing the last successfully loaded data.'}
+            {t('Showing the last successfully loaded data.')}
           </p>}
           <dl className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
             {[
@@ -148,9 +145,7 @@ export default function UsageSettingsSection() {
             ))}
           </dl>
           {(stats?.estimated_calls ?? 0) > 0 && <p className="text-xs text-[var(--muted-foreground)]">
-            {zh
-              ? `Totals include estimates for ${n(stats?.estimated_calls)} calls. Estimated amounts are approximate.`
-              : `Totals include estimates for ${n(stats?.estimated_calls)} calls. Estimated amounts are approximate.`}
+            {t('Totals include estimates for {{calls}} calls. Estimated amounts are approximate.', { calls: n(stats?.estimated_calls) })}
           </p>}
           <UsageActivity
             key={year}
@@ -207,7 +202,7 @@ export default function UsageSettingsSection() {
                           <span className="block">{model.model}</span>
                           {model.estimated_calls > 0 && (
                             <span className="mt-1 block text-[10px] font-normal text-[var(--muted-foreground)]">
-                              {zh ? `${n(model.estimated_calls)} estimated calls` : `${n(model.estimated_calls)} estimated calls`}
+                              {t('{{calls}} estimated calls', { calls: n(model.estimated_calls) })}
                             </span>
                           )}
                           {model.provider && (

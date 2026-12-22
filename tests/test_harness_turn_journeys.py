@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import importlib
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -448,6 +449,18 @@ class PlainAnswerJourneys(JourneyCase):
         await self.run_turn(Host(round_one))
         self.assertEqual(self.stream.of('tool_call'), [])
         self.assertEqual(self.stream.shown(), 'Done.')
+
+    async def test_a_shortened_copy_of_an_old_result_is_no_new_step(self):
+        # The Host shortens old results to save space. The copy names no tool.
+        async def round_one(kw):
+            kw['on_task'](task('t1', status='running'))
+            await tool(kw, 'grep', 'c1', 4)
+            await kw['on_event']({'type': 'tool/result', 'call_id': 'c1', 'text': 'head [...] tail', 'seq': 9})
+            await say(kw, 's1', 'Done.')
+            return task('t1', 'Done.')
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual([r[2]['tool_name'] for r in self.stream.of('tool_result')], ['grep'])
 
 
 # ---------------------------------------------------------------------------
@@ -992,6 +1005,27 @@ class QuestionJourneys(JourneyCase):
 
         self.assertEqual(await self.ask(waiter), {'answers': [{'id': 'level', 'selected': ['Exam']}]})
         self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+
+    async def test_the_card_is_the_only_row_of_a_question(self):
+        async def waiter():
+            return {'answers': [{'questionId': 'level', 'text': 'Exam'}]}
+
+        async def round_one(kw):
+            asked = {'tool_name': 'ask_user_question', 'call_id': 'c1', 'call_seq': 3}
+            await kw['on_event']({'type': 'tool/call', **asked, 'arguments': self.QUESTION})
+            await kw['on_question'](self.QUESTION)
+            await kw['on_event']({'type': 'tool/result', **asked, 'text': 'Exam'})
+            await tool(kw, 'read', 'c2', 5)
+            await say(kw, 's1', 'Thanks.')
+            return task('t1', 'Thanks.')
+
+        await self.run_turn(Host(round_one), context=make_context('en', waiter=waiter))
+        self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+        rows = [event for kind in ('tool_call', 'tool_result') for event in self.stream.of(kind)]
+        self.assertEqual([event[1] for event in rows], ['read', 'read'])
+        policy = (Path(turns.__file__).parent / 'harness/permission_policy.mjs').read_text(encoding='utf-8')
+        named = re.search(r'MODEL_QUESTION_TOOLS = Object\.freeze\(new Set\(\[(.*?)\]\)\)', policy)[1]
+        self.assertEqual({name.strip(" '") for name in named.split(',')}, turns._QUESTION_TOOLS)
 
     async def test_typed_answer_is_free_text(self):
         async def waiter():
@@ -1631,6 +1665,18 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), self.CLAIM)
         self.assertEqual(len(self.host.calls), 1)
 
+    async def test_a_true_report_of_a_tool_is_never_withdrawn(self):
+        # Reported by the acceptance run: each of these was sent back although the tool had run.
+        for name, answer in (('read', '工具返回了：第 1 行是 Km。'),
+                             ('write', '我调用了 write 工具，已经把笔记保存到 笔记.md。'),
+                             ('todo_write', '已调用工具更新了待办。')):
+            with self.subTest(tool=name):
+                await self.run_turn(Host(self.round('t1', answer, name)), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), answer)
+                self.assertEqual(len(self.host.calls), 1)
+                await self.run_turn(Host(self.round('t1', answer), self.round('t2', '还没有做。')), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), '还没有做。', 'the same words without the call are withdrawn')
+
     async def test_a_requested_lookup_cannot_be_skipped(self):
         host = Host(self.round('t1', 'Version 3.'), self.round('t2', 'Version 4.', 'web_fetch'))
         await self.run_turn(host, context=make_context(message='Search the web for the latest version.'))
@@ -1663,7 +1709,7 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), labelled)
 
     async def test_a_teaching_tool_counts_only_when_it_succeeded(self):
-        for succeeded, expected in ((('read_source',), {'any', 'material'}), ((), set())):
+        for succeeded, expected in ((('read_source',), {'any', 'material', 'tool'}), ((), set())):
             with self.subTest(succeeded=succeeded):
                 pipeline = Pipeline()
                 dispatch = pipeline._dispatch_tool_calls
@@ -1696,6 +1742,104 @@ class EvidenceJourneys(JourneyCase):
                                 context=make_context('zh'))
             self.assertEqual(len(self.host.calls), 2)
 
+
+
+class LearnerRequirementJourneys(JourneyCase):
+    TABLE = '| 抑制 | Km |\n| --- | --- |\n| 竞争性 | 升高 |'
+    PROSE = '竞争性抑制使 Km 升高。'
+    BAN = '以后不要用表格'
+
+    def asked(self, message='比较两种抑制', **metadata):
+        return make_context('zh', message=message, metadata={'_learner_messages': [self.BAN, '什么是 Km？'], **metadata})
+
+    def round(self, task_id, text):
+        async def script(kw):
+            await say(kw, task_id + '-s', text)
+            return task(task_id, text)
+        return script
+
+    async def test_an_answer_against_an_earlier_wish_is_rewritten_once(self):
+        host = Host(self.round('t1', self.TABLE), self.round('t2', self.PROSE))
+        outcome = await self.run_turn(host, context=self.asked())
+        self.assertEqual(host.calls[1]['text'], turns.learner_requirements.correction_prompt([self.BAN], 'zh'))
+        self.assertEqual(outcome.final_text, self.PROSE)
+        self.assertEqual(self.stream.shown(), self.PROSE, 'the answer with the table is retracted')
+
+    async def test_a_second_miss_ends_the_turn_calmly(self):
+        host = Host(self.round('t1', self.TABLE), self.round('t2', self.TABLE))
+        outcome = await self.run_turn(host, context=self.asked())
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+        self.assertEqual(len(host.calls), 2, 'never a third model round')
+
+    async def test_a_failed_rewrite_keeps_an_answer_on_screen(self):
+        async def broken(kw):
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), broken), context=self.asked())
+        self.assertTrue(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+
+    async def test_an_unusable_rewrite_keeps_the_first_answer(self):
+        async def failed(kw):
+            await say(kw, 't2-s', '竞争')
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        async def not_started(kw):
+            raise RuntimeError('HOST_GONE')
+
+        claim = '以上内容已核实。\n\n' + self.TABLE
+        labelled = claim + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
+        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed), ('not started', not_started)):
+            for first, expected in ((self.TABLE, self.TABLE), (claim, labelled)):
+                with self.subTest(second=name, first=first):
+                    outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked())
+                    self.assertEqual((outcome.completed, outcome.final_text), (True, expected))
+                    self.assertEqual(self.stream.shown(), expected)
+
+    async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
+        async def stopped(kw):
+            return task('t2', status='cancelled')
+
+        async def torn_down(kw):
+            raise asyncio.CancelledError
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), stopped), context=self.asked())
+        self.assertFalse(outcome.completed)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+        with self.assertRaises(asyncio.CancelledError):
+            await self.run_turn(Host(self.round('t1', self.TABLE), torn_down), context=self.asked())
+        self.assertEqual(self.stream.shown(), self.TABLE)
+
+    async def test_the_rewrite_replaces_the_answer_even_when_it_was_never_streamed(self):
+        async def silent(kw):
+            return task('t2', self.PROSE)
+
+        await self.run_turn(Host(self.round('t1', self.TABLE), silent), context=self.asked())
+        self.assertEqual(self.stream.shown(), self.PROSE)
+
+    async def test_a_newer_request_a_condition_or_a_lesson_is_never_rewritten(self):
+        for context in (self.asked('把上面的内容总结成表格'), self.asked('再来一张对比表'), self.asked('请列表比较两种抑制'),
+                        self.asked('我不是说了要表格吗'), self.asked(mastery_mode=True),
+                        make_context('zh', message='比较两种抑制', metadata={'_learner_messages': ['以后不要用表格，除非是对比题']})):
+            with self.subTest(message=context.user_message):
+                host = Host(self.round('t1', self.TABLE))
+                outcome = await self.run_turn(host, context=context)
+                self.assertEqual((len(host.calls), outcome.final_text), (1, self.TABLE))
+
+    async def test_an_answer_that_follows_the_wish_or_a_newer_one_costs_nothing(self):
+        for message, answer in (('比较两种抑制', self.PROSE), ('用表格比较两种抑制', self.TABLE)):
+            with self.subTest(message=message):
+                host = Host(self.round('t1', answer))
+                await self.run_turn(host, context=self.asked(message))
+                self.assertEqual(self.stream.shown(), answer)
+
+    async def test_a_missing_lookup_and_a_missed_wish_share_one_rewrite(self):
+        host = Host(self.round('t1', '以上内容已核实。\n\n' + self.TABLE), self.round('t2', self.PROSE))
+        await self.run_turn(host, context=self.asked())
+        self.assertIn(self.BAN, host.calls[1]['text'])
+        self.assertIn(turns.evidence_guard.correction_prompt('any', 'zh'), host.calls[1]['text'])
+        self.assertEqual(self.stream.shown(), self.PROSE)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

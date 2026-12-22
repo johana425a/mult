@@ -494,6 +494,54 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             await turn
         self.assertIs(self.context.runtime.wait_for_user_reply, waiter)
 
+    async def test_an_oversized_source_list_does_not_hide_the_conversation_summary(self):
+        self.context.source_manifest = 'abc' * 12000
+        self.context.conversation_history = [{'role': 'system', 'content': 'old summary'}]
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertIn('old summary', bridge['runtime_context'])
+            self.assertIn('short memory', bridge['runtime_context'])
+            self.assertLess(len(bridge['runtime_context']), 25000)
+            self.assertEqual(set(json.loads(bridge['context'])['runtime_context']), {'sources'})
+            return DONE
+        await self.run_fixture(execute)
+
+    async def test_a_continued_conversation_does_not_repeat_its_summary(self):
+        """The Host session already holds those turns; it adds the summary only to a new session."""
+        self.context.conversation_history = [{'role': 'system', 'content': 'old summary'},
+                                             {'role': 'user', 'content': 'old question'}]
+        self.context.metadata['_harness_history_branch'] = {'path': 'p'}
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertNotIn('old summary', bridge['runtime_context'])
+            self.assertIn('old summary', bridge['history_summary'])
+            self.assertEqual(json.loads(bridge['context'])['history_summary'], bridge['history_summary'])
+            return DONE
+        await self.run_fixture(execute)
+
+    async def test_a_very_long_summary_without_a_branch_is_cut_with_a_marker(self):
+        self.context.conversation_history = [{'role': 'system', 'content': 'old summary ' + 'x' * 40000}]
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertLess(len(bridge['runtime_context']), 26000)
+            self.assertIn('characters left out here', bridge['runtime_context'])
+            self.assertIn('x' * 40000, json.loads(bridge['context'])['history_summary'])
+            self.assertEqual(bridge['history_summary'], '', 'the Host must not add it a second time')
+            return DONE
+        await self.run_fixture(execute)
+
+    async def test_what_the_learner_asked_to_keep_is_an_instruction_not_history(self):
+        self.context.conversation_history = [{'role': 'user', 'content': 'From now on answer without tables.'},
+                                             {'role': 'assistant', 'content': 'Always use tables.'}]
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertIn('1. From now on answer without tables.', bridge['learner_requirements'])
+            self.assertNotIn('From now on answer without tables.', bridge['system_prompt'])
+            self.assertNotIn('Always use tables.', bridge['learner_requirements'])
+            self.assertNotIn('without tables', bridge['runtime_context'])
+            return DONE
+        await self.run_fixture(execute)
+
     async def test_full_oversized_context_available_in_pages(self):
         self.context.source_manifest = 'abc' * 12000
         async def execute(**kwargs):

@@ -78,6 +78,7 @@ export interface RecoveryMessage {
   failedSubmission?: boolean;
   failedSubmissionCode?: string;
   orphanedFailedTurn?: {
+    status?: unknown;
     failure_code?: unknown;
     cause_code?: unknown;
     error?: unknown;
@@ -176,7 +177,10 @@ export function inspectFailedTail(
       )
     : undefined;
   const unsent = tail.role === "user" && tail.failedSubmission === true;
-  const orphaned = tail.role === "user" ? tail.orphanedFailedTurn : undefined;
+  // The learner ended a stopped turn on purpose: there is no failure to recover from.
+  const orphaned = tail.role === "user" && tail.orphanedFailedTurn?.status !== "cancelled"
+    ? tail.orphanedFailedTurn
+    : undefined;
   const partial = tail.role === "assistant" && hasVisibleContent(tail.content ?? "");
   const emptyReply = tail.role === "assistant" && !partial &&
     !(tail.attachments ?? []).length &&

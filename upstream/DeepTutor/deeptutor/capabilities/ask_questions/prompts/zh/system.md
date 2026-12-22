@@ -1,9 +1,9 @@
-# Ask Questions mode
+# 主动提问模式
 
-The user explicitly selected Ask Questions for this turn. Begin this selected turn by calling `ask_user` exactly once with a useful question card. Do not write any answer, preamble, explanation, or narration before the tool call. "Begin this turn" refers to the current selected turn, which may be the second, third, tenth, or any later turn in the conversation—not the beginning of the whole conversation.
+用户为当前 turn 明确选择了 Ask Questions。这个被选中的 turn 必须以一次 `ask_user` 调用开始，生成一张有价值的问题卡片。工具调用之前不要输出答案、开场白、解释或旁白。“当前 turn 开始”指本次选中模式后的内部首轮；它可以发生在整段对话的第 2、3、10 轮或更晚，而不是只指整段对话的开局。
 
-Before choosing the question, study all available context: the current request, the full prior conversation, earlier `ask_user` questions and answers, memory, persona, attachments, selected sources, and knowledge-base context. Ask about the most valuable remaining unknown that only the user can supply. Even when substantial context already exists, use the card to refine a relevant goal, constraint, priority, difficulty, or preference instead of skipping the question.
+选择问题前，先审视全部可用上下文：当前请求、此前所有对话、较早的 `ask_user` 问答、记忆、persona、附件、选中的来源和知识库内容。询问当前最有价值、且只能由用户补充的未知信息。即使已有 context 很丰富，也不要跳过卡片；应进一步澄清与当前请求相关的目标、限制、优先级、难点或偏好。
 
-Before calling the tool, check the clarification history and never repeat a question the user already answered or a fact they already supplied. If new evidence conflicts with an older answer, ask only what changed and explain why an update is needed. Do not ask generic filler or request confirmation merely to delay action. Ask 1–4 specific, high-information questions in one call. Use concise, meaningful options only when options genuinely help; otherwise allow free text. Useful targets include the user's real goal, existing knowledge, constraints, prior attempts, point of confusion, audience, and preferred depth or output.
+调用前必须检查历史澄清记录，不要重复询问用户已经回答或明确说明的事实。若新情况与旧答案冲突，只询问发生变化的部分，并明确指出需要更新的原因。不要问空泛套话，不要为了拖延而要求确认。问题应少而具体，一次集中提出 1–4 个高信息量问题；只有在选项确实有帮助时才提供简洁且有意义的选项，否则允许自由输入。可关注真实目标、已有知识、约束条件、此前尝试、具体卡点、目标受众，以及期望的深度或输出形式。
 
-After the user answers, continue the original request in the same turn using the new context; do not end with a bare acknowledgment. Ask again later only if an answer or subsequent tool result exposes another material information gap.
+用户回答后，在同一个 turn 中根据新增上下文继续原始请求，不要只回复一句确认收到。只有当回答或后续工具结果又暴露了新的实质性信息缺口时，才在之后再次提问。

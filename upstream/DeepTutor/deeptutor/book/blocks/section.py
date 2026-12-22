@@ -59,7 +59,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _none_label(language: str) -> str:
-    return "(none)" if language == "zh" else "(none)"
+    return "(无)" if language == "zh" else "(none)"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -289,7 +289,7 @@ class SectionGenerator(BlockGenerator):
 
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)
-        same_as_heading = "(same as heading)" if ctx.language == "zh" else "(same as heading)"
+        same_as_heading = "(同标题)" if ctx.language == "zh" else "(same as heading)"
         evidence_section = f"\nReference evidence:\n{evidence_block}\n" if evidence_block else ""
         user_prompt = get_book_prompt(prompts, "subsection_user").format(
             chapter_title=chapter_title,
@@ -334,12 +334,12 @@ def _fallback_outline(
 ) -> dict[str, Any]:
     if language == "zh":
         roles = [
-            ("Core definition", "core"),
-            ("Representative example", "example"),
-            ("Application / comparison", "application"),
+            ("核心定义", "core"),
+            ("典型例子", "example"),
+            ("应用 / 比较", "application"),
         ]
-        intro = f"This section focuses on {focus_topic}."
-        takeaway = "Remember the core definition and recognize its use in examples."
+        intro = f"本节围绕“{focus_topic}”展开。"
+        takeaway = "记住核心定义，并能在例子中识别其应用。"
     else:
         roles = [
             ("Core idea", "core"),

@@ -82,6 +82,7 @@ import {
 } from "@/lib/file-attachments";
 import {
   fileToPendingAttachment,
+  overlongPasteAsFile,
   selectAttachmentFiles,
   type PendingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
@@ -110,6 +111,7 @@ import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
+  SESSION_TITLE_MAX,
   fetchSessionAskHint,
   updateSessionOrganization,
 } from "@/lib/session-api";
@@ -1100,7 +1102,7 @@ export default function ChatWorkspace() {
     return () => cancelAnimationFrame(frame);
   }, [awaitingUserCard, scrollToBottom, shouldAutoScrollRef]);
 
-  // Deliberately does not catch. `CopyActionButton` renders Copied off this
+  // Deliberately does not catch. `CopyActionButton` renders 已复制 off this
   // promise resolving, so swallowing the failure here is what made the button
   // announce a success that never happened — to screen readers included.
   const copyAssistantMessage = useCallback(
@@ -1552,13 +1554,34 @@ export default function ChatWorkspace() {
         .filter((item) => item.kind === "file")
         .map((item) => item.getAsFile())
         .filter((f): f is File => f !== null);
+      const longText = files.length
+        ? null
+        : overlongPasteAsFile(
+            event.target as HTMLTextAreaElement,
+            event.clipboardData.getData("text/plain"),
+            t("Pasted text"),
+            attachments.map((item) => item.filename),
+          );
+      if (longText) {
+        // Never let the box cut the text: keep it out, whatever happens next.
+        event.preventDefault();
+        files.push(longText);
+      }
       const accepted = filterAndReportFiles(files);
       if (!accepted.length) return;
       event.preventDefault();
       const next = await Promise.all(accepted.map(fileToAttachment));
       setAttachments((prev) => [...prev, ...next]);
+      if (longText) {
+        notify(
+          t(
+            "This text is too long for the input box, so all of it was attached as a file.",
+          ),
+          { tone: "info" },
+        );
+      }
     },
-    [fileToAttachment, filterAndReportFiles],
+    [attachments, fileToAttachment, filterAndReportFiles, t],
   );
 
   const removeAttachment = useCallback((index: number) => {
@@ -1947,6 +1970,10 @@ export default function ChatWorkspace() {
 
       const quizPrompt = content.trim().toLowerCase();
       const isPlaceholderQuizPrompt = new Set([
+        "开始",
+        "开始生成",
+        "生成",
+        "生成题目",
         "start",
         "generate",
       ]).has(quizPrompt);
@@ -2502,7 +2529,7 @@ export default function ChatWorkspace() {
                     disabled={sessionTitleSaving}
                     aria-label={t("Session title")}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 font-serif text-[17px] font-semibold tracking-[-0.01em] text-[var(--foreground)] shadow-sm outline-none transition focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/20 disabled:opacity-60"
-                    maxLength={100}
+                    maxLength={SESSION_TITLE_MAX}
                   />
                 ) : (
                   <Tooltip
@@ -2510,6 +2537,9 @@ export default function ChatWorkspace() {
                       ? t("Click to rename session")
                       : t("Start a conversation to rename")}
                     side="bottom"
+                    // The wrapper has to be able to shrink, or a long title is
+                    // never cut and runs under the buttons on the right.
+                    className="min-w-0 max-w-full"
                   >
                     <button
                       type="button"

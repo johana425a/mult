@@ -1,6 +1,7 @@
 # Install, check, start, probe, stop and uninstall a DeepSteam candidate on a clean runner.
 # Windows PowerShell 5.1 compatible; ASCII only (non-ASCII UI names are built from code points).
-# No model credentials exist here: chat is not exercised, only the installation lifecycle.
+# No model credentials exist here: chat is not exercised. feature_probe.py uses the other
+# features, and payload_trace.py checks that they open no file the build leaves out (ADR 0027).
 param(
     [Parameter(Mandatory = $true)][string]$Setup,
     [Parameter(Mandatory = $true)][string]$Work,
@@ -58,6 +59,13 @@ function Get-Http([string]$Url) {
 $python = Join-Path $InstallRoot 'runtime\python\python.exe'
 $ports = 3791, 3792, 3793, 3794, 3796, 8011
 $failed = $false
+
+function Invoke-Service([string]$Name, [string]$Label, [string[]]$Extra = @()) {
+    $script = Join-Path $InstallRoot "installer\$Name"
+    $code = Invoke-Logged 'powershell.exe' (@('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $InstallRoot) + $Extra) $Label 600
+    if ($code -ne 0) { throw "$Name exit $code" }
+}
+
 try {
     Step 'self-test' {
         $report = Join-Path $Work 'self-test.txt'
@@ -102,11 +110,13 @@ try {
         if (Test-Path $report) { Get-Content -LiteralPath $report -Raw | Write-Host }
         if ($code -ne 0) { throw "competition_self_check exit $code" }
     } -Continue
-    Step 'start' {
-        $script = Join-Path $InstallRoot 'installer\Start-DeepSteam.ps1'
-        $code = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $InstallRoot, '-NoBrowser') 'start' 600
-        if ($code -ne 0) { throw "Start-DeepSteam.ps1 -NoBrowser exit $code" }
+    Step 'trace-mark' {
+        $code = Invoke-Logged 'fsutil.exe' @('behavior', 'set', 'disablelastaccess', '0') 'last-access' 60
+        if ($code -ne 0) { throw "fsutil exit $code" }
+        $code = Invoke-Logged $python @('-I', '-B', (Join-Path $PSScriptRoot 'payload_trace.py'), 'mark', '--app', $InstallRoot) 'trace-mark' 600
+        if ($code -ne 0) { throw "payload_trace.py mark exit $code" }
     } -Continue
+    Step 'start' { Invoke-Service 'Start-DeepSteam.ps1' 'start' @('-NoBrowser') } -Continue
     Step 'health' {
         $checks = [ordered]@{
             'portal status'   = 'http://127.0.0.1:3791/api/status'
@@ -134,6 +144,17 @@ try {
         $listeners | ForEach-Object { Write-Host ("  listen {0}:{1} pid {2}" -f $_.LocalAddress, $_.LocalPort, $_.OwningProcess) }
         if (@($listeners | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count) { throw 'A service listens beyond loopback' }
         if ($bad.Count) { throw ('unhealthy: ' + ($bad -join ', ')) }
+    } -Continue
+    # A user stops and starts DeepSteam every day; the second start has warm file caches.
+    Step 'stop-again' { Invoke-Service 'Stop-DeepSteam.ps1' 'stop-again' } -Continue
+    Step 'start-again' { Invoke-Service 'Start-DeepSteam.ps1' 'start-again' @('-NoBrowser') } -Continue
+    Step 'features' {
+        $code = Invoke-Logged $python @('-I', '-B', (Join-Path $PSScriptRoot 'feature_probe.py'), '--app', $InstallRoot, '--work', (Join-Path $Work 'features')) 'features' 1500
+        if ($code -ne 0) { throw "feature_probe.py exit $code" }
+    } -Continue
+    Step 'trace-report' {
+        $code = Invoke-Logged $python @('-I', '-B', (Join-Path $PSScriptRoot 'payload_trace.py'), 'report', '--app', $InstallRoot, '--out', (Join-Path $Work 'opened-files.txt')) 'trace-report' 600
+        if ($code -ne 0) { throw "payload_trace.py report exit $code" }
     } -Continue
 } catch {
     $failed = $true

@@ -120,3 +120,10 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
 | 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
 | 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
+| 0027 | [使わない同梱ファイルをインストーラーから外す](adr-0027-unused-payload.md) |
+| 0028 | [実行時に読み込むパッケージをビルドで確かめる](adr-0028-runtime-packages.md) |
+| 0029 | [習得済みの判定には、学習者本人の証拠を必要とする](adr-0029-mastery-needs-real-evidence.md) |
+| 0031 | [学習者の指示を履歴から分けて届ける](adr-0031-learner-requirements.md) |
+| 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
+| 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
+| 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |

@@ -81,6 +81,7 @@ async function desktopFixture(options = {}) {
   const fakeFs = {
     existsSync: file => (file === path.join(root, 'scripts', 'desktop_runtime.py') && !options.noInstall) || (file === path.join(root, 'runtime', 'python', 'python.exe') && !options.noPython)
       || (options.asset !== undefined && file.endsWith('native-frontend.json'))
+      || (options.asset !== undefined && file.endsWith(path.join(options.distDir || '.next-contest-native', 'static')))
       || (options.marker !== undefined && file.endsWith('video-follow-cache-version')),
     readFileSync: file => {
       for (const [suffix, value] of files) if (file.endsWith(suffix)) return typeof value === 'function' ? value() : value;
@@ -410,6 +411,13 @@ test('dark startup markup remains accessible, indeterminate and motion respectfu
   assert.match(html, /--paper: #1c1814/); assert.match(html, /--panel: #241f1a/); assert.match(html, /--accent: #d97a48/);
   assert.match(html, /default-src 'none'; style-src 'unsafe-inline'/);
   assert.doesNotMatch(html.replaceAll('xmlns="http://www.w3.org/2000/svg"', ''), /<script|https?:\/\//);
+});
+
+test('startup mark turns as one rigid field and never regroups its dots', () => {
+  assert.match(html, /\.bloom \.field \{[^}]*ds-field-turn \d+s linear infinite/);
+  assert.match(html, /@keyframes ds-field-turn \{ to \{ rotate: 360deg; \} \}/);
+  // A rule or custom property on the single dots would change their pattern.
+  assert.doesNotMatch(html, /\.field circle|--k:|@property/);
 });
 
 test('preload distinguishes error phases and exposes no retry/log capability to model pages', domTest, async () => {

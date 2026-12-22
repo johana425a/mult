@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import MemoryRunPanel from "@/components/memory/MemoryRunPanel";
+import { useViewFade } from "@/shared/ui/useViewFade";
 
 const MarkdownRenderer = dynamic(
   () => import("@/components/common/MarkdownRenderer"),
@@ -210,6 +211,7 @@ export default function MemoryWorkbench({
     initialFocus || null,
   );
   const previewRef = useRef<HTMLDivElement | null>(null);
+  useViewFade(previewRef, editing ? "edit" : view);
 
   useEffect(() => {
     if (initialFocus) setPendingFocus(initialFocus);
@@ -385,6 +387,7 @@ export default function MemoryWorkbench({
             <ViewSwitch view={view} setView={setView} t={t} />
             {!editing ? (
               <button
+                data-anim="view"
                 type="button"
                 onClick={() => setEditing(true)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--muted)]"
@@ -393,7 +396,7 @@ export default function MemoryWorkbench({
                 {t("Edit raw")}
               </button>
             ) : (
-              <div className="flex items-center gap-2">
+              <div data-anim="view" className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {

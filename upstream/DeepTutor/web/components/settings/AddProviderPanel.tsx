@@ -121,7 +121,8 @@ export function AddProviderPanel({
       <div
         role="group"
         aria-label={t('settings.providerServices.filter')}
-        className="flex flex-wrap gap-1.5"
+        data-slide="fill"
+        className="flex flex-wrap gap-1.5 [--slide-bg:var(--foreground)] [--slide-radius:9999px]"
       >
         {FILTERS.map(item => (
           <button

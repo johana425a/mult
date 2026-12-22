@@ -223,6 +223,7 @@ export default function KbMarginNoteDevicesSection({
           <ul className="divide-y divide-[var(--border)] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--background)]">
             {devices.map((device) => (
               <li
+                data-anim="fold"
                 key={device.device_id}
                 className="flex items-center gap-3 px-3 py-2.5"
               >

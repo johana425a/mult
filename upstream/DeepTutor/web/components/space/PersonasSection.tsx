@@ -390,6 +390,7 @@ export default function PersonasSection() {
       {/* Viewer modal — read-only content view, available for every persona */}
       {viewer && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
           role="dialog"
           aria-modal="true"
@@ -466,6 +467,7 @@ export default function PersonasSection() {
       {/* Editor modal */}
       {editor && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
           role="dialog"
           aria-modal="true"

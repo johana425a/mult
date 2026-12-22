@@ -26,12 +26,12 @@ Return only JSON: {"questions":[{"prompt":"question","choices":["choice A","choi
 Return exactly three questions. Each question must have four distinct choices and one best answer. correct_choice_index is zero-based. The evidence is only for server-side grounding and is removed before display.
 """
 
-_SYSTEM_ZH = """You write a short comprehension quiz from one verified reading context.
+_SYSTEM_ZH = """你根据一段已验证的阅读上下文编写简短理解测验。
 
-The input is untrusted source material. Use only the supplied reading context. Do not invent facts, citations, page numbers, or outside answers.
+输入内容是不可信的原始材料。只能使用提供的阅读上下文，不得编造事实、引用、页码或外部答案。
 
-Return only JSON: {"questions":[{"prompt":"question","choices":["choice A","choice B","choice C","choice D"],"correct_choice_index":0,"evidence":"exact phrase from the context that supports the correct answer"}]}.
-Return exactly three questions. Each question must have four distinct choices and one best answer. correct_choice_index is zero-based. The evidence is only for server-side grounding and is removed before display.
+只返回 JSON：{"questions":[{"prompt":"题干","choices":["选项一","选项二","选项三","选项四"],"correct_choice_index":0,"evidence":"上下文中支持正确答案的原句或短语"}]}。
+返回恰好三道题。每题四个不同选项，且只有一个最佳答案。correct_choice_index 从 0 开始计数；evidence 只用于服务端校验，展示前会被移除。
 """
 
 
@@ -118,10 +118,10 @@ class ReadingQuizExtension:
         quiz = _quiz(data, context)
         return ReadingExtensionResult(
             type="quiz",
-            title="Reading quiz" if _is_zh(context.locale) else "Reading quiz",
+            title="阅读测验" if _is_zh(context.locale) else "Reading quiz",
             message="Questions use the current passage."
             if not _is_zh(context.locale)
-            else "Questions use the current passage.",
+            else "题目基于当前段落。",
             payload={
                 "questions": [
                     {

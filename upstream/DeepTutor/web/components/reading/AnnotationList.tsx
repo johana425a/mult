@@ -68,6 +68,7 @@ export function AnnotationList({
     <div className="flex h-full min-h-0 flex-col">
       <div
         role="tablist"
+        data-slide="fill"
         aria-label={t("Saved reading marks")}
         className="grid shrink-0 grid-cols-2 gap-1 border-b border-[var(--border)] p-2"
       >
@@ -110,7 +111,7 @@ export function AnnotationList({
               </h4>
               <ul className="space-y-1">
                 {rows.map((annotation) => (
-                  <li key={annotation.annotation_id}>
+                  <li data-anim="fold" key={annotation.annotation_id}>
                     <div
                       role="button"
                       tabIndex={0}

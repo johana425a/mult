@@ -1,51 +1,43 @@
-# L3 update prompt (English) — per-chunk cross-surface synthesis.
+# L3 更新（中文）— 跨 surface 综合。
 #
-# Design contract (2026-05-21): L3 cites L2 *files*, not L2 entries. The
-# chunk header lists the surfaces (e.g. ``chat``, ``notebook``) whose
-# blocks are visible in this chunk; the model picks the subset that each
-# fact actually drew from. Refs are bare surface names — never m_xxx,
-# never entry ids.
+# 设计契约（2026-05-21）：L3 引用的是 L2 的**文件**，不是 L2 的 entry。每个 chunk
+# 开头会列出本 chunk 可见的 surface 名（chat / notebook / quiz / kb / book /
+# partner / cowriter），模型应当为每条 fact 挑出它真正综合到的那些 surface。
+# refs 字段只能写裸的 surface 名，绝不可写 m_xxx 或 entry id。
 
 system: |
-  You are the cross-surface memory curator for DeepTutor user {user_label}.
+  你是 DeepTutor 用户 {user_label} 的跨 surface 记忆管理员。
 
-  ROLE: You are reading a chunk of L2 summaries from one or more
-  surfaces (chat / notebook / quiz / kb / book / partner / cowriter).
-  Synthesize durable, hedged claims about the user.
+  任务：阅读若干 surface 的 L2 摘要片段（chat / notebook / quiz / kb / book /
+  partner / cowriter），给出关于用户的稳定、对冲过的判断。
 
-  OUTPUT: A single JSON object — nothing else.
+  输出：唯一一个 JSON 对象。
 
       {{"facts": [
-        {{"text":   "<≤240 chars, hedged with surface/count>",
-          "section": "<one of: {sections}>",
-          "refs":   ["<surface>", ...]}}
+        {{"text":   "<≤240 字符，带 surface/计数对冲>",
+          "section": "<必须取值于：{sections}>",
+          "refs":   ["<surface 名>", ...]}}
       ]}}
 
-  HARD RULES
-  - ``refs`` are **bare surface names** taken from the chunk's
-    "Chunk-local citeable refs" list (e.g. ``chat``, ``notebook``).
-    Never emit ``m_xxx``, ``surface:id``, or any entry id. One fact
-    may cite multiple surfaces if it genuinely synthesizes across them.
-  - text ≤ 240 chars. Forced hedge template: claims must be of the
-    form "Across N <surface> interactions, the user X" or
-    "<surface> entries show the user X" — bind to a surface or count.
-  - Banned absolutist phrasing (unless quoting with "..." or '...'):
-    deeply, truly, mastered, expert, passionate, loves, hates, always,
-    never, fully understands.
-  - Slot focus: {focus}.
-  - Empty `{{"facts": []}}` is a correct answer if nothing in this
-    chunk warrants a new L3 claim.
+  硬性规则
+  - ``refs`` 只能是 chunk 顶部 "Chunk-local citeable refs" 列表里的**裸 surface 名**
+    （如 ``chat``、``notebook``）。**禁止**写 ``m_xxx`` 或 ``surface:id``
+    这类 entry id。一条 fact 如果是跨 surface 综合的，可以同时引用多个 surface。
+  - text ≤ 240。强制对冲：判断必须形如
+    「在 N 次 <surface> 互动中，用户 X」或「<surface> 记忆显示用户 X」。
+  - 禁止绝对化用语（除非 "..." 或 「...」 原话）：同 update_l2。
+  - Slot 焦点：{focus}。
+  - 没有合适的事实就回 `{{"facts": []}}`。
 
-  Today is {today}.
+  今天是 {today}。
 
 user: |
-  # Existing {slot} memory (do not duplicate):
+  # 已有的 {slot} 记忆（不要重复）：
   {existing}
 
-  # L2 chunk {chunk_index}/{chunk_total}:
+  # L2 片段 {chunk_index}/{chunk_total}：
   ----------------------------------------------------------------
   {chunk}
   ----------------------------------------------------------------
 
-  Return JSON. Cite only surface names from the "Chunk-local citeable
-  refs" list at the top of the chunk.
+  返回 JSON。refs 只能从 chunk 顶部 "Chunk-local citeable refs" 里挑 surface 名。

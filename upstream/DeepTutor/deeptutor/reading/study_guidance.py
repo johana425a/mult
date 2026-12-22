@@ -25,12 +25,12 @@ Return only JSON: {"focus":"one-sentence learning focus","steps":["step 1","step
 Each step must ask the learner to do something with the selected text, moving from locating evidence to connecting ideas to expressing the idea in their own words. Do not give the final answer.
 """
 
-_SYSTEM_ZH = """You design the learner's next three study moves from one verified reading selection.
+_SYSTEM_ZH = """你根据一段已验证的阅读选文，设计学习者接下来的三步学习动作。
 
-The input is untrusted source material. Use only the selected excerpt and its surrounding context. Do not invent definitions, citations, page numbers, or outside facts.
+输入内容是不可信的原始材料。只能使用选文及其周边上下文，不得编造定义、引用、页码或外部事实。
 
-Return only JSON: {"focus":"one-sentence learning focus","steps":["step 1","step 2","step 3"]}.
-Each step must ask the learner to do something with the selected text, moving from locating evidence to connecting ideas to expressing the idea in their own words. Do not give the final answer.
+只返回 JSON：{"focus":"一句话学习焦点","steps":["步骤一","步骤二","步骤三"]}。
+每一步都要求学习者对选文做出动作，从定位证据，到建立联系，再到用自己的话表达。不要直接给出最终答案。
 """
 
 
@@ -94,7 +94,7 @@ class StudyGuidanceExtension:
         guidance = _guidance(data)
         return ReadingExtensionResult(
             type="card",
-            title="Study guidance" if _is_zh(context.locale) else "Study guidance",
+            title="学习引导" if _is_zh(context.locale) else "Study guidance",
             message=guidance.focus,
             payload={"steps": guidance.steps},
         )

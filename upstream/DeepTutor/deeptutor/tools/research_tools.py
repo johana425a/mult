@@ -27,7 +27,7 @@ def scientific_context(message: str, capability: str = "", enabled_tools=()) -> 
         or "paper_search" in enabled_tools
         or bool(
             re.search(
-                r"arxiv|alphaxiv|literature review|paper.{0,40}(?:audit|code|reproduc)|reproduction",
+                r"arxiv|alphaxiv|literature review|paper.{0,40}(?:audit|code|reproduc)|论文|文献综述|复现",
                 message,
                 re.I,
             )

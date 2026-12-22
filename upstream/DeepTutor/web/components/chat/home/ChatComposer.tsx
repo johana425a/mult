@@ -753,8 +753,9 @@ export default memo(function ChatComposer({
   // A turn paused on a question is technically still streaming, but the only
   // thing that can move it forward is the user's answer. Locking the composer
   // there made the interactive card the ONLY way to answer — and left the
-  // learner with no way out at all if the card failed to render.
-  const streamingBlocksSend = isStreaming && !awaitingUserReply;
+  // learner with no way out at all if the card failed to render. With nothing
+  // typed, the button stops the turn: a question must not be a dead end either.
+  const streamingBlocksSend = awaitingUserReply ? !hasIntent : isStreaming;
   const canSend = hasIntent && !streamingBlocksSend && !isConfigBlocked && !submissionBlocked;
 
   // `blocked` only exists once there is intent: without it the button stays
@@ -875,7 +876,8 @@ export default memo(function ChatComposer({
   }, [canSend, doSend, isConfigBlocked, onRequestConfigConfirm]);
 
   // One button, so one handler: mid-turn the same control cancels — except
-  // while the turn is waiting on the user, where sending IS how it continues.
+  // while the turn is waiting on the user and an answer is typed: sending it
+  // IS how the turn continues.
   const handleSendButtonClick = useCallback(() => {
     if (streamingBlocksSend) {
       onCancelStreaming();
@@ -1125,7 +1127,7 @@ export default memo(function ChatComposer({
             ref={inputHandleRef}
             textareaRef={textareaRef}
             isVisualizeMode={isVisualizeMode}
-            isStreaming={isStreaming}
+            isStreaming={streamingBlocksSend}
             submissionBlocked={submissionBlocked}
             canSendEmpty={hasReferences}
             onSend={doSend}
@@ -1206,8 +1208,9 @@ export default memo(function ChatComposer({
 
                     {capMenuOpen && (
                       <div
+                        data-anim="pop"
                         ref={capMenuRef}
-                        className="dt-popup-up absolute bottom-full left-0 z-50 mb-1.5 w-[260px] overflow-visible rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
+                        className="absolute bottom-full left-0 z-50 mb-1.5 w-[260px] overflow-visible rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
                       >
                         {capabilities
                           .filter((cap) => !cap.secondary)
@@ -1444,7 +1447,7 @@ export default memo(function ChatComposer({
                     className={`group relative ml-1 inline-grid h-8 w-8 shrink-0 place-items-center rounded-full transition-[background-color,box-shadow,transform] duration-200 active:scale-95 ${SEND_STATE_CLASS[sendState]}`}
                     aria-label={sendLabel}
                   >
-                    {sendState === "streaming" && (
+                    {sendState === "streaming" && !awaitingUserReply && (
                       // Outside the fill, so "still working" reads at a glance
                       // and dims on hover to hand the control back as "stop".
                       <span className="pointer-events-none absolute -inset-[3px] rounded-full border-2 border-[color-mix(in_srgb,var(--primary)_15%,transparent)] border-t-[var(--primary)] animate-spin transition-opacity group-hover:opacity-30" />

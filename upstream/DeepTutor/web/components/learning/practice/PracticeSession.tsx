@@ -50,7 +50,7 @@ export function PracticeSession({
   const dueDates = useRef(new Map<string, number>())
   const complete = index >= queue.length
   return (
-    <section className="mx-auto max-w-3xl">
+    <section data-anim="view" className="mx-auto max-w-3xl">
       <div className="mb-5 flex items-center justify-between gap-3">
         <button
           type="button"
@@ -72,7 +72,7 @@ export function PracticeSession({
         className="mb-6 h-1.5 w-full accent-primary"
       />
       {complete ? (
-        <div className="rounded-2xl border border-border bg-card px-6 py-12 text-center">
+        <div data-anim="view" className="rounded-2xl border border-border bg-card px-6 py-12 text-center">
           <CheckCircle2 className="mx-auto mb-4 text-emerald-600" size={32} />
           <h2 className="font-serif text-2xl font-semibold">{t('Practice complete')}</h2>
           <p className="mt-3 text-sm text-muted-foreground">
@@ -231,7 +231,7 @@ function PracticeTurn({
     entry?.question_type === 'multi_choice' || entry?.question_type === 'multiple_select'
   const choices = Object.entries(entry?.options || {})
   return (
-    <div className="rounded-2xl border border-border bg-card p-5 sm:p-8">
+    <div data-anim="view" className="rounded-2xl border border-border bg-card p-5 sm:p-8">
       {error && (
         <div role="alert" className="mb-4 rounded-lg bg-destructive/5 p-3 text-sm text-destructive">
           <p>{error}</p>
@@ -353,7 +353,7 @@ function PracticeTurn({
               </button>
             </div>
           ) : (
-            <div className="mt-6 space-y-5">
+            <div key="answer" data-anim="fold" className="mt-6 space-y-5">
               <div className="rounded-xl bg-muted/50 p-4">
                 <p className="mb-3 text-sm font-semibold">
                   {correct === null

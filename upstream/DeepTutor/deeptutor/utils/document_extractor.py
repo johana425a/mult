@@ -445,7 +445,7 @@ def _extract_pdf(data: bytes, filename: str) -> str:
 
 
 def _extract_docx(data: bytes, filename: str) -> str:
-    """Body text with inline ``[Image N: name]`` markers where images sit.
+    """Body text with inline ``[图片 N: name]`` markers where images sit.
 
     The rich OOXML walk is primary: it sees table text that ``doc.paragraphs``
     misses, and it is the only variant that knows where the pictures are. The
@@ -1288,6 +1288,16 @@ def _embedded_images_for_document(filename: str, data: bytes) -> tuple[EmbeddedI
     return ()
 
 
+def embedded_image_id(document_id: str, index: int) -> str:
+    return f"{document_id}-e{index:02d}" if document_id else ""
+
+
+def embedded_image_source(attachment_id: str) -> str:
+    """The id of the document that a picture was taken out of, or ``""``."""
+    match = re.fullmatch(r"(.+)-e\d{2,}", attachment_id or "")
+    return match.group(1) if match else ""
+
+
 def extract_documents_from_records(
     records: Iterable[dict],
 ) -> tuple[list[str], list[dict]]:
@@ -1414,18 +1424,18 @@ def extract_documents_from_records(
                     "type": "image",
                     "url": "",
                     "base64": base64.b64encode(image.data).decode("ascii"),
-                    "filename": f"{stem}-image-{image_index_from_name(image.name)}{ext}",
+                    "filename": f"{stem}-图{image_index_from_name(image.name)}{ext}",
                     "mime_type": image.mime_type,
-                    "id": f"{doc_id}-e{image_index_from_name(image.name):02d}" if doc_id else "",
+                    "id": embedded_image_id(doc_id, image_index_from_name(image.name)),
                     "embedded": True,
                 }
             )
         if images and len(emitted) < len(images):
-            text += f"\n[This file has {len(images) - len(emitted)} additional images not attached because of the count/size limit]"
+            text += f"\n[本文件还有 {len(images) - len(emitted)} 张图片因数量/大小上限未随消息提供]"
         if emitted:
             text += (
-                f"\n[This file contains {len(emitted)} images attached to this message; "
-                "their numbers match the [Image N] markers in the file text]"
+                f"\n[本文件内嵌 {len(emitted)} 张图片，已作为图片附件随本条消息提供，"
+                "编号与本文件文本中的 [图片 N] 标记对应]"
             )
 
         total_chars += len(text)

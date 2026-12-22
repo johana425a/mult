@@ -1677,7 +1677,7 @@ class SQLiteSessionStore:
                 """
                 SELECT t.*, 0 AS last_seq
                 FROM turns t
-                WHERE t.session_id = ? AND t.status = 'failed'
+                WHERE t.session_id = ? AND t.status IN ('failed', 'cancelled')
                   AND t.assistant_message_id IS NULL
                 ORDER BY t.created_at, t.id
                 """,
@@ -2647,6 +2647,17 @@ class SQLiteSessionStore:
                 f"DELETE FROM messages WHERE id IN ({','.join('?' * len(ids_to_delete))})",  # nosec B608
                 tuple(ids_to_delete),
             )
+            # An edited question names the same stored files as the question it
+            # replaces. A file goes only with the last message that shows it.
+            attachment_ids = [
+                aid
+                for aid in dict.fromkeys(attachment_ids)
+                if conn.execute(
+                    "SELECT 1 FROM messages WHERE session_id = ? AND instr(attachments_json, ?) LIMIT 1",
+                    (session_id, aid),
+                ).fetchone()
+                is None
+            ]
 
             session_row = conn.execute(
                 "SELECT summary_up_to_msg_id FROM sessions WHERE id = ?",

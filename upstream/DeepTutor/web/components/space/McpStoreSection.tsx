@@ -55,7 +55,7 @@ export default function McpStoreSection() {
       />
 
       <div className="border-b border-[var(--border)]">
-        <div className="flex gap-1">
+        <div data-slide="line" className="flex gap-1 [--slide-bg:var(--foreground)]">
           <TabButton
             label={t("Installed")}
             count={mcp.serverNames.length}
@@ -120,7 +120,7 @@ export default function McpStoreSection() {
                 />
 
                 {mcp.editingKey === "" ? (
-                  <div className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/40 px-5 py-5">
+                  <div key="add" data-anim="fold" className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/40 px-5 py-5">
                     <div className="mb-4 text-[13px] font-semibold text-[var(--foreground)]">
                       {t("Add a server by URL")}
                     </div>
@@ -277,6 +277,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={`relative px-4 py-2 text-[13px] font-medium transition-colors ${
         active
           ? "text-[var(--foreground)]"
@@ -292,7 +293,7 @@ function TabButton({
       {active && (
         <span
           aria-hidden
-          className="absolute -bottom-px left-0 right-0 h-[2px] bg-[var(--foreground)]"
+          className="ds-tab-indicator absolute -bottom-px left-0 right-0 h-[2px] bg-[var(--foreground)]"
         />
       )}
     </button>

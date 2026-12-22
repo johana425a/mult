@@ -119,9 +119,10 @@ export function CoursePill({
 
       {open && (
         <div
+          data-anim="pop"
           ref={menuRef}
           role="menu"
-          className="dt-popup-up absolute bottom-full left-0 z-50 mb-1.5 w-[248px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
+          className="absolute bottom-full left-0 z-50 mb-1.5 w-[248px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
         >
           <div className="max-h-[280px] overflow-y-auto">
             {selectable.length === 0 ? (

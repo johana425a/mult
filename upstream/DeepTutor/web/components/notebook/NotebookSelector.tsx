@@ -131,7 +131,7 @@ export default function NotebookSelector({
 
                   {/* Records List */}
                   {isExpanded && (
-                    <div className="border-t border-[var(--border)] bg-[var(--background)]/30 px-3 pb-3 pt-2">
+                    <div data-anim="fold" className="border-t border-[var(--border)] bg-[var(--background)]/30 px-3 pb-3 pt-2">
                       {isLoadingRecords ? (
                         <div className="flex items-center justify-center py-4">
                           <Loader2 className="h-4 w-4 animate-spin text-[var(--muted-foreground)]" />

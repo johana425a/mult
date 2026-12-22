@@ -210,6 +210,7 @@ export default function QuestionCard({
 
   return (
     <li
+      data-anim="fold"
       className={`group rounded-xl border bg-[var(--card)] px-4 py-3.5 transition-all ${
         selected
           ? "border-[var(--primary)]/50 shadow-sm ring-1 ring-[var(--primary)]/20"

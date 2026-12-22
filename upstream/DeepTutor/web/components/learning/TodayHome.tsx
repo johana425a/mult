@@ -211,6 +211,7 @@ export function TodayHome() {
         >
           {mistakes.map(item => (
             <li
+              data-anim="fold"
               key={`${item.content_workspace_id}:${item.entry_id}`}
               className="flex items-start gap-3 rounded-xl border border-border bg-card p-3"
             >

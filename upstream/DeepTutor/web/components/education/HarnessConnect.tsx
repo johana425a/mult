@@ -9,7 +9,7 @@ import { Check, ExternalLink, KeyRound, Loader2, LogIn, RefreshCw, Unplug, X } f
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import { invalidateLLMOptionsCache } from '@/lib/llm-options'
 import { deepsteamService, deepsteamRequest, deepsteamServiceFetch } from '@/lib/deepsteam-api'
-import { safeServiceError } from '@/lib/deepsteam-transport'
+import { serviceMessage } from '@/lib/service-message'
 import type { ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
@@ -30,15 +30,15 @@ const errors: Record<string, string> = {
   unauthorized: 'Your sign-in or API key has expired. Sign in again or update the key.', credential_invalid: 'Your sign-in or API key has expired. Sign in again or update the key.', invalid_key: 'The API key could not be verified. Update it and try again.', insufficient_balance: 'Insufficient account credits. Check your balance or add credits on the official platform.', balance_query_failed: 'The balance could not be retrieved. Available credits are currently unknown.', timeout: 'The connection timed out. Check your network and reconnect.', cancelled: 'This connection attempt was cancelled.', stale_revision: 'The connection state changed. Refresh before continuing.', unavailable: 'The configuration service is unavailable. Make sure the desktop application is running.', rollback_failed: 'Settings restoration did not finish. Check the current settings first.', probe_required: 'Reconnect to verify the model automatically.', invalid_credentials: 'The API key could not be verified. Update it and try again.', account_not_authenticated: 'Sign in again to DeepSeek,  complete official authorization.', quota_exceeded: 'Insufficient account credits. Check your account on the official platform.', authorization_expired: 'Authorization expired. Sign in again to DeepSeek.', authorization_timed_out: 'Official authorization timed out. Sign in again.', authorization_interrupted: 'Authorization was interrupted. Sign in again to DeepSeek.',
 }
 const labels: Record<string, string> = { awaiting_authorization: 'Waiting for authorization on the official page', authorizing: 'Waiting for official authorization', awaiting_credential: 'Waiting for an API key', awaiting_model: 'Connection saved; model verification pending', credential_invalid: 'Invalid credentials; update them and retry', probe_failed: 'Connection verification failed', apply_failed: 'Activation did not finish; previous settings were preserved', rollback_required: 'Settings need recovery. Select Restore previous settings', rolling_back: 'Restoring previous settings', awaiting_auth: 'Waiting for authorization on the official page', awaiting_login: 'Waiting for authorization on the official page', authorized: 'Signed in; model verification pending', credential_ready: 'API key saved; model verification pending', ready: 'Waiting for model verification', verifying: 'Verifying the model', probing: 'Verifying the model', validated: 'Verification passed; ready to enable', verified: 'Verification passed; ready to enable', applying: 'Enabling connection', applied: 'Connection enabled', cancelled: 'Connection cancelled', failed: 'Connection did not finish', invalid: 'Invalid credentials', rolled_back: 'Previous settings restored' }
-const safeText = (text: string) => safeServiceError(text).replace(/\bsk-[A-Za-z0-9_-]+/g, standaloneCopy("[API key redacted]")).replace(/Bearer\s+[^\s]+/gi, standaloneCopy("Bearer [redacted]")).slice(0, 3000)
-const message = (code?: string) => code ? (errors[code] || standaloneCopy("Connection did not finish. Check your sign-in, model and network.")) : ''
+const safeText = (text: string) => serviceMessage(text).replace(/\bsk-[A-Za-z0-9_-]+/g, standaloneCopy("[API key redacted]")).replace(/Bearer\s+[^\s]+/gi, standaloneCopy("Bearer [redacted]")).slice(0, 3000)
+const message = (code?: string) => code ? standaloneCopy(errors[code] || "Connection did not finish. Check your sign-in, model and network.") : ''
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await deepsteamServiceFetch(API + path, { cache: 'no-store', signal: AbortSignal.timeout(90000), ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
   const value = await response.json().catch(() => ({}))
   if (!response.ok) {
     const code = value.code || value.error_code || (typeof value.detail === 'object' ? value.detail?.code : undefined)
-    throw new Error(message(code) || `Operation did not finish (${response.status}), Refresh and try again.`)
+    throw new Error(message(code) || standaloneCopy('Operation did not finish ({{status}}), Refresh and try again.', { status: response.status }))
   }
   return value as T
 }
@@ -178,7 +178,7 @@ export function HarnessConnect() {
     const candidate = value.operation
     if (candidate.status === 'awaiting_model' && candidate.credential_set) void verifyAndEnable(intent, candidate)
     else if (['failed', 'cancelled', 'credential_invalid', 'probe_failed', 'apply_failed', 'rollback_required', 'rolled_back'].includes(candidate.status)) {
-      finish(intent, message(candidate.error_code) || labels[candidate.status] || standaloneCopy("Connection did not finish. Reconnect to try again."))
+      finish(intent, message(candidate.error_code) || standaloneCopy(labels[candidate.status] || "Connection did not finish. Reconnect to try again."))
     }
   }
   // Cancel only the matching operation, using a fresh revision. A late response

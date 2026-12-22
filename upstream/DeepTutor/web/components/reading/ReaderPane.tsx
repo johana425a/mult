@@ -210,7 +210,7 @@ export function ReaderPane({
   // re-rendered the button as `disabled` (all four selection-gated actions
   // declare `requires: ["selection"]`), and the browser then refused to
   // dispatch the rest of the activation sequence to a disabled control. No
-  // fetch, no spinner, no error: guide me / translate / explain vocabulary
+  // fetch, no spinner, no error: 引导我 / 翻译成英文 / 翻译成中文 / 解释词汇
   // have been unreachable by pointer since the toolbar shipped.
   const [popoverOpen, setPopoverOpen] = useState(false);
 
@@ -1070,6 +1070,7 @@ export function ReaderPane({
 
       {showMoreTools && material && !menuHosted && (
         <div
+          data-anim="pop"
           ref={moreToolsMenuRef}
           role="menu"
           aria-label={t("More")}
@@ -1137,6 +1138,7 @@ export function ReaderPane({
 
       {showHistory && locationHistory.entries.length > 0 && (
         <div
+          data-anim="pop"
           ref={historyPanelRef}
           className="absolute top-11 right-2 z-30 max-h-72 w-72 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--background)] p-1.5 shadow-xl">
           {[...locationHistory.entries]
@@ -1280,7 +1282,7 @@ export function ReaderPane({
         </div>
 
         {material && ownAnnotationList && showAnnotations && (
-          <aside className="hidden w-[248px] shrink-0 border-l border-[var(--border)] bg-[var(--background)] lg:block">
+          <aside data-anim="drawer" className="hidden w-[248px] shrink-0 border-l border-[var(--border)] bg-[var(--background)] lg:block">
             <AnnotationList
               annotations={annotations}
               unit={material.unit}

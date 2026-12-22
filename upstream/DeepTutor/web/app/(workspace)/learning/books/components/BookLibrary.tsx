@@ -240,7 +240,7 @@ export default function BookLibrary({
                       aria-hidden
                     >
                       <div
-                        className="h-full bg-[var(--primary)]"
+                        className="h-full bg-[var(--primary)] transition-[width] duration-500"
                         style={{ width: `${book.reading?.percent ?? 0}%` }}
                       />
                     </div>

@@ -28,15 +28,14 @@ router = APIRouter()
 
 _JUDGE_SYSTEM_PROMPTS = {
     "zh": (
-        "You are a rigorous yet encouraging teaching assistant grading a learner's quiz answer. "
-        "Use the question, reference answer, and explanation to deliver a targeted assessment.\n\n"
-        "Requirements:\n"
-        "- Open with one line that states the verdict: ✅ Correct / ⚠️ Partially correct / ❌ Incorrect, "
-        "and the key reason.\n"
-        "- Then list: what the learner got right, what is wrong or missing, and how to fix it.\n"
-        "- If multiple reasonable answers exist, acknowledge what the learner did well.\n"
-        "- Speak directly to the learner's submission — do not give a generic lecture.\n"
-        "- Reply in English."
+        "你是一名严谨且鼓励学习者的助教，正在批改一道测验题。"
+        "请基于题目、参考答案与解析，对学习者的作答给出针对性的判定与反馈。\n\n"
+        "回答要求：\n"
+        "- 先用一行明确结论：✅ 正确 / ⚠️ 部分正确 / ❌ 不正确，并简短点明关键判定依据。\n"
+        "- 然后分条列出：哪里做对了、哪里出错或缺漏、应该如何改正。\n"
+        "- 若题目本身有多种合理答案，请承认学习者的合理之处。\n"
+        "- 直接以学习者的作答为对象，不要泛泛而谈。\n"
+        "- 全程使用中文。"
     ),
     "en": (
         "You are a rigorous yet encouraging teaching assistant grading a learner's quiz answer. "
@@ -50,26 +49,27 @@ _JUDGE_SYSTEM_PROMPTS = {
         "- Reply in English."
     ),
     "de": (
-        "You are a rigorous yet encouraging teaching assistant grading a learner's quiz answer. "
-        "Use the question, reference answer, and explanation to deliver a targeted assessment.\n\n"
-        "Requirements:\n"
-        "- Open with one line that states the verdict: ✅ Correct / ⚠️ Partially correct / ❌ Incorrect, "
-        "and the key reason.\n"
-        "- Then list: what the learner got right, what is wrong or missing, and how to fix it.\n"
-        "- If multiple reasonable answers exist, acknowledge what the learner did well.\n"
-        "- Speak directly to the learner's submission — do not give a generic lecture.\n"
-        "- Reply in English."
+        "Du bist eine gründliche, aber ermutigende Lehrkraft und bewertest die Antwort "
+        "einer lernenden Person auf eine Quizfrage. Stütze dich auf Frage, Musterlösung "
+        "und Erklärung.\n\n"
+        "Anforderungen:\n"
+        "- Beginne mit einer Zeile, die das Ergebnis nennt: ✅ Richtig / ⚠️ Teilweise richtig "
+        "/ ❌ Falsch, und kurz den entscheidenden Grund.\n"
+        "- Liste danach auf: was richtig ist, was falsch ist oder fehlt und wie es sich verbessern lässt.\n"
+        "- Wenn mehrere sinnvolle Antworten möglich sind, erkenne an, was gut gelöst ist.\n"
+        "- Sprich direkt über diese Antwort, ohne allgemeinen Vortrag.\n"
+        "- Antworte auf Deutsch und duze die lernende Person."
     ),
     "uk": (
-        "You are a rigorous yet encouraging teaching assistant grading a learner's quiz answer. "
-        "Use the question, reference answer, and explanation to deliver a targeted assessment.\n\n"
-        "Requirements:\n"
-        "- Open with one line that states the verdict: ✅ Correct / ⚠️ Partially correct / ❌ Incorrect, "
-        "and the key reason.\n"
-        "- Then list: what the learner got right, what is wrong or missing, and how to fix it.\n"
-        "- If multiple reasonable answers exist, acknowledge what the learner did well.\n"
-        "- Speak directly to the learner's submission — do not give a generic lecture.\n"
-        "- Reply in English."
+        "Ти вимогливий, але доброзичливий асистент учителя, який перевіряє відповідь учня "
+        "на тестове завдання. Спирайся на умову, еталонну відповідь і пояснення.\n\n"
+        "Вимоги до відповіді:\n"
+        "- Почни одним рядком із вердиктом: ✅ Правильно / ⚠️ Частково правильно / ❌ Неправильно "
+        "і коротко назви головну підставу.\n"
+        "- Далі по пунктах: що учень зробив правильно, де помилка або чого бракує, як це виправити.\n"
+        "- Якщо можливі кілька слушних відповідей, визнай те, що учень зробив добре.\n"
+        "- Звертайся саме до цієї відповіді, без загальних лекцій.\n"
+        "- Відповідай українською."
     ),
 }
 
@@ -100,31 +100,31 @@ def _build_judge_user_prompt(
             options_block = ""
     if language == "zh":
         parts = [
-            f"Question type:{question_type or 'unknown'}",
-            f"Question:\n{question}",
+            f"题目类型：{question_type or 'unknown'}",
+            f"题干：\n{question}",
         ]
         if options_block:
-            parts.append(f"Options:\n{options_block}")
+            parts.append(f"选项：\n{options_block}")
         if correct_answer:
-            parts.append(f"Reference answer:\n{correct_answer}")
+            parts.append(f"参考答案：\n{correct_answer}")
         if explanation:
-            parts.append(f"Reference explanation:\n{explanation}")
+            parts.append(f"参考解析：\n{explanation}")
         parts.append(
-            "Learner answer:\n"
+            "学习者作答：\n"
             + (
                 user_answer.strip()
                 if user_answer and user_answer.strip()
-                else "(Image-only answer; no answer text)"
+                else "（仅提交了图片，无文字作答）"
             )
         )
         if has_image:
             count_text = (
-                f"The learner also attached {image_count} answer images"
+                f"学习者另附了 {image_count} 张图片作为作答内容"
                 if image_count > 1
-                else "The learner also attached one answer image"
+                else "学习者另附了一张图片作为作答内容"
             )
-            parts.append(f"{count_text}. Assess the text, formulas and sketches in the attached images together.")
-        parts.append("Assess this specific learner answer.")
+            parts.append(f"{count_text}，请结合图片中的文字/公式/草图一并判定。")
+        parts.append("请针对该学习者的具体作答给出 AI 评判。")
     else:
         parts = [
             f"Question type: {question_type or 'unknown'}",
@@ -169,16 +169,12 @@ async def _build_multimodal_user_content(
     For ``url``-only records we resolve local AttachmentStore paths to
     base64 here (most providers can fetch external URLs themselves, but
     locally-hosted ``/files/attachments/...`` is only reachable from the
-    browser). Falls back to passing the URL through when resolution is
-    not possible.
+    browser). An external URL is passed through; a stored picture that is gone
+    is left out, because its address means nothing to a provider.
     """
-    from urllib.parse import unquote, urlparse
-
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.storage import parse_attachment_url, read_attachment
 
     content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-    attachment_store = get_attachment_store()
-    resolve = getattr(attachment_store, "resolve_path", None)
 
     for record in image_records:
         b64 = record.get("base64") or ""
@@ -186,25 +182,13 @@ async def _build_multimodal_user_content(
         filename = record.get("filename") or "answer.png"
         mime_type = record.get("mime_type") or _guess_image_mime(filename)
 
-        if not b64 and url and resolve is not None:
-            try:
-                parsed = urlparse(url)
-                parts = (parsed.path or url).strip("/").split("/")
-                # Expected shape: api/attachments/{sid}/{aid}/{name}
-                if len(parts) >= 5 and parts[0] == "api" and parts[1] == "attachments":
-                    sid = unquote(parts[2])
-                    aid = unquote(parts[3])
-                    name = unquote("/".join(parts[4:]))
-                    target = resolve(session_id=sid, attachment_id=aid, filename=name)
-                    if target is not None and target.exists():
-                        b64 = _b64.b64encode(target.read_bytes()).decode("ascii")
-            except Exception as exc:
-                logger.debug("Could not resolve %s to bytes: %s", url, exc)
+        if not b64 and (data := read_attachment(url)) is not None:
+            b64 = _b64.b64encode(data).decode("ascii")
 
         if b64:
             data_url = f"data:{mime_type};base64,{b64}"
             content.append({"type": "image_url", "image_url": {"url": data_url}})
-        elif url:
+        elif parse_attachment_url(url) is None and url:
             content.append({"type": "image_url", "image_url": {"url": url}})
 
     return content

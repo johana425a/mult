@@ -213,8 +213,9 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
                 onClick={() => setMenuOpen(false)}
               />
               <div
+                data-anim="pop"
                 role="menu"
-                className="ds-menu-down absolute right-0 top-11 z-20 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
+                className="absolute right-0 top-11 z-20 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
               >
                 <button
                   type="button"
@@ -290,7 +291,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
         {sessions.length ? (
           <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
             {sessions.map((session) => (
-              <li key={session.session_id}>
+              <li data-anim="fold" key={session.session_id}>
                 <Link
                   href={readingSessionRoute(
                     folderId,

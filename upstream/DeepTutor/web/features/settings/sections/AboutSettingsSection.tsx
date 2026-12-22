@@ -201,7 +201,7 @@ export default function AboutSettingsPage() {
   return (
     <div data-tour="tour-about" className="pb-8">
       <SettingsPageHeader
-        title={i18n.language === "zh" ? "Open source and components" : "Open source and components"}
+        title={i18n.language === "zh" ? "开源与组件" : "Open source and components"}
         description={i18n.language === "zh"
           ? `${PRODUCT_NAME} 版本与上游引擎信息。`
           : `${PRODUCT_NAME} version and upstream engine information.`}

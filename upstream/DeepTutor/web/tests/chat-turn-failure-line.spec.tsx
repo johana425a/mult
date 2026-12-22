@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { ChatMessageList } from "@/features/chat/messages";
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
@@ -40,4 +40,73 @@ it("says that the model cannot see the picture, without an offer to go on", () =
 it("still says when the model of an answer is unknown", () => {
   failedTurn("worker_lost", "写到一半的回答");
   expect(screen.getByText("未记录模型")).toBeInTheDocument();
+});
+
+it("offers to ask a question again that was stopped before its answer, also after a reload", () => {
+  const events = [{ type: "error", content: "", metadata: { turn_terminal: true, status: "cancelled" }, turn_id: "t", seq: 1 }];
+  const answered = [
+    { id: 1, role: "user", content: "第一问" }, { id: 2, role: "assistant", content: "答", parentMessageId: 1 },
+  ];
+  const stopped = { turn_id: "t", status: "cancelled", error: "Turn cancelled", failure_code: "", retryable: false, finished_at: 1 };
+  for (const tail of [
+    [{ id: 3, role: "user", content: "第二问", parentMessageId: 2 }, { id: 4, role: "assistant", content: "", parentMessageId: 3, events }],
+    [{ id: 3, role: "user", content: "第二问", parentMessageId: 2, orphanedFailedTurn: stopped }],
+  ]) {
+    const regenerate = vi.fn();
+    const view = render(
+      <ChatMessageList
+        messages={[...answered, ...tail] as unknown as MessageItem[]}
+        isStreaming={false}
+        sessionId="session"
+        onCopyAssistantMessage={async () => undefined}
+        onRegenerateMessage={regenerate}
+      />,
+    );
+    const line = screen.getByText("已停止。").closest("[role=status]") as HTMLElement;
+    expect(document.querySelector("[data-turn-failure]")).toBeNull();
+    fireEvent.click(within(line).getByText("重新生成"));
+    expect(regenerate).toHaveBeenCalledOnce();
+    view.unmount();
+  }
+});
+
+const question = {
+  type: "tool_result", content: "", turn_id: "t", seq: 1, timestamp: 1,
+  metadata: { tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "从哪里开始？", options: [{ label: "膜运输" }] }] } } },
+};
+
+function askedTurn(...after: object[]) {
+  return render(
+    <ChatMessageList
+      messages={[
+        { id: 1, role: "user", content: "帮我复习" },
+        { id: 2, role: "assistant", content: "先问一句。", parentMessageId: 1, events: [question, ...after] },
+      ] as unknown as MessageItem[]}
+      isStreaming={false}
+      sessionId="session"
+      onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={async () => undefined}
+      onEditMessage={async () => undefined}
+      onDeleteTurn={async () => undefined}
+    />,
+  );
+}
+
+it("says after a reload that a turn waits for the answer, and offers nothing that would end it", () => {
+  askedTurn();
+  expect(screen.getByText("等你回答")).toBeInTheDocument();
+  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.getByRole("button", { name: "提交" })).toBeInTheDocument();
+  expect(screen.queryByText("重新生成")).toBeNull();
+  expect(screen.queryByText("编辑")).toBeNull();
+});
+
+it("shows the open question of a stopped turn as history", () => {
+  const metadata = { turn_terminal: true, status: "cancelled" };
+  askedTurn({ type: "error", content: "", metadata, turn_id: "t", seq: 2, timestamp: 2 });
+  expect(screen.getByText("从哪里开始？")).toBeInTheDocument();
+  expect(screen.queryByText("等你回答")).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交" })).toBeNull();
+  expect(screen.getByText("重新生成")).toBeInTheDocument();
+  expect(screen.getByText("编辑")).toBeInTheDocument();
 });
