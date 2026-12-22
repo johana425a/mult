@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import traceback
 import uuid
 
 EXTRACTOR = 'pdf-on-demand'
@@ -128,6 +129,20 @@ def browser_pdf(store, material_id: str) -> Path:
         return output
 
 
+def release_failed_open(exc: BaseException) -> None:
+    """Close the file that PyMuPDF opened before it gave up.
+
+    The frames of its error hold the file. Until the next garbage collection
+    Windows then tells the learner that DeepSteam is using the damaged PDF, and
+    they can neither delete nor replace it.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        traceback.clear_frames(exc.__traceback__)
+        exc = exc.__cause__ or exc.__context__
+
+
 def ingest_pdf(store, source: Path, filename: str | None = None):
     import pymupdf
     from .extract import _pdf_outline
@@ -158,6 +173,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         except ReadingError:
             raise
         except Exception as exc:
+            release_failed_open(exc)
             raise ReadingError(
                 'The PDF could not be indexed; the original has been retained.', reason='damaged') from exc
         stage = store.root / f'.{material_id}.{uuid.uuid4().hex}.staging'

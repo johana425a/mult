@@ -244,9 +244,9 @@ class LoopPromptAssembler:
     def _runtime_context_block(self) -> str:
         """Inject the real current date so the model can resolve relative time.
 
-        Without this, a request like "今天上海天气怎样？" makes the model fall
+        Without this, a request like "今天东京天气怎样？" makes the model fall
         back to its training-data cutoff when composing a web_search query
-        (e.g. "上海天气 2025年6月") — stale relative to the real system clock.
+        (e.g. "东京天气 2025年6月") — stale relative to the real system clock.
         The injected date lets it convert "今天 / 本月 / 今年 / 现在" to the
         correct date instead of guessing.
 

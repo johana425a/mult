@@ -149,6 +149,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   // question, so there is nothing left on it to send.
   const settled = answered || skipped === true || replaced;
   const ungraded = grade?.result === "ungraded";
+  const partial = grade?.result === "partial";
   const locked = settled || sending || skipping;
 
   const handleSkip = useCallback(() => {
@@ -206,7 +207,9 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const rule = ungraded ? "border-dashed border-[var(--border)]" : grade
     ? grade.isCorrect
       ? "border-[var(--primary)]"
-      : "border-[var(--destructive)]"
+      : partial
+        ? "border-[var(--warning)]"
+        : "border-[var(--destructive)]"
     : skipped || replaced
       ? // Closed, but nothing was judged — a dashed rule says "set aside"
         // where a solid one would claim a verdict that was never made.
@@ -385,18 +388,31 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
                 "font-semibold " +
                 (ungraded ? "text-[var(--muted-foreground)]" : grade.isCorrect
                   ? "text-[var(--primary)]"
-                  : "text-[var(--destructive)]")
+                  : partial
+                    ? "text-[var(--warning-foreground)]"
+                    : "text-[var(--destructive)]")
               }
             >
-              {ungraded ? t("Ungraded — mastery unchanged") : grade.isCorrect ? t("Correct") : t("Not quite")}
+              {ungraded ? t("Ungraded — mastery unchanged") : grade.isCorrect ? t("Correct") : partial ? t("Partly right") : t("Not quite")}
             </span>
-            {!ungraded && !grade.isCorrect && grade.correctLabel ? (
+            {!grade.note && !ungraded && !grade.isCorrect && grade.correctLabel ? (
               <span className="text-[var(--foreground)]">
                 {" · "}
                 {t("Answer: {{label}}", { label: grade.correctLabel })}
               </span>
             ) : null}
           </div>
+          {/* A written answer: why it got this verdict, then the reference to hold it against. */}
+          {grade.note ? (
+            <div data-mastery-ruling className="mt-1 space-y-1.5 text-[12.5px] leading-relaxed text-[var(--foreground)]">
+              <div><InlineMarkdown content={grade.note} /></div>
+              {grade.correctLabel ? (
+                <div className="text-[var(--muted-foreground)]">
+                  <InlineMarkdown content={t("Reference answer: {{answer}}", { answer: grade.correctLabel })} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {grade.isCorrect && grade.independent === false && !question.visual ? (
             <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
               {t("This one does not count towards mastery: the lesson, a hint or the same question came just before.")}

@@ -6,9 +6,11 @@ same assertions hold on every platform.
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -265,6 +267,17 @@ class WhyAFileIsRefused(ReadingFiles):
         ):
             with self.subTest(name):
                 self.assertEqual(self.reason(name, content), reason)
+
+    def test_a_damaged_pdf_is_not_kept_open(self):
+        """Windows would tell the learner that DeepSteam is using the file."""
+        gc.disable()
+        self.addCleanup(gc.enable)
+        self.assertEqual(self.reason("坏.pdf", b"%PDF-1.7 broken"), "damaged")
+        path, opened = self.root / "坏.pdf", Path("/proc/self/fd")
+        if opened.is_dir():  # Linux deletes an open file without a word.
+            files = [os.readlink(entry) for entry in opened.iterdir() if os.path.lexists(entry)]
+            self.assertNotIn(str(path.resolve()), files)
+        path.unlink()
 
     def test_the_answer_carries_a_code_the_interface_can_translate(self):
         from deeptutor.api.routers.reading import _http_error

@@ -1264,17 +1264,28 @@ class MasteryLoopCapability:
         if not isinstance(grade, dict) or not grade:
             return ""
         result = grade.get("result") if isinstance(grade.get("result"), dict) else {}
-        verdict = "correct" if grade.get("is_correct") else "incorrect"
+        outcome = str(result.get("result") or "")
+        verdict = {
+            "partial": "partly right",
+            "ungraded": "no verdict, because it could not be judged",
+        }.get(outcome, "correct" if grade.get("is_correct") else "incorrect")
         learner_answer = str(result.get("learner_answer") or "").strip()
+        note = str(result.get("note") or "").strip()
         lines = [
             "[Mastery] The learner answered the open question on its card and the "
             f"engine has already graded it: {verdict}"
             + (f' (they answered "{learner_answer}")' if learner_answer else "")
             + ".",
-            "Their card already shows the verdict, the correct option and the "
+            *([f"The reason, which their card shows as well: {note}"] if note else []),
+            "Their card already shows the verdict, the right answer and the "
             "explanation the question was registered with, so do not restate the "
             "answer key and do not call mastery_grade for it again.",
         ]
+        if outcome == "ungraded":
+            lines.append(
+                "Nothing was recorded against the learner. Say what you make of their "
+                "answer, and never call it wrong because it has no verdict."
+            )
         step = grade.get("next") if isinstance(grade.get("next"), dict) else {}
         do_next = next_action(
             context.metadata.get("mastery_policy"),

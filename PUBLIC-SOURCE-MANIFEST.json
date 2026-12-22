@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12526,
+  "file_count": 12536,
   "files": [
     {
       "path": ".gitattributes",
@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/feature_probe.py",
-      "bytes": 21929,
-      "sha256": "0c50571ded5fc38acad2ba5d2b30569d896426b234da16cb203601c029520923",
-      "git_blob_sha": "6dd295478f9205fc65a76c4fee64745a7204d3ef"
+      "bytes": 24118,
+      "sha256": "8ccd3304020441cd5662e6c499e69eaca84ba572190e78f272480efe88dc93cc",
+      "git_blob_sha": "43b6dcb54d40c2b7c3365b9c688aafad5f9e8627"
     },
     {
       "path": ".github/ci/installer_artifact.py",
@@ -46,9 +46,9 @@
     },
     {
       "path": ".github/ci/runtime_modules.mjs",
-      "bytes": 3326,
-      "sha256": "1b9e7157661175c3cc92b83b7f8ef3aca83d52c2f410494bfc20a282cddb97db",
-      "git_blob_sha": "854ef7208a065e5cd8a3cb1d8133140b92118f19"
+      "bytes": 3654,
+      "sha256": "f01058ae972cc046a447ec95faba76e1ad717c379e026f686f453e7bb13eea8e",
+      "git_blob_sha": "c860a0e6183cd60873f05f2bd0c500d263b59d20"
     },
     {
       "path": ".github/ci/upgrade_seed.py",
@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 38572,
-      "sha256": "34b822a06d0deb36e5c36ee6e70af34aba9dd7e5b66d581210915b27873309b3",
-      "git_blob_sha": "ab8b6c51682690fd0cb973928bd38aefcdbf8392"
+      "bytes": 38842,
+      "sha256": "d2c73bf85ee7309e805dea81145fa129d1c6f8eaba7a8daec2594c83aca82878",
+      "git_blob_sha": "cb90c72189c6f68e0bac13f05e96b8ca7ef16480"
     },
     {
       "path": ".github/ci/windows_compare.ps1",
@@ -586,9 +586,9 @@
     },
     {
       "path": "docs/adr-0024-evidence-before-claims.md",
-      "bytes": 10475,
-      "sha256": "9bacd968281a972d8146847c3d2c6bb9ed533e843b3a8504a94364d9ad8b6c11",
-      "git_blob_sha": "cacf9cd33c7b4474c6dfa82e9c15db7446114203"
+      "bytes": 11560,
+      "sha256": "c62a378a430a11b4a02b11729efb25f73b09607438a51556d8e358d2eff15adb",
+      "git_blob_sha": "223c9ff6e5dce91016b743ccad6dd3830442fea9"
     },
     {
       "path": "docs/adr-0025-host-recovery-and-state-files.md",
@@ -604,9 +604,9 @@
     },
     {
       "path": "docs/adr-0027-unused-payload.md",
-      "bytes": 8232,
-      "sha256": "9758a53cb74700ca5698e58f4eca43e62770b644a2f65a846667ba463a468baa",
-      "git_blob_sha": "ac0882a7ee6358454f5726152712ea72ad630b31"
+      "bytes": 10751,
+      "sha256": "6981c92d541083a83555809aeb1a7e207b662f71fa48cdccba8e6b5be7a03486",
+      "git_blob_sha": "13866d70bae0fffd806b600e59baf99eb239fea4"
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
@@ -783,6 +783,18 @@
       "git_blob_sha": "a52cf59631aa15f63c525ab560e94d309f27ac7f"
     },
     {
+      "path": "docs/adr-0057-what-openai-models-accept.md",
+      "bytes": 1900,
+      "sha256": "775195a1ee8cd51d06ec604c99133e46b4da77324cdce183b2e2a39ea3d20075",
+      "git_blob_sha": "2fceacd2377b697d2dcda4fe25727dd73a4d5626"
+    },
+    {
+      "path": "docs/adr-0058-written-answers-are-judged-by-meaning.md",
+      "bytes": 2576,
+      "sha256": "5d69fb759a2f0d60a130183afaae06d97634b60a3cf07cb332f6ddd7ae80d3b9",
+      "git_blob_sha": "9091b4971e9facde9d17ea2abddc811de21b0fa9"
+    },
+    {
       "path": "docs/adr-0060-lesson-sources.md",
       "bytes": 7340,
       "sha256": "8650d6f557387d3e635f47eead3dbd54abd4747ff9f36061a7b7c22e0e4f0065",
@@ -814,15 +826,15 @@
     },
     {
       "path": "docs/adr-0072-owed-question-cards.md",
-      "bytes": 3287,
-      "sha256": "9a08436daa06979c53cd74de771be58dd5c39e87f38eb602589ad1ba06f2c62f",
-      "git_blob_sha": "604ce3a63bd8666b1e8cc5398017f9792effe44c"
+      "bytes": 4183,
+      "sha256": "9971a22bf4c4aa764b86fa70a8cf66f896ac149793713b693771afe030a778a6",
+      "git_blob_sha": "3f28121c3b6cd02d9549dc9584fd09969650869b"
     },
     {
       "path": "docs/architecture.md",
-      "bytes": 17178,
-      "sha256": "639e850c3ea13f835871a45f517ec026aa742564327399213e3f77102c61faeb",
-      "git_blob_sha": "24a781cacb845d48c1ed1c6635285caadcc0d421"
+      "bytes": 18085,
+      "sha256": "2657d360de57be6cb99db26a10c1310002c5f750e1d40095a7d91a73044a6c91",
+      "git_blob_sha": "82887089ddc5269efb31e1e2d31c50fe87ae6bfa"
     },
     {
       "path": "docs/change-guard.md",
@@ -1462,9 +1474,9 @@
     },
     {
       "path": "installer/unused_payload.py",
-      "bytes": 6712,
-      "sha256": "1b7cf5cdb6142540a642cb1ebab598ae04775c33c2501e3cc9ff8fa3b2fdd298",
-      "git_blob_sha": "8aab1d74210894a928ddbf3296f6b0a1266c7cc3"
+      "bytes": 7078,
+      "sha256": "64de0f69733e81c8c90045c3b4592ec215d412f2d130ed242e153f1d2bc3e668",
+      "git_blob_sha": "8c1ef09506589225c8c6ca7549770bd70b7bdefe"
     },
     {
       "path": "installer/vendor-runtime-manifest.json",
@@ -1534,9 +1546,9 @@
     },
     {
       "path": "integration/evidence_guard.py",
-      "bytes": 45910,
-      "sha256": "3641f2bdc8b07760af5cd0b3305c5e775c7c234f546a73f8eac1d89354722fe0",
-      "git_blob_sha": "84de79b7c7c1a6f6166deb131de6e9b065b78910"
+      "bytes": 47778,
+      "sha256": "df5a8ef2eae1f71fd979fc78682e4237aca0966aee673e9b17be5663bdaa2c87",
+      "git_blob_sha": "651ed256d0a420913e89f3c91a2f1af3c57373d6"
     },
     {
       "path": "integration/evidence_text.py",
@@ -1894,9 +1906,9 @@
     },
     {
       "path": "integration/harness/test/workspaces.test.mjs",
-      "bytes": 40119,
-      "sha256": "767250457f488afd6fa3478d9025ffcfcee39676d63e6ef32581d5f56f1fd609",
-      "git_blob_sha": "c8eab3d4f93ed009f33dbce06ee8f7ae712ad03a"
+      "bytes": 41434,
+      "sha256": "59ea37e447bd5964ea6e9a8a23b7e16fc9c48e47d3904f403ada935f084879a6",
+      "git_blob_sha": "7b9c64f84915e1fbe22712b8e6bd45570ebc3dcc"
     },
     {
       "path": "integration/harness/workspace_http.mjs",
@@ -1930,9 +1942,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 114637,
-      "sha256": "378a01fb42b3c4b041fb5c6e2e54d154f6f70c308bc5ee69920a9beecf34c74e",
-      "git_blob_sha": "e2260c8650e10d9e27baac0dfcd137e24bb56f9a"
+      "bytes": 115294,
+      "sha256": "29aa292979cad487bf4f5bf1749c36f46262e7ea7088bbc50fe3cfaee5bbd797",
+      "git_blob_sha": "f7c95b6da9b8857d1d4c7016982ecd0f06be6f01"
     },
     {
       "path": "integration/harness_bridge.py",
@@ -1954,9 +1966,9 @@
     },
     {
       "path": "integration/harness_turn.py",
-      "bytes": 113938,
-      "sha256": "24f8435da3b15e710c6c4058555fde7a34ee58712393559c26ff22546554620d",
-      "git_blob_sha": "4901b1cb3031a40e09553ae549362eb7b449fd00"
+      "bytes": 114193,
+      "sha256": "b3244801c653da29895772f596037ebc1f8d3121b35f0ebb4b8c6bf86429fb9c",
+      "git_blob_sha": "05b68546597d61067392b77bbcde6f47d250307d"
     },
     {
       "path": "integration/learner_record.py",
@@ -2062,9 +2074,9 @@
     },
     {
       "path": "integration/web_search_route.py",
-      "bytes": 3325,
-      "sha256": "ca29cdbd42103b10703e35bcf9a302478779c8e6f0f319c27407f22552408ca6",
-      "git_blob_sha": "f8f74d66ea6b4979b811d95de3fe3beaae3ebaf7"
+      "bytes": 3504,
+      "sha256": "7959e9df3d1d34392c379be66cade0234fde85440e369d8593ce4680d98a26de",
+      "git_blob_sha": "50ca49ed20ab650bd25d3e2c38598eb8ceb11366"
     },
     {
       "path": "integration/workspace_document_inventory.py",
@@ -6856,9 +6868,9 @@
     },
     {
       "path": "tests/r11/test_agent_loop_finish_settlement.py",
-      "bytes": 11713,
-      "sha256": "1873f84a9657e22bba37612d90a67ff2ec7099d435093134e77d371a07ee7233",
-      "git_blob_sha": "5dc4e6cb37fd893ed97edd04fdf2c0d01545c383"
+      "bytes": 12146,
+      "sha256": "392abb2dfd8062ca7491332870d2fe1f093c259e9033afb9b3c1d97cae847d99",
+      "git_blob_sha": "e7a1dd4df9ba5577fc19ee699553265d6f13c926"
     },
     {
       "path": "tests/r11/test_chart_label_layout.mjs",
@@ -6928,9 +6940,9 @@
     },
     {
       "path": "tests/r11/test_mastery_card_recovery.py",
-      "bytes": 17309,
-      "sha256": "9202944e54a592f392a881788e4d89a72696402691a2c9da10f5954249de6d00",
-      "git_blob_sha": "5c710715ef9b26d143a99c2c8d9db50f09bdaae5"
+      "bytes": 18290,
+      "sha256": "17a33d9bbbb9a1f39047a565d04d28456d731652627b0cb8f7d85e1d759ff77a",
+      "git_blob_sha": "d4713ceaa9c1179f6d1638fb862d646423479252"
     },
     {
       "path": "tests/r11/test_mastery_choice_shuffle.py",
@@ -6946,9 +6958,9 @@
     },
     {
       "path": "tests/r11/test_mastery_evidence_rules.py",
-      "bytes": 26277,
-      "sha256": "2c6abb239b6e2088bc709b79a2fcbf5ff5d3fd73cfe6dc538c04694e31b781e4",
-      "git_blob_sha": "53e7bed50a2609ba539fb11398381331a3ac79fd"
+      "bytes": 26302,
+      "sha256": "be6db0da4fbd4ebfa6ee106cea7a12e42d36c2ed69ec4b3c11fbcbb2f604c080",
+      "git_blob_sha": "cd1d7a56de9e7d1b4efaca415e960b58d5303714"
     },
     {
       "path": "tests/r11/test_mastery_explain_replay.py",
@@ -6988,15 +7000,21 @@
     },
     {
       "path": "tests/r11/test_mastery_turn_steps.py",
-      "bytes": 93598,
-      "sha256": "253cf5ee5cd4ebc21d48b751afe840cc01e933d4ff57df4838d6a939b70c8aad",
-      "git_blob_sha": "0331dabf89cfc24d5bc6d6b420bff77acffc635b"
+      "bytes": 100217,
+      "sha256": "c03c00b4c8135953de1e1e28351c3c9cc0e65c9203798c68f6fbcc345e473c77",
+      "git_blob_sha": "a820d11a91977d4d2c1dc4eb27e2360e86a520e3"
     },
     {
       "path": "tests/r11/test_mastery_workspace_discovery_prompt.py",
       "bytes": 1158,
       "sha256": "ac95e5e4d9f3665dca4ea8e8099cdf55d47fa2ba6f9637851acc01888342911c",
       "git_blob_sha": "3f2eec9de8f27dc4fb4ab5efd7b76681f276ada1"
+    },
+    {
+      "path": "tests/r11/test_mastery_written_answers.py",
+      "bytes": 13792,
+      "sha256": "9cf7665ab3dbdc73791560b8b973d17e04511c5f63b1efbf68e1ecc9874576bf",
+      "git_blob_sha": "3c8a84edf3bbda68da9813cfec4ee6b568542bc7"
     },
     {
       "path": "tests/r11/test_module_summary.py",
@@ -7414,9 +7432,9 @@
     },
     {
       "path": "tests/release/test_runtime_modules.py",
-      "bytes": 4366,
-      "sha256": "96a558fc42b4f98c645a8d729719ec913e20dedf714e613010332d994bb7d93b",
-      "git_blob_sha": "ec2151aac5115b9592c9b6745b9cae611e61b661"
+      "bytes": 4621,
+      "sha256": "4ed22e82af28787bd8e28599af5dec1a4f9e583fa89aaa407579b47c7bf3b486",
+      "git_blob_sha": "bcdd5ecc7c084cc512d2211078b54573529f04ed"
     },
     {
       "path": "tests/release/test_server_event_loop.py",
@@ -7450,9 +7468,9 @@
     },
     {
       "path": "tests/release/test_source_integrity.py",
-      "bytes": 1298,
-      "sha256": "0004e873760e53ba2bed6766b6137571ef29c77d4629e39775093a49f1e07e36",
-      "git_blob_sha": "8676751406cb3599eb7652af28e4c53681df11db"
+      "bytes": 2027,
+      "sha256": "0036ba36fced0c9f19d8da92324b4572e52462c52bf9b0d7a204e75bae637ed9",
+      "git_blob_sha": "54c0db4829ff585c10c3ddbd92f664f472e5550c"
     },
     {
       "path": "tests/release/test_standalone_locale.cjs",
@@ -7480,9 +7498,9 @@
     },
     {
       "path": "tests/release/test_unused_payload.py",
-      "bytes": 6472,
-      "sha256": "a5bdcc3d8cc4f265440d0c8c31a630567d2ff573331209a289a4f7cfc49285e3",
-      "git_blob_sha": "c501a14d3889e4d27b990af143013be23750ff08"
+      "bytes": 6803,
+      "sha256": "68fa7e4c1737bfa4e9a5d3fa8b300061707d549755367074734fe4c4e9c348a8",
+      "git_blob_sha": "a73f15f1812c1d4fba80ac19d05686eee09a867b"
     },
     {
       "path": "tests/release/test_video_components.cjs",
@@ -7492,9 +7510,9 @@
     },
     {
       "path": "tests/source-ported-controls.test.mjs",
-      "bytes": 8143,
-      "sha256": "f6e5cc74ce358e2ba460f5ec7514c87ef3807955d31eb41f5f44229fbfad3bbb",
-      "git_blob_sha": "69775adfbee7e5a588db2bb28d098e0b72538049"
+      "bytes": 8192,
+      "sha256": "d7aca665649a580ed4f28be4880b80e5708d96a88ab6f33692de860394464baa",
+      "git_blob_sha": "b9ce42fbf61618764271180158385872240b3d0a"
     },
     {
       "path": "tests/test_answers_without_a_verdict.py",
@@ -7714,9 +7732,9 @@
     },
     {
       "path": "tests/test_evidence_guard.py",
-      "bytes": 24028,
-      "sha256": "76d82e0bcf2e73aaeaad4f358c4da1b82e091dd20822c5809876095321e1a4f5",
-      "git_blob_sha": "6d4a22f2d930c56226b739187569d84b26330fb2"
+      "bytes": 26980,
+      "sha256": "3cdfe34392a8efcc3987f5a0e7a45c28bdfa53eba1f0edcce532e206ce70da05",
+      "git_blob_sha": "8c32c19d42272d1c5d4bdc5a09d1348d792dd9d5"
     },
     {
       "path": "tests/test_evidence_wording.py",
@@ -7798,9 +7816,9 @@
     },
     {
       "path": "tests/test_harness_turn_journeys.py",
-      "bytes": 99321,
-      "sha256": "d7f4ec3113fe55b6a5f177c2d7bb1b4c80e28c9ed8db5a96b1aa3f8a1b5ff812",
-      "git_blob_sha": "889c3d95fbbd177c9be061f114d759a8adba4d39"
+      "bytes": 100061,
+      "sha256": "47c202260df679cfd436533981c13cdca75f105f135267b6441625cb79d6836f",
+      "git_blob_sha": "c3bccd421ddc94bbd56f86fdde2a0b6da86cb256"
     },
     {
       "path": "tests/test_history_preview.py",
@@ -7947,6 +7965,12 @@
       "git_blob_sha": "fba3acbe58a7c96fd4f472107ddfe6815f37ab82"
     },
     {
+      "path": "tests/test_openai_model_limits.py",
+      "bytes": 8312,
+      "sha256": "62612006b219f4f74a3518e11333a43d3e996fc8f03b1ca3b56a1c3d7465f3ce",
+      "git_blob_sha": "294688f8c2a7d33d1003c5b4126689039d900eea"
+    },
+    {
       "path": "tests/test_openmaic_document_extract.py",
       "bytes": 6362,
       "sha256": "83c2ef1a9f9a0969e1384d93d96b2563a008ac4a608a5ae31fbea86687b48ab8",
@@ -8014,9 +8038,9 @@
     },
     {
       "path": "tests/test_reading_file_layout.py",
-      "bytes": 18985,
-      "sha256": "1e1ecc1477399d6fc9678baf5e3adb52844afa3a3f94b5bbe31d2dc595c85687",
-      "git_blob_sha": "cbb19d89a15c900cb7cb63e314184f8e3948df13"
+      "bytes": 19590,
+      "sha256": "42129593ff7aebf770a8b420d1bf07bc4fd07d6941b4e5c9e20c0e88067eb20b",
+      "git_blob_sha": "f72fabdf2dcf8f5ec89806f274bcd3495b6e0bd1"
     },
     {
       "path": "tests/test_reading_refresh.py",
@@ -8140,9 +8164,9 @@
     },
     {
       "path": "tests/test_tool_dispatch_success.py",
-      "bytes": 928,
-      "sha256": "3d23733c2c69e38a85045cf28fa28523ac13a353ef34eb18cd1a17565639f9a1",
-      "git_blob_sha": "c1fe428b5305741b5d0e2bac37cdaddd4b80721c"
+      "bytes": 1176,
+      "sha256": "2058fcf24325198049c806923edbae7922774b7f7ac6973d011c49a9414ecc17",
+      "git_blob_sha": "a3ed09f6d75d26ec09984f7b67be38fc83224f20"
     },
     {
       "path": "tests/test_turn_recovery.py",
@@ -8164,9 +8188,9 @@
     },
     {
       "path": "tests/test_user_journeys_backend.py",
-      "bytes": 128984,
-      "sha256": "5a2db7ff11645627cbcb2b75392fd6dfa1e357c3d9309ef6abbbd2a2469fb5d4",
-      "git_blob_sha": "97a6c391a9ca742ef562bc50b2f002b6e31e859c"
+      "bytes": 129034,
+      "sha256": "47b465bae7b27df3b0c6e7aad2a1b06babe2e9f18cbc959d356206d3255b2557",
+      "git_blob_sha": "4c91945252164c88ca54941736ce7c7a44e2a87f"
     },
     {
       "path": "tests/test_visualization_payloads.py",
@@ -24290,8 +24314,8 @@
     {
       "path": "upstream/DeepSeekHarness/packages/credentials/deepseek-account/tests/client-headers.spec.ts",
       "bytes": 1048,
-      "sha256": "67572c917d36b9da47d476e74f9c8a3bccfb42af21431cad1fb59fb424308eda",
-      "git_blob_sha": "c4e401d940d1c2fd194f9d9222b0233498a58cc5"
+      "sha256": "122b7461ee86e26e50d07e4214e74f7027db68646cbcf73104cced422c5b7e4f",
+      "git_blob_sha": "98fde1cc621e31d04dd788649de231238fac2c05"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/credentials/deepseek-account/tsconfig.json",
@@ -28826,14 +28850,14 @@
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tests/sqlite-integration.spec.ts",
       "bytes": 9034,
-      "sha256": "9f3d34acf31e144e15e064dadf6257c80118067db59274afa1df61535d84ba19",
-      "git_blob_sha": "ed6402865f26e9e0228df1c2cd05cbba208e1e77"
+      "sha256": "8238b1e487c31a8297a47b2c052aca1bd357b7d964fc4a7a837a4f745057ce02",
+      "git_blob_sha": "c16de1d435ff272e146b056153f56ee655de728e"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tests/tool-session-query.spec.ts",
       "bytes": 84774,
-      "sha256": "70cf5bc29d453266680ab1ed3a8d2c99fd239130640d92edfe8df72ddf988f3c",
-      "git_blob_sha": "3d11ad3f859e704dd45400268f54009352300b1d"
+      "sha256": "bcd90e6dcf1d1af326d607aa10f13efa9508b180288e22b226923632a258fae3",
+      "git_blob_sha": "35af2ece1979f95e6b7b40211171880994cdaeef"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tsconfig.json",
@@ -45667,9 +45691,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/agent_loop.py",
-      "bytes": 94811,
-      "sha256": "027ebdd87a796f12a751d4bc615d736ccde8b0232f7a7d0a63ef44e84fde2d62",
-      "git_blob_sha": "22368d4bac6eb9271eb4dc81cbd8ac0f1b4c98f6"
+      "bytes": 95038,
+      "sha256": "36eb6b1f66421b962b7ad9618c85746e93e7d976370242c198008ef87ced86b2",
+      "git_blob_sha": "1ed14528f0a87100caa59982020c6b3020942895"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/ask_user_drafts.py",
@@ -45698,8 +45722,8 @@
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/prompt_blocks.py",
       "bytes": 15136,
-      "sha256": "0e096aab684771f107b392fc3c395f3bf22969841c60649ed20ac76f741f7d38",
-      "git_blob_sha": "5c034ae9cc4403b790cf280ec0746a76182860f5"
+      "sha256": "e3d9c32a3727dbc69bbfce0bbd8c46cbf773670b8e679ee9ffb5d1337a6e9230",
+      "git_blob_sha": "9e695b74d82ebe1f5612341250229da663b3d99b"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/math_animator/__init__.py",
@@ -47311,9 +47335,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/loop.py",
-      "bytes": 65827,
-      "sha256": "62b74e48ae24d13a3d7d364386dc8f5c3f4f164def589ead7ac825ca3f053266",
-      "git_blob_sha": "a0eeb69f7c1deb725a48b15bbe89ebd7e5eff333"
+      "bytes": 68197,
+      "sha256": "d81b8cd3e59bd4b17db7a512f408d61170c476249e8ac5e6f8dccd8d550dcda5",
+      "git_blob_sha": "d99a2f89346068fbea88bc8301c9012a6a4a5f42"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/mode.py",
@@ -47341,15 +47365,15 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/tools.py",
-      "bytes": 257881,
-      "sha256": "68691593b4c329a66b21c4474c59d603ac50b911027e2bb6f69d1d2d5e636bdf",
-      "git_blob_sha": "a663e7afa61291c3f0691611d86ebbfc6eb032ff"
+      "bytes": 266750,
+      "sha256": "2036da57cd567fc62ce7a18ef096a543db2e174e395142cac380169432077038",
+      "git_blob_sha": "8a6e6c0348123a997b9f09095089dc428b01eabf"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/turn_policy.py",
-      "bytes": 8633,
-      "sha256": "d4a472025768c7321e26576a58c840328f3935095e6fc36a23c9d60f31c96e8b",
-      "git_blob_sha": "f689128d155c047cb3c061533a293f9abda2c56b"
+      "bytes": 8808,
+      "sha256": "9ce3a77e9fe29002f2393cece552317b6a39998bead13ca887493c3a3f21ebc6",
+      "git_blob_sha": "c7f57db810a4c40fbb06f6f30c2b400149ddc36b"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/obsidian/__init__.py",
@@ -48055,9 +48079,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/question_card.py",
-      "bytes": 8923,
-      "sha256": "b4bdea476c627b6a8da0c20294842e991a10b8278a7a096a4cf2de72ac630a91",
-      "git_blob_sha": "ee428781671cb777660902a81c1b0eac5c5aa44d"
+      "bytes": 8987,
+      "sha256": "86395d9f2671da8be76e99ca22045a9da367792cb4b915e1398fbd2b254cb841",
+      "git_blob_sha": "13df1d9f2a3c0dd602cc0312062e5c0ef682bcf3"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/question_contract.py",
@@ -48079,9 +48103,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/service.py",
-      "bytes": 102569,
-      "sha256": "f051cff18e32d490f0d175731ec0c37032b6da8258fefdbc65ece0537d88c162",
-      "git_blob_sha": "1718bcb975d00f4914f1261999ec8dfc363c7ec6"
+      "bytes": 104446,
+      "sha256": "d88f16166ed3d706e0e49788d0a198a3b171d0fec5382c46c0dca6fa2327fa15",
+      "git_blob_sha": "39ae2d5fefea025f823a157c61342c6b7b85241c"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/learning/storage.py",
@@ -48262,6 +48286,12 @@
       "bytes": 9835,
       "sha256": "d5b1055cceed0a226739a0cb85b44a52b576d80c8592d9e88e1d2b36a84a10fa",
       "git_blob_sha": "9fcfc027ed3b9bc538a5f278ab9b07a8134df429"
+    },
+    {
+      "path": "upstream/DeepTutor/deeptutor/learning/written_answer.py",
+      "bytes": 7190,
+      "sha256": "60dda714558dbe5be5665170e3210a12d41f24aa5d40c334c3a404a7a5c07037",
+      "git_blob_sha": "88c5ae0d9518fc2f98e8dcd94aa87376d5b8c80a"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/logging/__init__.py",
@@ -48835,9 +48865,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/reading/pdf_on_demand.py",
-      "bytes": 12298,
-      "sha256": "ba5503f0b1bfb6b1ee6b9a559225524458ffeb283736647f8ecd741187aedf12",
-      "git_blob_sha": "3fd4193994fdef292d88a2dd86135ab7dda5c237"
+      "bytes": 12869,
+      "sha256": "d948057caa937ec6d8d4374c48081c8bcf17faaa55b8a4d0a9b2af3ec51f7a02",
+      "git_blob_sha": "6fc55d7d3f9fbb7ca4eb0c8fea80797a69c575ee"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/reading/quiz.py",
@@ -48925,9 +48955,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/client.py",
-      "bytes": 33865,
-      "sha256": "62884619fea39cf766bd4a71944cae63245f5ea4656b7663457907b26f99d242",
-      "git_blob_sha": "1cc63125a9043b0c44097ba2b26a47eaa528384c"
+      "bytes": 34031,
+      "sha256": "aed1309decf90518fe1a44fab8e5a68563db55955901251874bcbdf89649bc42",
+      "git_blob_sha": "c13875d3c1c4aaa7dce961cd489f8e1f66c7df4f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/labeled_step.py",
@@ -48973,9 +49003,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/tool_dispatch.py",
-      "bytes": 44509,
-      "sha256": "34e53c1057f29b33a2de94a42cb48ce3cb4c3d86e6ad64444d5785c3bf34e4ca",
-      "git_blob_sha": "0bd0ee701b9790d888a083a9f5236667f8b1797a"
+      "bytes": 44987,
+      "sha256": "b2cb022f14e65ffc1b5943308cc7c01a95cfcaa9c06c487cb3e5db9e2083edde",
+      "git_blob_sha": "a1f01b4630d8c2ece2731ed67dc6bf766aceadb5"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/runtime/agentic/usage.py",
@@ -49801,9 +49831,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/context_window.py",
-      "bytes": 5742,
-      "sha256": "8ed6bab3ade1ad24058d3dad463db12fcf303fb2f9d08f096420be40c40a91a1",
-      "git_blob_sha": "d89d053b823488b2adeea1150933f99b6f51543c"
+      "bytes": 5881,
+      "sha256": "c1eb6becab2b106c328b9e461e77f162e2dd28f7020bd0044387be1843ca6ec8",
+      "git_blob_sha": "585ab0d1b39724f1ec6526fed1d7f5d23d4369ae"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/error_mapping.py",
@@ -49872,6 +49902,12 @@
       "git_blob_sha": "d0666232c95946e9f42ed5df8cd619905aaf418c"
     },
     {
+      "path": "upstream/DeepTutor/deeptutor/services/llm/openai_models.py",
+      "bytes": 3710,
+      "sha256": "e34a355d72b92b5c163e009c7c9108ac1deb0e34f65b371c0e3774d015341d28",
+      "git_blob_sha": "f784d89586c5597521e3a2ceeeacfb22d7a6fc78"
+    },
+    {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/__init__.py",
       "bytes": 1872,
       "sha256": "044e576528f5447b26258c1bf02c4afc4bca13353e9481fc1086ffdc9fbc0e13",
@@ -49885,9 +49921,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/azure_openai_provider.py",
-      "bytes": 8399,
-      "sha256": "958ab8c91d2970d2cb889362fa49c0ddbd2e62ddd9b8d25ffe7b6abed52de162",
-      "git_blob_sha": "dad12e1517746981a6ca52d0c552eaa5a81e2dd6"
+      "bytes": 8556,
+      "sha256": "836ce7339fca3a0d9e08ef211805f5f91fc498f1f02085ead9dbdaa344674426",
+      "git_blob_sha": "36e2e2176d0871dbc1613a7e0a53bc2f81ec48d1"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/base.py",
@@ -49927,9 +49963,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/openai_compat_provider.py",
-      "bytes": 53355,
-      "sha256": "32dc788094b8d6bcad8754152a0baa14e573ad9ec5eaf47fcdc4b4279b1e93e3",
-      "git_blob_sha": "59b73945eb45b7b3bc79bf59171d5482e723544c"
+      "bytes": 53607,
+      "sha256": "44ac14f2912498835651a9537a6440185902a6ddd1580de1bbab7788537e5c17",
+      "git_blob_sha": "08897d6a50d4d40cd1c5b2c95bb7835c6f54d4c5"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/openai_responses/__init__.py",
@@ -49969,9 +50005,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/reasoning_params.py",
-      "bytes": 11408,
-      "sha256": "160ea1ed19bed737500ab4f02af2dab2676b1b10b2d097ff3e500d30d0b824f9",
-      "git_blob_sha": "a3daeb29002912dee67934e5ae6f8baa2dee7fe9"
+      "bytes": 11599,
+      "sha256": "8aefa5c346fe2663b5217a27bbd99e60db8fce5670c1074b817a31c8f3ee31bc",
+      "git_blob_sha": "0bd74d75e10f378d70c8629ac7c9ae3d59830f7e"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/registry.py",
@@ -49990,6 +50026,12 @@
       "bytes": 9307,
       "sha256": "e151a201d40a52b88567cbe848224519eeb3eb1b71a39ea8f5773cd422ec5fd0",
       "git_blob_sha": "73275aedda909652d3608896b8c011f10db1b541"
+    },
+    {
+      "path": "upstream/DeepTutor/deeptutor/services/llm/request_limits.py",
+      "bytes": 3021,
+      "sha256": "710b0418d0ab13e766cf22a874497813009acf2dbe5b9ffc0fce436bfd6a9726",
+      "git_blob_sha": "08f21506db63d1b047a3b4cd22c3c6e2afe778ba"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/structured_retry.py",
@@ -50401,15 +50443,15 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/model_selection/reasoning.py",
-      "bytes": 4335,
-      "sha256": "1f6e2c4ac5b07bcb3f38f79094fa20c7dc38a024e3aa723ad774570356f6fad0",
-      "git_blob_sha": "b450090dbf5289f3bcf8b87f545501ca5030594a"
+      "bytes": 4132,
+      "sha256": "296496d1207b50323f3667179760ef23f9e8bf56b5afad34c5fdbbb65ad64c8f",
+      "git_blob_sha": "e87703f7614e966f8e35e0a8e78fb2012df3bc12"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/model_selection/runtime.py",
-      "bytes": 10361,
-      "sha256": "6fc1d68693561b6b22f82ce9b261e1f81191eb0f55fdf19eec818d32bc3f90b6",
-      "git_blob_sha": "78596c71b47f68122e3b5a9b0c87fc2a0a9c2657"
+      "bytes": 10443,
+      "sha256": "aca1d7e7b921931ea2c5125359850dd5dff9f0f4468c6c03e5600b689f3aea46",
+      "git_blob_sha": "f80342e2b540eb605a8351406339e8b51374d8c8"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/model_selection/tasks.py",
@@ -50971,9 +51013,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/provider_registry.py",
-      "bytes": 41276,
-      "sha256": "4f91e7d1cfb6b31c2c53d83bac327ee3c0166d23cde351aec375794ecf2e62f7",
-      "git_blob_sha": "cf011ac6c6b1bff266185fb9984554642c3409e9"
+      "bytes": 41414,
+      "sha256": "202c6a35cd50f5be7922e432bd820bcb861c16dab703e6240e7046c1a019aaae",
+      "git_blob_sha": "31b4217dceb10efa75538254dddc4c9a56c53109"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/rag/__init__.py",
@@ -52597,9 +52639,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/tools/builtin/__init__.py",
-      "bytes": 93956,
-      "sha256": "ac81d69104be3147aa05e36f34979c21f6a22a90f3f1127b6ff59d546e2ad23c",
-      "git_blob_sha": "9ef534ee5c410c64428a8009a57a4fd191f87006"
+      "bytes": 93965,
+      "sha256": "82abab543881103a53b0a773cba0230f84b88acebfcf4bb2c3feca16bfdf3067",
+      "git_blob_sha": "9e5d925c4afd28c6e8fefee3a96e866d2d61d19e"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/tools/builtin_specs.py",
@@ -54763,9 +54805,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/MasteryQuestionCard.tsx",
-      "bytes": 21113,
-      "sha256": "cb9be4aa1511e0d8e4a01ee97d43a408ff2c56fd62d2460f280d6fa86542c142",
-      "git_blob_sha": "a3169e127d1627a1a1657d7012d028a725e11ff1"
+      "bytes": 21961,
+      "sha256": "48ca04d775e22bebc80dba3e253a5d131580ccdf4b642fd714d42c7fd105f222",
+      "git_blob_sha": "6d479b32a18e71abd9b659dc65c20ddba0f0af3b"
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/ModelSelector.tsx",
@@ -55261,9 +55303,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/education/HarnessWorkspaceAgent.tsx",
-      "bytes": 35280,
-      "sha256": "852fd82575cbb9826f02734cd86c2746e0a4a86ff4822c53e659bf19cb4626ce",
-      "git_blob_sha": "2db727ac2cf069bae8358e30d7591ecdca59bec6"
+      "bytes": 35783,
+      "sha256": "a8c5b1ad73676ec39cf81ead5356221a910a9124626b4185271088a131e13627",
+      "git_blob_sha": "490cbf654145acfaccb076ec3153dcd64695363c"
     },
     {
       "path": "upstream/DeepTutor/web/components/education/ModelConnectionChip.tsx",
@@ -57259,9 +57301,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/features/chat/trace/TracePresentation.tsx",
-      "bytes": 75073,
-      "sha256": "408a0476ca9adcfc62c402e8375c6557b4da271519c87b13292d79e19e779e7c",
-      "git_blob_sha": "718d174b8c07708747a8dc051fd01d045c00db82"
+      "bytes": 75803,
+      "sha256": "02fbfa760d5e69a63dc5b89d509015b46be60e76df928a07ff7fc942c21bdc69",
+      "git_blob_sha": "aae8d11f5edafbe7fcd4278bad47036145dec9ff"
     },
     {
       "path": "upstream/DeepTutor/web/features/chat/trace/index.ts",
@@ -58681,9 +58723,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/mastery-question.ts",
-      "bytes": 11078,
-      "sha256": "42162f6352c20e43c6d56686f771ee50dac4db79a5fdfffeea573f13ba2c940f",
-      "git_blob_sha": "0da4110d0d7d7761521326bfa7c6abc82cfcf328"
+      "bytes": 11311,
+      "sha256": "e2448bb587f0709c2b1f2aea8132ff00b41f8fe19bbc7aac5cc7471c4409acc4",
+      "git_blob_sha": "f39de225b2588967be33fa7e4cb6bb476628e29f"
     },
     {
       "path": "upstream/DeepTutor/web/lib/mastery-review-start.ts",
@@ -59119,9 +59161,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/reasoning-effort.ts",
-      "bytes": 8192,
-      "sha256": "d1ea14161fcc2a71902993fe2cead32f3b6a8a14f8edb362c0ea6bbc83a54862",
-      "git_blob_sha": "b5c7e4f6b7fbc7b10e695ff6cb1ef95b9971f772"
+      "bytes": 8712,
+      "sha256": "ec678216abb03e06eb94d0c34a1228c1852cd71e0c79b92df3017cb08473d3d3",
+      "git_blob_sha": "8ea313dcfc934a8d1ea4372bc52931c939db9f66"
     },
     {
       "path": "upstream/DeepTutor/web/lib/reconnecting-websocket.ts",
@@ -59527,9 +59569,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/workspace-agent-tasks.ts",
-      "bytes": 1932,
-      "sha256": "736fa238b19dee010b4462d135f151fb197c71a32bb6df2eb4ccef95896dc1eb",
-      "git_blob_sha": "0055ef06b6e8dd3ef5a41470c34a0f86217b18ac"
+      "bytes": 1961,
+      "sha256": "c4db1e8560e9f5572c770634d8549df06a472c984e911cc782adaa9cbb50e55c",
+      "git_blob_sha": "07839a452a7adc9362131e35c6cd988dd0bbd6e6"
     },
     {
       "path": "upstream/DeepTutor/web/lib/workspace-drafts.ts",
@@ -59569,9 +59611,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/app.json",
-      "bytes": 447333,
-      "sha256": "4122a37fe751d486b98ddadbf52fb53c7783e41ce35f362abb5b2c87247b46f5",
-      "git_blob_sha": "ca7d0fce75d2b11d1f681040fdf9ffcf432c5d63"
+      "bytes": 447449,
+      "sha256": "22174207f8b937a14d8c78539048bdd502c695aff494346c60e206e559e4cf42",
+      "git_blob_sha": "8e3eaf5b6dff7e233f7e88b8b1ecf9ef3b504169"
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/common.json",
@@ -59581,15 +59623,15 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/en/standalone.json",
-      "bytes": 92498,
-      "sha256": "984413bd21551c49e5491e5f98bbd94bdf5779eee98e2f8472bae233535b31f2",
-      "git_blob_sha": "e68121110b79aaf9dac1ab838a798cbcbc9f28c6"
+      "bytes": 92374,
+      "sha256": "70a3f90a6cf99d66e5343619bdb9e5822320bdb871b0c7dbaa817f0ec07db4b9",
+      "git_blob_sha": "0c2cb4b6d5fa437d08ad2eaa56794b12cc948a43"
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/app.json",
-      "bytes": 439179,
-      "sha256": "0322de42a2d37dc69bb03b25bdc88ff7a220040db2820c8e3543b1d82c05e349",
-      "git_blob_sha": "95d45831872892e1bd53b52f6838383a199a74e3"
+      "bytes": 439298,
+      "sha256": "ad40bb9bfac668199694086a68478df05822289e9ede8bd74582104a8dfc76d1",
+      "git_blob_sha": "c43bbafed0bc1af72a4fe684e49e31fe49d657b7"
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/common.json",
@@ -59599,9 +59641,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/locales/zh/standalone.json",
-      "bytes": 87192,
-      "sha256": "b9f2710ff789b94dae1d0b2db1414e67fde903ff6dd3430e3c36eb51601cdc98",
-      "git_blob_sha": "d8c4298ebecf24befcfd720bda6e68dfa26146f0"
+      "bytes": 87065,
+      "sha256": "3f49f5457eddac50a502a655bc8296f61355b4f484a455aab167b24095ba0e97",
+      "git_blob_sha": "3210ca811ee2b0da4713e96c0ae616550881b66b"
     },
     {
       "path": "upstream/DeepTutor/web/next-env.d.ts",
@@ -61248,6 +61290,12 @@
       "git_blob_sha": "2c860d200f8f825cb62bb81965a43608c8204514"
     },
     {
+      "path": "upstream/DeepTutor/web/tests/failed-tool-row.spec.tsx",
+      "bytes": 1942,
+      "sha256": "bb8b074be57a0e39915cbe978f9291c9848e059e7c128bc784db239cb88faa9d",
+      "git_blob_sha": "f9dc2b6891a69738a6709b452054d2b8ef68d10a"
+    },
+    {
       "path": "upstream/DeepTutor/web/tests/figure-kit.test.ts",
       "bytes": 3985,
       "sha256": "750f14ccc51ea51debda7d76acf02c747b2dadfdaddfe496897881f8ec6e57af",
@@ -61294,6 +61342,12 @@
       "bytes": 5310,
       "sha256": "ed4b929bd54dccf34d509cded12fcfc99180934586c5254ba6f433a0ed59286d",
       "git_blob_sha": "b55112fe0141559f2865dc34ffb23a266e69d110"
+    },
+    {
+      "path": "upstream/DeepTutor/web/tests/harness-workspace-agent.spec.tsx",
+      "bytes": 2771,
+      "sha256": "21c25b42c48160607834d2cae8275c02cc5a2abb85ff552d6b16d93b081a474d",
+      "git_blob_sha": "b1b458148146f85fad68b55a768ffbf5beaaa1f9"
     },
     {
       "path": "upstream/DeepTutor/web/tests/history-session-search.spec.tsx",
@@ -61693,15 +61747,15 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/mastery-question-card.spec.tsx",
-      "bytes": 9145,
-      "sha256": "07bebd6ffcd5e6a8370457a90e2d47f6f719b7d8db3355eb7f4142a40d275465",
-      "git_blob_sha": "4a6fca7ee2d35e2c93a5fe0b2b3ca8e6b908a21a"
+      "bytes": 10445,
+      "sha256": "d2fd43f753a3a4b139e86fa8ce72109358035bc92ccb870bb1deb2a089aefddf",
+      "git_blob_sha": "7df8589d596742317f78581db6aa26c5604be05c"
     },
     {
       "path": "upstream/DeepTutor/web/tests/mastery-question.test.ts",
-      "bytes": 6683,
-      "sha256": "d30ea28431eb92ef00a4b518b439ebbffdf4749d3cf89b1f93835d55d739073c",
-      "git_blob_sha": "678d0f0ccd5e027764835873d109879c894c492d"
+      "bytes": 7367,
+      "sha256": "bd8ff1ec9e46e3f96eefaa262926b6d68fa8d5d826061d1f3f43e92018d845dc",
+      "git_blob_sha": "15567abac8f710a8c8f996c945a02627375e4bd6"
     },
     {
       "path": "upstream/DeepTutor/web/tests/mastery-review-start.spec.ts",
@@ -62029,9 +62083,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/pdf-reading-resize.spec.tsx",
-      "bytes": 11201,
-      "sha256": "85cb3c1431578433b49d68e3ea6ed5ac2466438195a09ab5473aebf1ee422af6",
-      "git_blob_sha": "444ff4b661083ba2e61e35a337ddbb68e382ad22"
+      "bytes": 11311,
+      "sha256": "9b09fcd29e70a6b2df9f25f64f9e5d28716c9dd9638c240a80eec1619edbd008",
+      "git_blob_sha": "110d18be07a78b8dabf22044f131a969aa775a51"
     },
     {
       "path": "upstream/DeepTutor/web/tests/pending-attachments.test.ts",
@@ -62383,9 +62437,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/reasoning-effort.test.ts",
-      "bytes": 6196,
-      "sha256": "ca1f8a1fd7f15f932834eafda3971927391e5eebc17e240df8774bbc68038981",
-      "git_blob_sha": "0b92cec14da9dd906f763d7326077a7a4fea1ead"
+      "bytes": 6580,
+      "sha256": "5fff908d352dabd6010dd1bf1fb444b1c7859aeeec5ade19c1d6ebcc004c965d",
+      "git_blob_sha": "1dc92f6d781c30582f08d21ea65e4cee0f6ff73c"
     },
     {
       "path": "upstream/DeepTutor/web/tests/reconnecting-websocket.test.ts",
@@ -70687,9 +70741,9 @@
     },
     {
       "path": "upstream/OpenMAIC/next.config.ts",
-      "bytes": 4327,
-      "sha256": "5b069ce5ef9c8dd689917e3fb9e2e1a3d1a22cb6c0beceda27eed1fed4d21ab6",
-      "git_blob_sha": "e9e9d351ad1555d454b128cc4be8797e3794961d"
+      "bytes": 4542,
+      "sha256": "3754c0b5036a4a9a9a4d16511356e6f8ea006d4f1028ac2370d952a9c8ff63ff",
+      "git_blob_sha": "cf0c8aab37c2f5d10f70edf1d00b414b7331748d"
     },
     {
       "path": "upstream/OpenMAIC/package.json",
@@ -74304,6 +74358,12 @@
       "git_blob_sha": "e8f9a37e17e3685e201d1233285d6ce66afc69c9"
     },
     {
+      "path": "upstream/OpenMAIC/render-service/scripts/build-slide-client.ts",
+      "bytes": 685,
+      "sha256": "32e6406ab03ccb5d1f8cf560c9f8c463ebacd4e2b260a4aa612665f9123eee1f",
+      "git_blob_sha": "404a8fe3402b6cea200237e445b363e6dd0118c7"
+    },
+    {
       "path": "upstream/OpenMAIC/render-service/scripts/egress-smoke.sh",
       "bytes": 2023,
       "sha256": "d47d1431babf1d0f1d9a136a18528d57a1aad0b53b5a4d5cb1fbac98341ac204",
@@ -74377,9 +74437,9 @@
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/main.ts",
-      "bytes": 26277,
-      "sha256": "3e93493ae8acc4a951c88559ed3ffead278b339236c4535c1c2c58d7a2f19cb9",
-      "git_blob_sha": "bb072a48be57b6c6d4ca54a6ea6e263bb1e541ba"
+      "bytes": 26432,
+      "sha256": "9f5d3dbd682549ba96b981f3658b0524f26490f3d76f7aa7134e5ce95555513f",
+      "git_blob_sha": "4e68ec8fbf1b4dfd6c88aef5dabdc989dbec70e0"
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-gate.ts",
@@ -74389,9 +74449,9 @@
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-renderer.ts",
-      "bytes": 22508,
-      "sha256": "8341e0749f1a8a69a1e7c2989c62fd691aede54370adcb22cee167cdd0ba68e1",
-      "git_blob_sha": "4affdff54afac446ae6d4d040265fb3e24899070"
+      "bytes": 23070,
+      "sha256": "e6dd91d6e2f835c47728c3c83d7f6c079d138269d998183aadab7d9e83a8c8d5",
+      "git_blob_sha": "348003db44bad989d25ed201081976de1495cda8"
     },
     {
       "path": "upstream/OpenMAIC/render-service/src/preview-validation.ts",

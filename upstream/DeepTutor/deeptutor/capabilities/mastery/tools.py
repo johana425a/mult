@@ -2597,7 +2597,7 @@ class MasteryQuizTool(BaseTool):
                 ToolParameter(
                     name="expected_answer",
                     type="string",
-                    description="The correct answer, used only server-side for grading. For choice questions, pass the exact full body text of the correct option, never its letter.",
+                    description="The correct answer, used only server-side for grading. For choice questions, pass the exact full body text of the correct option, never its letter. For a question answered in writing, pass what a full answer has to say and nothing the question does not ask for: the reply is judged by its meaning against it.",
                     # The learner is looking at this question, and the trace
                     # that records the call is theirs to expand.
                     sensitive=True,
@@ -2606,9 +2606,9 @@ class MasteryQuizTool(BaseTool):
                     name="question_type",
                     type="string",
                     description=(
-                        "'choice' (exact match), 'short' (exact / fuzzy for ≤30 "
-                        "chars), or 'open' (keyword overlap). When omitted, options "
-                        "infer 'choice'; otherwise the default is 'short'."
+                        "'choice' (one option is right), 'short' (a term, number or "
+                        "phrase) or 'open' (the learner explains in sentences). When "
+                        "omitted, options infer 'choice'; otherwise the default is 'short'."
                     ),
                     required=False,
                     default="short",
@@ -3305,9 +3305,12 @@ class MasteryMicroDrillTool(BaseTool):
             return _not_this_step("A micro drill", control)
         queue = list(getattr(progress, "micro_drill_queue", []) or [])
         point_id = str(kwargs.get("point_id") or "").strip()
+        waiting = [row for row in queue if not row.get("covered")]
+        # An id the queue does not hold, or a point that is done, is no reason to
+        # skip the drill: the next waiting point is the one to practise.
         item = next(
-            (row for row in queue if not row.get("covered") and (not point_id or row.get("point_id") == point_id)),
-            None,
+            (row for row in waiting if row.get("point_id") == point_id),
+            waiting[0] if waiting else None,
         )
         if item is None:
             if not queue:
@@ -3947,8 +3950,9 @@ class MasteryGradeTool(BaseTool):
             name="mastery_grade",
             description=(
                 "Grade the learner's answer to the question you registered with "
-                "mastery_quiz. Grading is deterministic against the stored "
-                "expected answer; this updates mastery, advances spaced "
+                "mastery_quiz. A picked option is compared with the stored key; a "
+                "written answer is judged by its meaning against the stored "
+                "reference answer. This updates mastery, advances spaced "
                 "repetition, and tells you whether the objective's gate is now "
                 "cleared. Then give the learner feedback."
             ),
@@ -4067,7 +4071,22 @@ class MasteryGradeTool(BaseTool):
                 # the only thing there is to compare.
                 answer_for_grading = answer
         from deeptutor.learning.service import MasteryInteractionError
+        from deeptutor.learning.written_answer import Ruling, is_written, judge_written_answer
 
+        ruling = None
+        if is_written(pending) and (
+            interaction is None or interaction.status != InteractionStatus.GRADED
+        ):
+            ruling = await judge_written_answer(pending, answer)
+            if ruling is None:
+                if not isinstance(kwargs.get("_mastery_loop_state"), dict):
+                    # The runtime asked before the tutor's turn. Nothing is
+                    # decided, so the answer stays open and the tutor asks again.
+                    return ToolResult(
+                        content="Not graded: this written answer could not be judged just now.",
+                        success=False,
+                    )
+                ruling = Ruling("ungraded")
         try:
             progress, interaction, replayed = service.grade_interaction(
                 path_id,
@@ -4076,6 +4095,7 @@ class MasteryGradeTool(BaseTool):
                 answer_for_grading=answer_for_grading,
                 expected_answer=expected_answer if pending is not None else None,
                 resolved_choice_options=choice_options or None,
+                ruling=ruling,
                 scheduler=scheduler,
                 session_id=_resolve_session_id(kwargs),
                 turn_id=_resolve_turn_id(kwargs),
@@ -4245,8 +4265,12 @@ class MasteryGradeTool(BaseTool):
                     "seen, came after help with it, or was given with the lesson on the "
                     "same card, so it did not count towards the gate."
                 )
-        if interaction.result.get("result") == "ungraded":
+        outcome = str(interaction.result.get("result") or "")
+        note = str(interaction.result.get("diagnosis") or "")
+        if outcome == "ungraded":
             next_move = "going with source clarification or an explanation. This was ungraded, created no negative evidence and did not change mastery. Do not turn uncertainty into a wrong answer."
+            if not pending.visual_context:
+                next_move += f" {do_next}"
         payload = {
             "is_correct": is_correct,
             "replayed": replayed,
@@ -4269,16 +4293,12 @@ class MasteryGradeTool(BaseTool):
                 question_id=pending.question_id,
                 is_correct=is_correct,
                 learner_answer=interaction.user_answer or answer,
-                correct_label=expected_answer
-                if interaction.result.get("result") != "ungraded"
-                else "",
+                correct_label=expected_answer if outcome != "ungraded" else "",
                 choice_options=choice_options,
-                explanation=(
-                    str(interaction.result.get("diagnosis"))
-                    if interaction.result.get("result") == "ungraded"
-                    else pending.explanation
-                ),
-                result=str(interaction.result.get("result") or ""),
+                explanation=note if outcome == "ungraded" else pending.explanation,
+                result=outcome,
+                # A written answer comes back with the reason for its verdict.
+                note="" if pending.visual_context or outcome == "ungraded" else note,
                 independent=interaction.result.get("independent")
                 if pending.visual_context
                 else (None if counted else False),
@@ -4288,9 +4308,17 @@ class MasteryGradeTool(BaseTool):
             # leaves the turn silent behind a card that only says "correct" —
             # exactly the dead end this instruction exists to prevent.
             "instruction": (
-                "The card now shows the verdict, the correct option and your "
-                "explanation, so do not restate the answer key. Say what this "
-                "attempt tells you about their grasp of the objective, then keep "
+                (
+                    "The answer has no verdict"
+                    + (f": {note}" if note else ".")
+                    + " Say what you make of it, then keep "
+                    if outcome == "ungraded"
+                    else "The card now shows the verdict, the right answer and your "
+                    "explanation, so do not restate the answer key. "
+                    + (f"The verdict was given because: {note} " if note else "")
+                    + "Say what this attempt tells you about their grasp of the "
+                    "objective, then keep "
+                )
                 + next_move
                 + " Never end the turn without saying anything."
             ),
@@ -4572,7 +4600,12 @@ class MasteryAssessTool(BaseTool):
                     ),
                     "errorPattern": error_pattern,
                     "variantQuestion": variant_question,
-                    "nextActions": ["micro_drill", "variant", "continue"],
+                    # Nothing to put right when every point was right.
+                    "nextActions": [
+                        *(["micro_drill"] if missing_points else []),
+                        "variant",
+                        "continue",
+                    ],
                     "recommended": "micro_drill" if drill_question else "continue",
                     "drill": {
                         "point": drill_point,
@@ -4678,6 +4711,37 @@ class MasterySkipQuestionTool(BaseTool):
         return _json_result(payload, meta_key="mastery_skip_question")
 
 
+async def _judge_by_new_key(
+    service: Any, progress: LearningProgress, path_id: str, kwargs: dict[str, Any]
+) -> tuple[Any, bool]:
+    """Judge a written answer again after its reference answer was corrected.
+
+    Returns the ruling, and whether one was needed but could not be had. The
+    same question is meant that :meth:`LearningService.repair_question` finds.
+    """
+    from deeptutor.learning.written_answer import is_written, judge_written_answer
+
+    expected = str(kwargs.get("expected_answer") or "").strip()
+    question_id = str(kwargs.get("question_id") or "").strip()
+    interaction = (
+        service.store.get_interaction(path_id, question_id)
+        if question_id
+        else service.store.get_active_interaction(path_id)
+    )
+    if interaction is None and not question_id:
+        latest = next((a for a in reversed(progress.quiz_attempts) if not a.voided), None)
+        if latest is not None:
+            interaction = service.store.get_interaction(path_id, latest.question_id)
+    if interaction is None or not expected or not is_written(interaction.question):
+        return None, False
+    answer = str(interaction.user_answer or "").strip()
+    if interaction.status != InteractionStatus.GRADED or not answer:
+        return None, False
+    question = interaction.question.model_copy(update={"expected_answer": expected})
+    ruling = await judge_written_answer(question, answer)
+    return ruling, ruling is None
+
+
 class MasteryRepairQuestionTool(BaseTool):
     """Void or re-key an invalid question so it cannot keep poisoning mastery."""
 
@@ -4730,15 +4794,29 @@ class MasteryRepairQuestionTool(BaseTool):
         from deeptutor.learning.service import MasteryInteractionError
 
         service = _new_service()
-        if _load_path(service, path_id) is None:
+        progress = _load_path(service, path_id)
+        if progress is None:
             return _no_built_path_result("mastery_repair_question")
+        action = str(kwargs.get("action") or "").strip().lower()
+        ruling = None
+        if action == "correct":
+            ruling, unjudged = await _judge_by_new_key(service, progress, path_id, kwargs)
+            if unjudged:
+                return ToolResult(
+                    content=(
+                        "Not repaired: the written answer could not be judged against the new "
+                        "key just now. Void the question instead, or try once more."
+                    ),
+                    success=False,
+                )
         try:
             progress, details = service.repair_question(
                 path_id,
                 str(kwargs.get("question_id") or "").strip(),
-                action=str(kwargs.get("action") or ""),
+                action=action,
                 expected_answer=str(kwargs.get("expected_answer") or ""),
                 reason=str(kwargs.get("reason") or ""),
+                ruling=ruling,
                 # The tutor proposes the new key while discussing this very
                 # answer, so it may clear the mistake but not prove mastery.
                 credit=False,

@@ -77,6 +77,24 @@ describe("MasteryQuestionCard", () => {
     expect(screen.getByText("Now the harder half.")).toBeVisible();
     expect(screen.queryByText("Here is a question for you.")).toBeNull();
   });
+  it("tells why a written answer got its verdict and what the reference says", () => {
+    const props = { question: question({ questionType: "open" }), answered: true, submittedAnswer: "", onSubmit: () => true };
+    const grade = {
+      questionId: "q-free", isCorrect: false, result: "partial", learnerAnswer: "It is about hits.",
+      correctLabel: "Precision looks at what was found, recall at what there was to find.", correctBody: "",
+      explanation: "", note: "You are right about the hits, but you did not say what recall counts.",
+    };
+    const { rerender } = render(<MasteryQuestionCard {...props} grade={grade} />);
+    expect(screen.getByText("Partly right")).toBeInTheDocument();
+    expect(screen.queryByText("Not quite")).toBeNull();
+    expect(screen.getByText(grade.note)).toBeInTheDocument();
+    expect(screen.getByText(/^Reference answer: Precision looks/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Answer: /)).toBeNull();
+    // The reference stays readable beside a right answer in other words.
+    rerender(<MasteryQuestionCard {...props} grade={{ ...grade, isCorrect: true, result: "correct" }} />);
+    expect(screen.getByText("Correct")).toBeInTheDocument();
+    expect(screen.getByText(/^Reference answer: Precision looks/)).toBeInTheDocument();
+  });
   it("says when a correct answer does not count", () => {
     const grade = { questionId: "q-free", isCorrect: true, learnerAnswer: "", correctLabel: "", correctBody: "", explanation: "" };
     const props = { question: question(), answered: true, submittedAnswer: "", onSubmit: () => true };

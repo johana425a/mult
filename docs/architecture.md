@@ -157,7 +157,15 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
 | 0048 | [会話の横にある小さな会話は、一つの部品で実行する](adr-0048-side-conversations.md) |
 | 0049 | [アプリを閉じても、答えていない質問に答えられる](adr-0049-open-questions.md) |
+| 0050 | [チャット画面の設定、調査の終わり、会話が属する画面](adr-0050-settings-and-surfaces-in-chat.md) |
 | 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
+| 0052 | [授業を作る資料の図・範囲・容量](adr-0052-pictures-and-range-of-a-lesson.md) |
+| 0053 | [設定画面の言葉と状態](adr-0053-settings-in-the-learners-words.md) |
+| 0054 | [終了は必ず終わる](adr-0054-quitting-always-ends.md) |
+| 0055 | [生成した画像と動画はその場で表示する](adr-0055-generated-media-is-shown.md) |
+| 0056 | [チャットの Web 検索は、設定で選んだ検索サービスを使う](adr-0056-chat-web-search-with-the-learners-service.md) |
+| 0057 | [OpenAI のモデルが受け付ける設定は、名前の版番号で判断する](adr-0057-what-openai-models-accept.md) |
+| 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
 | 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |

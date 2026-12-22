@@ -195,33 +195,44 @@ function tableReasoningEffortOptions(
   }
 
   if (OPENAI_PROVIDERS.has(provider)) {
-    // gpt-5.6-sol does not share the gpt-5 enum: it takes `none` at the bottom
-    // instead of `minimal`, and adds `max` above `xhigh`. It has to be matched
-    // before the generic branch, and the two lists stay separate because the
-    // other gpt-5.6 variants have not been confirmed to accept `max` — this
-    // table exists to keep a rejected level off the menu, so a guess here is
-    // the same bug in the other direction.
-    //
     // Only the API-key `openai`/`azure_openai` bindings reach this; a managed
     // Codex (OAuth) model is driven by the live
     // `codex_supported_reasoning_levels` from the account catalog instead.
-    if (modelName.includes("gpt-5.6-sol")) {
-      return options(
-        ["none", "low", "medium", "high", "xhigh", "max"],
-        current,
-      );
-    }
-    const isGpt5OrCodex = includesAny(modelName, ["gpt-5", "codex"]);
-    if (isGpt5OrCodex) {
-      return options(["minimal", "low", "medium", "high", "xhigh"], current);
-    }
-    if (includesAny(modelName, ["o1", "o3", "o4"])) {
-      return options(["low", "medium", "high"], current);
-    }
-    return options([], current);
+    return options(openAiReasoningEfforts(modelName), current);
   }
 
   return options([], current);
+}
+
+/** What OpenAI's models accept, read from OpenAI's own answers on 2026-12-22.
+ *  Keep in step with `deeptutor/services/llm/openai_models.py` (ADR 0057): a
+ *  level that a model refuses ends the request with an error. */
+export function openAiReasoningEfforts(modelName: string): string[] {
+  const name = modelName.toLowerCase();
+  if (name.endsWith("chat-latest")) return ["medium"];
+  const match =
+    /(?<![a-z0-9])gpt-(\d{1,2})(?:\.(\d{1,2}))?(?![\d.])/.exec(name);
+  if (!match) {
+    if (/(?<![a-z0-9])o[134](?![a-z0-9])/.test(name)) {
+      return ["low", "medium", "high"];
+    }
+    return name.includes("codex") ? ["low", "medium", "high", "xhigh"] : [];
+  }
+  const version = Number(match[1]) * 100 + Number(match[2] ?? 0);
+  if (version < 500) return [];
+  if (/-pro(?![a-z])/.test(name)) {
+    return version === 500 ? ["high"] : ["medium", "high", "xhigh"];
+  }
+  if (version === 500) {
+    return name.includes("codex")
+      ? ["low", "medium", "high"]
+      : ["minimal", "low", "medium", "high"];
+  }
+  if (version === 501) return ["none", "low", "medium", "high"];
+  if (version < 506) return ["none", "low", "medium", "high", "xhigh"];
+  const levels = ["none", "low", "medium", "high", "xhigh", "max"];
+  // From GPT-6.1 on, only the small models can answer without thinking first.
+  return version >= 601 && !/luna|terra/.test(name) ? levels.slice(1) : levels;
 }
 
 export function reasoningEffortOptionsFromSupportedLevels(

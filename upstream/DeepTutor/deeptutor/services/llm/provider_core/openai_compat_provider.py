@@ -27,6 +27,10 @@ from deeptutor.services.llm.capabilities import (
 )
 from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
+from deeptutor.services.llm.openai_models import (
+    is_openai_reasoning_model,
+    openai_reasoning_body,
+)
 from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
@@ -51,6 +55,7 @@ from deeptutor.services.llm.request_compat import (
     is_forced_tool_choice_unsupported,
     is_response_format_unsupported,
 )
+from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.llm.usage_frame import usage_breakdown
 from deeptutor.services.provider_registry import model_overrides_for, normalize_wire_api
 from deeptutor.services.session.provider_response_state import (
@@ -294,6 +299,12 @@ class OpenAICompatProvider(LLMProvider):
         )
 
     async def _create_with_key_rotation(self, create, kwargs: dict[str, Any]) -> Any:
+        async def send(**request: Any) -> Any:
+            return await self._send_with_key_rotation(create, request)
+
+        return await create_within_limits(send, kwargs, route=self._effective_base or "")
+
+    async def _send_with_key_rotation(self, create, kwargs: dict[str, Any]) -> Any:
         if not self._key_pool:
             return await create(**kwargs)
         api_key = self._key_pool.next()
@@ -486,8 +497,7 @@ class OpenAICompatProvider(LLMProvider):
     ) -> bool:
         if reasoning_effort and reasoning_effort.lower() != "none":
             return False
-        name = model_name.lower()
-        return not any(token in name for token in ("gpt-5", "o1", "o3", "o4"))
+        return not is_openai_reasoning_model(model_name)
 
     def _build_kwargs(
         self,
@@ -567,9 +577,7 @@ class OpenAICompatProvider(LLMProvider):
 
         model_name = (model or self.default_model).lower()
         wants_reasoning = bool(reasoning_effort and reasoning_effort.lower() != "none")
-        wants_responses = wants_reasoning or any(
-            token in model_name for token in ("gpt-5", "o1", "o3", "o4")
-        )
+        wants_responses = wants_reasoning or is_openai_reasoning_model(model_name)
         if not wants_responses:
             return False
 
@@ -831,9 +839,7 @@ class OpenAICompatProvider(LLMProvider):
                 body.pop(key, None)
             else:
                 body[key] = value
-        if reasoning_effort and reasoning_effort.lower() != "none":
-            body["reasoning"] = {"effort": reasoning_effort}
-            body["include"] = ["reasoning.encrypted_content"]
+        body.update(openai_reasoning_body(model_name, reasoning_effort))
         if tools:
             body["tools"] = convert_tools(
                 tools,
