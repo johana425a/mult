@@ -1361,7 +1361,6 @@ export default memo(function ChatComposer({
 
                 <Tooltip
                   label={recorder.state === "recording" ? t("Stop recording") : t("Record voice")}
-                  description={recorder.error || undefined}
                   side="top"
                 >
                   <button

@@ -19,6 +19,7 @@ import {
   providerRegistry,
   providerProbeInput,
   reconcileRegistrySave,
+  providerLacksAddress,
   providerServiceSupport,
   updateProvider,
 } from "@/lib/provider-registry";
@@ -640,4 +641,20 @@ it("failed reprobes replace stale discovery instead of retaining a green capabil
   fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
   await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: "unreachable", models: [] })));
   expect(screen.queryByText("settings.providerServices.catalogListed")).toBeNull();
+});
+
+it("points at a missing address on the model page, before anything is tested", () => {
+  const catalog = fixture();
+  const own = { id: "relay", name: "My relay", provider: "custom", source_service: "imagegen" as const, api_key: "", base_url: "", api_version: "" };
+  catalog.connections = [own];
+  const source = () => providerRegistry(catalog).find((p) => p.name === "My relay")!;
+  const lacks = (service: "imagegen" | "search", provider = "custom") =>
+    providerLacksAddress({ ...source(), provider }, service, [], mocks.settings.providers);
+  expect(lacks("imagegen")).toBe(true);
+  expect(lacks("imagegen", "codebuddy")).toBe(false);
+  // A hosted search engine has a fixed address; a self-hosted one does not.
+  expect(lacks("search", "tavily")).toBe(false);
+  expect(lacks("search", "searxng")).toBe(true);
+  own.base_url = "http://127.0.0.1:9100/v1";
+  expect(lacks("imagegen")).toBe(false);
 });

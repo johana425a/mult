@@ -19,6 +19,7 @@ import {
   flattenModels,
   modelProvider,
   providerAdapter,
+  providerLacksAddress,
   providerIdentity,
   providerProbeInput,
   providerRegistry,
@@ -725,6 +726,11 @@ function ModelEditor({
             >
               {t("Manage provider connection")}
             </Link>
+            {provider && !managed && providerLacksAddress(provider, service, connectionTargets, providers) && (
+              <p role="alert" className="text-[13px] leading-relaxed text-[var(--destructive)]">
+                {t("This provider has no address yet. Enter it on the provider page, then test again.")}
+              </p>
+            )}
           </div>
           {model && (
             <div className="space-y-2">

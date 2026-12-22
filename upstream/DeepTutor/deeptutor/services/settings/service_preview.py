@@ -68,7 +68,7 @@ def _failure_reason(service: str, exc: Exception) -> str:
     from deeptutor.services.config.test_runner import connection_failure_code
 
     text = str(exc)
-    if "requires base_url" in text:
+    if "requires base_url" in text or "No endpoint URL configured" in text:
         return "address_missing"
     if "requires api_key" in text:
         return "key_missing"

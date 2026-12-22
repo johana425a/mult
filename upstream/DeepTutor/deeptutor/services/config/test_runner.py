@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
+import re
 import threading
 from threading import Lock
 import time
@@ -83,7 +84,10 @@ def connection_failure_code(exc: Exception) -> str:
         return code
     # The adapters pass on the words of the provider, but often not its status.
     text = failure_text(exc).lower()
-    if is_missing_model(text) or "not found" in text:
+    status = re.search(r"\bhttp (\d{3})\b", text)
+    if status and status[1] == "429":
+        return "model_rate_or_quota_limit"
+    if is_missing_model(text) or "not found" in text or (status and status[1] == "404"):
         return "model_not_found"
     names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
     if any(
