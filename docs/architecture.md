@@ -28,6 +28,8 @@ flowchart TD
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
+| Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
+| 回答の根拠の検査と未確認の注記 | [`evidence_guard.py`](../integration/evidence_guard.py)、[`learner_record.py`](../integration/learner_record.py)（学習者の記録についての判定） |
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
@@ -120,10 +122,16 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
 | 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
 | 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
+| 0024 | [調べていない回答を、確認済みのように見せない](adr-0024-evidence-before-claims.md) |
+| 0025 | [Harness Host の復旧と状態ファイルの担当](adr-0025-host-recovery-and-state-files.md) |
+| 0026 | [サイドバーの再マウントと動きの担当](adr-0026-sidebar-remount-and-motion.md) |
 | 0027 | [使わない同梱ファイルをインストーラーから外す](adr-0027-unused-payload.md) |
 | 0028 | [実行時に読み込むパッケージをビルドで確かめる](adr-0028-runtime-packages.md) |
 | 0029 | [習得済みの判定には、学習者本人の証拠を必要とする](adr-0029-mastery-needs-real-evidence.md) |
+| 0030 | [DeepTutor の中国語プロンプトと入力規則の担当](adr-0030-deeptutor-chinese-language.md) |
 | 0031 | [学習者の指示を履歴から分けて届ける](adr-0031-learner-requirements.md) |
 | 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
+| 0033 | [操作に伴う動きの担当](adr-0033-interaction-motion.md) |
+| 0036 | [長い会話、途中の失敗、過去の回答の表示を担当するモジュール](adr-0036-long-conversations-and-turn-continuity.md) |
 | 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
