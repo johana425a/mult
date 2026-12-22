@@ -204,7 +204,10 @@ ANTHROPIC_EFFORT_BASED_FAMILIES: tuple[str, ...] = (
 # HTTP 400 to any other value, on Azure deployments as on OpenAI itself. The
 # services providers' ``_supports_temperature`` skips it for the same names;
 # the agentic Chat Completions path relies on these overrides (#2181).
-OPENAI_REASONING_FAMILIES: tuple[str, ...] = ("gpt-5", "o1", "o3", "o4")
+# ``services/llm/openai_models.py`` reads the version instead; both must agree.
+OPENAI_REASONING_FAMILIES: tuple[str, ...] = (
+    "gpt-5", "gpt-6", "gpt-7", "gpt-8", "gpt-9", "chat-latest", "o1", "o3", "o4",
+)
 # ``find_by_model`` maps gpt-* names to OpenAI but not bare o-series ids such
 # as ``o3-mini``, so the bindings that serve them carry the rule themselves.
 _OPENAI_REASONING_OVERRIDES: tuple[tuple[str, dict[str, Any]], ...] = tuple(

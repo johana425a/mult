@@ -191,6 +191,7 @@ def build_grade_result(
     choice_options: dict[str, str],
     explanation: str,
     result: str = "",
+    note: str = "",
     independent: bool | None = None,
 ) -> dict[str, Any]:
     """What the answered card shows once the gate has ruled on it.
@@ -212,6 +213,8 @@ def build_grade_result(
     }
     if result:
         payload["result"] = result
+    if note:
+        payload["note"] = note
     if independent is not None:
         payload["independent"] = independent
     return payload

@@ -10,7 +10,7 @@ r11.7 は 2026年12月22日に[プレリリース](https://github.com/johana425a
 
 2026年12月22日に統合した次の変更は、公開中の r11.7 のインストーラーには入っていません。`main` の版番号は、次の版を決めるまで `2026.12.21-r11.7` のままです。
 
-PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで [PR 32](https://github.com/johana425a/mult/pull/32) として統合しました。PR 26、28、29、33 には、その後に加えた未統合の修正が残っています。
+PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで [PR 32](https://github.com/johana425a/mult/pull/32) として統合しました。PR 28、29、33 のその後の修正は [PR 36](https://github.com/johana425a/mult/pull/36) に含まれ、PR 26 の残りの修正は [PR 26](https://github.com/johana425a/mult/pull/26) 自体の統合で入りました。[PR 28](https://github.com/johana425a/mult/pull/28) には、さらに加えた未統合の修正が残っています。
 
 ### 学習者に見える変更
 
@@ -23,15 +23,22 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **授業の中止と資料の扱い**　授業を終えた後にマイクや文字起こしが続く問題と、前の授業の描画が次の授業に混ざる問題を修正しました。長い資料は切り詰めず、収まらない場合は範囲を狭めるよう求めます（[ADR 0022](docs/adr-0022-classroom-cancellation-and-capacity.md)、[PR 11](https://github.com/johana425a/mult/pull/11)）。
 - **根拠のない「確認済み」を防ぐ**　調べていないのに「確認した」「資料によると」と書いた回答は、一度だけやり直し、それでも根拠がなければ未確認の注記を付けます。チャット、読書、Partner、個別学習が対象です。授業では注記だけを付けます（[ADR 0024](docs/adr-0024-evidence-before-claims.md)、[PR 20](https://github.com/johana425a/mult/pull/20)）。
 - **学習状況は記録を読んでから答える**　学習状態、進度と習得度、間違えた問題を尋ねると、そのターンに対応する記録を読んでから答えます。記録が空の場合も、読んで確かめます。別のツールを使っただけでは、読んだことになりません。実際にツールを使った回答まで取り下げていた誤判定も直しました（[ADR 0024](docs/adr-0024-evidence-before-claims.md)、[PR 30](https://github.com/johana425a/mult/pull/30)、[PR 34](https://github.com/johana425a/mult/pull/34)）。
-- **習得済みは本人の証拠で判定**　暗記と手順の項目は有効な正解が三問続いたとき、概念と設計の項目は自分の言葉で説明できたときに習得済みになります。誤答の後の一問の正解や、直前に見た問題への再回答だけでは習得済みになりません。記録済みの進み具合は変えません（[ADR 0029](docs/adr-0029-mastery-needs-real-evidence.md)、[PR 28](https://github.com/johana425a/mult/pull/28)）。
+- **習得済みは本人の証拠で判定**　暗記と手順の項目は有効な正解が三問続いたとき、概念と設計の項目は自分の言葉で説明できたときに習得済みになります。誤答の後の一問の正解や、直前に見た問題への再回答だけでは習得済みになりません。説明が問題の上に出ているカードでの正解も数えません。記録済みの進み具合は変えません（[ADR 0029](docs/adr-0029-mastery-needs-real-evidence.md)、[PR 28](https://github.com/johana425a/mult/pull/28)）。
+- **コースを最後まで進める**　章末テストがまだ教えていない章の問題を出す、まとめを閉じると次の章へ進めない、期限の来た復習が終わらないなど、学習が途中で止まる原因を直しました。生物学以外の科目でも、問題文が用語の一覧に合わないという理由で拒否されなくなりました。「あと三問」と頼めば、その数だけ出題します（[ADR 0029](docs/adr-0029-mastery-needs-real-evidence.md)、[PR 28](https://github.com/johana425a/mult/pull/28)）。
 - **問題カードを会話の中に表示**　個別学習の問題は、説明、図、選択肢、記述欄をそろえた一枚のカードとして会話の中に表示し、採点後も残します。小練習の結果は画面の言語で表示し、学習者の名前で指示が自動送信されることもなくなりました（[ADR 0038](docs/adr-0038-open-question-card.md)、[PR 32](https://github.com/johana425a/mult/pull/32)）。
 - **以前の指示を忘れにくく**　「以後は表を使わない」のような指示を原文のまま取り出し、質問のたびにモデルへ渡します。表や絵文字の禁止と、文字数の上限は、守られていなければ一度だけ書き直しを求めます（[ADR 0031](docs/adr-0031-learner-requirements.md)、[PR 29](https://github.com/johana425a/mult/pull/29)）。
 - **長い会話を続ける**　自分の API キーを使う長い会話が途中から失敗し続ける問題を修正しました。履歴は、これから使うモデルの上限に合わせて要約し、学習者が書いた文章を原文で添えます。API キー、残高、モデル名、内容の長さの問題には、それぞれの対処を表示します（[ADR 0036](docs/adr-0036-long-conversations-and-turn-continuity.md)、[PR 33](https://github.com/johana425a/mult/pull/33)）。
-- **添付資料を最後まで読む**　長い添付資料の先頭だけを見て答えることがないよう、残りを自分で読むようモデルに伝え、全文を分けて渡します。32,000 文字を超える貼り付けは切り捨てず、会話の入力欄ではファイルとして添付します（[ADR 0037](docs/adr-0037-attached-source-reading.md)、[PR 32](https://github.com/johana425a/mult/pull/32)）。
+- **回答と添付を失わない**　再生成しても、新しい回答が完成するまで元の回答を残します。失敗や停止の後も、質問に付けた画像とファイルが残ります。回答の途中でパソコンがスリープしても、復帰後に続きから進みます。書きかけの回答は 1 秒ごとに保存し、バックエンドが途中で終了しても残します（[ADR 0036](docs/adr-0036-long-conversations-and-turn-continuity.md)、[PR 33](https://github.com/johana425a/mult/pull/33)）。
+- **添付資料を最後まで読む**　長い添付資料の先頭だけを見て答えることがないよう、残りを自分で読むようモデルに伝え、全文を分けて渡します。32,000 文字を超える貼り付けは切り捨てず、会話の入力欄ではファイルとして添付します。約 12 MB を超える添付で接続が切れる問題も直しました（[ADR 0037](docs/adr-0037-attached-source-reading.md)、[PR 32](https://github.com/johana425a/mult/pull/32)、[PR 36](https://github.com/johana425a/mult/pull/36)）。
+- **添付資料の読み取り**　パスワード付き、破損、文字のないファイルは、それぞれの理由を伝えます。大きな PDF を読んでいる間に、ほかの会話が止まらなくなりました。200 ページの PDF で回答が始まるまで約 55 秒かかっていた、使わない画像の作成もなくしました（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **問題と調査レポート**　問題や節の一部が作れなくても、できた部分を残し、足りない数や箇所を示します。必ず失敗していた簡易モードのレポートも動きます。失敗した検索や結果のない検索は、出典に並びません。まだ採点していない記述式の解答は、誤答として数えません（[ADR 0040](docs/adr-0040-quiz-and-research-replies.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **モデルの記法をそのまま表示しない**　ツールの呼び出しや考えている途中の文を本文に書くモデルでも、呼び出しを実行し、思考を分けて表示します。`\frac` などの数式が崩れる問題も直しました（[ADR 0039](docs/adr-0039-model-output-forms.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **使えない機能を選択肢に出さない**　インストーラーに部品が入っていない数学アニメーション（Manim）、パートナーの連絡先 8 種、知識エンジン 2 種は、すでに使っている場合を除いて表示しません。音声解説は、音声合成を設定したときだけ表示し、台本も保存します。音声入力と手元の動画には、同梱の ffmpeg を使います（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **中国語での利用**　英語に置き換わっていた DeepTutor の中国語のプロンプトと入力規則を戻しました。「选B」のような回答、中国語での小テストの依頼、中国語の問題表の取り込みが使えます（[ADR 0030](docs/adr-0030-deeptutor-chinese-language.md)、[PR 27](https://github.com/johana425a/mult/pull/27)）。
+- **回答の言語**　回答の言語を選んでいない場合は、画面の言語で答えます。これまで初回起動時のシステムの言語で答えていた環境では、更新後に一度だけ切り替わります（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **進捗と警告の翻訳**　サービスが英語で返していた進捗、警告、失敗の文を、画面の言語で表示します。すべてのツールに中国語と英語の名前を付けました（[ADR 0032](docs/adr-0032-service-message-language.md)、[PR 32](https://github.com/johana425a/mult/pull/32)）。
 - **操作に合わせた動き**　メニュー、ダイアログ、展開する欄、タブ、並べ替えなどに、開くときと閉じるときの動きを付けました。端末の「視差効果を減らす」設定では動きません（[ADR 0033](docs/adr-0033-interaction-motion.md)、[PR 31](https://github.com/johana425a/mult/pull/31)）。
-- **会話の復旧**　実行基盤（Harness）が終了または停止しても、アプリを再起動せずに復旧します。壊れた状態ファイルは別名で残し、起動を続けます。大きな画像を含む質問が上限で拒否される問題も直しました（[ADR 0025](docs/adr-0025-host-recovery-and-state-files.md)、[PR 22](https://github.com/johana425a/mult/pull/22)）。
+- **会話の復旧**　実行基盤（Harness）が終了または停止しても、アプリを再起動せずに復旧します。ウィンドウを開いている間は、回答、画面、教室などのほかのサービスが終わった場合も、自動的に起動し直します。壊れた状態ファイルは別名で残し、起動を続けます。大きな画像を含む質問が上限で拒否される問題も直しました（[ADR 0025](docs/adr-0025-host-recovery-and-state-files.md)、[PR 22](https://github.com/johana425a/mult/pull/22)、[PR 36](https://github.com/johana425a/mult/pull/36)）。
 - **動かないサイドバー**　会話や機能を選んだときに、左のサイドバーが縮んでから元の幅に戻る動きをなくしました。作業スペースを切り替えた後に会話の一覧が空になる問題も直し、開閉の動きをそろえました（[ADR 0026](docs/adr-0026-sidebar-remount-and-motion.md)、[PR 23](https://github.com/johana425a/mult/pull/23)）。
 - **回転する点のマーク**　インストーラーと起動画面のマークは、線に広がらず、点の配置を保ったまま回転します。アンインストーラーにも同じマークを表示し、削除した割合に合わせて外側の点から消えます（[PR 21](https://github.com/johana425a/mult/pull/21)、[PR 24](https://github.com/johana425a/mult/pull/24)）。
 - **r11.7 に欠けていた部品**　教室のデータベースと、エージェントによる PowerPoint の取り込みに必要なパッケージが r11.7 のインストーラーに入っておらず、これらの機能は動いていませんでした。同梱し、欠けたままではビルドできないようにしました。同じエラーを毎秒ログに書き続ける問題と、使われなくなった授業の素材が削除されない問題も直しました（[ADR 0028](docs/adr-0028-runtime-packages.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
@@ -40,8 +47,9 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 ### 開発と配布の変更
 
 - 依存パッケージに付いてくるだけで使わないファイルを、インストーラーから外しました。インストーラーは約 1.26 GB から約 0.99 GB に、ファイル数は約 83,000 から約 56,000 に、展開後の容量は約 3.08 GB から約 2.47 GB に減りました（[ADR 0027](docs/adr-0027-unused-payload.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
-- Windows Defender の監視が有効なとき、インストールに時間がかかりすぎる問題を修正しました。インストーラー自身が何度も検査し直されていたためです。測定用の環境では、約 24 分から約 4 分半になりました。書き出したファイルは、これまでどおりすべて検査されます（[PR 26](https://github.com/johana425a/mult/pull/26)）。
+- Windows Defender の監視が有効なとき、インストールに時間がかかりすぎる問題を修正しました。インストーラー自身が何度も検査し直されていたためです。測定用の環境では、約 24 分から約 4 分半になりました。書き出したファイルは、これまでどおりすべて検査されます（[ADR 0027](docs/adr-0027-unused-payload.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
 - 証明書を設定すると、インストーラーと DeepSteam の実行ファイルに署名できるようになりました。証明書は未取得のため、公開中のインストーラーに署名はありません（[コード署名](docs/code-signing.md)、[PR 13](https://github.com/johana425a/mult/pull/13)）。
+- DeepTutor の公式版から、v1.6.14 より後の修正 115 件を選んで取り込みました。版全体は入れ替えていません。取り込んだコミットと見送った修正は [ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md) にあります（[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - `backend-tests` ワークフローが、インストーラーと同じ Python 実行環境を使って Windows で Python のテストを実行します（[PR 15](https://github.com/johana425a/mult/pull/15)）。
 
 確認した範囲は[検証記録](docs/validation.md#main-after-r11-7)、残る課題は[対応状況](docs/project-status.md)にまとめています。

@@ -14,6 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { uploadMaterial } from "@/lib/reading-api";
 import { openMaterialForReading } from "@/lib/reading-workspace-api";
 import Tooltip from "@/shared/ui/Tooltip";
+import PreviewLoading from "./PreviewLoading";
 import {
   type FilePreviewSource,
   previewKindFor,
@@ -22,19 +23,39 @@ import {
 
 // Heavy renderers are lazy so opening the drawer with a small image doesn't
 // pay the cost of loading the markdown / code-highlight chunks.
-const PdfPreview = dynamic(() => import("./previewers/PdfPreview"));
-const ImagePreview = dynamic(() => import("./previewers/ImagePreview"));
-const VideoPreview = dynamic(() => import("./previewers/VideoPreview"));
-const SvgPreview = dynamic(() => import("./previewers/SvgPreview"));
-const MarkdownPreview = dynamic(() => import("./previewers/MarkdownPreview"));
-const TextPreview = dynamic(() => import("./previewers/TextPreview"));
-const DocxPreview = dynamic(() => import("./previewers/DocxPreview"));
-const XlsxPreview = dynamic(() => import("./previewers/XlsxPreview"));
-const OfficePdfPreview = dynamic(() => import("./previewers/OfficePdfPreview"));
-const OfficeTextPreview = dynamic(
-  () => import("./previewers/OfficeTextPreview"),
-);
-const FallbackPreview = dynamic(() => import("./previewers/FallbackPreview"));
+const PdfPreview = dynamic(() => import("./previewers/PdfPreview"), {
+  loading: PreviewLoading,
+});
+const ImagePreview = dynamic(() => import("./previewers/ImagePreview"), {
+  loading: PreviewLoading,
+});
+const VideoPreview = dynamic(() => import("./previewers/VideoPreview"), {
+  loading: PreviewLoading,
+});
+const SvgPreview = dynamic(() => import("./previewers/SvgPreview"), {
+  loading: PreviewLoading,
+});
+const MarkdownPreview = dynamic(() => import("./previewers/MarkdownPreview"), {
+  loading: PreviewLoading,
+});
+const TextPreview = dynamic(() => import("./previewers/TextPreview"), {
+  loading: PreviewLoading,
+});
+const DocxPreview = dynamic(() => import("./previewers/DocxPreview"), {
+  loading: PreviewLoading,
+});
+const XlsxPreview = dynamic(() => import("./previewers/XlsxPreview"), {
+  loading: PreviewLoading,
+});
+const OfficePdfPreview = dynamic(() => import("./previewers/OfficePdfPreview"), {
+  loading: PreviewLoading,
+});
+const OfficeTextPreview = dynamic(() => import("./previewers/OfficeTextPreview"), {
+  loading: PreviewLoading,
+});
+const FallbackPreview = dynamic(() => import("./previewers/FallbackPreview"), {
+  loading: PreviewLoading,
+});
 
 // Matches `--viewer-dur` in globals.css — the chat column's squeeze runs on
 // that duration and curve, and the slide must land with it.

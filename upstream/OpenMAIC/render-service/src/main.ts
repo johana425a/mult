@@ -22,7 +22,7 @@
  * `/src/server.ts` or `/public-server.js`. We use the producer as a library, so
  * the entrypoint is `main.ts` to avoid spawning that phantom server.
  */
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { serve } from '@hono/node-server';
@@ -45,8 +45,9 @@ import { emitRenderEvent, type RenderEventSink } from './events.js';
 import { PreviewGate, PreviewRejectedError } from './preview-gate.js';
 import {
   ChromiumPreviewRenderer,
+  loadSlideClient,
+  PACKAGED_SLIDE_CLIENT,
   PreviewTimeoutError,
-  buildSlideClientBundle,
   type PreviewRenderer,
   type PreviewScene,
   type PreviewStageContext,
@@ -584,7 +585,8 @@ export async function startService(resourceExecutor?: RenderExecutor): Promise<v
 
   // Build the browser mount off the request path so the first preview does not
   // pay the cold esbuild cost while holding admission and execution permits.
-  if (!resourceExecutor) await buildSlideClientBundle();
+  // DeepSteam modification: the packaged copy is only read, so it can wait for that preview.
+  if (!resourceExecutor && !existsSync(PACKAGED_SLIDE_CLIENT)) await loadSlideClient();
 
   const app = createApp({
     jobs,

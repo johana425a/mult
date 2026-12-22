@@ -1671,6 +1671,15 @@ class EvidenceJourneys(JourneyCase):
         await self.run_turn(host, context=make_context('zh'))
         self.assertEqual(self.stream.shown(), '这次没有查到结果，下面的内容未经查证。')
 
+    async def test_a_search_that_failed_is_named_under_an_answer_that_hides_it(self):
+        answer = '第四版通常标注为2016年出版。'
+        host = Host(self.round('t1', answer, 'web_search', error=True))
+        outcome = await self.run_turn(host, context=make_context('zh', message='第四版是哪一年出版的？'))
+        self.assertEqual(outcome.final_text, answer + '\n\n（未经查证：本轮联网查询没有成功，以上内容来自模型自身的知识，'
+                         '可能不是最新的，请核对后再使用。）')
+        self.assertEqual(self.stream.shown(), outcome.final_text)
+        self.assertEqual(len(self.host.calls), 1, 'the answer stays, and the model is not asked again')
+
     async def test_a_checked_answer_is_never_sent_back(self):
         host = Host(self.round('t1', self.CLAIM, 'read'))
         await self.run_turn(host, context=make_context('zh'))

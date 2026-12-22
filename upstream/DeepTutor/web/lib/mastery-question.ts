@@ -62,7 +62,10 @@ export interface MasteryGradeResult {
   correctLabel: string;
   correctBody: string;
   explanation: string;
+  /** Set when the answer was judged, not compared: also `partial` and `ungraded`. */
   result?: string;
+  /** Why a written answer got its verdict, addressed to the learner. */
+  note?: string;
   independent?: boolean;
 }
 
@@ -139,6 +142,7 @@ function parseGrade(value: unknown): MasteryGradeResult | null {
     correctBody: text(raw.correct_body),
     explanation: text(raw.explanation),
     ...(text(raw.result) ? { result: text(raw.result) } : {}),
+    ...(text(raw.note) ? { note: text(raw.note) } : {}),
     ...(typeof raw.independent === "boolean" ? { independent: raw.independent } : {}),
   };
 }

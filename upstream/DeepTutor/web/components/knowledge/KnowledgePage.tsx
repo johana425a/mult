@@ -46,8 +46,14 @@ const EngineDetail = dynamic(
     loading: panelLoading,
   },
 );
-const CreateKbModal = dynamic(() => import("./CreateKbModal"));
-const ConnectKiwixModal = dynamic(() => import("./ConnectKiwixModal"));
+// Without its own `loading`, a dialog that is still being fetched suspends the
+// whole route, and the page behind it goes blank.
+const CreateKbModal = dynamic(() => import("./CreateKbModal"), {
+  loading: () => null,
+});
+const ConnectKiwixModal = dynamic(() => import("./ConnectKiwixModal"), {
+  loading: () => null,
+});
 
 export default function KnowledgePage() {
   const { t } = useTranslation();

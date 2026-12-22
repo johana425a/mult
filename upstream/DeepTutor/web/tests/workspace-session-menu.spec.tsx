@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import OrganizedSessionList from '@/components/courses/OrganizedSessionList'
 import type { SessionSummary } from '@/lib/session-api'
@@ -29,4 +29,15 @@ it('shows a failed move without claiming that the conversation moved', async () 
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'No workspace' })) })
   expect(await screen.findByRole('alert')).toHaveTextContent("This step didn't finish this time. Try once more.")
   expect(screen.getByText('Learning algebra')).toBeInTheDocument()
+})
+it('keeps the title hint out of the way while a conversation menu is open', async () => {
+  // The hint sits above every menu and covered the lower actions, Delete included.
+  const hint = () => document.body.querySelector('[role="tooltip"].fixed')
+  render(<OrganizedSessionList sessions={[session]} courses={[]} workspaces={[]} activeSessionId={null} onSelect={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onOrganize={vi.fn()} />)
+  const title = screen.getByText('Learning algebra')
+  fireEvent.pointerEnter(title.parentElement!, { pointerType: 'mouse' })
+  await waitFor(() => expect(hint()).toHaveTextContent('Learning algebra'))
+  fireEvent.contextMenu(title)
+  expect(screen.getByRole('menu')).toBeInTheDocument()
+  expect(hint()).toBeNull()
 })

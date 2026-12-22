@@ -207,7 +207,14 @@ function describeToolCall(
     case "web_search":
       return {
         verb: t("Searching the web"),
-        chip: clip(str(a.query)) || null,
+        // The chat's own search takes several queries in one call.
+        chip:
+          clip(
+            str(a.query) ||
+              (Array.isArray(a.queries)
+                ? a.queries.map(str).filter(Boolean).join(" · ")
+                : ""),
+          ) || null,
         mono: false,
       };
     case "paper_search":
@@ -1164,12 +1171,24 @@ function TraceRowItem({
   } else {
     headline = header;
   }
+  // A search that failed must not look like one that found something. The
+  // tutor's own steps say nothing: the server refuses one that comes too early,
+  // and the tutor then takes the right one.
+  const failed =
+    isToolRow &&
+    !toolName.startsWith("mastery_") &&
+    callEvents.some(
+      (event) =>
+        event.type === "tool_result" &&
+        getTraceMeta(event).call_state === "error",
+    );
+  if (failed) headline = t("{{action}} · failed", { action: headline });
   // What the dot has to say. Deliberately about state, not category: the
   // row's own text already names the category ("联网搜索 …", "检索", or the
   // model's own sentence), so a glyph repeating it spent the one pre-text
   // position in the row on something the reader can already see. Where the
   // step stands is the part the text never says.
-  const rowState: ActivityState = callEvents.some(
+  const rowState: ActivityState = failed || callEvents.some(
     (event) => event.type === "error" && event.content.trim().length > 0,
   )
     ? "error"

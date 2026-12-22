@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PdfDocumentView,
@@ -176,7 +176,11 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  // Unmount first: it runs effects still waiting, and those need the stand-ins.
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("PDF reading position during layout changes", () => {
   it("keeps page 99 and its within-page position when the sidebar closes and reopens", async () => {
