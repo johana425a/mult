@@ -39,6 +39,7 @@ import {
   type ReadingWorkspace,
 } from "@/lib/reading-workspace-api";
 import type { TranscriptRow } from "./types";
+import { useCitedDocument } from "./useCitedDocument";
 
 /**
  * Everything the reading workspace needs from the network, in one place.
@@ -461,6 +462,7 @@ export function useReadingWorkspace(
     return () =>
       window.removeEventListener(READER_ACTION_EVENT, onReaderAction);
   }, [switchMaterial, workspace?.tabs]);
+  useCitedDocument(workspace, activeId, switchMaterial);
 
   const removeMaterial = useCallback(
     async (candidate: ReadingLibraryMaterial) => {

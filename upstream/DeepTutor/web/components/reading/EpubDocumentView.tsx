@@ -554,7 +554,8 @@ export function EpubDocumentView({
   useEffect(() => {
     const rendition = renditionRef.current;
     const book = bookRef.current;
-    if (!rendition || !book) return;
+    // The marks arrive with the material, before the book is on the page.
+    if (loading || !rendition || !book) return;
     let cancelled = false;
     for (const anchor of renderedAnchorsRef.current) {
       rendition.annotations.remove(anchor, "highlight");
@@ -595,10 +596,11 @@ export function EpubDocumentView({
     return () => {
       cancelled = true;
     };
-  }, [annotations, highlightedAnnotationId, unitRefs]);
+  }, [annotations, highlightedAnnotationId, loading, unitRefs]);
 
   useEffect(() => {
-    if (!jump || !renditionRef.current) return;
+    // A citation can open the book: its place waits until the book is there.
+    if (loading || !jump || !renditionRef.current) return;
     const sectionTarget = bookRef.current?.spine.get(jump.locator - 1);
     const ref = unitRefs.find((row) => row.locator === jump.locator);
     const target = sectionTarget?.href ?? ref?.source_href;
@@ -625,7 +627,7 @@ export function EpubDocumentView({
         // Reaching the requested locator is still useful if quote search fails.
       }
     });
-  }, [jump, unitRefs]);
+  }, [jump, loading, unitRefs]);
 
   const surface =
     preferences.readerTheme === "sepia"
