@@ -27,6 +27,7 @@ import {
   type ChapterScrollPlacement,
   type SequentialReadDirection,
 } from "@/lib/book-reader-navigation";
+import { useUnavailableBlockTypes } from "@/hooks/useUnavailableBlockTypes";
 import { browserStorage } from "@/shared/storage";
 import Tooltip from "@/shared/ui/Tooltip";
 import BlockRenderer from "./blocks/BlockRenderer";
@@ -149,6 +150,9 @@ export default function PageReader({
   const { t, i18n } = useTranslation();
   const pathname = usePathname();
   const [showInsertMenu, setShowInsertMenu] = useState(false);
+  const unavailableTypes = useUnavailableBlockTypes(
+    Boolean(onInsertBlock || onChangeBlockType),
+  );
   /** The chapter outline starts parked so it never covers the prose unasked. */
   const [outlineCollapsed, setOutlineCollapsed] = useState(true);
   const [inserting, setInserting] = useState(false);
@@ -655,6 +659,7 @@ export default function PageReader({
                   onDelete={onDeleteBlock}
                   onMove={onMoveBlock}
                   onChangeType={onChangeBlockType}
+                  unavailableTypes={unavailableTypes}
                   onDeepDive={onDeepDive}
                   onOpenPage={onOpenPage}
                   onQuizAttempt={onQuizAttempt}
@@ -691,7 +696,9 @@ export default function PageReader({
                 </button>
                 {showInsertMenu && (
                   <div data-anim="pop" className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
-                    {INSERTABLE_TYPES.map((blockType) => (
+                    {INSERTABLE_TYPES.filter(
+                      (blockType) => !unavailableTypes.includes(blockType),
+                    ).map((blockType) => (
                       <button
                         key={blockType}
                         onClick={async () => {

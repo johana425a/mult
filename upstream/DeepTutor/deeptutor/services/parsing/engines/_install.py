@@ -19,12 +19,15 @@ import caches so the engine reports available in the same process (no restart).
 from __future__ import annotations
 
 import importlib
+from importlib import metadata
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess  # nosec B404 - argv from fixed allow-lists, never user input
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -57,6 +60,12 @@ ENGINE_PIP_SPECS: dict[str, list[str]] = {
 ENGINE_MODEL_DOWNLOADERS: dict[str, list[str]] = {
     "docling": ["docling-tools", "models", "download"],
 }
+
+# Shown through the web locale files, so keep the wording in step with them.
+ENGINE_CONFLICT_MESSAGE = (
+    "This engine needs other versions of parts that DeepSteam itself uses, so it was "
+    "not installed. Nothing was changed."
+)
 
 # Buffered log lines kept in memory; older lines are dropped (the cursor
 # protocol keeps clients consistent across trims).
@@ -95,6 +104,34 @@ def resolve_model_downloader(engine: str) -> Optional[list[str]]:
     if found:
         return [found, *parts[1:]]
     return None
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _keep_installed_versions(specs: list[str]) -> Path:
+    """Write a pip constraint file that pins every package already installed.
+
+    DeepSteam (ADR-0034): the engine is installed into the Python the app itself
+    runs on. Without this, pip replaces a shared package whenever the engine
+    wants another version, and does so while the app has it open: the app then
+    does not start again. With it, pip either adds packages or changes nothing.
+    """
+    engine = {_canonical(re.split(r"[\[<>=!~ ]", spec, maxsplit=1)[0]) for spec in specs}
+    pins = {
+        _canonical(dist.metadata["Name"]): dist.version
+        for dist in metadata.distributions()
+        if dist.metadata["Name"] and dist.version
+    }
+    handle, name = tempfile.mkstemp(prefix="deepsteam-constraints-", suffix=".txt", text=True)
+    with os.fdopen(handle, "w", encoding="utf-8") as file:
+        file.writelines(
+            f"{package}=={version}\n"
+            for package, version in sorted(pins.items())
+            if package not in engine
+        )
+    return Path(name)
 
 
 def _invalidate_import_caches() -> None:
@@ -137,14 +174,26 @@ class BackgroundJobManager:
     def start_install(self, *, engine: str, specs: list[str]) -> dict[str, Any]:
         # Always refresh an installed engine so one-click setup follows the
         # newest release and picks up newly supported formats.
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-input", *specs]
-        return self._launch(
+        with self._lock:
+            if self._state == "running":
+                return self._already_running()
+        try:
+            constraints = _keep_installed_versions(specs)
+        except OSError as exc:
+            return {"ok": False, "message": f"Failed to launch: {exc}"}
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-input"]
+        cmd += ["--constraint", str(constraints), *specs]
+        started = self._launch(
             kind="install",
             engine=engine,
             cmd=cmd,
             env={"PIP_DISABLE_PIP_VERSION_CHECK": "1"},
             on_success=_invalidate_import_caches,
+            on_exit=lambda: constraints.unlink(missing_ok=True),
         )
+        if not started["ok"]:
+            constraints.unlink(missing_ok=True)
+        return started
 
     def start_model_download(self, *, engine: str, cmd: list[str]) -> dict[str, Any]:
         return self._launch(kind="models", engine=engine, cmd=cmd)
@@ -178,6 +227,12 @@ class BackgroundJobManager:
 
     # ------------------------------------------------------------------
 
+    def _already_running(self) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "message": f"A {self._kind or 'job'} is already running ({self._engine}).",
+        }
+
     def _launch(
         self,
         *,
@@ -186,13 +241,11 @@ class BackgroundJobManager:
         cmd: list[str],
         env: Optional[dict[str, str]] = None,
         on_success: Optional[Callable[[], None]] = None,
+        on_exit: Optional[Callable[[], None]] = None,
     ) -> dict[str, Any]:
         with self._lock:
             if self._state == "running":
-                return {
-                    "ok": False,
-                    "message": f"A {self._kind or 'job'} is already running ({self._engine}).",
-                }
+                return self._already_running()
             try:
                 process = subprocess.Popen(  # nosec B603 - argv from fixed allow-lists
                     cmd,
@@ -217,7 +270,9 @@ class BackgroundJobManager:
             self._process = process
             self._cancel_requested = False
             thread = threading.Thread(
-                target=self._pump, args=(process, kind, engine, on_success), daemon=True
+                target=self._pump,
+                args=(process, kind, engine, on_success, on_exit),
+                daemon=True,
             )
             thread.start()
             logger.info("Parser %s job started (%s): %s", kind, engine, " ".join(cmd))
@@ -229,22 +284,28 @@ class BackgroundJobManager:
         kind: str,
         engine: str,
         on_success: Optional[Callable[[], None]],
+        on_exit: Optional[Callable[[], None]] = None,
     ) -> None:
         last_emit = 0.0
+        conflicted = False
         try:
             assert process.stdout is not None
             for raw_line in process.stdout:
                 line = raw_line.strip()
                 if not line:
                     continue
+                conflicted = conflicted or "ResolutionImpossible" in line
                 now = time.monotonic()
-                if now - last_emit < _LINE_MIN_INTERVAL:
+                # Progress may be thinned out, the reason for a failure may not.
+                if now - last_emit < _LINE_MIN_INTERVAL and not line.startswith("ERROR"):
                     continue
                 last_emit = now
                 self._append(line[:300])
         except Exception:
             logger.exception("Background job output pump failed")
         returncode = process.wait()
+        if on_exit is not None:
+            on_exit()
         with self._lock:
             if self._cancel_requested:
                 self._state = "cancelled"
@@ -254,7 +315,11 @@ class BackgroundJobManager:
                 self._message = "Finished."
             else:
                 self._state = "failed"
-                self._message = f"Exited with code {returncode}."
+                self._message = (
+                    ENGINE_CONFLICT_MESSAGE
+                    if conflicted
+                    else f"Exited with code {returncode}."
+                )
             self._process = None
         if returncode == 0 and not self._cancel_requested and on_success is not None:
             on_success()

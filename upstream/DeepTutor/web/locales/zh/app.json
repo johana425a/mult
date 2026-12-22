@@ -5822,5 +5822,7 @@
   "Back to home": "返回主页",
   "Pasted text": "粘贴的文字",
   "This text is too long for the input box, so all of it was attached as a file.": "这段文字太长，输入框放不下，已经完整地作为文件附上了。",
-  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "这个输入框放不下全部内容，粘贴的文字最后 {{cut}} 个字没有放进来。"
+  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "这个输入框放不下全部内容，粘贴的文字最后 {{cut}} 个字没有放进来。",
+  "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "这个引擎需要的组件版本与 DeepSteam 自身使用的不一致，因此没有安装。原有内容没有变化。",
+  "Cancelled.": "已取消。"
 }

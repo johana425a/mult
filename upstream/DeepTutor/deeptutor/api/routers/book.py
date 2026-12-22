@@ -592,20 +592,26 @@ async def estimate_basis(depth: str = "standard") -> dict[str, Any]:
 
 
 @router.get("/books/block-types")
-async def block_types() -> dict[str, list[dict[str, str | bool]]]:
+async def block_types() -> dict[str, Any]:
     from deeptutor.book.agents.page_planner import (
         PLANNABLE_BLOCK_TYPES,
         PLANNER_DEFAULT_BLOCK_TYPES,
+        runnable_block,
     )
 
+    planned = {runnable_block(block_type)[0] for block_type in PLANNER_DEFAULT_BLOCK_TYPES}
+    catalog = sorted(PLANNABLE_BLOCK_TYPES, key=lambda item: item.value)
     return {
         "block_types": [
-            {
-                "value": block_type.value,
-                "planner_default": block_type in PLANNER_DEFAULT_BLOCK_TYPES,
-            }
-            for block_type in sorted(PLANNABLE_BLOCK_TYPES, key=lambda item: item.value)
-        ]
+            {"value": block_type.value, "planner_default": block_type in planned}
+            for block_type in catalog
+            if runnable_block(block_type)[0] == block_type
+        ],
+        # The reader's own menus list more than the planner does, so they are
+        # told what to leave out.
+        "unavailable": [
+            block_type.value for block_type in catalog if runnable_block(block_type)[0] != block_type
+        ],
     }
 
 

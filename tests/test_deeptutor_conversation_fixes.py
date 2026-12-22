@@ -262,5 +262,65 @@ class RunningTurnTests(unittest.TestCase):
         self.assertEqual(asyncio.run(turn()), "continue")
 
 
+class ModelConnectionPoolTests(unittest.TestCase):
+    """Background work on its own event loop leaves the conversation's connection alone."""
+
+    def setUp(self):
+        from deeptutor.services.llm import provider_factory
+
+        class Client:
+            def __init__(self):
+                self.closed_on = []
+
+            async def aclose(self):
+                self.closed_on.append(asyncio.get_running_loop())
+
+        self.pool = provider_factory
+        built = mock.patch.object(
+            provider_factory, "_build_runtime_provider", side_effect=lambda _config: Client()
+        )
+        built.start()
+        self.addCleanup(built.stop)
+        self.addCleanup(provider_factory._provider_pool.clear)
+        provider_factory._provider_pool.clear()
+
+    def config(self, model):
+        from deeptutor.services.llm.config import LLMConfig
+
+        return LLMConfig(model=model, binding="openai", api_key="x", base_url="http://localhost")
+
+    def use_elsewhere(self, model):
+        async def use():
+            with self.pool.borrow_runtime_provider(self.config(model)):
+                await asyncio.sleep(0)
+
+        asyncio.run(use())
+
+    def test_background_work_does_not_close_the_conversations_connection(self):
+        async def conversation():
+            mine = self.pool.get_runtime_provider(self.config("chat"))
+            await asyncio.to_thread(self.use_elsewhere, "background")
+            other = self.pool.get_runtime_provider(self.config("title"))
+            await asyncio.sleep(0.05)
+            self.assertIs(self.pool.get_runtime_provider(self.config("chat")), mine)
+            self.assertIs(self.pool.get_runtime_provider(self.config("title")), other)
+            self.assertEqual(mine.closed_on, [])
+
+        asyncio.run(conversation())
+
+    def test_a_connection_is_closed_where_it_was_opened(self):
+        async def conversation():
+            here = asyncio.get_running_loop()
+            clients = [self.pool.get_runtime_provider(self.config(name)) for name in ("a", "b")]
+            await asyncio.to_thread(self.use_elsewhere, "background")
+            await asyncio.sleep(0.05)
+            self.assertEqual(clients[0].closed_on, [here])
+            await asyncio.to_thread(self.pool.reset_runtime_provider_pool)
+            await asyncio.sleep(0.05)
+            self.assertEqual(clients[1].closed_on, [here])
+
+        asyncio.run(conversation())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

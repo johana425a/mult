@@ -121,7 +121,8 @@ export default function PartnerChannels({
         (cfg as Record<string, unknown>).enabled === true
       );
     });
-    setActiveChannel(enabled ?? names[0] ?? null);
+    // A channel picked before this ran keeps the choice.
+    setActiveChannel((picked) => picked ?? enabled ?? names[0] ?? null);
   }, [schemaCatalog, channels, activeChannel]);
 
   // A confirmed WeChat scan wrote the token into the config server-side;

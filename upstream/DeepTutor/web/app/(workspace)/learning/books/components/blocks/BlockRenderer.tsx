@@ -69,6 +69,8 @@ export interface BlockRendererProps {
   onDelete?: (block: Block) => void;
   onMove?: (block: Block, direction: "up" | "down") => void;
   onChangeType?: (block: Block, newType: BlockType) => void;
+  /** Types this build cannot generate, left out of "Change type". */
+  unavailableTypes?: readonly BlockType[];
   onDeepDive?: (topic: string, blockId: string) => Promise<void> | void;
   onOpenPage?: (pageId: string) => void;
   onQuizAttempt?: (block: Block, args: QuizAttemptArgs) => void;
@@ -90,6 +92,7 @@ export default function BlockRenderer({
   onDelete,
   onMove,
   onChangeType,
+  unavailableTypes,
   onDeepDive,
   onOpenPage,
   onQuizAttempt,
@@ -308,20 +311,21 @@ export default function BlockRenderer({
               </Tooltip>
               {showTypeMenu && (
                 <div data-anim="pop" className="absolute right-0 top-full mt-1 max-h-60 w-44 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
-                  {CHANGEABLE_TYPES.filter((type) => type !== block.type).map(
-                    (type) => (
-                      <button
-                        key={type}
-                        onClick={() => {
-                          setShowTypeMenu(false);
-                          onChangeType(block, type);
-                        }}
-                        className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-[var(--background)] hover:text-[var(--foreground)]"
-                      >
-                        {t(type)}
-                      </button>
-                    ),
-                  )}
+                  {CHANGEABLE_TYPES.filter(
+                    (type) =>
+                      type !== block.type && !unavailableTypes?.includes(type),
+                  ).map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => {
+                        setShowTypeMenu(false);
+                        onChangeType(block, type);
+                      }}
+                      className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-[var(--background)] hover:text-[var(--foreground)]"
+                    >
+                      {t(type)}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

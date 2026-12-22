@@ -5822,5 +5822,7 @@
   "Back to home": "Back to home",
   "Pasted text": "Pasted text",
   "This text is too long for the input box, so all of it was attached as a file.": "This text is too long for the input box, so all of it was attached as a file.",
-  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "This box is full: the last {{cut}} characters of the text you pasted were left out."
+  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "This box is full: the last {{cut}} characters of the text you pasted were left out.",
+  "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.",
+  "Cancelled.": "Cancelled."
 }

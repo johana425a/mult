@@ -53,6 +53,7 @@ from deeptutor.services.workspace.activity import workspace_writer
 
 from . import progress as progress_ops
 from .agents.ideation_agent import IdeationAgent
+from .agents.page_planner import runnable_block
 from .agents.source_explorer import SourceExplorer
 from .agents.spine_synthesizer import SpineSynthesizer
 from .compiler import BookCompiler, CompilerOptions, systemic_failure_reason
@@ -1744,6 +1745,7 @@ class BookEngine:
             return None
         if params_override:
             block.params = {**block.params, **params_override}
+        block.type, block.params = runnable_block(block.type, block.params)
 
         bus = stream or get_book_bus(book_id)
         bstream = BookStream(bus)
@@ -1953,6 +1955,7 @@ class BookEngine:
             "objectives": chapter.learning_objectives,
             **(params or {}),
         }
+        block_type, merged_params = runnable_block(block_type, merged_params)
         block = Block(type=block_type, status=BlockStatus.PENDING, params=merged_params)
         if position is None or position >= len(page.blocks) or position < 0:
             page.blocks.append(block)

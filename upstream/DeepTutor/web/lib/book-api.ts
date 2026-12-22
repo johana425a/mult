@@ -217,6 +217,8 @@ export const bookApi = {
   blockTypes: () =>
     request<{
       block_types: Array<{ value: string; planner_default: boolean }>;
+      /** Types this build cannot generate. */
+      unavailable?: string[];
     }>("/books/block-types"),
   compilePage: (
     book_id: string,

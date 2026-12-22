@@ -33,6 +33,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from deeptutor.agents.math_animator.availability import manim_available
+
 from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
 from ..models import (
@@ -155,7 +157,30 @@ _TEMPLATES_V2: dict[ContentType, list[tuple[BlockType, dict[str, Any]]]] = {
 }
 
 
-_PHASE1_SUBSTITUTES: dict[BlockType, tuple[BlockType, dict[str, Any]]] = {}
+def runnable_block(
+    block_type: BlockType, params: dict[str, Any] | None = None
+) -> tuple[BlockType, dict[str, Any]]:
+    """The block this build can generate in place of *block_type*.
+
+    DeepSteam (ADR-0034): the installed app has no Manim, so an animation
+    becomes an interactive walkthrough of the same focus instead of a block
+    that always fails.
+    """
+    kept = dict(params or {})
+    if block_type != BlockType.ANIMATION or manim_available():
+        return block_type, kept
+    kept.pop("quality", None)
+    kept.setdefault("interaction", "walkthrough")
+    return BlockType.INTERACTIVE, kept
+
+
+def _is_allowed(block_type: BlockType, allowed: set[BlockType] | None) -> bool:
+    return (
+        allowed is None
+        or block_type == BlockType.SECTION
+        or block_type in allowed
+        or runnable_block(block_type)[0] in allowed
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -170,6 +195,7 @@ def _build_block(
     *,
     depth: str | None = None,
 ) -> Block:
+    block_type, params = runnable_block(block_type, params)
     transition_in = params.pop("transition_in", "")
     # Every plan — static template or LLM-authored — funnels through here, so
     # this is the single place the reader's brief/standard/deep choice has to
@@ -207,7 +233,7 @@ def _static_plan(
     blocks = [
         _build_block(bt, dict(params), chapter, depth=depth)
         for bt, params in template
-        if allowed is None or bt == BlockType.SECTION or bt in allowed
+        if _is_allowed(bt, allowed)
     ]
     if blocks or allowed is None:
         return blocks
@@ -364,11 +390,7 @@ class SectionArchitect:
                 continue
             if block_type not in _ALLOWED_LLM_TYPES:
                 continue
-            if (
-                allowed is not None
-                and block_type != BlockType.SECTION
-                and block_type not in allowed
-            ):
+            if not _is_allowed(block_type, allowed):
                 continue
 
             params = _safe_dict(raw_item.get("params"))
@@ -424,4 +446,5 @@ __all__ = [
     "PLANNER_DEFAULT_BLOCK_TYPES",
     "PagePlanner",
     "SectionArchitect",
+    "runnable_block",
 ]
