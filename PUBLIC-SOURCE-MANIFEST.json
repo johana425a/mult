@@ -610,9 +610,9 @@
     },
     {
       "path": "docs/adr-0031-learner-requirements.md",
-      "bytes": 12822,
-      "sha256": "6419117e5279129c5668bb8a7ce2b012a4df09781fdd71eca0a089f47335c95e",
-      "git_blob_sha": "a61f521534a0b284db3d60012bb5a3f7ec5e3b9d"
+      "bytes": 13205,
+      "sha256": "dceb869b4d772dcaffb16d0d80a9071fb140837e25605aeea18baa9c10c2e297",
+      "git_blob_sha": "a5cd6da4ca11be21cc2a1c3d7765b600b2facfa2"
     },
     {
       "path": "docs/adr-0032-service-message-language.md",
