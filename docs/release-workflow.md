@@ -53,7 +53,9 @@ build frontend
 
 ## GitHub Actions での候補版のビルド
 
-`.github/workflows/windows-installer.yml` は、新しくチェックアウトしたソースだけから Windows 用インストーラーの候補版を作成し、別の新しいランナーで導入から削除までを確認します。ここで作るものは**未公開の候補版**であり、リリースではありません。成果物は 7 日で消えるワークフローの成果物として保存し、GitHub のリリースは作成しません。
+`.github/workflows/windows-installer.yml` は、新しくチェックアウトしたソースだけから Windows 用インストーラーの候補版を作成し、別の新しいランナーで導入から削除までを確認します。ここで作るものは**未公開の候補版**です。成果物は 7 日で消えるワークフローの成果物として保存します。
+
+タグ `r*` をプッシュするか、手動実行で `release_tag` を指定した場合だけ、確認を通ったインストーラーを GitHub の**下書きのプレリリース**に添付します。事前に、インストーラーの版番号をタグと一致させ、`docs/release-<タグ>.md` を用意してください。公開は担当者が内容を確認してから手動で行います。同じ名前のリリースがすでにある場合、下書きのジョブは上書きせずに失敗します。
 
 ジョブは次の順に進みます。処理の本体は `.github/ci/windows_build.py` と `.github/ci/windows_smoke.ps1` です。
 
@@ -62,6 +64,7 @@ build frontend
 | DeepTutor frontend | 固定した Node.js で `npm ci` を実行し、`scripts/deeptutor_frontend_build.py --auth-enabled false` で画面をビルドします。 |
 | OpenMAIC classroom | `packageManager` で固定した pnpm で `pnpm install --frozen-lockfile` と `pnpm run build` を実行します。ビルド時の環境変数は `scripts/openmaic_runtime.py` の起動環境と同じです。pnpm のディレクトリー接続は一覧として記録します。 |
 | Assemble and build installer | 実行環境を組み立て、同梱の Python で `installer/build_standalone_release.py --candidate-only` を実行します。インストーラーの自己診断までをこのジョブで行います。 |
+| Installer folder choice (compiled) | インストーラーをコンパイルし、フォルダーの選択、12 言語の文言、ショートカット、署名後の構造を確認します。画面の描画結果は `installer-previews` に保存します。 |
 | Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止、アンインストール画面の操作を順に行います。 |
 
 取得する依存物はすべて固定した公式の配布元から入手し、ハッシュを照合します。
@@ -78,4 +81,10 @@ build frontend
 
 コード署名の方式、署名する条件、管理者が登録するシークレットは [コード署名](code-signing.md) にまとめています。
 
-この確認では、モデルの認証情報を使いません。会話、授業生成、デスクトップ画面の表示、実際のモデルによる推論は確認の対象外です。リリースの判定には、前述の手順と `docs/release-gate.md` の検査が引き続き必要です。
+## Python テストの自動実行
+
+`.github/workflows/backend-tests.yml` は、`main` へのプッシュとプルリクエストで、インストーラーと同じ Python 実行環境を使って Windows でテストを実行します。テストはファイルごとに別のプロセスで動かし、結果を `backend-test-results` に 7 日間保存します。手動実行では `paths` で対象を絞れます。
+
+## 自動確認の対象外
+
+これらの確認では、モデルの認証情報を使いません。会話、授業生成、デスクトップ画面の表示、実際のモデルによる推論は確認の対象外です。リリースの判定には、前述の手順と `docs/release-gate.md` の検査が引き続き必要です。

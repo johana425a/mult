@@ -54,6 +54,31 @@ r11.1 では終了時のイベント範囲を明示し、再起動後に学習�
 
 提示するファイルは内容のハッシュで識別し、検証時とダウンロード時に同じ容量の上限とハッシュを適用します。アーカイブの JSON には取得できたメッセージオブジェクトを残します。画面のテキストはその一部を表示したもので、操作や実行過程のすべてを復元できる記録ではありません。詳細は[レビュー後の対応と制約](review-remediation.md)にまとめています。
 
+### 学習記録と「今日」の画面
+
+採点した回答は、どの画面のものも `assessment_attempts` に追記します。復習日を決めるのは `SpacedRepetitionScheduler` だけです。「今日」の画面と授業の小テストも、この一つの記録を使います。
+
+```mermaid
+flowchart LR
+    M["個別学習"] --> A["学習記録 assessment_attempts"]
+    P["練習ページの復習"] --> A
+    Q["授業の最後の小テスト"] --> O["ポータルの内部 API"]
+    O --> A
+    A --> S["復習日の計算"]
+    S --> D["「今日」の画面"]
+    A --> D
+```
+
+| 担当する処理 | ソースファイル |
+| --- | --- |
+| 「今日」に表示する内容（読み取り専用） | [`today.py`](../upstream/DeepTutor/deeptutor/learning/today.py) |
+| 復習日の計算 | [`scheduler.py`](../upstream/DeepTutor/deeptutor/learning/scheduler.py) |
+| 問題ごとの復習状態 | [`storage.py`](../upstream/DeepTutor/deeptutor/services/practice/storage.py) |
+| 授業の最後の小テスト | [`lesson-check.ts`](../upstream/OpenMAIC/lib/deepsteam/lesson-check.ts) |
+| 授業の回答を学習記録に変える処理 | [`classroom_evidence.py`](../upstream/DeepTutor/deeptutor/learning/classroom_evidence.py) |
+
+授業の回答をどの学習目標に結び付けるかは、ポータルが保存した授業の記録だけで決まります。ブラウザーや授業の側からは指定できません。
+
 ## 権限と保守
 
 実行時にはワークスペース内への限定やフルアクセスなど、設定された権限に従います。アプリが管理する認証情報は専用サービスに保管します。拡張機能ごとに入手元、バージョン、依存関係を記録し、削除手順を用意します。自己修復では元に戻せる変更を別の領域に準備し、検証してから有効にします。隔離環境での修復テストが保証する範囲は、そこで試した変更に限られます。
@@ -61,3 +86,36 @@ r11.1 では終了時のイベント範囲を明示し、再起動後に学習�
 Partner が回答を保存する際には、公開形式の結果辞書と正式な `RESULT` イベントを受け取ります。内部の `LoopOutcome` オブジェクトを直接渡すことはできません。r11 の追加修正ではこの受け渡しを復元し、失敗やキャンセルの区別とイベントの発生元を保持しました。
 
 テストの根拠は[検証記録](validation.md)、ビルドの制約は[ソースの由来とビルド範囲](source-provenance.md)をご覧ください。
+
+<a id="decision-records"></a>
+
+## 決定記録の一覧
+
+コードを変更する前に、関係する決定記録を確認してください。0019 は二つあるため、ファイル名で区別します。
+
+| 番号 | 決定 |
+| --- | --- |
+| 0001 | [習熟度の復習を開始する処理を一か所にまとめる](adr-0001-mastery-review-seam.md) |
+| 0002 | [一律の基準ではなく目標得点からの見積もりを使う](adr-0002-target-score-projection.md) |
+| 0003 | [セッションを目標ごとの学習・復習のまとまりとして扱う](adr-0003-session-metadata-and-grouping.md) |
+| 0004 | [スクロール位置は会話表示が管理し、カードは管理しない](adr-0004-transcript-owns-scroll.md) |
+| 0005 | [新しい問題を出すと古いカードを自動で破棄し、モデルが独自にスキップすることは認めない](adr-0005-pending-auto-skip.md) |
+| 0006 | [出典の注記は検索結果から生成し、モデルには書かせない](adr-0006-retrieval-source-footers.md) |
+| 0007 | [習熟度の復習からの引き継ぎは一か所で管理する](adr-0007-handoff-owner.md) |
+| 0008 | [モードの変更は一か所で管理する](adr-0008-mode-change-owner.md) |
+| 0009 | [ポイント別の補習を順番に網羅するキュー](adr-0009-micro-drill-queue.md) |
+| 0010 | [習熟までの学習の流れを一つの明示的な状態機械で扱う](adr-0010-mastery-journey-state-machine.md) |
+| 0011 | [現在の問題カードはスナップショットが管理する](adr-0011-card-payload-owner.md) |
+| 0012 | [復習中の選択式でない旧形式のカードは次の操作で廃止する](adr-0012-legacy-review-card.md) |
+| 0013 | [回答待ちのカードはスナップショットが、履歴はイベントが表示する](adr-0013-open-card-owner.md) |
+| 0014 | [習熟度のスキーマの状態は移行台帳で管理する](adr-0014-schema-version.md) |
+| 0015 | [送信の再送には元のターンを返す](adr-0015-submission-replay.md) |
+| 0016 | [ターンが失敗したときに学習者に見せる内容は一つのモジュールが管理する](adr-0016-learner-failure-owner.md) |
+| 0017 | [利用者に代わる操作の承認は一つのモジュールが決める](adr-0017-host-permission-owner.md) |
+| 0018 | [公開版の地域設定とパッケージ取得先](adr-0018-public-defaults.md) |
+| 0019 | [インストーラーと起動画面の表示言語](adr-0019-launcher-languages.md) |
+| 0019 | [学習記録と復習アルゴリズムを一つにまとめる](adr-0019-one-learning-record.md) |
+| 0020 | [最初の画面を「今日」にする](adr-0020-today-home.md) |
+| 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
+| 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
+| 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
