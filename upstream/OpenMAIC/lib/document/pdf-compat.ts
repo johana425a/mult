@@ -1,4 +1,5 @@
 import type { ParsedPdfContent } from '@/lib/types/pdf';
+import type { ClassroomImageSource } from '@/lib/types/generation';
 import type {
   DocumentArtifact,
   DocumentAsset,
@@ -49,6 +50,19 @@ function pdfLayoutType(value: unknown): NonNullable<ParsedPdfContent['layout']>[
     value === 'formula'
     ? value
     : 'text';
+}
+
+/** DeepSteam: an asset's reader provenance (set by the deepsteam-local extractor). */
+function assetImageSource(asset: DocumentAsset): ClassroomImageSource | undefined {
+  const source = asset.metadata?.imageSource;
+  if (!source || typeof source !== 'object') return undefined;
+  const candidate = source as Partial<ClassroomImageSource>;
+  return typeof candidate.asset_id === 'string' &&
+    typeof candidate.document_sha256 === 'string' &&
+    !!candidate.locator &&
+    typeof candidate.locator === 'object'
+    ? (candidate as ClassroomImageSource)
+    : undefined;
 }
 
 function isMinerUMarkdownParser(parser: unknown): boolean {
@@ -150,6 +164,17 @@ export function documentArtifactToParsedPdfContent(artifact: DocumentArtifact): 
       asset.type === 'image' && typeof asset.data === 'string',
   );
   const images = imageAssets.map((asset) => asset.data as string);
+  // DeepSteam: keep each image's real source location, re-indexed to the
+  // position of the image in `images`. Partial provenance is not reported.
+  const assetSources = imageAssets.map(assetImageSource);
+  const imageSources =
+    assetSources.length > 0 && assetSources.every(Boolean)
+      ? assetSources.map((source, index) => ({
+          ...source!,
+          locator: { ...source!.locator },
+          image_index: index + 1,
+        }))
+      : undefined;
   const imageMapping = Object.fromEntries(imageAssets.map((asset) => [asset.id, asset.data]));
   const tables = artifact.blocks
     .filter((block) => block.type === 'table')
@@ -180,6 +205,7 @@ export function documentArtifactToParsedPdfContent(artifact: DocumentArtifact): 
     ...(tables.length > 0 ? { tables } : {}),
     ...(formulas.length > 0 ? { formulas } : {}),
     ...(layout.length > 0 ? { layout } : {}),
+    ...(imageSources ? { image_sources: imageSources } : {}),
     metadata: {
       ...rawMetadata,
       fileName: artifact.metadata.fileName,
@@ -188,14 +214,27 @@ export function documentArtifactToParsedPdfContent(artifact: DocumentArtifact): 
       parser: rawMetadata?.parser,
       processingTime: artifact.metadata.processingTime ?? rawMetadata?.processingTime,
       imageMapping,
-      pdfImages: imageAssets.map((asset) => ({
-        id: asset.id,
-        src: asset.data as string,
-        pageNumber: asset.pageNumber ?? 0,
-        description: asset.description,
-        width: asset.width,
-        height: asset.height,
-      })),
+      pdfImages: imageAssets.map((asset, index) => {
+        const source = assetSources[index];
+        return {
+          id: asset.id,
+          src: asset.data as string,
+          pageNumber: asset.pageNumber ?? 0,
+          description: asset.description,
+          width: asset.width,
+          height: asset.height,
+          ...(source
+            ? {
+                originalId: source.asset_id,
+                sourceDocumentId: source.document_sha256,
+                ...(source.source_document_name
+                  ? { sourceDocumentName: source.source_document_name }
+                  : {}),
+                sourceLocator: { ...source.locator },
+              }
+            : {}),
+        };
+      }),
     },
   };
 }

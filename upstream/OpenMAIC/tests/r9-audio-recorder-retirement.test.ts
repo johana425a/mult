@@ -155,26 +155,28 @@ describe('real recorder hook retirement with synthetic microphone and ASR', () =
 
   it('invalidates captured browser-recognition callbacks on End', async () => {
     harness.config.asrProviderId = 'browser-native';
-    let recognition: {
+    const recognitions: {
       onresult: null | ((event: unknown) => void);
       abort: ReturnType<typeof vi.fn>;
-    };
+    }[] = [];
     class Recognition {
       onresult = null;
       abort = vi.fn();
       start = vi.fn();
       constructor() {
-        recognition = this;
+        recognitions.push(this);
       }
     }
     vi.stubGlobal('window', { SpeechRecognition: Recognition });
     const transcript = vi.fn();
     const hook = useAudioRecorder({ onTranscription: transcript });
     await hook.startRecording();
-    const late = recognition!.onresult!;
+    expect(recognitions).toHaveLength(1);
+    const recognition = recognitions[0];
+    const late = recognition.onresult!;
     hook.cancelRecording();
     late({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'late recognition' } }] });
-    expect(recognition!.abort).toHaveBeenCalledOnce();
+    expect(recognition.abort).toHaveBeenCalledOnce();
     expect(transcript).not.toHaveBeenCalled();
   });
 });

@@ -66,7 +66,10 @@ describe('r9 actual resolved output and default reasoning', () => {
       defaultBudgetTokens: 2048 } as unknown as typeof fixture.thinking;
     const resolved = await resolveModel({ modelString: 'anthropic:fixture-only' });
     expect(resolved.thinkingConfig?.budgetTokens).toBe(15_999);
+    expect(resolved.thinkingIsDefault).toBe(true);
     const requested = { mode: 'enabled' as const, budgetTokens: 4096 };
-    expect((await resolveModel({ modelString: 'anthropic:fixture-only', thinkingConfig: requested })).thinkingConfig).toEqual(requested);
+    const explicit = await resolveModel({ modelString: 'anthropic:fixture-only', thinkingConfig: requested });
+    expect(explicit.thinkingConfig).toEqual(requested);
+    expect(explicit.thinkingIsDefault).toBe(false);
   });
 });

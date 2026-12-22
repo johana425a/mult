@@ -77,7 +77,6 @@ import {
   ClassroomPlaybackLifetime,
   settleClassroomExit,
   shouldExitClassroomFullscreen,
-  type PlaybackLease,
 } from '@/lib/playback/classroom-exit-lifecycle';
 import { useWorkbenchPanelState } from '@/lib/workbench/panel-context';
 import { useWorkbenchStore } from '@/lib/workbench/session-store';
@@ -988,7 +987,6 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
         );
 
         // Create new PlaybackEngine
-        let ownerLease: PlaybackLease | undefined;
         const engine = new PlaybackEngine([currentScene], actionEngine, audioPlayerRef.current, {
           onModeChange: (mode) => {
             setEngineMode(mode);
@@ -1118,7 +1116,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
             // Auto-play: advance to next scene after a short pause
             const { autoPlayLecture } = useSettingsStore.getState();
             if (autoPlayLecture) {
-              lifetime.scheduleAdvance(ownerLease!, currentOwner, () => {
+              lifetime.scheduleAdvance(ownerLease, currentOwner, () => {
                 const stageState = useStageStore.getState();
                 if (!useSettingsStore.getState().autoPlayLecture) return;
                 const allScenes = stageState.scenes;
@@ -1157,7 +1155,8 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
         });
 
         engineRef.current = engine;
-        ownerLease = lifetime.lease(ownerEpoch, {
+        // Read by the engine callbacks above, which only run after start().
+        const ownerLease = lifetime.lease(ownerEpoch, {
           stageId: playbackStageId ?? '',
           sceneId: currentScene.id,
           engine,
