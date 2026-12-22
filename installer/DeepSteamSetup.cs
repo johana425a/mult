@@ -125,11 +125,11 @@ namespace DeepSteamInstaller
             {
                 try
                 {
-                    if (args.Length < 2) throw new ArgumentException("缺少安装位置。");
+                    if (args.Length < 2) throw new ArgumentException(SetupText.T("err.noInstallLocation"));
                     string root = Path.GetFullPath(args[1]).TrimEnd('\\');
                     if (!Path.IsPathRooted(args[1]) || root.StartsWith("\\\\") || root.Length <= 3)
-                        throw new IOException("必须指定本机磁盘中的专用绝对路径。");
-                    if (root.Length > 100) throw new IOException("安装位置过长，请选择较短路径，例如 D:\\DeepSteam。");
+                        throw new IOException(SetupText.T("err.absoluteLocalPath"));
+                    if (root.Length > 100) throw new IOException(SetupText.T("err.pathTooLong"));
                     Package.EnsureNoReparsePoint(root);
                     bool resume = args[0] == "--resume-install-to";
                     if (resume)
@@ -138,10 +138,10 @@ namespace DeepSteamInstaller
                         if (!Directory.Exists(root) || !File.Exists(marker) ||
                             File.Exists(Path.Combine(root, InstalledMarker)) ||
                             File.ReadAllText(marker, Encoding.UTF8).Trim() != "DeepSteam " + Version)
-                            throw new IOException("续装只接受本版本未完成安装的专用目录，不能覆盖其他目录。");
+                            throw new IOException(SetupText.T("err.resumeOnlyUnfinished"));
                     }
                     else if (Directory.Exists(root) && Directory.GetFileSystemEntries(root).Length > 0)
-                        throw new IOException("自动安装只接受空目录，不会覆盖已有内容。");
+                        throw new IOException(SetupText.T("err.autoInstallEmptyOnly"));
                     PayloadSummary summary = Package.Validate();
                     Package.EnsureDiskSpace(root, summary.Bytes);
                     Directory.CreateDirectory(root);
@@ -212,7 +212,7 @@ namespace DeepSteamInstaller
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
                 process.WaitForExit();
-                if (process.ExitCode != 0) throw new IOException(name + " 退出码 " + process.ExitCode);
+                if (process.ExitCode != 0) throw new IOException(SetupText.F("err.scriptExitCode", name, process.ExitCode));
             }
         }
     }
@@ -246,7 +246,7 @@ namespace DeepSteamInstaller
                 FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
             try
             {
-                if (file.Length < 64) throw new InvalidDataException("安装包不完整，请重新获取完整安装文件。");
+                if (file.Length < 64) throw new InvalidDataException(SetupText.T("err.packageIncomplete"));
                 byte[] trailer = new byte[64];
                 long trailerAt = FindTrailer(file, trailer);
                 bool embedded = trailerAt >= 0;
@@ -255,21 +255,21 @@ namespace DeepSteamInstaller
                     // Windows refuses PE files larger than 4 GiB. Such releases
                     // keep the exact same verified payload next to a small EXE.
                     string companion = Path.ChangeExtension(Application.ExecutablePath, ".payload.dat");
-                    if (!File.Exists(companion)) throw new InvalidDataException("安装包缺少内置资料，请将 EXE 与配套 payload.dat 放在同一文件夹。");
+                    if (!File.Exists(companion)) throw new InvalidDataException(SetupText.T("err.payloadMissingCompanion"));
                     file.Dispose();
                     file = new FileStream(companion, FileMode.Open, FileAccess.Read,
                         FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
-                    if (file.Length < 64) throw new InvalidDataException("配套载荷文件不完整。");
+                    if (file.Length < 64) throw new InvalidDataException(SetupText.T("err.payloadFileIncomplete"));
                     trailerAt = file.Length - 64;
                     file.Seek(trailerAt, SeekOrigin.Begin);
                     ReadExactly(file, trailer, 0, trailer.Length);
                 }
                 for (int i = 0; i < TrailerMagic.Length; i++)
-                    if (trailer[i] != TrailerMagic[i]) throw new InvalidDataException("安装包缺少内置资料，请重新获取完整安装文件。");
+                    if (trailer[i] != TrailerMagic[i]) throw new InvalidDataException(SetupText.T("err.payloadMissing"));
                 long offset = BitConverter.ToInt64(trailer, 16);
                 long length = BitConverter.ToInt64(trailer, 24);
                 if (offset < (embedded ? 1 : 0) || length < 22 || offset > trailerAt || length != trailerAt - offset)
-                    throw new InvalidDataException("安装包载荷位置或长度不正确，请重新获取完整安装文件。");
+                    throw new InvalidDataException(SetupText.T("err.payloadLocation"));
                 PayloadSegmentStream stream = new PayloadSegmentStream(file, offset, length);
                 if (!payloadHashVerified)
                 {
@@ -277,7 +277,7 @@ namespace DeepSteamInstaller
                     actual = HashWithProgress(stream, progress);
                     int difference = 0;
                     for (int i = 0; i < actual.Length; i++) difference |= actual[i] ^ trailer[32 + i];
-                    if (difference != 0) throw new InvalidDataException("安装包完整性校验失败，请重新获取完整安装文件。");
+                    if (difference != 0) throw new InvalidDataException(SetupText.T("err.packageIntegrity"));
                     payloadHashVerified = true;
                 }
                 stream.Position = 0;
@@ -348,11 +348,11 @@ namespace DeepSteamInstaller
                     long offset = BitConverter.ToInt64(trailer, 16), payloadLength = BitConverter.ToInt64(trailer, 24);
                     if (trailerAt < 0 || offset < 64 || offset > 4 * 1024 * 1024 ||
                         payloadLength < 22 || payloadLength != trailerAt - offset)
-                        throw new InvalidDataException("无法确定卸载组件的有效程序边界。");
+                        throw new InvalidDataException(SetupText.T("err.uninstallerBoundary"));
                     // Older layouts carry no separate copy: the program is the PE prefix.
                     if (!ReadBootRecord(file, offset, out start, out length, out expected)) { start = 0; length = offset; }
                 }
-                if (length < 64) throw new InvalidDataException("卸载组件不完整。");
+                if (length < 64) throw new InvalidDataException(SetupText.T("err.uninstallerIncomplete"));
                 file.Position = start;
                 byte[] bootstrap = new byte[(int)length]; ReadExactly(file, bootstrap, 0, bootstrap.Length);
                 if (expected != null)
@@ -361,9 +361,9 @@ namespace DeepSteamInstaller
                     using (SHA256 sha = CreateSha256()) actual = sha.ComputeHash(bootstrap);
                     int difference = 0;
                     for (int i = 0; i < actual.Length; i++) difference |= actual[i] ^ expected[i];
-                    if (difference != 0) throw new InvalidDataException("卸载组件校验失败，请重新获取完整安装文件。");
+                    if (difference != 0) throw new InvalidDataException(SetupText.T("err.uninstallerChecksum"));
                 }
-                if (bootstrap[0] != 'M' || bootstrap[1] != 'Z') throw new InvalidDataException("卸载组件不是有效程序。");
+                if (bootstrap[0] != 'M' || bootstrap[1] != 'Z') throw new InvalidDataException(SetupText.T("err.uninstallerInvalid"));
                 File.WriteAllBytes(destination, bootstrap);
             }
         }
@@ -394,7 +394,7 @@ namespace DeepSteamInstaller
             file.Seek(pe + 24 + directories + 4 * 8, SeekOrigin.Begin); ReadExactly(file, header, 0, 8);
             long table = BitConverter.ToUInt32(header, 0), size = BitConverter.ToUInt32(header, 4);
             if (size == 0) return length;
-            if (table < pe || table + size != length) throw new InvalidDataException("安装包签名结构异常，请重新获取完整安装文件。");
+            if (table < pe || table + size != length) throw new InvalidDataException(SetupText.T("err.signatureLayout"));
             return table;
         }
 
@@ -425,7 +425,7 @@ namespace DeepSteamInstaller
             for (int i = 0; i < BootMagic.Length; i++) if (record[i] != BootMagic[i]) return false;
             start = BitConverter.ToInt64(record, 16); length = BitConverter.ToInt64(record, 24);
             if (start < 64 || length < 64 || start + length != payloadOffset - 64)
-                throw new InvalidDataException("无法确定卸载组件的有效程序边界。");
+                throw new InvalidDataException(SetupText.T("err.uninstallerBoundary"));
             sha = new byte[32]; Array.Copy(record, 32, sha, 0, 32);
             return true;
         }
@@ -441,7 +441,7 @@ namespace DeepSteamInstaller
             while (count > 0)
             {
                 int read = stream.Read(buffer, offset, count);
-                if (read == 0) throw new EndOfStreamException("安装包被截断。");
+                if (read == 0) throw new EndOfStreamException(SetupText.T("err.packageTruncated"));
                 offset += read; count -= read;
             }
         }
@@ -450,17 +450,17 @@ namespace DeepSteamInstaller
         {
             string normalized = name.Replace('\\', '/');
             if (String.IsNullOrEmpty(normalized) || normalized.StartsWith("/") || normalized.IndexOf(':') >= 0 || normalized.IndexOf('\0') >= 0)
-                throw new InvalidDataException("安装包含有不安全的文件路径。");
+                throw new InvalidDataException(SetupText.T("err.unsafePath"));
             string[] parts = normalized.Split('/');
             for (int i = 0; i < parts.Length; i++)
             {
                 string part = parts[i];
                 if (part == ".." || part == "." || (part.Length == 0 && i != parts.Length - 1) ||
                     part.EndsWith(".") || part.EndsWith(" ") || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                    throw new InvalidDataException("安装包含有不安全的文件路径。");
+                    throw new InvalidDataException(SetupText.T("err.unsafePath"));
                 string stem = part.Split('.')[0].ToUpperInvariant();
                 if (Regex.IsMatch(stem, "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$"))
-                    throw new InvalidDataException("安装包含有 Windows 保留文件名。");
+                    throw new InvalidDataException(SetupText.T("err.reservedName"));
             }
             return normalized;
         }
@@ -482,15 +482,15 @@ namespace DeepSteamInstaller
                 foreach (ZipArchiveEntry entry in zip.Entries)
                 {
                     string normalized = EntryPath(entry.FullName);
-                    if (!names.Add(normalized.TrimEnd('/'))) throw new InvalidDataException("安装包中有重复的文件路径。");
+                    if (!names.Add(normalized.TrimEnd('/'))) throw new InvalidDataException(SetupText.T("err.duplicatePath"));
                     if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000)
-                        throw new InvalidDataException("安装包不可包含符号链接。");
+                        throw new InvalidDataException(SetupText.T("err.symlinkInPackage"));
                     if (!normalized.EndsWith("/")) { summary.Files++; checked { summary.Bytes += entry.Length; } }
                 }
             }
             foreach (string required in Required)
-                if (!names.Contains(required)) throw new InvalidDataException("安装包缺少 " + required);
-            if (summary.Files == 0) throw new InvalidDataException("安装包为空。");
+                if (!names.Contains(required)) throw new InvalidDataException(SetupText.F("err.packageMissingFile", required));
+            if (summary.Files == 0) throw new InvalidDataException(SetupText.T("err.packageEmpty"));
             validatedSummary = new PayloadSummary { Files = summary.Files, Bytes = summary.Bytes };
             return summary;
         }
@@ -503,12 +503,12 @@ namespace DeepSteamInstaller
             using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read, false))
             {
                 ZipArchiveEntry manifest = zip.GetEntry("installer/payload-manifest.json");
-                if (manifest == null || manifest.Length > 64 * 1024 * 1024) throw new IOException("安装包缺少公开文件清单。");
+                if (manifest == null || manifest.Length > 64 * 1024 * 1024) throw new IOException(SetupText.T("err.manifestMissing"));
                 string expected;
                 using (Stream input = manifest.Open())
                 using (SHA256 sha = CreateSha256()) expected = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
                 if (UninstallRegistration.Sha(Path.Combine(root, "installer", "payload-manifest.json")) != expected)
-                    throw new IOException("安装目录清单与当前安装包不一致。");
+                    throw new IOException(SetupText.T("err.manifestMismatch"));
             }
         }
 
@@ -518,7 +518,7 @@ namespace DeepSteamInstaller
             while (current != null)
             {
                 if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("安装目录不可经过符号链接或目录联接，请选择普通文件夹。");
+                    throw new IOException(SetupText.T("err.noReparseFolder"));
                 current = current.Parent;
             }
         }
@@ -526,12 +526,12 @@ namespace DeepSteamInstaller
         internal static void EnsureDiskSpace(string root, long bytes)
         {
             DriveInfo drive = new DriveInfo(Path.GetPathRoot(root));
-            if (!drive.IsReady) throw new IOException("安装磁盘尚未就绪。");
+            if (!drive.IsReady) throw new IOException(SetupText.T("err.driveNotReady"));
             if (!String.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("请选择 NTFS 格式磁盘；应用依赖使用目录联接，模型安装包也可能超过 4 GB。");
+                throw new IOException(SetupText.T("err.needNtfs"));
             long required = checked(bytes + 512L * 1024L * 1024L);
             if (drive.AvailableFreeSpace < required)
-                throw new IOException("安装磁盘空间不足，至少需要 " + ((required + 1073741823L) / 1073741824L) + " GB 可用空间。");
+                throw new IOException(SetupText.F("err.diskSpace", (required + 1073741823L) / 1073741824L));
         }
 
         internal static string Extended(string path)
@@ -596,7 +596,7 @@ namespace DeepSteamInstaller
             string path = Extended(Path.Combine(root, ExtractReceipt));
             if (!File.Exists(path)) return;
             if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-                throw new IOException("安装位置含文件链接，请选择新的普通文件夹。");
+                throw new IOException(SetupText.T("err.fileLinkInLocation"));
             File.Delete(path);
         }
 
@@ -648,7 +648,7 @@ namespace DeepSteamInstaller
                         string relative = EntryPath(entry.FullName).Replace('/', Path.DirectorySeparatorChar);
                         string target = Path.GetFullPath(Path.Combine(root, relative));
                         if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("安装文件路径超出了所选文件夹。");
+                            throw new InvalidDataException(SetupText.T("err.pathOutsideFolder"));
                         string folder = relative.EndsWith(Path.DirectorySeparatorChar.ToString()) ? target : Path.GetDirectoryName(target);
                         PrepareFolder(folder.TrimEnd(Path.DirectorySeparatorChar), folders);
                         if (relative.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
@@ -656,7 +656,7 @@ namespace DeepSteamInstaller
                         if (File.Exists(extendedTarget))
                         {
                             if ((File.GetAttributes(extendedTarget) & FileAttributes.ReparsePoint) != 0)
-                                throw new IOException("安装位置含文件链接，请选择新的普通文件夹。");
+                                throw new IOException(SetupText.T("err.fileLinkInLocation"));
                             // Never overwrite a prior installation's local edits or user data.
                             skipped++;
                             bytesDone += entry.Length;
@@ -683,7 +683,7 @@ namespace DeepSteamInstaller
                                         if (read > 0)
                                         {
                                             filled += read; written += read;
-                                            if (written > expected) throw new InvalidDataException("解压文件长度与清单不一致，请重新获取安装包。");
+                                            if (written > expected) throw new InvalidDataException(SetupText.T("err.extractLength"));
                                         }
                                         if (filled > 0 && (read == 0 || filled == buffer.Length))
                                         {
@@ -696,14 +696,14 @@ namespace DeepSteamInstaller
                                     while (read > 0);
                                     // Count the decompressed bytes themselves: a reserved
                                     // length must never stand in for missing data.
-                                    if (written != expected || output.Length != expected) throw new InvalidDataException("解压文件长度与清单不一致，请重新获取安装包。");
+                                    if (written != expected || output.Length != expected) throw new InvalidDataException(SetupText.T("err.extractLength"));
                                     if (hashing)
                                     {
                                         // The bytes being written must match the manifest before
                                         // the file is moved into place.
                                         fileHash.TransformFinalBlock(new byte[0], 0, 0);
                                         if (BitConverter.ToString(fileHash.Hash).Replace("-", "").ToLowerInvariant() != row[1])
-                                            throw new InvalidDataException("安装包完整性校验失败，请重新获取完整安装文件。");
+                                            throw new InvalidDataException(SetupText.T("err.packageIntegrity"));
                                     }
                                 }
                                 File.Move(temporary, extendedTarget);
@@ -725,7 +725,7 @@ namespace DeepSteamInstaller
             // Final link check over every folder used by this run, so a link that
             // appeared while files were being written is still reported.
             foreach (string folder in folders)
-                if (IsReparseFolder(folder)) throw new IOException("安装目录不可经过符号链接或目录联接，请选择普通文件夹。");
+                if (IsReparseFolder(folder)) throw new IOException(SetupText.T("err.noReparseFolder"));
             if (receipt != null)
             {
                 string receiptPath = Path.Combine(root, ExtractReceipt);
@@ -760,7 +760,7 @@ namespace DeepSteamInstaller
                 current = Path.GetDirectoryName(current);
             }
             for (int i = chain.Count - 1; i >= 0; i--)
-                if (IsReparseFolder(chain[i])) throw new IOException("安装目录不可经过符号链接或目录联接，请选择普通文件夹。");
+                if (IsReparseFolder(chain[i])) throw new IOException(SetupText.T("err.noReparseFolder"));
             Directory.CreateDirectory(Extended(folder));
             foreach (string checkedFolder in chain) verified.Add(checkedFolder);
         }
@@ -827,7 +827,7 @@ namespace DeepSteamInstaller
                 while (skip > 0)
                 {
                     int read = file.Read(scratch, 0, (int)Math.Min(skip, scratch.Length));
-                    if (read <= 0) throw new EndOfStreamException("安装包被截断。");
+                    if (read <= 0) throw new EndOfStreamException(SetupText.T("err.packageTruncated"));
                     skip -= read;
                 }
                 position = target;
@@ -957,7 +957,7 @@ namespace DeepSteamInstaller
             long complete, total;
             if (!Int64.TryParse(match.Groups[2].Value, out complete) || !Int64.TryParse(match.Groups[3].Value, out total) ||
                 total <= 0 || complete > total) return false;
-            phase = match.Groups[1].Value == "Integrity" ? "正在校验文件" : "正在配置运行环境";
+            phase = match.Groups[1].Value == "Integrity" ? SetupText.T("phase.verifyingFiles") : SetupText.T("phase.configuringRuntime");
             percent = (int)((decimal)complete * 100 / total); return true;
         }
     }
@@ -1054,8 +1054,8 @@ namespace DeepSteamInstaller
         internal readonly Panel BodyViewport;
         internal SetupDialog(string message, string title, bool question)
         {
-            Text = title; BackColor = SetupTheme.Paper; ForeColor = SetupTheme.Ink;
-            Font = new Font("Microsoft YaHei UI", 10);
+            Text = title; BackColor = SetupTheme.Paper; ForeColor = SetupTheme.Ink; SetupText.ApplyDirection(this);
+            Font = new Font(SetupText.FontName, 10);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(720, 400); MinimumSize = new Size(600, 360);
@@ -1075,12 +1075,12 @@ namespace DeepSteamInstaller
             viewport.SizeChanged += delegate { body.MaximumSize = new Size(Math.Max(160, viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2), 0); };
             layout.SizeChanged += delegate { heading.MaximumSize = new Size(Math.Max(160, layout.ClientSize.Width - layout.Padding.Horizontal), 0); };
             FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = Padding.Empty };
-            SetupButton accept = new SetupButton { Text = question ? "取消并关闭" : "确定", Primary = true, Danger = question,
+            SetupButton accept = new SetupButton { Text = question ? SetupText.T("dialog.cancelAndClose") : SetupText.T("dialog.ok"), Primary = true, Danger = question,
                 DialogResult = question ? DialogResult.Yes : DialogResult.OK, MinimumSize = new Size(question ? 128 : 100, 42), Margin = Padding.Empty };
             actions.Controls.Add(accept);
             if (question)
             {
-                SetupButton keep = new SetupButton { Text = "继续安装", DialogResult = DialogResult.No, MinimumSize = new Size(128, 42), Margin = new Padding(0, 0, 12, 0) };
+                SetupButton keep = new SetupButton { Text = SetupText.T("dialog.keepInstalling"), DialogResult = DialogResult.No, MinimumSize = new Size(128, 42), Margin = new Padding(0, 0, 12, 0) };
                 actions.Controls.Add(keep); AcceptButton = keep; CancelButton = keep;
             }
             else { AcceptButton = accept; CancelButton = accept; }
@@ -1219,7 +1219,7 @@ namespace DeepSteamInstaller
             { e.Graphics.FillPath(brush, path); e.Graphics.DrawPath(pen, path); }
             Color text = Primary ? (Danger ? SetupTheme.DestructiveInk : SetupTheme.AccentInk) : SetupTheme.Ink;
             if (!Enabled) text = SetupTheme.Mix(text, Parent == null ? SetupTheme.Paper : Parent.BackColor, 0.5);
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, text, SetupText.Flags(TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine));
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -6, -6), text, fill);
         }
     }
@@ -1259,7 +1259,7 @@ namespace DeepSteamInstaller
         {
             motion = new SetupMotion(Step);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            AccessibleName = "操作进度";
+            AccessibleName = SetupText.T("a11y.progress");
             AccessibleRole = AccessibleRole.ProgressBar;
         }
         protected override void OnPaint(PaintEventArgs e)
@@ -1391,7 +1391,7 @@ namespace DeepSteamInstaller
                 }
             }
             Rectangle text = new Rectangle((int)(size + 8 * scale), 0, Math.Max(0, Width - (int)(size + 8 * scale)), Height);
-            TextRenderer.DrawText(e.Graphics, Text, Font, text, Enabled ? SetupTheme.Ink : SetupTheme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            TextRenderer.DrawText(e.Graphics, Text, Font, text, Enabled ? SetupTheme.Ink : SetupTheme.Muted, SetupText.Flags(TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine));
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, text);
         }
     }
@@ -1414,7 +1414,7 @@ namespace DeepSteamInstaller
         private const double Golden = 137.50776405;
         private readonly Font eyebrowFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
         private readonly Font wordmarkFont = new Font("Georgia", 34F, FontStyle.Regular);
-        private readonly Font taglineFont = new Font("Microsoft YaHei UI", 11F);
+        private readonly Font taglineFont = new Font(SetupText.FontName, 11F);
         private readonly SolidBrush dotBrush = new SolidBrush(Color.Transparent);
         internal bool Settled
         {
@@ -1427,7 +1427,7 @@ namespace DeepSteamInstaller
         internal SetupHero()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            AccessibleName = "DeepSteam 金色圆点旋涡标志";
+            AccessibleName = SetupText.T("a11y.logo");
         }
         protected override void Dispose(bool disposing)
         {
@@ -1454,7 +1454,7 @@ namespace DeepSteamInstaller
             g.SmoothingMode = SmoothingMode.AntiAlias;
             TextRenderer.DrawText(g, "D E E P S T E A M   /   D E S K T O P", eyebrowFont, new Point(0, (int)(5 * scale)), SetupTheme.Muted);
             TextRenderer.DrawText(g, "DeepSteam", wordmarkFont, new Point(-3, (int)(24 * scale)), SetupTheme.Ink);
-            TextRenderer.DrawText(g, "让好奇心持续生长", taglineFont, new Point(0, (int)(89 * scale)), SetupTheme.Muted);
+            TextRenderer.DrawText(g, SetupText.T("brand.tagline"), taglineFont, new Point(0, (int)(89 * scale)), SetupTheme.Muted, SetupText.Flags(TextFormatFlags.Default));
             if (Width < 530 * scale) return;
             bool motion = SetupTheme.Motion;
             morph = motion ? SetupTheme.Approach(morph, Busy ? 1 : 0, 0.035) : 0;
@@ -1569,7 +1569,7 @@ namespace DeepSteamInstaller
         // Install phases as shares of the whole run, used only for the mark's
         // fill: payload check, extraction, file check, runtime setup, finishing.
         private static readonly double[] StageStart = { 0, 0.10, 0.55, 0.72, 0.97, 1 };
-        private readonly string[] tips = { "连接你选择的模型，围绕问题展开学习。", "打开资料文件夹，从自己的教材和文档开始学习。", "在同一工作区中继续对话、练习和复习。", "如需了解处理情况，可展开操作详情。" };
+        private readonly string[] tips = { SetupText.T("tip.1"), SetupText.T("tip.2"), SetupText.T("tip.3"), SetupText.T("tip.4") };
         private int tipIndex = -1;
         private readonly BackgroundWorker worker = new BackgroundWorker();
         private readonly string startupAction;
@@ -1589,11 +1589,12 @@ namespace DeepSteamInstaller
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             startupAction = action;
             SetupWindowMotion.Prepare(this);
-            Text = "DeepSteam 安装与启动";
+            Text = SetupText.T("setup.windowTitle");
+            SetupText.ApplyDirection(this);
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Microsoft YaHei UI", 9.5F);
+            Font = new Font(SetupText.FontName, 9.5F);
             BackColor = SetupTheme.Paper;
             ForeColor = SetupTheme.Ink;
             ClientSize = new Size(868, 700);
@@ -1636,10 +1637,10 @@ namespace DeepSteamInstaller
             settings.BackColor = SetupTheme.Panel;
             for (int i = 0; i < 4; i++) settings.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             setup.Controls.Add(settings);
-            Label directoryLabel = MakeLabel("设置 DeepSteam 安装位置", 12F, true);
+            Label directoryLabel = MakeLabel(SetupText.T("setup.locationHeading"), 12F, true);
             directoryLabel.Margin = new Padding(0, 0, 0, 7);
             settings.Controls.Add(directoryLabel, 0, 0);
-            Label directoryHint = MakeLabel("请选择本机磁盘中的专用文件夹", 9F, false);
+            Label directoryHint = MakeLabel(SetupText.T("setup.locationHint"), 9F, false);
             directoryHint.ForeColor = SetupTheme.Muted;
             directoryHint.Margin = new Padding(0, 0, 0, 12);
             settings.Controls.Add(directoryHint, 0, 1);
@@ -1661,11 +1662,11 @@ namespace DeepSteamInstaller
             directory.BorderStyle = BorderStyle.None;
             directory.BackColor = SetupTheme.Paper;
             directory.ForeColor = SetupTheme.Ink;
-            directory.AccessibleName = "DeepSteam 安装位置";
+            directory.AccessibleName = SetupText.T("a11y.location");
             directory.Text = DefaultRoot();
             directory.TextChanged += delegate { UpdateButtons(); };
             input.Controls.Add(directory);
-            ConfigureButton(browse, "选择文件夹", 108);
+            ConfigureButton(browse, SetupText.T("setup.browse"), 108);
             browse.Margin = Padding.Empty;
             browse.Click += delegate { ChooseFolder(); };
             folderRow.Controls.Add(input, 0, 0);
@@ -1677,11 +1678,11 @@ namespace DeepSteamInstaller
             options.AutoSize = true;
             options.Margin = Padding.Empty;
             options.BackColor = SetupTheme.Panel;
-            shortcuts.Text = "创建桌面快捷方式";
+            shortcuts.Text = SetupText.T("setup.shortcuts");
             shortcuts.Checked = true;
             shortcuts.AutoSize = true;
             shortcuts.Margin = new Padding(0, 0, 24, 0);
-            openAfter.Text = "安装完成后打开 DeepSteam";
+            openAfter.Text = SetupText.T("setup.openAfter");
             openAfter.Checked = true;
             openAfter.AutoSize = true;
             openAfter.Margin = Padding.Empty;
@@ -1694,11 +1695,11 @@ namespace DeepSteamInstaller
             buttons.Dock = DockStyle.Top;
             buttons.AutoSize = true;
             buttons.Margin = new Padding(0, 0, 0, 20);
-            ConfigureButton(install, "安装 DeepSteam", 152);
+            ConfigureButton(install, SetupText.T("setup.install"), 152);
             ((SetupButton)install).Primary = true;
-            ConfigureButton(start, "打开软件", 106);
-            ConfigureButton(stop, "停止服务", 106);
-            ConfigureButton(cancel, "取消安装", 106);
+            ConfigureButton(start, SetupText.T("setup.open"), 106);
+            ConfigureButton(stop, SetupText.T("setup.stop"), 106);
+            ConfigureButton(cancel, SetupText.T("setup.cancel"), 106);
             install.Click += delegate { BeginInstall(); };
             start.Click += delegate { BeginService(false); };
             stop.Click += delegate { BeginService(true); };
@@ -1721,7 +1722,7 @@ namespace DeepSteamInstaller
             statusLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             statusLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             for (int i = 0; i < 4; i++) statusLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            phaseLabel.Text = "准备就绪";
+            phaseLabel.Text = SetupText.T("phase.ready");
             phaseLabel.Font = new Font(Font, FontStyle.Bold);
             phaseLabel.AutoSize = true;
             phaseLabel.Margin = new Padding(0, 0, 0, 7);
@@ -1730,7 +1731,7 @@ namespace DeepSteamInstaller
             progressValue.Margin = Padding.Empty;
             statusLayout.Controls.Add(phaseLabel, 0, 0);
             statusLayout.Controls.Add(progressValue, 1, 0);
-            state.Text = "选择安装位置后即可开始。安装包已包含运行环境和本地文档工具。";
+            state.Text = SetupText.T("state.initial");
             state.AutoSize = true;
             state.Dock = DockStyle.Top;
             state.ForeColor = SetupTheme.Muted;
@@ -1745,7 +1746,7 @@ namespace DeepSteamInstaller
             tip.Text = tips[0];
             tip.AutoSize = true;
             tip.ForeColor = SetupTheme.Muted;
-            tip.Font = new Font("Microsoft YaHei UI", 9F);
+            tip.Font = new Font(SetupText.FontName, 9F);
             tip.Margin = Padding.Empty;
             statusLayout.Controls.Add(tip, 0, 3);
             statusLayout.SetColumnSpan(tip, 2);
@@ -1767,18 +1768,18 @@ namespace DeepSteamInstaller
             diagnostics.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             diagnostics.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             diagnostics.Margin = Padding.Empty;
-            details.Text = "展开操作详情 +";
+            details.Text = SetupText.T("details.show");
             details.AutoSize = true;
             details.LinkColor = details.ActiveLinkColor = SetupTheme.Muted;
             details.LinkBehavior = LinkBehavior.HoverUnderline;
             details.Margin = new Padding(0, 2, 0, 8);
             details.LinkClicked += delegate { SetDetails(!detailsPanel.Visible); };
-            copyLog.Text = "复制详情";
+            copyLog.Text = SetupText.T("details.copy");
             copyLog.AutoSize = true;
             copyLog.Visible = false;
             copyLog.LinkColor = copyLog.ActiveLinkColor = SetupTheme.Muted;
             copyLog.LinkBehavior = LinkBehavior.HoverUnderline;
-            copyLog.LinkClicked += delegate { try { if (output.TextLength > 0) Clipboard.SetText(output.Text); } catch (ExternalException) { state.Text = "复制未完成，请重试或在详情中选择文字。"; } };
+            copyLog.LinkClicked += delegate { try { if (output.TextLength > 0) Clipboard.SetText(output.Text); } catch (ExternalException) { state.Text = SetupText.T("details.copyFailed"); } };
             diagnostics.Controls.Add(details, 0, 0);
             diagnostics.Controls.Add(copyLog, 1, 0);
             detailsPanel.Dock = DockStyle.Top;
@@ -1793,8 +1794,8 @@ namespace DeepSteamInstaller
             output.BorderStyle = BorderStyle.None;
             output.BackColor = SetupTheme.Panel;
             output.ForeColor = SetupTheme.Ink;
-            output.Font = new Font("Microsoft YaHei UI", 8.5F);
-            output.AccessibleName = "操作详情与诊断信息";
+            output.Font = new Font(SetupText.FontName, 8.5F);
+            output.AccessibleName = SetupText.T("a11y.details");
             detailsPanel.Controls.Add(output);
             diagnostics.Controls.Add(detailsPanel, 0, 1);
             diagnostics.SetColumnSpan(detailsPanel, 2);
@@ -1850,7 +1851,7 @@ namespace DeepSteamInstaller
                 motionClock.Start();
                 ResumeAnimation();
                 UpdateButtons();
-                if (IsComplete(directory.Text)) { phaseLabel.Text = "已安装，可直接使用"; state.Text = "DeepSteam 已安装，打开软件即可继续学习。"; }
+                if (IsComplete(directory.Text)) { phaseLabel.Text = SetupText.T("phase.installed"); state.Text = SetupText.T("state.installed"); }
                 else if (otherInstallNotice != null) state.Text = otherInstallNotice;
                 if (startupAction == "--launch") BeginService(false);
                 else if (startupAction == "--stop") BeginService(true);
@@ -1953,7 +1954,7 @@ namespace DeepSteamInstaller
         {
             Label label = new Label();
             label.Text = text;
-            label.Font = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular);
+            label.Font = new Font(SetupText.FontName, size, bold ? FontStyle.Bold : FontStyle.Regular);
             label.AutoSize = true;
             label.BackColor = Color.Transparent;
             return label;
@@ -1962,7 +1963,7 @@ namespace DeepSteamInstaller
         private void SetDetails(bool visible)
         {
             detailsPanel.Visible = copyLog.Visible = visible;
-            details.Text = visible ? "收起操作详情 -" : "展开操作详情 +";
+            details.Text = visible ? SetupText.T("details.hide") : SetupText.T("details.show");
         }
 
         private void ApplyDarkTitleBar()
@@ -1984,10 +1985,9 @@ namespace DeepSteamInstaller
             if (!String.Equals(chosen, preferred, StringComparison.OrdinalIgnoreCase))
             {
                 string other = Program.MarkerVersion(preferred);
-                otherInstallNotice = (String.IsNullOrEmpty(other)
-                    ? preferred + " 中已有其他文件，会保持不变。"
-                    : preferred + " 中已有 DeepSteam " + other + "，会保持不变，可以继续使用。") +
-                    "新版将安装到 " + chosen + "。";
+                otherInstallNotice = String.IsNullOrEmpty(other)
+                    ? SetupText.F("notice.otherFiles", preferred, chosen)
+                    : SetupText.F("notice.otherVersion", preferred, other, chosen);
             }
             return chosen;
         }
@@ -2005,7 +2005,7 @@ namespace DeepSteamInstaller
         {
             using (FolderBrowserDialog picker = new FolderBrowserDialog())
             {
-                picker.Description = "请选择 DeepSteam 专用安装文件夹，不会覆盖已有的个人文件。";
+                picker.Description = SetupText.T("setup.pickerDescription");
                 picker.ShowNewFolderButton = true;
                 if (Directory.Exists(directory.Text)) picker.SelectedPath = directory.Text;
                 if (picker.ShowDialog(this) == DialogResult.OK)
@@ -2034,7 +2034,7 @@ namespace DeepSteamInstaller
                     !File.Exists(Path.Combine(directory.Text, Program.InstalledMarker)) && Program.MarkerVersion(directory.Text) == Program.Version; }
             catch (ArgumentException) { }
             catch (NotSupportedException) { }
-            install.Text = resumable ? "继续安装" : "安装 DeepSteam";
+            install.Text = resumable ? SetupText.T("setup.resume") : SetupText.T("setup.install");
             install.Invalidate();
             start.Invalidate();
         }
@@ -2060,8 +2060,8 @@ namespace DeepSteamInstaller
         {
             string root = Path.GetFullPath(directory.Text.Trim()).TrimEnd('\\');
             if (!Path.IsPathRooted(root) || root.StartsWith("\\\\") || root.Length <= 3)
-                throw new IOException("请选择本机磁盘中的专用文件夹，不要选择磁盘根目录或网络共享位置。");
-            if (root.Length > 100) throw new IOException("安装位置过长，请选择较短路径，例如 D:\\DeepSteam。");
+                throw new IOException(SetupText.T("err.chooseLocalFolder"));
+            if (root.Length > 100) throw new IOException(SetupText.T("err.pathTooLong"));
             Package.EnsureNoReparsePoint(root);
             return root;
         }
@@ -2074,10 +2074,10 @@ namespace DeepSteamInstaller
                 operationRoot = ValidatedRoot();
                 string existing = Program.MarkerVersion(operationRoot);
                 if (!String.IsNullOrEmpty(existing) && existing != Program.Version)
-                    throw new IOException("此文件夹中已有 DeepSteam " + existing + "，不会被覆盖。请为新版选择另一个文件夹。");
+                    throw new IOException(SetupText.F("err.folderHasVersion", existing));
                 if (Directory.Exists(operationRoot) && Directory.GetFileSystemEntries(operationRoot).Length > 0 &&
                     (!File.Exists(Path.Combine(operationRoot, Program.InstallingMarker)) || File.Exists(Path.Combine(operationRoot, Program.InstalledMarker))))
-                    throw new IOException("此文件夹中已有文件，请选择新的 DeepSteam 专用文件夹；已有内容不会被覆盖。");
+                    throw new IOException(SetupText.T("err.folderNotEmpty"));
                 requestedLaunch = openAfter.Checked;
                 BeginOperation(true, "install");
             }
@@ -2091,7 +2091,7 @@ namespace DeepSteamInstaller
             {
                 operationRoot = ValidatedRoot();
                 if (!File.Exists(Path.Combine(operationRoot, Program.InstalledMarker)))
-                    throw new IOException("此位置的安装尚未完成，请先点击安装或继续安装。");
+                    throw new IOException(SetupText.T("err.installUnfinished"));
                 BeginOperation(false, stopping ? "stop" : "start");
             }
             catch (Exception ex) { ShowError(ex.Message); }
@@ -2105,10 +2105,10 @@ namespace DeepSteamInstaller
             progress.Value = 0;
             progress.Failed = false;
             progress.Style = ProgressBarStyle.Continuous;
-            progressValue.Text = isInstall ? "0%" : "准备中";
+            progressValue.Text = isInstall ? "0%" : SetupText.T("phase.preparing");
             phaseLabel.ForeColor = SetupTheme.Ink;
-            phaseLabel.Text = isInstall ? "正在校验安装包" : action == "stop" ? "正在停止" : "准备启动";
-            state.Text = isInstall ? "正在校验安装包完整性，通过后开始解压。" : action == "stop" ? "正在安全停止本地服务，请稍候。" : "正在检查运行环境并打开软件窗口。";
+            phaseLabel.Text = isInstall ? SetupText.T("phase.verifyingPackage") : action == "stop" ? SetupText.T("phase.stopping") : SetupText.T("phase.starting");
+            state.Text = isInstall ? SetupText.T("state.verifyingPackage") : action == "stop" ? SetupText.T("state.stopping") : SetupText.T("state.starting");
             tipIndex = -1;
             if (isInstall) { hero.Progress = 0; hero.InvalidateMark(); }
             progress.Busy = true;
@@ -2126,19 +2126,19 @@ namespace DeepSteamInstaller
                 Log("Installation directory: " + op.Root);
                 PayloadSummary summary = Package.Validate(delegate(int value) {
                     if (cancelled) throw new OperationCanceledException();
-                    UI(delegate { progress.Value = value; progressValue.Text = value + "%"; phaseLabel.Text = "正在校验安装包"; SetOverall(0, value); });
+                    UI(delegate { progress.Value = value; progressValue.Text = value + "%"; phaseLabel.Text = SetupText.T("phase.verifyingPackage"); SetOverall(0, value); });
                 });
                 Package.EnsureDiskSpace(op.Root, summary.Bytes);
                 Directory.CreateDirectory(op.Root);
                 File.WriteAllText(Path.Combine(op.Root, Program.InstallingMarker), "DeepSteam " + Program.Version, new UTF8Encoding(false));
-                SetStatus("正在将程序、运行环境和文档工具解压到所选文件夹。", false);
+                SetStatus(SetupText.T("state.extracting"), false);
                 Package.Extract(op.Root, Log, SetProgress, delegate { return cancelled; });
                 if (cancelled) throw new OperationCanceledException();
                 CopyLauncher(op.Root);
-                SetStatus("正在核对已解压文件的完整性。百分比按本阶段已核对的文件数计算。", true);
+                SetStatus(SetupText.T("state.verifyingFiles"), true);
                 RunScript(op.Root, "Install-DeepSteam.ps1", true);
                 if (cancelled) throw new OperationCanceledException();
-                UI(delegate { phaseLabel.Text = "正在登记卸载和快捷方式"; progressValue.Text = "最后一步"; progress.Style = ProgressBarStyle.Continuous; SetOverall(4, 0); });
+                UI(delegate { phaseLabel.Text = SetupText.T("phase.registering"); progressValue.Text = SetupText.T("progress.lastStep"); progress.Style = ProgressBarStyle.Continuous; SetOverall(4, 0); });
                 File.WriteAllText(Path.Combine(op.Root, Program.InstalledMarker), "DeepSteam " + Program.Version + "\r\n" + DateTime.UtcNow.ToString("o"), new UTF8Encoding(false));
                 if (File.Exists(Path.Combine(op.Root, Program.InstallingMarker))) File.Delete(Path.Combine(op.Root, Program.InstallingMarker));
                 UninstallRegistration.Register(op.Root);
@@ -2163,7 +2163,7 @@ namespace DeepSteamInstaller
         private void RunScript(string root, string scriptName, bool cancellable)
         {
             string script = Path.Combine(root, "installer", scriptName);
-            if (!File.Exists(script)) throw new FileNotFoundException("缺少启动文件，请检查安装包是否完整。", scriptName);
+            if (!File.Exists(script)) throw new FileNotFoundException(SetupText.T("err.launchFileMissing"), scriptName);
             ProcessStartInfo info = new ProcessStartInfo();
             info.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             info.Arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(script) + " -InstallRoot " + Quote(root);
@@ -2196,7 +2196,7 @@ namespace DeepSteamInstaller
                     process.BeginErrorReadLine();
                     process.WaitForExit();
                     if (cancelled) throw new OperationCanceledException();
-                    if (process.ExitCode != 0) throw new IOException("操作未完成（退出代码 " + process.ExitCode + "）。请展开操作详情。已完成的文件会保留，可继续安装。");
+                    if (process.ExitCode != 0) throw new IOException(SetupText.F("err.operationExitCode", process.ExitCode));
                 }
                 finally
                 {
@@ -2210,8 +2210,8 @@ namespace DeepSteamInstaller
             if (!busy || !installing) return;
             cancelled = true;
             lock (processLock) { if (activeJob != null) activeJob.Dispose(); }
-            state.Text = "正在停止安装，已完成的文件会保留，之后可继续安装。";
-            phaseLabel.Text = "正在取消";
+            state.Text = SetupText.T("state.cancelling");
+            phaseLabel.Text = SetupText.T("phase.cancelling");
             UpdateButtons();
         }
 
@@ -2227,10 +2227,10 @@ namespace DeepSteamInstaller
             progress.Style = ProgressBarStyle.Continuous;
             if (cancelled || e.Error is OperationCanceledException)
             {
-                state.Text = "安装已取消。再次选择此文件夹即可继续，已有文件未删除。";
-                phaseLabel.Text = "安装已暂停";
-                progressValue.Text = "已取消";
-                tip.Text = "已完成的文件已保留，可稍后继续安装。";
+                state.Text = SetupText.T("state.cancelled");
+                phaseLabel.Text = SetupText.T("phase.paused");
+                progressValue.Text = SetupText.T("progress.cancelled");
+                tip.Text = SetupText.T("tip.cancelled");
                 Log(state.Text);
             }
             else if (e.Error != null) ShowError(e.Error.Message);
@@ -2239,10 +2239,10 @@ namespace DeepSteamInstaller
                 progress.Value = 100;
                 string action = e.Result as string;
                 if (action == "install") { hero.Progress = 1; hero.InvalidateMark(); }
-                state.Text = action == "install" ? "DeepSteam 安装完成，打开软件即可开始学习。" : action == "stop" ? "本地服务已停止，需要时可从桌面重新打开 DeepSteam。" : "DeepSteam 窗口已打开，后续启动进度将在软件中显示。";
-                phaseLabel.Text = action == "install" ? "安装完成" : action == "stop" ? "已安全停止" : "软件窗口已打开";
+                state.Text = action == "install" ? SetupText.T("state.installDone") : action == "stop" ? SetupText.T("state.stopped") : SetupText.T("state.opened");
+                phaseLabel.Text = action == "install" ? SetupText.T("phase.installDone") : action == "stop" ? SetupText.T("phase.stopped") : SetupText.T("phase.opened");
                 progressValue.Text = "100%";
-                tip.Text = action == "stop" ? "学习记录已保留，下次打开可继续使用。" : "让好奇心持续生长";
+                tip.Text = action == "stop" ? SetupText.T("tip.recordsKept") : SetupText.T("brand.tagline");
                 Log(state.Text);
             }
             UpdateButtons();
@@ -2259,22 +2259,22 @@ namespace DeepSteamInstaller
         {
             if (!busy) return;
             e.Cancel = true;
-            if (installing && SetupDialog.ShowQuestion(this, "安装仍在进行，是否取消并关闭？已完成的文件将保留。", "DeepSteam") == DialogResult.Yes)
+            if (installing && SetupDialog.ShowQuestion(this, SetupText.T("dialog.cancelInstallQuestion"), "DeepSteam") == DialogResult.Yes)
             {
                 closeAfterCancel = true;
                 CancelInstall();
             }
-            else if (!installing) state.Text = "请等待当前启动或停止操作完成。";
+            else if (!installing) state.Text = SetupText.T("state.waitForOperation");
         }
 
         private void SetProgress(int value)
         {
-            UI(delegate { progress.Style = ProgressBarStyle.Continuous; progress.Value = Math.Max(0, Math.Min(100, value)); progressValue.Text = progress.Value + "%"; phaseLabel.Text = "正在解压"; SetOverall(1, progress.Value); });
+            UI(delegate { progress.Style = ProgressBarStyle.Continuous; progress.Value = Math.Max(0, Math.Min(100, value)); progressValue.Text = progress.Value + "%"; phaseLabel.Text = SetupText.T("phase.extracting"); SetOverall(1, progress.Value); });
         }
 
         private void SetStatus(string message, bool indeterminate)
         {
-            UI(delegate { state.Text = message; phaseLabel.Text = indeterminate ? "正在校验文件" : "正在解压"; progress.Value = 0; progressValue.Text = "0%"; progress.Style = ProgressBarStyle.Continuous; SetOverall(indeterminate ? 2 : 1, 0); });
+            UI(delegate { state.Text = message; phaseLabel.Text = indeterminate ? SetupText.T("phase.verifyingFiles") : SetupText.T("phase.extracting"); progress.Value = 0; progressValue.Text = "0%"; progress.Style = ProgressBarStyle.Continuous; SetOverall(indeterminate ? 2 : 1, 0); });
         }
 
         private void ReceiveInstallProgress(string line)
@@ -2287,12 +2287,12 @@ namespace DeepSteamInstaller
 
         private void ShowError(string message)
         {
-            state.Text = "尚未完成：" + message;
-            phaseLabel.Text = "需要处理";
+            state.Text = SetupText.F("state.notFinished", message);
+            phaseLabel.Text = SetupText.T("phase.needsAttention");
             phaseLabel.ForeColor = SetupTheme.Destructive;
             progress.Failed = true;
-            progressValue.Text = "尚未完成";
-            tip.Text = "请查看下方详情，已有文件和学习记录会保留。";
+            progressValue.Text = SetupText.T("progress.notFinished");
+            tip.Text = SetupText.T("tip.seeDetails");
             SetDetails(true);
             Log(state.Text);
         }
@@ -2333,35 +2333,27 @@ namespace DeepSteamInstaller
 
         internal static void CreateShortcuts(string root)
         {
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(shellType);
-            try
-            {
-                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                MakeShortcut(shell, Path.Combine(desktop, "DeepSteam.lnk"), root, "--launch", "启动 DeepSteam 教育智能体");
-                MakeShortcut(shell, Path.Combine(desktop, "关闭 DeepSteam.lnk"), root, "--stop", "关闭 DeepSteam 本机服务");
-                UninstallRegistration.CreateUninstallShortcut(root);
-            }
-            finally { if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell); }
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            MakeShortcut(Path.Combine(desktop, "DeepSteam.lnk"), root, "--launch", SetupText.T("shortcut.launchDescription"));
+            MakeShortcut(Path.Combine(desktop, ShortcutFileName(SetupText.T("shortcut.stopName"))), root, "--stop", SetupText.T("shortcut.stopDescription"));
+            UninstallRegistration.CreateUninstallShortcut(root);
         }
 
-        private static void MakeShortcut(object shell, string file, string root, string args, string description)
+        // A translated name never adds a path separator or a reserved character.
+        internal static string ShortcutFileName(string name)
+        {
+            StringBuilder clean = new StringBuilder();
+            foreach (char c in name) clean.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? '_' : c);
+            string text = clean.ToString().Trim().TrimEnd('.');
+            return (text.Length == 0 ? "Stop DeepSteam" : text) + ".lnk";
+        }
+
+        private static void MakeShortcut(string file, string root, string args, string description)
         {
             // Preserve unrelated existing shortcuts instead of silently replacing them.
             if (File.Exists(file)) file = Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + " " + Program.Version + ".lnk");
             if (File.Exists(file)) return;
-            object shortcut = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { file });
-            try
-            {
-                Type type = shortcut.GetType();
-                type.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { Path.Combine(root, "DeepSteam.exe") });
-                type.InvokeMember("Arguments", BindingFlags.SetProperty, null, shortcut, new object[] { args });
-                type.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { root });
-                type.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description });
-                type.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { Path.Combine(root, "DeepSteam.ico") + ",0" });
-                type.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
-            }
-            finally { if (shortcut != null && Marshal.IsComObject(shortcut)) Marshal.FinalReleaseComObject(shortcut); }
+            ShellLink.Save(file, Path.Combine(root, "DeepSteam.exe"), args, root, description, Path.Combine(root, "DeepSteam.ico"));
         }
 
         private sealed class Operation
@@ -2586,7 +2578,7 @@ namespace DeepSteamInstaller
 #endif
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegistryName(context.Id)))
             {
-                key.SetValue("DisplayName", "DeepSteam 学习助手"); key.SetValue("Publisher", "DeepSteam");
+                key.SetValue("DisplayName", SetupText.T("app.displayName")); key.SetValue("Publisher", "DeepSteam");
                 key.SetValue("DisplayVersion", context.Version); key.SetValue("InstallLocation", context.Root);
                 key.SetValue("DisplayIcon", Path.Combine(context.Root, "DeepSteam.exe"));
                 key.SetValue("UninstallString", InstallerForm.Quote(Path.Combine(context.Root, "Uninstall-DeepSteam.exe")));
@@ -2870,9 +2862,9 @@ namespace DeepSteamInstaller
             UninstallRegistration.PlainPath(file);
             UninstallFile row = context.Files.Find(delegate(UninstallFile item) { return item.Path == "Uninstall-DeepSteam.exe"; });
             if (!File.Exists(file) || new FileInfo(file).Length > 4 * 1024 * 1024)
-                throw new IOException("旧版卸载组件的打包格式不正确，请先更新 DeepSteam。");
+                throw new IOException(SetupText.T("err.oldUninstallerFormat"));
             if (row == null || new FileInfo(file).Length != row.Bytes || UninstallRegistration.Sha(file) != row.Hash)
-                throw new IOException("卸载组件与安装记录不一致，请修复或更新 DeepSteam。");
+                throw new IOException(SetupText.T("err.uninstallerMismatch"));
         }
         internal static void Refresh(string root, string receiptPath, string receiptHash, string report, bool dryRun)
         {
@@ -3209,18 +3201,18 @@ namespace DeepSteamInstaller
         internal static string FailureMessage(string message)
         {
             if (message == "No Windows uninstall registration was found for the current account. No files were deleted.")
-                return "此 Windows 账户没有这份 DeepSteam 的卸载登记。程序没有删除任何文件。\r\n\r\n请使用安装时的 Windows 账户打开卸载入口。如果程序目录是复制过来的，需要先使用对应安装包修复安装。";
+                return SetupText.T("uninstall.fail.noRegistration");
             if (message == "The Windows uninstall identity does not match this installation. No files were deleted.")
-                return "Windows 卸载登记与这份 DeepSteam 的安装标识不一致。程序没有删除任何文件。请使用对应安装包修复安装后重试。";
+                return SetupText.T("uninstall.fail.identity");
             if (message == "The installation directory does not match the Windows registration. No files were deleted.")
-                return "当前安装目录与此 Windows 账户中的卸载登记不一致。\r\n\r\n程序没有删除任何文件。请确认正在打开的是完成安装后的 DeepSteam，而不是移动或复制出来的程序文件夹。需要使用同一 Windows 账户修复此安装的登记后才能卸载。";
+                return SetupText.T("uninstall.fail.directory");
             if (message == "No trusted registration was found for this installation. No files were deleted.")
-                return "此目录没有可验证的卸载登记。程序没有删除任何文件。\r\n\r\n如果这是复制或解压得到的版本，请先用对应安装包修复安装；不能根据一个文件夹名称直接删除内容。";
+                return SetupText.T("uninstall.fail.untrusted");
             if (message == "The desktop and uninstaller installation directories do not match. No files were deleted.")
-                return "当前 DeepSteam 窗口与卸载程序指向不同的安装目录。程序没有删除任何文件。\r\n\r\n请保存内容后，从需要卸载的安装目录重新打开 DeepSteam。";
+                return SetupText.T("uninstall.fail.mismatchedWindow");
             if (message == "The uninstall manifest was modified or is incomplete. No files were deleted.")
-                return "卸载文件清单缺失或与 Windows 登记不一致。程序没有删除任何文件。请修复安装后重试。";
-            return "卸载未能继续，程序保留了现有文件。\r\n\r\n" + message;
+                return SetupText.T("uninstall.fail.manifest");
+            return SetupText.F("uninstall.fail.generic", message);
         }
 
         private static string RecordFailure(string root, string[] args, Exception error)
@@ -3300,8 +3292,8 @@ namespace DeepSteamInstaller
             {
                 string report = RecordFailure(root, args, ex);
                 string message = FailureMessage(ex.Message);
-                if (report != null) message += "\r\n\r\n诊断记录：" + report;
-                SetupDialog.ShowWarning(null, message, "DeepSteam 卸载尚未完成"); return 1;
+                if (report != null) message += "\r\n\r\n" + SetupText.F("uninstall.diagnostics", report);
+                SetupDialog.ShowWarning(null, message, SetupText.T("uninstall.notFinishedTitle")); return 1;
             }
         }
         private static void ScheduleTemporaryCleanup()
@@ -3356,7 +3348,7 @@ namespace DeepSteamInstaller
         private readonly int runId;
         private long lastPublished = -1000, lastRateTime, lastRateCompleted, lastAdvance;
         private readonly Queue<double> rates = new Queue<double>();
-        private string phase = "verify", message = "正在核验卸载登记……";
+        private string phase = "verify", message = SetupText.T("uprog.verifyRegistration");
         private long completed, attempted, total = -1, pending, retained, bytes;
         internal UninstallProgressReporter(Action<UninstallProgress> sink, int run) : this(sink, run, ProductionClock()) { }
         internal UninstallProgressReporter(Action<UninstallProgress> sink, int run, Func<long> now)
@@ -3365,14 +3357,14 @@ namespace DeepSteamInstaller
         internal void Phase(string value, string text, long count)
         { phase = value; message = text; total = count; completed = attempted = 0; rates.Clear(); lastRateTime = lastAdvance = clock(); lastRateCompleted = 0; Emit(true); }
         internal void Finalizing()
-        { phase = "finalize"; message = "正在完成卸载入口和登记处理……"; rates.Clear(); Emit(true); }
+        { phase = "finalize"; message = SetupText.T("uprog.finalizing"); rates.Clear(); Emit(true); }
         internal void Counts(long done, long tried, long blocked, long kept)
         { if (done != completed) lastAdvance = clock(); completed = done; attempted = tried; pending = blocked; retained = kept; Emit(false); }
         internal void ReadBytes(int count) { bytes += count; Emit(false); }
         internal void Discovered(long count) { attempted = count; Emit(false); }
         internal void Waiting(string text) { message = text; rates.Clear(); lastRateTime = clock(); lastRateCompleted = completed; Emit(true); }
         internal void Complete()
-        { if (pending != 0 || total < 1) throw new InvalidOperationException("Pending items remain. Uninstallation cannot be reported as complete."); completed = attempted = total; phase = "complete"; message = "卸载完成"; Emit(true); }
+        { if (pending != 0 || total < 1) throw new InvalidOperationException("Pending items remain. Uninstallation cannot be reported as complete."); completed = attempted = total; phase = "complete"; message = SetupText.T("uprog.complete"); Emit(true); }
         internal void Emit(bool force)
         {
             long now = clock(); if (!force && now - lastPublished < 200) return;
@@ -3417,16 +3409,17 @@ namespace DeepSteamInstaller
         private bool busy;
         private readonly bool testNoDialog;
         internal string Failure;
+        private bool finished;
         internal string TestFailureStack;
         internal UninstallForm(UninstallContext value) : this(value, false) { }
         internal UninstallForm(UninstallContext value, bool testNoDialogValue)
         {
             SuspendLayout();
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            testNoDialog = testNoDialogValue; context = value; Text = "卸载 DeepSteam";
+            testNoDialog = testNoDialogValue; context = value; Text = SetupText.T("uninstall.title"); SetupText.ApplyDirection(this);
             if (!testNoDialog) SetupWindowMotion.Prepare(this);
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = SetupTheme.Paper; ForeColor = SetupTheme.Ink; Font = new Font("Microsoft YaHei UI", 10);
+            BackColor = SetupTheme.Paper; ForeColor = SetupTheme.Ink; Font = new Font(SetupText.FontName, 10);
             ClientSize = new Size(720, 510); MinimumSize = new Size(560, 400); StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true;
 
@@ -3436,20 +3429,20 @@ namespace DeepSteamInstaller
             Panel viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, Name = "uninstall-scroll-body" };
             TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = Padding.Empty };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Label title = TextBlock("卸载 DeepSteam", SetupTheme.Ink, 0, 18);
+            Label title = TextBlock(SetupText.T("uninstall.title"), SetupTheme.Ink, 0, 18);
             title.Font = new Font(Font.FontFamily, 19, FontStyle.Bold);
-            Label description = TextBlock("移除软件并保留学习内容。\r\n默认保留学习记录、模型设置、导入文件和工作区。", SetupTheme.Ink, 0, 22);
-            Label path = TextBlock("版本：" + context.Version + "\r\n安装位置：" + context.Root, SetupTheme.Muted, 0, 22);
+            Label description = TextBlock(SetupText.T("uninstall.description"), SetupTheme.Ink, 0, 22);
+            Label path = TextBlock(SetupText.F("uninstall.versionAndRoot", context.Version, context.Root), SetupTheme.Muted, 0, 22);
             TableLayoutPanel choice = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
                 ColumnCount = 2, Margin = new Padding(0, 0, 0, 20), Padding = new Padding(16), BackColor = SetupTheme.Panel };
             choice.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); choice.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             removeData.Text = ""; removeData.AutoSize = true; removeData.Checked = false; removeData.Margin = new Padding(0, 4, 12, 0);
-            removeData.AccessibleName = "同时移除应用记录、设置和缓存";
-            Label choiceText = TextBlock("同时移除应用记录、设置和缓存", SetupTheme.Ink, 0, 4);
-            Label choiceHint = TextBlock("导入文件和工作区仍会保留。", SetupTheme.Muted, 0, 0);
+            removeData.AccessibleName = SetupText.T("uninstall.removeData");
+            Label choiceText = TextBlock(SetupText.T("uninstall.removeData"), SetupTheme.Ink, 0, 4);
+            Label choiceHint = TextBlock(SetupText.T("uninstall.removeDataHint"), SetupTheme.Muted, 0, 0);
             choiceText.Cursor = Cursors.Hand; choiceText.Click += delegate { if (removeData.Enabled) removeData.Checked = !removeData.Checked; };
             choice.Controls.Add(removeData, 0, 0); choice.Controls.Add(choiceText, 1, 0); choice.Controls.Add(choiceHint, 1, 1);
-            status.Text = "确认后将关闭 DeepSteam 并移除软件。"; status.ForeColor = SetupTheme.Muted;
+            status.Text = SetupText.T("uninstall.confirmStatus"); status.ForeColor = SetupTheme.Muted;
             status.AutoSize = true; status.Dock = DockStyle.Top; status.Margin = new Padding(0, 0, 0, 12);
             body.Controls.Add(title, 0, 0); body.Controls.Add(description, 0, 1); body.Controls.Add(path, 0, 2); body.Controls.Add(choice, 0, 3); body.Controls.Add(status, 0, 4);
             viewport.Controls.Add(body); outer.Controls.Add(viewport, 0, 0);
@@ -3464,8 +3457,8 @@ namespace DeepSteamInstaller
             progressRefresh.Tick += delegate { FlushLatestProgress(); };
             FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = Padding.Empty, Padding = Padding.Empty, Name = "uninstall-actions" };
-            cancel.Text = "取消"; cancel.MinimumSize = new Size(100, 44); cancel.Margin = new Padding(0, 0, 12, 0); cancel.Click += delegate { if (!busy) Close(); };
-            start.Text = "卸载 DeepSteam"; start.MinimumSize = new Size(160, 44); start.Margin = Padding.Empty;
+            cancel.Text = SetupText.T("uninstall.cancel"); cancel.MinimumSize = new Size(100, 44); cancel.Margin = new Padding(0, 0, 12, 0); cancel.Click += delegate { if (!busy) Close(); };
+            start.Text = SetupText.T("uninstall.title"); start.MinimumSize = new Size(160, 44); start.Margin = Padding.Empty;
             actions.Controls.Add(start); actions.Controls.Add(cancel);
             footer.Controls.Add(progressDetails, 0, 0); footer.Controls.Add(progress, 0, 1); footer.Controls.Add(actions, 0, 2); outer.Controls.Add(footer, 0, 1);
             Controls.Add(outer);
@@ -3501,14 +3494,14 @@ namespace DeepSteamInstaller
         private void Begin()
         {
             if (busy) return;
-            if (start.Text == "关闭") { Close(); return; }
+            if (finished) { Close(); return; }
             busy = true; Failure = null; TestFailureStack = null; start.Enabled = false; cancel.Enabled = false; removeData.Enabled = false; bool deleteData = removeData.Checked;
             ResetProgress(progressRun + 1); progress.Visible = true; if (SetupTheme.Motion) progressAnimation.Start(); progressRefresh.Start();
             UninstallProgressReporter reporter = new UninstallProgressReporter(QueueProgress, progressRun);
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
             {
-                reporter.Phase("verify", "正在核验卸载登记……", -1);
+                reporter.Phase("verify", SetupText.T("uprog.verifyRegistration"), -1);
                 UninstallContext fresh = UninstallRegistration.Verify(context.Root);
                 e.Result = UninstallCore.RemoveWithProgress(fresh, deleteData, delegate(UninstallContext item) { UninstallCore.Stop(item, reporter); }, reporter, true);
             };
@@ -3516,19 +3509,19 @@ namespace DeepSteamInstaller
             {
                 FlushLatestProgress(); progressRefresh.Stop(); progressAnimation.Stop();
                 busy = false; start.Enabled = true; cancel.Enabled = true;
-                if (e.Error != null) { status.Text = e.Error is UninstallPendingException ? "可移除项目已处理，其余项目已保留。请关闭占用文件的程序后重试。" : "卸载尚未完成，已保留卸载入口，可稍后重试。"; start.Text = "重试卸载"; removeData.Enabled = true; Failure = e.Error.Message;
+                if (e.Error != null) { status.Text = e.Error is UninstallPendingException ? SetupText.T("uninstall.pendingStatus") : SetupText.T("uninstall.failedStatus"); start.Text = SetupText.T("uninstall.retry"); removeData.Enabled = true; Failure = e.Error.Message;
                     UninstallPendingException remaining = e.Error as UninstallPendingException;
                     FinishProgress(false, status.Text, remaining == null ? (long?)null : remaining.PendingCount);
                     if (testNoDialog) TestFailureStack = e.Error.StackTrace;
-                    if (!testNoDialog) SetupDialog.ShowWarning(this, e.Error.Message, "DeepSteam 卸载尚未完成"); return; }
-                status.Text = (string)e.Result; start.Text = "关闭"; start.Danger = false; FinishProgress(true, status.Text);
+                    if (!testNoDialog) SetupDialog.ShowWarning(this, e.Error.Message, SetupText.T("uninstall.notFinishedTitle")); return; }
+                finished = true; status.Text = (string)e.Result; start.Text = SetupText.T("uninstall.close"); start.Danger = false; FinishProgress(true, status.Text);
             };
             worker.RunWorkerAsync();
         }
         internal void ResetProgress(int run)
         {
             lock (progressGate) { progressRun = run; progressFinished = false; latestProgress = null; lastAppliedProgress = null; }
-            progress.Value = 0; progress.Style = ProgressBarStyle.Continuous; progressDetails.Text = "正在准备卸载，正在统计项目";
+            progress.Value = 0; progress.Style = ProgressBarStyle.Continuous; progressDetails.Text = SetupText.T("uprog.preparing");
         }
         internal void QueueProgress(UninstallProgress value)
         { lock (progressGate) { if (!progressFinished && value.RunId == progressRun) latestProgress = value; } }
@@ -3540,11 +3533,9 @@ namespace DeepSteamInstaller
             else if (!progressFinished && lastAppliedProgress != null)
             {
                 long silent = (long)(1000.0 * (Stopwatch.GetTimestamp() - lastAppliedTicks) / Stopwatch.Frequency);
-                if (silent >= 1500)
-                {
-                    progressDetails.Text = Regex.Replace(progressDetails.Text, "此阶段预计剩余：[^\\r\\n]*秒", "正在等待 · 剩余时间暂不可用");
-                    progressDetails.Text = Regex.Replace(progressDetails.Text, "已用时：[0-9]+ 秒", "已用时：" + ((lastAppliedProgress.ElapsedMilliseconds + silent) / 1000) + " 秒");
-                }
+                // No news for a while: keep the counts, advance the clock and
+                // stop promising an estimate until the next report arrives.
+                if (silent >= 1500) progressDetails.Text = DescribeProgress(lastAppliedProgress, lastAppliedProgress.ElapsedMilliseconds + silent, true);
             }
         }
         internal void ApplyProgress(UninstallProgress value)
@@ -3555,16 +3546,37 @@ namespace DeepSteamInstaller
             bool fixedTotal = value.Total > 0 && (value.Phase == "check" || value.Phase == "remove" || value.Phase == "finalize" || value.Phase == "complete");
             progress.Style = ProgressBarStyle.Continuous;
             progress.Value = fixedTotal ? value.Percent.Value : 0;
-            string label = value.Phase == "check" ? "正在核验清单" : value.Phase == "finalize" ? "正在完成卸载登记" : "已核验项目";
-            string detail = fixedTotal ? label + " " + value.Percent + "% · 已完成 " + value.Completed + " / " + value.Total + " 项" :
-                "正在统计项目" + (value.Phase == "discover" || value.Phase == "workspaces" ? " · 已发现 " + value.Attempted + " 项" : "");
-            if (value.Phase == "remove" || value.Phase == "finalize") detail += " · 已处理 " + value.Attempted + " 项（含文件夹和登记信息）";
-            if (value.Pending > 0) detail += " · 待处理 " + value.Pending + " 项";
-            if (value.Retained > 0) detail += " · 已保护 " + value.Retained + " 项";
-            if (value.Phase == "check") detail += " · 已读取 " + (value.BytesRead / (1024.0 * 1024.0)).ToString("0.0") + " MB";
-            detail += "\r\n已用时：" + (value.ElapsedMilliseconds / 1000) + " 秒 · " +
-                (value.EtaMinimumSeconds.HasValue ? "此阶段预计剩余：" + value.EtaMinimumSeconds.Value.ToString("0") + "–" + value.EtaMaximumSeconds.Value.ToString("0") + " 秒" : "剩余时间暂不可用");
-            progressDetails.Text = detail;
+            progressDetails.Text = DescribeProgress(value, value.ElapsedMilliseconds, false);
+        }
+        // Counts and timing in the learner's language. stale: no report for a
+        // while, so the estimate is replaced by a waiting note.
+        internal static string DescribeProgress(UninstallProgress value, long elapsedMilliseconds, bool stale)
+        {
+            bool fixedTotal = value.Total > 0 && (value.Phase == "check" || value.Phase == "remove" || value.Phase == "finalize" || value.Phase == "complete");
+            List<string> parts = new List<string>();
+            if (fixedTotal)
+            {
+                string label = SetupText.T(value.Phase == "check" ? "uprog.label.check" : value.Phase == "finalize" ? "uprog.label.finalize" : "uprog.label.other");
+                parts.Add(label + " " + value.Percent + "%");
+                parts.Add(SetupText.F("uprog.done", value.Completed, value.Total));
+            }
+            else
+            {
+                parts.Add(SetupText.T("uprog.counting"));
+                if (value.Phase == "discover" || value.Phase == "workspaces") parts.Add(SetupText.F("uprog.found", value.Attempted));
+            }
+            if (value.Phase == "remove" || value.Phase == "finalize") parts.Add(SetupText.F("uprog.handled", value.Attempted));
+            if (value.Pending > 0) parts.Add(SetupText.F("uprog.pending", value.Pending));
+            if (value.Retained > 0) parts.Add(SetupText.F("uprog.protected", value.Retained));
+            if (value.Phase == "check") parts.Add(SetupText.F("uprog.read", (value.BytesRead / (1024.0 * 1024.0)).ToString("0.0", System.Globalization.CultureInfo.CurrentCulture)));
+            string separator = SetupText.T("sep.item");
+            List<string> timing = new List<string>();
+            timing.Add(SetupText.F("uprog.elapsed", elapsedMilliseconds / 1000));
+            if (stale) { timing.Add(SetupText.T("uprog.waiting")); timing.Add(SetupText.T("uprog.etaUnknown")); }
+            else timing.Add(value.EtaMinimumSeconds.HasValue
+                ? SetupText.F("uprog.eta", value.EtaMinimumSeconds.Value.ToString("0"), value.EtaMaximumSeconds.Value.ToString("0"))
+                : SetupText.T("uprog.etaUnknown"));
+            return String.Join(separator, parts.ToArray()) + "\r\n" + String.Join(separator, timing.ToArray());
         }
         internal void FinishProgress(bool success, string message)
         { FinishProgress(success, message, null); }
@@ -3572,15 +3584,18 @@ namespace DeepSteamInstaller
         {
             lock (progressGate) { progressFinished = true; latestProgress = null; }
             progress.Style = ProgressBarStyle.Continuous; status.Text = message;
-            if (success) { progress.Value = 100; progressDetails.Text = "100% · 卸载完成"; }
+            if (success) { progress.Value = 100; progressDetails.Text = "100%" + SetupText.T("sep.item") + SetupText.T("uprog.complete"); }
             else
             {
                 progress.Value = 0; progress.Visible = false;
-                string counts = lastAppliedProgress != null && (lastAppliedProgress.Phase == "remove" || lastAppliedProgress.Phase == "finalize") ?
-                    " · 已完成 " + lastAppliedProgress.Completed + " / " + lastAppliedProgress.Total + " 项" : "";
+                List<string> parts = new List<string>();
+                parts.Add(SetupText.T("uprog.notFinished"));
+                if (lastAppliedProgress != null && (lastAppliedProgress.Phase == "remove" || lastAppliedProgress.Phase == "finalize"))
+                    parts.Add(SetupText.F("uprog.done", lastAppliedProgress.Completed, lastAppliedProgress.Total));
                 long blocked = pendingCount ?? (lastAppliedProgress == null ? 0 : lastAppliedProgress.Pending);
-                if (blocked > 0) counts += " · 待处理 " + blocked + " 项";
-                progressDetails.Text = "尚未完成" + counts + " · 已保留待处理项目和重试入口，剩余时间暂不可用";
+                if (blocked > 0) parts.Add(SetupText.F("uprog.pending", blocked));
+                parts.Add(SetupText.T("uprog.keptForRetry"));
+                progressDetails.Text = String.Join(SetupText.T("sep.item"), parts.ToArray());
             }
         }
     }
@@ -3653,7 +3668,7 @@ namespace DeepSteamInstaller
                     catch (IOException) { }
                 }
             }
-            foreach (Item item in waiting) pending[item.Path] = "文件仍被占用；已保留，可关闭占用程序后重试";
+            foreach (Item item in waiting) pending[item.Path] = SetupText.T("uninstall.fileInUse");
             waiting.Clear();
         }
     }
@@ -3691,7 +3706,7 @@ namespace DeepSteamInstaller
                         UninstallRegistration.PlainPath(item.Key); UninstallRegistration.PlainPath(item.Value);
                         File.Copy(Package.Extended(item.Value), Package.Extended(item.Key), false);
                     });
-                    if (!restored) { retain = true; pending[item.Key] += "；回滚备份：" + item.Value; }
+                    if (!restored) { retain = true; pending[item.Key] += SetupText.F("uninstall.rollbackBackup", item.Value); }
                 }
         }
         public void Dispose()
@@ -3759,13 +3774,13 @@ namespace DeepSteamInstaller
                     // workspace registration cannot authorize any deletion.
                     if (!Exists(file)) continue;
                     UninstallRegistration.PlainPath(file);
-                    if (new FileInfo(file).Length > 4 * 1024 * 1024) throw new IOException("工作区登记过大，已保留数据并停止卸载。");
+                    if (new FileInfo(file).Length > 4 * 1024 * 1024) throw new IOException(SetupText.T("err.workspaceRegistryTooLarge"));
                     Dictionary<string, object> value = (Dictionary<string, object>)UninstallRegistration.Json(file);
-                    if (Convert.ToInt32(value["schema"]) != 1) throw new IOException("工作区登记格式未知，已停止卸载。");
+                    if (Convert.ToInt32(value["schema"]) != 1) throw new IOException(SetupText.T("err.workspaceRegistryUnknown"));
                     foreach (object raw in (object[])value["folders"])
                     {
                         string folder = raw as string;
-                        if (String.IsNullOrEmpty(folder) || !Path.IsPathRooted(folder)) throw new IOException("工作区位置不正确，已停止卸载。");
+                        if (String.IsNullOrEmpty(folder) || !Path.IsPathRooted(folder)) throw new IOException(SetupText.T("err.workspaceLocationInvalid"));
                         result.Add(Path.GetFullPath(folder).TrimEnd('\\'));
                     }
                 }
@@ -3781,7 +3796,7 @@ namespace DeepSteamInstaller
                         delegate { discovered++; if (progress != null) progress.Discovered(discovered); });
                 foreach (string catalog in nativeCatalogs)
                 {
-                    if (progress != null) progress.Waiting("正在读取原有工作区登记；导入文件与工作区会保留……");
+                    if (progress != null) progress.Waiting(SetupText.T("uprog.readingWorkspaces"));
                     result.AddRange(ReadNativeCatalog(context, catalog, progress));
                 }
             }
@@ -3801,7 +3816,7 @@ namespace DeepSteamInstaller
                 // rather than treating an unreadable native catalog as empty.
                 FileAttributes attributes = File.GetAttributes(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("原有学习目录包含链接，无法完整核验工作区；已保留所有文件。");
+                    throw new IOException(SetupText.T("err.legacyWorkspaceLinks"));
                 if ((attributes & FileAttributes.Directory) != 0) FindNativeCatalogs(path, files, found);
                 else if (String.Equals(Path.GetFileName(path), "workspaces.sqlite3", StringComparison.OrdinalIgnoreCase)) files.Add(path);
             }
@@ -3813,7 +3828,7 @@ namespace DeepSteamInstaller
             string python = Path.Combine(context.Root, "runtime", "python", "python.exe");
             UninstallFile row = context.Files.Find(delegate(UninstallFile file) { return file.Path == "runtime/python/python.exe"; });
             if (row == null || !File.Exists(python) || UninstallRegistration.Sha(python) != row.Hash)
-                throw new IOException("无法使用可信的本机读取器核验原有工作区；已保留所有文件。");
+                throw new IOException(SetupText.T("err.noTrustedReader"));
             UninstallRegistration.PlainPath(catalog);
             string code = "import base64,json,sqlite3,sys; from pathlib import Path; " +
                 "db=sqlite3.connect(Path(sys.argv[1]).as_uri()+'?mode=ro',uri=True); " +
@@ -3836,15 +3851,15 @@ namespace DeepSteamInstaller
                 };
                 helper.ErrorDataReceived += delegate { };
                 helper.Start(); helper.BeginOutputReadLine(); helper.BeginErrorReadLine();
-                if (!WaitForExit(helper, 30000, progress, "正在读取原有工作区登记；尚未删除文件……")) { helper.Kill(); throw new IOException("原有工作区登记读取超时；未开始删除文件。"); }
+                if (!WaitForExit(helper, 30000, progress, SetupText.T("uprog.readingWorkspacesNoDelete"))) { helper.Kill(); throw new IOException(SetupText.T("err.workspaceReadTimeout")); }
                 helper.WaitForExit();
-                if (helper.ExitCode != 0 || characters >= 4 * 1024 * 1024) throw new IOException("原有工作区登记无法完整读取；未开始删除文件。");
+                if (helper.ExitCode != 0 || characters >= 4 * 1024 * 1024) throw new IOException(SetupText.T("err.workspaceReadIncomplete"));
             }
             List<string> result = new List<string>();
             foreach (string encoded in output)
             {
                 string path = UninstallRegistration.UnB64(encoded);
-                if (!Path.IsPathRooted(path)) throw new IOException("原有工作区路径不正确；未开始删除文件。");
+                if (!Path.IsPathRooted(path)) throw new IOException(SetupText.T("err.workspacePathInvalid"));
                 result.Add(Path.GetFullPath(path).TrimEnd('\\'));
             }
             return result;
@@ -3868,19 +3883,19 @@ namespace DeepSteamInstaller
                         UninstallFile desktopRow = context.Files.Find(delegate(UninstallFile file) { return file.Path == "runtime/desktop/DeepSteam Desktop.exe"; });
                         UninstallRegistration.PlainPath(desktop);
                         if (desktopRow == null || new FileInfo(desktop).Length != desktopRow.Bytes || UninstallRegistration.Sha(desktop) != desktopRow.Hash)
-                            throw new IOException("桌面程序已被改写，无法自动请求退出；请手动退出 DeepSteam 后重试。");
+                            throw new IOException(SetupText.T("err.desktopModified"));
                         using (Process request = Process.Start(new ProcessStartInfo { FileName = desktop,
                             Arguments = "--quit --install-root=" + InstallerForm.Quote(context.Root), WorkingDirectory = context.Root,
                             UseShellExecute = false, CreateNoWindow = true })) { }
                         quitRequested = true;
                     }
-                    if (quitRequested && WaitForExit(process, 2000, progress, "正在请求 DeepSteam 退出，包括隐藏的托盘窗口……")) continue;
+                    if (quitRequested && WaitForExit(process, 2000, progress, SetupText.T("uprog.askingQuit"))) continue;
                     if (process.StartTime != created || !String.Equals(process.MainModule.FileName, desktop, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("桌面进程身份发生变化，已停止卸载。");
+                        throw new IOException(SetupText.T("err.desktopIdentityChanged"));
                     // Old versions do not handle --quit. Keep their graceful
                     // window-close fallback; never kill a busy or hidden process.
                     if (process.MainWindowHandle != IntPtr.Zero) process.CloseMainWindow();
-                    if (!WaitForExit(process, quitRequested ? 88000 : 90000, progress, "正在等待 DeepSteam 保存状态并退出……")) throw new IOException("DeepSteam 正在关闭，请稍后重试；未强制结束其他程序。");
+                    if (!WaitForExit(process, quitRequested ? 88000 : 90000, progress, SetupText.T("uprog.waitingSave"))) throw new IOException(SetupText.T("err.desktopClosing"));
                 }
                 catch (Win32Exception) { }
                 catch (InvalidOperationException) { }
@@ -3891,7 +3906,7 @@ namespace DeepSteamInstaller
             if (record != null && File.Exists(script))
             {
                 UninstallRegistration.PlainPath(script);
-                if (!File.Exists(script) || UninstallRegistration.Sha(script) != record.Hash) throw new IOException("关闭服务脚本已被改写；请手动关闭 DeepSteam 后重试。");
+                if (!File.Exists(script) || UninstallRegistration.Sha(script) != record.Hash) throw new IOException(SetupText.T("err.stopScriptModified"));
                 ProcessStartInfo info = new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
                     Arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + InstallerForm.Quote(script) + " -InstallRoot " + InstallerForm.Quote(context.Root),
                     WorkingDirectory = context.Root, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -3899,8 +3914,8 @@ namespace DeepSteamInstaller
                 {
                     helper.StartInfo = info; helper.OutputDataReceived += delegate { }; helper.ErrorDataReceived += delegate { };
                     helper.Start(); helper.BeginOutputReadLine(); helper.BeginErrorReadLine();
-                    if (!WaitForExit(helper, 180000, progress, "正在关闭本次安装的后台服务；尚未删除文件……")) throw new IOException("本次安装的服务仍在退出，未开始删除。请等待后重试。");
-                    if (helper.ExitCode != 0) throw new IOException("本次安装的服务未能完整关闭，未开始删除。请关闭 DeepSteam 后重试。");
+                    if (!WaitForExit(helper, 180000, progress, SetupText.T("uprog.stoppingServicesNoDelete"))) throw new IOException(SetupText.T("err.servicesStillExiting"));
+                    if (helper.ExitCode != 0) throw new IOException(SetupText.T("err.servicesNotStopped"));
                 }
             }
             foreach (Process process in Process.GetProcesses())
@@ -3908,7 +3923,7 @@ namespace DeepSteamInstaller
                 try
                 {
                     if (process.Id != Process.GetCurrentProcess().Id && UninstallRegistration.Under(process.MainModule.FileName, context.Root))
-                        throw new IOException("仍有本次安装的程序在运行，未开始删除。请关闭相关程序后重试。");
+                        throw new IOException(SetupText.T("err.programsStillRunning"));
                 }
                 catch (Win32Exception) { }
                 catch (InvalidOperationException) { }
@@ -3924,7 +3939,7 @@ namespace DeepSteamInstaller
                 string path = UninstallRegistration.Child(context.Root, name); if (!Exists(path)) continue;
                 UninstallRegistration.PlainPath(path);
                 if (row.Bytes > 64 * 1024 || new FileInfo(path).Length != row.Bytes || UninstallRegistration.Sha(path) != row.Hash)
-                    throw new IOException("桌面退出能力登记已被改写；请手动退出 DeepSteam 后重试。");
+                    throw new IOException(SetupText.T("err.quitRecordModified"));
                 Dictionary<string, object> value = UninstallRegistration.Json(path) as Dictionary<string, object>; object protocol;
                 if (value != null && value.TryGetValue("deepsteamGracefulQuitProtocol", out protocol) && protocol is int && (int)protocol == 1) return true;
             }
@@ -3950,16 +3965,16 @@ namespace DeepSteamInstaller
         {
             int required;
             NtQueryInformationProcess(process.Handle, 60, IntPtr.Zero, 0, out required);
-            if (required < 16 || required > 128 * 1024) throw new IOException("无法核验旧启动器状态；请自行关闭该窗口后重试。");
+            if (required < 16 || required > 128 * 1024) throw new IOException(SetupText.T("err.launcherUnverifiable"));
             IntPtr buffer = Marshal.AllocHGlobal(required);
             try
             {
                 if (NtQueryInformationProcess(process.Handle, 60, buffer, required, out required) != 0)
-                    throw new IOException("无法核验旧启动器状态；请自行关闭该窗口后重试。");
+                    throw new IOException(SetupText.T("err.launcherUnverifiable"));
                 int length = (ushort)Marshal.ReadInt16(buffer);
                 IntPtr text = Marshal.ReadIntPtr(buffer, IntPtr.Size == 8 ? 8 : 4);
                 long offset = text.ToInt64() - buffer.ToInt64();
-                if (length % 2 != 0 || offset < 0 || offset + length > required) throw new IOException("启动器进程参数不完整。");
+                if (length % 2 != 0 || offset < 0 || offset + length > required) throw new IOException(SetupText.T("err.launcherArgsIncomplete"));
                 return Marshal.PtrToStringUni(text, length / 2);
             }
             finally { Marshal.FreeHGlobal(buffer); }
@@ -3978,13 +3993,13 @@ namespace DeepSteamInstaller
                     DateTime created = process.StartTime;
                     if (row == null || !File.Exists(expected) || new FileInfo(expected).Length != row.Bytes || UninstallRegistration.Sha(expected) != row.Hash ||
                         !IsServiceLauncherCommand(LauncherCommand(process), expected))
-                        throw new IOException("仍有安装或未知启动器在运行；请完成或取消该窗口后重试。未强制结束程序。");
+                        throw new IOException(SetupText.T("err.launcherRunning"));
                     if (process.StartTime != created || !String.Equals(process.MainModule.FileName, expected, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("启动器身份发生变化，已停止卸载。");
+                        throw new IOException(SetupText.T("err.launcherIdentityChanged"));
                     // Graceful close only: the launcher's busy handler refuses
                     // to close during startup/installation. Never force-kill it.
-                    if (process.MainWindowHandle == IntPtr.Zero || !process.CloseMainWindow() || !WaitForExit(process, 10000, progress, "正在等待本次安装的启动窗口关闭……"))
-                        throw new IOException("启动器仍在忙碌或没有可关闭窗口；请自行关闭后重试。未强制结束程序。");
+                    if (process.MainWindowHandle == IntPtr.Zero || !process.CloseMainWindow() || !WaitForExit(process, 10000, progress, SetupText.T("uprog.waitingLauncher")))
+                        throw new IOException(SetupText.T("err.launcherBusy"));
                 }
                 catch (Win32Exception) { }
                 catch (InvalidOperationException) { }
@@ -4017,8 +4032,8 @@ namespace DeepSteamInstaller
         internal static string RemoveWithProgress(UninstallContext context, bool deleteData, Action<UninstallContext> stop, UninstallProgressReporter progress, bool registration)
         {
             UninstallRegistration.Root(context.Root);
-            progress.Phase("stop", "正在关闭本次安装的 DeepSteam 服务……", -1); stop(context);
-            progress.Phase("workspaces", "正在核验工作区保护范围；尚未删除文件……", -1);
+            progress.Phase("stop", SetupText.T("uprog.stoppingServices"), -1); stop(context);
+            progress.Phase("workspaces", SetupText.T("uprog.checkingWorkspaces"), -1);
             bool legacyOwnershipChanged = AddLegacyFactoryFiles(context);
             List<string> protectedFolders = WorkspaceFolders(context, progress);
             UninstallProtectionIndex protection = new UninstallProtectionIndex(protectedFolders);
@@ -4026,7 +4041,7 @@ namespace DeepSteamInstaller
             Dictionary<string, string> pending = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             UninstallRetryQueue retry = new UninstallRetryQueue(pending);
             HashSet<string> directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            progress.Phase("check", "正在核对程序清单；用户文件与改写的文件会保留……", context.Files.Count);
+            progress.Phase("check", SetupText.T("uprog.checkingManifest"), context.Files.Count);
             long checkedFiles = 0;
             foreach (UninstallFile row in context.Files)
             {
@@ -4047,7 +4062,7 @@ namespace DeepSteamInstaller
             List<string> dataFiles = new List<string>(); List<string> dataFolders = new List<string>();
             if (deleteData)
             {
-                progress.Phase("discover", "正在统计所选应用记录、设置与缓存……", -1);
+                progress.Phase("discover", SetupText.T("uprog.countingData"), -1);
                 long discovered = 0;
                 foreach (string dataRoot in context.DataRoots)
                 {
@@ -4055,7 +4070,7 @@ namespace DeepSteamInstaller
                     {
                         string owner = Path.Combine(dataRoot, ".deepsteam-data-owner"); UninstallRegistration.PlainPath(owner);
                         if (!File.Exists(owner) || File.ReadAllText(owner).Trim() != context.Id)
-                            throw new IOException("独立数据目录未绑定本次安装；已停止，未删除数据。");
+                            throw new IOException(SetupText.T("err.dataNotBound"));
                     }
                     foreach (string relative in new string[] { "data/learning.sqlite3", "data/learning.sqlite3-wal", "data/learning.sqlite3-shm", "deepsteam-storage.json" })
                     {
@@ -4074,8 +4089,8 @@ namespace DeepSteamInstaller
                     retry.Submit(path, delegate { UninstallRegistration.PlainPath(path); CheckUnlocked(path); dataFiles.Add(path); });
                 }
             }
-            progress.Phase("locks", "正在完成删除条件核验；短暂占用将进行有界重试……", -1);
-            retry.Drain(delegate(int count) { progress.Waiting("正在等待 " + count + " 项短暂占用解除；权限受限项已保留……"); });
+            progress.Phase("locks", SetupText.T("uprog.finalChecks"), -1);
+            retry.Drain(delegate(int count) { progress.Waiting(SetupText.F("uprog.waitingLocksKept", count)); });
             // Validate every junction before deleting files. Declared links are
             // removed as links only; their targets are never traversed.
             List<string> links = new List<string>();
@@ -4121,7 +4136,7 @@ namespace DeepSteamInstaller
             // The denominator includes unresolved preflight items and one atomic
             // finalization unit. A failed or rolled-back uninstall cannot hit 100%.
             long completed = 0, attempted = pending.Count;
-            progress.Phase("remove", "正在移除已核验的程序与所选数据……", (long)links.Count + files.Count + dataFiles.Count + ordered.Count + pending.Count + 1);
+            progress.Phase("remove", SetupText.T("uprog.removing"), (long)links.Count + files.Count + dataFiles.Count + ordered.Count + pending.Count + 1);
             progress.Counts(completed, attempted, pending.Count, retained.Count);
             UninstallRetryQueue removals = new UninstallRetryQueue(pending);
             Action<string, Action> remove = delegate(string path, Action action) {
@@ -4135,9 +4150,9 @@ namespace DeepSteamInstaller
             foreach (string candidate in links) { string path = candidate; remove(path, delegate { UninstallRegistration.PlainPath(Path.GetDirectoryName(path)); Directory.Delete(Package.Extended(path), false); }); }
             foreach (string candidate in files) { string path = candidate; remove(path, delegate { UninstallRegistration.PlainPath(path); File.Delete(Package.Extended(path)); }); }
             foreach (string candidate in dataFiles) { string path = candidate; remove(path, delegate { UninstallRegistration.PlainPath(path); File.Delete(Package.Extended(path)); }); }
-            removals.Drain(delegate(int count) { progress.Waiting("正在等待 " + count + " 项短暂占用解除；其他可移除项已处理……"); });
+            removals.Drain(delegate(int count) { progress.Waiting(SetupText.F("uprog.waitingLocksHandled", count)); });
             progress.Counts(completed, attempted, pending.Count, retained.Count);
-            progress.Waiting("正在清理空目录；用户文件所在目录会保留……");
+            progress.Waiting(SetupText.T("uprog.cleaningFolders"));
             foreach (string folder in ordered)
             {
                 attempted++; if (TryItem(folder, pending, delegate { TryEmpty(folder); })) completed++;
@@ -4204,15 +4219,16 @@ namespace DeepSteamInstaller
             {
                 finalBackup.RestoreMissing(pending);
                 UninstallRegistration.Write(context);
-                pending[finalizingPath] = "卸载登记或最后的入口清理未完成；已恢复重试入口";
+                pending[finalizingPath] = SetupText.T("uninstall.finalizePending");
                 throw Pending(context, pending);
             }
             }
             TryEmpty(Path.Combine(context.Root, "installer"));
             TryEmpty(context.Root);
             progress.Complete();
-            return "程序已卸载。" + (deleteData ? "可安全移除的应用记录、设置与缓存已清理；导入附件、文件库、工作区及与它们共用的数据目录已保留。" : "学习记录、配置、导入文件与工作区已保留。") +
-                (retained.Count > 0 ? "另保留 " + retained.Count + " 个被改写的程序文件或目录。" : "");
+            string gap = SetupText.T("sep.sentence");
+            return SetupText.T("uninstall.done") + gap + SetupText.T(deleteData ? "uninstall.doneDataRemoved" : "uninstall.doneDataKept") +
+                (retained.Count > 0 ? gap + SetupText.F("uninstall.doneRetained", retained.Count) : "");
         }
         private static void CommitWorkspaceSnapshot(UninstallContext context)
         {
@@ -4240,7 +4256,7 @@ namespace DeepSteamInstaller
                 string hash = UninstallRegistration.Sha(temporary);
                 File.Replace(temporary, context.Manifest, backup); replaced = true;
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallRegistration.RegistryName(context.Id), true))
-                { if (key == null) throw new IOException("卸载登记不可写，未开始移除文件。"); key.SetValue("ManifestSha256", hash); }
+                { if (key == null) throw new IOException(SetupText.T("err.registryNotWritable")); key.SetValue("ManifestSha256", hash); }
             }
             catch
             {
@@ -4256,7 +4272,7 @@ namespace DeepSteamInstaller
                             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallRegistration.RegistryName(context.Id), true))
                                 if (key != null) key.SetValue("ManifestSha256", originalHash);
                     }
-                    catch { keepBackup = true; throw new IOException("工作区保护快照登记失败，尚未开始移除程序；原清单备份保留在：" + backup); }
+                    catch { keepBackup = true; throw new IOException(SetupText.F("err.snapshotFailed", backup)); }
                 }
                 context.WorkspaceSnapshotReady = false; context.WorkspaceSnapshot.Clear(); throw;
             }
@@ -4368,35 +4384,98 @@ namespace DeepSteamInstaller
         }
         internal static void RemoveShortcuts(UninstallContext context, string desktop, string programs)
         {
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            try
+            List<string> paths = new List<string>();
+            // A stop shortcut is named in the display language of the install
+            // that made it; ownership is still decided by its target below.
+            List<string> patterns = new List<string> { "DeepSteam*.lnk", "Stop DeepSteam*.lnk", "\u5173\u95ed DeepSteam*.lnk" };
+            foreach (string name in SetupText.All("shortcut.stopName")) patterns.Add(InstallerForm.ShortcutFileName(name).Replace(".lnk", "*.lnk"));
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string pattern in patterns)
+                foreach (string file in Directory.GetFiles(desktop, pattern)) if (seen.Add(file)) paths.Add(file);
+            string menu = Path.Combine(programs, "DeepSteam-" + context.Id.Substring(0, 8));
+            paths.Add(Path.Combine(menu, "Uninstall DeepSteam.lnk"));
+            foreach (string file in paths)
             {
-                List<string> paths = new List<string>();
-                foreach (string pattern in new string[] { "DeepSteam*.lnk", "Stop DeepSteam*.lnk", "关闭 DeepSteam*.lnk" }) paths.AddRange(Directory.GetFiles(desktop, pattern));
-                string menu = Path.Combine(programs, "DeepSteam-" + context.Id.Substring(0, 8));
-                paths.Add(Path.Combine(menu, "Uninstall DeepSteam.lnk"));
-                foreach (string file in paths)
-                {
-                    if (!File.Exists(file)) continue; UninstallRegistration.PlainPath(file);
-                    object link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { file });
-                    try
-                    {
-                        string target = (string)link.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
-                        string arguments = (string)link.GetType().InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null);
-                        bool match = String.Equals(target, Path.Combine(context.Root, "DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) && (arguments == "--launch" || arguments == "--stop");
-                        match = match || (String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) && String.Equals(file, Path.Combine(menu, "Uninstall DeepSteam.lnk"), StringComparison.OrdinalIgnoreCase));
-                        if (match) File.Delete(file);
-                    }
-                    finally { if (Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link); }
-                }
-                TryEmpty(menu);
+                if (!File.Exists(file)) continue; UninstallRegistration.PlainPath(file);
+                string target, arguments;
+                // A shortcut that cannot be read is not provably ours: keep it.
+                try { ShellLink.Read(file, out target, out arguments); }
+                catch (COMException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                bool match = String.Equals(target, Path.Combine(context.Root, "DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) && (arguments == "--launch" || arguments == "--stop");
+                match = match || (String.Equals(target, Path.Combine(context.Root, "Uninstall-DeepSteam.exe"), StringComparison.OrdinalIgnoreCase) && String.Equals(file, Path.Combine(menu, "Uninstall DeepSteam.lnk"), StringComparison.OrdinalIgnoreCase));
+                if (match) File.Delete(file);
             }
-            finally { if (Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell); }
+            TryEmpty(menu);
         }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder value, uint count, uint flags);
+    }
+
+    // Unicode-safe .lnk files. WScript.Shell saves through the ANSI code page, so
+    // a shortcut named in another script than the system locale's could not be
+    // saved or read; IShellLinkW and IPersistFile keep every name intact.
+    internal static class ShellLink
+    {
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        private class CShellLink { }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        private interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int max, IntPtr data, int flags);
+            void GetIDList(out IntPtr list);
+            void SetIDList(IntPtr list);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int max);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int max);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int max);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short hotkey);
+            void SetHotkey(short hotkey);
+            void GetShowCmd(out int show);
+            void SetShowCmd(int show);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int max, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, int reserved);
+            void Resolve(IntPtr window, int flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+        }
+
+        internal static void Save(string file, string target, string arguments, string workingDirectory, string description, string icon)
+        {
+            IShellLinkW link = (IShellLinkW)new CShellLink();
+            try
+            {
+                link.SetPath(target);
+                link.SetArguments(arguments ?? "");
+                link.SetWorkingDirectory(workingDirectory ?? "");
+                link.SetDescription(description ?? "");
+                if (!String.IsNullOrEmpty(icon)) link.SetIconLocation(icon, 0);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(file, true);
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        // Reads only the target and arguments; never resolves or touches the target.
+        internal static void Read(string file, out string target, out string arguments)
+        {
+            IShellLinkW link = (IShellLinkW)new CShellLink();
+            try
+            {
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(file, 0);
+                StringBuilder value = new StringBuilder(32768);
+                link.GetPath(value, value.Capacity, IntPtr.Zero, 0x4);
+                target = value.ToString();
+                value.Length = 0;
+                link.GetArguments(value, value.Capacity);
+                arguments = value.ToString();
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
     }
 
     internal sealed class KillJob : IDisposable

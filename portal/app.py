@@ -1253,7 +1253,7 @@ async def create_lesson(value: LessonInput):
     if (snapshot and snapshot.get('images')
             and ((execution.get('resolved_model') or {}).get('capabilities') or {}).get('vision_verified') is not True):
         raise HTTPException(409, {'code': 'model_vision_not_verified',
-            'message': '当前模型未通过图片输入验证，请切换到支持图片的模型（如 V4.1-Flash）。'})
+            'message': 'The current model has not passed the image input check. Switch to a model that accepts images, such as V4.1-Flash.'})
     config = {**execution['provider'], 'execution_id': execution.get('execution_id'), 'model_snapshot': execution.get('model_snapshot')}
     if not config.get('model') or not config.get('base_url'):
         raise HTTPException(409, 'Enter the model name and API address in Settings. Saving does not call a model; selected materials are sent only when you generate.')

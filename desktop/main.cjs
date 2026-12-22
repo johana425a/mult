@@ -436,7 +436,10 @@ function sendStartupFailure() {
 }
 function sendStartupCopy() {
   if (!window || window.isDestroyed() || window.webContents.getURL() !== startupURL) return;
-  try { window.webContents.send('deepsteam:startup-copy', { language, ...startupCopy.splashCopy(language) }); } catch {}
+  try { window.webContents.send('deepsteam:startup-copy', startupWording()); } catch {}
+}
+function startupWording() {
+  return { language, dir: startupCopy.direction(language), ...startupCopy.splashCopy(language) };
 }
 
 async function showStartupFailure(stage, phase, error, port = null) {
@@ -592,9 +595,10 @@ async function pickWorkspaceDirectory(event) {
   const ownedWindow = window;
   workspaceDirectoryDialogPending = true;
   try {
+    const words = startupCopy.shellCopy(language);
     const result = await dialog.showOpenDialog(ownedWindow, {
-      title: '选择 DeepSteam 工作区文件夹',
-      buttonLabel: '选择此文件夹',
+      title: words.workspaceTitle,
+      buttonLabel: words.workspaceButton,
       properties: ['openDirectory'],
     });
     // A dialog result cannot grant a capability to a newly navigated page or
@@ -653,7 +657,7 @@ async function openExternalPage(value) {
   if (!isExternalPage(value)) return false;
   try { await shell.openExternal(value); return true; }
   catch {
-    if (window && !window.isDestroyed()) dialog.showErrorBox('未能打开浏览器', '请检查系统默认浏览器，然后重新点击链接。');
+    if (window && !window.isDestroyed()) { const words = startupCopy.shellCopy(language); dialog.showErrorBox(words.browserErrorTitle, words.browserErrorBody); }
     return false;
   }
 }
@@ -746,7 +750,8 @@ function makeWindow() {
     // Automatic fullscreen and requests from external frames stay denied.
     if (permission === 'fullscreen') return callback(contents === window?.webContents && isLocalPage(details.requestingUrl || contents.getURL()));
     if (contents !== window?.webContents || permission !== 'media' || !isLocalPage(details.requestingUrl || contents.getURL()) || !details.mediaTypes?.length || details.mediaTypes.some(type => type !== 'audio')) return callback(false);
-    void dialog.showMessageBox(window, { type: 'question', title: 'DeepSteam 麦克风访问', message: '是否允许这次学习使用麦克风？', detail: '仅用于你打开的本机学习页面。', buttons: ['不允许', '允许'], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
+    const words = startupCopy.shellCopy(language);
+    void dialog.showMessageBox(window, { type: 'question', title: words.micTitle, message: words.micMessage, detail: words.micDetail, buttons: [words.micDeny, words.micAllow], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
   window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin) => (permission === 'media' || permission === 'fullscreen') && contents === window?.webContents && isLocalPage(requestingOrigin));
   window.webContents.on('did-finish-load', () => { sendStartupCopy(); updateStartupStage(startupStage); sendStartupServices(); sendStartupFailure(); });
@@ -888,6 +893,13 @@ else {
         version: typeof app.getVersion === 'function' ? app.getVersion() : null, platform: process.platform, release: os.release() }));
       return true;
     } catch { return false; }
+  });
+  // The startup page asks once, before its first paint, so it never flashes
+  // in a language other than the learner's. Wording only, startup page only.
+  ipcMain.on('deepsteam:startup-copy-now', (event) => {
+    let allowed = false;
+    try { allowed = !closing && event.sender === window?.webContents && !window.isDestroyed() && (event.senderFrame?.url || event.sender.getURL()) === startupURL; } catch {}
+    event.returnValue = allowed ? startupWording() : null;
   });
   ipcMain.handle('deepsteam:open-startup-logs', async (event) => {
     if (!isStartupSender(event) || !projectLogs) return false;

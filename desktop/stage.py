@@ -33,7 +33,7 @@ for name in (
     "package.json", "main.cjs", "preload.cjs", "oauth-placeholder.cjs", "policy.cjs",
     "transport.cjs", "storage-migration.cjs", "starting.html", "icon.png", "tray.png",
     "bilibili.cjs", "bilibili-presentation.cjs", "embedded-media.cjs", "domestic-media.cjs",
-    "ui-token.cjs", "startup-copy.cjs", "startup-report.cjs", "desktop-preferences.cjs",
+    "ui-token.cjs", "startup-copy.cjs", "startup-locales.json", "startup-report.cjs", "desktop-preferences.cjs",
 ):
     shutil.copy2(SOURCE / name, application / name)
 report = {"electron_version": VERSION, "archive": ARCHIVE_NAME, "sha256": digest,

@@ -62,7 +62,7 @@ class InstallerSignatureLayoutTests(unittest.TestCase):
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
             '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
             '/reference:System.Runtime.Serialization.dll', str(ROOT / 'installer/DeepSteamSetup.cs'),
-            str(ROOT / 'tests/release/InstallerSignatureLayoutTests.cs')], capture_output=True, timeout=120)
+            str(ROOT / 'installer/SetupText.cs'), str(ROOT / 'tests/release/InstallerSignatureLayoutTests.cs')], capture_output=True, timeout=120)
         if compiled.returncode:
             raise AssertionError(compiled.stdout.decode('utf-8', 'replace'))
         cls.thumbprint = powershell(
