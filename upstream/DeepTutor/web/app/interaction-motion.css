@@ -1,4 +1,4 @@
-/* Interaction motion (ADR 0031). Entries and exits live in
+/* Interaction motion (ADR 0033). Entries and exits live in
    shared/ui/interaction-motion.ts; this file holds the motion CSS can do on
    its own. Reduced motion is handled by the global rules in globals.css, which
    shorten every transition and animation to nothing. */

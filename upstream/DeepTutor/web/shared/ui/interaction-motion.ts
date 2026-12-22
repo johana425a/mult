@@ -1,5 +1,5 @@
 /**
- * One owner for the motion of things that appear and disappear (ADR 0031).
+ * One owner for the motion of things that appear and disappear (ADR 0033).
  *
  * A component marks an element it mounts conditionally with `data-anim`. This
  * module watches the document, plays the entry when React inserts the element,

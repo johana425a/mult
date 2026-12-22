@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
- * Fades a container in when the view it shows changes (ADR 0031).
+ * Fades a container in when the view it shows changes (ADR 0033).
  *
  * For containers that stay mounted while their content is swapped. The first
  * view draws at rest. Opacity only: a transform would make the container the

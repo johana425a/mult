@@ -561,10 +561,10 @@
       "git_blob_sha": "9f0778240a07a16272f30e0bcde0c595263f76f7"
     },
     {
-      "path": "docs/adr-0031-interaction-motion.md",
+      "path": "docs/adr-0033-interaction-motion.md",
       "bytes": 4818,
-      "sha256": "1343675b4467dd4bcedda2557bcaff053cef0e94bc90570272c4f6afab2b8d08",
-      "git_blob_sha": "43a312dafd9e47435a81c1cf212e9773f988fbc4"
+      "sha256": "5e600b9da19343e6ddec9327de04aaad6420ffe4c641b75fd7ce76cdcd3cda21",
+      "git_blob_sha": "16a85ece4e78e21d9caf0a81429261d4265d7a31"
     },
     {
       "path": "docs/architecture.md",
@@ -53624,8 +53624,8 @@
     {
       "path": "upstream/DeepTutor/web/app/interaction-motion.css",
       "bytes": 8137,
-      "sha256": "0028ea6bb360f51d330241b596b64b95ad0b0bf5be8843269aa6176631428f72",
-      "git_blob_sha": "ff4b5939fee97f0f4f0687e4a2f565e052b6bfef"
+      "sha256": "202b4a65daf0cb1de2ad3a254ad38932bb67a805f9d33ae479dcf54a8ea7d484",
+      "git_blob_sha": "4c60e18476626f814ae14bf49c01a4b837f44d1d"
     },
     {
       "path": "upstream/DeepTutor/web/app/layout.tsx",
@@ -59474,8 +59474,8 @@
     {
       "path": "upstream/DeepTutor/web/shared/ui/interaction-motion.ts",
       "bytes": 17848,
-      "sha256": "4041e771d17aa3014a575d881901eab52e52857de922d1a602e19422b7748817",
-      "git_blob_sha": "41ab0b4a80c07cfe1d37d44f5a2a32304d786af9"
+      "sha256": "21a07889b549ac2599fcb74248acbcd1e07ca59cd76e79c3851242437c8426d5",
+      "git_blob_sha": "40a30d5dac415fa00f751ea98b54ab0a37bef2fb"
     },
     {
       "path": "upstream/DeepTutor/web/shared/ui/styles.ts",
@@ -59492,8 +59492,8 @@
     {
       "path": "upstream/DeepTutor/web/shared/ui/useViewFade.ts",
       "bytes": 819,
-      "sha256": "bba6d468e9a9c4d931097e38ea9e3907517e9a2e3072720967921193a8b67e79",
-      "git_blob_sha": "a71923993f5eb13dea4db6c2d0e3e862b3e51fb6"
+      "sha256": "bceae7306a39a52a50a266c7719383f0314f8c6b9a5ed301fc087b6198f4fed5",
+      "git_blob_sha": "cd9147ce5d6b617afadfa595d66136c2dd4f93a9"
     },
     {
       "path": "upstream/DeepTutor/web/tailwind.config.js",
