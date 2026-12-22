@@ -1,9 +1,9 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, Loader2, X } from "lucide-react";
+import { Download, FileSpreadsheet, FileUp, Loader2, X } from "lucide-react";
 import {
   commitPracticeImport,
   downloadPracticeTemplate,
@@ -12,6 +12,8 @@ import {
   type ImportPreview,
 } from "@/lib/practice-api";
 import { isKnownServiceMessage, serviceMessage } from "@/lib/service-message";
+import { useCarriedState } from "@/hooks/useCarriedState";
+import { useFileDrop } from "@/hooks/useFileDrop";
 
 /** Why a file was turned down, in words that say what to change in the file. */
 function importError(error: unknown): string {
@@ -31,18 +33,23 @@ export function PracticeImport({
   onImported,
   initialTarget,
   courseId = "",
+  destination,
 }: {
   onClose: () => void;
   onImported: (message: string) => void;
   initialTarget: "bank" | "mistakes";
   courseId?: string;
+  /** Names the workspace the questions go to, where the learner can choose it. */
+  destination?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [target, setTarget] = useState(initialTarget);
+  const [target, setTarget] = useCarriedState("question-import.target", () => initialTarget);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [filename, setFilename] = useState("");
+  const [chosen, setChosen] = useCarriedState<File | null>("question-import.file", () => null);
+  const filename = chosen?.name ?? "";
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const chooser = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   async function select(file?: File) {
     if (!file || pending.current) return;
@@ -50,7 +57,7 @@ export function PracticeImport({
     setBusy(true);
     setError("");
     setPreview(null);
-    setFilename(file.name);
+    setChosen(file);
     try {
       setPreview(await previewPracticeImport(file, target, courseId));
     } catch (err) {
@@ -60,6 +67,16 @@ export function PracticeImport({
       setBusy(false);
     }
   }
+  const { dragging, area } = useFileDrop(([file]) => void select(file));
+  // Another workspace was chosen with a file in hand: what is new in it is
+  // found out again there.
+  const carried = useRef(chosen);
+  useEffect(() => {
+    if (carried.current) void select(carried.current);
+    carried.current = null;
+    // Once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   async function commit() {
     if (!preview?.token || pending.current) return;
     pending.current = true;
@@ -102,6 +119,7 @@ export function PracticeImport({
         )}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
+        {destination}
         <label className="flex items-center gap-2 text-sm">
           {t("Import into")}
           <select
@@ -110,7 +128,7 @@ export function PracticeImport({
             onChange={event => {
               setTarget(event.target.value as typeof target);
               setPreview(null);
-              setFilename("");
+              setChosen(null);
             }}
             className="rounded-lg border border-border bg-background p-2"
           >
@@ -132,25 +150,39 @@ export function PracticeImport({
           </button>
         ))}
       </div>
-      <label className="mt-4 block rounded-xl border border-dashed border-border bg-muted/20 p-5 text-sm">
-        <span className="mb-2 block font-medium">{t("Choose a question file")}</span>
+      <div
+        {...area}
+        className={`mt-4 rounded-xl border border-dashed p-5 text-center text-sm transition-colors ${
+          dragging ? "border-primary bg-primary/5" : "border-border bg-muted/20"
+        }`}
+      >
         <input
-          key={target}
+          ref={chooser}
           type="file"
           accept=".xlsx,.csv,.tsv,.json"
+          aria-label={t("Choose a question file")}
           disabled={busy}
           onChange={event => {
             void select(event.target.files?.[0]);
             event.target.value = "";
           }}
-          className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-2 file:text-primary"
+          className="hidden"
         />
-        <span className="mt-2 block text-xs text-muted-foreground">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => chooser.current?.click()}
+          className="mx-auto flex flex-col items-center gap-2 rounded-lg px-3 py-1 font-medium disabled:opacity-50"
+        >
+          <FileUp size={18} className="text-primary" />
+          {t("Drop a question file here, or click to choose one")}
+        </button>
+        <p className="mt-2 text-xs text-muted-foreground">
           {t(
             "Question and answer are required. Use tags to organize imported questions. Review the preview before saving.",
           )}
-        </span>
-      </label>
+        </p>
+      </div>
       {busy && (
         <p role="status" className="mt-3 flex items-center gap-2 text-sm">
           <Loader2 size={16} className="animate-spin" />
@@ -173,11 +205,17 @@ export function PracticeImport({
           </p>
           {preview.errors.length > 0 && (
             <div
-              role="alert"
-              className="max-h-40 overflow-auto rounded-lg bg-destructive/5 p-3 text-sm text-destructive"
+              role={preview.token ? "status" : "alert"}
+              className={`max-h-40 overflow-auto rounded-lg p-3 text-sm ${
+                preview.token ? "bg-muted" : "bg-destructive/5 text-destructive"
+              }`}
             >
               <p className="mb-2 font-medium">
-                {t("Nothing has been imported. Fix these rows and select the file again.")}
+                {preview.token
+                  ? t(
+                      "These rows are left out. Import the others now, or correct the file and choose it again.",
+                    )
+                  : t("Nothing has been imported. Fix these rows and select the file again.")}
               </p>
               {preview.errors.map(error => (
                 <p key={error.row}>
@@ -211,7 +249,9 @@ export function PracticeImport({
             onClick={() => void commit()}
             className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-40"
           >
-            {t("Confirm import")}
+            {preview.errors.length > 0 && preview.token
+              ? t("Import the {{count}} valid questions", { count: preview.valid })
+              : t("Confirm import")}
           </button>
         </div>
       )}

@@ -1,24 +1,15 @@
 import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import type { ImaKnowledgeBaseOption } from "@/lib/ima-connection";
+import {
+  apiUrl,
+  inKnowledgeLibrary,
+  KNOWLEDGE_CACHE_PREFIX,
+  readErrorDetail,
+} from "./list";
 
-function inKnowledgeLibrary(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    /^\/knowledge-bases(?:\/|$)/.test(window.location.pathname)
-  );
-}
-
-function apiUrl(path: string): string {
-  const url = baseApiUrl(path);
-  return inKnowledgeLibrary() &&
-    path.startsWith("/api/knowledge-bases") &&
-    !path.includes("resource_library=")
-    ? `${url}${url.includes("?") ? "&" : "?"}resource_library=true`
-    : url;
-}
-
-const KNOWLEDGE_CACHE_PREFIX = "knowledge:";
+export { listKnowledgeBases, readErrorDetail } from "./list";
+export type { KnowledgeBaseSummary } from "./list";
 
 export type EmbeddingModelSelection = { profile_id: string; model_id: string };
 export type EmbeddingUsage = EmbeddingModelSelection & {
@@ -41,22 +32,6 @@ export interface IndexingLLMSelection {
   profile_id: string;
   model_id: string;
   reasoning_effort?: string;
-}
-
-export interface KnowledgeBaseSummary {
-  id?: string;
-  name: string;
-  is_default?: boolean;
-  status?: string;
-  path?: string;
-  metadata?: Record<string, unknown>;
-  progress?: Record<string, unknown>;
-  statistics?: Record<string, unknown>;
-  source?: "admin" | "user";
-  assigned?: boolean;
-  read_only?: boolean;
-  provenance_label?: string;
-  available?: boolean;
 }
 
 export interface RagProviderSummary {
@@ -285,41 +260,6 @@ function normalizeUploadPolicy(data: unknown): KnowledgeUploadPolicy {
         ? payload.max_file_size_bytes
         : 200 * 1024 * 1024,
   };
-}
-
-export async function listKnowledgeBases(options?: {
-  force?: boolean;
-  library?: boolean;
-}) {
-  return withClientCache<KnowledgeBaseSummary[]>(
-    `${KNOWLEDGE_CACHE_PREFIX}list:${options?.library || inKnowledgeLibrary() ? "library" : "workspace"}`,
-    async () => {
-      const response = await apiFetch(
-        apiUrl(
-          options?.library
-            ? "/api/knowledge-bases/list?resource_library=true"
-            : "/api/knowledge-bases/list",
-        ),
-        {
-          cache: "no-store",
-        },
-      );
-      if (!response.ok) {
-        throw new Error(
-          await readErrorDetail(response, "Failed to list knowledge bases"),
-        );
-      }
-      const data = await response.json();
-      return Array.isArray(data)
-        ? data
-        : Array.isArray(data?.knowledge_bases)
-          ? data.knowledge_bases
-          : [];
-    },
-    {
-      force: options?.force,
-    },
-  );
 }
 
 export async function listRagProviders(options?: { force?: boolean }) {
@@ -748,18 +688,6 @@ export interface KnowledgeTaskResponse {
   noop?: boolean;
 }
 
-export async function readErrorDetail(
-  res: Response,
-  fallback: string,
-): Promise<string> {
-  try {
-    const body = await res.json();
-    if (body?.detail) return String(body.detail);
-  } catch {
-    // body wasn't JSON; fall through
-  }
-  return fallback;
-}
 
 // A folder upload's File objects carry `webkitRelativePath` (e.g.
 // "Papers/2024/a.pdf"); single-file picks leave it "". We forward it as

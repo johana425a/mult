@@ -40,6 +40,7 @@ import {
 import { useHydratedState } from "@/hooks/useHydratedState";
 import { useCourseScroll } from "@/hooks/useCourseScroll";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
+import { useOnScreen } from "@/hooks/useOnScreen";
 import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
 import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import {
@@ -59,6 +60,7 @@ import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
 import {
   masterySessionRoute,
+  MASTERY_MODE_LABELS,
   MASTERY_OPENING_SCOPE,
   hasChosenMaterials,
   type MasteryMode,
@@ -69,6 +71,7 @@ import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 
 import { ActivityHeader } from "@/components/activity";
 
+import { ModeStarters } from "./ModeStarters";
 import { ModeSwitch } from "./ModeSwitch";
 import { topicDisplayName, type Translate } from "./format";
 import { LevelUpCelebration } from "./LevelUpCelebration";
@@ -134,28 +137,6 @@ const SaveToNotebookModal = dynamic(
   () => import("@/components/notebook/SaveToNotebookModal"),
   { ssr: false },
 );
-
-/** Ways in, per mode. What "start" means is not the same in all three. */
-const STARTERS: Record<
-  MasteryMode,
-  readonly { icon: typeof Compass; key: string }[]
-> = {
-  outline: [
-    { icon: Compass, key: "Draft an outline from the materials I chose" },
-    { icon: Sparkles, key: "Ask me a few things first, then propose an outline" },
-    { icon: Flag, key: "I want to talk about how far I need to get" },
-  ],
-  study: [
-    { icon: Compass, key: "Start with a quick check of what I already know" },
-    { icon: Sparkles, key: "Teach me from intuition and one concrete example" },
-    { icon: Flag, key: "Give me a challenging question right away" },
-  ],
-  review: [
-    { icon: Compass, key: "Review what is due today" },
-    { icon: Sparkles, key: "Go back over what I found hardest" },
-    { icon: Flag, key: "Test me on everything I have mastered" },
-  ],
-};
 
 /**
  * Where the tutor is. The id matters as much as the name: the outline
@@ -247,15 +228,18 @@ export function MasteryStudy({
   }`;
   const ackReview = useCallback(() => {
     setReviewAck(true);
-    // Best effort only: the shared boundary swallows unavailable storage.
-    browserStorage.writeRaw("local", reviewAckKey, "1");
+    // For today only: tomorrow's review ends with its own message. Best
+    // effort, the shared boundary swallows unavailable storage.
+    browserStorage.writeRaw("local", reviewAckKey, new Date().toDateString());
   }, [reviewAckKey]);
   useEffect(() => {
     if (topic?.control?.pending_action !== "ack_review") {
       setReviewAck(false);
       return;
     }
-    setReviewAck(browserStorage.readRaw("local", reviewAckKey) === "1");
+    setReviewAck(
+      browserStorage.readRaw("local", reviewAckKey) === new Date().toDateString(),
+    );
   }, [topic?.control?.pending_action, reviewAckKey]);
   useEffect(() => {
     const moduleId = topic?.module_summary?.module_id;
@@ -324,7 +308,7 @@ export function MasteryStudy({
     [messagesContainerRef, releaseScroll],
   );
 
-  const notebookFallbackTitle = topic
+  const notebookTitle = topic
     ? topicDisplayName(topic, t)
     : t("Mastery Path");
   const { modalMessages: notebookSaveMessages, payload: notebookSavePayload } =
@@ -332,13 +316,14 @@ export function MasteryStudy({
       () =>
         buildConversationNotebookSave(state.messages, {
           source: "mastery_path",
-          fallbackTitle: notebookFallbackTitle,
+          title: notebookTitle,
+          fallbackTitle: notebookTitle,
           activeCapability: state.activeCapability,
           language: state.language,
           sessionId: state.sessionId,
         }),
       [
-        notebookFallbackTitle,
+        notebookTitle,
         state.activeCapability,
         state.language,
         state.messages,
@@ -393,6 +378,7 @@ export function MasteryStudy({
         : null,
     [openMasteryQuestion],
   );
+  const openQuestionVisible = useOnScreen(messagesContainerRef, openQuestionElement);
   const showOpenQuestion = useCallback(() => {
     const card = openQuestionElement();
     releaseScroll();
@@ -671,6 +657,12 @@ export function MasteryStudy({
   // move the tutor makes with ``mastery_mode``, through the same admission
   // rule — so a refusal reads the same whoever asked for it.
   const [modeBusy, setModeBusy] = useState(false);
+  /** Set by the buttons above a conversation, until something is said in it. */
+  const [modeOpenedAt, setModeOpenedAt] = useState(-1);
+  // The ways to begin stand below the last message.
+  useEffect(() => {
+    if (modeOpenedAt >= 0) scrollToEnd();
+  }, [modeOpenedAt, sessionMode, scrollToEnd]);
   const changeMode = useCallback(
     (next: MasteryMode) => {
       const sessionId = state.sessionId;
@@ -682,13 +674,16 @@ export function MasteryStudy({
       }
       setModeBusy(true);
       void setMasterySessionMode_api(pathId, sessionId, next)
-        .then(() => setMasterySessionMode(next))
+        .then(() => {
+          setMasterySessionMode(next);
+          setModeOpenedAt(state.messages.length);
+        })
         .catch((reason: unknown) => {
           notify(learnerErrorText(reason, "mode_change", i18n?.language), { tone: "info" });
         })
         .finally(() => setModeBusy(false));
     },
-    [i18n?.language, pathId, setMasterySessionMode, state.sessionId, t],
+    [i18n?.language, pathId, setMasterySessionMode, state.messages.length, state.sessionId],
   );
 
   const copyAssistantMessage = useCallback(
@@ -728,6 +723,7 @@ export function MasteryStudy({
   const waypoint = currentWaypoint(topic, displayName, t);
   const completed = topic.map.counts.mastered;
   const total = topic.map.counts.total;
+  const needsOutline = total === 0 && sessionMode !== "outline";
 
   return (
     <main className="mastery-shell flex h-full min-h-0 flex-col overflow-hidden">
@@ -747,18 +743,19 @@ export function MasteryStudy({
         </Tooltip>
 
         <div className="ml-1.5 flex min-w-0 flex-1 items-baseline gap-2">
-          <h1 className="shrink-0 truncate text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--foreground)]">
+          {/* In a narrow window the step gives way first, then the name. */}
+          <h1
+            title={displayName}
+            className="min-w-0 truncate text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--foreground)]"
+          >
             {displayName}
           </h1>
-          <span
-            aria-hidden="true"
-            className="hidden shrink-0 text-[var(--muted-foreground)]/40 sm:inline"
-          >
-            /
-          </span>
           {/* Before there is an outline no step has begun, so none is named. */}
-          {waypoint.name && topic.map.counts.total > 0 ? (
-            <span className="hidden min-w-0 truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
+          {waypoint.name && total > 0 ? (
+            <span className="hidden min-w-0 shrink-[99] truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
+              <span aria-hidden="true" className="mr-2 opacity-40">
+                /
+              </span>
               {[
                 stepLabel(topic.control?.state_id, t),
                 waypoint.name,
@@ -842,15 +839,7 @@ export function MasteryStudy({
             {t("guidedLearning.reviewComplete.title")}
           </h2>
           <p className="mt-2 text-[13px] text-[var(--muted-foreground)]">
-            {t("guidedLearning.reviewComplete.body", {
-              predicted: Math.round(
-                topic.control.summary?.projection?.predicted_score ?? 0,
-              ),
-              target: Math.round(
-                topic.control.summary?.projection?.target_score ?? 100,
-              ),
-              max: Math.round(topic.control.summary?.projection?.score_max ?? 150),
-            })}
+            {t("guidedLearning.reviewComplete.body")}
           </p>
           <div className="mt-4 flex gap-2">
             <button
@@ -954,51 +943,39 @@ export function MasteryStudy({
                   // surface must never reach, and it reached it twice.
                   <div className="mx-auto flex min-h-[54vh] max-w-2xl flex-col items-center justify-center text-center">
                     <div className="text-[12px] text-[var(--muted-foreground)]">
-                      {sessionMode === "study" ? t("Next up") : t("Start here")}
+                      {sessionMode === "study" && !needsOutline ? t("Next up") : t("Start here")}
                     </div>
                     <h2 className="mt-1.5 font-serif text-[20px] font-semibold tracking-[-0.01em] text-[var(--foreground)]">
-                      {sessionMode === "study"
-                        ? waypoint.name
-                        : t(MODE_PRESENTATION[sessionMode].emptyTitleKey)}
+                      {needsOutline
+                        ? t("There is no outline yet")
+                        : sessionMode === "study"
+                          ? waypoint.name
+                          : t(MODE_PRESENTATION[sessionMode].emptyTitleKey)}
                     </h2>
                     <p className="mt-2 max-w-xl text-sm leading-6 text-[var(--muted-foreground)]">
-                      {t(MODE_PRESENTATION[sessionMode].emptyBodyKey)}
+                      {needsOutline
+                        ? t("Learning and review follow an outline. Agree on one with the tutor first.")
+                        : t(MODE_PRESENTATION[sessionMode].emptyBodyKey)}
                     </p>
-                    <div className="mt-7 grid w-full gap-2 sm:grid-cols-3">
-                      {STARTERS[sessionMode].map((starter) => {
-                        const Icon = starter.icon;
-                        const label =
-                          starter.key === "Draft an outline from the materials I chose" && !hasChosenMaterials(topic)
-                            ? t("Draft an outline for this goal")
-                            : t(starter.key);
-                        return (
-                          <button
-                            key={starter.key}
-                            type="button"
-                            onClick={() =>
-                              startFromPrompt(
-                                starter.key ===
-                                  "Start with a quick check of what I already know"
-                                  ? t("Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.")
-                                  : starter.key ===
-                                      "Give me a challenging question right away"
-                                    ? t("Give me a hard multiple-choice question right away, without teaching first.")
-                                    : starter.key ===
-                                        "Teach me from intuition and one concrete example"
-                                      ? t("Explain this point with an intuition and one concrete example, then ask me to put it into my own words.")
-                                      : label,
-                              )
-                            }
-                            disabled={state.isStreaming || sessionLoading}
-                            className="group rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 text-left transition hover:-translate-y-0.5 hover:border-[var(--primary)]/35 disabled:opacity-50"
-                          >
-                            <Icon className="h-4 w-4 text-[var(--primary)]" />
-                            <span className="mt-3 block text-xs font-medium leading-5 text-[var(--foreground)]">
-                              {label}
-                            </span>
-                          </button>
-                        );
-                      })}
+                    <div className="mt-7 w-full">
+                      {needsOutline ? (
+                        <button
+                          type="button"
+                          onClick={() => changeMode("outline")}
+                          disabled={state.isStreaming || sessionLoading}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          {t("Design the outline with the tutor")}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <ModeStarters
+                          mode={sessionMode}
+                          hasMaterials={hasChosenMaterials(topic)}
+                          disabled={state.isStreaming || sessionLoading}
+                          onStart={(prompt) => void startFromPrompt(prompt)}
+                        />
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -1076,6 +1053,22 @@ export function MasteryStudy({
                       kbDisplayNames={kbDisplayNames}
                       showModeBadge={false}
                     />
+                    {modeOpenedAt === state.messages.length && !state.isStreaming ? (
+                      // Pressing a mode only moves the conversation there. The
+                      // tutor waits, so the learner needs to see how to begin.
+                      <section className="border-t border-[var(--border)] pt-5">
+                        <p className="mb-3 text-[13px] font-medium text-[var(--foreground)]">
+                          {t("You are now in “{{mode}}”. Where do you want to begin?", {
+                            mode: t(MASTERY_MODE_LABELS[sessionMode]),
+                          })}
+                        </p>
+                        <ModeStarters
+                          mode={sessionMode}
+                          disabled={sessionLoading}
+                          onStart={(prompt) => void startFromPrompt(prompt)}
+                        />
+                      </section>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -1088,7 +1081,7 @@ export function MasteryStudy({
             />
           </div>
 
-          {topic.control?.has_pending_question && (
+          {topic.control?.has_pending_question && !openQuestionVisible && (
             <div
               data-testid="mastery-pending-banner"
               className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
@@ -1124,7 +1117,7 @@ export function MasteryStudy({
                 disabled={skippingPending || state.isStreaming}
                 className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
               >
-                {t("Skip this question")}
+                {t("Skip this one")}
               </button>
             </div>
           )}

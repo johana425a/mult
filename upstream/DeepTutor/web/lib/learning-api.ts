@@ -591,12 +591,7 @@ export interface ModuleSummary {
   blockers: string[];
   due_count?: number;
   review_complete?: boolean;
-  projection?: {
-    predicted_score?: number;
-    target_score?: number;
-    score_max?: number;
-    stop_at?: number;
-  };
+  projection?: { stop_at?: number };
   module_id: string;
   module_name: string;
   mastered_count: number;

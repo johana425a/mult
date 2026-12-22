@@ -48,7 +48,7 @@ export function TopicAtlas({
   return (
     <LearningShell
       className="mastery-shell"
-      title={t('Mastery Path')}
+      title={t('Learning topics')}
       subtitle={t(
         "Work through each topic's knowledge points, then pick up any session where you left off."
       )}

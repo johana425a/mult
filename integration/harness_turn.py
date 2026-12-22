@@ -77,8 +77,8 @@ def _sanitize_planning_text(text):
 
 def _planning_lead_in(language):
     if str(language or '').lower().startswith('zh'):
-        return '来做这道题。'
-    return 'Here is a question for you.'
+        return '来看这一题。'
+    return "Here is the question."
 
 
 def _planning_continue(language):

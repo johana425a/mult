@@ -20,6 +20,7 @@ function NotebookRoute() {
   // a Course Study hand-off. Resolved here rather than in the console so the
   // console stays a pure view over whatever list it is handed.
   const courseId = searchParams.get("course")?.trim() ?? "";
+  const recordId = searchParams.get("record")?.trim() || null;
   const [courseScope, setCourseScope] = useState<NotebookCourseScope | null>(
     null,
   );
@@ -65,6 +66,7 @@ function NotebookRoute() {
   return (
     <NotebookConsole
       initialNotebookId={requested}
+      initialRecordId={recordId}
       courseScope={courseScope}
       onScopeChanged={handleScopeChanged}
     />

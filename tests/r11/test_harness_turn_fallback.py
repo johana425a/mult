@@ -158,7 +158,7 @@ class MasteryGradeFallbackTests(unittest.TestCase):
         self.assertEqual(clean, "")
 
     def test_planning_lead_ins_are_localized(self):
-        self.assertEqual(_planning_lead_in("zh"), "来做这道题。")
+        self.assertEqual(_planning_lead_in("zh"), "来看这一题。")
         self.assertEqual(_planning_continue("zh"), "我们继续。")
         self.assertIn("question", _planning_lead_in("en").lower())
         self.assertIn("continue", _planning_continue("en").lower())

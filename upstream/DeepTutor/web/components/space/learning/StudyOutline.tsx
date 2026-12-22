@@ -104,9 +104,11 @@ export function StudyOutline({
           {t("Outline")}
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[10.5px] tabular-nums text-[var(--muted-foreground)]/55">
-            {mastered}/{total}
-          </span>
+          {total > 0 ? (
+            <span className="text-[10.5px] tabular-nums text-[var(--muted-foreground)]/55">
+              {mastered}/{total}
+            </span>
+          ) : null}
           <Tooltip label={t("Hide outline")}>
             <button
               type="button"
@@ -119,6 +121,12 @@ export function StudyOutline({
           </Tooltip>
         </div>
       </div>
+
+      {total === 0 ? (
+        <p className="mt-4 text-[12px] leading-5 text-[var(--muted-foreground)]">
+          {t("It appears here once you and the tutor have agreed on it.")}
+        </p>
+      ) : null}
 
       <div className="mt-5 space-y-6">
         {topic.map.modules.map((module, index) => (

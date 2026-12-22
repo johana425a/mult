@@ -4,6 +4,7 @@ import {
   PdfDocumentView,
   type PdfDocumentViewProps,
 } from "@/components/reading/PdfDocumentView";
+import { bitmapScale } from "@/lib/pdf-zoom";
 
 const pdf = vi.hoisted(() => ({ ratios: new Map<number, number>(), failures: 0, stall: false,
   requests: [] as Array<{url: string; withCredentials: boolean; disableStream: boolean; disableAutoFetch: boolean; rangeChunkSize: number}> }));
@@ -132,6 +133,7 @@ async function scrollTo(root: HTMLElement, locator: number, fraction = 0.3) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   containerWidth = 648;
   viewportHeight = 500;
   resizeCallbacks = new Set();
@@ -306,5 +308,87 @@ describe("PDF reading position during layout changes", () => {
       expect(view.getByRole('button', {name:'Retry'})).toBeTruthy();
       view.unmount();
     } finally { pdf.stall = false; vi.useRealTimers(); }
+  });
+});
+
+describe("PDF zoom", () => {
+  it("zooms step by step around the place being read and returns to the width of the reader", async () => {
+    const view = await openReader();
+    await scrollTo(view.root, 99);
+    fireEvent.click(view.getByRole("button", { name: "Zoom in" }));
+    expect(pageAt(view.root, 99).style.width).toBe("660px");
+    expect(positionWithin(view.root, 99)).toBeCloseTo(0.3, 5);
+    fireEvent.click(view.getByRole("button", { name: "Zoom in" }));
+    expect(pageAt(view.root, 99).style.width).toBe("750px");
+    expect(positionWithin(view.root, 99)).toBeCloseTo(0.3, 5);
+
+    // The reader keeps the zoom when the window changes.
+    await resize(848);
+    expect(pageAt(view.root, 99).style.width).toBe("1000px");
+    expect(positionWithin(view.root, 99)).toBeCloseTo(0.3, 5);
+
+    fireEvent.click(view.getByRole("button", { name: "125%" }));
+    expect(pageAt(view.root, 99).style.width).toBe("800px");
+    expect(positionWithin(view.root, 99)).toBeCloseTo(0.3, 5);
+  });
+
+  it("opens the next document with the zoom chosen last", async () => {
+    const first = await openReader();
+    fireEvent.click(first.getByRole("button", { name: "Zoom out" }));
+    first.unmount();
+    const next = render(
+      <PdfDocumentView {...first.props} materialId="another-pdf" />,
+    );
+    await waitFor(() =>
+      expect(
+        next.container.querySelector<HTMLElement>('[data-reader-unit="1"]')?.style.width,
+      ).toBe("540px"),
+    );
+  });
+
+  it("zooms at the pointer with Ctrl and the wheel, and leaves plain scrolling alone", async () => {
+    const { root } = await openReader();
+    await scrollTo(root, 99);
+    const pointer = 200;
+    const under = () =>
+      (root.scrollTop + pointer - pageTop(pageAt(root, 99))) /
+      Number.parseFloat(pageAt(root, 99).style.height);
+    const before = under();
+    const turn = (deltaY: number, ctrlKey = true) =>
+      fireEvent.wheel(root, { deltaY, ctrlKey, clientX: 400, clientY: ROOT_TOP + pointer });
+
+    // `fireEvent` answers false once the page has kept the browser from acting.
+    expect(turn(-100, false)).toBe(true);
+    expect(pageAt(root, 99).style.width).toBe("600px");
+    expect(turn(-100)).toBe(false);
+    expect(pageAt(root, 99).style.width).toBe("660px");
+    expect(under()).toBeCloseTo(before, 5);
+
+    // A touchpad pinch arrives as many small turns.
+    for (let i = 0; i < 6; i++) turn(9);
+    expect(pageAt(root, 99).style.width).toBe("660px");
+    turn(9);
+    expect(pageAt(root, 99).style.width).toBe("600px");
+    expect(under()).toBeCloseTo(before, 5);
+  });
+
+  it("stops at the smallest and the largest size", async () => {
+    const view = await openReader();
+    const press = (name: string) => {
+      const button = view.getByRole("button", { name }) as HTMLButtonElement;
+      for (let i = 0; i < 20 && !button.disabled; i++) fireEvent.click(button);
+      expect(button.disabled).toBe(true);
+    };
+    press("Zoom in");
+    expect(pageAt(view.root, 1).style.width).toBe("1800px");
+    press("Zoom out");
+    expect(pageAt(view.root, 1).style.width).toBe("300px");
+  });
+
+  it("paints a very large page more coarsely instead of asking for hundreds of megabytes", () => {
+    expect(bitmapScale(1100, 1555, 2)).toBe(2);
+    const scale = bitmapScale(3300, 4666, 2);
+    expect(scale).toBeLessThan(2);
+    expect(3300 * scale * 4666 * scale).toBeLessThanOrEqual(2 ** 24 + 1);
   });
 });

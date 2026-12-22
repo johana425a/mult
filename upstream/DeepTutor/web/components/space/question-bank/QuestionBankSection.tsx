@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ClipboardList, Inbox, Loader2, School, Search, X } from "lucide-react";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
+import { askConfirm } from "@/lib/ask-confirm";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import BankScopeRail from "./BankScopeRail";
 import BankSelectionBar from "./BankSelectionBar";
 import BankToolbar from "./BankToolbar";
@@ -246,24 +248,25 @@ export default function QuestionBankSection({
             }`}
           >
             {bank.items.map(entry => (
-              <QuestionCard
-                key={entry.id}
-                entry={entry}
-                mistakesOnly={mistakesOnly}
-                collapseAnswers={embedded}
-                categories={bank.categories}
-                selected={bank.selectedIds.has(entry.id)}
-                disabled={bank.pendingIds.has(entry.id)}
-                onToggleSelected={() => bank.toggleSelected(entry.id)}
-                onToggleBookmark={() => void bank.toggleBookmark(entry)}
-                onToggleResolved={() => void bank.toggleResolved(entry)}
-                onDelete={() => {
-                  if (window.confirm(t("Delete this entry?"))) void bank.removeEntry(entry);
-                }}
-                onFile={categoryId => bank.fileEntries([entry.id], categoryId)}
-                onUnfile={categoryId => bank.unfileEntries([entry.id], categoryId)}
-                onCreateAndFile={name => bank.fileIntoNewCategory([entry.id], name)}
-              />
+              <PartBoundary key={entry.id} part="question card" content={entry}>
+                <QuestionCard
+                  entry={entry}
+                  mistakesOnly={mistakesOnly}
+                  collapseAnswers={embedded}
+                  categories={bank.categories}
+                  selected={bank.selectedIds.has(entry.id)}
+                  disabled={bank.pendingIds.has(entry.id)}
+                  onToggleSelected={() => bank.toggleSelected(entry.id)}
+                  onToggleBookmark={() => void bank.toggleBookmark(entry)}
+                  onToggleResolved={() => void bank.toggleResolved(entry)}
+                  onDelete={async () => {
+                    if (await askConfirm(t("Delete this entry?"))) void bank.removeEntry(entry);
+                  }}
+                  onFile={categoryId => bank.fileEntries([entry.id], categoryId)}
+                  onUnfile={categoryId => bank.unfileEntries([entry.id], categoryId)}
+                  onCreateAndFile={name => bank.fileIntoNewCategory([entry.id], name)}
+                />
+              </PartBoundary>
             ))}
           </ul>
 

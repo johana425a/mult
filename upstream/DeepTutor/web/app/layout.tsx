@@ -9,10 +9,13 @@ import "./deepsteam-theme.css";
 import "./interaction-motion.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
+import ConfirmHost from "@/components/common/ConfirmHost";
 import DiagnosticReporter from "@/components/common/DiagnosticReporter";
+import ImeKeyGuard from "@/components/common/ImeKeyGuard";
 import InteractionMotion from "@/components/common/InteractionMotion";
 import PasteLimitNotice from "@/components/common/PasteLimitNotice";
 import MotionProvider from "@/components/common/MotionProvider";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
 import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
 import { AppShellProvider } from "@/context/AppShellContext";
@@ -64,8 +67,10 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <AppShellProvider>
-          <SettingsReturnTracker />
-          <WorkspaceNavigation />
+          {/* The page does without any of these helpers, so none of them may
+              take it down (ADR 0066). */}
+          <PartBoundary part="settings return" fallback={null}><SettingsReturnTracker /></PartBoundary>
+          <PartBoundary part="workspace navigation" fallback={null}><WorkspaceNavigation /></PartBoundary>
           <MotionProvider>
             <I18nClientBridge>
               {/* Above every route group on purpose. A boundary that is already
@@ -73,12 +78,14 @@ export default function RootLayout({
                   one created by the navigation shows its empty fallback, which
                   made the whole shell blink out. */}
               <Suspense>{children}</Suspense>
-              <PasteLimitNotice />
+              <PartBoundary part="paste notice" fallback={null}><PasteLimitNotice /></PartBoundary>
+              <PartBoundary part="confirmation" fallback={null}><ConfirmHost /></PartBoundary>
             </I18nClientBridge>
           </MotionProvider>
-          <InteractionMotion />
-          <ToastViewport />
-          <DiagnosticReporter />
+          <PartBoundary part="input method keys" fallback={null}><ImeKeyGuard /></PartBoundary>
+          <PartBoundary part="motion" fallback={null}><InteractionMotion /></PartBoundary>
+          <PartBoundary part="notices" fallback={null}><ToastViewport /></PartBoundary>
+          <PartBoundary part="problem report" fallback={null}><DiagnosticReporter /></PartBoundary>
         </AppShellProvider>
       </body>
     </html>

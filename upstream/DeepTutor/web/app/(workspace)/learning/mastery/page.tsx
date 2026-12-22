@@ -76,7 +76,6 @@ function MasteryPathRoute() {
 
   return (
     <>
-      {creation.dialog}
       <TopicAtlas
         topics={scopedTopics}
         loading={loading}

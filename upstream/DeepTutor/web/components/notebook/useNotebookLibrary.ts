@@ -4,6 +4,7 @@ import i18n from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calmActionError } from "@/lib/learner-copy";
 import {
+  addNotebookNote,
   createNotebook,
   deleteNotebook,
   deleteNotebookRecord,
@@ -42,6 +43,8 @@ export interface NotebookLibrary {
     changes: { name?: string; description?: string; color?: string },
   ) => Promise<void>;
   remove: (notebookId: string) => Promise<void>;
+  /** Keep a note the learner wrote here; resolves to the id of its record. */
+  addNote: (note: { title: string; text: string }) => Promise<string>;
   editRecord: (
     recordId: string,
     changes: { title?: string; summary?: string; output?: string },
@@ -236,6 +239,22 @@ export function useNotebookLibrary(
     );
   }, []);
 
+  const addNote = useCallback(
+    async (note: { title: string; text: string }) => {
+      // Said aloud: the form keeps the text unless the note was stored.
+      if (!selectedId) throw new Error("No notebook is open.");
+      const record = await addNotebookNote(selectedId, note);
+      setSelected((prev) =>
+        prev && prev.id === selectedId
+          ? { ...prev, records: [...prev.records, record] }
+          : prev,
+      );
+      adjustCount(selectedId, 1);
+      return record.id;
+    },
+    [selectedId, adjustCount],
+  );
+
   const editRecord = useCallback(
     async (
       recordId: string,
@@ -314,6 +333,7 @@ export function useNotebookLibrary(
       create,
       rename,
       remove,
+      addNote,
       editRecord,
       removeRecord,
       relocateRecord,
@@ -331,6 +351,7 @@ export function useNotebookLibrary(
       create,
       rename,
       remove,
+      addNote,
       editRecord,
       removeRecord,
       relocateRecord,

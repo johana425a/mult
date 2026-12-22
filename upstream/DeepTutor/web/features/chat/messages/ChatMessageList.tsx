@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -49,6 +50,7 @@ import {
   InlineFileCardProvider,
   mergeGeneratedFiles,
 } from "@/components/common/InlineFileCard";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import Tooltip from "@/shared/ui/Tooltip";
 import type {
   MessageAttachment,
@@ -57,6 +59,7 @@ import type {
 import { apiFetch, apiUrl } from "@/lib/api";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/lib/doc-attachments";
+import { knowledgeBaseName } from "@/lib/knowledge-helpers";
 import { useVoiceAutoplay } from "@/hooks/useVoiceAutoplay";
 import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
@@ -92,6 +95,7 @@ import { lastMessageWithLearningCard } from "@/lib/mastery-explain";
 import {
   collectMasteryGrades,
   collectMasterySkips,
+  collectPrecedingGrades,
   extractMasteryQuestion,
   lastMessagePosing,
   openQuestionCard,
@@ -687,6 +691,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   onTraceToggle,
   masteryGrades,
   masterySkips,
+  precedingGrades,
 }: {
   msg: {
     id?: number;
@@ -705,6 +710,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** Every question the learner dropped, by id — collected the same way and
    *  for the same reason: the skip lands on a later turn than the card. */
   masterySkips?: Set<string>;
+  /** The verdict each question follows, by the new question's id. */
+  precedingGrades?: Map<string, MasteryGradeResult>;
   outlineStatus?: "editing" | "researching" | "done" | "failed";
   sessionId?: string | null;
   language?: string;
@@ -887,6 +894,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             !skipped
           }
           submittedAnswer={grade?.learnerAnswer ?? ""}
+          previous={precedingGrades?.get(question.questionId)}
           onSubmit={({ text }) =>
             onAnswerMasteryQuestion
               ? onAnswerMasteryQuestion({
@@ -903,6 +911,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     [
       masteryGrades,
       masterySkips,
+      precedingGrades,
       onAnswerMasteryQuestion,
       onSkipMasteryQuestion,
       onChallengeMasteryQuestion,
@@ -1146,34 +1155,36 @@ export const AssistantMessage = memo(function AssistantMessage({
           ("DeepTutor Exploring… · 8s" → "DeepTutor responded. · 10s") with
           the exploring trace nested beneath it — expanded while DeepTutor is
           still working, collapsed once it settles into the final answer. */}
-      <AssistantActivity
-        events={events}
-        traceEvents={headerTraceEvents}
-        isStreaming={isStreaming}
-        content={msg.content}
-        // ``events`` is a preview of a persisted turn — the events marking
-        // where it began are not in it — so the header times the turn from
-        // this span instead of from what survived the preview.
-        traceBounds={msg.trace}
-        // The settled preview drops ``thinking``, which for a round that
-        // called no tools is the whole trace. Say that the server still holds
-        // it, so the header stays openable and the click can fetch it.
-        hasStoredTrace={hasStoredTrace(msg)}
-        className="mb-3"
-        onTraceToggle={
-          msg.id != null && msg.trace
-            ? (open) => onTraceToggle?.(msg.id as number, open)
-            : undefined
-        }
-        // The turn's working-out, folded behind this same header. One line of
-        // chrome does both jobs: it says what is happening while the turn runs
-        // and, once it settles, what it did on the way to the answer.
-        processContent={
-          headerProcess ? renderSegments(headerProcess.segments) : undefined
-        }
-        processSummary={headerProcessSummary}
-        questionOpen={endsWithQuestion && !hasLaterMessage}
-      />
+      <PartBoundary part="activity" content={events}>
+        <AssistantActivity
+          events={events}
+          traceEvents={headerTraceEvents}
+          isStreaming={isStreaming}
+          content={msg.content}
+          // ``events`` is a preview of a persisted turn — the events marking
+          // where it began are not in it — so the header times the turn from
+          // this span instead of from what survived the preview.
+          traceBounds={msg.trace}
+          // The settled preview drops ``thinking``, which for a round that
+          // called no tools is the whole trace. Say that the server still holds
+          // it, so the header stays openable and the click can fetch it.
+          hasStoredTrace={hasStoredTrace(msg)}
+          className="mb-3"
+          onTraceToggle={
+            msg.id != null && msg.trace
+              ? (open) => onTraceToggle?.(msg.id as number, open)
+              : undefined
+          }
+          // The turn's working-out, folded behind this same header. One line of
+          // chrome does both jobs: it says what is happening while the turn runs
+          // and, once it settles, what it did on the way to the answer.
+          processContent={
+            headerProcess ? renderSegments(headerProcess.segments) : undefined
+          }
+          processSummary={headerProcessSummary}
+          questionOpen={endsWithQuestion && !hasLaterMessage}
+        />
+      </PartBoundary>
       {outlinePreview && outlinePreview.sub_topics.length > 0 ? (
         <>
           {/* Layout for the merged research bubble:
@@ -1192,19 +1203,21 @@ export const AssistantMessage = memo(function AssistantMessage({
               defaultCollapsed={researchInProgress}
             />
           ) : null}
-          <ResearchOutlineEditor
-            outline={outlinePreview.sub_topics}
-            topic={outlinePreview.topic}
-            onConfirm={(items) =>
-              onConfirmOutline?.(
-                items,
-                outlinePreview.topic,
-                outlinePreview.research_config,
-                researchRequestSnapshot,
-              )
-            }
-            status={outlineStatus}
-          />
+          <PartBoundary part="research outline" content={outlinePreview}>
+            <ResearchOutlineEditor
+              outline={outlinePreview.sub_topics}
+              topic={outlinePreview.topic}
+              onConfirm={(items) =>
+                onConfirmOutline?.(
+                  items,
+                  outlinePreview.topic,
+                  outlinePreview.research_config,
+                  researchRequestSnapshot,
+                )
+              }
+              status={outlineStatus}
+            />
+          </PartBoundary>
           {showResearchBody ? (
             <AssistantResponse
               content={msg.content}
@@ -1217,9 +1230,13 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
         </>
       ) : mathAnimatorResult ? (
-        <MathAnimatorViewer result={mathAnimatorResult} />
+        <PartBoundary part="animation" content={mathAnimatorResult}>
+          <MathAnimatorViewer result={mathAnimatorResult} />
+        </PartBoundary>
       ) : visualizeResult ? (
-        <VisualizationViewer result={visualizeResult} />
+        <PartBoundary part="visualization" content={visualizeResult}>
+          <VisualizationViewer result={visualizeResult} />
+        </PartBoundary>
       ) : quizQuestions && quizQuestions.length > 0 ? (
         <>
           {/* The quiz preface (the "I researched X, now let me quiz you on Y"
@@ -1241,86 +1258,87 @@ export const AssistantMessage = memo(function AssistantMessage({
               events={events}
             />
           ) : null}
-          <QuizViewer
-            questions={quizQuestions}
-            sessionId={sessionId}
-            turnId={quizTurnId}
-            language={language}
-          />
+          <PartBoundary part="quiz" content={quizQuestions}>
+            <QuizViewer
+              questions={quizQuestions}
+              sessionId={sessionId}
+              turnId={quizTurnId}
+              language={language}
+            />
+          </PartBoundary>
         </>
       ) : useSegmentLayout ? (
         // Default chat surface. The working-out (prose interleaved with the
         // steps it introduced) is one layer, folded once the turn settles; the
         // closing answer is the other and always stands plain. Pending cards
         // stay outside the process until the user answers them.
-        bodyBlocks.map((block) =>
-          block.kind === "process" ? (
-            <ProcessFold
-              key={block.key}
-              segments={block.segments}
-              settled={settledIntoAnswer}
-            >
-              {renderSegments(block.segments)}
-            </ProcessFold>
-          ) : block.kind === "card" ? (
-            block.segment.kind === "mastery_question" ? (
-              <div key={block.key}>
-                {block.segment.question.questionId ===
-                  openMasteryQuestion?.questionId && !hostsOpenQuestion
-                  ? null
-                  : renderMasteryCard(block.segment.question)}
-              </div>
-            ) : block.segment.kind === "mastery_explain" ? (
-              // A plain block, not a card: the learner answers it in their own
-              // words, and the answer leaves as the next message.
-              <div key={block.key}>
-                <MasteryExplainCard
-                  prompt={block.segment.data.prompt}
-                  teachingText={block.segment.data.teachingText}
-                  focus={block.segment.data.focus}
-                  sourceFooter={block.segment.data.sourceFooter}
-                  readOnly={block.segment.data.kind === "reteach"}
-                  kind={block.segment.data.kind}
-                  rubric={block.segment.data.rubric}
-                  feedback={block.segment.data.feedback}
-                  progress={block.segment.data.progress}
-                  pointId={block.segment.data.pointId}
-                  options={block.segment.data.options}
-                  submitted={submittedExplains.has(block.key)}
-                  replaced={hasLaterCard}
-                  onSubmit={(text) =>
-                    submitExplain(
-                      block.key,
-                      // Re-read the discriminant here: the narrowing from the
-                      // branch above does not survive into this closure.
-                      block.segment.kind === "mastery_explain"
-                        ? (block.segment.data.knowledgePointId ?? "")
-                        : "",
-                      text,
-                    )
-                  }
-                  disabled={isStreaming || replyRunning}
+        bodyBlocks.map((block) => (
+          <PartBoundary key={block.key} part={`message ${block.kind}`} content={block}>
+            {block.kind === "process" ? (
+              <ProcessFold
+                segments={block.segments}
+                settled={settledIntoAnswer}
+              >
+                {renderSegments(block.segments)}
+              </ProcessFold>
+            ) : block.kind === "card" ? (
+              block.segment.kind === "mastery_question" ? (
+                <div>
+                  {block.segment.question.questionId ===
+                    openMasteryQuestion?.questionId && !hostsOpenQuestion
+                    ? null
+                    : renderMasteryCard(block.segment.question)}
+                </div>
+              ) : block.segment.kind === "mastery_explain" ? (
+                // A plain block, not a card: the learner answers it in their own
+                // words, and the answer leaves as the next message.
+                <div>
+                  <MasteryExplainCard
+                    prompt={block.segment.data.prompt}
+                    teachingText={block.segment.data.teachingText}
+                    focus={block.segment.data.focus}
+                    sourceFooter={block.segment.data.sourceFooter}
+                    readOnly={block.segment.data.kind === "reteach"}
+                    kind={block.segment.data.kind}
+                    rubric={block.segment.data.rubric}
+                    feedback={block.segment.data.feedback}
+                    progress={block.segment.data.progress}
+                    pointId={block.segment.data.pointId}
+                    options={block.segment.data.options}
+                    submitted={submittedExplains.has(block.key)}
+                    replaced={hasLaterCard}
+                    onSubmit={(text) =>
+                      submitExplain(
+                        block.key,
+                        // Re-read the discriminant here: the narrowing from the
+                        // branch above does not survive into this closure.
+                        block.segment.kind === "mastery_explain"
+                          ? (block.segment.data.knowledgePointId ?? "")
+                          : "",
+                        text,
+                      )
+                    }
+                    disabled={isStreaming || replyRunning}
+                  />
+                </div>
+              ) : block.segment.kind === "ask_user" ? (
+                <AskUserOptions
+                  data={block.segment.data}
+                  onSubmit={submitReply}
                 />
-              </div>
-            ) : block.segment.kind === "ask_user" ? (
-              <AskUserOptions
-                key={block.key}
-                data={block.segment.data}
-                onSubmit={submitReply}
+              ) : null
+            ) : block.segment.kind === "text" ? (
+              <AssistantResponse
+                content={block.segment.text}
+                language={language}
+                isStreaming={isStreaming}
+                readingMaterialId={readingMaterialId}
+                readingMaterialRevision={readingMaterialRevision}
+                events={events}
               />
-            ) : null
-          ) : block.segment.kind === "text" ? (
-            <AssistantResponse
-              key={block.key}
-              content={block.segment.text}
-              language={language}
-              isStreaming={isStreaming}
-              readingMaterialId={readingMaterialId}
-              readingMaterialRevision={readingMaterialRevision}
-              events={events}
-            />
-          ) : null,
-        )
+            ) : null}
+          </PartBoundary>
+        ))
       ) : (
         <AssistantResponse
           content={body}
@@ -1335,24 +1353,30 @@ export const AssistantMessage = memo(function AssistantMessage({
           card below the body. The default branch inlines it via
           ``messageSegments``; the research branch renders its own card
           above the outline editor — both skip this fallback. */}
-      {!outlinePreview && !hasInlineCards && visibleMasteryQuestion
-        ? renderMasteryCard(visibleMasteryQuestion)
-        : null}
+      {!outlinePreview && !hasInlineCards && visibleMasteryQuestion ? (
+        <PartBoundary part="question card" content={visibleMasteryQuestion}>
+          {renderMasteryCard(visibleMasteryQuestion)}
+        </PartBoundary>
+      ) : null}
       {!outlinePreview &&
       !hasInlineCards &&
       !visibleMasteryQuestion &&
       askUserPayload ? (
-        <AskUserOptions data={askUserPayload} onSubmit={submitReply} />
+        <PartBoundary part="question to the learner" content={askUserPayload}>
+          <AskUserOptions data={askUserPayload} onSubmit={submitReply} />
+        </PartBoundary>
       ) : null}
       {/* Credential hand-off sits below whichever body branch rendered: it
           supplements the answer ("here's where to paste the key") rather than
           replacing it, and applies to every branch. */}
-      {setupCredential ? <SetupCredentialCard data={setupCredential} /> : null}
-      {partnerDraft ? <PartnerDraftCard data={partnerDraft} /> : null}
-      {/* Course Study's hand-offs sit last: they are what to do *after* reading
-          the answer, so they belong below it rather than competing with it. */}
-      <CourseHandoffCards handoffs={courseHandoffs} />
-      <MasteryHandoffCards handoffs={masteryHandoffs} />
+      <PartBoundary part="next steps" content={msg.events}>
+        {setupCredential ? <SetupCredentialCard data={setupCredential} /> : null}
+        {partnerDraft ? <PartnerDraftCard data={partnerDraft} /> : null}
+        {/* Course Study's hand-offs sit last: they are what to do *after* reading
+            the answer, so they belong below it rather than competing with it. */}
+        <CourseHandoffCards handoffs={courseHandoffs} />
+        <MasteryHandoffCards handoffs={masteryHandoffs} />
+      </PartBoundary>
     </>
   );
 });
@@ -1845,7 +1869,7 @@ export const UserMessage = memo(function UserMessage({
           key: `kb-${name}`,
           icon: Database,
           kind: t("Knowledge"),
-          label: kbDisplayNames?.[name] ?? name,
+          label: kbDisplayNames?.[name] ?? knowledgeBaseName(name),
         };
       }),
     ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => ({
@@ -2134,7 +2158,52 @@ function KeptAnswerLine({
   );
 }
 
-export const ChatMessageList = memo(function ChatMessageList({
+/**
+ * What a message says, for one that cannot be drawn (ADR 0066). A message
+ * without words has nothing to fall back on and gets the usual line.
+ */
+function writtenWords(message: ChatMessageItem): ReactNode {
+  return message.content?.trim() ? <WrittenWords text={message.content} /> : undefined;
+}
+
+function WrittenWords({ text }: { text: string }) {
+  const { t } = useTranslation();
+  return (
+    <div data-part-fault>
+      <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.75]">{text}</p>
+      <p role="status" className="mt-2 text-[12px] text-[var(--muted-foreground)]">
+        {t("This message could not be shown in full, so this is its text.")}
+      </p>
+    </div>
+  );
+}
+
+function WrittenConversation({ messages }: { messages: ChatMessageItem[] }) {
+  return messages
+    .filter(message => message.role !== "system")
+    .map((message, index) => (
+      <div key={index} className="mb-6">
+        {writtenWords(message)}
+      </div>
+    ));
+}
+
+/** The conversation, or its text should the list itself fail. */
+export const ChatMessageList = memo(function ChatMessageList(
+  props: ComponentProps<typeof ChatMessageRows>,
+) {
+  return (
+    <PartBoundary
+      part="conversation"
+      content={props.messages}
+      fallback={<WrittenConversation messages={props.messages} />}
+    >
+      <ChatMessageRows {...props} />
+    </PartBoundary>
+  );
+});
+
+const ChatMessageRows = memo(function ChatMessageRows({
   messages,
   isStreaming,
   sessionId,
@@ -2332,6 +2401,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     () => collectMasterySkips(visibleMessages),
     [visibleMessages],
   );
+  const precedingGrades = useMemo(
+    () => collectPrecedingGrades(visibleMessages),
+    [visibleMessages],
+  );
   const openQuestionIndex = useMemo(
     () =>
       openMasteryQuestion
@@ -2472,22 +2545,24 @@ export const ChatMessageList = memo(function ChatMessageList({
               data-chat-message-id={msg.id}
               data-chat-message-role={msg.role}
             >
-              <UserMessage
-                msg={msg}
-                index={i}
-                onPreviewAttachment={onPreviewAttachment}
-                onCopy={onCopyAssistantMessage}
-                onEdit={onEditMessage}
-                editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
-                siblingInfo={sib}
-                onSwitchBranch={onSwitchBranch}
-                availableKbNames={availableKbNames}
-                kbDisplayNames={kbDisplayNames}
-                showModeBadge={showModeBadge}
-                onOpenConsultation={consultationEvents.length && onOpenConsultation
-                  ? () => onOpenConsultation(consultationEvents)
-                  : undefined}
-              />
+              <PartBoundary part="question" content={msg} fallback={writtenWords(msg)}>
+                <UserMessage
+                  msg={msg}
+                  index={i}
+                  onPreviewAttachment={onPreviewAttachment}
+                  onCopy={onCopyAssistantMessage}
+                  onEdit={onEditMessage}
+                  editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
+                  siblingInfo={sib}
+                  onSwitchBranch={onSwitchBranch}
+                  availableKbNames={availableKbNames}
+                  kbDisplayNames={kbDisplayNames}
+                  showModeBadge={showModeBadge}
+                  onOpenConsultation={consultationEvents.length && onOpenConsultation
+                    ? () => onOpenConsultation(consultationEvents)
+                    : undefined}
+                />
+              </PartBoundary>
               {showUnsentLine && msg.failedSubmission && !orphanedFailure &&
                 rowIndex === messageRows.length - 1 && !retryingSilently ? (
                 <TurnFailureLine
@@ -2587,41 +2662,46 @@ export const ChatMessageList = memo(function ChatMessageList({
             data-chat-message-id={msg.id}
             data-chat-message-role={msg.role}
           >
-            <InlineFileCardProvider
-              attachments={msg.attachments ?? []}
-              events={msg.events}
-              onOpen={onPreviewAttachment}
-            >
-              <AssistantMessage
-                msg={msg}
-                isStreaming={isActiveAssistant}
-                outlineStatus={outlineStatusByIndex.get(i)}
-                sessionId={sessionId}
-                language={language}
-                onConfirmOutline={onConfirmOutline}
-                onSubmitUserReply={onSubmitUserReply}
-                onAnswerMasteryQuestion={onAnswerMasteryQuestion}
-                onSkipMasteryQuestion={onSkipMasteryQuestion}
-                onChallengeMasteryQuestion={onChallengeMasteryQuestion}
-                openMasteryQuestion={openMasteryQuestion}
-                hostsOpenQuestion={i === openQuestionIndex}
-                hasLaterAnswer={i < lastRenderedAssistantIndex}
-                hasLaterCard={i < lastCardIndex}
-                replyRunning={isStreaming && i === lastCardIndex}
-                hasLaterMessage={rowIndex < messageRows.length - 1}
-                researchRequestSnapshot={
-                  pairedUserMessage?.requestSnapshot ?? null
-                }
-                onTraceToggle={handleTraceToggle}
-                masteryGrades={masteryGrades}
-                masterySkips={masterySkips}
+            <PartBoundary part="reply" content={msg} fallback={writtenWords(msg)}>
+              <InlineFileCardProvider
+                attachments={msg.attachments ?? []}
+                events={msg.events}
+                onOpen={onPreviewAttachment}
+              >
+                <AssistantMessage
+                  msg={msg}
+                  isStreaming={isActiveAssistant}
+                  outlineStatus={outlineStatusByIndex.get(i)}
+                  sessionId={sessionId}
+                  language={language}
+                  onConfirmOutline={onConfirmOutline}
+                  onSubmitUserReply={onSubmitUserReply}
+                  onAnswerMasteryQuestion={onAnswerMasteryQuestion}
+                  onSkipMasteryQuestion={onSkipMasteryQuestion}
+                  onChallengeMasteryQuestion={onChallengeMasteryQuestion}
+                  openMasteryQuestion={openMasteryQuestion}
+                  hostsOpenQuestion={i === openQuestionIndex}
+                  hasLaterAnswer={i < lastRenderedAssistantIndex}
+                  hasLaterCard={i < lastCardIndex}
+                  replyRunning={isStreaming && i === lastCardIndex}
+                  hasLaterMessage={rowIndex < messageRows.length - 1}
+                  researchRequestSnapshot={
+                    pairedUserMessage?.requestSnapshot ?? null
+                  }
+                  onTraceToggle={handleTraceToggle}
+                  masteryGrades={masteryGrades}
+                  masterySkips={masterySkips}
+                  precedingGrades={precedingGrades}
+                />
+              </InlineFileCardProvider>
+            </PartBoundary>
+            <PartBoundary part="generated files" content={msg.attachments}>
+              <GeneratedFileCards
+                attachments={msg.attachments ?? []}
+                events={msg.events}
+                onOpen={onPreviewAttachment}
               />
-            </InlineFileCardProvider>
-            <GeneratedFileCards
-              attachments={msg.attachments ?? []}
-              events={msg.events}
-              onOpen={onPreviewAttachment}
-            />
+            </PartBoundary>
             {(() => {
               // A turn that died (LLM/provider failure, interruption) ends
               // with a turn_terminal error event. Surface it as an error
@@ -2763,4 +2843,4 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
 });
 
-ChatMessageList.displayName = "ChatMessageList";
+ChatMessageRows.displayName = "ChatMessageRows";

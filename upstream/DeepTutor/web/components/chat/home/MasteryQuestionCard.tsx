@@ -27,9 +27,11 @@ import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
-import type {
-  MasteryGradeResult,
-  MasteryQuestion,
+import { submitsAnswer } from "@/lib/composer-keyboard";
+import {
+  verdictWords,
+  type MasteryGradeResult,
+  type MasteryQuestion,
 } from "@/lib/mastery-question";
 
 /** Difficulty is a three-point scale; anything else is not shown. */
@@ -47,12 +49,14 @@ function OptionRow({
   state,
   disabled,
   onPick,
+  onConfirm,
 }: {
   option: { label: string; body: string };
   index: number;
   state: OptionState;
   disabled: boolean;
   onPick: () => void;
+  onConfirm: () => void;
 }) {
   const letter = option.label || String.fromCharCode(65 + index);
   // The marker carries the state on its own: outline → filled, in whatever
@@ -71,6 +75,12 @@ function OptionRow({
     <button
       type="button"
       onClick={onPick}
+      onKeyDown={(event) => {
+        // Enter on the option already picked hands it in; before that it picks.
+        if (event.key !== "Enter" || event.repeat || state !== "picked") return;
+        event.preventDefault();
+        onConfirm();
+      }}
       disabled={disabled}
       className={
         "group -mx-2 flex items-baseline gap-3 rounded-lg px-2 py-1.5 text-left transition-colors " +
@@ -95,6 +105,45 @@ function OptionRow({
   );
 }
 
+function Verdict({ grade }: { grade: MasteryGradeResult }) {
+  const { t } = useTranslation();
+  const colour =
+    grade.result === "ungraded"
+      ? "text-[var(--muted-foreground)]"
+      : grade.isCorrect
+        ? "text-[var(--primary)]"
+        : grade.result === "partial"
+          ? "text-[var(--warning-foreground)]"
+          : "text-[var(--destructive)]";
+  return <span className={`font-semibold ${colour}`}>{t(verdictWords(grade))}</span>;
+}
+
+/** The last answer's verdict on the card that follows it, with the way back. */
+function PreviousAnswer({ grade }: { grade: MasteryGradeResult }) {
+  const { t } = useTranslation();
+  const wrong = !grade.isCorrect && grade.result !== "ungraded" && !grade.note;
+  return (
+    <div className="mb-2.5 flex flex-wrap items-baseline gap-x-2 text-[12.5px] leading-relaxed text-[var(--foreground)]">
+      <span className="text-[var(--muted-foreground)]">{t("Your last answer")}</span>
+      <Verdict grade={grade} />
+      {wrong && grade.correctLabel ? (
+        <span>{t("Answer: {{label}}", { label: grade.correctLabel })}</span>
+      ) : null}
+      <button
+        type="button"
+        onClick={() =>
+          document
+            .querySelector(`[data-mastery-question-id="${CSS.escape(grade.questionId)}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" })
+        }
+        className="text-[var(--muted-foreground)] underline underline-offset-2 hover:text-[var(--foreground)]"
+      >
+        {t("Look at it again")}
+      </button>
+    </div>
+  );
+}
+
 export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   question,
   grade,
@@ -102,6 +151,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   skipped,
   replaced = false,
   submittedAnswer,
+  previous,
   onSubmit,
   onSkip,
   onChallenge,
@@ -117,6 +167,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   replaced?: boolean;
   /** What they answered, when the transcript knows it. */
   submittedAnswer: string;
+  /** How the answer just before this question did. */
+  previous?: MasteryGradeResult;
   onSubmit: (payload: {
     text?: string;
     answers?: Array<{ questionId: string; text: string }>;
@@ -126,7 +178,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   onSkip?: (questionId: string) => void | boolean | Promise<void | boolean>;
   onChallenge?: (questionId: string) => void | boolean | Promise<void | boolean>;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [picked, setPicked] = useState<string>("");
   const [skipping, setSkipping] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
@@ -228,20 +280,17 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     return !freeSelected && option.label === picked ? "picked" : "idle";
   };
 
-  const fallbackLeadIn = i18n.language?.toLowerCase().startsWith("zh")
-    ? "来做这道题。"
-    : "Here is a question for you.";
-  const leadInText = question.leadIn || (question.leadInVersion === 1 ? fallbackLeadIn : "");
+  const leadInText =
+    question.leadIn || (question.leadInVersion === 1 ? t("Here is the question.") : "");
 
   if (brokenChoice) {
-    const zh = i18n.language?.toLowerCase().startsWith("zh");
     return (
       <div
         data-mastery-grade-card="true"
         className="my-3 rounded-md border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2.5"
       >
         <div className="text-[13px] text-[var(--foreground)]">
-          {zh ? "这张题卡缺少选项，无法作答。" : "This question card has no options."}
+          {t("This question card has no options.")}
         </div>
         {onSkip ? (
           <button
@@ -250,7 +299,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
             disabled={locked || skipping}
             className="mt-2 rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--accent)]"
           >
-            {zh ? "跳过这道卡并继续" : "Skip this card"}
+            {t("Skip this one")}
           </button>
         ) : null}
       </div>
@@ -307,6 +356,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
       <div data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      {previous && !settled ? <PreviousAnswer grade={previous} /> : null}
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -346,6 +396,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
                 setFreeSelected(false);
                 setPicked(option.label);
               }}
+              onConfirm={handleSubmit}
             />
           ))}
         </div>
@@ -358,6 +409,11 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
               ref={textareaRef}
               value={freeText}
               onChange={(event) => setFreeText(event.target.value)}
+              onKeyDown={(event) => {
+                if (!submitsAnswer(event)) return;
+                event.preventDefault();
+                handleSubmit();
+              }}
               placeholder={t("Write your answer…")}
               rows={hasChoices ? 2 : 3}
               disabled={locked}
@@ -383,18 +439,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       {grade ? (
         <div className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
           <div className="text-[12.5px] leading-relaxed">
-            <span
-              className={
-                "font-semibold " +
-                (ungraded ? "text-[var(--muted-foreground)]" : grade.isCorrect
-                  ? "text-[var(--primary)]"
-                  : partial
-                    ? "text-[var(--warning-foreground)]"
-                    : "text-[var(--destructive)]")
-              }
-            >
-              {ungraded ? t("Ungraded — mastery unchanged") : grade.isCorrect ? t("Correct") : partial ? t("Partly right") : t("Not quite")}
-            </span>
+            <Verdict grade={grade} />
             {!grade.note && !ungraded && !grade.isCorrect && grade.correctLabel ? (
               <span className="text-[var(--foreground)]">
                 {" · "}
@@ -447,9 +492,11 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
               ? t("Sending your answers…")
               : sendFailed
                 ? t(REPLY_NOT_DELIVERED)
-                : hasChoices
-                  ? t("Pick the option you think is right.")
-                  : t("Write your answer to continue.")}
+                : answer
+                  ? t(usesFreeText ? "Ctrl+Enter submits it too." : "Enter submits it too.")
+                  : hasChoices
+                    ? t("Pick the option you think is right.")
+                    : t("Write your answer to continue.")}
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {/* Not a dead end: the engine holds one open question per path, so

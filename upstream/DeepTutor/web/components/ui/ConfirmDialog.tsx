@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -21,13 +21,17 @@ interface ConfirmDialogProps {
 }
 
 /**
- * Small confirmation modal in the app's dialog style (overlay + card),
- * replacing bare window.confirm() prompts. Closes on Escape and on
- * overlay click; the cancel button takes initial focus so a stray Enter
- * never triggers a destructive action.
+ * Small confirmation modal in the app's dialog style (overlay + card).
+ * `askConfirm` (lib/ask-confirm.ts) opens it with one call. Closes on Escape
+ * and on overlay click; the cancel button takes initial focus so a stray Enter
+ * never triggers a destructive action. The keyboard stays inside while it is
+ * open and returns to where it was afterwards.
  */
-export function ConfirmDialog({
-  open,
+export function ConfirmDialog({ open, ...question }: ConfirmDialogProps) {
+  return open ? <OpenConfirmDialog {...question} /> : null;
+}
+
+function OpenConfirmDialog({
   title,
   children,
   confirmLabel,
@@ -37,33 +41,54 @@ export function ConfirmDialog({
   busyLabel,
   onConfirm,
   onCancel,
-}: ConfirmDialogProps) {
+}: Omit<ConfirmDialogProps, "open">) {
   const { t } = useTranslation();
   const resolvedCancelLabel = cancelLabel ?? t("Cancel");
+  const card = useRef<HTMLDivElement>(null);
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+
+  useEffect(
+    () => () => {
+      if (before?.isConnected) before.focus();
+    },
+    [before],
+  );
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onCancel();
+    // Ahead of the dialog underneath, which would close along with this one.
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopImmediatePropagation();
+      if (!busy) onCancel();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onCancel]);
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [busy, onCancel]);
 
-  if (!open) return null;
+  const keepInside = (event: KeyboardEvent) => {
+    if (event.key !== "Tab") return;
+    const buttons = [...(card.current?.querySelectorAll<HTMLElement>("button:enabled, a[href]") ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLElement);
+    const next = at + (event.shiftKey ? -1 : 1);
+    if (at >= 0 && next >= 0 && next < buttons.length) return;
+    event.preventDefault();
+    buttons.at(event.shiftKey ? -1 : 0)?.focus();
+  };
 
   return (
     <div
       data-anim="overlay"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--overlay)] px-4"
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
+      onKeyDown={keepInside}
       onClick={() => {
         if (!busy) onCancel();
       }}
     >
       <div
+        ref={card}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-xl"
       >

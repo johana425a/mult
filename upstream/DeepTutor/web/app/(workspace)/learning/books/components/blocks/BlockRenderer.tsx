@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { learnerActionNotice } from "@/lib/learner-failure";
 import type { Block, BlockType, QuizAttempt } from "@/lib/book-types";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import Tooltip from "@/shared/ui/Tooltip";
 import { ResolvedModelBadge } from "@/components/common/ResolvedModelBadge";
 
@@ -399,7 +400,7 @@ export default function BlockRenderer({
           )}
         </div>
       )}
-      {body}
+      <PartBoundary part={`book block ${block.type}`} content={block}>{body}</PartBoundary>
     </div>
   );
 }

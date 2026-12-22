@@ -24,6 +24,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 
 import { LearningSkeleton } from "@/components/learning/LearningShell";
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
+import { useFileDrop } from "@/hooks/useFileDrop";
 import {
   READING_HOME,
   readingCollectionRoute,
@@ -39,7 +40,7 @@ import {
 } from "@/lib/reading-workspace-api";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 
-import { AddMaterialsDialog } from "./AddMaterialsDialog";
+import { AddMaterialsDialog, pendingFiles } from "./AddMaterialsDialog";
 import { FolderDialog } from "./FolderDialog";
 import { DeleteCollectionDialog } from "./ReadingLibrary";
 import { MaterialGlyph, materialDetail, relativeDate } from "./shared";
@@ -61,6 +62,11 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
   const [opening, setOpening] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<"add" | "edit" | "delete" | null>(null);
+  const [dropped, setDropped] = useState<File[]>([]);
+  const { dragging, area } = useFileDrop((files) => {
+    setDropped(files);
+    setDialog("add");
+  });
 
   // The URL names the workspace the folder is stored in; every request on
   // this page is scoped by it.
@@ -256,7 +262,10 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
         </p>
       )}
 
-      <section className="mt-9">
+      <section
+        {...area}
+        className={`mt-9 rounded-xl ${dragging ? "ring-2 ring-[var(--ring)] ring-offset-4 ring-offset-[var(--background)]" : ""}`}
+      >
         <SectionHeading label={t("Files")} count={files.length} />
         {files.length ? (
           <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
@@ -281,7 +290,7 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
               {t("This folder is empty")}
             </span>
             <span className="text-[12px] text-[var(--muted-foreground)]">
-              {t("Add papers, chapters, web pages or videos to read them together.")}
+              {t("Drop papers or chapters here, or click to add files, web pages and videos.")}
             </span>
           </button>
         )}
@@ -330,8 +339,13 @@ export function ReadingFolderPage({ folderId }: { folderId: string }) {
         <AddMaterialsDialog
           mode="add"
           workspaceId={folderId}
-          onClose={() => setDialog(null)}
+          initialItems={pendingFiles(dropped)}
+          onClose={() => {
+            setDropped([]);
+            setDialog(null);
+          }}
           onDone={() => {
+            setDropped([]);
             setDialog(null);
             void refresh();
           }}

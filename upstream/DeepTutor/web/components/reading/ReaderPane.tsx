@@ -48,6 +48,7 @@ import {
   type JumpRequest,
   type SelectionPayload,
 } from "./PdfDocumentView";
+import { PlaceInput } from "./PlaceInput";
 import { ReadingExtensionBar } from "./ReadingExtensionBar";
 import {
   useReadingActions,
@@ -244,6 +245,8 @@ export function ReaderPane({
   }, [material]);
   const nonceRef = useRef(0);
   const headingLocatorRef = useRef(1);
+  /** The document that was last put at its beginning. */
+  const landedMaterialRef = useRef<string | null>(null);
   const jumpMaterialIdRef = useRef<string | null>(null);
   const [locationHistory, setLocationHistory] =
     useState<ReadingLocationHistory>(EMPTY_READING_HISTORY);
@@ -501,7 +504,11 @@ export function ReaderPane({
     const restored = scopedSessionId
       ? loadReadingHistory(scopedSessionId)
       : EMPTY_READING_HISTORY;
-    setLocationHistory(restored);
+    // The first question gives this reading its conversation: the way back to
+    // earlier places goes on with it.
+    const begunHere =
+      historySessionId === null && scopedSessionId && !restored.entries.length;
+    if (!begunHere) setLocationHistory(restored);
     setUnavailableMaterials(new Set());
     setHistorySessionId(sessionId ?? null);
     const entry = restored.entries[restored.index];
@@ -518,10 +525,12 @@ export function ReaderPane({
   }, [historyReady, historySessionId, locationHistory, sessionId]);
 
   useEffect(() => {
+    if (!material) landedMaterialRef.current = null;
     if (!historyReady || !material) return;
     const pending = pendingNavigationRef.current;
     if (pending?.materialId === material.material_id) {
       pendingNavigationRef.current = null;
+      landedMaterialRef.current = material.material_id;
       setCurrentLocator(pending.locator);
       if (pending.mode === "push") {
         setLocationHistory((current) =>
@@ -535,6 +544,20 @@ export function ReaderPane({
     }
     if (pending) return;
     setJump(null);
+    if (landedMaterialRef.current === material.material_id) {
+      // Another conversation about the same document, as after the first
+      // question: the page on screen has not moved, so its number stays.
+      setLocationHistory((current) =>
+        current.entries.length
+          ? current
+          : pushReadingLocation(
+              current,
+              locationEntry(material, headingLocatorRef.current),
+            ),
+      );
+      return;
+    }
+    landedMaterialRef.current = material.material_id;
     setCurrentLocator(1);
     setLocationHistory((current) =>
       pushReadingLocation(current, locationEntry(material, 1)),
@@ -1039,10 +1062,18 @@ export function ReaderPane({
                   {epubProgress !== null && <span>{` · ${epubProgress}%`}</span>}
                 </>
               ) : (
-                t("{{place}} / {{total}}", {
-                  place: unitPlace(t, material.unit, currentLocator),
-                  total: material.unit_count,
-                })
+                <PlaceInput
+                  label={t("{{place}} / {{total}}", {
+                    place: unitPlace(t, material.unit, currentLocator),
+                    total: material.unit_count,
+                  })}
+                  current={currentLocator}
+                  total={material.unit_count}
+                  onGo={(locator) => {
+                    rememberExplicitLocation(locator);
+                    requestJump(locator);
+                  }}
+                />
               )}
             </span>
             {onToggleBookmark && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ModuleSummary } from "@/lib/learning-api";
@@ -20,6 +21,7 @@ export function ModuleSummaryCard({
   onDone: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [today] = useState(() => new Date());
   if (!summary.complete) return null;
   const risks = summary.retained_risks.slice(0, 3);
   const nextReview = summary.next_review_at ? new Date(summary.next_review_at * 1000) : null;
@@ -30,7 +32,7 @@ export function ModuleSummaryCard({
       : "",
     nextReview
       ? `${t("Next review", { defaultValue: "下次复习" })}: ${
-          nextReview.getTime() <= Date.now() || nextReview.toDateString() === new Date().toDateString()
+          nextReview <= today || nextReview.toDateString() === today.toDateString()
             ? t("Today")
             : nextReview.toLocaleDateString(i18n?.language || undefined)
         }`

@@ -74,7 +74,7 @@ import {
 } from "@/features/chat/ChatStateAdapter";
 import { useAppShell } from "@/context/AppShellContext";
 import { readStoredResponseLanguage } from "@/context/app-shell-storage";
-import { RESPONSE_LANGUAGE_OPTIONS } from "@/features/settings/store";
+import { RESPONSE_LANGUAGE_OPTIONS } from "@/features/settings/response-languages";
 
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
 import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
@@ -138,7 +138,7 @@ import {
   type DeepResearchFormConfig,
   type OutlineItem,
 } from "@/lib/research-types";
-import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
+import { listKnowledgeBases } from "@/features/knowledge/api/list";
 import { getSubagentSettings } from "@/lib/subagents-api";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import {

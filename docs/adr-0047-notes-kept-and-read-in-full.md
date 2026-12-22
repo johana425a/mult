@@ -20,6 +20,7 @@
 | 質問に近い部分の選択、残り字数の配分 | `deeptutor/utils/passages.py` |
 | 引用したノートと会話の受け渡し | `deeptutor/agents/notebook/analysis_agent.py` |
 | 会話からの保存 | `deeptutor/tools/write_note.py` |
+| 一冊を Markdown に書き出す | `deeptutor/services/notebook/export.py` |
 | 会話から本文を読む | `deeptutor/tools/list_notebook.py`（`record_id`、`page`） |
 | 保存の画面 | `web/components/notebook/SaveToNotebookModal.tsx` |
 
@@ -30,6 +31,10 @@
 - 本文は一ページ 24,000 字で読めます。本文を読んだときだけ、証拠の確認（ADR 0024）は「資料を読んだ」と数えます。一覧は数えません。
 - 引用したノートは、12,000 字までなら、そのまま渡します。長いときだけ一回の呼び出しでまとめます。その一回が失敗するか、空で返れば、質問に近い部分を各ノートから抜き出して渡します。待つのは 90 秒までです。
 - 本には、ノートと会話の本文を区切って渡します。行程には、合わせて 60,000 字までを配分し、入りきらない資料は、初めの部分と残りの見出しを渡します（ADR 0044 と同じ方法です）。
+- 書き出した Markdown は、学ぶ人の言語で書きます。記録の中の見出しは、記録の題名（`##`）より下に下げます。以前は会話の `## User` が題名と同じ段に並び、目次が壊れていました。要約が本文の初めと同じなら、二度は書きません。研究の記録には、元の質問も入れます。
+- 会話の書き出し（`web/lib/chat-export.ts`）と、ノートに保存する会話の話し手の名前も、学ぶ人の言語にします。以前の記録にある英語の名前は、表示するときに置き換えます。
+- モデルが見出しや箇条書きで要約を書いても、記号を外して保存します。要約の欄は、そのままの文字を表示するためです。
+- ノートブックを消す前の確認に、一緒に消える記録の数を出します。以前は、数が画面に届かず、いつも出ませんでした。
 - 読むだけの処理は、鍵が空いているときだけ、その時点のファイルを読み直して書きます。
 
 ## 制限
@@ -40,4 +45,4 @@
 
 ## 確認
 
-`tests/test_notebook_reliability.py`、`web/tests/notebook-save-first.spec.tsx`
+`tests/test_notebook_reliability.py`、`web/tests/notebook-save-first.spec.tsx`、`web/tests/transcript-roles.spec.tsx`、`web/tests/notebook-delete-warning.spec.tsx`

@@ -46,12 +46,6 @@ export function ObjectiveDetail({
               stability: report.review.stability.toFixed(1),
             })}
           </span>
-          <span className="block text-[var(--muted-foreground)]">
-            {t("risk {{risk}}% · {{lapses}} lapses", {
-              risk: Math.round(report.review.forgetting_risk * 100),
-              lapses: report.review.lapse_count,
-            })}
-          </span>
           {report.review.reason && (
             <span className="block text-[var(--muted-foreground)]">
               {reviewReason(report.review.reason, t)}

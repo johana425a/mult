@@ -217,7 +217,7 @@ describe("mastery opening binding", () => {
     render(view("topic_created", "other_session"));
     await waitFor(() =>
       expect(screen.getByTestId("error").textContent).toContain(
-        "different topic",
+        "different goal",
       ),
     );
     expect(starts()).toHaveLength(0);

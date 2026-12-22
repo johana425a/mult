@@ -43,7 +43,7 @@ export const LEARNING_SURFACES: readonly LearningSurface[] = [
   {
     kind: 'mastery',
     href: MASTERY_HOME,
-    title: 'Mastery Path',
+    title: 'Learning topics',
     description: 'Learn through a living mastery map',
     intro:
       'Say what you want to master. You and the tutor settle the outline together, and it becomes a map of knowledge points to work through.',

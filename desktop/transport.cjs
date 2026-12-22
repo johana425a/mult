@@ -10,6 +10,7 @@ const http = require('node:http');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const zlib = require('node:zlib');
+const { asksForPage, waitingPage } = require('./service-wait.cjs');
 
 // The bundled global fetch can throw an uncaught Undici parser assertion when
 // a slow consumer meets a closing socket. Use Node's HTTP stream for our fixed
@@ -195,6 +196,7 @@ async function forwardRequest(request, fetcher = loopbackFetch, options = {}) {
   try { response = await fetcher(target.href, init); }
   catch (error) {
     if (request.signal?.aborted) throw error;
+    if (options.language && asksForPage(request)) return waitingPage(options.language());
     return new Response('DeepSteam service is unavailable. Please retry from the desktop.', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   }
   const outgoing = new Headers(response.headers);

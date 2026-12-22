@@ -27,6 +27,7 @@ import {
   parseAttachmentHref,
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import {
   extractMarkdownText as extractText,
@@ -59,6 +60,23 @@ const GeogebraOpenCTA = dynamic(
   () => import("@/components/common/GeogebraOpenCTA"),
   { ssr: false, loading: () => null },
 );
+
+/** Code or a diagram that cannot be drawn is shown as it was written (ADR 0066). */
+function DrawnCode({ raw, children }: { raw: string; children: React.ReactNode }) {
+  return (
+    <PartBoundary
+      part="code block"
+      content={raw}
+      fallback={
+        <pre className="my-4 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 p-4 text-[13px]">
+          <code>{raw}</code>
+        </pre>
+      }
+    >
+      {children}
+    </PartBoundary>
+  );
+}
 
 type PluginBundle = {
   remarkMath?: unknown;
@@ -216,7 +234,7 @@ export default function RichMarkdownRenderer({
       <span className="underline underline-offset-2">{children}</span>
     ),
     blockquote: ({ node, children }: any) => (
-      <div className="border-l border-current/20 pl-3 opacity-80">
+      <div className="border-l border-[color-mix(in_srgb,currentColor_20%,transparent)] pl-3 opacity-80">
         {children}
       </div>
     ),
@@ -433,7 +451,9 @@ export default function RichMarkdownRenderer({
       if (lang === "mermaid" && enableMermaid) {
         return (
           <div {...lineProps}>
-            <LazyMermaid chart={raw} className={gap} />
+            <DrawnCode raw={raw}>
+              <LazyMermaid chart={raw} className={gap} />
+            </DrawnCode>
           </div>
         );
       }
@@ -452,7 +472,9 @@ export default function RichMarkdownRenderer({
         if (converted) {
           return (
             <div {...lineProps}>
-              <LazyMermaid chart={converted} className={gap} />
+              <DrawnCode raw={raw}>
+                <LazyMermaid chart={converted} className={gap} />
+              </DrawnCode>
             </div>
           );
         }
@@ -487,13 +509,19 @@ export default function RichMarkdownRenderer({
       if (isMultiline && enableCode) {
         return (
           <div {...lineProps}>
-            <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
+            <DrawnCode raw={raw}>
+              <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
+            </DrawnCode>
           </div>
         );
       }
 
       if (lang && enableCode) {
-        return <LazyCodeBlock raw={raw} lang={lang} className={gap} />;
+        return (
+          <DrawnCode raw={raw}>
+            <LazyCodeBlock raw={raw} lang={lang} className={gap} />
+          </DrawnCode>
+        );
       }
 
       if (isMultiline) {

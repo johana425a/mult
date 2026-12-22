@@ -2,6 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { hydrateTopicSource, useTopicSourceLibrary } from '@/hooks/useTopicSourceLibrary'
 import { apiFetch } from '@/lib/api'
+import { workspaceName } from '@/components/learning/LibraryWorkspace'
+import { initI18n } from '@/i18n/init'
+import i18next from 'i18next'
 
 vi.mock('@/lib/api', () => ({ apiUrl: (path: string) => path, apiFetch: vi.fn() }))
 vi.mock('@/lib/partners-api', () => ({ listPartners: async () => [], getPartnerSessions: vi.fn() }))
@@ -9,6 +12,7 @@ vi.mock('@/lib/partner-groups-api', () => ({
   listPartnerGroups: async () => [],
   listPartnerGroupSessions: vi.fn(),
 }))
+initI18n('en')
 const translate = (key: string) => key
 
 it('uses global indexes and pins file expansion and book hydration to their source', async () => {
@@ -83,4 +87,24 @@ it('names the folder of a workspace file as the learner named it', async () => {
   } finally {
     globalThis.fetch = original
   }
+})
+
+it('says where a material comes from in words that are translated', async () => {
+  window.history.replaceState({}, '', '/learning/books')
+  vi.mocked(apiFetch).mockImplementation(async url => {
+    const path = new URL(String(url), 'http://localhost').pathname
+    const data = path.endsWith('/files')
+      ? { files: [{ name: 'lesson.pdf', type: 'file' }] }
+      : { items: path.endsWith('/knowledge') ? [{ id: 'kb1', name: 'Lecture notes', content_workspace_id: '' }] : [], unavailable_workspaces: [] }
+    return new Response(JSON.stringify(data), { status: 200 })
+  })
+  const inChinese = i18next.getFixedT('zh')
+  const { result } = renderHook(() => useTopicSourceLibrary(inChinese))
+  await waitFor(() => expect(result.current.library.knowledgeBases).toHaveLength(1))
+  const kb = result.current.library.knowledgeBases[0]
+  await act(() => result.current.loadChildren(kb))
+  expect(result.current.childLists[kb.key].candidates[0].detail).toBe('Lecture notes 中的文件')
+  // The account's own place has no name of the learner's; the service calls it in English.
+  const name = workspaceName({ content_workspace_id: '', content_workspace_name: 'Account library' }, inChinese)
+  expect(name).toBe('默认工作区')
 })

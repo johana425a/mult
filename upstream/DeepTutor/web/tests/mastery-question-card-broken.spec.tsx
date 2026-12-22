@@ -46,7 +46,7 @@ describe("MasteryQuestionCard broken choice", () => {
     expect(container.querySelector("textarea")).toBeNull();
     expect(screen.queryByRole("button", { name: "A" })).toBeNull();
 
-    fireEvent.click(screen.getByText("Skip this card"));
+    fireEvent.click(screen.getByText("Skip this one"));
     expect(onSkip).toHaveBeenCalledWith("q-broken");
     expect(onSubmit).not.toHaveBeenCalled();
   });

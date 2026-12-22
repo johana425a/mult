@@ -79,6 +79,7 @@ class AddRecordRequest(BaseModel):
         "tutorbot",
         "reading",
         "video_learning",
+        "note",
     ]
     title: str
     summary: str = ""
@@ -121,6 +122,7 @@ class MoveRecordRequest(BaseModel):
 
 #: The model's summary is a help for the list. Nothing waits for it longer.
 _SUMMARY_TIMEOUT_SECONDS = 90.0
+_SUMMARY_CHARS = 1_000
 #: The event loop only keeps weak references to its tasks.
 _summary_tasks: set[asyncio.Task[str]] = set()
 
@@ -173,7 +175,8 @@ async def _write_summary(request: AddRecordRequest, saved: dict) -> str:
                 )
                 if chunk
             ]
-        summary = clean_thinking_tags("".join(parts)).strip()
+        # It is shown as plain text, so a heading or a list would show its marks.
+        summary = plain_summary(clean_thinking_tags("".join(parts)), limit=_SUMMARY_CHARS)
         if not summary:
             return plain
         for notebook_id in saved["added_to_notebooks"]:
@@ -192,6 +195,9 @@ async def _write_summary(request: AddRecordRequest, saved: dict) -> str:
 def _summarize_later(request: AddRecordRequest, saved: dict) -> asyncio.Task[str] | None:
     """Ask for a better summary, unless one was given or nothing was stored."""
     if request.summary.strip() or not saved["added_to_notebooks"]:
+        return None
+    if request.record_type == "note":
+        # The learner's own words need no model to say what they are about.
         return None
     task = asyncio.create_task(_write_summary(request, saved))
     _summary_tasks.add(task)

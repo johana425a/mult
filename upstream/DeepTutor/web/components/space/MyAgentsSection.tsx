@@ -22,6 +22,7 @@ import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import ImportWizard from "@/components/space/ImportWizard";
 import ScopeEditorModal from "@/components/space/ScopeEditorModal";
 import { useAppShell } from "@/context/AppShellContext";
+import { askConfirm } from "@/lib/ask-confirm";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { scopedUrl } from "@/lib/workspace-scope";
 import {
@@ -194,7 +195,7 @@ export default function MyAgentsSection() {
 
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
-      if (!window.confirm(t("Permanently delete this chat and its tutor threads? This cannot be undone."))) return;
+      if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
       await deleteSession(sessionId);
       if (activeSessionId === sessionId) setActiveSessionId(null);
       setSessions((prev) =>
@@ -259,7 +260,7 @@ export default function MyAgentsSection() {
             { name: agent.name, count: owned.length },
           )
         : t("Delete “{{name}}”?", { name: agent.name });
-      if (!window.confirm(message)) return;
+      if (!(await askConfirm(message))) return;
       await deleteAgent(agent.id);
       await Promise.allSettled(
         owned.map((s) => deleteSession(s.session_id || s.id)),

@@ -100,9 +100,9 @@ const EMPTY_LIBRARY: SourceLibrary = {
 //: Entries listed under one question-bank category.
 const MAX_CATEGORY_ENTRIES = 50
 
-type Translate = (cn: string, en: string) => string
+type Translate = (sentence: string, values?: Record<string, unknown>) => string
 
-export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspaceId()) {
+export function useTopicSourceLibrary(t: Translate, workspaceId = activeWorkspaceId()) {
   const [library, setLibrary] = useState<SourceLibrary>(() => ({ ...EMPTY_LIBRARY, workspaceFiles: workspaceId ? [] : undefined }))
   const [loading, setLoading] = useState(true)
 
@@ -144,7 +144,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
         key: JSON.stringify([row.content_workspace_id ?? '', kind, id]),
         kind,
         sourceId: String(id),
-        label: String(label || tr('Untitled', 'Untitled')),
+        label: String(label || t('Untitled')),
         detail: String(detail || ''),
         content_workspace_id: String(row.content_workspace_id ?? ''),
         content_workspace_name: String(row.content_workspace_name || ''),
@@ -205,7 +205,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
     return () => {
       disposed = true
     }
-  }, [tr, workspaceId])
+  }, [t, workspaceId])
 
   // Child lists are fetched per row, only when the learner opens one: a
   // workspace with a dozen libraries, categories and partners would otherwise
@@ -224,7 +224,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
             }
       )
       try {
-        const listed = await fetchChildren(candidate, tr)
+        const listed = await fetchChildren(candidate, t)
         setChildLists(previous => ({
           ...previous,
           [parentKey]: { loading: false, error: '', candidates: listed },
@@ -240,7 +240,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
         }))
       }
     },
-    [tr]
+    [t]
   )
 
   const candidates = useMemo(
@@ -266,7 +266,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
 /** One expandable row's children, by kind. Throws so the caller can show why. */
 async function fetchChildren(
   candidate: SourceCandidate,
-  tr: Translate
+  t: Translate
 ): Promise<SourceCandidate[]> {
   const parentKey = candidate.key
   if (candidate.kind === 'workspace_directory') {
@@ -292,7 +292,7 @@ async function fetchChildren(
           kind: 'file' as const,
           sourceId: entry.name,
           label: entry.name,
-          detail: tr(`${kbName} 中的文件`, `File in ${kbName}`),
+          detail: t('File in {{name}}', { name: candidate.label }),
           available: true,
           kbName,
           path: entry.name,
@@ -311,12 +311,13 @@ async function fetchChildren(
       key: `question_bank:${entry.id}`,
       kind: 'question_bank' as const,
       sourceId: String(entry.id),
-      label: entry.question.slice(0, 80) || tr('未命名题目', 'Untitled question'),
+      label: entry.question.slice(0, 80) || t('Untitled question'),
       detail: {
-        correct: tr('已答对', 'Answered correctly'),
-        partial: tr('部分答对', 'Partly right'),
-        incorrect: tr('答错过', 'Answered wrong'),
-        ungraded: tr('还没有评判', 'Not judged yet'),
+        correct: t('Answered correctly'),
+        partial: t('Partly right'),
+        incorrect: t('Answered wrong'),
+        ungraded: t('Not judged yet'),
+        voided: t('Withdrawn, the question was faulty'),
       }[entryVerdict(entry)],
       available: true,
       excerpt: entry.question,
@@ -330,8 +331,8 @@ async function fetchChildren(
       kind: 'chat' as const,
       // The reference form chat's own transcript reader understands.
       sourceId: `partner:${candidate.sourceId}:${session.session_key}`,
-      label: session.title || tr('未命名对话', 'Untitled conversation'),
-      detail: tr(`${session.message_count} 条消息`, `${session.message_count} messages`),
+      label: session.title || t('Untitled conversation'),
+      detail: t('{{count}} messages', { count: session.message_count }),
       available: true,
       excerpt: session.last_message || '',
       parentKey,
@@ -343,8 +344,8 @@ async function fetchChildren(
       key: `partner_group:${candidate.sourceId}:${session.session_key}`,
       kind: 'partner_group' as const,
       sourceId: `${candidate.sourceId}:${session.session_key}`,
-      label: session.title || tr('未命名讨论', 'Untitled discussion'),
-      detail: tr(`${session.message_count} 条消息`, `${session.message_count} messages`),
+      label: session.title || t('Untitled discussion'),
+      detail: t('{{count}} messages', { count: session.message_count }),
       available: true,
       parentKey,
     }))

@@ -5,6 +5,7 @@
 import { lazy, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { hasMarkdownMath } from "@/lib/latex";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 
 const loadSimpleMarkdownRenderer = () => import("./SimpleMarkdownRenderer");
@@ -13,8 +14,9 @@ const SimpleMarkdownRenderer = lazy(loadSimpleMarkdownRenderer);
 // chunk is normally ready before the first message is shown.
 if (typeof window !== "undefined") void loadSimpleMarkdownRenderer().catch(() => undefined);
 
-/** Shown only until the parser chunk arrives: the same words, unformatted. */
-function PlainMarkdownFallback({ content, className }: Pick<MarkdownRendererProps, "content" | "className">) {
+/** The same words, unformatted: until the parser chunk arrives, and for a text
+ *  that cannot be formatted at all (ADR 0066). */
+function PlainMarkdown({ content, className }: Pick<MarkdownRendererProps, "content" | "className">) {
   return (
     <div className={className}>
       <p className="whitespace-pre-wrap break-words text-[var(--foreground)]">{content}</p>
@@ -46,7 +48,19 @@ function detectHtmlContent(content: string): boolean {
   return /<\/?[A-Za-z][\w:-]*(\s|>)/.test(content);
 }
 
-export default function MarkdownRenderer({
+export default function MarkdownRenderer(props: MarkdownRendererProps) {
+  return (
+    <PartBoundary
+      part="formatted text"
+      content={props.content}
+      fallback={<PlainMarkdown content={props.content} className={props.className} />}
+    >
+      <FormattedMarkdown {...props} />
+    </PartBoundary>
+  );
+}
+
+function FormattedMarkdown({
   content,
   className = "",
   variant = "default",
@@ -81,7 +95,7 @@ export default function MarkdownRenderer({
 
   if (!shouldUseRich) {
     return (
-      <Suspense fallback={<PlainMarkdownFallback content={content} className={className} />}>
+      <Suspense fallback={<PlainMarkdown content={content} className={className} />}>
         <SimpleMarkdownRenderer
           content={content}
           className={className}

@@ -296,7 +296,8 @@
   }
 
   * {
-    @apply border-[color:var(--border)];
+    /* Written out: @apply would copy the opacity placeholder of ADR 0063. */
+    border-color: var(--border);
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }

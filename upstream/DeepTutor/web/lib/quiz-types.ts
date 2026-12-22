@@ -4,7 +4,7 @@
 
 import { decodeEscapedUnicodeForDisplay } from "./markdown-display";
 import { requestedQuestionCount } from "./quiz-count";
-import type { QuizVerdict } from "./quiz-verdict";
+import type { AssessmentResult } from "./notebook-api";
 import {
   type NormalizedQuizQuestionType,
   normalizeQuizQuestionType,
@@ -69,7 +69,7 @@ export interface QuizFollowupContext {
   knowledge_context?: string;
   user_answer?: string;
   is_correct?: boolean;
-  result?: QuizVerdict;
+  result?: AssessmentResult;
   /**
    * Filenames of the images the learner attached as their answer. Image
    * bytes ride on the first follow-up message as regular attachments so
@@ -220,7 +220,7 @@ export interface QuizFollowupExtras {
 export function buildQuizFollowupConfig(
   question: QuizQuestion,
   userAnswer: string,
-  verdict: QuizVerdict,
+  verdict: AssessmentResult,
   parentQuizSessionId?: string | null,
   extras?: QuizFollowupExtras,
 ): Record<string, unknown> {

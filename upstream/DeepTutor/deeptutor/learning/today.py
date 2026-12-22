@@ -9,7 +9,8 @@ read-only projection and never writes. Three lists:
   of ADR 0019.
 * ``learn_next`` — for each active path, the next objective to learn.
 * ``recent_mistakes`` — questions whose latest graded answer, on any surface,
-  was wrong or partly wrong within the last 48 hours.
+  was wrong or partly wrong within the last 48 hours, unless the learner
+  marked them resolved.
 """
 
 from __future__ import annotations
@@ -75,16 +76,20 @@ def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
 
 
 def _recent_mistakes(conn: sqlite3.Connection, now: float) -> list[dict]:
+    from deeptutor.services.practice.storage import PAUSED_SQL
+
     rows = conn.execute(
-        """
+        f"""
         SELECT a.notebook_entry_id AS entry_id, a.source AS answered_in, a.result,
                a.occurred_at, n.question, n.source, n.material_title,
                n.mastery_path_id, n.knowledge_point_id
         FROM assessment_attempts a
         JOIN notebook_entries n ON n.id = a.notebook_entry_id
         LEFT JOIN sessions s ON s.id = n.session_id
+        LEFT JOIN practice_review_state r ON r.entry_id = n.id
         WHERE a.occurred_at >= ? AND a.result IN (?, ?)
           AND (n.session_id IS NULL OR s.deleted_at IS NULL)
+          AND NOT {PAUSED_SQL}
           AND NOT EXISTS (
             SELECT 1 FROM assessment_attempts later
             WHERE later.notebook_entry_id = a.notebook_entry_id
@@ -94,7 +99,7 @@ def _recent_mistakes(conn: sqlite3.Connection, now: float) -> list[dict]:
           )
         ORDER BY a.occurred_at DESC, a.attempt_id DESC
         LIMIT ?
-        """,
+        """,  # nosec B608 - a fixed condition; values bound
         (now - RECENT_MISTAKE_WINDOW, *_MISTAKE_RESULTS, MAX_RECENT_MISTAKES),
     ).fetchall()
     return [

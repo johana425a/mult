@@ -53,7 +53,7 @@ import { notify } from "@/lib/notifications";
 import {
   listKnowledgeBases,
   type KnowledgeBaseSummary,
-} from "@/features/knowledge/api/catalog";
+} from "@/features/knowledge/api/list";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import type { SelectedRecord } from "@/lib/notebook-selection-types";
 import type { SpaceMemoryFile } from "@/lib/space-items";

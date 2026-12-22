@@ -35,6 +35,13 @@ from deeptutor.core.assessment import (
     QUESTION_ORIGIN_TYPES,
 )
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.practice.answers import (
+    entry_options,
+    picked_options,
+    right_options,
+    split_tutor_note,
+)
+from deeptutor.services.practice.storage import initialize_practice, set_paused
 from deeptutor.services.session.protocol import (
     SUBMISSION_ACCESS_FIELD,
     SUBMISSION_ASSISTANT_FIELD,
@@ -608,8 +615,6 @@ class SQLiteSessionStore:
             self._migrate_assessment_attempt_origins(conn)
             self._migrate_assessment_attempt_link_state(conn)
             self._migrate_turn_runtime_columns(conn)
-            from deeptutor.services.practice.storage import initialize_practice
-
             initialize_practice(conn)
             conn.commit()
 
@@ -4255,6 +4260,15 @@ class SQLiteSessionStore:
         else:
             result = "correct" if is_correct else "incorrect"
         assessment_type = (row["assessment_type"] or "") if "assessment_type" in keys else ""
+        # Which options the two answers name is read here once, for the card and
+        # for practice: "A,C", "A、C", "AC", the option's text, "我选 B".
+        readable = {
+            "question_type": row["question_type"],
+            "options": entry_options({"options_json": row["options_json"]}),
+            "correct_answer": row["correct_answer"],
+            "user_answer": row["user_answer"],
+        }
+        texts = split_tutor_note({key: row[key] for key in keys})
         return {
             "id": int(row["id"]),
             "session_id": (row["session_id"] or "") if "session_id" in keys else "",
@@ -4267,13 +4281,15 @@ class SQLiteSessionStore:
             else (row["session_id"] or ""),
             "turn_id": (row["turn_id"] or "") if "turn_id" in keys else "",
             "question_id": row["question_id"] or "",
-            "question": row["question"],
+            "question": texts["question"],
             "question_type": row["question_type"] or "",
-            "options": _json_loads(row["options_json"], {}),
+            "options": readable["options"],
             "correct_answer": row["correct_answer"] or "",
-            "explanation": row["explanation"] or "",
+            "right_options": right_options(readable),
+            "explanation": texts["explanation"],
             "difficulty": row["difficulty"] or "",
-            "user_answer": row["user_answer"] or "",
+            "user_answer": texts["user_answer"],
+            "picked_options": picked_options(readable),
             "user_answer_images": images,
             "is_correct": is_correct,
             "source": (row["source"] or "deep_question") if "source" in keys else "deep_question",
@@ -4754,7 +4770,10 @@ class SQLiteSessionStore:
         fields = {k: v for k, v in updates.items() if k in allowed}
         if not fields:
             return False
-        fields["updated_at"] = time.time()
+        if "user_answer" in fields or "is_correct" in fields:
+            # The first review counts from the answer. A bookmark, a follow-up
+            # chat or a note about the answer must not move it.
+            fields["updated_at"] = time.time()
         if "bookmarked" in fields:
             fields["bookmarked"] = 1 if fields["bookmarked"] else 0
         if "is_correct" in fields:
@@ -4768,6 +4787,8 @@ class SQLiteSessionStore:
                 f"UPDATE notebook_entries SET {set_clause} WHERE id = ?",  # nosec B608
                 tuple(values),
             )
+            if "resolved" in fields:
+                set_paused(conn, entry_id, bool(fields["resolved"]))
             conn.commit()
         return cur.rowcount > 0
 

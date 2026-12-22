@@ -2,12 +2,14 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import SpaceQuestionsPage from "@/app/(utility)/space/questions/page";
 import PracticeRoutePage from "@/app/(workspace)/learning/practice/page";
+import { ReviewHome } from "@/components/learning/practice/ReviewHome";
 import { initI18n } from "@/i18n/init";
 import * as api from "@/lib/practice-api";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("course=course-a&workspace=work-a&view=mistakes"),
+  usePathname: () => "/learning/practice",
   useRouter: () => ({ replace }),
 }));
 vi.mock("@/components/space/question-bank", () => ({
@@ -24,6 +26,7 @@ vi.mock("@/components/space/question-bank", () => ({
     </div>
   ),
 }));
+vi.mock("@/hooks/useChatWorkspaces", () => ({ useChatWorkspaces: () => ({ workspaces: [] }) }));
 vi.mock("@/lib/practice-api", async original => ({
   ...(await original<typeof api>()),
   getPracticeSummary: vi.fn(),
@@ -45,6 +48,7 @@ beforeEach(() => {
     mistakes: 42,
     due: 38,
     overdue: 38,
+    paused: 0,
     reviewed_today: 4,
     next_due_at: null,
     day_end: 100,
@@ -106,6 +110,23 @@ it("retains analytics, daily review and collections in Personalized Learning", a
   );
 });
 
+it("counts resolved questions apart from the reviews that are still to come", async () => {
+  vi.mocked(api.getPracticeSummary).mockResolvedValue({
+    total: 67,
+    mistakes: 42,
+    due: 38,
+    overdue: 38,
+    paused: 5,
+    reviewed_today: 4,
+    next_due_at: null,
+    day_end: 100,
+    timezone: "UTC",
+  });
+  render(<ReviewHome />);
+  const later = await screen.findByText("Scheduled for later");
+  expect(later.parentElement).toHaveTextContent("24");
+  expect(screen.getByText("Resolved").parentElement).toHaveTextContent("5");
+});
 
 it("starts manual practice from the collection and returns to the same course and mistakes view", async () => {
   vi.mocked(api.getPracticeQuestion).mockResolvedValue({

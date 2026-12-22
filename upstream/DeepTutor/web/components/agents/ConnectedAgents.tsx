@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -76,15 +77,14 @@ export default function ConnectedAgents() {
 
   const handleDisconnect = useCallback(
     async (name: string) => {
-      if (
-        !window.confirm(
-          tr({
-            zh: `断开“${name}”的连接？这只会移除连接，不会更改本地智能体。`,
-            en: `Disconnect “${name}”? This only removes the connection; your local agent is untouched.`,
-          }),
-        )
-      )
-        return;
+      const sure = await askConfirm(
+        tr({
+          zh: `断开“${name}”的连接？这只会移除连接，不会更改本地智能体。`,
+          en: `Disconnect “${name}”? This only removes the connection; your local agent is untouched.`,
+        }),
+        tr({ zh: "断开连接", en: "Disconnect" }),
+      );
+      if (!sure) return;
       setBusyName(name);
       try {
         await disconnectSubagent(name);

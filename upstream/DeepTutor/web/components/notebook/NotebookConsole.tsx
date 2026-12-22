@@ -20,8 +20,10 @@ import {
 import { useTranslation } from "react-i18next";
 import Tooltip from "@/shared/ui/Tooltip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import NotebookNoteForm from "@/components/notebook/NotebookNoteForm";
 import NotebookRecordRow from "@/components/notebook/NotebookRecordRow";
 import { useNotebookLibrary } from "@/components/notebook/useNotebookLibrary";
+import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { attachCourseResource } from "@/lib/courses-api";
 import { notify } from "@/lib/notifications";
 import {
@@ -53,6 +55,8 @@ export interface NotebookCourseScope {
 interface NotebookConsoleProps {
   /** Notebook to open on arrival from `/notebooks/<id>`. */
   initialNotebookId?: string | null;
+  /** Record to open in it, from `/notebooks/<id>?record=<id>`. */
+  initialRecordId?: string | null;
   /** Present when arriving from a course; narrows the library to its notebooks. */
   courseScope?: NotebookCourseScope | null;
   /** Called after this console attaches something to the course, so the route can re-read it. */
@@ -61,6 +65,7 @@ interface NotebookConsoleProps {
 
 export default function NotebookConsole({
   initialNotebookId,
+  initialRecordId = null,
   courseScope = null,
   onScopeChanged,
 }: NotebookConsoleProps) {
@@ -74,7 +79,24 @@ export default function NotebookConsole({
 
   const [notebookQuery, setNotebookQuery] = useState("");
   const [recordQuery, setRecordQuery] = useState("");
-  const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
+  const [expandedRecordId, setExpandedRecordId] = useState<string | null>(
+    initialRecordId,
+  );
+  // The record to show: just written here, or the one the address names.
+  const [shownRecordId, setShownRecordId] = useState<string | null>(
+    initialRecordId,
+  );
+  const [openedRecordId, setOpenedRecordId] = useState(initialRecordId);
+  if (openedRecordId !== initialRecordId) {
+    // Another address while the page stays, such as a link in a notice.
+    setOpenedRecordId(initialRecordId);
+    if (initialRecordId) {
+      setExpandedRecordId(initialRecordId);
+      setShownRecordId(initialRecordId);
+    }
+  }
+  /** The notebook a note is being written in. */
+  const [writingIn, setWritingIn] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createPending, setCreatePending] = useState(false);
   const createPendingRef = useRef(false);
@@ -187,6 +209,14 @@ export default function NotebookConsole({
     workspaceId,
   ]);
 
+  const saveNote = async (note: { title: string; text: string }) => {
+    const recordId = await library.addNote(note);
+    setRecordQuery("");
+    setExpandedRecordId(recordId);
+    setShownRecordId(recordId);
+    notify(t("Note saved"), { tone: "success" });
+  };
+
   const beginNotebookEdit = useCallback((notebook: NotebookSummary) => {
     setMetaName(notebook.name);
     setMetaDescription(notebook.description ?? "");
@@ -246,9 +276,11 @@ export default function NotebookConsole({
 
   const openSession = useCallback(
     (sessionId: string) => {
-      router.push(`/chat/${encodeURIComponent(sessionId)}`);
+      router.push(
+        scopedUrl(`/chat/${encodeURIComponent(sessionId)}`, workspaceId),
+      );
     },
-    [router],
+    [router, workspaceId],
   );
 
   if (library.loading) {
@@ -304,7 +336,7 @@ export default function NotebookConsole({
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleCreate();
+                  if (shouldSubmitOnEnter(e)) void handleCreate();
                   if (e.key === "Escape") setCreating(false);
                 }}
                 placeholder={t("Notebook name")}
@@ -314,7 +346,7 @@ export default function NotebookConsole({
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleCreate();
+                  if (shouldSubmitOnEnter(e)) void handleCreate();
                   if (e.key === "Escape") setCreating(false);
                 }}
                 placeholder={t("Description (optional)")}
@@ -567,7 +599,9 @@ export default function NotebookConsole({
                 ? t("This notebook could not be opened")
                 : courseScope && scopedNotebooks.length === 0
                   ? t("This course has no notebook yet")
-                  : t("No notebook selected")
+                  : scopedNotebooks.length
+                    ? t("No notebook selected")
+                    : t("No notebooks yet")
             }
             detail={
               library.detailError ??
@@ -575,9 +609,23 @@ export default function NotebookConsole({
                 ? t(
                     "Make one here and it joins this course — its notes then travel with everything else in it.",
                   )
-                : t(
-                    "Pick a notebook on the left, or create one to get started.",
-                  ))
+                : scopedNotebooks.length
+                  ? t("Pick a notebook on the left, or make a new one.")
+                  : t(
+                      "A notebook keeps what you save from chats, reading and books, and what you write yourself.",
+                    ))
+            }
+            action={
+              library.detailError ? undefined : (
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)]"
+                >
+                  <Plus size={13} />
+                  {t("New notebook")}
+                </button>
+              )
             }
           />
         ) : (
@@ -603,6 +651,16 @@ export default function NotebookConsole({
                   {selected?.records.length ?? 0} {t("records")}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
+                  {selected && writingIn !== selected.id && (
+                    <button
+                      type="button"
+                      onClick={() => setWritingIn(selected.id)}
+                      className="mr-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 text-[12px] font-medium text-[var(--foreground)] transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] hover:border-[var(--primary)]/40 hover:bg-[var(--muted)]/50"
+                    >
+                      <Pencil size={12} />
+                      {t("Write a note")}
+                    </button>
+                  )}
                   <HeaderAction
                     label={t("Export as Markdown")}
                     icon={Download}
@@ -634,6 +692,14 @@ export default function NotebookConsole({
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto">
+              {selected && writingIn === selected.id && !library.detailLoading && (
+                <NotebookNoteForm
+                  key={selected.id}
+                  notebookId={selected.id}
+                  onSave={saveNote}
+                  onClose={() => setWritingIn(null)}
+                />
+              )}
               {library.detailLoading ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-[var(--muted-foreground)]" />
@@ -647,6 +713,7 @@ export default function NotebookConsole({
                       notebooks={notebooks}
                       currentNotebookId={selected!.id}
                       expanded={expandedRecordId === record.id}
+                      bringIntoView={shownRecordId === record.id}
                       onToggle={() =>
                         setExpandedRecordId(
                           expandedRecordId === record.id ? null : record.id,
@@ -659,7 +726,7 @@ export default function NotebookConsole({
                     />
                   ))}
                 </div>
-              ) : (
+              ) : writingIn === selected?.id ? null : (
                 <ConsoleNotice
                   tone="empty"
                   title={
@@ -671,8 +738,21 @@ export default function NotebookConsole({
                     recordQuery
                       ? t("Try a different word.")
                       : t(
-                          "Save something to it from a chat, research run, or Co-Writer document.",
+                          "Save something to it from a chat, a book or your reading, or write a note yourself.",
                         )
+                  }
+                  action={
+                    !recordQuery &&
+                    selected && (
+                      <button
+                        type="button"
+                        onClick={() => setWritingIn(selected.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)]"
+                      >
+                        <Pencil size={13} />
+                        {t("Write a note")}
+                      </button>
+                    )
                   }
                 />
               )}
@@ -691,12 +771,13 @@ export default function NotebookConsole({
         onCancel={() => setConfirmingDelete(false)}
       >
         <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-          {(selected?.record_count ?? 0) > 0
+          {/* An open notebook has its records; only the list has a count. */}
+          {selected?.records.length
             ? t(
                 '"{{name}}" and its {{count}} records will be deleted. This cannot be undone.',
                 {
-                  name: selected?.name ?? "",
-                  count: selected?.record_count ?? 0,
+                  name: selected.name,
+                  count: selected.records.length,
                 },
               )
             : t('"{{name}}" will be deleted.', { name: selected?.name ?? "" })}

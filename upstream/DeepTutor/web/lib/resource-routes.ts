@@ -32,6 +32,11 @@ export function notebookRoute(
   return `${pathname}?course=${segment(courseId)}`;
 }
 
+/** One record of a notebook, opened and in view. */
+export function notebookRecordRoute(notebookId: string, recordId: string): string {
+  return `${notebookRoute(notebookId)}?record=${segment(recordId)}`;
+}
+
 export function knowledgeBaseRoute(name?: string | null): string {
   return name?.trim()
     ? `/knowledge-bases/${segment(name)}`
