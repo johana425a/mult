@@ -5837,5 +5837,11 @@
   "Visual quality review": "检查画面",
   "Visualization analysis": "分析图示",
   "Let's start the next module.": "开始下一模块。",
-  "Let's go over my weak points in this module, starting with a question.": "回顾一下这个模块里我容易错的地方，先出一道题。"
+  "Let's go over my weak points in this module, starting with a question.": "回顾一下这个模块里我容易错的地方，先出一道题。",
+  "Move chapter up": "上移这一章",
+  "Move chapter down": "下移这一章",
+  "Remove chapter": "删除这一章",
+  "Chapter title": "章节标题",
+  "Chapter summary": "本章概要",
+  "Historical account": "历史脉络"
 }

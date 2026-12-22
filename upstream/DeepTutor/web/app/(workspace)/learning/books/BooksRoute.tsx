@@ -12,7 +12,7 @@ import { bookRoute } from "@/lib/learning-routes";
 import { useTranslation } from 'react-i18next'
 
 import { BookApiError, bookApi, type BookWsEvent } from '@/lib/book-api'
-import { bookHealthKey } from '@/lib/book-activity'
+import { bookHealthKey, isWritten } from '@/lib/book-activity'
 import { bookErrorMessage } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
 import type {
@@ -677,7 +677,7 @@ function BookPageInner() {
       if (
         canEditBook &&
         detail.book.status !== 'paused' &&
-        page.status !== 'ready' &&
+        !isWritten(page) &&
         page.status !== 'generating'
       ) {
         void compilePage(pageId)

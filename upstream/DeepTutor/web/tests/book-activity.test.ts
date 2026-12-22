@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { bookHealthKey, buildBookActivity, formatElapsed } from "../lib/book-activity";
+import { bookHealthKey, buildBookActivity, formatElapsed, isWritten } from "../lib/book-activity";
 import {
   emptyBookProgress,
   reduceBookEvent,
@@ -260,4 +260,11 @@ test("the book's health is read again after one chapter is written again", () =>
   const after = { book: book(), pages: [page({ updated_at: 1_700_000_200 })] };
   assert.equal(bookHealthKey(null), undefined);
   assert.notEqual(bookHealthKey(before), bookHealthKey(after));
+});
+
+test("opening a chapter only writes what has not been written yet", () => {
+  assert.deepEqual(
+    (["pending", "error", "partial", "ready"] as const).map((status) => isWritten({ status })),
+    [false, false, true, true],
+  );
 });

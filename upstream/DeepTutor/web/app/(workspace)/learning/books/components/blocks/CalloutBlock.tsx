@@ -60,7 +60,11 @@ export default function CalloutBlock({ block }: CalloutBlockProps) {
         >
           {label}
         </div>
-        <MarkdownRenderer content={body} variant="compact" className="text-[14.5px] leading-relaxed" />
+        <MarkdownRenderer
+          content={body}
+          variant="compact"
+          className="text-[14.5px] leading-relaxed [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
+        />
       </div>
     </aside>
   );

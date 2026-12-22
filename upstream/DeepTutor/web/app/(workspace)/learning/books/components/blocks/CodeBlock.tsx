@@ -17,7 +17,11 @@ export default function CodeBlock({ block }: CodeBlockProps) {
       <MarkdownRenderer content={fenced} variant="default" />
       {explanation && (
         <div className="mt-2 text-xs text-[var(--muted-foreground)]">
-          <MarkdownRenderer content={explanation} variant="compact" />
+          <MarkdownRenderer
+            content={explanation}
+            variant="compact"
+            className="font-sans text-xs [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
+          />
         </div>
       )}
     </div>

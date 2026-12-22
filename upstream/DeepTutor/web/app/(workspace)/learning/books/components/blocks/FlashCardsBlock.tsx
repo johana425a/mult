@@ -49,13 +49,13 @@ export default function FlashCardsBlock({ block }: FlashCardsBlockProps) {
           <MarkdownRenderer
             content={(showBack ? card.back : card.front) || ""}
             variant="compact"
-            className="text-base font-medium text-[var(--foreground)]"
+            className="font-sans text-base font-medium text-[var(--foreground)] [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
           />
           {!showBack && card.hint && (
             <MarkdownRenderer
               content={`${t("Hint")}: ${card.hint}`}
               variant="compact"
-              className="text-xs italic text-[var(--muted-foreground)]"
+              className="font-sans text-xs italic text-[var(--muted-foreground)] [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
             />
           )}
         </div>

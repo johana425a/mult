@@ -728,7 +728,7 @@ export default function PageReader({
 
       {(previousPage || nextPage) && onNavigate && (
         <footer className="border-t border-[var(--border)] bg-[var(--card)]/60 px-8 py-2.5">
-          <div className="mx-auto flex w-full max-w-[78ch] items-center justify-between gap-3">
+          <div className="mx-auto flex w-full max-w-[78ch] items-center justify-between gap-3 pr-10">
             <NavButton
               page={previousPage}
               direction="previous"

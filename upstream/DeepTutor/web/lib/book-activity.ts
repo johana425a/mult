@@ -388,7 +388,7 @@ export function buildBookActivity({
   const status = book?.status;
   const chapters = chapterRows(pages, progress, t);
   const written = pages.filter(
-    (page) => page.content_type !== "overview" && (page.status === "ready" || page.status === "partial"),
+    (page) => page.content_type !== "overview" && isWritten(page),
   ).length;
   const chaptersTotal = chapters.length;
 
@@ -468,6 +468,15 @@ export function buildBookActivity({
     chaptersTotal,
     empty: !chaptersTotal && !book?.proposal && progress.startedAt === 0,
   };
+}
+
+/**
+ * Whether a chapter can be read. One with a failed part is written too: that
+ * part has its own retry button, and opening the chapter must not spend the
+ * reader's model on it again each time.
+ */
+export function isWritten(page: Pick<Page, "status">): boolean {
+  return page.status === "ready" || page.status === "partial";
 }
 
 /**
