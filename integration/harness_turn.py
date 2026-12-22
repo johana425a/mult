@@ -816,10 +816,21 @@ def _learner_requirements(pipeline):
 MAX_SUMMARY_CHARS = 24000  # as SEED_CHARS in harness/execution_tasks.mjs
 
 
-def _history_summary(messages):
-    """The store's summary of the turns that no longer fit into the history."""
-    return '\n\n'.join(message['content'] for message in messages
-                       if message.get('role') == 'system' and message.get('content') and '_context_snapshot' not in message)
+def _visible_conversation(context, messages):
+    """The conversation as the learner saw it, and the store's summary of what came before it.
+
+    A lesson of the earlier teaching loop replays its tool calls. They are
+    nothing that a Host session can continue, and without them such a history
+    holds no word of the lesson. All of it is passed on: the Host picks what
+    fits and tells the model that there is more.
+    """
+    rows = [row for row in getattr(context, 'conversation_history', None) or [] if row.get('content')]
+    if not rows:
+        rows = [row for row in messages if row.get('content') and '_context_snapshot' not in row]
+    summary = '\n\n'.join(row['content'] for row in rows if row.get('role') == 'system')
+    if summary and not summary.startswith('[Conversation summary]'):
+        summary = '[Conversation summary]\n' + summary
+    return [row for row in rows if row.get('role') in {'user', 'assistant'}], summary
 
 
 def _runtime_context(messages):
@@ -1159,15 +1170,14 @@ async def run_pipeline(pipeline, context, stream):
     # A continued Host session holds the whole conversation, so only a session
     # that has to start anew needs the summary: the Host adds it to the seed.
     # Conversations without a branch are never seeded, so theirs comes inline.
-    summary = _history_summary(messages[1:-1])
+    conversation, summary = _visible_conversation(context, messages[1:-1])
     inline = summary if context.metadata.get('_harness_history_branch') is None else ''
     if inline:
         if len(inline) > MAX_SUMMARY_CHARS:
             inline = (inline[:MAX_SUMMARY_CHARS] + f'\n[... {len(inline) - MAX_SUMMARY_CHARS} characters left out here; '
                       'read_surface_context with section=context has all of it ...]')
         runtime_context = '\n\n'.join(filter(None, [inline, runtime_context]))
-    history = [{'role': m['role'], 'content': textual(m)} for m in messages[1:-1]
-               if m.get('role') in {'user', 'assistant'} and '_context_snapshot' not in m]
+    history = [{'role': m['role'], 'content': textual(m)} for m in conversation]
     current_messages = [{**m, 'content': textual(m, current=True)} for m in messages[-1:]]
     owner = get_current_user().id
     ref = uuid.uuid4().hex

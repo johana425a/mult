@@ -1827,6 +1827,50 @@ class RestartTests(JourneyCase):
                     f"{intro}\n\n[Asked the learner on a question card, which was closed without an "
                     "answer]\n- A/B? (A / B)").strip()}], expand_message_context(asked))
 
+    async def test_what_a_lesson_said_on_its_cards_stays_in_the_conversation(self):
+        from deeptutor.core.stream import StreamEvent, StreamEventType
+        from deeptutor.services.session.context_builder import (
+            expand_message_context, format_messages_as_transcript)
+
+        def cards(*shown, text=""):
+            async def step(context, bus):
+                if text:
+                    await bus.content(text, source="chat")
+                for key, card in shown:
+                    await bus.emit(StreamEvent(
+                        type=StreamEventType.TOOL_RESULT, source="chat", content="posted",
+                        metadata={"tool": "mastery_quiz", "tool_metadata": {key: card}}))
+            return step
+
+        question = ("mastery_question", {
+            "question_id": "q1", "teaching_text": "膜由两层磷脂组成。", "prompt": "膜的骨架是什么？",
+            "options": [{"label": "A", "body": "磷脂双分子层"}, {"label": "B", "body": "纤维素"}]})
+        shown = "[Shown to the learner on a card]\n膜由两层磷脂组成。\n膜的骨架是什么？\nA. 磷脂双分子层\nB. 纤维素"
+        grade = ("mastery_grade", {"question_id": "q1", "is_correct": False, "correct_label": "A",
+                                   "correct_body": "磷脂双分子层", "explanation": "纤维素在细胞壁里。"})
+        retold = ("mastery_explain", {"kind": "reteach", "prompt": "细胞壁不是膜。", "options": ["甲", "乙"]})
+        graded = ("[The learner's answer was graded: wrong]\nReference answer: A 磷脂双分子层\n纤维素在细胞壁里。"
+                  "\n\n[Shown to the learner on a card]\n细胞壁不是膜。\n甲\n乙")
+        for steps, expected in (
+            # Posted twice, it was still one card.
+            ((question, question), shown),
+            ((grade, retold), graded),
+        ):
+            self.cap.script(cards(*steps))
+            turn = await self.app.send("继续")
+            await self.app.settle(turn["id"])
+            row = (await self.app.store.get_messages_for_context("s"))[-1]
+            self.assertEqual("", row["content"])
+            self.assertEqual([{"role": "assistant", "content": expected}], expand_message_context(row))
+            # A summary of the lesson is written from the same text.
+            self.assertIn(expected, format_messages_as_transcript([row]))
+        # What the message says itself is not said twice.
+        self.cap.script(cards(question, text="膜由两层磷脂组成。膜的骨架是什么？"))
+        await self.app.settle((await self.app.send("继续"))["id"])
+        row = (await self.app.store.get_messages_for_context("s"))[-1]
+        self.assertEqual("膜由两层磷脂组成。膜的骨架是什么？\n\n[Shown to the learner on a card]\n"
+                         "A. 磷脂双分子层\nB. 纤维素", expand_message_context(row)[0]["content"])
+
     async def test_a_question_that_nobody_can_answer_any_more_ends_its_turn_as_before(self):
         # Stopped by the learner; an approval, which only its own command may
         # take; a request that an ordinary message would not go on with.

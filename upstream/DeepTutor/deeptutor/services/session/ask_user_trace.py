@@ -1,4 +1,4 @@
-"""Recover ``ask_user`` exchanges from persisted assistant rows.
+"""Recover what a card said from persisted assistant rows.
 
 Card replies resume the same backend turn, so they are stored in the assistant
 message's event trace rather than as standalone user messages. Rehydrate them
@@ -8,6 +8,10 @@ the same questions again.
 A question that its turn never got an answer to is kept as well (ADR 0049):
 the learner's next message may be that answer, which says nothing without the
 question.
+
+A lesson is told on cards as well. The text of such a message is often empty,
+so without its cards a later turn would know neither what was taught nor what
+was asked (ADR 0072).
 """
 
 from __future__ import annotations
@@ -19,8 +23,19 @@ from deeptutor.tools.host_permission import is_reserved_question_id
 
 #: Raw-text probe run before parsing a stored trace. An assistant row can hold
 #: a thousand streamed content deltas, and only the rare row that paused on
-#: ``ask_user`` is worth the JSON parse.
-_CARD_MARKER = '"ask_user'
+#: a card is worth the JSON parse.
+_LESSON_CARD_KEYS = ("mastery_question", "mastery_explain", "mastery_grade")
+_CARD_MARKERS = ('"ask_user', *(f'"{key}"' for key in _LESSON_CARD_KEYS))
+#: The same for a trace in ``turn_events``, as a condition on its metadata.
+CARD_EVENT_SQL = " OR ".join(
+    f"json_extract(metadata_json, '$.{path}') IS NOT NULL"
+    for path in (
+        "ask_user",
+        "ask_user_resolved",
+        "tool_metadata.ask_user",
+        *(f"tool_metadata.{key}" for key in _LESSON_CARD_KEYS),
+    )
+)
 
 
 def _ask_user_payload(metadata: dict[str, Any]) -> dict[str, Any] | None:
@@ -31,32 +46,41 @@ def _ask_user_payload(metadata: dict[str, Any]) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _is_ask_user_event(event: dict[str, Any]) -> bool:
+def _lesson_card(event: dict[str, Any], key: str) -> dict[str, Any] | None:
+    metadata = event.get("metadata")
+    tool_metadata = metadata.get("tool_metadata") if isinstance(metadata, dict) else None
+    card = tool_metadata.get(key) if isinstance(tool_metadata, dict) else None
+    return card if isinstance(card, dict) and event.get("type") == "tool_result" else None
+
+
+def _is_card_event(event: dict[str, Any]) -> bool:
     metadata = event.get("metadata")
     if not isinstance(metadata, dict):
         return False
-    if metadata.get("ask_user_resolved"):
+    if metadata.get("ask_user_resolved") or any(
+        _lesson_card(event, key) for key in _LESSON_CARD_KEYS
+    ):
         return True
     return event.get("type") == "tool_result" and _ask_user_payload(metadata) is not None
 
 
-def filter_ask_user_events(events: Any) -> list[dict[str, Any]]:
-    """Keep only the ask_user exchanges of an already-parsed event trace.
+def filter_card_events(events: Any) -> list[dict[str, Any]]:
+    """Keep only the cards and their answers of an already-parsed event trace.
 
     Context building never needs the streamed deltas, so the caller keeps only
     these events instead of holding a full trace per message in memory.
     """
     if not isinstance(events, list):
         return []
-    return [event for event in events if isinstance(event, dict) and _is_ask_user_event(event)]
+    return [event for event in events if isinstance(event, dict) and _is_card_event(event)]
 
 
-def select_ask_user_events(raw_events: str | None) -> list[dict[str, Any]]:
-    """Filter a stored ``events_json`` blob down to its ask_user exchanges."""
-    if not raw_events or _CARD_MARKER not in raw_events:
+def select_card_events(raw_events: str | None) -> list[dict[str, Any]]:
+    """Filter a stored ``events_json`` blob down to its cards."""
+    if not raw_events or not any(marker in raw_events for marker in _CARD_MARKERS):
         return []
     try:
-        return filter_ask_user_events(json.loads(raw_events))
+        return filter_card_events(json.loads(raw_events))
     except (TypeError, ValueError):
         return []
 
@@ -168,10 +192,66 @@ def extract_unanswered_question(message: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _said(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _grade_line(grade: dict[str, Any]) -> str:
+    verdict = "right" if grade.get("is_correct") else _said(grade.get("result")) or "wrong"
+    answer = " ".join(filter(None, map(_said, (grade.get("correct_label"), grade.get("correct_body")))))
+    return "\n".join(filter(None, (
+        f"[The learner's answer was graded: {verdict}]",
+        f"Reference answer: {answer}" if answer else "",
+        _said(grade.get("explanation")),
+    )))
+
+
+def _card_lines(card: dict[str, Any]) -> list[str]:
+    feedback = card.get("feedback")
+    lines = [
+        _said(feedback.get("summary")) if isinstance(feedback, dict) else "",
+        _said(card.get("teaching_text")),
+        _said(card.get("prompt")),
+    ]
+    for option in card.get("options") or []:
+        if isinstance(option, dict):
+            lines.append(". ".join(filter(None, map(_said, (option.get("label"), option.get("body"))))))
+        else:
+            lines.append(_said(option))
+    return [line for line in lines if line]
+
+
+def extract_lesson_cards(message: dict[str, Any]) -> str:
+    """The grade, lesson and question that a message showed on its cards.
+
+    Text that the message says itself is not repeated, and neither is a card
+    that was posted twice.
+    """
+    content = str(message.get("content") or "")
+    parts: list[str] = []
+    for event in message.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        for key in _LESSON_CARD_KEYS:
+            card = _lesson_card(event, key)
+            if card is None:
+                continue
+            if key == "mastery_grade":
+                text = _grade_line(card)
+            else:
+                lines = [line for line in _card_lines(card) if line not in content]
+                text = "\n".join(["[Shown to the learner on a card]", *lines]) if lines else ""
+            if text and text not in parts:
+                parts.append(text)
+    return "\n\n".join(parts)
+
+
 __all__ = [
+    "CARD_EVENT_SQL",
     "extract_ask_user_clarification_blocks",
+    "extract_lesson_cards",
     "extract_unanswered_question",
-    "filter_ask_user_events",
+    "filter_card_events",
     "open_question",
-    "select_ask_user_events",
+    "select_card_events",
 ]

@@ -20,6 +20,7 @@ package initialisers) are replaced, and every replacement is removed again in
 """
 from __future__ import annotations
 
+import json
 import ast
 import asyncio
 from contextlib import ExitStack
@@ -1214,6 +1215,25 @@ class MasteryJourneys(JourneyCase):
 
         pipeline._dispatch_tool_calls = dispatch
         return pipeline
+
+    async def test_a_new_session_starts_from_the_lesson_that_the_learner_saw(self):
+        # The earlier teaching loop left its tool calls behind. They hold no
+        # word that the Host could use, so the visible conversation counts.
+        async def answer(kw):
+            await say(kw, 's1', 'Two layers.')
+            return task('t1', 'Two layers.')
+
+        context = make_context('en', mastery=True)
+        context.runtime.model_history = [{'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'c1'}]},
+                                         {'role': 'tool', 'tool_call_id': 'c1', 'content': 'posted'}]
+        lesson = {'role': 'assistant', 'content': '[Shown to the learner on a card]\n' + 'A membrane has two layers. ' * 1200}
+        context.conversation_history = [{'role': 'system', 'content': 'Began with cells.'},
+                                        {'role': 'user', 'content': 'Teach me membranes.'}, lesson]
+        await self.run_turn(Host(answer), self.mastery_pipeline(), context)
+        interaction = self.host.calls[0]['interaction']
+        self.assertEqual([{'role': 'user', 'content': 'Teach me membranes.'}, lesson], json.loads(interaction['history']))
+        self.assertIn('[Conversation summary]\nBegan with cells.',
+                      interaction['history_summary'] or interaction['runtime_context'])
 
     async def test_posted_card_suppresses_surrounding_prose(self):
         pipeline = self.mastery_pipeline(dispatch_meta={'mastery_quiz': {'mastery_quiz': {'id': 'card-1'}}})

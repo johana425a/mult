@@ -46,7 +46,7 @@ from deeptutor.services.session.protocol import (
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
 from . import replaced_answer
-from .ask_user_trace import select_ask_user_events
+from .ask_user_trace import CARD_EVENT_SQL, select_card_events
 from .event_preview import (
     CARD_LIST_METADATA_KEYS,
     CARD_METADATA_KEYS,
@@ -2902,19 +2902,14 @@ class SQLiteSessionStore:
             **_trace_bounds(min(stamps, default=None), max(stamps, default=None)),
         }
 
-    def _ask_user_events_sync(
+    def _card_events_sync(
         self, conn: sqlite3.Connection, turn_id: str, session_id: str
     ) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """
+            f"""
             SELECT turn_id, seq, type, source, stage, content, metadata_json, timestamp
             FROM turn_events
-            WHERE turn_id = ?
-              AND (
-                json_extract(metadata_json, '$.ask_user') IS NOT NULL
-                OR json_extract(metadata_json, '$.ask_user_resolved') IS NOT NULL
-                OR json_extract(metadata_json, '$.tool_metadata.ask_user') IS NOT NULL
-              )
+            WHERE turn_id = ? AND ({CARD_EVENT_SQL})
             ORDER BY seq DESC
             LIMIT ?
             """,
@@ -3133,9 +3128,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }
@@ -3166,9 +3161,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }

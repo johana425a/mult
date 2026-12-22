@@ -20,6 +20,7 @@ from deeptutor.services.prompt.language import language_label
 
 from .ask_user_trace import (
     extract_ask_user_clarification_blocks,
+    extract_lesson_cards,
     extract_unanswered_question,
 )
 from .model_history import history_groups, model_turn, replay_history
@@ -123,7 +124,11 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     role = str(message.get("role", "user"))
     content = str(message.get("content", "") or "")
     blocks = extract_ask_user_clarification_blocks(message)
-    asked = extract_unanswered_question(message) if role == "assistant" else ""
+    asked = ""
+    if role == "assistant":
+        asked = "\n\n".join(
+            filter(None, (extract_lesson_cards(message), extract_unanswered_question(message)))
+        )
     if role != "assistant" or not (blocks or asked):
         return [{"role": role, "content": content}] if content.strip() else []
 

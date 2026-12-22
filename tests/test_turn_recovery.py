@@ -1109,10 +1109,17 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             (_HTTPError("maximum context length is 8192 tokens", 400), "model_context_exceeded", recovery.REJECTED, ""),
             (_HTTPError("bad tool", 400), "model_request_rejected", recovery.REJECTED, ""),
             (_HTTPError("Bad gateway", 502), "model_connection_interrupted", recovery.TRANSIENT, ""),
+            (_HTTPError("web server is returning an unknown error", 520), "model_connection_interrupted", recovery.TRANSIENT, ""),
+            # The provider answered and says that it is busy; the network is fine.
+            (_HTTPError("Service Unavailable", 503), "model_overloaded", recovery.TRANSIENT, ""),
+            (_HTTPError("overloaded_error", 529), "model_overloaded", recovery.TRANSIENT, ""),
+            (RuntimeError("The server is overloaded"), "model_overloaded", recovery.TRANSIENT, ""),
         ):
             with self.subTest(error=error):
                 details = self.failures.failure_details(error)
                 self.assertEqual(details["code"], code)
+                if code in ("model_overloaded", "model_connection_interrupted"):
+                    self.assertTrue(details["retryable"])
                 if kind:
                     self.assertEqual(recovery.classify_failure(text=details["message"], code="PI_AI_ERROR"), kind)
                 self.assertEqual(recovery.cause_of(code="PI_AI_ERROR", text=details["message"]), cause)
