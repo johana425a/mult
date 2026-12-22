@@ -172,13 +172,17 @@ def _resume_command(text):
     return text.strip().lower().rstrip('.。!！?？ 　') in _RESUME_PHRASES
 
 
-def _verify_recovery(task, selection, expected_model):
+def _model_changed(task, selection, expected_model):
     previous = task.get('llm_selection') or {}
     resolved = task.get('resolved_model') or {}
-    if (selection and previous and any(selection.get(key) != previous.get(key)
+    return bool(selection and previous and any(selection.get(key) != previous.get(key)
             for key in ('profile_id', 'model_id'))
             or expected_model and resolved.get('configuration_revision')
-            and expected_model.get('configuration_revision') != resolved['configuration_revision']):
+            and expected_model.get('configuration_revision') != resolved['configuration_revision'])
+
+
+def _verify_recovery(task, selection, expected_model):
+    if _model_changed(task, selection, expected_model):
         raise HarnessError('model_configuration_changed',
             'The unfinished task uses a different model or account. Select its original model to resume it.')
 
@@ -396,7 +400,14 @@ class ExecutionClient:
                         candidate = None
                 # A failed task is resumable too: its session keeps every tool
                 # result, so Continue finishes it instead of starting over.
-                if candidate and candidate.get('status') in {'queued', 'running', 'awaiting_input', 'interrupted', 'failed'}:
+                # A task never changes its model. After a used-up quota or a
+                # refused key the learner picks another model or corrects the
+                # settings, and Continue must work then too: it starts a task
+                # of its own, which reads the conversation up to the break.
+                status = candidate.get('status') if candidate else None
+                if status in {'interrupted', 'failed'} and _model_changed(candidate, llm_selection, expected_model):
+                    status = None
+                if status in {'queued', 'running', 'awaiting_input', 'interrupted', 'failed'}:
                     _verify_recovery(candidate, llm_selection, expected_model)
                     recovery = candidate
             admission_key = recovery['task_key'] if recovery else task_key
