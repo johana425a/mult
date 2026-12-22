@@ -1386,7 +1386,7 @@ class AgenticLoopPipeline:
                 requested=len(tool_calls),
                 limit=call_limit,
             )
-        return await dispatch_tool_calls(
+        dispatch = await dispatch_tool_calls(
             tool_calls=tool_calls,
             context=context,
             stream=stream,
@@ -1410,6 +1410,19 @@ class AgenticLoopPipeline:
             trace_id_prefix=f"{self.event_source}-loop",
             max_tool_calls=call_limit,
         )
+        for capability in self._active_loop_capabilities(context):
+            hook = getattr(capability, "after_tools", None)
+            if not callable(hook):
+                continue
+            try:
+                hook(context, dispatch)
+            except Exception:
+                logger.warning(
+                    "after_tools failed for capability %s",
+                    getattr(capability, "name", "?"),
+                    exc_info=True,
+                )
+        return dispatch
 
     async def _notify_pause_hooks(
         self,

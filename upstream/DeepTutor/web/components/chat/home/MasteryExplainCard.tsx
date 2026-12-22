@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
@@ -528,16 +529,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
 
-      {sourceFooter ? (
-        <details className="mt-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <summary className="cursor-pointer select-none">
-            {t("Source notes ({{count}})", {
-              count: sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
-            })}
-          </summary>
-          <div className="mt-1 whitespace-pre-line">{sourceFooter}</div>
-        </details>
-      ) : null}
+      {sourceFooter ? <LessonSources note={sourceFooter} className="mt-2" /> : null}
 
       {!readOnly && !(replaced && !progress) ? (
         <>

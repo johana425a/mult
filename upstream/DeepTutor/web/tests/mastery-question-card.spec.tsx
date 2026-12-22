@@ -57,6 +57,17 @@ describe("MasteryQuestionCard", () => {
     rerender(<MasteryQuestionCard {...props} question={{ ...ask, teachingAfter: false }} grade={null} />);
     expect(screen.getByText(lesson)).toBeInTheDocument();
   });
+  it("lists the passages of a lesson, and says plainly when there are none", () => {
+    const props = { grade: null, answered: false, submittedAnswer: "", onSubmit: () => true };
+    const lesson = { teachingText: "Precision counts false positives." };
+    const { rerender } = render(
+      <MasteryQuestionCard {...props} question={question({ ...lesson, sourceFooter: "- book.pdf · page 4\n- notes.md\n(Matched by wording.)" })} />,
+    );
+    expect(screen.getByText("Source notes (2)")).toBeInTheDocument();
+    rerender(<MasteryQuestionCard {...props} question={question({ ...lesson, sourceFooter: "No passage of your materials matches this lesson." })} />);
+    expect(screen.queryByText(/Source notes/)).toBeNull();
+    expect(screen.getByText("No passage of your materials matches this lesson.")).toBeVisible();
+  });
   it("says when a correct answer does not count", () => {
     const grade = { questionId: "q-free", isCorrect: true, learnerAnswer: "", correctLabel: "", correctBody: "", explanation: "" };
     const props = { question: question(), answered: true, submittedAnswer: "", onSubmit: () => true };

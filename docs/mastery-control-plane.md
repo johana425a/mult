@@ -194,6 +194,8 @@ P7 brief: PASS
 
 P8 injection and checks: PASS
 - brief injected in study_explain / wrong_reteach / study_restate
+- since ADR 0060: from the chosen materials first (PDF and Office included), for every step
+  that has an objective; the note on a card names only passages the tutor had this turn
 - none: explicit "NO TEXTBOOK EVIDENCE", model-supplemented
 - reteach structure check: definition/mechanism/example/confusion/exam
 - explain prose marked when sections are missing

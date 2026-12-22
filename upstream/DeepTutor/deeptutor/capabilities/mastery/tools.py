@@ -408,6 +408,12 @@ async def _remember_lesson(
         logger.debug("teaching cache write failed", exc_info=True)
 
 
+def _source_note(kwargs: dict[str, Any], lesson: str) -> str:
+    """Where a lesson comes from, written by the program (ADR 0006)."""
+    note = kwargs.get("_lesson_source_note")
+    return note(lesson) if lesson and callable(note) else ""
+
+
 def _lesson_left_out(kwargs: dict[str, Any], teaching_text: str, tool: str) -> ToolResult | None:
     """Ask once for the lesson when the learner wants one and the card has none.
 
@@ -2658,13 +2664,10 @@ class MasteryQuizTool(BaseTool):
             progress = _load_path(service, path_id)
             if progress is None:
                 return _no_built_path_result("mastery_quiz")
-        source_footer = ""
+        source_footer = _source_note(kwargs, teaching_text)
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         glossary_warnings: list[dict[str, str]] = []
         glossary_scope = ""
-        if teaching_text and workspace_root:
-            from deeptutor.learning.question_card import teaching_sources
-            _, source_footer = teaching_sources(workspace_root, teaching_text)
         if workspace_root:
             from deeptutor.learning.question_card import glossary_warnings as find_glossary_warnings
             glossary_warnings, glossary_scope = find_glossary_warnings(
@@ -3599,17 +3602,8 @@ class MasteryExplainTool(BaseTool):
             "teaching_text": teaching_text,
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
         }
-        workspace_root = str(kwargs.get("_workspace_root") or "").strip()
-        if workspace_root:
-            try:
-                from deeptutor.learning.question_card import teaching_sources
-                _, source_footer = teaching_sources(
-                    workspace_root, "\n".join([teaching_text, prompt, *focus])
-                )
-                if source_footer:
-                    payload["source_footer"] = source_footer
-            except Exception:
-                pass
+        if source_footer := _source_note(kwargs, teaching_text):
+            payload["source_footer"] = source_footer
         loop_state = kwargs.get("_mastery_loop_state")
         if isinstance(loop_state, dict):
             loop_state["review_handoff_explained"] = True
@@ -3716,14 +3710,6 @@ class MasteryReteachTool(BaseTool):
                 )
                 if control.pending_action != "reteach":
                     return _not_this_step("A correction card", control)
-        workspace_root = str(kwargs.get("_workspace_root") or "").strip()
-        source_footer = ""
-        if workspace_root:
-            try:
-                from deeptutor.learning.question_card import teaching_sources
-                _, source_footer = teaching_sources(workspace_root, text)
-            except Exception:
-                source_footer = ""
         payload = {
             "knowledge_point_id": kp_id,
             "prompt": text,
@@ -3737,9 +3723,8 @@ class MasteryReteachTool(BaseTool):
                 "nextActions": ["micro_drill", "continue"],
             },
         }
-        if source_footer:
+        if source_footer := _source_note(kwargs, text):
             payload["source_footer"] = source_footer
-        path_id = _resolve_path_id(kwargs)
         if path_id:
             service = _new_service()
 
