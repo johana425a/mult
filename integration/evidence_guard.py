@@ -74,12 +74,12 @@ _DOC = (r'(?:文件|文档|文檔|檔案|资料|資料|讲义|講義|课件|課�
 _EN_DOC = r'(?:files?|documents?|attachments?|slides?|textbook|handouts?|lecture notes|materials?|pdf|source code)'
 
 _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in (
-    (WEB, r'(?:搜索|搜尋|检索|檢索|联网|聯網|网上|網上)[^，,]{0,6}(?:结果|結果|资料|資料)[^，,]{0,4}(?:显示|顯示|表明|来看|來看)'),
+    (WEB, r'(?:联网|聯網|网上|網上)[^，,]{0,6}(?:结果|結果|资料|資料)[^，,]{0,4}(?:显示|顯示|表明|来看|來看)'),
     (WEB, r'(?:我|已|刚|剛)[^，,]{0,6}(?:联网|聯網|上网|上網|在网上|在網上)[^，,]{0,4}(?:查|搜|核)'),
-    (WEB, r'(?:根据|根據|依据|依據|按照|据)[^，,]{0,6}(?:搜索|搜尋|检索|檢索|联网|聯網|官网|官網|网上|網上)'),
+    (WEB, r'(?:根据|根據|依据|依據|按照|据)[^，,]{0,6}(?:联网|聯網|官网|官網|网上|網上)'),
     (WEB, r'\b(?:I|I\'ve|I have)\s+(?:just\s+)?(?:searched|googled|browsed)\b'),
-    (WEB, r'\b(?:according to|based on)\s+(?:the\s+|my\s+)?(?:web|online|search|internet)\b'),
-    (WEB, r'\b(?:web |online )?search results (?:show|indicate|confirm|say)'),
+    (WEB, r'\b(?:according to|based on)\s+(?:the\s+|my\s+)?(?:web|online|internet)\b'),
+    (WEB, r'\b(?:web|online) search results (?:show|indicate|confirm|say)'),
     (MATERIAL, r'(?:根据|根據|依据|依據|按照|按|据|參照|参照|对照|對照)[^，,。]{0,14}' + _DOC),
     (MATERIAL, r'(?:我|已)[^，,。]{0,5}(?:读|讀|看|查看|打开|打開|翻阅|翻閱|查阅|查閱|浏览|瀏覽)(?:了|过|過|完)[^，,。]{0,14}' + _DOC),
     (MATERIAL, r'已(?:经|經)?(?:阅读|閱讀|读取|讀取|查看|查阅|查閱|通读|通讀)'),
@@ -90,6 +90,10 @@ _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in 
     # A page or line locator reads as a checked citation.
     (MATERIAL, r'(?:》|见|見|参见|參見|出自|来源|來源|教材|课本|課本|讲义|講義|原文)[^，,。\n]{0,20}第\s*\d+\s*(?:[-–—~至到]\s*\d+\s*)?(?:页|頁|行)'),
     (MATERIAL, r'\(\s*(?:[^()\n]{0,60},\s*)?pp?\.\s*\d+(?:\s*[-–]\s*\d+)?\s*\)'),
+    # A search may also have been a local one, so any lookup supports these.
+    (ANY, r'(?:搜索|搜尋|检索|檢索)[^，,]{0,2}(?:结果|結果)[^，,]{0,4}(?:显示|顯示|表明|来看|來看)'),
+    (ANY, r'(?:根据|根據|依据|依據|按照|据)[^，,]{0,6}(?:搜索|搜尋|检索|檢索)'),
+    (ANY, r'\bsearch results (?:show|indicate|confirm|say)|\b(?:according to|based on)\s+(?:the\s+|my\s+)?search\b'),
     (ANY, r'(?:已|已经|已經|经|經|经过|經過)(?:多方|仔细|仔細|逐一|逐项|逐項|全部|交叉|我)?(?:核实|核實|查证|查證|核对|核對|求证|求證|查验|查驗)'),
     (ANY, r'我[^，,。]{0,6}(?:核实|核實|查证|查證|核对|核對|查询|查詢|验证|驗證|检索|檢索|查|搜)(?:了|过|過|到|完)'),
     (ANY, r'(?:查询|查詢|查证|查證|核实|核實|检索|檢索)(?:结果|結果)?(?:显示|顯示|表明|发现|發現|确认|確認)'),
@@ -108,23 +112,40 @@ _FENCE = re.compile(r'```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)', re.DOTALL)
 _INLINE = re.compile(r'`([^`\n]*)`')
 _QUOTE = re.compile(r'^\s*>.*$', re.MULTILINE)
 
+# A bare verb such as 搜索 is often the topic ("explain binary search"), so it
+# counts only as an instruction: after a request word, or with 一下.
+_DO = r'(?:帮我|幫我|帮忙|幫忙|麻烦|麻煩|请你?|請你?|去|再|先|^)\s*(?:先|再|去|仔细|仔細|重新)?'
+_NOT_TOPIC = r'(?!索|尋|引擎|算法|演算法|练习|練習|策略|增强|增強|系统|系統|语句|語句|优化|優化|空间|空間|树|樹)'
 _ASKS_WEB = re.compile(
     r'(?:联网|聯網|上网|上網|网上|網上)[^，,。]{0,6}(?:查|搜|找|核)|'
-    r'(?:搜索|搜尋|搜一下|搜一搜|搜搜)|'
     r'\b(?:search|check|look)\b[^.?!\n]{0,20}\b(?:web|online|internet)\b|\bgoogle (?:it|this|that|for)\b',
-    re.IGNORECASE)
+    re.IGNORECASE | re.MULTILINE)
+_FILE_NAME = r'\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json)\b'
 _ASKS_MATERIAL = re.compile(
     r'(?:阅读|閱讀|读|讀|打开|打開|查看|看看|看下|看一下|根据|根據|依据|依據|按照|结合|結合|参考|參考|总结|總結)'
-    r'[^，,。？?]{0,16}(?:' + _DOC + r'|\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json)\b)|'
+    r'[^，,。？?]{0,16}(?:' + _DOC + r'|' + _FILE_NAME + r')|'
     r'\b(?:read|open|check|summari[sz]e|according to|based on)\b[^.?!\n]{0,40}'
-    r'(?:\b' + _EN_DOC + r'\b|\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json)\b)',
+    r'(?:\b' + _EN_DOC + r'\b|' + _FILE_NAME + r')',
     re.IGNORECASE)
 _ASKS_ANY = re.compile(
-    r'(?:查一下|查一查|查查|查询|查詢|查证|查證|核实|核實|检索|檢索|求证|求證)|'
-    r'\b(?:look (?:it|this|that) up|verify|fact-?check)\b', re.IGNORECASE)
-# The request is about text the learner already gave, or asks to learn a word.
-_ASKS_NOT_A_LOOKUP = re.compile(r'错别字|錯別字|语法|語法|拼写|拼寫|病句|什么是|什麼是|是什么意思|是什麼意思|怎么写|怎麼寫|'
-                                r'\b(?:grammar|spelling|typos?|what (?:is|does)|how (?:do|to|can))\b', re.IGNORECASE)
+    r'(?:查|查询|查詢|查证|查證|核实|核實|检索|檢索|求证|求證)一下|查一查|查查|搜(?:索|尋)?一[下搜]|搜搜|'
+    + _DO + r'搜(?:索|尋)?' + _NOT_TOPIC + r'|'
+    + _DO + r'(?:查询|查詢|查证|查證|核实|核實|检索|檢索|求证|求證)' + _NOT_TOPIC + r'|'
+    r'\b(?:look (?:it|this|that) up|fact-?check)\b|(?:^|\b(?:please|and|then|to)\s+)verify\b',
+    re.IGNORECASE | re.MULTILINE)
+# "Do not search, just answer" asks for the opposite.
+_ASKS_NO_LOOKUP = re.compile(
+    r'(?:不要|不用|不必|无需|無需|不需要|别|別)[^，,。]{0,6}(?:查|搜|检索|檢索|联网|聯網|上网|上網|读|讀|打开|打開|看)|'
+    r'\b(?:do not|don\'t|without|no need to)\b[^.?!\n]{0,20}\b(?:search|look|brows|read|open|check|verify)', re.IGNORECASE)
+# Proofreading works on text the learner already gave.
+_PROOFREADS = re.compile(r'错别字|錯別字|语法|語法|拼写|拼寫|病句|\b(?:grammar|spelling|typos?)\b', re.IGNORECASE)
+# "Write a script that reads a CSV file" and "how do I open a file" need no file.
+_ABOUT_CODE = re.compile(
+    r'(?:写|寫|编写|編寫|实现|實現|生成)[^，,。？?]{0,16}(?:代码|代碼|程序|程式|脚本|腳本|函数|函數)|'
+    r'(?:代码|代碼|程序|程式|脚本|腳本|函数|函數)[^，,。？?]{0,6}(?:怎么写|怎麼寫|如何写|如何寫)|'
+    r'(?:如何|怎么|怎麼|怎样|怎樣)[^，,。？?]{0,16}(?:读|讀|打开|打開|查看)|'
+    r'\b(?:write|create|implement|show)\b[^.?!\n]{0,40}\b(?:code|script|function|program|snippet)\b|'
+    r'\bhow (?:do|can|to|would)\b[^.?!\n]{0,20}\b(?:read|open|check)\b', re.IGNORECASE)
 # The learner wants prose written for them; its "I verified" is not the tutor's.
 _WRITES_PROSE = re.compile(r'(?:写|寫|翻译|翻譯|改写|改寫|润色|潤色|扩写|擴寫|仿写|仿寫)|'
                            r'\b(?:write|draft|translate|rewrite|proofread|polish)\b', re.IGNORECASE)
@@ -160,9 +181,13 @@ def _claimed(answer, *, writing=False):
 
 
 def _requested(question):
-    if _ASKS_NOT_A_LOOKUP.search(question):
+    if _ASKS_NO_LOOKUP.search(question) or _PROOFREADS.search(question):
         return set()
-    needs = {kind for kind, pattern in ((WEB, _ASKS_WEB), (MATERIAL, _ASKS_MATERIAL)) if pattern.search(question)}
+    needs = set()
+    if _ASKS_WEB.search(question):
+        needs.add(WEB)
+    if _ASKS_MATERIAL.search(question) and not _ABOUT_CODE.search(question):
+        needs.add(MATERIAL)
     if not needs and _ASKS_ANY.search(question):
         needs.add(ANY)
     return needs

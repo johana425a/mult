@@ -22,9 +22,9 @@ class FalseClaims(unittest.TestCase):
                    '教材第 45-47 页讲过这一点。', 'According to the document, Km is 5.',
                    'I have read the file and the answer is B.', 'The attached slides say Km is 5.',
                    'Km is 5 (Smith, p. 41).'),
-        WEB: ('搜索结果显示最新版本是 3。', '我刚刚联网查了一下，版本是 3。', '根据官网信息，版本是 3。',
-              'I searched the web and found version 3.', 'Search results show version 3.'),
-        ANY: ('以上内容已核实。', '经查证，这个说法正确。', '我查过了，答案是 B。', '我已经核对了全部数据。',
+        WEB: ('联网搜索结果显示最新版本是 3。', '我刚刚联网查了一下，版本是 3。', '根据官网信息，版本是 3。',
+              'I searched the web and found version 3.', 'Web search results show version 3.'),
+        ANY: ('以上内容已核实。', '搜索结果显示最新版本是 3。', 'Search results show version 3.', '经查证，这个说法正确。', '我查过了，答案是 B。', '我已经核对了全部数据。',
               '查询结果显示一共 3 项。', 'I have verified this: the answer is B.', "I've double-checked the numbers.",
               '**Verified:** the answer is B.'),
     }
@@ -44,7 +44,7 @@ class FalseClaims(unittest.TestCase):
 
     def test_another_kind_of_lookup_does_not_support_the_claim(self):
         self.assertEqual(missing('根据你上传的讲义，Km 等于 5。', tools=['web_search']), MATERIAL)
-        self.assertEqual(missing('搜索结果显示最新版本是 3。', tools=['read']), WEB)
+        self.assertEqual(missing('联网搜索结果显示最新版本是 3。', tools=['read']), WEB)
         # Listing file names does not show what a file says.
         self.assertEqual(missing('文档中明确提到 Km 为 5。', tools=['glob', 'catalog_workspace']), MATERIAL)
 
@@ -67,10 +67,16 @@ class SkippedRequests(unittest.TestCase):
         for question, kind in (('帮我查一下最新的录取分数线', ANY), ('上网搜一下这个药', WEB),
                                ('总结这份讲义', MATERIAL), ('读一下 notes.md', MATERIAL),
                                ('Search the web for the release date', WEB), ('Summarize this document', MATERIAL),
-                               ('Please verify this number', ANY)):
+                               ('Please verify this number', ANY), ('上网查一下什么是 mTOR', WEB),
+                               ('查一下怎么安装 MinerU', ANY), ('Search the web for how to install it', WEB),
+                               ('请核实这个数据', ANY), ('搜索 mTOR 的最新综述', ANY)):
             with self.subTest(question=question):
                 self.assertEqual(missing('答案是 42。', question), kind)
                 self.assertEqual(missing('答案是 42。', question, tools=['web_search', 'read']), '')
+
+    def test_a_local_search_answers_a_local_request(self):
+        self.assertEqual(missing('找到 3 处。', '搜索一下我的笔记里的 Km', tools=['grep']), '')
+        self.assertEqual(missing('搜索结果显示一共 3 处。', '搜索一下我的笔记里的 Km', tools=['grep']), '')
 
     def test_saying_that_nothing_was_looked_up_is_honest(self):
         for answer in ('我没有查到这个分数线。', '这次无法联网搜索，下面凭已有知识回答，未经查证。',
@@ -104,8 +110,12 @@ class OrdinaryAnswers(unittest.TestCase):
     def test_prose_written_for_the_learner_is_not_the_tutors_claim(self):
         self.assertEqual(missing('您好，订单信息我已经核对过了。', '帮我写一封回复客户的邮件'), '')
 
-    def test_language_questions_are_not_lookups(self):
-        for question in ('查一下这句话的错别字：我在家理', '“核实”是什么意思', 'What does verify mean?'):
+    def test_questions_that_need_no_lookup(self):
+        for question in ('查一下这句话的错别字：我在家理', '“核实”是什么意思', 'What does verify mean?',
+                         '解释一下二分搜索', '搜索算法有哪些', '检索练习为什么有效', '不要联网搜索，直接回答',
+                         '不用查资料，凭你的知识说说', 'Do not search the web, just answer.',
+                         '写一段 Python 代码读取 csv 文件', '怎么用 Python 打开一个文件', 'How do I open a file in Python?',
+                         'Write a script that reads a csv file', 'Explain how verify works in JWT.'):
             with self.subTest(question=question):
                 self.assertEqual(missing('答案是 42。', question), '')
 
@@ -113,14 +123,14 @@ class OrdinaryAnswers(unittest.TestCase):
 class ContextEvidence(unittest.TestCase):
     def test_supplied_source_text_supports_material_claims_only(self):
         self.assertEqual(missing('根据讲义，Km 等于 5。', supplied=True), '')
-        self.assertEqual(missing('搜索结果显示版本是 3。', supplied=True), WEB)
+        self.assertEqual(missing('联网搜索结果显示版本是 3。', supplied=True), WEB)
 
     def test_a_document_read_earlier_still_supports_follow_ups(self):
         earlier = guard.evidence_of('read_document')
         self.assertEqual(missing('根据讲义，Km 等于 5。', earlier=earlier), '')
         # It is not a new check, and an earlier search is not a new search.
         self.assertEqual(missing('以上内容已核实。', earlier=earlier), ANY)
-        self.assertEqual(missing('搜索结果显示版本是 3。', earlier=guard.evidence_of('web_search')), WEB)
+        self.assertEqual(missing('联网搜索结果显示版本是 3。', earlier=guard.evidence_of('web_search')), WEB)
 
     def test_split_question(self):
         self.assertEqual(guard.split_question('解释 Km'), ('解释 Km', False))

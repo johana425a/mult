@@ -1222,9 +1222,9 @@
     },
     {
       "path": "integration/evidence_guard.py",
-      "bytes": 14805,
-      "sha256": "5c1f4657e610127b5d6c2dd2cf352f42e6cb2cd04f90db2c2ab63a6627425d26",
-      "git_blob_sha": "5201a6992b8b76202cf0ec5bb0292ba280d45ae6"
+      "bytes": 16750,
+      "sha256": "b02441a61504f8c7339b29ab1c93127e9eda2e13697d1ab66af753f5c6d31930",
+      "git_blob_sha": "e69713ca3a883b28fcd3a5c58b9311a78ffa6a90"
     },
     {
       "path": "integration/execution_workspace_binding.py",
@@ -7186,9 +7186,9 @@
     },
     {
       "path": "tests/test_evidence_guard.py",
-      "bytes": 8290,
-      "sha256": "0187bbcb3a41eb075ab7ea4afbbfddbbf0974aca17e55aa4b5cf6bb324a79c0e",
-      "git_blob_sha": "33d3f8c2a75c35bd29a22b7aded5cae179aac5af"
+      "bytes": 9442,
+      "sha256": "ed67caa84e31de93e068a6c674782e6828b0123b5a789fe272ce4a202b3f59d8",
+      "git_blob_sha": "19403a723fbfdfdffc940cad111691cff55b179a"
     },
     {
       "path": "tests/test_execution_portal.py",
