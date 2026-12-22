@@ -67,9 +67,13 @@ const { ctx } = host;
 const metadata = { version: '0.2.1-alpha.2', locale: Intl.DateTimeFormat().resolvedOptions().locale, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 };
 let closing = false;
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
-async function bodyOf(req) {
+// An admission or a resumed task carries the images of its turn. The portal
+// applies the same limits (portal/app.py).
+const BODY_LIMIT = 25 * 1024 * 1024;
+const TASK_BODY_LIMIT = 48 * 1024 * 1024;
+async function bodyOf(req, limit = BODY_LIMIT) {
   let bytes = 0; const chunks = [];
-  for await (const chunk of req) { bytes += chunk.length; if (bytes > 25 * 1024 * 1024) throw Object.assign(new Error('Request too large'), { status: 413 }); chunks.push(chunk); }
+  for await (const chunk of req) { bytes += chunk.length; if (bytes > limit) throw Object.assign(new Error('Request too large'), { status: 413 }); chunks.push(chunk); }
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
 const modelCatalog = [{ id: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash', vision: true }, { id: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro', vision: false }];
@@ -101,7 +105,7 @@ async function route(req, res) {
   const disconnect = () => { if (!res.writableEnded) controller.abort(); };
   res.once('close', disconnect);
   try {
-    const body = req.method === 'POST' ? await bodyOf(req) : {};
+    const body = req.method === 'POST' ? await bodyOf(req, path.startsWith('/execution-tasks') ? TASK_BODY_LIMIT : BODY_LIMIT) : {};
     const interaction = await interactionRequest(host.interactions, req.method, path,
       new URL(req.url, 'http://127.0.0.1').searchParams, body, controller.signal);
     if (interaction) {
@@ -213,5 +217,12 @@ async function shutdown() {
   for (const controller of controllers) controller.abort();
   await ctx.fiber.dispose(); process.exit(0);
 }
+// A promise nobody awaited (a late notice from a closed session, a provider
+// socket) must not end every conversation. A thrown exception still ends the
+// process, because its state is unknown; the portal then starts a new Host.
+process.on('unhandledRejection', reason => {
+  const code = reason?.code ?? reason?.name;
+  console.error('Harness background operation failed:', /^[A-Za-z0-9_]{1,80}$/.test(String(code ?? '')) ? code : 'UNKNOWN');
+});
 process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
 console.log('DeepSteam Harness ready on loopback port ' + port);

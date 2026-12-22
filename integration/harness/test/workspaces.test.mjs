@@ -90,6 +90,19 @@ test('review: an invalid source image produces a durable failure before any mode
   }finally{await f.close();}
 });
 
+test('an ordinary turn sends the agent its file instructions without storing the source images', {skip:!python,timeout:30000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    const started=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'file-hint',workspace_id:f.workspace.id,
+      text:'FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}}),
+      interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.',images:[]}});
+    await until(async()=>(await f.host.tasks.get(started.task.id,'fixture')).task.status==='completed');
+    assert.match(f.prompts.at(-1),/use output_directory from its result for delivery/);
+    const saved=JSON.parse(await readFile(join(f.profile,'workspace-model-selections.json'),'utf8'));
+    assert.ok(Object.values(saved).every(state=>!state.task_context?.interaction?.images));
+  }finally{await f.close();}
+});
+
 test('review: cancellation while resolving the model starts no write or transport', {skip:!python,timeout:30000},async()=>{
   const f=await fixture('authorized-task');let release;
   try {
