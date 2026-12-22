@@ -912,6 +912,8 @@ export default function QuizViewer({
                 ? `${baseChip} bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/40 dark:text-green-300`
                 : correctness === "incorrect"
                   ? `${baseChip} bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/40 dark:text-red-300`
+                  : correctness === "partial"
+                    ? `${baseChip} bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-300`
                   : done
                     ? `${baseChip} bg-[var(--primary)]/15 text-[var(--primary)]`
                     : `${baseChip} bg-[var(--muted)] text-[var(--muted-foreground)] hover:bg-[var(--border)]`;
@@ -921,22 +923,9 @@ export default function QuizViewer({
                 onClick={() => setIdx(questionIndex)}
                 className={chipClass}
               >
-                {/* For judged questions we *replace* the ✓ with the
-                    sequence number — the color is the completion
-                    signal, and the digit lets the learner
-                    navigate to a specific question by index. The
-                    followup-thread dot still rides along when the
-                    learner asked a follow-up about this question. */}
-                {done && !isCurrent && (!correctness || correctness === "ungraded") ? (
-                  hasThread ? (
-                    <span className="relative inline-flex">
-                      <Check size={10} />
-                      <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--primary)]" />
-                    </span>
-                  ) : (
-                    <Check size={10} />
-                  )
-                ) : hasThread && done && !isCurrent ? (
+                {/* Always the number: a lone check mark could not be told
+                    from its neighbours. The colour says how it went. */}
+                {hasThread && done && !isCurrent ? (
                   <span className="relative inline-flex">
                     {questionIndex + 1}
                     <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--primary)]" />
@@ -1445,7 +1434,11 @@ export default function QuizViewer({
                     className="flex w-full items-center gap-1 pb-1.5 text-left"
                   >
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                      {hasJudgment ? t("AI Judgment") : t("Reference Answer")}
+                      {hasJudgment
+                        ? t("AI Judgment")
+                        : showReferenceAnswer
+                          ? t("Reference Answer")
+                          : t("Explanation")}
                     </span>
                     <ChevronDown
                       size={13}
@@ -1458,16 +1451,6 @@ export default function QuizViewer({
 
                 {collapsed ? null : hasJudgment && view === "judgment" ? (
                   <div>
-                    <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                      <Sparkles size={10} />
-                      {t("AI Judgment")}
-                      {judgment.isStreaming && (
-                        <Loader2
-                          size={10}
-                          className="animate-spin text-[var(--primary)]"
-                        />
-                      )}
-                    </div>
                     {judgment.error ? (
                       <div className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[12px] text-red-700 dark:border-red-950/50 dark:bg-red-950/20 dark:text-red-300">
                         {judgment.error}
@@ -1490,9 +1473,6 @@ export default function QuizViewer({
                   <>
                     {showReferenceAnswer && (
                       <div data-anim="fold">
-                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                          {t("Reference Answer")}
-                        </div>
                         <div className="text-[13px] leading-relaxed text-[var(--foreground)]">
                           <MarkdownRenderer
                             content={
@@ -1509,9 +1489,11 @@ export default function QuizViewer({
                     )}
                     {q.explanation && (
                       <div>
-                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                          {t("Explanation")}
-                        </div>
+                        {(showReferenceAnswer || hasJudgment) && (
+                          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+                            {t("Explanation")}
+                          </div>
+                        )}
                         <div className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                           <MarkdownRenderer
                             content={q.explanation}
