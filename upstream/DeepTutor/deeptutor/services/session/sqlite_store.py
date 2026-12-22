@@ -3572,15 +3572,25 @@ class SQLiteSessionStore:
             is_correct = 1 if item.get("is_correct") else 0
             existing = conn.execute(
                 """
-                SELECT is_correct FROM notebook_entries
+                SELECT is_correct, result, score_trend, user_answer, user_answer_images_json
+                FROM notebook_entries
                 WHERE origin_type = ? AND origin_ref = ?
                   AND turn_id = ? AND question_id = ?
                 """,
                 (origin_type, origin_ref, turn_id, question_id),
             ).fetchone()
-            previous = bool(existing["is_correct"]) if existing is not None else None
-            if previous is None or previous == bool(is_correct):
-                score_trend = "new" if previous is None else "unchanged"
+            if existing is None:
+                score_trend = "new"
+            elif bool(existing["is_correct"]) == bool(is_correct):
+                score_trend = "unchanged"
+            elif existing["result"] == "ungraded" or (
+                # DeepSteam: a verdict on the same answer, given or corrected
+                # later, is not a second attempt that went better or worse.
+                (existing["user_answer"] or "") == (item.get("user_answer") or "")
+                and images_json in (None, existing["user_answer_images_json"])
+                and (existing["user_answer"] or existing["user_answer_images_json"] not in ("", "[]"))
+            ):
+                score_trend = existing["score_trend"] or "new"
             else:
                 score_trend = "improved" if is_correct else "declined"
             provenance = (
