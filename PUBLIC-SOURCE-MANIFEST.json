@@ -670,9 +670,9 @@
     },
     {
       "path": "docs/adr-0040-quiz-and-research-replies.md",
-      "bytes": 7011,
-      "sha256": "32de25950931eabbcf6c14a15c50a0e95674245ac8c88e13eae699e9fd6875bf",
-      "git_blob_sha": "196fcb8f1fffc5c99b50544fc304a03e45862820"
+      "bytes": 7451,
+      "sha256": "95382608fcdd317f8b51f096e7eac7c760b80bd94ae85d5d74065c329abeccd6",
+      "git_blob_sha": "2d8e6593a8e5e471e8afaa8e12e7a39fe6a25d15"
     },
     {
       "path": "docs/architecture.md",
@@ -7318,9 +7318,9 @@
     },
     {
       "path": "tests/test_answers_without_a_verdict.py",
-      "bytes": 7725,
-      "sha256": "10c1747dd1ebf47a5c245d422e6ec63353cd579d9a31f1e7009d4ebc8cc87ed2",
-      "git_blob_sha": "3b72b7aceec6b60f9fb322ffc94a05ad712c236f"
+      "bytes": 10134,
+      "sha256": "6aaba1982ca86c83e6b6138269ed852511e2167fbffc3c672993c55601e599bc",
+      "git_blob_sha": "44745f83c8a109f70d3b2912e3c4f78692c1c215"
     },
     {
       "path": "tests/test_ask_user_reserved_ids.py",
@@ -50551,9 +50551,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/practice/storage.py",
-      "bytes": 33801,
-      "sha256": "338fb4f01789bca8771c0495c2faac61789bea5b9ffb2b6567710d742b17e437",
-      "git_blob_sha": "ed248017991d3ce12be268fbbbb37d5f66451e57"
+      "bytes": 34668,
+      "sha256": "ddbdcee71b6dcc02bea62c59d21fc45009b066dcd35f5bce617a2dcada610364",
+      "git_blob_sha": "0a2e5961736320d014a068f4c1db14bf7df0a8b8"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/prompt/__init__.py",
@@ -51457,9 +51457,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/sqlite_store.py",
-      "bytes": 217128,
-      "sha256": "7dd5dad98c32788263171372bf759cccea169f78c5cdea424d2fa4fff536da2c",
-      "git_blob_sha": "2799e657782333ea9757ba4ef4d19e0051f5dc04"
+      "bytes": 217709,
+      "sha256": "68bd7e49d9d59e380dc551e3b3bcc785dbf24f60e81bfbca7d7abf865495c908",
+      "git_blob_sha": "bb5c74cdf414d1d4ef17d0c90c3a9643e7770571"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/turn_rejection.py",
