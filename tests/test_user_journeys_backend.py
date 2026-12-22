@@ -1090,6 +1090,7 @@ class RestartTests(JourneyCase):
                 break
             await asyncio.sleep(0.01)
         # The worker can no longer prove ownership (Redis flake / process freeze).
+        renew = self.app.coordinator.renew_turn
         self.app.coordinator.renew_turn = AsyncMock(return_value=None)
         for _ in range(200):
             if not await self.app.runtime.has_live_executions():
@@ -1104,6 +1105,9 @@ class RestartTests(JourneyCase):
             turn["id"], status="failed", retryable=True, events=events
         )
         self.assertEqual("丢失前的文字", self.answer_of(events))
+        # The outage is over: the next turn's worker renews its lease normally,
+        # however long that turn takes.
+        self.app.coordinator.renew_turn = renew
         await self.assertNextSendWorks()
 
     async def test_worker_lost_after_a_tool_ran_is_never_auto_regenerated(self):
@@ -1123,6 +1127,7 @@ class RestartTests(JourneyCase):
             if self.answer_of(await self.app.coordinator.read_events(turn["id"])) == "建好了":
                 break
             await asyncio.sleep(0.01)
+        renew = self.app.coordinator.renew_turn
         self.app.coordinator.renew_turn = AsyncMock(return_value=None)
         for _ in range(200):
             if not await self.app.runtime.has_live_executions():
@@ -1134,6 +1139,7 @@ class RestartTests(JourneyCase):
         for event in [e for e in events if e["type"] in ("error", "done")]:
             self.assertIs(False, event["metadata"].get("auto_retry"), event)
             self.assertIs(True, event["metadata"].get("side_effects"), event)
+        self.app.coordinator.renew_turn = renew
         await self.assertNextSendWorks()
 
     async def test_failure_after_lease_loss_writes_nothing(self):

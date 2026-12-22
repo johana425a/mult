@@ -63,36 +63,61 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(result['units'][0]['text'], 'abcdef')
         self.assertTrue(result['coverage']['document_fully_read'])
 
-    def test_partial_batch_retries_ocr_and_preserves_later_pages(self):
+    def png(self, colour='blue'):
+        from PIL import Image
+
+        image = io.BytesIO()
+        Image.new('RGB', (100, 100), colour).save(image, format='PNG')
+        return image.getvalue()
+
+    def picture(self, data, count=1):
+        return response([], count, asset={'mime_type': 'image/png', 'base64': base64.b64encode(data).decode()})
+
+    def test_pending_page_keeps_its_original_image_and_preserves_later_pages(self):
+        # Ingest never retries a textless page through OCR; the job worker
+        # already applied the Settings OCR policy. The page stays a located,
+        # pending original image for the selected model.
         pending = row('', index=2, status='needs_ocr', assets=[{'id': 'pdf-page:2'}])
-        with patch.object(shared, '_request', side_effect=[response([row('one'), pending], 2), response([row('recognized', index=2, extraction='ocr')], 2)]) as request:
+        data = self.png()
+        with patch.object(shared, '_request', side_effect=[response([row('one'), pending, row('three', index=3)], 3), self.picture(data, 3)]) as request:
             result = shared.extract_document(ROOT / 'runtime/fixture.pdf', include_assets=False)
-        self.assertEqual([r['text'] for r in result['units']], ['one', 'recognized'])
-        self.assertEqual(request.call_args.args[1]['start_unit'], 2)
+        self.assertEqual([r['locator']['page'] for r in result['units']], [1, 2, 3])
+        self.assertEqual(result['units'][0]['text'], 'one')
+        self.assertEqual(result['units'][2]['text'], 'three')
+        self.assertTrue(result['units'][1]['visual_pending'])
+        self.assertTrue(result['units'][1]['text_is_placeholder'])
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args.args[1]['action'], 'asset')
+        self.assertEqual(request.call_args.args[1]['asset_id'], 'pdf-page:2')
         self.assertEqual(request.call_args.args[1]['document_sha256'], 'a' * 64)
+        self.assertEqual(result['images'][0]['data'], data)
+        self.assertEqual(result['images'][0]['unit_index'], 1)
+        self.assertEqual(result['vision_pending'][0]['unit_index'], 2)
+        self.assertEqual(result['next_tool'], 'read_document_image')
+        self.assertFalse(result['coverage']['document_fully_read'])
 
     def test_missing_or_malformed_visual_evidence_still_fails(self):
         pending = response([row('', status='needs_ocr', assets=[{'id': 'pdf-page:1'}])])
         with patch.object(shared, '_request', return_value=pending), self.assertRaises(shared.SharedDocumentError):
             shared.extract_document(ROOT / 'runtime/fixture.pdf', include_assets=False)
-        corrupt = response([], asset={'mime_type': 'image/png', 'base64': base64.b64encode(b'\x89PNG\r\n\x1a\nnot-a-png').decode()})
-        with patch.object(shared, '_request', side_effect=[pending, pending, corrupt]), self.assertRaisesRegex(shared.SharedDocumentError, 'corrupt'):
+        unretained = response([row('', status='needs_ocr', assets=[])])
+        with patch.object(shared, '_request', return_value=unretained), self.assertRaisesRegex(shared.SharedDocumentError, 'no recognized text or retained original image'):
+            shared.extract_document(ROOT / 'runtime/fixture.pdf', include_assets=False)
+        corrupt = self.picture(b'\x89PNG\r\n\x1a\nnot-a-png')
+        with patch.object(shared, '_request', side_effect=[pending, corrupt]), self.assertRaisesRegex(shared.SharedDocumentError, 'corrupt'):
             shared.extract_document(ROOT / 'runtime/fixture.pdf', include_assets=False)
 
     def test_textless_valid_image_is_retained_as_partial_even_without_optional_previews(self):
-        from PIL import Image
-
-        image = io.BytesIO()
-        Image.new('RGB', (100, 100), 'blue').save(image, format='PNG')
+        data = self.png()
         pending = response([row('', status='needs_ocr', assets=[{'id': 'pdf-page:1'}])])
-        picture = response([], asset={'mime_type': 'image/png', 'base64': base64.b64encode(image.getvalue()).decode()})
-        with patch.object(shared, '_request', side_effect=[pending, pending, picture]):
+        with patch.object(shared, '_request', side_effect=[pending, self.picture(data)]):
             result = shared.extract_document(ROOT / 'runtime/fixture.pdf', include_assets=False)
         self.assertEqual(result['status'], 'partial')
         self.assertEqual(result['units'][0]['extraction'], 'visual_only')
         self.assertTrue(result['units'][0]['text_is_placeholder'])
-        self.assertEqual(result['images'][0]['data'], image.getvalue())
-        self.assertIn('text_not_recognized', result['coverage']['unresolved'])
+        self.assertEqual(result['images'][0]['data'], data)
+        self.assertIn('visual_content_requires_model', result['coverage']['unresolved'])
+        self.assertEqual(result['coverage']['visual_status'], 'pending')
 
     def test_missing_bundled_components_fail_before_visual_fallback(self):
         with patch.object(shared, 'runtime_ready', return_value=False), self.assertRaisesRegex(shared.SharedDocumentError, 'Repair the installation'):
@@ -156,14 +181,16 @@ class NativePipelineTests(unittest.TestCase):
         document.save(path)
         document.close()
         reading = extract_material(path)
-        self.assertIn('no text was recognized', reading.units[0])
+        self.assertIn('Source image pending', reading.units[0])
+        self.assertIn('read_document_image', reading.units[0])
         self.assertTrue(reading.media)
         self.assertEqual(reading.media[-1].locator, 1)
         output = self.directory / 'diagram-parser'
         TextOnlyParser().parse(path, output, config={})
         record = json.loads((output / 'source-extraction.json').read_text(encoding='utf-8'))
         self.assertEqual(record['status'], 'partial')
-        self.assertIn('text_not_recognized', record['coverage']['unresolved'])
+        self.assertIn('visual_content_requires_model', record['coverage']['unresolved'])
+        self.assertEqual(record['coverage']['visual_status'], 'pending')
         self.assertTrue(list((output / 'images').glob('*.png')))
 
     def scan_pdf(self):

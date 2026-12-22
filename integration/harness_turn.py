@@ -1025,7 +1025,11 @@ async def run_pipeline(pipeline, context, stream):
     if not await asyncio.to_thread(execution_available):
         raise RuntimeError('HARNESS_UNAVAILABLE: The shared execution service is not running. Start the DeepSteam runtime and retry this turn.')
     path_id = str(context.metadata.get('mastery_path_id') or '')
-    if path_id:
+    # A session remembers its course after the learner leaves it. The
+    # executor's explicit mastery_mode=False is that exit: the remembered path
+    # must not turn this chat back into a lesson. Only a path-only (legacy)
+    # binding, with no resolved mode, is promoted.
+    if path_id and context.metadata.get('mastery_mode') is not False:
         # Harness is an execution engine, not a second mastery router. The
         # policy resolved by the mastery capability must survive into this
         # path, otherwise the schema falls back to the full chat surface.

@@ -52,10 +52,16 @@ class InstallationBoundaryTests(unittest.TestCase):
         process = MagicMock(pid=42)
         process.create_time.return_value = 51
         process.exe.return_value = str(desktop_runtime.ROOT / 'runtime' / 'node.exe')
-        command = [str(desktop_runtime.ROOT) + '-Other\\runtime\\node.exe']
+        command = [str(desktop_runtime.ROOT) + '-Other\\runtime\\node.exe',
+                   str(desktop_runtime.ROOT) + '-Other\\desktop\\main.cjs']
         process.cmdline.return_value = command
         self.assertIsNone(desktop_runtime.identity(process))
-        command = [str(desktop_runtime.ROOT / 'runtime' / 'node.exe')]
+        # The executable path alone is not proof of ownership: an install path
+        # must appear among the arguments (script or -c launch code).
+        process.cmdline.return_value = [str(desktop_runtime.ROOT / 'runtime' / 'node.exe')]
+        self.assertIsNone(desktop_runtime.identity(process))
+        command = [str(desktop_runtime.ROOT / 'runtime' / 'node.exe'),
+                   str(desktop_runtime.ROOT / 'desktop' / 'main.cjs')]
         process.cmdline.return_value = command
         item = desktop_runtime.identity(process)
         self.assertEqual(item['pid'], 42)

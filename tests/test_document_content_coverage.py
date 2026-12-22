@@ -68,7 +68,13 @@ class ContentCoverageTests(unittest.TestCase):
         self.assertIn("Synthetic header", result["text"])
         self.assertIn("Synthetic footer", result["text"])
         self.assertEqual(result["units"][0]["equations"][0]["status"], "complete")
-        self.assertEqual(result["units"][2]["status"], "needs_ocr")
+        # A textless picture is a pending original for the selected model,
+        # never recognized prose (see with_coverage in the reader).
+        self.assertEqual(result["units"][2]["status"], "partial")
+        self.assertTrue(result["units"][2]["visual_only"])
+        self.assertEqual(result["units"][2]["text"], "")
+        self.assertIn("visual_content_requires_model", result["units"][2]["coverage"]["unresolved"])
+        self.assertEqual([item["unit_index"] for item in result["vision_pending"]], [3])
         image_ref = result["units"][2]["assets"][0]
         image = self.read("math.docx", action="asset", asset_id=image_ref["id"], document_sha256=result["document_sha256"])
         self.assertTrue(base64.b64decode(image["asset"]["base64"]).startswith(b"\x89PNG"))
@@ -146,7 +152,9 @@ class ContentCoverageTests(unittest.TestCase):
         document = pymupdf.open()
         page = document.new_page()
         page.insert_text((30, 30), "Header only")
-        page.insert_image(pymupdf.Rect(20, 100, 580, 270), stream=self.image())
+        # A scanned body covers most of the physical page; the short native
+        # header must not stop local OCR of it.
+        page.insert_image(pymupdf.Rect(20, 60, 580, 820), stream=self.image(), keep_proportion=False)
         page.draw_circle((300, 420), 60)
         document.save(self.root / "mixed.pdf")
         document.close()
@@ -163,6 +171,45 @@ class ContentCoverageTests(unittest.TestCase):
         self.assertEqual(no_ocr["status"], "partial")
         self.assertIn("raster_or_vector_text_unverified", no_ocr["coverage"]["unresolved"])
 
+    def test_digital_page_with_small_figure_keeps_its_text_layer_and_defers_the_figure(self):
+        import pymupdf
+        document = pymupdf.open()
+        page = document.new_page()
+        page.insert_text((30, 30), "Header only")
+        page.insert_image(pymupdf.Rect(20, 100, 580, 270), stream=self.image())
+        document.save(self.root / "figure.pdf")
+        document.close()
+        with mock.patch.object(reader.Document, "local_ocr", return_value="Recognized figure") as ocr:
+            result = self.read("figure.pdf", ocr="auto")
+        # A figure under half the page is not a scan: no duplicate OCR text,
+        # and the original page image is left for the selected model.
+        self.assertEqual(ocr.call_count, 0)
+        self.assertNotIn("Recognized figure", result["text"])
+        self.assertIn("Header only", result["text"])
+        self.assertEqual(result["status"], "partial")
+        self.assertTrue(result["units"][0]["visual_pending"])
+        self.assertEqual(result["next_tool"], "read_document_image")
+        self.assertFalse(result["coverage"]["document_fully_read"])
+
+    def test_ocr_furniture_removal_keeps_distinct_page_text(self):
+        pages = [
+            "Photosynthesis converts light energy into chemical energy.\nThe light reactions occur in the thylakoid membrane.\nChemical Technology",
+            "Cellular respiration releases energy stored in glucose.\nGlycolysis takes place in the cytoplasm of the cell.\nnical Technology",
+            "Enzymes lower the activation energy of reactions.\nTheir active site binds a specific substrate.\nshnology",
+        ]
+        removed = reader.Document.boilerplate_lines(pages)
+        kept = [line for page in pages for line in page.splitlines()
+                if reader.Document.line_key(line) not in removed]
+        # The re-recognized watermark repeats on most pages and is furniture;
+        # sentences that merely share words with other pages are content.
+        self.assertEqual(kept, [line for page in pages for line in page.splitlines()[:2]])
+        # Lines that differ only in their numbers are page-specific.
+        self.assertEqual(reader.Document.boilerplate_lines(["SCANNED PAGE 01", "SCANNED PAGE 02"]), set())
+        self.assertEqual(reader.Document.boilerplate_lines(["Exercise 3.1 answers", "Exercise 3.2 answers"]), set())
+        # A furniture line that is truly repeated is still removed.
+        self.assertEqual(reader.Document.boilerplate_lines(["Lecture Notes\nalpha helix", "Lecture Notes\nbeta sheet"]),
+                         {"lecturenotes"})
+
     def test_visual_only_pdf_retains_page_without_fake_formula_text(self):
         import pymupdf
         document = pymupdf.open()
@@ -172,8 +219,12 @@ class ContentCoverageTests(unittest.TestCase):
         document.save(self.root / "visual.pdf")
         document.close()
         result = self.read("visual.pdf")
-        self.assertEqual(result["status"], "needs_ocr")
+        self.assertEqual(result["status"], "partial")
         self.assertEqual(result["text"], "")
+        self.assertTrue(result["units"][0]["visual_only"])
+        self.assertIn("visual_content_requires_model", result["coverage"]["unresolved"])
+        self.assertEqual(result["next_tool"], "read_document_image")
+        self.assertFalse(result["coverage"]["document_fully_read"])
         self.assertEqual(result["coverage"]["visual_units"], 1)
         self.assertEqual(result["coverage"]["formula_count"], 0)
         self.assertTrue(result["units"][0]["assets"])

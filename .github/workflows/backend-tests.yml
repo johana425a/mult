@@ -1,0 +1,75 @@
+name: backend-tests
+
+# Runs every Python test file of DeepSteam on GitHub's Windows runner, against the same
+# portable Python runtime the installer ships (staged into runtime/ of the checkout, which
+# is the installation layout). No artifacts are published and nothing is released.
+on:
+  push:
+    branches: [main, 'claude/backend-tests*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      paths:
+        description: 'Optional space-separated test files or folders (default: all suites)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  python:
+    name: Python suites (Windows runtime)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\cache
+          key: dl-py-${{ hashFiles('installer/python-runtime-manifest.json', 'installer/vendor-runtime-manifest.json', 'installer/document-runtime-requirements.txt', 'requirements-demo.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\npm-cache
+          key: npm-harness-${{ hashFiles('integration/harness/package-lock.json') }}
+      - name: Pinned Node.js
+        run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
+      - name: Portable Python in the checkout
+        run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage .
+      - name: Test runner
+        run: python .github/ci/backend_tests.py pytest --cache D:\ci\cache --python runtime\python\python.exe
+      - name: Harness dependencies
+        working-directory: integration/harness
+        run: |
+          $env:PATH = "D:\ci\tools\node;$env:PATH"
+          npm ci --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Run test files
+        env:
+          TEST_PATHS: ${{ inputs.paths }}
+        run: |
+          $paths = @("$env:TEST_PATHS".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries))
+          python .github/ci/backend_tests.py run --python runtime\python\python.exe --node D:\ci\tools\node\node.exe --out D:\ci\test-results @paths
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-test-results
+          path: D:\ci\test-results
+          retention-days: 7
+          if-no-files-found: ignore

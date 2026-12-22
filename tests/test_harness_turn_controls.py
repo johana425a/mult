@@ -299,7 +299,10 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
         self.context.allowed_builtin_tools = []
         catalog, _, disabled = turns._surface_catalog(self.pipeline, self.context)
         self.assertNotIn('read_source', catalog)
-        self.assertEqual(set(disabled), {'web_search', 'web_fetch', 'ask_user_question', 'exec', 'pwsh'})
+        # ADR-0017: repair checks and extension installs run code, so the
+        # exec grant controls them together with exec and pwsh.
+        self.assertEqual(set(disabled), {'web_search', 'web_fetch', 'ask_user_question', 'exec', 'pwsh',
+                                         'manage_repair', 'manage_extension'})
 
     async def test_noninteractive_surface_never_accepts_a_plan(self):
         async def execute(**kwargs):
@@ -342,25 +345,64 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x['call_state'] for x in calls], ['running', 'complete', 'complete'])
         self.assertEqual({x['call_id'] for x in calls}, {'harness-tool-tool-1'})
 
+    def shown(self):
+        """The reply text by the renderer's rule (web/lib/stream.ts): a stream
+        retracted with ``answer_visible: False`` is no longer part of it."""
+        retracted = {e.metadata.get('call_id') for e in self.stream._history
+                     if e.type == 'progress' and e.metadata.get('answer_visible') is False}
+        return ''.join(e.content for e in self.stream._history
+                       if e.type == 'content' and e.metadata.get('call_id') not in retracted)
+
     async def test_final_message_only_host_extends_the_last_stream(self):
+        async def execute(**kwargs):
+            await kwargs['on_live']({'id': 'first', 'text': 'checking'})
+            # The first model call committed its message before the next began.
+            await kwargs['on_event']({'type': 'assistant/message', 'seq': 1, 'stream_id': 'first',
+                                      'text': 'checking'})
+            await kwargs['on_live']({'id': 'last', 'text': 'do'})
+            return DONE
+        result = await self.run_fixture(execute)
+        chunks = [(e.content, e.metadata['call_id']) for e in self.stream._history if e.type == 'content']
+        self.assertEqual(chunks, [('checking', 'first'), ('\ndo', 'last'), ('ne', 'last')])
+        self.assertEqual(result['response'], 'done')
+
+    async def test_uncommitted_stream_replaced_by_a_new_call_is_a_retried_attempt(self):
+        # No message was committed for 'first' before 'last' began: the Host
+        # retried a failed attempt. Only the retried answer stays in the reply.
         async def execute(**kwargs):
             await kwargs['on_live']({'id': 'first', 'text': 'checking'})
             await kwargs['on_live']({'id': 'last', 'text': 'do'})
             return DONE
-        await self.run_fixture(execute)
-        chunks = [(e.content, e.metadata['call_id']) for e in self.stream._history if e.type == 'content']
-        self.assertEqual(chunks, [('checking', 'first'), ('\ndo', 'last'), ('ne', 'last')])
+        result = await self.run_fixture(execute)
+        self.assertEqual(self.shown(), result['response'])
+        self.assertEqual(result['response'], 'done')
+        retracted = [e.metadata['call_id'] for e in self.stream._history
+                     if e.type == 'progress' and e.metadata.get('finish_rejected')]
+        self.assertEqual(retracted, ['first'])
         self.assertEqual(turns._unstreamed_suffix('done', 'different'), '')
         self.assertEqual(turns._unstreamed_suffix('done', ''), '')
         self.assertEqual(turns._unstreamed_suffix('done', 'done'), '')
 
     async def test_repeated_text_in_complete_rounds_never_gets_a_duplicate_tail(self):
         async def execute(**kwargs):
+            for seq, stream_id in enumerate(('first', 'last'), 1):
+                await kwargs['on_live']({'id': stream_id, 'text': 'done'})
+                await kwargs['on_event']({'type': 'assistant/message', 'seq': seq, 'stream_id': stream_id,
+                                          'text': 'done'})
+            return {**DONE, 'result': 'done\ndone'}
+        result = await self.run_fixture(execute)
+        self.assertEqual(result['response'], 'done\ndone')
+        self.assertEqual(''.join(e.content for e in self.stream._history if e.type == 'content'), result['response'])
+
+    async def test_repeated_text_after_a_retried_attempt_is_shown_once_per_message(self):
+        # The same text streamed by a retried attempt and the committed answer
+        # still reads exactly like the Host's result.
+        async def execute(**kwargs):
             for stream_id in ('first', 'last'):
                 await kwargs['on_live']({'id': stream_id, 'text': 'done'})
             return {**DONE, 'result': 'done\ndone'}
         result = await self.run_fixture(execute)
-        self.assertEqual(''.join(e.content for e in self.stream._history if e.type == 'content'), result['response'])
+        self.assertEqual(self.shown(), result['response'])
 
     async def test_partial_compaction_echo_and_missing_answer_tail_stay_out_of_history(self):
         async def execute(**kwargs):
