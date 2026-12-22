@@ -2674,7 +2674,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               if (stopped) return (
                 <StoppedLine
                   language={language}
-                  onRegenerate={emptyResponse && !isStreaming && isLastAssistant &&
+                  // Without text there is no action row under the reply to offer it.
+                  onRegenerate={!showActions && !isStreaming && isLastAssistant &&
                     pairedUserMessage && isChatQuestion(pairedUserMessage)
                     ? () => onRegenerateMessage()
                     : undefined}
