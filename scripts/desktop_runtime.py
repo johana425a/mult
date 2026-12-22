@@ -471,6 +471,12 @@ def stop_owned(claim):
         # Recover if the coordinator exited after launching but before it
         # replaced the initial empty journal.
         owned = snapshot(value["launch"])
+    # A Harness host that ended was started again by the running portal, so it
+    # is not in the journal. It carries the launch label of that portal.
+    for row in process_rows(STORAGE.process_root / "portal-process.json"):
+        label = row.get("desktop_launch")
+        if label and owned.get(row["pid"], {}).get("created") == row["created"]:
+            owned.update(snapshot(label))
     # The Harness host drains sessions and credential jobs on /shutdown. Only
     # call its launcher when that exact host belongs to this desktop session.
     harness_state = STORAGE.process_root / "harness-state" / "runtime.json"
