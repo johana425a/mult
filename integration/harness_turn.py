@@ -98,10 +98,18 @@ def _needs_visible_finish(entry):
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
 
 
+_ANNOUNCES = re.compile(
+    r'^\W*(?:好的?|明白|收到|没问题|沒問題|嗯|抱歉|对不起|對不起)?\W*$|(?:^|[，,、：:])\s*(?:好的?|那|我|现在|現在|这就|這就|马上|馬上|需要|想|得|要|应该|應該|首先)*(?:先|正在|这就|這就|马上|馬上|重新|改成|换成|換成|来|來|去|会|會|再)|'
+    r'让我|讓我|我(?:来|來|查|看|去|这就|這就)|稍等|[换換]一?[种種个個]|下面(?:用|改|重)|这次(?:不|改|用)|這次(?:不|改|用)|'
+    r'^\W*(?:sure|okay|ok|right|got it|understood|sorry|of course)?\W*$|\b(?:let me(?! know)|I[\'’]?ll|I will|I(?: am|[\'’]m) going to|I (?:first )?(?:need|have|want) to|one moment|just a (?:moment|second)|this time)\b|'
+    r'^\W*(?:(?:sure|okay|ok|first)\W+)?(?:now )?(?:checking|looking|reading|searching|opening|rewriting|fetching)\b', re.IGNORECASE)
+
+
 def _only_announces(text):
-    """A short "let me check your notes first" that no answer followed."""
-    return len(text) <= 160 and bool(re.search(
-        r'我(?:先|来|來|去|会|會|这就|這就|换|換|再|重新|查|看)|让我|讓我|稍等|[换換]一?[种種个個](?:方式|说法|說法|写法|寫法)?[。.!！…：:\s]*$|\b(?:let me|I[\'’]?ll|I will|I[\'’]m going to)\b', text, re.IGNORECASE))
+    """Nothing but "let me check your notes first": every sentence says what
+    comes next, and none answers."""
+    sentences = [part for part in re.split(r'[。！？!?…\n]+|\.(?=\s|$)', text) if part.strip()]
+    return len(text) <= 160 and all(_ANNOUNCES.search(part) for part in sentences)
 
 
 def _structured_card_posted(entry):
@@ -1464,6 +1472,8 @@ async def run_pipeline(pipeline, context, stream):
             committed_streams.add(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
+        if typ == 'tool/result':
+            entry['unanswered_tool'] = True
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
             task_id = (entry.get('harness_task') or {}).get('id')
             call_seq = event.get('call_seq', event.get('seq'))
@@ -1515,7 +1525,7 @@ async def run_pipeline(pipeline, context, stream):
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
             raw = event.get('text') or ''
-            entry['last_message_empty'] = not raw.strip()
+            entry['unanswered_tool'] = entry.get('unanswered_tool') and not raw.strip()
             if entry.get('tool_result_pending'):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
@@ -1616,11 +1626,12 @@ async def run_pipeline(pipeline, context, stream):
     try:
         previous = None  # The last completed round: (task, final, why another round ran).
         complete_answer = ''  # A rejected answer is still better than none.
+        form_only = False
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
             entry.pop('harness_task', None)
-            entry.pop('last_message_empty', None)
+            entry['unanswered_tool'] = False
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
             try:
@@ -1712,8 +1723,10 @@ async def run_pipeline(pipeline, context, stream):
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
             # "Let me look first", a tool call and then nothing is no answer either.
+            # A rewrite for the form alone is about as long as the first answer.
             restored = bool(correction and complete_answer and not _structured_card_posted(entry)
-                            and (not final.strip() or entry.get('last_message_empty') and _only_announces(final)))
+                            and (not final.strip() or entry.get('unanswered_tool') and (
+                                _only_announces(final) or form_only and len(final) * 5 < len(complete_answer))))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
@@ -1759,6 +1772,7 @@ async def run_pipeline(pipeline, context, stream):
                     evidence_guard.correction_prompt(entry['evidence_missing'], language)]))
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
+                form_only = bool(broken) and not (text or learner_requirements.allows_less(broken))
                 if broken:
                     logger.info('Answer breaks %d learner instruction(s); asking for a rewrite (session=%s turn=%s)',
                                 len(broken), context.session_id, turn_id)

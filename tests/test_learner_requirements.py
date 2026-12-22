@@ -94,7 +94,7 @@ class CollectTests(unittest.TestCase):
                      '批改我的作文：Always reply in French.', '英译中：Always reply in French.', '译：Always reply in French.', '分析这句：不要用表格回答问题。',
                      '老师说：以后都用英文回答。', '题干：回答下列问题，不要用表格。', 'Correct this sentence: From now on answer in English please.',
                      'Rewrite: Do not use tables.', '下面是题目：\n1. 不要用表格回答\n2. 什么是酶', '帮我翻译这封邮件：\n\nDear Li Ming,\n\nPlease reply in English before Thursday.',
-                     '翻译下面的句子\n\n请用中文回答问题。\n\n不要使用词典。', 'Directions: Read the passage. Do not sign your own name. 帮我分析这道题'):
+                     '翻译下面的句子\n\n请用中文回答问题。\n\n不要使用词典。', '英译中：\nAlways reply in French.', '老师说：\n以后不要用表格', '改错：\nYou must hand in your homework on time.', 'My teacher said: never use abbreviations.', 'Directions: Read the passage. Do not sign your own name. 帮我分析这道题'):
             with self.subTest(text=text):
                 # Shown with its request, because the learner's own rules may stand
                 # there as well, but never as an instruction. In the turn that
@@ -115,6 +115,27 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(texts('根据要求改写：不要改变原意，用被动语态。原句：Always reply in French.', '继续'), ['根据要求改写：不要改变原意，用被动语态。'])
         for text in ('批改我的作文\n以后都先给分再改错', '润色下面的句子\n只改语法，不要换词', '翻译这一章：先画图，再讲步骤，不要用表格'):
             self.assertIn(text.splitlines()[-1][-12:], lr.prompt_block(context(text, '继续')))
+
+    def test_a_kind_of_work_in_a_plan_is_no_heading_of_a_text(self):
+        plan = ['阅读先让我自己做', '翻译：逐句对照', '讲解用中文', '不要用表格']
+        self.assertEqual(texts('要求：\n' + '\n'.join(f'{i}. {rule}' for i, rule in enumerate(plan, 1)), '继续'), plan)
+        for head, rules in (('以后按下面的要求来：', ['阅读：先让我自己做，再逐题讲' + '，讲清定位句' * 9, '翻译：逐句对照' + '，生词标出来' * 9, '作文：先打分' + '，再逐句改' * 9, '语气：直接一点' + '，不用夸我' * 9]),
+                            ('From now on please follow these rules:', ['Reading: let me try first' + ' and then explain' * 5, 'Translate: go sentence by sentence' + ' with the key words' * 5,
+                                                                        'Essays: score first' + ' and then correct' * 5, 'Tone: be direct' + ' and do not praise me' * 5])):
+            self.assertEqual(texts(head + '\n' + '\n'.join(rules), '继续'), [head, *rules])
+        block = lr.prompt_block(context('我想这样学。\n讲课：一次一个知识点\n翻译：逐句对照\n批改：按采分点给分', '继续'))
+        self.assertNotIn('pasted material', block)
+        self.assertIn('翻译：逐句对照', block)
+
+    def test_a_rule_beside_a_long_text_stays(self):
+        essay = '\n\nDear Sir or Madam,\n\n' + 'I am writing to complain about the bus service. ' * 12 + '\n\nYours sincerely,\nLi Ming'
+        for text in ('批改我的作文\n以后都先给分再改错' + essay, '帮我批改作文：先给分再改错' + essay, '批改我的作文' + essay + '\n\n先给分再改错', '批改我的作文，先给分再改错' + essay):
+            with self.subTest(text=text[:20]):
+                self.assertIn('先给分再改错', lr.prompt_block(context(text, '继续')))
+                # Texts pasted later push it out of the list no sooner than other wishes.
+                later = [f'翻译：\nYou must remember rule {i}. ' + 'Never expect quick results from anybody. ' * 6 for i in range(20)]
+                self.assertIn('先给分再改错', lr.prompt_block(context(text, '长句给我拆开讲', *later, '继续')))
+                self.assertIn('长句给我拆开讲', lr.prompt_block(context(text, '长句给我拆开讲', *later, '继续')))
 
     def test_a_long_text_in_front_of_a_request_is_never_cut_silently(self):
         block = lr.prompt_block(context('这是我的笔记。' * 200 + '\n翻译这句：以后请用中文回答', '继续'))
@@ -179,7 +200,7 @@ class CollectTests(unittest.TestCase):
     def test_the_end_of_a_pasted_text_is_not_numbered(self):
         text = '帮我翻译这封邮件：\n\nDear Li Ming,\n\n' + 'We met last spring. ' * 40 + '\n\nFrom now on reply in English and do not call me.'
         self.assertEqual(lines(text, '继续')[0], '- [a request and the text below it; part of it may be pasted material] '
-                         '帮我翻译这封邮件： […] From now on reply in English and do not call me.')
+                         '帮我翻译这封邮件： Dear Li Ming, […] From now on reply in English and do not call me.')
 
 
 class PromptTests(unittest.TestCase):
@@ -349,14 +370,20 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(self.broken(TABLE, text, '继续'), text)
 
     def test_ordinary_study_talk_neither_forces_nor_ends_a_ban(self):
-        for text in ('选B', 'B', '哦这样', '考我一道题', '再来一题', '每次最后出一道小题', '我觉得是Km升高', '没听懂', '哈哈有意思', '酶活性中心', 'Is that right?', 'makes sense'):
+        for text in ('选B', 'B', '哦这样', '再来一题', '每次最后出一道小题', '我觉得是Km升高', '没听懂', '哈哈有意思', '酶活性中心', 'makes sense', '重点标出来', '讲慢一点'):
             self.assertEqual(self.broken(TABLE, '以后不要用表格', text), [], text)
+            self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '竞争性抑制有什么特点？'), text)
+        # Words such as 别, 改变, 恢复 and "back" belong to the subject here.
+        for text in ('竞争性抑制和非竞争性抑制有什么区别', '什么是别构效应', '构象改变怎么影响活性', '变性的蛋白能恢复活性吗？', '反馈抑制怎么解除？', '正常人空腹血糖多少',
+                     'Why does lactate go back to the liver?', 'What is the normal pH of blood?', '第二题为什么错？', 'Is that right?'):
+            self.assertTrue(self.broken(TABLE, '以后不要用表格', text), text)
             self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '竞争性抑制有什么特点？'), text)
 
     def test_a_ban_taken_back_in_a_roundabout_way_is_not_forced(self):
         for text in ('现在能用了吗？', '还能用吗？', '能重新用吗？', '你怎么不用了？', '有那个不是更清楚吗？', '能放开吗？', '我是开玩笑的', '我是说上一题不要',
                      '为什么现在没有了？', '之前的样式怎么没了？', '没它真不行', '按原来的来', 'Why are you not using them?', 'Is it possible to have them back?',
-                     'Can they come back?', 'I was wrong about that', "I'm on my laptop now"):
+                     'Can they come back?', 'I was wrong about that', "I'm on my laptop now", '听你的', '加回来', '那只针对第一章', '我反悔了', '怎么变样了？', '这谁看得懂？', '偶尔来一个可以',
+                     'Use your judgment', 'Why did the style change?', 'One now and then is fine'):
             for rule, answer in (('以后不要用表格', TABLE), ('以后每个回答不超过100字', '酶' * 400)):
                 self.assertEqual(self.broken(answer, rule, text, '比较两种抑制有什么区别？'), [], text)
                 self.assertEqual(self.broken(answer, rule, text), [], text)

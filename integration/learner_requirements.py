@@ -21,10 +21,12 @@ import re
 MESSAGES_KEY = '_learner_messages'
 MAX_CHARS = 4000
 REMARK_CHARS = 1600
+PASTE_CHARS = 1200  # texts to work on have their own room, so that they push no wish out
 _PASTED_CHARS = 1500
 _QUOTE_CHARS = 300
 _WHOLE_CHARS = 500
 _BODY_CHARS = 400
+_EDGE_CHARS = 200
 _OPENING = 2  # how many first messages usually say what the conversation is for
 
 _LANGUAGE = (r'(?:中文|汉语|漢語|普通话|普通話|英文|英语|英語|日文|日语|日語|韩语|韓語|法语|法語|德语|德語|简体|簡體|繁体|繁體|'
@@ -112,14 +114,9 @@ _BRIEF_LEAD = re.compile(r'(?:(?:好的?|嗯+|哦|对|對|行|可以|明白了?|
 # Words about the form of an answer. In a question or a casual remark they are
 # the only sign that it may be a wish, so such a line is quoted, never dropped.
 _FORM = re.compile(
-    _LANGUAGE + r'|人话|人話|白话|白話|双语|雙語|表格|列表|emoji|表情|页码|頁碼|出处|出處|格式|排版|字数|字數|\d\s*字|篇幅|写全|寫全|标出|標出|步骤|步驟|关键词|關鍵詞|啰嗦|囉嗦|重点|重點|听不懂|聽不懂|一次[讲講给給]|分[几幾]次|先[做试試]|等我|[问問考]我|太[长長短难難快慢多少]|[长長短慢细細快]一?[点點些]|'
+    _LANGUAGE + r'|人话|人話|白话|白話|双语|雙語|表格|列表|emoji|表情|页码|頁碼|出处|出處|格式|排版|字数|字數|\d\s*字|篇幅|写全|寫全|标出|標出|步骤|步驟|关键词|關鍵詞|啰嗦|囉嗦|重点|重點|听不懂|聽不懂|多[来來给給讲講出]|我(?:是|只是)[^，,。？?]{1,10}[生党黨]|我[^，,。？?]{0,3}基[础礎]|一次[讲講给給]|分[几幾]次|先[做试試]|等我|[问問考]我|太[长長短难難快慢多少]|[长長短慢细細快]一?[点點些]|'
     r'简单|簡單|简短|簡短|简洁|簡潔|详细|詳細|通俗|口诀|口訣|举例|舉例|例子|比喻|术语|術語|小题|小題|出[题題]|提示|答案|版本|标题|標題|小结|小結|总结|總結|公式|图|圖|代码|代碼|'
     r'\b(?:answer|repl|short|simpl|long|slow|brief|format|table|bullet|quiz|hint|example|lines?\b|words?\b|headings?|summar|jargon|tone|step|emoji|latex)', re.IGNORECASE)
-# Talk about the teaching itself, which a lesson must not take for an answer.
-_TEACHING = re.compile(
-    r'[说說写寫]法|教材|课本|課本|多[来來给給讲講出]|踩分|采分|採分|考场|考場|打分|[严嚴]一?[点點格]|太[干乾累]|看着累|看著累|有点[长長难難快慢]|有點[长長难難快慢]|指出|朋友|[开開]头|開頭|写成|寫成|段落|连起来|連起來|作文|字[大小]|我(?:是|基础|基礎|只要|没学|沒學)|'
-    r'先查|没把握|沒把握|为什么不[标標给給讲講用写寫]|為什麼不[标標给給讲講用写寫]|怎么[又这這老总總]|怎麼[又這老總]|记住我|記住我|不是说|不是說|如果我|规则|規則|现在行|現在行|'
-    r'\b(?:less|wordy|tl;?dr|at a time|spoilers?|let me|intro|plain|bold|talk|strict|blunt|harsh|call me|beginner|cite|textbook|why (?:so|in|is this|are you))\b', re.IGNORECASE)
 # No pattern here reads these languages, so what they say is quoted as well.
 _OTHER_LANGUAGE = re.compile('[\u00e0-\u00ff\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\uac00-\ud7af]')
 # Words that change or take back something said before.
@@ -152,6 +149,8 @@ _WISH_HEAD = re.compile(r'这样|這樣|这几|這幾|顺序|順序|步骤|步�
 _TEXT_FOLLOWS = re.compile(r'(?:下面|以下|下列|[这這]一?)的?(?:[一几幾]?[段篇句]|个?(?:句子|段落)|内容|內容|文|材料|邮件|郵件|题|題)|\b(?:this|following) (?:passage|text|paragraph|sentence|email|essay|question)', re.IGNORECASE)
 _LIST_INLINE = re.compile(r'(?:^|[，,。])\s*(?:我的|回答|以下|格式|输出|輸出|具体|具體|my )?(?:要求|规则|規則|requirements?|rules?)\s*(?:如下|是)?\s*[：:]\s*\S', re.IGNORECASE)
 _BULLET = re.compile(r'(?:[-*•·]|[(（]?\d{1,2}[.)）、．](?!\d)|[①-⑳]|[一二三四五六七八九十][、.．])\s*')
+# One line of a plan: a short label and a short rule.
+_LABEL = re.compile(r'\s*' + _BULLET.pattern[:-3] + r'?\s*[^：:\s][^：:。！？!?]{0,23}[：:]\s*\S[^\n]{0,160}$')
 _CLAUSE_END = re.compile(r'[，,。；;.!！]|\sand\s')
 
 # "…好吗？" asks for agreement, not for an answer. "能不能…？" is a wish as well.
@@ -179,13 +178,16 @@ _APP_NOTES = re.compile(r'(?:^|\n\n)\[The user (?:explicitly selected|attached|n
 _APP_LINE = re.compile(r'\s*\[\s*[A-Z][^\n]*\]\s*')
 _REMINDER = 'The scheduled time has arrived. Deliver this reminder'
 # "把下面这段翻译成英文：" is followed by somebody else's text, on the next lines
-# or, after fewer words, on the same line.
-_PASTE_HEAD = re.compile(
-    r'翻译|翻譯|润色|潤色|修改|批改|改写|改寫|改一?下|分析|总结|總結|概括|讲解|講解|解释|解釋|阅读|閱讀|看看?|原文|题目|題目|材料|课文|課文|短文|文章|作文|邮件|郵件|这段|這段|这篇|這篇|'
-    r'passage|paragraph|text|translate|proofread|polish|correct|summari[sz]e|read|explain|question|directions?|essay|email', re.IGNORECASE)
-_PASTE_INLINE = re.compile(
-    r'翻译|翻譯|润色|潤色|批改|改写|改寫|改错|改錯|[英中汉漢日]译|[英中汉漢日]譯|^\s*[译譯]|题干|題幹|题目|題目|原文|原句|老师说|老師說|[这這][句段]|'
-    r'translate|proofread|polish|rewrite|correct th|explain th|directions|sentence', re.IGNORECASE)
+# or, after fewer words, on the same line. The first pattern names a text, the
+# second only a kind of work, which a study plan names as well ("翻译：逐句对照").
+_TEXT_HEAD = re.compile(
+    r'原文|原句|例句|题干|題幹|题目|題目|材料|课文|課文|短文|[英中汉漢日]译|[英中汉漢日]譯|^\s*[译譯][：:]|[这這][一]?[段篇句]|(?:下面|以下)的?[^：:]{0,6}[段篇句文题題话話]|句子|段落|'
+    r'(?:老师|老師|同学|同學|室友|朋友|教授|助教|家长|家長|妈妈|媽媽|爸爸|gpt|豆包|别人|別人|网上|網上|书上|書上|他们?|他們|她们?|她們)[^，,。：:我]{0,6}(?:说|說|讲|講|写|寫|问|問)过?[：:]|'
+    r'\b(?:passage|paragraph|text|sentence|directions?|question|(?:teacher|professor|friend|classmate|boss|mom|dad|gpt|he|she|they|book|textbook)\b[^:]{0,20}\b(?:said|says|wrote|writes|told|asked))\b', re.IGNORECASE)
+_WORK_HEAD = re.compile(
+    r'翻译|翻譯|润色|潤色|批改|改写|改寫|[改找]错|[改找]錯|\b(?:translate|proofread|polish|rewrite|correct|explain) *(?:this|the|these|it|into[^:]*)?[^:]{0,20}:', re.IGNORECASE)
+_WORK_ABOVE = re.compile(
+    r'修改|改一?下|分析|总结|總結|概括|讲解|講解|解释|解釋|阅读|閱讀|看看?|文章|作文|邮件|郵件|什么意思|什麼意思|[对對][吗嗎]|怎么[说說翻]|怎麼[说說翻]|summari[sz]e|read|essay|email|letter', re.IGNORECASE)
 _PASTE_ALONE = re.compile(
     r'\s*(?:请|請|帮我|幫我|麻烦|麻煩|please )*(?:翻译|翻譯|润色|潤色|批改|改写|改寫|translate|proofread|polish)(?:一下|下面?|以下|[这這]|我|的|[一几幾两兩]?[段篇句封]话?|话|句子|段落|文章|作文|短文|邮件|郵件|成'
     + _LANGUAGE + r'| this| it| the following| \w+| into ' + _LANGUAGE + r'){0,5}[。.!！]?\s*', re.IGNORECASE)
@@ -196,7 +198,7 @@ class Said:
     """One line of the learner's words, as they are quoted."""
     text: str
     instruction: bool  # says how to answer, and not only for one question
-    weight: int  # what stays longest: 4 said for good or takes something back, 3 another instruction, 2 may be one, 1 the rest
+    weight: int  # what stays longest: 4 said for good or takes something back, 3 another instruction, 2 may be one, 1 the rest, 0 a text to work on
 
 
 @dataclass(frozen=True)
@@ -238,7 +240,14 @@ def _own_words(message) -> _Own:
         body = '\n'.join([lines[at][start:], *lines[at + 1:]]).strip()
         if len(body) > _BODY_CHARS:
             parts = [part for part in re.split(r'\n\s*\n', body) if part.strip()]
-            body, partial = _CUT + '\n' + (parts[-1] if len(parts) > 1 and len(parts[-1]) <= 200 else ''), True
+            edge = []
+            for line in parts[0].split('\n'):
+                if sum(map(len, edge)) + len(line) > _EDGE_CHARS:
+                    break
+                edge.append(line)
+            # The learner's own words stand next to the request or at the end.
+            edge += [_CUT, *(parts[-1:] if len(parts) > 1 and len(parts[-1]) <= _EDGE_CHARS else ())]
+            body, partial = '\n'.join(edge), True
         text = f'{before}\n{_FROM_HERE}\n{body}'
     elif len(text) > _PASTED_CHARS:
         parts = [part for part in re.split(r'\n\s*\n', text) if part.strip()]
@@ -263,19 +272,31 @@ def _own_words(message) -> _Own:
 
 def _paste_begins(lines):
     """``(line, column)`` where a text to work on begins, or ``(None, 0)``."""
-    last = max((at for at, line in enumerate(lines) if line.strip()), default=0)
-    for at, line in enumerate(lines):
-        follows, heads = at < last, 0
+    written = [at for at, line in enumerate(lines) if line.strip()]
+    listed = bulleted = False
+    for index, at in enumerate(written):
+        line, follows = lines[at], index + 1 < len(written)
+        bullet = _BULLET.match(line.strip())
+        # A kind of work in a list of rules, or among other such lines, is the
+        # learner's plan: "1. 阅读：先让我做 / 2. 翻译：逐句对照".
+        plan = listed and (bool(bullet) or not bulleted) or any(
+            _LABEL.match(lines[near]) for near in written[max(index - 1, 0):index] + written[index + 1:index + 2])
+        heads = 0
         for head in re.finditer(r'[^：:。！？!?；;]{1,60}[：:]', line):
             if (heads := heads + 1) > 5:
                 break
             # "要求：用被动语态。原句：…" has the learner's own rules first.
-            if not _opens_list(head.group()):
-                inline = bool(line[head.end():].strip())
-                if inline and _PASTE_INLINE.search(head.group()) or not inline and follows and _PASTE_HEAD.search(head.group()):
+            if _opens_list(head.group()):
+                continue
+            inline, names = bool(line[head.end():].strip()), _TEXT_HEAD.search(head.group())
+            if names or _WORK_HEAD.search(head.group()) and not (plan and inline) or not inline and _WORK_ABOVE.search(head.group()):
+                if inline or follows:
                     return at, head.end()
         if not heads and follows and len(line) <= 60 and _PASTE_ALONE.fullmatch(line):
             return at, len(line)
+        if _opens_list(line):
+            listed = True
+            bulleted = follows and bool(_BULLET.match(lines[written[index + 1]].strip()))
     return None, 0
 
 
@@ -402,18 +423,28 @@ def _rows(own, pieces, current):
             tutor = _TO_TUTOR.search(piece.text) or _POLITE.search(piece.text)
             form = _FORM.search(piece.text) or _OTHER_LANGUAGE.search(piece.text) or _ABOUT_ANSWERS.search(piece.text) and _ADDRESSED.search(piece.text)
             # "更难一点？" and "怎么没有了？" ask for something without naming it.
-            teaching = len(piece.text) <= 40 and _TEACHING.search(piece.text)
-            hint = teaching or _REFERS.search(piece.text) or len(piece.text) <= 60 and _THEY.search(piece.text) or (
-                len(piece.text) <= 24 and not _CONTENT.search(piece.text.rstrip('吗嗎?？')))
-            if change or form or tutor or hint or not question:
-                rows.append(Said(own.full(piece.text), False, 4 if change else 2 if teaching or form and (tutor or piece.kind == 'remark') else 1))
+            about_us = len(piece.text) <= 60 and not _has_subject(piece.text)
+            short = len(piece.text) <= 24 and not _CONTENT.search(piece.text.rstrip('吗嗎?？'))
+            if change or form or tutor or about_us or short or not question:
+                rows.append(Said(own.full(piece.text), False, 4 if change else 2 if about_us and not _STUDY_TALK.search(piece.text) or form and (tutor or piece.kind == 'remark') else 1))
     below = pieces[end:]
-    wished = any(piece.kind == 'wish' for piece in below)
+    # Chinese beside an English essay is the learner's own.
+    chinese = [bool(_CJK.search(piece.text)) for piece in below if piece.kind != 'cut']
+    english = chinese.count(False) >= max(chinese.count(True), 1)
+    wishes = [piece for piece in below if piece.kind == 'wish' or english and _CJK.search(piece.text)]
     # The last words below a text ("要直译") are often the learner's again.
-    if wished or below and below[-1].kind != 'cut' and (_CUT in own.text or len(below[-1].text) <= 20):
-        whole = own.full(' '.join(own.text.replace(_FROM_HERE, '').split()))
+    if wishes or below and below[-1].kind != 'cut' and (_CUT in own.text or len(below[-1].text) <= 60):
+        whole, weight = ' '.join(own.text.replace(_FROM_HERE, '').split()), 0
+        head = own.text.partition(_FROM_HERE)[0]
+        chinese = [bool(_CJK.search(piece.text)) for piece in wishes]
+        if english and any(chinese) or any(piece.standing and same == bool(_CJK.search(head)) for piece, same in zip(wishes, chinese)):
+            # This, or "以后都先给分再改错", stays longer than the text it stands in.
+            weight = 2
+            if len(whole) > _QUOTE_CHARS or _CUT in whole:
+                whole = ' '.join(f'{head} {_CUT} '.split()) + ' ' + f' {_CUT} '.join(piece.text for piece in wishes)
+        whole = own.full(whole)
         rows, hidden = [row for row in rows if row.instruction or row.text not in whole], len(whole) > 2 * _WHOLE_CHARS
-        return [*rows, Said(_WITH_TEXT + ('[…] ' + whole[-2 * _WHOLE_CHARS:] if hidden else whole), False, 2 if wished else 1)], hidden
+        return [*rows, Said(_WITH_TEXT + ('[…] ' + whole[-2 * _WHOLE_CHARS:] if hidden else whole), False, weight)], hidden or _CUT in own.text
     if tied:
         # A limit without its question would read as a rule for every answer.
         whole = ' '.join(own.text.replace(_FROM_HERE, '').split())
@@ -424,6 +455,7 @@ def _rows(own, pieces, current):
     return rows, end < len(pieces)
 
 
+_CJK = re.compile('[\u3400-\u9fff]')
 _WITH_TEXT = '[a request and the text below it; part of it may be pasted material] '
 
 
@@ -477,7 +509,7 @@ def _within(rows) -> set[int]:
     never left out before an older one: a wish must not outlive the line that
     took it back."""
     kept = set()
-    for weights, budget in (((4, 3), MAX_CHARS), ((2, 1), REMARK_CHARS)):
+    for weights, budget in (((4, 3), MAX_CHARS), ((2, 1), REMARK_CHARS), ((0,), PASTE_CHARS)):
         for weight in weights:
             for row in reversed([row for row in rows if row.weight == weight]):
                 budget -= len(row.text)
@@ -587,14 +619,30 @@ _CONTENT = re.compile(
     r'什么|什麼|怎么|怎麼|怎样|怎樣|如何|哪|谁|誰|多少|是否|[吗嗎]|[几幾][种種个個步类類]|区别|區別|不同|异同|異同|差别|差別|定义|定義|机制|機制|机理|機理|原理|作用|过程|過程|特点|特點|功能|意义|意義|结构|結構|(?<![没沒])(?:关系|關係)|影响|影響|例子|'
     r'\b(?:what|why|how|which|who|when|where|is|are|does|do|did|differences?|mechanisms?|roles?|functions?|definitions?|structures?|examples?)\b', re.IGNORECASE)
 _CONFUSED = re.compile(r'^(?:我)?(?:还是|還是)?(?:不懂|没懂|沒懂|不明白|没听懂|沒聽懂)|\bI (?:still )?don[\'’]t (?:get|understand)\b', re.IGNORECASE)
-# Speaks about how the answers look now, without naming it: "怎么不用了？"
-_REFERS = re.compile(
-    r'(?:现在|現在)[^，,。]{0,4}(?:能|可以|没|沒|不|用)|还能|還能|重新|再用|接着用|(?:怎么|怎麼|为什么|為什麼)(?:又|都|还|還|现在|現在|就)?(?:不用|不给|不給|没[有了用]|沒[有了用])|怎么没|怎麼沒|不见了|不見了|开玩笑|開玩笑|说着玩|說著玩|'
-    r'我是[说說觉覺指]|[说說]错|說錯|放开|放開|解禁|解除|死板|手机|手機|电脑|電腦|看不清|头疼|頭疼|太[累乱亂]|看不下去|不行$|[原从從]来的来|原來的來|直观|直觀|样式|樣式|样子|樣子|最初|习惯|習慣|需要就|该用|該用|必要[时時]|给我吧|給我吧|[听聽]我的|收回|划掉|劃掉|你觉得|你覺得|更清楚|更好|'
-    r'\b(?:back|after all|not using|(?:use|used|using|have|had|with|without) (?:them|those)|none|where did|kidding|joking|misspoke|plain text|tired of|clearer|nicer|laptop|computer|phone|too soon|(?:was|were) wrong|fine now|you think|feel free)\b', re.IGNORECASE)
-_THEY = re.compile(r'\b(?:they|them|those)\b', re.IGNORECASE)
-_POINTS = re.compile(r'它|那[个個种種]|\b(?:it|they|them|those|that|this)\b', re.IGNORECASE)
-_NAMED = re.compile(_LANGUAGE + r'|人话|人話|双语|雙語|表格|列表|emoji|表情|页码|頁碼|出处|出處|单位|單位|口诀|口訣|例子|例题|例題|比喻|术语|術語|小题|小題|出题|出題|提示|标题|標題|小结|小結|总结|總結|公式|代码|代碼|缩写|縮寫|定义|定義|结论|結論|考点|考點|叫我|称呼|稱呼|'
+# Everyday words, and words about lessons and answers. What is left of a sentence
+# without them names its subject: "反馈抑制怎么解除？" does, "怎么不用了？" and
+# "加回来吧" do not. Ways to take something back are endless; everyday words are not.
+_EVERYDAY = re.compile(
+    r'[讲講说說写寫做想看用办辦]法|[小放开開担擔耐用]心|[努压壓能费費吃]力|光(?=[看是有靠听聽文字用])|从(?!句)|格式|形式|排版|版式|版面|布局|样式|樣式|样子|樣子|风格|風格|内容|內容|文字|文本|大段|段落|手机|手機|电脑|電腦|屏幕|螢幕|平板|键盘|眼睛|眼花|看花|机器人|機器人|放松|放鬆|轻松|輕鬆|过期|過期|作业|作業|流水账|流水賬|光秃秃|光禿禿|一刀切|单调|單調|枯燥|呆板|生硬|啰嗦|囉嗦|舒展|适应|適應|指出|指[的着著]|错误|錯誤|脑子|腦子|直观|直觀|清楚|清爽|清晰|好看|难看|難看|舒服|费劲|費勁|吃力|累|头疼|頭疼|头大|頭大|憋屈|憋着|死板|死守|严格|嚴格|灵活|靈活|自由(?!能)|随意|隨意|随便|隨便|随时|隨時|'
+    r'方便|合适|合適|适当|適當|适合|適合|必要|需要|特殊|情况|情況|一般|普通|平时|平時|通常|正常|例外|处理|處理|强求|強求|绝对|絕對|规矩|規矩|规则|規則|规定|規定|要求|限制|约束|約束|条件|條件|习惯|習慣|反悔|后悔|後悔|收回|撤回|取消|恢复|恢復|解除|放开|放開|解禁|放宽|放寬|发挥|發揮|考虑|考慮|决定|決定|选择|選擇|判断|判斷|觉得|覺得|感觉|感覺|'
+    r'喜欢|喜歡|希望|愿意|願意|满意|滿意|意思|突然|忽然|其实|其實|确实|確實|当真|當真|在意|介意|玩笑|手滑|对不上|對不上|对号|對號|抓不住|分不清|一眼|一目了然|呈现|呈現|展示|表达|表達|解释|解釋|讲解|講解|说明|說明|回答|答案|回复|回覆|比较|比較|对比|對比|总结|總結|归纳|歸納|复习|復習|学习|學習|针对|針對|'
+    r'改变|改變|变样|變樣|主意|误会|誤會|误解|誤解|理解|明白|知道|认真|認真|着急|著急|抱歉|不好意思|对不起|對不起|麻烦|麻煩|谢谢|謝謝|[上下]课|[上下]課|课本|課本|教材|笔记|筆記|老师|老師|同学|同學|朋友|[昨今明后後前]天|刚才|剛才|刚刚|剛剛|最近|最初|[原本][来來]|原本|开始|開始|结束|結束|时候|時候|时间|時間|地方|东西|東西|事情|问题|問題|方法|方式|办法|辦法|'
+    r'[\s\W\d_]|[的了吗嗎呢吧啊呀啦嘛哦嗯哈哎唉噢诶哇哟咯我你您他她它们們咱俺谁誰这這那哪此其某个個些种種样樣么麼什甚怎为為何多少几幾每各全都也还還又再才就只却仍已曾刚剛将將很太真挺好更最极極非够夠越总總老常可以能会會要想应應该該得必须須需是有没沒不无無别別莫勿被把给給让讓叫使跟和与與或对對從到在向往于於按照依像似如若因所虽雖然而且但即便管除一二三四五六七八九十百半两兩零第次遍回下上中里裡外内內前后後先早晚久旧舊新旁边邊头頭尾末间間'
+    r'看听聽说說讲講写寫读讀问問答话話谈談聊弄搞来來去走进進出起开開关關停放拿带帶加减減少删刪改换換变變选選挑定算试試帮幫教学學懂忘记記找见見遇送交发發贴貼标標注画畫列排分配做用行成罢罷罪错錯难難易快慢长長短大小高低简簡单單复複杂雜细細粗深浅淺乱亂整齐齊全完点點条條句字词詞题題章节節课課页頁块塊段篇本版张張步道天日月年週周今昨明现現当當时時候号號'
+    r'干乾严嚴狠松鬆素纯純提转轉爱愛怕恨烦煩急忙闲閒困饿餓疼痛死活命吃喝玩睡觉覺醒笑哭气氣棒牛赞讚酷美丑醜漂亮之重着著清事密麻免啥类類自己比打偶尔爾系係手拿走跑坐站吵懒懶惨慘晕暈绕繞断斷差靠替代顾顧盯翻滚滾挤擠塞堆铺鋪盖蓋住俩倆仨咋嘛嗯嗷呃咦哟呵嘻呜嗚呐噜些者亦及并並拜托請请劳勞驾駕嘿喂哼诺諾憋守满滿空直接接受允许許准準禁止同意也罢算效果情]'
+    r'|\b(?:[a-z]|the|an|and|or|but|so|if|then|than|as|at|by|for|from|in|into|of|off|on|out|over|to|up|with|without|about|after|before|again|all|any|both|each|every|few|less|more|most|much|many|no|not|nor|none|one|ones|two|first|last|next|once|only|other|same|some|such|too|very|just|even|also|still|yet|ever|never|always|now|here|there|'
+    r'then|when|where|why|how|what|which|who|whose|while|because|though|until|this|that|these|those|he|she|it|its|we|us|our|you|your|yours|they|them|their|my|me|mine|be|am|is|are|was|were|been|being|do|does|did|done|doing|don|doesn|didn|isn|aren|wasn|won|wouldn|couldn|shouldn|can|cannot|could|may|might|must|shall|should|will|would|have|has|had|having|ll|ve|re|'
+    r'get|gets|got|go|goes|going|gone|went|come|comes|came|back|put|take|took|taken|make|makes|let|lets|give|gave|given|keep|kept|leave|left|bring|brought|turn|turned|drop|scratch|disregard|ignore|forget|forgot|cancel|undo|scrap|lift|use|used|using|uses|want|wanted|wants|need|needed|needs|like|liked|love|prefer|preferred|miss|missed|try|tried|see|saw|seen|look|looks|looked|looking|show|shown|read|reading|say|said|saying|'
+    r'tell|told|ask|asked|asking|talk|mean|meant|think|thought|know|knew|feel|felt|guess|suppose|supposed|seem|seems|decide|choose|judge|judg?ment|call|mind|change|changed|changes|happen|happened|work|works|help|helps|start|started|stop|stopped|apply|applied|applies|suit|suits|fit|fits|depend|depends|matter|matters|'
+    r'good|better|best|bad|worse|worst|nice|nicer|great|fine|ok|okay|yes|yeah|no|nope|sure|please|thanks|thank|sorry|oops|hey|hi|hello|hmm|well|right|wrong|true|really|actually|maybe|perhaps|probably|anyway|instead|though|else|away|together|kind|sort|way|ways|thing|things|stuff|lot|bit|little|big|small|long|longer|short|shorter|hard|harder|easy|easier|clear|clearer|simple|simpler|plain|strict|free|freely|flexible|'
+    r'old|older|new|style|styles|layout|format|look|text|texts|wall|content|glance|answer|answers|answered|reply|replies|version|versions|earlier|previous|previously|original|originally|usual|normal|normally|beginning|message|messages|chat|typo|mistake|mistakes|opposite|reason|time|times|day|days|today|yesterday|tomorrow|week|while|moment|occasionally|sometimes|occasional|often|whenever|whatever|however|whichever|'
+    r'lesson|lessons|class|chapter|chapters|question|questions|part|parts|page|laptop|computer|phone|screen|desktop|eyes|head|tired|boring|bored|confusing|confused|messy|dense|soon|later|already|idea|rule|rules|limit|limits|request|requests|everything|anything|something|nothing|everyone|someone|joking|kidding|misspoke|spoke|speak|speaking|expired?|loosen|loose|relax|mix|bare|wild|homework|overdid|overdo|crowded|cramped|skip|skipped|skipping|intros?|introductions?|terms?|bold|blunt|harsh|gentle|gentler|wordy|jargon|spoilers?|beginner|basics?|friend|teacher|tutor|blank|empty|ugly|pretty|boxes|box|possible|restrictions?|allow|allowed|allowing|want|write|writing|written|wrote|explain|explaining|explained|explanation|explanations|learn|learning|study|studying|teach|teaching|understand|understood|follow|following|find|found|hate|hated|enjoy|wish|hope|care|bother|stick|switch|switched|return|returned|restore|allow|permit|insist|serious|seriously|literally|exactly|honestly|apparently|visual|visually|picture|pictures|words|word|sentence|sentences|paragraph|paragraphs|block|blocks|huge|giant|side|top|bottom|point|points|case|cases|except|exception|sense|useful|helpful|useless|important|enough|quite|rather|pretty|totally|completely|fully|half|almost|especially|certain|sure|fair|fairly)\b', re.IGNORECASE)
+# Ordinary turns of a study chat that name no subject and take nothing back.
+_STUDY_TALK = re.compile(
+    r'^\W*(?:我?[选選]|是|第?\s*\d+\s*[题題]?[选選]?)?\s*[a-e]{1,4}\W*$|不是\s*[a-e]\b|[对對是][吗嗎]|(?:为什么|為什麼|然后|然後|还有|還有|真的|是[吗嗎])[呢吗嗎]?\W*$|例子|[举舉]例|[会會要]考|考[吗嗎试試点點我]|[题題]|再[讲講说說]|(?<![看好得])懂|不懂|明白|知道了|[难難]|[记記]|哈哈|有意思|有趣|厉害|厲害|原来如此|原來如此|^\W*[哦噢啊是]*[这這][样樣][啊子]*\W*$|'
+    r'再[来來]一?[道题題个個组組]|[来來]一?[道组組]|^\W*(?:好|有点|有點)?[累困]|休息|今天|明天|等[下等]|稍等|看反|粗心|忘[了记記]|到[这這]|什么意思|什麼意思|是什么|是什麼|^\W*好的|[早晚]上好|晚安|在[吗嗎]|[上下][课課]|^\W*我?回[来來]了|good (?:morning|evening|night)|\b[b-e]\W*$|谢|謝|'
+    r'\b(?:right|correct|wrong|examples?|next|got it|makes sense|cool|nice|wow|interesting|hmm+|hard|difficult|remember|exam|tests?|questions?|quiz|later|tomorrow|break|tired|wait|sec|minute|thanks?|which one|what about|why not|why)\b\W*$', re.IGNORECASE)
+_NAMED = re.compile(_LANGUAGE + r'|人话|人話|双语|雙語|表格|列表|emoji|表情|页码|頁碼|出处|出處|单位|單位|口诀|口訣|例子|例题|例題|比喻|术语|術語|小题|小題|出题|出題|重点|重點|考试|考試|[慢快]一?[点點些]|[讲講说說][慢快]|提示|标题|標題|小结|小結|总结|總結|公式|代码|代碼|缩写|縮寫|定义|定義|结论|結論|考点|考點|叫我|称呼|稱呼|'
                     r'\b(?:tables?|bullets?|quiz\w*|hints?|examples?|headings?|summar\w+|jargon|emojis?|latex|units?|formulas?|call me)\b', re.IGNORECASE)
 _KEEPS = re.compile(r'(?:不要|别|別|又|总|總|老)(?:再|是)?(?:忘|忽略)|[没沒]有?(?:按|遵守|做到)|\byou (?:forgot|ignored)\b|\b(?:don[\'’]t|do not|stop|never) (?:forget|ignor)', re.IGNORECASE)
 
@@ -663,6 +711,10 @@ def _plain_rule(clause):
     return None
 
 
+def _has_subject(text) -> bool:
+    return bool(_EVERYDAY.sub('', text))
+
+
 def _bearing(piece) -> str:
     """What a sentence after a ban does to it: ``lifts`` it when it may take it
     back in any words, ``subject`` when it plainly asks about the subject, and
@@ -670,11 +722,18 @@ def _bearing(piece) -> str:
     text = piece.text
     if piece.kind == 'cut' or _KEEPS.search(text) or _CONFUSED.search(text):
         return 'other'
-    if any(rule.search(text) for rule in (_UNDOES, _ALLOWS, _WITHDRAWS, _FREES, _REFERS)) or (
-            piece.kind != 'ask' and _CHANGE.search(text) and not _NAMED.search(text)) or (
-            _THEY.search(text) if text.endswith(('?', '？')) else piece.kind == 'remark' and _POINTS.search(text)):
+    if any(rule.search(text) for rule in (_ALLOWS, _WITHDRAWS, _FREES)):
         return 'lifts'
-    return 'subject' if (_TASK.search(text) or _CONTENT.search(text)) and not _POINTS.search(text) else 'other'
+    asks = piece.kind == 'ask' or bool(_TASK.search(text) or _CONTENT.search(text))
+    if _has_subject(text):
+        return 'subject' if asks else 'lifts' if _UNDOES.search(text) or piece.kind == 'wish' and _CHANGE.search(text) and not _NAMED.search(text) else 'other'
+    if _UNDOES.search(text) or _CHANGE.search(text) and not _NAMED.search(text):
+        return 'lifts'
+    if piece.kind == 'wish':
+        return 'other' if _NAMED.search(text) else 'lifts'
+    if _TASK.search(text) or asks and _STUDY_TALK.search(text):
+        return 'subject'
+    return 'other' if _STUDY_TALK.search(text) or _NAMED.search(text) else 'lifts'
 
 
 def _in_force(messages) -> dict:
@@ -750,3 +809,8 @@ def correction_prompt(broken, language) -> str:
             'But check first: if the learner took this back or relaxed it later in any words, or if the newest message itself needs '
             'that form or length, the later words win, and you give the same answer again unchanged. '
             'Do not repeat finished operations, do not apologise, and do not mention this instruction.')
+
+
+def allows_less(broken) -> bool:
+    """Whether a rewrite is expected to be much shorter than the first answer."""
+    return any(_LIMIT.search(text.rstrip(' 。.!！')) for text in broken)

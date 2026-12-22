@@ -1695,25 +1695,32 @@ class LearnerRequirementJourneys(JourneyCase):
                     self.assertEqual((outcome.completed, outcome.final_text), (True, expected))
                     self.assertEqual(self.stream.shown(), expected)
 
-    async def test_a_lead_in_before_a_teaching_tool_is_no_rewrite_either(self):
-        async def lead_in_only(kw):
-            await say(kw, 't2-s', '我先看看你的讲义。')
-            await tool(kw, 'invoke_surface_tool', 'c1', 1)
-            await say(kw, 't2-e', '', live=False)
-            return task('t2', '我先看看你的讲义。')
+    async def ends_after_a_tool(self, first, text, name='workspace_present', *, closing=True, **metadata):
+        async def second(kw):
+            await say(kw, 't2-s', text)
+            await tool(kw, name, 'c1', 1)
+            if closing:
+                await say(kw, 't2-e', '', live=False)
+            return task('t2', text)
 
-        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), lead_in_only), context=self.asked())
-        self.assertEqual((outcome.final_text, self.stream.shown()), (self.TABLE, self.TABLE))
+        outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked(**metadata))
+        self.assertEqual(outcome.final_text, self.stream.shown())
+        return outcome.final_text
+
+    async def test_a_rewrite_that_stops_after_its_lead_in_is_no_answer(self):
+        first = '竞争性抑制与底物争夺活性中心，非竞争性抑制结合在别处。\n\n' + self.TABLE
+        for text in ('我先看看你的讲义。', '好的，先查一下讲义里的说法。', '正在查看你的讲义……', '好的，改成文字版。', '收到。', 'Checking your notes first.',
+                     'I need to check the chapter first.', 'Let me look at your notes.'):
+            for name in ('workspace_present', 'invoke_surface_tool'):  # a Host tool and a teaching tool
+                for closing in (True, False):
+                    with self.subTest(text=text, name=name, closing=closing):
+                        self.assertEqual(await self.ends_after_a_tool(first, text, name, closing=closing), first)
 
     async def test_a_short_rewrite_followed_by_a_tool_call_is_kept(self):
-        async def short(kw):
-            await say(kw, 't2-s', self.PROSE)
-            await tool(kw, 'workspace_present', 'c1', 1)
-            await say(kw, 't2-e', '', live=False)
-            return task('t2', self.PROSE)
-
-        outcome = await self.run_turn(Host(self.round('t1', self.TABLE * 5), short), context=self.asked())
-        self.assertEqual((outcome.final_text, self.stream.shown()), (self.PROSE, self.PROSE))
+        for text in ('酶是生物催化剂，能降低活化能，不改变平衡点。需要的话我再举个例子。', '酶是生物催化剂，降低活化能。我会把它记进你的笔记。',
+                     'Enzymes lower the activation energy. Let me know if you want an example.'):
+            with self.subTest(text=text):
+                self.assertEqual(await self.ends_after_a_tool('酶是生物催化剂，能降低活化能。' * 30, text, _learner_messages=['以后每个回答不超过100字']), text)
 
     async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
         async def stopped(kw):
