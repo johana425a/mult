@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "Die automatische Installation verwendet nur einen leeren Ordner. Vorhandene Inhalte werden nie überschrieben.",
   "err.scriptExitCode": "{0} wurde mit Code {1} beendet.",
   "err.packageIncomplete": "Das Installationsprogramm ist unvollständig. Lade das vollständige Installationsprogramm erneut herunter.",
-  "err.payloadMissingCompanion": "Die integrierten Daten des Installationsprogramms fehlen. Lege die EXE und ihre Datei payload.dat in denselben Ordner.",
+  "err.payloadMissingCompanion": "Das Installationsprogramm ist unvollständig. Lade es erneut herunter. Falls eine Datei payload.dat dazugehört, lege beide Dateien in denselben Ordner.",
   "err.payloadFileIncomplete": "Die Datendatei (payload.dat) ist unvollständig.",
   "err.payloadMissing": "Die integrierten Daten des Installationsprogramms fehlen. Lade das vollständige Installationsprogramm erneut herunter.",
   "err.payloadLocation": "Die Daten des Installationsprogramms liegen an der falschen Stelle oder haben die falsche Länge. Lade das vollständige Installationsprogramm erneut herunter.",

@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "Automatic installation only uses an empty folder. Existing content is never overwritten.",
   "err.scriptExitCode": "{0} exited with code {1}.",
   "err.packageIncomplete": "The installer is incomplete. Download the complete installer again.",
-  "err.payloadMissingCompanion": "The installer's built-in data is missing. Put the EXE and its payload.dat file in the same folder.",
+  "err.payloadMissingCompanion": "The installer is incomplete. Download it again. If it came with a payload.dat file, put both files in the same folder.",
   "err.payloadFileIncomplete": "The payload file is incomplete.",
   "err.payloadMissing": "The installer's built-in data is missing. Download the complete installer again.",
   "err.payloadLocation": "The installer's data is in the wrong place or has the wrong length. Download the complete installer again.",

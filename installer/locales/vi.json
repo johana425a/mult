@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "Cài đặt tự động chỉ dùng thư mục trống. Nội dung có sẵn không bao giờ bị ghi đè.",
   "err.scriptExitCode": "{0} đã thoát với mã {1}.",
   "err.packageIncomplete": "Trình cài đặt không đầy đủ. Hãy tải lại trình cài đặt đầy đủ.",
-  "err.payloadMissingCompanion": "Thiếu dữ liệu đi kèm của trình cài đặt. Hãy đặt tệp EXE và tệp payload.dat trong cùng một thư mục.",
+  "err.payloadMissingCompanion": "Trình cài đặt không đầy đủ. Hãy tải lại. Nếu có tệp payload.dat đi kèm, hãy đặt cả hai tệp trong cùng một thư mục.",
   "err.payloadFileIncomplete": "Tệp payload không đầy đủ.",
   "err.payloadMissing": "Thiếu dữ liệu đi kèm của trình cài đặt. Hãy tải lại trình cài đặt đầy đủ.",
   "err.payloadLocation": "Dữ liệu của trình cài đặt nằm sai vị trí hoặc có độ dài không đúng. Hãy tải lại trình cài đặt đầy đủ.",
