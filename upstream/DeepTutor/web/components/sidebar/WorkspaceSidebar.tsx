@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { ACCOUNT_SCOPE, useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { navigateTask, selectWorkspace } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -190,7 +191,7 @@ export default function WorkspaceSidebar() {
 
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
-      if (!window.confirm(t("Permanently delete this chat and its tutor threads? This cannot be undone."))) return;
+      if (!(await askConfirm(t("Permanently delete this chat and its tutor threads? This cannot be undone.")))) return;
       const deleted = sessions.find(item => item.session_id === sessionId);
       await deleteSession(sessionId, sessionWorkspaceId(deleted));
       setSessions((prev) =>

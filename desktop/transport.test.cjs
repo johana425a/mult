@@ -66,6 +66,22 @@ test('request abort remains an abort and service errors expose no internal endpo
   assert.equal(response.status, 503); assert.doesNotMatch(await response.text(), /127\.0\.0\.1|secret|3792/);
 });
 
+test('a page opened while its service restarts says so in the learner\'s language and finds its own way back', async () => {
+  const offline = async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:3792'); };
+  const ask = (accept, method = 'GET') => forwardRequest(
+    new Request('deepsteam://app/chat', { method, headers: { accept } }), offline, { language: () => 'zh' });
+  const page = await ask('text/html,application/xhtml+xml,*/*;q=0.8');
+  const html = await page.text();
+  // 503 is what the page itself waits to see gone.
+  assert.equal(page.status, 503); assert.match(page.headers.get('content-type'), /^text\/html/);
+  assert.match(html, /<html lang="zh" dir="ltr">/); assert.match(html, /正在重新连接/);
+  assert.match(html, /location\.reload\(\)/); assert.doesNotMatch(html, /ECONNREFUSED|127\.0\.0\.1/);
+  // A script, a request for data and the page's own question get no page.
+  for (const answer of [await ask('*/*'), await ask('text/html', 'HEAD')]) {
+    assert.equal(answer.status, 503); assert.match(answer.headers.get('content-type'), /^text\/plain/);
+  }
+});
+
 test('socket capability accepts scoped native socket paths only', () => {
   for (const pathname of ['/ws', '/ws/chat?dt_workspace=fixture', '/api/ws/test']) assert.ok(socketUrl(pathname)?.startsWith('ws://127.0.0.1:3792/'));
   for (const value of ['//evil.test/ws', 'https://evil.test/ws', '/api/keys', '/ws/../../api', '/ws/#secret', '/ws/\\evil', null]) assert.equal(socketUrl(value), null);

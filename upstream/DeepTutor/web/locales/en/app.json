@@ -1845,9 +1845,7 @@
   "Pick a mode and click Run. The LLM trace — system prompt, user prompt, response — appears here, turn by turn.": "Pick a mode and click Run. The LLM trace — system prompt, user prompt, response — appears here, turn by turn.",
   "Ref dropped": "Ref dropped",
   "Responding (max tokens)": "Responding (max tokens)",
-  "Reset failed: {{msg}}": "Reset failed: {{msg}}",
   "Reset memory (delete md + seen-id state)": "Reset memory (delete md + seen-id state)",
-  "Reset will delete the current memory file AND its seen-id state. The next Update will re-ingest every L1 entity from scratch. Continue?": "Reset will delete the current memory file AND its seen-id state. The next Update will re-ingest every L1 entity from scratch. Continue?",
   "Run ended": "Run ended",
   "Run started": "Run started",
   "Streaming…": "Streaming…",
@@ -6019,5 +6017,14 @@
   "There is already a tag with this name.": "There is already a tag with this name.",
   "These rows are left out. Import the others now, or correct the file and choose it again.": "These rows are left out. Import the others now, or correct the file and choose it again.",
   "Import the {{count}} valid questions": "Import the {{count}} valid questions",
-  "Question import template": "Question import template"
+  "Question import template": "Question import template",
+  "This part could not be shown.": "This part could not be shown.",
+  "This page could not be shown.": "This page could not be shown.",
+  "Your chats and learning records are not affected.": "Your chats and learning records are not affected.",
+  "Loading the page again…": "Loading the page again…",
+  "This message could not be shown in full, so this is its text.": "This message could not be shown in full, so this is its text.",
+  "Reset this memory?": "Reset this memory?",
+  "This deletes the file and the record of what has been read. The next update reads everything again from the start.": "This deletes the file and the record of what has been read. The next update reads everything again from the start.",
+  "Unlink this folder?": "Unlink this folder?",
+  "Unlink": "Unlink"
 }

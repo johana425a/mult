@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { safeServiceError } from "@/lib/deepsteam-transport";
 
@@ -116,15 +117,11 @@ export default function KbLinkedFoldersSection({
   };
 
   const handleUnlink = async (folder: LinkedFolderInfo) => {
-    if (
-      !window.confirm(
-        t(
-          "Unlinking stops future syncs. Files already imported remain in this knowledge base.",
-        ),
-      )
-    ) {
-      return;
-    }
+    const sure = await askConfirm(
+      `${t("Unlink this folder?")} ${t("Unlinking stops future syncs. Files already imported remain in this knowledge base.")}`,
+      t("Unlink"),
+    );
+    if (!sure) return;
     setUnlinkingId(folder.id);
     setError(null);
     try {

@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -220,7 +221,7 @@ export default function PersonasSection() {
 
   const handleDelete = useCallback(
     async (name: string) => {
-      if (!window.confirm(t('Delete persona "{{name}}"?', { name }))) return;
+      if (!(await askConfirm(t('Delete persona "{{name}}"?', { name })))) return;
       setDeleting(name);
       try {
         await deletePersona(name);

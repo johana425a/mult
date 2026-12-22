@@ -3,6 +3,7 @@
 import { scopedUrl } from "@/lib/workspace-scope";
 import { READING_HOME, readingFolderRoute, readingSessionIdFromPath } from "@/lib/learning-routes";
 
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import Tooltip from "@/shared/ui/Tooltip";
 
 import Link from "next/link";
@@ -685,56 +686,57 @@ export function ReadingWorkspacePage() {
         )}
 
         <section className="relative min-h-0 min-w-0 overflow-hidden border-r border-[var(--border)] bg-[var(--secondary)] dark:border-[var(--border)] dark:bg-[var(--secondary)]">
-          {!activeTab ? (
-            <EmptyWorkspace onAdd={() => setShowAddSource(true)} />
-          ) : activeTab.material.status === "failed" ? (
-            <MaterialFailure
-              material={activeTab.material}
-              onRetry={async () => {
-                await retryReadingMaterial(activeTab.material.material_id);
-                await refresh();
-              }}
-            />
-          ) : activeTab.material.status !== "ready" ? (
-            <MaterialProcessing material={activeTab.material} />
-          ) : isMedia ? (
-            <MediaReadingStage
-              key={activeTab.material.material_id}
-              material={activeTab.material}
-              title={activeTab.material.title}
-              refs={material?.unit_refs ?? []}
-              transcript={material?.unit === "segment" ? transcript : []}
-              transcriptUnavailable={transcriptUnavailable}
-              chaptersOnly={chaptersOnly}
-              activeLocator={activeLocator}
-              onLocatorChange={(locator) => {
-                setActiveLocator(locator);
-                reportViewport({ locator });
-              }}
-            />
-          ) : (
-            <div className="h-full [&>div]:border-r-0">
-              <ReaderPane
-                sessionId={state.sessionId ?? sessionIdParam}
-                externalJump={documentJump}
-                onHeadingsChange={setPageHeadings}
-                onActiveHeadingChange={setActiveHeadingId}
-                // The outline highlights the row the reader is inside, so it
-                // has to hear about pages turned in the document and not only
-                // about rows clicked in the panel. ReaderPane reports its own
-                // viewport, unlike the media stage above.
-                onLocatorChange={setActiveLocator}
-                headingJump={headingJump}
-                ownAnnotationList={false}
-                bookmarks={bookmarks}
-                onToggleBookmark={(locator, label) =>
-                  void toggleBookmark(locator, label)
-                }
-                onClose={() => router.push(scopedUrl(READING_HOME))}
+          <PartBoundary part="reader" content={activeTab?.material.material_id} className="p-6">
+            {!activeTab ? (
+              <EmptyWorkspace onAdd={() => setShowAddSource(true)} />
+            ) : activeTab.material.status === "failed" ? (
+              <MaterialFailure
+                material={activeTab.material}
+                onRetry={async () => {
+                  await retryReadingMaterial(activeTab.material.material_id);
+                  await refresh();
+                }}
               />
-            </div>
-          )}
-
+            ) : activeTab.material.status !== "ready" ? (
+              <MaterialProcessing material={activeTab.material} />
+            ) : isMedia ? (
+              <MediaReadingStage
+                key={activeTab.material.material_id}
+                material={activeTab.material}
+                title={activeTab.material.title}
+                refs={material?.unit_refs ?? []}
+                transcript={material?.unit === "segment" ? transcript : []}
+                transcriptUnavailable={transcriptUnavailable}
+                chaptersOnly={chaptersOnly}
+                activeLocator={activeLocator}
+                onLocatorChange={(locator) => {
+                  setActiveLocator(locator);
+                  reportViewport({ locator });
+                }}
+              />
+            ) : (
+              <div className="h-full [&>div]:border-r-0">
+                <ReaderPane
+                  sessionId={state.sessionId ?? sessionIdParam}
+                  externalJump={documentJump}
+                  onHeadingsChange={setPageHeadings}
+                  onActiveHeadingChange={setActiveHeadingId}
+                  // The outline highlights the row the reader is inside, so it
+                  // has to hear about pages turned in the document and not only
+                  // about rows clicked in the panel. ReaderPane reports its own
+                  // viewport, unlike the media stage above.
+                  onLocatorChange={setActiveLocator}
+                  headingJump={headingJump}
+                  ownAnnotationList={false}
+                  bookmarks={bookmarks}
+                  onToggleBookmark={(locator, label) =>
+                    void toggleBookmark(locator, label)
+                  }
+                  onClose={() => router.push(scopedUrl(READING_HOME))}
+                />
+              </div>
+            )}
+          </PartBoundary>
         </section>
 
         {panels.showCompanionHandle && (
@@ -749,20 +751,22 @@ export function ReadingWorkspacePage() {
         )}
 
         {companionOpen && (
-          <ReadingCompanion
-            workspaceId={workspaceId}
-            submissionBlocked={submissionBlocked}
-            sessionError={sessionError}
-            onRetrySession={retrySession}
-            material={activeTab?.material ?? null}
-            activeConversation={activeConversation}
-            linkedSessionIds={linkedSessionIds}
-            activeLocator={activeLocator}
-            selection={selection}
-            onClearSelection={() => setSelection(null)}
-            onOpenLinker={openLinker}
-            prefillInputRef={prefillInputRef}
-          />
+          <PartBoundary part="reading companion" content={activeConversation} className="p-6">
+            <ReadingCompanion
+              workspaceId={workspaceId}
+              submissionBlocked={submissionBlocked}
+              sessionError={sessionError}
+              onRetrySession={retrySession}
+              material={activeTab?.material ?? null}
+              activeConversation={activeConversation}
+              linkedSessionIds={linkedSessionIds}
+              activeLocator={activeLocator}
+              selection={selection}
+              onClearSelection={() => setSelection(null)}
+              onOpenLinker={openLinker}
+              prefillInputRef={prefillInputRef}
+            />
+          </PartBoundary>
         )}
       </div>
 

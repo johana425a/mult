@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readStoredActiveSessionId } from "@/context/app-shell-storage";
 import { apiFetch } from "@/lib/api";
+import { subscribeFaults } from "@/lib/page-fault";
 
 export interface ToolRun {
   name: string;
@@ -116,7 +117,10 @@ export default function DiagnosticReporter() {
       record(String((event.reason as { message?: string } | undefined)?.message ?? event.reason));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
+    // A fault that a boundary caught never reaches the window (ADR 0066).
+    const unsubscribe = subscribeFaults(record);
     return () => {
+      unsubscribe();
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
     };

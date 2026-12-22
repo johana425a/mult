@@ -14,6 +14,7 @@ import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useDevice } from "@/hooks/useDevice";
+import { PartBoundary } from "@/shared/ui/PartBoundary";
 import { useViewFade } from "@/shared/ui/useViewFade";
 import { appView } from "./app-view";
 import type { ReactNode } from "react";
@@ -102,7 +103,7 @@ export default function AppShell({ sidebar, children }: AppShellProps) {
             drawerOpen ? "max-md:translate-x-0" : "max-md:-translate-x-full"
           }`}
         >
-          {sidebar}
+          <PartBoundary part="sidebar" className="w-[220px] p-4">{sidebar}</PartBoundary>
         </div>
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--background)]">

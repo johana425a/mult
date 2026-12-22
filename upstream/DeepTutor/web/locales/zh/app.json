@@ -1840,9 +1840,7 @@
   "Pick a mode and click Run. The LLM trace — system prompt, user prompt, response — appears here, turn by turn.": "选择一个模式并点击「运行」。LLM 轨迹（system prompt、user prompt、response）将按轮次显示在此处。",
   "Ref dropped": "Ref 已丢弃",
   "Responding (max tokens)": "响应（最大 Token 数）",
-  "Reset failed: {{msg}}": "重置失败：{{msg}}",
   "Reset memory (delete md + seen-id state)": "重置记忆（删除 md + seen-id 状态）",
-  "Reset will delete the current memory file AND its seen-id state. The next Update will re-ingest every L1 entity from scratch. Continue?": "重置将删除当前记忆文件以及 seen-id 状态。下次「更新」会从零重新摄取所有 L1 实体。是否继续？",
   "Run ended": "运行已结束",
   "Run started": "运行已启动",
   "Streaming…": "流式传输中…",
@@ -6019,5 +6017,14 @@
   "There is already a tag with this name.": "已经有同名的标签了。",
   "These rows are left out. Import the others now, or correct the file and choose it again.": "这些行先不导入。可以现在就导入其余题目，也可以改好文件后重新选择。",
   "Import the {{count}} valid questions": "导入其余 {{count}} 道题",
-  "Question import template": "题目导入模板"
+  "Question import template": "题目导入模板",
+  "This part could not be shown.": "这一部分没能显示出来。",
+  "This page could not be shown.": "这个页面没能显示出来。",
+  "Your chats and learning records are not affected.": "你的对话和学习记录不受影响。",
+  "Loading the page again…": "正在重新载入页面…",
+  "This message could not be shown in full, so this is its text.": "这条消息没能完整显示，这里是它的文字。",
+  "Reset this memory?": "重置这份记忆？",
+  "This deletes the file and the record of what has been read. The next update reads everything again from the start.": "会删除这份文件和已读记录，下次更新会从头重新读取。",
+  "Unlink this folder?": "解除这个文件夹的关联？",
+  "Unlink": "解除关联"
 }

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton";
+import { PartBoundary } from "./PartBoundary";
 import { cn } from "./styles";
 
 const FOCUSABLE =
@@ -162,7 +163,7 @@ export function Dialog({
           />
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {children}
+          <PartBoundary part="dialog">{children}</PartBoundary>
         </div>
         {footer ? (
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-4">

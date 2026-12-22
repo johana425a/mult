@@ -1,5 +1,7 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
+import { notify } from "@/lib/notifications";
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -225,14 +227,11 @@ export default function MemoryRunPanel({
 
   const handleReset = useCallback(async () => {
     if (isRunning) return;
-    const ok =
-      typeof window !== "undefined" &&
-      window.confirm(
-        t(
-          "Reset will delete the current memory file AND its seen-id state. The next Update will re-ingest every L1 entity from scratch. Continue?",
-        ),
-      );
-    if (!ok) return;
+    const sure = await askConfirm(
+      `${t("Reset this memory?")} ${t("This deletes the file and the record of what has been read. The next update reads everything again from the start.")}`,
+      t("Reset"),
+    );
+    if (!sure) return;
     try {
       const res = await apiFetch(
         apiUrl(`/api/memory/doc/${layer}/${encodeURIComponent(docKey)}/reset`),
@@ -249,13 +248,7 @@ export default function MemoryRunPanel({
       clear();
       onDocUpdated?.();
     } catch (e) {
-      if (typeof window !== "undefined") {
-        window.alert(
-          t("Reset failed: {{msg}}", {
-            msg: calmActionError(e, "action"),
-          }),
-        );
-      }
+      notify(calmActionError(e, "action"), { tone: "error" });
     }
   }, [isRunning, t, layer, docKey, clear, onDocUpdated]);
 

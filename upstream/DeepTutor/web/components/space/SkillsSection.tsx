@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -287,7 +288,7 @@ export default function SkillsSection() {
         const scope = new URLSearchParams(window.location.search).get("skill_workspace") ?? "";
         const workspaces = await resourceUsage("skills", name, scope);
         const impact = workspaces.length ? "\n\n" + t("Used by workspaces: {{names}}", { names: workspaces.join(", ") }) : "";
-        if (!window.confirm(t('Delete skill "{{name}}"?', { name }) + impact)) return;
+        if (!(await askConfirm(t('Delete skill "{{name}}"?', { name }) + impact))) return;
         await deleteSkill(name);
         await load();
       } catch (err) {
@@ -373,7 +374,7 @@ export default function SkillsSection() {
 
   const handleDeleteTag = useCallback(
     async (tag: string) => {
-      if (!window.confirm(t('Delete tag "{{name}}"?', { name: tag }))) return;
+      if (!(await askConfirm(t('Delete tag "{{name}}"?', { name: tag })))) return;
       try {
         await deleteSkillTag(tag);
         if (filterTag === tag) setFilterTag("all");

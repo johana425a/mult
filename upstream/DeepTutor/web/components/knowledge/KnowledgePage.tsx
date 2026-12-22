@@ -1,5 +1,6 @@
 "use client";
 
+import { askConfirm } from "@/lib/ask-confirm";
 import { calmActionError } from "@/lib/learner-copy";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveKnowledgeBase, resourceUsage } from "@/lib/workspaces-api";
@@ -287,12 +288,7 @@ export default function KnowledgePage() {
           ? "\n\n" +
             t("Used by workspaces: {{names}}", { names: workspaces.join(", ") })
           : "";
-        if (
-          !window.confirm(
-            t('Delete knowledge base "{{name}}"?', { name }) + impact,
-          )
-        )
-          return;
+        if (!(await askConfirm(t('Delete knowledge base "{{name}}"?', { name }) + impact))) return;
         await deleteKb(name);
         if (explicitSelection === name) {
           setExplicitSelection(null);
