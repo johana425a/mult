@@ -25,6 +25,9 @@ function loadJsdom() {
   return null;
 }
 const JSDOM = loadJsdom();
+// The main process answers the startup page's own question with the learner's wording.
+const { splashCopy } = require('./startup-copy.cjs');
+const chineseWording = channel => (channel === 'deepsteam:startup-copy-now' ? { language: 'zh', ...splashCopy('zh') } : null);
 const domTest = JSDOM ? {} : { skip: 'jsdom is not installed in this checkout' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const offline = async () => { throw Object.assign(new Error('fixture: no portal'), { code: 'ECONNREFUSED' }); };
@@ -453,7 +456,7 @@ test('preload distinguishes error phases and exposes no retry/log capability to 
   let receive; let exposed;
   vm.runInNewContext(preload, { window: dom.window, document: dom.window.document, require: () => ({
     contextBridge: { exposeInMainWorld: (_name, value) => { exposed = value; } },
-    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false },
+    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false, sendSync: chineseWording },
   }) });
   dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   receive({}, 'error-page');
@@ -488,7 +491,7 @@ function startupDisplayFixture(options = {}) {
   dom.window.clearInterval = id => timers.delete(id);
   vm.runInNewContext(preload, { window: dom.window, document: dom.window.document, require: () => ({
     contextBridge: { exposeInMainWorld() {} },
-    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false },
+    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false, sendSync: chineseWording },
   }) });
   dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   return {
