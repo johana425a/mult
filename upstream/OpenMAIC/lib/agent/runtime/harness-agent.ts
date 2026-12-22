@@ -78,6 +78,19 @@ export async function evidenceNote(answer: string, tools: string[], options: {su
     return typeof value.note==='string' ? value.note : '';
   } catch(error) { console.warn('Evidence check unavailable:',safeError(error)); return ''; }
 }
+/**
+ * What the learner asked to be kept, for the system prompt, or ''. The rule lives
+ * in integration/learner_requirements.py (ADR 0031). Without the portal the turn
+ * still runs: the same messages are in the session's own history.
+ */
+export async function learnerRequirements(messages: readonly any[]): Promise<string> {
+  const said=messages.filter(row=>row?.role==='user').map(textOf);
+  if(!said.some(text=>text.trim())) return '';
+  try {
+    const value=await harnessRequest('learner-requirements',{messages:said},AbortSignal.timeout(5000));
+    return typeof value.block==='string' ? value.block : '';
+  } catch(error) { console.warn('Learner instructions unavailable:',safeError(error)); return ''; }
+}
 const nativeQuestions = (questions:any[]) => questions.map((question,index)=>({...question,
   question:question.question || question.title || question.prompt,
   ...(question.options?.length ? {options:question.options.map((option:any,i:number)=>({
@@ -192,6 +205,8 @@ export function createHarnessAgent(opts: BuildAgentOptions): Agent {
           model_messages:[{role:'tool',content:(result.content || []).filter((p:any)=>p.type==='image').map((p:any)=>({type:'image_url',image_url:{url:`data:${p.mimeType};base64,${p.data}`}}))}]};
       };
       registry.set(ref,{owner:binding.owner,surface:surface.surface,calls:new Map(),invoke:invokeLocal});
+      // Classroom prompts are written by the director, so only the workbench has the learner's own words.
+      const requirements=surface.surface==='openmaic-workbench' && !inherited ? await learnerRequirements([...history,...frames]) : '';
       const request = {owner:binding.owner,native_workspace_id:binding.native_workspace_id,source:surface.surface,surface:surface.surface,
         conversation_id:surface.conversationId,task_key:createHash('sha256').update(surface.conversationId+':'+turnId).digest('hex'),text:prompt,
         llm_selection:binding.llm_selection,expected_model:binding.resolved_model,
@@ -199,6 +214,7 @@ export function createHarnessAgent(opts: BuildAgentOptions): Agent {
         interaction:{surface:surface.surface,context_ref:ref,output_dir:binding.output_dir,source_snapshot:sourceSnapshot,
           binding_identity:{owner:binding.owner,workspace:binding.native_workspace_id,conversation:surface.conversationId},
           system_prompt:opts.systemPrompt + '\nDomain tool names in these instructions are invoked with invoke_surface_tool. Use general Harness tools directly. Do not let historical tool calls trigger new actions. When a tool returns terminate=true, end this turn immediately.',
+          learner_requirements:requirements,
           history:JSON.stringify(history),archive_history:JSON.stringify([...history,...frames]),
           images:frames.flatMap((frame:any)=>(Array.isArray(frame.content)?frame.content:[]).filter((p:any)=>p.type==='image').map((p:any)=>`data:${p.mimeType};base64,${p.data}`)),
           context:JSON.stringify({surface:surface.context,frames:frames.map((frame:any)=>({role:frame.role,content:textOf(frame)}))}),

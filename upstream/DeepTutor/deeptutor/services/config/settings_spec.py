@@ -128,28 +128,28 @@ class SettingSpec:
 
 _LANGUAGE_CHOICES: tuple[tuple[str, str, str], ...] = (
     ("en", "English", "Interface and replies in English."),
-    ("zh", "Simplified Chinese", "Interface and replies in Simplified Chinese."),
-    ("fr", "French", "Interface and replies in French."),
-    ("de", "German", "Interface and replies in German."),
-    ("uk", "Ukrainian", "Interface and replies in Ukrainian."),
-    ("pl", "Polish", "Interface and replies in Polish."),
+    ("zh", "简体中文", "Interface and replies in Simplified Chinese."),
+    ("fr", "Français", "Interface and replies in French."),
+    ("de", "Deutsch", "Interface and replies in German."),
+    ("uk", "Українська", "Interface and replies in Ukrainian."),
+    ("pl", "Polski", "Interface and replies in Polish."),
 )
 
 _RESPONSE_LANGUAGE_CHOICES: tuple[tuple[str, str, str], ...] = (
     ("en", "English", "Replies in English."),
-    ("zh", "Simplified Chinese", "Replies in Simplified Chinese."),
-    ("zh-tw", "Traditional Chinese", "Replies in Traditional Chinese."),
-    ("ja", "Japanese", "Replies in Japanese."),
-    ("ko", "Korean", "Replies in Korean."),
-    ("es", "Spanish", "Replies in Spanish."),
-    ("fr", "French", "Replies in French."),
-    ("de", "German", "Replies in German."),
-    ("ru", "Russian", "Replies in Russian."),
-    ("pt", "Portuguese", "Replies in Portuguese."),
-    ("it", "Italian", "Replies in Italian."),
-    ("ar", "Arabic", "Replies in Arabic."),
-    ("pl", "Polish", "Replies in Polish."),
-    ("ms", "Malay", "Replies in Malay."),
+    ("zh", "简体中文", "Replies in Simplified Chinese."),
+    ("zh-tw", "繁體中文", "Replies in Traditional Chinese."),
+    ("ja", "日本語", "Replies in Japanese."),
+    ("ko", "한국어", "Replies in Korean."),
+    ("es", "Español", "Replies in Spanish."),
+    ("fr", "Français", "Replies in French."),
+    ("de", "Deutsch", "Replies in German."),
+    ("ru", "Русский", "Replies in Russian."),
+    ("pt", "Português", "Replies in Portuguese."),
+    ("it", "Italiano", "Replies in Italian."),
+    ("ar", "العربية", "Replies in Arabic."),
+    ("pl", "Polski", "Replies in Polish."),
+    ("ms", "Bahasa Melayu", "Replies in Malay."),
 )
 
 _THEME_CHOICES: tuple[tuple[str, str, str], ...] = (

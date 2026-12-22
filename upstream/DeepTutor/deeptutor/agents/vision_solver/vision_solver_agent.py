@@ -83,7 +83,7 @@ class VisionSolverAgent(BaseAgent):
         self,
         commands: list[dict[str, Any]],
         page_id: str = "main",
-        title: str = "Problem diagram",
+        title: str = "题目图形",
     ) -> str:
         """Wrap commands in a ``ggbscript`` fenced block the frontend renders."""
         content = self._format_commands(commands)
@@ -103,8 +103,8 @@ class VisionSolverAgent(BaseAgent):
         prompt = self._prompt.replace("{{ question_text }}", question_text or "")
         if repair:
             prompt += (
-                "\n\n## Repair\nThe previous output did not contain valid `commands`. Re-examine the image, "
-                "ensure the output is valid JSON and `commands` contains at least one executable GeoGebra command."
+                "\n\n## 修复\n上一次输出未能生成有效的 `commands`。请重新审视图片，"
+                "确保输出合法 JSON，且 `commands` 至少包含一条可执行的 GeoGebra 命令。"
             )
         response = await self._call_vision_llm(prompt, image_base64)
         try:

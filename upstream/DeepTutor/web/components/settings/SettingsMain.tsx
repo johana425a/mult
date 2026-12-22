@@ -11,6 +11,7 @@ import { SettingsToolbar } from './SettingsToolbar'
 import { SettingsLoadStatusBanner } from './SettingsLoadStatusBanner'
 import { SETTINGS_RETURN_KEY } from './SettingsReturnTracker'
 import Modal from '@/components/common/Modal'
+import { useViewFade } from '@/shared/ui/useViewFade'
 import { useSettings } from '@/features/settings/store/SettingsStore'
 
 export default function SettingsMain({ children }: { children: React.ReactNode }) {
@@ -24,6 +25,7 @@ export default function SettingsMain({ children }: { children: React.ReactNode }
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const priorPath = useRef(pathname)
+  useViewFade(content, pathname)
   const section = pathname.split('/')[2] || 'general'
 
   useEffect(() => {

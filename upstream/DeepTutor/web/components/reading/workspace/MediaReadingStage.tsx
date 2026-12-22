@@ -775,7 +775,7 @@ export function MediaReadingStage({
 
           <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--card)] dark:border-[var(--border)] dark:bg-[var(--card)]">
             {noteEditorOpen && (
-              <div className="border-b border-[var(--border)] p-3 dark:border-[var(--border)]">
+              <div data-anim="fold" className="border-b border-[var(--border)] p-3 dark:border-[var(--border)]">
                 <label className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]">
                   {editingNoteId ? t("Edit note") : t("New note")}
                 </label>
@@ -819,6 +819,7 @@ export function MediaReadingStage({
               <ul className="divide-y divide-[var(--border)] dark:divide-[var(--border)]">
                 {activeNotes.map((annotation) => (
                   <li
+                    data-anim="fold"
                     key={annotation.annotation_id}
                     className="flex items-start gap-3 px-3 py-2"
                   >

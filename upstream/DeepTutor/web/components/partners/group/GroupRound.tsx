@@ -151,7 +151,7 @@ function FollowupRound(props: RoundProps) {
         <span className="h-px flex-1 bg-[var(--border)]" />
       </button>
       {open ? (
-        <div className="mt-2 border-l border-[var(--border)] pl-2.5 sm:pl-4">
+        <div data-anim="fold" className="mt-2 border-l border-[var(--border)] pl-2.5 sm:pl-4">
           <SeatList {...props} hideInvocations />
         </div>
       ) : null}

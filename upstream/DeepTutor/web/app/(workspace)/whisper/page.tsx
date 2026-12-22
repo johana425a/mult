@@ -31,6 +31,7 @@ function looksLikeRoomEnded(text: string): boolean {
   const t = (text || "").toLowerCase();
   return (
     t.includes("whisper room has ended") ||
+    t.includes("房间已结束") ||
     t.includes("room has ended")
   );
 }
@@ -255,8 +256,8 @@ export default function WhisperPage() {
 
   function handleEnd() {
     if (seat !== "trainee" || !roomId || sendBlocked) return;
-    // Supported room-ending commands: stop or debrief.
-    startTurn("stop");
+    // psych-academy is_end_command: 结束 | 复盘 | stop | debrief
+    startTurn("结束");
   }
 
   function switchSeat(next: WhisperSeat) {
@@ -337,8 +338,9 @@ export default function WhisperPage() {
           </button>
           <div
             role="tablist"
+            data-slide="fill"
             aria-label={t("Seat")}
-            className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--background)] p-0.5"
+            className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--background)] p-0.5 [--slide-bg:var(--primary)] [--slide-radius:10px]"
           >
             {(["visitor", "trainee"] as const).map((value) => {
               const active = seat === value;

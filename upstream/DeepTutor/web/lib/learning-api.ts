@@ -562,6 +562,8 @@ export interface ScoreProjection {
   required_depth: Record<string, "mastery" | "standard" | "awareness" | string>;
 }
 
+/** The open question. The rest of the card (lesson, lead-in, picture) travels
+ *  with it and is read by `readSnapshotQuestion`. */
 export interface PendingQuestionView {
   question_id: string;
   prompt: string;

@@ -20,7 +20,7 @@ const {
 
 const KINDS = ['connection', 'busy', 'incomplete', 'rejected', 'source_changed',
   'setup_changed', 'topic_changed', 'tool_unavailable', 'input_required', 'usage_limit',
-  'setup_needed', 'unsent'];
+  'setup_needed', 'model_missing', 'too_long', 'unsent'];
 
 test('every TurnFailureCode of the turn protocol has a learner kind', () => {
   const protocol = read('upstream/DeepTutor/web/contracts/generated/turn-protocol.ts');
@@ -69,7 +69,11 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'model_rate_or_quota_limit', retryable: true,
       content: '模型服务暂时达到了用量上限。你的问题已经保存，请检查账号额度，或稍后点「重试」。' }, 'usage_limit', false],
     [{ code: 'insufficient_quota' }, 'usage_limit', false],
-    [{ code: 'context_length_exceeded' }, 'rejected', false],
+    [{ code: 'context_length_exceeded' }, 'too_long', false],
+    [{ code: 'content_too_long', retryable: false }, 'too_long', false],
+    [{ code: 'model_not_found', retryable: true }, 'model_missing', false],
+    [{ code: 'AUTH', retryable: true }, 'setup_needed', false],
+    [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
     const result = classifyTurnFailure(input);

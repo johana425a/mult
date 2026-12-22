@@ -67,7 +67,7 @@ export function CollapsibleConfigSection({
         )}
       </button>
       {!collapsed && (
-        <div className={bodyClassName ?? "px-3.5 pb-2.5"}>{children}</div>
+        <div data-anim="fold" className={bodyClassName ?? "px-3.5 pb-2.5"}>{children}</div>
       )}
     </div>
   );

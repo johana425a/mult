@@ -39,7 +39,7 @@ MAX_PLACEHOLDER_CHARS = 120
 # Labels the model sometimes adds as its own catch-all option. The card
 # already renders a free-form "Other" row whenever ``allow_free_text``
 # is on, so a model-supplied duplicate is dropped.
-_REDUNDANT_OTHER_LABELS = frozenset({"other"})
+_REDUNDANT_OTHER_LABELS = frozenset({"other", "其他", "其它"})
 
 # DeepSteam (ADR 0017): reserved approval-card ids live in host_permission.py
 # so the Harness bridge can use them without this module's dependencies.

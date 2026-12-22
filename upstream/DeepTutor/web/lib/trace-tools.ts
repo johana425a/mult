@@ -115,3 +115,152 @@ export function describeProviderTool(
   // than a confident wrong one.
   return null;
 }
+
+/**
+ * What each tool does, in the reader's words.
+ *
+ * Without an entry the row falls back to the title-cased tool name, and a
+ * Chinese page shows "Mastery Quiz" or "Glob". `tests/trace-tools.test.ts`
+ * therefore checks that every tool DeepTutor defines, and every tool the Host
+ * offers, has one. Tools whose row also needs its own chip are described in
+ * `TracePresentation`.
+ */
+export const TOOL_VERBS: Record<string, string> = {
+  // One-to-one learning
+  mastery_status: "Checking your progress",
+  mastery_build: "Building the outline",
+  mastery_revise: "Adjusting the outline",
+  mastery_quiz: "Preparing a question",
+  mastery_practice: "Preparing a practice question",
+  mastery_grade: "Checking your answer",
+  mastery_assess: "Assessing your explanation",
+  mastery_explain: "Asking you to explain",
+  mastery_reteach: "Explaining it again",
+  mastery_micro_drill: "Preparing a micro-drill",
+  mastery_micro_drill_result: "Checking your answer",
+  mastery_repair_question: "Replacing the question",
+  mastery_skip_question: "Skipping the question",
+  mastery_defer_objective: "Setting this point aside",
+  mastery_note_explained: "Noting what was explained",
+  mastery_profile: "Saving your learning preferences",
+  mastery_mode: "Changing how you learn",
+  mastery_paths: "Looking up your topics",
+  mastery_topics: "Looking up your topics",
+  mastery_switch: "Switching topic",
+  mastery_leave: "Leaving the topic",
+  mastery_sessions: "Looking up study sessions",
+  mastery_new_session: "Starting a study session",
+  mastery_open_session: "Opening a study session",
+  learning_status: "Checking your learning record",
+  learning_records: "Checking your learning record",
+  learning_update: "Updating your learning record",
+  question_bank: "Checking the question bank",
+  knowledge_frontier: "Finding what to learn next",
+  // Reading
+  material_outline: "Reading the table of contents",
+  read_material: "Reading the material",
+  search_material: "Searching the material",
+  reader_goto: "Turning to a page",
+  reader_annotate: "Adding an annotation",
+  view_figure: "Looking at a figure",
+  read_document: "Reading the document",
+  read_document_image: "Looking at a page",
+  read_image: "Looking at an image",
+  prepare_documents: "Preparing documents",
+  document_queue: "Checking document progress",
+  document_engine_status: "Checking the document reader",
+  workspace_document_read: "Reading the document",
+  workspace_document_image: "Looking at a page",
+  workspace_document_prepare: "Preparing documents",
+  // Files and commands
+  read: "Reading file",
+  write: "Writing file",
+  edit: "Editing file",
+  glob: "Finding files",
+  grep: "Searching files",
+  pwsh: "Running command",
+  present: "Handing over files",
+  catalog_workspace: "Listing files",
+  workspace_list: "Listing files",
+  workspace_read: "Reading file",
+  workspace_search: "Searching files",
+  workspace_export: "Exporting files",
+  workspace_present: "Handing over files",
+  execute_workspace_task: "Working on the task",
+  load_workspace_dependencies: "Loading tools",
+  job_list: "Checking background jobs",
+  job_output: "Checking background jobs",
+  job_kill: "Stopping a background job",
+  // Planning and progress
+  todo_write: "Updating the task list",
+  read_task_progress: "Checking task progress",
+  save_task_progress: "Saving task progress",
+  exit_plan_mode: "Presenting the plan",
+  ask_user_question: "Asking you",
+  solve_plan: "Planning the solution",
+  solve_replan: "Revising the plan",
+  solve_finish_step: "Finishing a step",
+  cron: "Managing scheduled tasks",
+  // The page the learner has open
+  surface_tools: "Checking what this page can do",
+  read_surface_context: "Reading this page",
+  invoke_surface_tool: "Using this page's tools",
+  // Notes, papers and pictures
+  list_notebook: "Looking through the notebook",
+  preprint: "Searching papers",
+  research_lit: "Searching papers",
+  research_audit: "Checking the research",
+  submit_visualization: "Visualizing",
+  imagegen: "Creating an image",
+  videogen: "Creating a video",
+  // Partners and assistants
+  partner_read: "Recalling memory",
+  partner_search: "Recalling memory",
+  partner_memorize: "Saving memory",
+  propose_partner: "Proposing a Partner",
+  consult_subagent: "Consulting an assistant",
+  // Setup
+  load_harness_tools: "Loading tools",
+  inspect_setup: "Checking the setup",
+  apply_setting: "Changing a setting",
+  request_credential: "Asking for a key",
+  run_setup_job: "Running the setup",
+  manage_extension: "Managing extensions",
+  manage_repair: "Managing repairs",
+};
+
+/** Note apps connected by the learner. Their tools all start with one prefix. */
+const NOTE_APPS: Array<[prefix: string, name: string]> = [
+  ["ima_", "IMA"],
+  ["marginnote_", "MarginNote"],
+  ["obsidian_", "Obsidian"],
+  ["zotero_", "Zotero"],
+];
+
+/**
+ * The row of a tool that needs no chip logic of its own, or null when nothing
+ * is known about it.
+ */
+export function describeKnownTool(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): { verb: string; chip: string | null; mono: boolean } | null {
+  const app = NOTE_APPS.find(([prefix]) => toolName.startsWith(prefix));
+  const verb = app
+    ? t("Using {{service}}", { service: app[1] })
+    : Object.hasOwn(TOOL_VERBS, toolName)
+      ? t(TOOL_VERBS[toolName])
+      : null;
+  if (!verb) return null;
+  // A pattern says more than the folder it was searched in, so order matters.
+  for (const key of ["pattern", "command", "query", "file_path", "path"]) {
+    const value = args?.[key];
+    if (typeof value !== "string" || !value.trim()) continue;
+    const text = key.endsWith("path")
+      ? (value.trim().replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "")
+      : value.trim();
+    return { verb, chip: clipLabel(text, 48) || null, mono: key !== "query" };
+  }
+  return { verb, chip: null, mono: false };
+}

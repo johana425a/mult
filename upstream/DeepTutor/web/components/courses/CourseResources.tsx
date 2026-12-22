@@ -195,6 +195,7 @@ export default function CourseResources({
             const Icon = KIND_ICONS[resource.kind];
             return (
               <li
+                data-anim="fold"
                 key={resource.id}
                 className="group flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-[var(--muted)]/40"
               >
@@ -245,7 +246,7 @@ export default function CourseResources({
       )}
 
       {picking ? (
-        <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3">
+        <div data-anim="fold" className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3">
           {loadingCandidates ? (
             <p className="text-[11.5px] text-[var(--muted-foreground)]">
               {t("Loading")}

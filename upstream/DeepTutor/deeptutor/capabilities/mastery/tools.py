@@ -55,6 +55,9 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 # them here would close an import cycle through the built-in registry. They
 # are imported lazily inside the call paths instead (same pattern as the other
 # builtin tools).
+from deeptutor.learning.classroom_evidence import CORRECT_SHARE
+from deeptutor.learning.grading import gives_up, is_explanation, said_by_learner
+from deeptutor.learning.mastery import REQUIRED_STREAK, correct_streak
 from deeptutor.learning.models import (
     InteractionStatus,
     KnowledgePoint,
@@ -68,12 +71,13 @@ from deeptutor.learning.objective_relations import (
     RelationRefs,
     normalize_refs,
 )
-from deeptutor.learning.pending import positional_label, public_pending_question
+from deeptutor.learning.pending import is_typed_choice, positional_label, public_pending_question
 from deeptutor.learning.control_plane import (
     _trace as trace_control,
     apply_quiz_result as apply_control_quiz_result,
     apply_transition as apply_control_transition,
     build_state as build_control_state,
+    pin_explanation,
 )
 from deeptutor.learning.policy import (
     QUALITATIVE_TYPES,
@@ -297,9 +301,48 @@ def split_rubric_points(points: str) -> tuple[list[str], list[str]]:
         correction = parts[2] if len(parts) > 2 else ""
         if status == "correct":
             covered.append(parts[0])
-        elif status in {"partial", "wrong"}:
+        elif status in {"partial", "wrong", "missing"}:
             missing.append(parts[0] + (f"：{correction}" if correction else ""))
     return covered, missing
+
+
+#: What each rubric point is worth. An explanation passes at the share the
+#: classroom uses to mark a short answer correct.
+_RUBRIC_CREDIT = {"correct": 1.0, "partial": 0.5, "wrong": 0.0, "missing": 0.0}
+
+
+def _reads_as_true(value: Any) -> bool:
+    """A model's boolean. ``bool("false")`` is true, which once passed a fail."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes"}
+    return value is True or (isinstance(value, (int, float)) and value == 1)
+
+
+def _pass_withheld_reason(points: str) -> str:
+    """Why a pass contradicts the rubric it came with, or ``""`` when it stands."""
+    grades = [
+        _RUBRIC_CREDIT[status]
+        for line in points.splitlines()
+        if len(cells := [cell.strip() for cell in line.split("|")]) >= 2
+        and (status := cells[1].lower()) in _RUBRIC_CREDIT
+    ]
+    if grades and (0.0 in grades or sum(grades) / len(grades) < CORRECT_SHARE):
+        return "The rubric in this same call still has points that are wrong, missing or only partly right."
+    return ""
+
+
+def _nothing_to_assess(learner_message: str | None, passed: bool) -> bool:
+    """Whether the learner said nothing this turn that could be judged.
+
+    A request to go on, a question or a bare "I understand" is no evidence
+    either way: a pass would be unearned and a fail would take away progress
+    over something the learner never tried. Admitting "I don't know" is a real
+    fail. ``None`` means the message cannot be read here (an attachment, or a
+    caller with no conversation), so the tutor's judgement stands.
+    """
+    if learner_message is None or is_explanation(learner_message):
+        return False
+    return passed or not gives_up(learner_message)
 
 
 def _normalize_teaching_text(raw_value: Any) -> tuple[str, str | None]:
@@ -799,11 +842,20 @@ def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[st
     path_id = _resolve_path_id(kwargs)
     if not path_id or not objectives:
         return candidates
+    from deeptutor.learning.service import answered_this_sitting
+
     try:
         interactions = _new_service().store.list_interactions(path_id, limit=200)
     except Exception:
         logger.debug("fallback history unavailable", exc_info=True)
         return candidates
+    progress = _load_path(_new_service(), path_id)
+    if progress is not None:
+        # A question answered a moment ago proves nothing when repeated, so it
+        # is only the last resort.
+        interactions = sorted(
+            interactions, key=lambda item: answered_this_sitting(progress, item.question)
+        )
     seen_prompts: set[str] = set()
     for kp_id in objectives:
         found = 0
@@ -1862,12 +1914,17 @@ class MasteryStatusTool(BaseTool):
                 from deeptutor.capabilities.mastery.binding import remember_next_kp
 
                 await remember_next_kp(session_id, next_kp_id)
-        if str(getattr(next_item, "action", "")) == "assess":
+        control = kwargs.get("_mastery_policy") or build_control_state(
+            progress,
+            mode=normalize_mode(kwargs.get("_mastery_session_mode")),
+            summary_ack=bool(kwargs.get("_mastery_summary_ack")),
+        )
+        if control.state_id == "assess":
+            # Only once an explanation card is out. A concept that is merely
+            # under way has nothing to assess yet.
             loop_state = kwargs.get("_mastery_loop_state")
             if isinstance(loop_state, dict):
-                loop_state["status_assess_required"] = str(
-                    getattr(next_item, "knowledge_point_id", "") or ""
-                )
+                loop_state["status_assess_required"] = control.objective_id or next_kp_id
             session_id = _resolve_session_id(kwargs)
             if session_id:
                 from deeptutor.capabilities.mastery.binding import remember_pending_assess
@@ -1878,15 +1935,7 @@ class MasteryStatusTool(BaseTool):
             "status": "active",
             "path_revision": progress.version,
             **identity,
-            "control": (
-                kwargs["_mastery_policy"].to_dict()
-                if kwargs.get("_mastery_policy") is not None
-                else build_control_state(
-                    progress,
-                    mode=normalize_mode(kwargs.get("_mastery_session_mode")),
-                    summary_ack=bool(kwargs.get("_mastery_summary_ack")),
-                ).to_dict()
-            ),
+            "control": control.to_dict(),
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_item.to_dict(),
             "map": _compact_status_map(
@@ -2384,7 +2433,18 @@ class MasteryQuizTool(BaseTool):
                 ),
                 success=False,
             )
-        if progress.pending_question is not None or service.store.get_active_interaction(path_id) is not None:
+        open_interaction = service.store.get_active_interaction(path_id)
+        if _holds_ungraded_answer(open_interaction):
+            return ToolResult(
+                content=(
+                    "The learner already answered the open question and it has not been graded. "
+                    f"Call mastery_grade with question_id={open_interaction.interaction_id!r} "
+                    "first; posing another question now would throw their answer away."
+                ),
+                success=False,
+            )
+        previous = progress.pending_question or getattr(open_interaction, "question", None)
+        if progress.pending_question is not None or open_interaction is not None:
             # A new quiz is a deliberate move to the next question. Drop the
             # stale card here instead of forcing the model to spend a round on
             # a failed quiz -> skip -> quiz sequence.
@@ -2467,7 +2527,11 @@ class MasteryQuizTool(BaseTool):
             visual_context=visual_context,
             accepted_answers=accepted_answers,
         )
-        from deeptutor.learning.service import MasteryInteractionError
+        from deeptutor.learning.service import MasteryInteractionError, same_question
+
+        if previous is not None and same_question(previous, pending):
+            # Put back in front of the learner after they asked about it.
+            pending.hints_used = previous.hints_used
 
         try:
             progress, interaction, created = service.register_question(
@@ -2613,6 +2677,19 @@ class MasteryQuizTool(BaseTool):
             content=notice,
             metadata={"mastery_quiz": payload, QUESTION_CARD_KEY: card},
         )
+
+
+def _holds_ungraded_answer(interaction: Any) -> bool:
+    """Whether a gradable answer is waiting on *interaction*."""
+    if interaction is None or interaction.status != InteractionStatus.ANSWERED:
+        return False
+    from deeptutor.learning.pending import is_readable_choice_answer
+
+    answer = str(interaction.user_answer or "")
+    question = interaction.question
+    if question.question_type == "choice":
+        return is_readable_choice_answer(answer, question.choice_map)
+    return bool(answer.strip())
 
 
 def _learning_next(progress: LearningProgress) -> Any:
@@ -3243,6 +3320,7 @@ class MasteryExplainTool(BaseTool):
             await remember_review_handoff(session_id, False)
             kind = str(payload.get("kind") or "explain")
             event = {
+                "explain": "explanation_asked",
                 "restate": "restate_posted",
                 "chapter_test": "chapter_posted",
             }.get(kind)
@@ -3250,7 +3328,10 @@ class MasteryExplainTool(BaseTool):
                 service = _new_service()
 
                 def mark_card_posted(tx, event=event):
-                    apply_control_transition(tx.progress, event)
+                    if apply_control_transition(tx.progress, event).ok:
+                        # The answer belongs to this objective, whatever else
+                        # falls due before it arrives.
+                        pin_explanation(tx.progress, kp_id)
                     tx.touch()
 
                 try:
@@ -3449,9 +3530,43 @@ class MasteryGradeTool(BaseTool):
         progress_before = _load_path(service, path_id)
         if progress_before is None:
             return _no_built_path_result("mastery_grade")
+        posed_as_chapter_test = (
+            build_control_state(
+                progress_before, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
+            ).state_id
+            == "chapter_test"
+        )
         pending = (
             interaction.question if interaction is not None else progress_before.pending_question
         )
+        learner_message = kwargs.get("_mastery_learner_message")
+        if (
+            learner_message is not None
+            and pending is not None
+            and (
+                interaction is None
+                or interaction.status
+                not in {InteractionStatus.ANSWERED, InteractionStatus.GRADED}
+            )
+        ):
+            # Typed instead of picked on the card, so the only record of the
+            # answer is the message itself. The model relays it; it must not
+            # supply one the learner never gave.
+            if pending.question_type == "choice":
+                answer = learner_message
+                given = is_typed_choice(learner_message, pending.choice_map)
+            else:
+                given = said_by_learner(answer, learner_message)
+            if not given:
+                return ToolResult(
+                    content=(
+                        "Not graded: the learner's message does not state this answer. Pass "
+                        "their own words. If they have not answered, reply to what they said "
+                        "and leave the question open; if their choice is unclear, ask them to "
+                        "pick it on the card."
+                    ),
+                    success=False,
+                )
         choice_options: dict[str, str] = {}
         expected_answer = pending.expected_answer if pending is not None else ""
         answer_for_grading = answer
@@ -3534,31 +3649,19 @@ class MasteryGradeTool(BaseTool):
                 tx.progress,
                 is_correct,
                 mode=normalize_mode(kwargs.get("_mastery_session_mode")),
-                needs_assess=bool(
-                    is_correct
-                    and not interaction.result.get("mastered")
-                    and str(interaction.result.get("gate") or "") == "qualitative"
-                    and (
-                        lambda found: bool(found and found[0] and found[0].type in QUALITATIVE_TYPES)
-                    )(
-                        find_knowledge_point(
-                            tx.progress,
-                            str(
-                                getattr(interaction.question, "knowledge_point_id", "")
-                                or ""
-                            ),
-                        )
-                    )
-                ),
+                objective_id=interaction.question.knowledge_point_id,
+                chapter_test=posed_as_chapter_test,
             )
             tx.touch()
 
         try:
-            await asyncio.to_thread(
-                service.store.mutate,
-                path_id,
-                apply_grade_control,
-            )
+            # A replayed grade already moved the control state once.
+            if not replayed:
+                await asyncio.to_thread(
+                    service.store.mutate,
+                    path_id,
+                    apply_grade_control,
+                )
         except Exception as exc:
             logger.debug("control transition failed after grade", exc_info=True)
             try:
@@ -3610,6 +3713,19 @@ class MasteryGradeTool(BaseTool):
         )
         mastered = bool(kp and is_mastered(progress, kp))
         gate = gate_kind(kp) if kp else ""
+        attempts = [
+            attempt
+            for attempt in progress.quiz_attempts
+            if attempt.knowledge_point_id == pending.knowledge_point_id and not attempt.voided
+        ]
+        counted = next(
+            (a.independent for a in reversed(attempts) if a.question_id == pending.question_id),
+            True,
+        )
+        still_needed = max(
+            0 if mastered else 1,
+            REQUIRED_STREAK - correct_streak([a.is_correct for a in attempts if a.independent]),
+        )
         # What to do after the verdict. A qualitative objective needs its own
         # branch: quiz accuracy lands in ``mastery_levels`` without moving that
         # gate — it can even read a full 1.0 against a 1.0 threshold while
@@ -3638,8 +3754,15 @@ class MasteryGradeTool(BaseTool):
             next_move = (
                 "going on the same objective — teach the gap this attempt "
                 "exposed, and when you pose the next question with "
-                "mastery_quiz put that call last, since it ends the turn."
+                "mastery_quiz put that call last, since it ends the turn. "
+                f"The gate needs {still_needed} more correct in a row, each on a "
+                "question that differs from the ones already answered."
             )
+            if is_correct and not counted:
+                next_move += (
+                    " This answer repeated a question whose key the learner had "
+                    "just seen, or came after help with it, so it did not count towards the gate."
+                )
         if interaction.result.get("result") == "ungraded":
             next_move = "going with source clarification or an explanation. This was ungraded, created no negative evidence and did not change mastery. Do not turn uncertainty into a wrong answer."
         payload = {
@@ -3655,6 +3778,8 @@ class MasteryGradeTool(BaseTool):
             # mastered false, which is not a reading anyone can act on.
             "gate": gate,
             "mastered": mastered,
+            "counted": counted,
+            "correct_still_needed": still_needed if gate == "quantitative" else None,
             "next": next_objective(progress).to_dict(),
             # The answer key, released to the learner's card now that the gate
             # has ruled — see ``build_grade_result``.
@@ -3798,12 +3923,14 @@ class MasteryAssessTool(BaseTool):
         kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
         if not kp_id:
             return ToolResult(content="mastery_assess needs a knowledge_point_id.", success=False)
-        passed = bool(kwargs.get("passed"))
+        passed = _reads_as_true(kwargs.get("passed"))
         feedback = str(kwargs.get("feedback") or "").strip()
         correct_answer = str(kwargs.get("correct_answer") or "").strip()[:4000]
         reasoning_steps = str(kwargs.get("reasoning_steps") or "").strip()[:4000]
         points = str(kwargs.get("points") or "").strip()[:4000]
         covered_points, missing_points = split_rubric_points(points)
+        withheld = _pass_withheld_reason(points) if passed else ""
+        passed = passed and not withheld
         error_pattern = str(kwargs.get("error_pattern") or "").strip()[:1000]
         variant_question = str(kwargs.get("variant_question") or "").strip()[:2000]
         drill_point = str(kwargs.get("drill_point") or "").strip()[:300]
@@ -3840,6 +3967,25 @@ class MasteryAssessTool(BaseTool):
                 content=(
                     f"Objective {kp.name!r} is a {kp.type.value} type — gate it with "
                     "mastery_quiz + mastery_grade, not mastery_assess."
+                ),
+                success=False,
+            )
+        asked_about = str(getattr(kwargs.get("_mastery_policy"), "objective_id", "") or "")
+        if asked_about and asked_about != kp_id:
+            return ToolResult(
+                content=(
+                    f"The learner was asked to explain {asked_about!r}, not {kp_id!r}. "
+                    "Nothing was recorded; assess the objective they explained."
+                ),
+                success=False,
+            )
+        if _nothing_to_assess(kwargs.get("_mastery_learner_message"), passed):
+            return ToolResult(
+                content=(
+                    "Nothing was recorded, neither a pass nor a fail: the learner's message "
+                    "does not explain this objective. Answer what they said, then ask them to "
+                    "explain the idea in their own words. Do not call mastery_assess again "
+                    "until they have."
                 ),
                 success=False,
             )
@@ -3888,6 +4034,11 @@ class MasteryAssessTool(BaseTool):
             "error_pattern": error_pattern,
             "variant_question": variant_question,
         }
+        if withheld:
+            payload["pass_withheld"] = (
+                f"{withheld} The objective was recorded as NOT mastered. Do not tell the "
+                "learner it is mastered; teach what is missing, then ask them to explain it again."
+            )
         metadata = {"mastery_assess": payload}
         if not passed and not remediation:
             _mark_remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id)
@@ -4001,7 +4152,7 @@ class MasterySkipQuestionTool(BaseTool):
         refusal = _wrong_mode_result("mastery_skip_question", kwargs)
         if refusal is not None:
             return refusal
-        if not isinstance(kwargs.get("_mastery_card_skip"), dict):
+        if not kwargs.get("_mastery_card_skip"):
             return ToolResult(
                 content=(
                     "Do not abandon the open question on your own. To move on, "
@@ -4099,6 +4250,9 @@ class MasteryRepairQuestionTool(BaseTool):
                 action=str(kwargs.get("action") or ""),
                 expected_answer=str(kwargs.get("expected_answer") or ""),
                 reason=str(kwargs.get("reason") or ""),
+                # The tutor proposes the new key while discussing this very
+                # answer, so it may clear the mistake but not prove mastery.
+                credit=False,
                 scheduler=SpacedRepetitionScheduler(),
                 session_id=_resolve_session_id(kwargs),
                 turn_id=_resolve_turn_id(kwargs),

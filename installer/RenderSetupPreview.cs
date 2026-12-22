@@ -76,6 +76,27 @@ namespace DeepSteamInstaller
             return form;
         }
 
+        private static UninstallForm Uninstall(UninstallContext context)
+        {
+            UninstallForm form = new UninstallForm(context, true);
+            ((SetupHero)Field(form, "hero")).Phase = 2.4;
+            return form;
+        }
+
+        // A representative frame with 45 percent of the items removed. Static values only.
+        private static UninstallForm Uninstalling(UninstallContext context)
+        {
+            UninstallForm form = Uninstall(context);
+            SetupHero hero = (SetupHero)Field(form, "hero");
+            hero.Busy = true;
+            form.ResetProgress(1);
+            form.ApplyProgress(new UninstallProgress { RunId = 1, Phase = "remove", Message = SetupText.T("uprog.removing"),
+                Completed = 45, Attempted = 45, Total = 100, ElapsedMilliseconds = 12000 });
+            SetupProgress bar = (SetupProgress)Field(form, "progress");
+            bar.Visible = true; bar.Snap(); bar.Busy = true; bar.Phase = 0.9;
+            return form;
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -117,8 +138,9 @@ namespace DeepSteamInstaller
                     if (boxSize.Width < 16 || boxSize.Height < 20)
                         throw new Exception("An empty caption must not hide the uninstall checkbox");
                 }
-                Render(new UninstallForm(context, true), Path.Combine(args[0], "uninstall.png"), 1);
-                Render(new UninstallForm(context, true), Path.Combine(args[0], "uninstall-150.png"), 1.5F);
+                Render(Uninstall(context), Path.Combine(args[0], "uninstall.png"), 1);
+                Render(Uninstall(context), Path.Combine(args[0], "uninstall-150.png"), 1.5F);
+                Render(Uninstalling(context), Path.Combine(args[0], "uninstall-progress.png"), 1);
                 using (var question = new SetupDialog(SetupText.T("dialog.cancelInstallQuestion"), "DeepSteam", true))
                 {
                     if (((Button)question.AcceptButton).DialogResult != DialogResult.No ||
@@ -127,7 +149,7 @@ namespace DeepSteamInstaller
                 }
                 Render(new SetupDialog(SetupText.T("dialog.cancelInstallQuestion"), "DeepSteam", true), Path.Combine(args[0], "confirmation.png"), 1);
                 Render(new SetupDialog(SetupText.F("uninstall.fail.generic", SetupText.T("uninstall.pendingStatus")), SetupText.T("uninstall.notFinishedTitle"), false), Path.Combine(args[0], "uninstall-warning.png"), 1);
-                return 8;
+                return 9;
             }
         }
     }

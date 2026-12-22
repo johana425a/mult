@@ -459,11 +459,9 @@ async def _sync_material(material_id):
             # second upload of the original PDF or Office document.
             import tempfile
             with tempfile.TemporaryDirectory(prefix='selected-source-', dir=UPLOADS) as directory:
-                selected = Path(directory) / 'selected-source.md'
-                selected_snapshot = material_sources.decode(source.get('source_snapshot'), {})
-                selected_locators = json.dumps([unit.get('locator') for unit in selected_snapshot.get('units', [])], ensure_ascii=False)
-                selected.write_text('Material: ' + source['filename'] + '\nVersion: ' + (source.get('document_sha256') or '')
-                                    + '\nSelected scope: ' + selected_locators + '\nThis is a local parsing snapshot of the selected scope, not the entire source document.\n\n' + source['text'], encoding='utf-8')
+                name, text = material_sources.reader_copy(source)
+                selected = Path(directory) / name
+                selected.write_text(text, encoding='utf-8')
                 result = await dt_bridge().import_material(selected, title=source['title'])
         else:
             result = await dt_bridge().import_material(Path(source['path']), title=source['title'])
@@ -653,6 +651,18 @@ async def internal_evidence_note(request: Request, claim: ClassroomClaim):
     authenticate_service(request)
     return {'note': classroom_note(claim.answer, claim.tools, supplied=claim.supplied,
                                    earlier_tools=claim.earlier_tools)}
+
+
+class LearnerMessages(BaseModel):
+    messages: list[str] = Field(max_length=20_000)
+
+
+@app.post('/api/harness/internal/learner-requirements')
+async def internal_learner_requirements(request: Request, body: LearnerMessages):
+    """The learner's standing instructions for a workbench turn (ADR 0031)."""
+    from integration.learner_requirements import block_for
+    authenticate_service(request)
+    return {'block': block_for(body.messages)}
 
 
 @app.post('/api/harness/internal/workspace-provider')
@@ -1237,8 +1247,23 @@ async def lessons(workspace_id: str | None = None):
                       if workspace_id is None or (item.get('workspace_id') or '') == workspace_id]}
 
 
+READY_PROGRESS = 'The classroom is ready to study. Create a video through its export menu.'
+REVIEW_DRAFT_WARNING = 'A review draft is not a completed classroom. Check the source and explanation before using it for study.'
+
+
+def lesson_warning(*parts):
+    # Warnings about the source stay with the lesson. The draft warning belongs
+    # to one rejected attempt, so callers add it again only for a new draft.
+    kept = [str(part).replace(REVIEW_DRAFT_WARNING, '').strip('; ') for part in parts if part]
+    return '; '.join(dict.fromkeys(part for part in kept if part)) or None
+
+
 def lesson_public(item):
     item = dict(item)
+    if item.get('status') == 'ready' and str(item.get('progress') or '').startswith(READY_PROGRESS):
+        # Lessons saved before ADR 0032 repeat their warnings in the progress
+        # text and keep the draft warning of a rejected attempt.
+        item.update(progress=READY_PROGRESS, warning=lesson_warning(item.get('warning')))
     for field in ('llm_selection', 'resolved_model'):
         if isinstance(item.get(field), str):
             try:
@@ -1371,7 +1396,7 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
         if retry_from:
             result = await bridge.retry(job_id, retry_from, frozen_provider)
             store.update('lessons', lesson_id, job_attempt_id=result.get('attemptId'),
-                         retryable=0, error=None, recovery_message=None,
+                         retryable=0, error=None, recovery_message=None, warning=lesson_warning(item.get('warning')),
                          progress='The original materials were resubmitted. Generating the classroom from the beginning.', updated_at=now())
         if not resume:
             config = store.settings(secret=True)
@@ -1492,7 +1517,7 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                                          review_required=1, source_fidelity='needs_review',
                                          error=safe_error(RuntimeError(str(result.get('error') or message))),
                                          progress='Classroom generation failed source verification. A review draft was preserved for inspection; narration and teaching video were not generated.',
-                                         warning='A review draft is not a completed classroom. Check the source and explanation before using it for study.',
+                                         warning='; '.join(filter(None, (lesson_warning(store.get('lessons', lesson_id).get('warning')), REVIEW_DRAFT_WARNING))),
                                          tts_coverage=None, updated_at=now())
                             return
                     except Exception:
@@ -1515,12 +1540,8 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 native_result = result.get('result') or {}
                 warning = result.get('warning') or native_result.get('warning')
                 coverage = result.get('ttsCoverage') or native_result.get('ttsCoverage')
-                previous_warning = store.get('lessons', lesson_id).get('warning')
-                warning_text = '; '.join(str(w) for w in (previous_warning, warning) if w)
-                progress = 'The classroom is ready to study. Create a video through its export menu.'
-                if warning_text:
-                    progress += ' Note: ' + warning_text
-                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=progress, warning=warning_text or None, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
+                warning_text = lesson_warning(store.get('lessons', lesson_id).get('warning'), warning)
+                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=READY_PROGRESS, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
                 return
             await asyncio.sleep(5)
         store.update('lessons', lesson_id, status='awaiting_reconnect', progress='This monitoring interval ended; failure has not been established. The job ID was preserved so the original task can be checked again.', updated_at=now())

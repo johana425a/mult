@@ -158,14 +158,21 @@ class LoopPromptAssembler:
             blocks.append(PromptBlock("learner_profile", learner_profile))
         if context.persona_context:
             blocks.append(PromptBlock("persona_style", context.persona_context))
+        # DeepSteam: what the learner asked to be kept is an instruction, not
+        # history, so it is a stable block and never a runtime snapshot.
+        from integration.learner_requirements import prompt_block
+
+        requirements = prompt_block(context)
+        if requirements:
+            blocks.append(PromptBlock("learner_requirements", requirements))
         partner_policy = self._partner_turn_policy(context)
         if partner_policy:
             blocks.append(PromptBlock("partner_turn_policy", partner_policy))
         if context.memory_context:
             blocks.append(PromptBlock("memory", context.memory_context))
         # Carried-over learning state sits with memory rather than behind a
-        # tool call: a learner who says "continue our previous topic" in a brand-new
-        # conversation expects the tutor to already know what "the previous discussion" was.
+        # tool call: a learner who says "继续上次那个" in a brand-new
+        # conversation expects the tutor to already know what "上次" was.
         if context.learning_journal_context:
             blocks.append(PromptBlock("learning_journal", context.learning_journal_context))
         if include_tool_manifest:
@@ -237,10 +244,10 @@ class LoopPromptAssembler:
     def _runtime_context_block(self) -> str:
         """Inject the real current date so the model can resolve relative time.
 
-        Without this, a request like "What is the weather today?" makes the model fall
+        Without this, a request like "今天上海天气怎样？" makes the model fall
         back to its training-data cutoff when composing a web_search query
-        (e.g. "weather in a past month") — stale relative to the real system clock.
-        The injected date lets it convert "today / this month / this year / now" to the
+        (e.g. "上海天气 2025年6月") — stale relative to the real system clock.
+        The injected date lets it convert "今天 / 本月 / 今年 / 现在" to the
         correct date instead of guessing.
 
         Granularity is day only (no clock time): the runtime snapshot is
@@ -254,7 +261,7 @@ class LoopPromptAssembler:
         # every other block. The default below is only the invariant fact, not
         # a second copy of the prose.
         if self.language == "zh":
-            dt_str = f"{now.year:04d}-{now.month:02d}-{now.day:02d}"
+            dt_str = f"{now.year}年{now.month}月{now.day}日"
         else:
             dt_str = now.date().isoformat()
         template = self._t("runtime_context", default="Current date: {datetime}.")
@@ -308,7 +315,7 @@ class LoopPromptAssembler:
         )
 
     def _fallback_empty_tool_list(self) -> str:
-        return "- none" if self.language == "zh" else "- none"
+        return "- 无" if self.language == "zh" else "- none"
 
     def _t(self, key: str, default: str = "") -> str:
         value: Any = self.prompts

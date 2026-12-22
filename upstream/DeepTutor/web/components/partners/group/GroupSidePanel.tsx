@@ -90,11 +90,12 @@ export default function GroupSidePanel({
 
   return (
     <aside
+      data-anim="drawer"
       data-group-panel
       className={`absolute inset-y-0 right-0 z-30 flex flex-col border-l border-[var(--border)] bg-[var(--background)] shadow-xl ${embedded ? "w-full" : "w-[min(380px,88vw)] lg:static lg:w-[360px] lg:shadow-none"}`}
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
-        <div className="flex items-center gap-1">
+        <div data-slide="fill" className="flex items-center gap-1">
           <TabButton
             active={tab === "reasoning"}
             onClick={() => onTabChange("reasoning")}
@@ -215,6 +216,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={`rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
         active
           ? "bg-[var(--muted)] text-[var(--foreground)]"

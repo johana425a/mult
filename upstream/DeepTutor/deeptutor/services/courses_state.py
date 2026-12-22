@@ -341,7 +341,7 @@ async def build_course_resource_candidates() -> dict[str, list[dict[str, str]]]:
 
 
 async def build_course_state(course_id: str) -> dict[str, Any]:
-    """Course overview snapshot shared by the course page and course_study tools as one source of truth."""
+    """课程全景快照。前端课程页与 course_study capability 的工具共用这一个真相源。"""
     from deeptutor.services.courses import get_course_service
 
     course = await asyncio.to_thread(get_course_service().get, course_id)

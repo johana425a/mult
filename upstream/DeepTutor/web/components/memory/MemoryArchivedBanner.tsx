@@ -79,7 +79,7 @@ export default function MemoryArchivedBanner({
         )}
       </button>
       {expanded && (
-        <div className="relative border-t border-[var(--border)] px-4 py-3 pr-10 text-[var(--muted-foreground)]">
+        <div data-anim="fold" className="relative border-t border-[var(--border)] px-4 py-3 pr-10 text-[var(--muted-foreground)]">
           {t(
             "Stored at memory/backup/{{name}}. v2 starts fresh — interact with DeepTutor and click Update on each doc to build memory.",
             { name: latestBackup },

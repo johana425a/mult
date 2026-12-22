@@ -83,12 +83,12 @@ TOTAL_CHARS = 48000
 
 # Maps a manifest source-id prefix to a human kind label (en, zh).
 _KIND_BY_PREFIX: dict[str, tuple[str, str]] = {
-    "hs-": ("Conversation transcript", "Conversation transcript"),
-    "nb-": ("Notebook record", "Notebook record"),
-    "bk-": ("Book excerpt", "Book excerpt"),
-    "rd-": ("Reading excerpt", "Reading excerpt"),
-    "qb-": ("Question-bank entry", "Question-bank entry"),
-    "at-": ("Document", "Document"),
+    "hs-": ("Conversation transcript", "对话记录"),
+    "nb-": ("Notebook record", "笔记本记录"),
+    "bk-": ("Book excerpt", "书籍节选"),
+    "rd-": ("Reading excerpt", "阅读材料节选"),
+    "qb-": ("Question-bank entry", "题库条目"),
+    "at-": ("Document", "文档"),
 }
 
 
@@ -526,7 +526,7 @@ class ContextExplorer:
         for prefix, (en, zh) in _KIND_BY_PREFIX.items():
             if sid.startswith(prefix):
                 return zh if self.language == "zh" else en
-        return "Source" if self.language == "zh" else "Source"
+        return "来源" if self.language == "zh" else "Source"
 
     def _clip(self, text: str, limit: int) -> str:
         text = (text or "").strip()
@@ -534,7 +534,7 @@ class ContextExplorer:
             return ""
         if len(text) <= limit:
             return text
-        note = "\n…(truncated)" if self.language == "zh" else "\n…(truncated)"
+        note = "\n…（已截断）" if self.language == "zh" else "\n…(truncated)"
         return text[:limit].rstrip() + note
 
     # ---- shared helpers --------------------------------------------------
@@ -581,7 +581,7 @@ class ContextExplorer:
     def _status_exploring(self) -> str:
         return self._t(
             "status.exploring",
-            default="Context exploration" if self.language == "zh" else "Context exploration",
+            default="上下文调查" if self.language == "zh" else "Context exploration",
         )
 
     def _briefing_header(self) -> str:

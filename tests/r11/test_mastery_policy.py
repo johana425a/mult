@@ -98,7 +98,7 @@ class MasteryPolicyMatrixTests(unittest.TestCase):
         self.assertIn("mastery_quiz", policy.allowed_tools)
 
     def test_policy_serializes_without_secrets(self):
-        p = progress("memory")
+        p = progress("concept")
         p.control_state = "study_restate"
         payload = resolve_mastery_policy(p).to_dict()
         self.assertEqual(payload["state_id"], "study_restate")

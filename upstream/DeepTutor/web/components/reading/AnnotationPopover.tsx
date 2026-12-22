@@ -247,7 +247,7 @@ export function AnnotationPopover({
       )}
 
       {overflowOpen && overflowAi.length > 0 && (
-        <div className="mt-1 grid gap-0.5 border-t border-[var(--border)] pt-1">
+        <div data-anim="fold" className="mt-1 grid gap-0.5 border-t border-[var(--border)] pt-1">
           {overflowAi.map((action) => (
             <button
               key={action.key}
@@ -262,7 +262,7 @@ export function AnnotationPopover({
       )}
 
       {noteOpen && (
-        <div className="mt-1.5 border-t border-[var(--border)] pt-1.5">
+        <div data-anim="fold" className="mt-1.5 border-t border-[var(--border)] pt-1.5">
           <p className="mb-1 line-clamp-2 px-1 text-[11px] italic text-[var(--muted-foreground)]">
             “{quote}”
           </p>

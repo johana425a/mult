@@ -217,7 +217,7 @@ export function SourceNavigator({
     >
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] px-2 dark:border-[var(--border)]">
         {notesAvailable ? (
-          <div role="tablist" className="flex min-w-0 flex-1 items-center gap-0.5">
+          <div role="tablist" data-slide="fill" className="flex min-w-0 flex-1 items-center gap-0.5">
             <NavigatorTab
               active={!showNotes}
               icon={ListTree}
@@ -422,7 +422,7 @@ export function SourceNavigator({
                       </div>
 
                       {expanded && (
-                        <div className="ml-2 mt-0.5 border-l border-[var(--border)] pl-1">
+                        <div data-anim="fold" className="ml-2 mt-0.5 border-l border-[var(--border)] pl-1">
                           {mediaSource ? (
                             rows.map((row) => (
                               <button

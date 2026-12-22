@@ -14,8 +14,37 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
 MAX_CELL = 20000
 MAX_COLUMNS = 64
-ALIASES = {"question": ("question", "stem"), "question_type": ("question_type", "type"), "correct_answer": ("correct_answer", "answer"), "explanation": ("explanation", "rationale"), "difficulty": ("difficulty",), "tags": ("tags", "category"), "user_answer": ("user_answer", "response"), "options": ("options", "choices")}
-TYPES = {"single_choice": "single_choice", "multiple_choice": "single_choice", "mcq": "single_choice", "multi_choice": "multi_choice", "true_false": "true_false", "fill_blank": "fill_blank", "short_answer": "short_answer", "essay": "short_answer", "free_response": "short_answer"}
+ALIASES = {
+    "question": ("question", "stem", "题目", "题干"),
+    "question_type": ("question_type", "type", "题型"),
+    "correct_answer": ("correct_answer", "answer", "答案", "正确答案"),
+    "explanation": ("explanation", "rationale", "解析"),
+    "difficulty": ("difficulty", "难度"),
+    "tags": ("tags", "category", "标签", "分类"),
+    "user_answer": ("user_answer", "response", "我的答案", "作答"),
+    "options": ("options", "choices", "选项"),
+}
+TYPES = {
+    "single_choice": "single_choice",
+    "multiple_choice": "single_choice",
+    "mcq": "single_choice",
+    "单选": "single_choice",
+    "单选题": "single_choice",
+    "multi_choice": "multi_choice",
+    "多选": "multi_choice",
+    "多选题": "multi_choice",
+    "true_false": "true_false",
+    "判断": "true_false",
+    "判断题": "true_false",
+    "fill_blank": "fill_blank",
+    "填空": "fill_blank",
+    "填空题": "fill_blank",
+    "short_answer": "short_answer",
+    "简答": "short_answer",
+    "简答题": "short_answer",
+    "essay": "short_answer",
+    "free_response": "short_answer",
+}
 
 
 def _cell(value: object) -> str:
@@ -115,7 +144,7 @@ def normalize_question(raw: dict) -> dict:
         str(key).strip().upper(): _cell(value) for key, value in options.items() if _cell(value)
     }
     for letter in "ABCDEFGHIJ":
-        value = row.get(letter.lower(), row.get(f"option{letter.lower()}", ""))
+        value = row.get(letter.lower(), row.get(f"选项{letter.lower()}", row.get(f"option{letter.lower()}", "")))
         if _cell(value):
             options[letter] = _cell(value)
     raw_type = _cell(fields["question_type"]).lower()
@@ -123,8 +152,8 @@ def normalize_question(raw: dict) -> dict:
     if kind is None:
         raise ValueError("Unknown question type")
     if kind == "true_false":
-        truths = {"true", "yes", "t", "1"}
-        falses = {"false", "no", "f", "0"}
+        truths = {"true", "yes", "正确", "对", "是", "t", "1"}
+        falses = {"false", "no", "错误", "错", "否", "f", "0"}
         if answer.lower() not in truths | falses:
             raise ValueError("A true/false answer must be true or false")
         options = {"T": "True", "F": "False"}

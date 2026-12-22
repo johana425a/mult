@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 
 _SECOND_PATTERN = re.compile(
-    r"(?P<value>\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)",
+    r"(?P<value>\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds|秒(?:钟)?)",
     re.IGNORECASE,
 )
 _MINUTE_PATTERN = re.compile(
-    r"(?P<value>\d+(?:\.\d+)?)\s*(?:min(?:ute)?s?|m(?![sS]))",
+    r"(?P<value>\d+(?:\.\d+)?)\s*(?:min(?:ute)?s?|分钟|m(?![sS]))",
     re.IGNORECASE,
 )
 

@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { StreamEvent } from '../features/chat/model/protocol'
-import { collectMasteryGrades, extractMasteryQuestion } from '../lib/mastery-question'
+import {
+  collectMasteryGrades,
+  extractMasteryQuestion,
+  lastMessagePosing,
+  openQuestionCard,
+  readSnapshotQuestion,
+} from '../lib/mastery-question'
 
 function toolResult(metadata: Record<string, unknown>): StreamEvent {
   return {
@@ -172,4 +178,29 @@ test('a ruling the runtime published reaches the card the same way', () => {
 
 test('an ungraded conversation yields no verdicts', () => {
   assert.equal(collectMasteryGrades([{ events: [POSED] }]).size, 0)
+})
+
+test('a snapshot question reads as the card itself, and an answer key is never needed', () => {
+  const card = readSnapshotQuestion({ ...CARD, teaching_text: 'A lesson.' })
+  assert.equal(card?.questionId, 'q1')
+  assert.equal(card?.teachingText, 'A lesson.')
+  assert.equal(card?.options.length, 2)
+  assert.equal(readSnapshotQuestion(null), null)
+})
+
+test('the open card asks what the snapshot asks and keeps the rewritten lesson', () => {
+  const snapshot = readSnapshotQuestion({ ...CARD, teaching_text: 'First lesson.' })!
+  const posed = { ...snapshot, prompt: 'stale', teachingText: 'Second lesson.', sourceFooter: 'p. 4' }
+  const merged = openQuestionCard(snapshot, posed)
+  assert.equal(merged.prompt, CARD.prompt)
+  assert.equal(merged.teachingText, 'Second lesson.')
+  assert.equal(merged.sourceFooter, 'p. 4')
+  assert.equal(openQuestionCard(snapshot, { ...posed, questionId: 'other' }), snapshot)
+  assert.equal(openQuestionCard(snapshot, null), snapshot)
+})
+
+test('the open card is drawn in the last message that posed it', () => {
+  const messages = [{ events: [POSED] }, { events: [] }, { events: [POSED] }, {}]
+  assert.equal(lastMessagePosing(messages, 'q1'), 2)
+  assert.equal(lastMessagePosing(messages, 'q2'), -1)
 })

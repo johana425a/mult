@@ -11,6 +11,13 @@ PARTNER_AUTHORING_CAPABILITY_NAME = "partner_authoring"
 # The action has to lead into the Partner object within one clause. Matching the two words
 # anywhere in the message fired on turns that only mention a Partner ("I want to file an issue
 # about the Partner bug"), and finish_instruction then forces a draft the user never asked for.
+_ZH_ACTION = (
+    r"(?:创建|新建|生成|设计|定制|帮我做|帮我建|做一个|来一个|来个|加一个"
+    r"|(?:想要|需要)(?:一个|一位|个|位))"
+)
+_ZH_OBJECT = r"(?:partner|伙伴|学习搭子|陪伴者|陪练|助教|导师|教练|学伴|智能体|角色)"
+# Stops at clause punctuation and at words that make the object a topic rather than the target.
+_ZH_GAP = r"(?:(?!关于|有关|提到|讨论)[^。！？!?；;，,、\n]){0,16}?"
 _EN_ACTION = (
     r"(?:\b(?:create|make|build|design|generate|add|set\s+up)\b(?:\s+(?:me|us))?"
     r"|\b(?:want|need)\b)"
@@ -33,15 +40,17 @@ _QUOTED_OR_CODE = re.compile(
 )
 _CLAUSE_END = re.compile(r"[\u3002\uff01\uff1f!?\uff1b;\uff0c,\n]")
 _NEGATED_ACTION = re.compile(
-    r"(?:\b(?:don't|do\s+not|never|not|can't|cannot)\s*(?:want|need)?(?:\s+(?:you\s+)?to)?\s*)$",
+    r"(?:\b(?:don't|do\s+not|never|not|can't|cannot)\s*(?:want|need)?(?:\s+(?:you\s+)?to)?\s*"
+    r"|(?:不|别|不要|不用|无需|不必|不想(?:让你)?|不需要)\s*)$",
     re.IGNORECASE,
 )
 _MENTION_QUESTION = re.compile(
-    r"^\s*(?:explain\s+)?(?:why|how|what)\b",
+    r"^\s*(?:(?:explain\s+)?(?:why|how|what)\b|(?:请)?(?:解释)?(?:为什么|为何|怎么|如何))",
     re.IGNORECASE,
 )
 _NON_PARTNER_TARGET = re.compile(
-    r"^\s+(?:issue|bug|report|checklist|style|tone|feature|setting|ticket)\b",
+    r"^\s+(?:issue|bug|report|checklist|style|tone|feature|setting|ticket)\b"
+    r"|^(?:功能|问题|报告|文档|风格|语气|清单|按钮|页面)",
     re.IGNORECASE,
 )
 

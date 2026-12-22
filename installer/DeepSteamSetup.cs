@@ -1501,6 +1501,9 @@ namespace DeepSteamInstaller
         internal bool Busy;
         // Overall installation progress 0..1, or below 0 when no install runs.
         internal double Progress = -1;
+        // Uninstall: Progress falls from 1 to 0 and the dots go out from the rim
+        // inwards, until only the light in the centre is left.
+        internal bool Draining;
         // 0 at rest, 1 at full turning speed; eases the turn in and out.
         private double activity;
         private double turn;
@@ -1518,7 +1521,7 @@ namespace DeepSteamInstaller
         {
             get
             {
-                bool progressSettled = Progress < 0 ? lit < 0 : Math.Abs(lit - Progress) < 0.002 && (Progress < 1 || finish >= 1);
+                bool progressSettled = Progress < 0 ? lit < 0 : Math.Abs(lit - Progress) < 0.002 && (Draining || Progress < 1 || finish >= 1);
                 return activity <= 0.0001 && progressSettled && (!SetupTheme.Motion || Phase >= 1.9);
             }
         }
@@ -1564,9 +1567,9 @@ namespace DeepSteamInstaller
             // Lit share follows measured progress with easing; without motion it
             // jumps straight to the measured value.
             if (Progress < 0) lit = -1;
-            else if (!motion || lit < 0 || Progress < lit) lit = Progress;
+            else if (!motion || lit < 0 || (Progress < lit && !Draining)) lit = Progress;
             else lit = SetupTheme.Approach(lit, Progress, 0.06);
-            finish = lit >= 0.999 && Progress >= 1 ? (motion ? SetupTheme.Approach(finish, 1, 0.05) : 1) : 0;
+            finish = !Draining && lit >= 0.999 && Progress >= 1 ? (motion ? SetupTheme.Approach(finish, 1, 0.05) : 1) : 0;
             double bloom = motion ? SetupTheme.EaseOutCubic(Phase / 1.8) : 1;
             float spin = (float)(-90 * (1 - bloom) + turn);
             float cx = Width - 92 * scale, cy = 64 * scale, radius = 60 * scale;
@@ -1578,7 +1581,7 @@ namespace DeepSteamInstaller
                 using (PathGradientBrush halo = new PathGradientBrush(haloPath))
                 {
                     // The halo warms as the install advances and swells once at completion.
-                    double warmth = lit < 0 ? 0 : 0.35 * lit + 0.45 * Math.Sin(Math.PI * finish);
+                    double warmth = lit < 0 ? 0 : Draining ? 0.5 * (lit - 1) : 0.35 * lit + 0.45 * Math.Sin(Math.PI * finish);
                     halo.CenterColor = Color.FromArgb((int)Math.Min(255, 70 * bloom * (1 + warmth)), 242, 178, 106);
                     halo.SurroundColors = new[] { Color.FromArgb(0, 224, 122, 69) };
                     halo.FocusScales = new PointF(0.05F, 0.05F);
@@ -1607,7 +1610,8 @@ namespace DeepSteamInstaller
                     // install ends on the familiar mark after a brief swell.
                     c = SetupTheme.Mix(c, spark, 0.5 * frontier + 0.3 * Math.Sin(Math.PI * finish));
                     size *= (float)(1 + 0.22 * frontier);
-                    alphaShare *= 0.38 + 0.62 * Math.Max(on, frontier);
+                    double rest = Draining ? 0.07 : 0.38;
+                    alphaShare *= rest + (1 - rest) * Math.Max(on, frontier);
                 }
                 // One broad side of the field is brighter and turns with it, so the
                 // rotation reads clearly on an otherwise even pattern.
@@ -3495,8 +3499,12 @@ namespace DeepSteamInstaller
         private readonly CheckBox removeData = new SetupCheckBox();
         private readonly SetupButton start = new SetupButton { Primary = true, Danger = true };
         private readonly SetupButton cancel = new SetupButton();
+        private readonly SetupHero hero = new SetupHero { Draining = true };
         private readonly SetupProgress progress = new SetupProgress();
-        private readonly System.Windows.Forms.Timer progressAnimation = new System.Windows.Forms.Timer { Interval = 16 };
+        private readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer { Interval = 16 };
+        private readonly Stopwatch motionClock = new Stopwatch();
+        private double idleSince;
+        private bool markShown, started;
         private readonly Label status = new Label();
         private readonly Label progressDetails = new Label();
         private readonly System.Windows.Forms.Timer progressRefresh = new System.Windows.Forms.Timer { Interval = 200 };
@@ -3520,7 +3528,7 @@ namespace DeepSteamInstaller
             if (!testNoDialog) SetupWindowMotion.Prepare(this);
             AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = SetupTheme.Paper; ForeColor = SetupTheme.Ink; Font = new Font(SetupText.FontName, 10);
-            ClientSize = new Size(720, 510); MinimumSize = new Size(560, 400); StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(720, 700); MinimumSize = new Size(560, 400); StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true;
 
             TableLayoutPanel outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(28), Margin = Padding.Empty };
@@ -3529,6 +3537,7 @@ namespace DeepSteamInstaller
             Panel viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, Name = "uninstall-scroll-body" };
             TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = Padding.Empty };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            hero.Dock = DockStyle.Top; hero.Height = 132; hero.Margin = new Padding(0, 0, 0, 6);
             Label title = TextBlock(SetupText.T("uninstall.title"), SetupTheme.Ink, 0, 18);
             title.Font = new Font(Font.FontFamily, 19, FontStyle.Bold);
             Label description = TextBlock(SetupText.T("uninstall.description"), SetupTheme.Ink, 0, 22);
@@ -3544,14 +3553,14 @@ namespace DeepSteamInstaller
             choice.Controls.Add(removeData, 0, 0); choice.Controls.Add(choiceText, 1, 0); choice.Controls.Add(choiceHint, 1, 1);
             status.Text = SetupText.T("uninstall.confirmStatus"); status.ForeColor = SetupTheme.Muted;
             status.AutoSize = true; status.Dock = DockStyle.Top; status.Margin = new Padding(0, 0, 0, 12);
-            body.Controls.Add(title, 0, 0); body.Controls.Add(description, 0, 1); body.Controls.Add(path, 0, 2); body.Controls.Add(choice, 0, 3); body.Controls.Add(status, 0, 4);
+            body.Controls.Add(hero, 0, 0); body.Controls.Add(title, 0, 1); body.Controls.Add(description, 0, 2); body.Controls.Add(path, 0, 3); body.Controls.Add(choice, 0, 4); body.Controls.Add(status, 0, 5);
             viewport.Controls.Add(body); outer.Controls.Add(viewport, 0, 0);
             TableLayoutPanel footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 1, Margin = new Padding(0, 16, 0, 0), Padding = Padding.Empty };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             progress.Dock = DockStyle.Top; progress.Height = 12; progress.Margin = new Padding(0, 0, 0, 12); progress.Style = ProgressBarStyle.Continuous;
             progress.Visible = false;
-            progressAnimation.Tick += delegate { if (progress.Style == ProgressBarStyle.Marquee) { progress.Phase += 0.016; progress.Invalidate(); } };
+            animation.Tick += delegate { AnimateFrame(); };
             progressDetails.AutoSize = true; progressDetails.Dock = DockStyle.Top; progressDetails.ForeColor = SetupTheme.Muted;
             progressDetails.Margin = new Padding(0, 0, 0, 12); progressDetails.UseMnemonic = false;
             progressRefresh.Tick += delegate { FlushLatestProgress(); };
@@ -3570,7 +3579,15 @@ namespace DeepSteamInstaller
                 int inner = Math.Max(100, width - choice.Padding.Horizontal - removeData.Width - removeData.Margin.Horizontal - 12);
                 choiceText.MaximumSize = new Size(inner, 0); choiceHint.MaximumSize = new Size(inner, 0);
                 body.Width = width;
-                progressDetails.MaximumSize = new Size(Math.Max(180, footer.ClientSize.Width), 0);
+                // Before the start, the mark gives way in a low window so that the
+                // choice about personal data stays in sight. Once work has begun
+                // the mark stays, and the introduction makes room for the progress.
+                int needed = hero.Height + hero.Margin.Vertical;
+                foreach (Control row in new Control[] { title, description, path, choice, status })
+                    needed += row.GetPreferredSize(new Size(width, 0)).Height + row.Margin.Vertical;
+                bool fits = needed <= viewport.ClientSize.Height;
+                if (!started) markShown = fits;
+                hero.Visible = markShown; description.Visible = !started || !markShown || fits;
             };
             viewport.SizeChanged += delegate { wrap(); };
             Shown += delegate {
@@ -3579,10 +3596,12 @@ namespace DeepSteamInstaller
                 MinimumSize = new Size(Math.Min(MinimumSize.Width, Math.Max(340, work.Width - 40)), Math.Min(MinimumSize.Height, Math.Max(300, work.Height - 40)));
                 Size = new Size(Math.Min(Width, work.Width - 40), Math.Min(Height, work.Height - 40));
                 Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2); wrap();
+                motionClock.Start(); ResumeAnimation();
             };
             start.Click += delegate { Begin(); };
             FormClosing += delegate(object sender, FormClosingEventArgs e) { if (busy) e.Cancel = true; };
-            FormClosed += delegate { progressAnimation.Stop(); progressAnimation.Dispose(); progressRefresh.Stop(); progressRefresh.Dispose(); };
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) animation.Stop(); else ResumeAnimation(); };
+            FormClosed += delegate { animation.Stop(); animation.Dispose(); progressRefresh.Stop(); progressRefresh.Dispose(); };
             CancelButton = cancel; ResumeLayout(true); wrap();
         }
         private static Label TextBlock(string text, Color color, int top, int bottom)
@@ -3591,12 +3610,32 @@ namespace DeepSteamInstaller
         {
             SetupTheme.ApplyTitleBar(this);
         }
+        private void AnimateFrame()
+        {
+            // Painting only: the worker thread never waits for a frame.
+            if (!Visible || WindowState == FormWindowState.Minimized) { animation.Stop(); return; }
+            double elapsed = motionClock.Elapsed.TotalSeconds;
+            hero.Phase = progress.Phase = elapsed; hero.Busy = busy; hero.InvalidateMark();
+            if (busy || progress.Busy) { progress.Busy = busy; progress.Invalidate(); }
+            // Idle: stop once the mark has settled, and in any case a few seconds after work ended.
+            if (!busy && ((elapsed > 2.4 && hero.Settled) || elapsed - idleSince > 8)) animation.Stop();
+        }
+        private void ResumeAnimation()
+        {
+            if (!SetupTheme.Motion || IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            int interval = busy ? 33 : 16;
+            if (animation.Interval != interval) animation.Interval = interval;
+            if (!busy) idleSince = motionClock.Elapsed.TotalSeconds;
+            animation.Start();
+        }
+        private void SetRemaining(double share)
+        { hero.Progress = share; if (!SetupTheme.Motion) hero.InvalidateMark(); }
         private void Begin()
         {
             if (busy) return;
             if (finished) { Close(); return; }
             busy = true; Failure = null; TestFailureStack = null; start.Enabled = false; cancel.Enabled = false; removeData.Enabled = false; bool deleteData = removeData.Checked;
-            ResetProgress(progressRun + 1); progress.Visible = true; if (SetupTheme.Motion) progressAnimation.Start(); progressRefresh.Start();
+            ResetProgress(progressRun + 1); progress.Visible = true; ResumeAnimation(); progressRefresh.Start();
             UninstallProgressReporter reporter = new UninstallProgressReporter(QueueProgress, progressRun);
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
@@ -3607,8 +3646,9 @@ namespace DeepSteamInstaller
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                FlushLatestProgress(); progressRefresh.Stop(); progressAnimation.Stop();
-                busy = false; start.Enabled = true; cancel.Enabled = true;
+                FlushLatestProgress(); progressRefresh.Stop();
+                // The mark slows down and settles; the frame timer then stops itself.
+                busy = false; ResumeAnimation(); start.Enabled = true; cancel.Enabled = true;
                 if (e.Error != null) { status.Text = e.Error is UninstallPendingException ? SetupText.T("uninstall.pendingStatus") : SetupText.T("uninstall.failedStatus"); start.Text = SetupText.T("uninstall.retry"); removeData.Enabled = true; Failure = e.Error.Message;
                     UninstallPendingException remaining = e.Error as UninstallPendingException;
                     FinishProgress(false, status.Text, remaining == null ? (long?)null : remaining.PendingCount);
@@ -3622,6 +3662,7 @@ namespace DeepSteamInstaller
         {
             lock (progressGate) { progressRun = run; progressFinished = false; latestProgress = null; lastAppliedProgress = null; }
             progress.Value = 0; progress.Style = ProgressBarStyle.Continuous; progressDetails.Text = SetupText.T("uprog.preparing");
+            started = true; SetRemaining(1);
         }
         internal void QueueProgress(UninstallProgress value)
         { lock (progressGate) { if (!progressFinished && value.RunId == progressRun) latestProgress = value; } }
@@ -3646,6 +3687,9 @@ namespace DeepSteamInstaller
             bool fixedTotal = value.Total > 0 && (value.Phase == "check" || value.Phase == "remove" || value.Phase == "finalize" || value.Phase == "complete");
             progress.Style = ProgressBarStyle.Continuous;
             progress.Value = fixedTotal ? value.Percent.Value : 0;
+            // Dots go out only while items are really being removed; the checks
+            // before that leave the mark whole.
+            if (fixedTotal && value.Phase != "check") SetRemaining(Math.Min(hero.Progress, 1 - Math.Min(1.0, (double)value.Completed / value.Total)));
             progressDetails.Text = DescribeProgress(value, value.ElapsedMilliseconds, false);
         }
         // Counts and timing in the learner's language. stale: no report for a
@@ -3684,7 +3728,7 @@ namespace DeepSteamInstaller
         {
             lock (progressGate) { progressFinished = true; latestProgress = null; }
             progress.Style = ProgressBarStyle.Continuous; status.Text = message;
-            if (success) { progress.Value = 100; progressDetails.Text = "100%" + SetupText.T("sep.item") + SetupText.T("uprog.complete"); }
+            if (success) { SetRemaining(0); progress.Value = 100; progressDetails.Text = "100%" + SetupText.T("sep.item") + SetupText.T("uprog.complete"); }
             else
             {
                 progress.Value = 0; progress.Visible = false;

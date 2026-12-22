@@ -61,14 +61,14 @@ function WorkspaceRow({ row, run, busy }: { row: ChatWorkspaceRegistration; run:
         {canPickWorkspaceDirectory() && <button type="button" disabled={busy} className={`${actionClass} mt-1`} onClick={() => void run(async () => { if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) throw new Error(t('Opening was cancelled.')) })}><FolderInput size={14} />{t('Show in Explorer')}</button>}
         {row.archived && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{t('Archived. Existing conversations and files are kept.')}</p>}
         {resourcesOpen && (
-          <form className={`${subPanelClass} mt-3 space-y-3 p-4`} onSubmit={async event => { event.preventDefault(); if (await run(() => saveWorkspace({ resources }, row.workspace_id))) setResourcesOpen(false) }}>
+          <form data-anim="fold" className={`${subPanelClass} mt-3 space-y-3 p-4`} onSubmit={async event => { event.preventDefault(); if (await run(() => saveWorkspace({ resources }, row.workspace_id))) setResourcesOpen(false) }}>
             <WorkspaceResourcePicker value={resources} onChange={setResources} workspaceId={row.workspace_id} />
             <p className="text-xs text-[var(--muted-foreground)]">{t('Changes apply to subsequent turns. Existing conversations and files are kept.')}</p>
             <div className="flex gap-2"><button type="submit" className={primaryClass}>{t('Save')}</button><button type="button" className={actionClass} onClick={() => setResourcesOpen(false)}>{t('Cancel')}</button></div>
           </form>
         )}
         {editing && (
-          <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async event => { event.preventDefault(); if (await run(() => manageWorkspace(row.workspace_id, { name: name.trim() }))) setEditing(false) }}>
+          <form data-anim="fold" className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async event => { event.preventDefault(); if (await run(() => manageWorkspace(row.workspace_id, { name: name.trim() }))) setEditing(false) }}>
             <label className="min-w-0 flex-1 text-xs">{t('Workspace name')}<input autoFocus className={`${inputClass} mt-1`} value={name} onChange={event => setName(event.target.value)} maxLength={100} required /></label>
             <button className={primaryClass} disabled={!name.trim()} type="submit">{t('Save')}</button>
             <button className={actionClass} type="button" onClick={() => setEditing(false)}>{t('Cancel')}</button>
@@ -157,7 +157,7 @@ export default function WorkspaceSettingsSection() {
         <fieldset disabled={busy} className="min-w-0 disabled:opacity-70">
           <SettingSection title={t('Custom workspaces')} description={t('Books, Mastery Path, Reading, Watching and conversations are isolated by workspace.')}>
             {creating && (
-              <form className={`${subPanelClass} my-4 space-y-3 p-4 sm:p-5`} onSubmit={async event => {
+              <form data-anim="fold" className={`${subPanelClass} my-4 space-y-3 p-4 sm:p-5`} onSubmit={async event => {
                 event.preventDefault()
                 if (!path.trim()) { setError('Choose an existing folder on this computer first.'); return }
                 if (await run(() => saveWorkspace({ name: name.trim(), resources, path: path.trim() }))) { setName(''); setPath(''); setResources(inheritedWorkspaceResources()); setCreating(false) }

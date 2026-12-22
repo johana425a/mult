@@ -295,3 +295,34 @@ def test_legacy_credentials_protocol_and_limits_update_without_switching_default
     assert profile['binding'] == 'anthropic'
     assert profile['models'][0]['max_output_tokens'] == 500
     assert catalog['services']['llm']['active_profile_id'] == 'unchanged'
+
+
+def test_the_host_gets_the_context_size_that_history_planning_uses(runtime):
+    from deeptutor.services.llm.context_window import resolve_effective_context_window
+    broker, _, state = runtime
+    for model, size in (('glm-5', 204_800), ('a-relay-nobody-listed', 65_536)):
+        state['model'] = model
+        execution = broker.freeze(None, 'workspace')
+        assert execution['provider']['context_window'] == size == resolve_effective_context_window(model=model)
+        # Settings and the classroom still see that nobody declared a size.
+        assert 'context_window' not in execution['resolved_model'] and 'context_window' not in execution['connection']
+        assert 'context_window' not in broker.freeze(None, 'classroom')['provider']
+
+
+@pytest.mark.anyio
+async def test_only_the_host_is_told_about_an_oversized_request(runtime):
+    broker, provider, _ = runtime
+    sent = []
+
+    async def refuse(**kwargs):
+        sent.append(kwargs)
+        return LLMResponse("Error: This model's maximum context length is 1000 tokens.", finish_reason='error')
+    provider.chat_stream = refuse
+    long = [{'role': role, 'content': 'x' * 4000} for role in ('user', 'assistant', 'user', 'assistant', 'user')]
+    for surface, calls in (('workspace', 1), ('classroom', 2)):
+        sent.clear()
+        execution = broker.freeze(None, surface)
+        result = await broker.completion(body(execution, messages=long), authorization(execution))
+        failure = json.loads(result.body)['error']
+        assert result.status_code == 400 and failure['code'] == 'model_context_exceeded'
+        assert len(sent) == calls and len(sent[0]['messages']) == len(long)

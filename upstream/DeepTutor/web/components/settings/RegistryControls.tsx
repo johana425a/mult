@@ -457,6 +457,7 @@ export function RegistryModelIdField({
         )}
         {visible && (
           <div
+            data-anim="pop"
             ref={listRef}
             id={`${id}-listbox`}
             role="listbox"

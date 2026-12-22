@@ -110,6 +110,46 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue({"mastery_switch", "mastery_leave", "read_source"} <= set(catalog))
         self.assertEqual(body, (await self.invoke("read_source", source_id="at-paper"))["content"])
 
+    async def test_a_long_attachment_names_its_reader_and_is_read_to_the_end(self):
+        from deeptutor.tools.builtin import READ_SOURCE_PAGE_CHARS
+        body = "".join(f"{number:06d} " for number in range(READ_SOURCE_PAGE_CHARS * 5 // 2 // 7)) + "END_OF_FILE"
+        manifest, index = await inventory(NS(get_messages=AsyncMock(return_value=[])), [
+            {"id": "book", "filename": "book.txt", "type": "document", "extracted_text": body},
+            {"id": "note", "filename": "note.txt", "type": "document", "extracted_text": "short"}])
+        self.assertIn(f"size={len(body)} characters", manifest)
+        self.assertEqual(manifest.count("size="), 1)
+        self.ctx.source_manifest = manifest
+        self.ctx.metadata.update(source_index=index, mastery_topic_source_index={})
+        self.entry["source_snapshot"] = self.turn._source_snapshot(self.ctx, "fixture")
+        catalog, _, _ = self.turn._surface_catalog(self.pipeline, self.ctx)
+        # A loop without the reader keeps the original list.
+        self.turn._name_source_reader(self.ctx, {})
+        self.assertEqual(manifest, self.ctx.source_manifest)
+        self.turn._name_source_reader(self.ctx, catalog)
+        self.assertNotIn("Investigator", self.ctx.source_manifest)
+        self.assertIn('read_source (arguments {"source_id"', self.ctx.source_manifest)
+
+        self.ctx.metadata["source_names"] = {"at-book": "book.txt"}
+        shown = []
+        async def tool_call(*, tool_name, args, **_):
+            shown.append(args)
+        self.enterContext(patch.object(self.entry["stream"], "tool_call", tool_call))
+
+        read, offset = "", 0
+        for _ in range(3):
+            part = (await self.invoke("read_source", source_id="at-book", offset=offset))["content"]
+            text, _, note = part.partition("\n\n[Characters ")
+            read += text
+            offset += len(text)
+            self.assertIn(f"of {len(body)}", note)
+        self.assertEqual(body, read)
+        self.assertIn("This is the end", note)
+        past = await self.invoke("read_source", source_id="at-book", offset=offset)
+        self.assertIn("nothing is left", past["content"])
+        self.assertEqual("short", (await self.invoke("read_source", source_id="at-note"))["content"])
+        self.assertEqual({"book.txt"}, {args.get("source_name") for args in shown if args["source_id"] == "at-book"})
+        self.assertNotIn("source_name", shown[-1])
+
     async def check_transition(self, action, expected, **kwargs):
         self.assertIn("FULL_TEXT_A", (await self.invoke("read_source", source_id="bk-A"))["content"])
         result = await self.invoke(action, **kwargs)

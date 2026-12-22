@@ -89,7 +89,7 @@ export default function UserNoteBlock({
         </div>
 
         {editing ? (
-          <div className="space-y-1.5">
+          <div data-anim="view" className="space-y-1.5">
             <textarea
               ref={textareaRef}
               value={draft}

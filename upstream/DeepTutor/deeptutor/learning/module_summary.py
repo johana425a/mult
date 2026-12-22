@@ -79,7 +79,7 @@ def build_module_summary(
     )
     due = [task.due_at for task in (progress.review_queue or []) if task.due_at]
     bridge = ""
-    if next_module:
+    if next_module and complete:
         bridge = (
             f"你刚掌握的《{module.name}》，是下一模块《{next_module.name}》的前提。"
         )

@@ -29,14 +29,18 @@ export function filterMessagesForSeat(
 
 /**
  * Detect visitor-facing crisis redirect copy from psych_academy/safety/redirect.py
- * Match distinctive substrings from the real English templates.
+ * (_EN / _ZH). Match distinctive substrings from the real templates.
  */
 export function looksLikeCrisisRedirect(text: string): boolean {
   const t = (text || "").toLowerCase();
   return (
     t.includes("cannot provide crisis intervention") ||
     t.includes("i am concerned you may be in danger") ||
+    t.includes("不能做危机干预") ||
+    t.includes("可能处于危险中") ||
     // optional helpline_text appended by render_redirect
+    t.includes("转介") ||
+    t.includes("热线") ||
     t.includes("crisis referral") ||
     t.includes("helpline")
   );

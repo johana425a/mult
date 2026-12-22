@@ -133,6 +133,7 @@ export default function CategoryMenu({
 
       {open && (
         <div
+          data-anim="pop"
           className={`absolute z-30 w-60 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg ${
             align === "right" ? "right-0" : "left-0"
           } ${direction === "up" ? "bottom-full mb-1.5" : "mt-1.5"}`}
@@ -182,7 +183,7 @@ export default function CategoryMenu({
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
                 // An IME's enter confirms the candidate word; committing on it
-                // would file a partially composed name.
+                // would file a half-typed 中文 name.
                 if (event.key === "Enter" && !event.nativeEvent.isComposing)
                   void handleCreate();
               }}

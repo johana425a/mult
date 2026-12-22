@@ -308,11 +308,11 @@ _STATUS_LABELS: dict[str, dict[str, str]] = {
         "error": "indexing failed, retrieval may be unavailable",
     },
     "zh": {
-        "ready": "index ready",
-        "needs_reindex": "needs reindexing, retrieval may be incomplete",
-        "processing": "still indexing, retrieval may be incomplete",
-        "initializing": "still indexing, retrieval may be incomplete",
-        "error": "indexing failed, retrieval may be unavailable",
+        "ready": "索引就绪",
+        "needs_reindex": "需要重建索引，检索结果可能不完整",
+        "processing": "正在索引，检索结果可能不完整",
+        "initializing": "正在索引，检索结果可能不完整",
+        "error": "索引失败，检索可能不可用",
     },
 }
 
@@ -328,12 +328,9 @@ _UNAVAILABLE_LABELS: dict[str, dict[str, str]] = {
         ),
     },
     "zh": {
-        UNAVAILABLE_REMOTE: "Hosted on a remote server; its document list cannot be read.",
-        UNAVAILABLE_AGENT: "A connected agent, not a document collection.",
-        UNAVAILABLE_MISSING: (
-            "Its document folder cannot be read right now — it may still be "
-            "under construction, or be an external folder that has moved."
-        ),
+        UNAVAILABLE_REMOTE: "由远端服务器托管，无法读取文档清单。",
+        UNAVAILABLE_AGENT: "是连接的智能体，不是文档集合。",
+        UNAVAILABLE_MISSING: "当前读不到它的文档目录——可能仍在创建中，也可能是外部文件夹已移动。",
     },
 }
 
@@ -357,21 +354,15 @@ _NOTE_TEXT: dict[str, dict[str, str]] = {
         ),
     },
     "zh": {
-        "header": (
-            "[Knowledge Base Inventory]\n"
-            "What the attached knowledge bases actually contain, read from the "
-            "knowledge bases themselves."
-        ),
-        "empty": "no documents yet",
-        "total": "{count} document{plural}",
-        "omitted": "and {count} more, use kb_files for the full list",
+        "header": "[知识库清单]\n以下是已挂载知识库的真实文档构成，直接读取自各知识库本身。",
+        "empty": "暂无文档",
+        "total": "共 {count} 个文档",
+        "omitted": "另有 {count} 个未列出，可用 kb_files 查看完整清单",
         "authority": (
-            "Answer questions about document counts, file names, and whether a "
-            "given file is present from this inventory — it is authoritative. "
-            "Retrieved passages only show what a search happened to match and "
-            "must never be used to infer how many documents a knowledge base "
-            "holds or whether one exists in it. Call kb_files for the full list "
-            "or to filter by name."
+            "回答文档数量、文件名、某个文件是否存在这类问题时，一律以本清单为准，"
+            "它是权威事实。检索到的片段只代表某次搜索命中的内容，"
+            "绝不能用来推断知识库有多少文档、或某个文档是否存在。"
+            "需要完整清单或按名称筛选时，调用 kb_files。"
         ),
     },
 }
@@ -387,13 +378,12 @@ _REPORT_TEXT: dict[str, dict[str, str]] = {
         "(narrow with pattern, or raise limit).",
     },
     "zh": {
-        "heading": 'Knowledge base "{name}"{qualifier}: {total} document{plural}.',
-        "empty": 'Knowledge base "{name}"{qualifier} holds no documents.',
-        "unavailable": 'Knowledge base "{name}": {reason}',
-        "matched": 'Matching "{pattern}": {count}.',
-        "no_match": 'No document name matches "{pattern}".',
-        "omitted": "Showing the first {shown}; {omitted} more not listed "
-        "(narrow with pattern, or raise limit).",
+        "heading": "知识库「{name}」{qualifier}共 {total} 个文档。",
+        "empty": "知识库「{name}」{qualifier}暂无文档。",
+        "unavailable": "知识库「{name}」：{reason}",
+        "matched": "匹配「{pattern}」的有 {count} 个。",
+        "no_match": "没有文档名匹配「{pattern}」。",
+        "omitted": "以下列出前 {shown} 个，另有 {omitted} 个未列出（可用 pattern 缩小范围或提高 limit）。",
     },
 }
 

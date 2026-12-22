@@ -1,7 +1,7 @@
 """Name a mastery goal from what the learner asked for.
 
 Creating a goal used to take a name as its own field, and dropping that field
-left the name derived by truncation: "I want to learn everything about time-series neural networks" became
+left the name derived by truncation: "我想学习有关时间序列神经网络的一切" became
 the title, the subtitle, and the sidebar entry — the same sentence three times,
 none of them a name.
 
@@ -43,14 +43,10 @@ _MAX_GOAL_CHARS = 1_200
 _MAX_SOURCE_LABELS = 6
 
 _SYSTEM_ZH = (
-    "You name learning goals. Output the name only — no explanation, no "
-    "quotes, no trailing punctuation.\n"
-    "A name is the short label the learner will recognise in a list months "
-    "from now, not a restatement of what they said: name the subject "
-    "('Time-series neural networks'), never 'I want to learn...' or "
-    "'Everything about...'.\n"
-    f"At most {MAX_TITLE_CHARS_LATIN} characters, shorter is better. Use the "
-    "learner's own language."
+    "你为学习目标起名字。只输出一个名字，不要解释、不要引号、不要标点结尾。\n"
+    "名字是学习者几个月后在列表里一眼认出这门课的短标签，不是把他的话复述一遍：\n"
+    "写主题本身（「时间序列神经网络」），不要写「我想学……」「关于……的一切」这类话。\n"
+    f"最多 {MAX_TITLE_CHARS} 个字，越短越好。用学习者使用的语言。"
 )
 _SYSTEM_EN = (
     "You name learning goals. Output the name only — no explanation, no "
@@ -106,11 +102,11 @@ def _is_cjk_dominant(text: str) -> bool:
 
 
 def _render(goal: str, source_labels: list[str], zh: bool) -> str:
-    lines = [("Learning goal:" if zh else "Learning goal:"), goal.strip()[:_MAX_GOAL_CHARS]]
+    lines = [("学习目标：" if zh else "Learning goal:"), goal.strip()[:_MAX_GOAL_CHARS]]
     labels = [label.strip() for label in source_labels if label and label.strip()]
     if labels:
         lines.append("")
-        lines.append("Materials:" if zh else "Materials:")
+        lines.append("学习资料：" if zh else "Materials:")
         lines.extend(f"- {label}" for label in labels[:_MAX_SOURCE_LABELS])
     return "\n".join(lines)
 

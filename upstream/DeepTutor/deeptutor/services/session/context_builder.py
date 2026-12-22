@@ -180,6 +180,8 @@ class ContextBuildResult:
     budget: int
     model_history: list[dict[str, Any]] | None = None
     previous_model_turn: dict[str, Any] | None = None
+    # DeepSteam: every learner message on this branch, before any summary or cut.
+    learner_messages: list[str] | None = None
 
 
 class _ContextSummaryAgent(BaseAgent):
@@ -441,10 +443,27 @@ class ContextBuilder:
             "abstract restatement. Never invent information. "
             f"Write the summary itself in {summary_language}."
         )
+        if language.startswith("zh"):
+            system_prompt = (
+                "你负责维护一份对话的滚动摘要，供后续轮次无缝衔接。请基于给定材料重写摘要，"
+                "按以下小节组织（无内容的小节直接省略）：\n"
+                "- 目标：用户想完成什么，以及（如有说明）原因\n"
+                "- 关键事实与上下文：稳定的事实、定义、数据、名称、引用（文件、链接、ID）\n"
+                "- 决定与偏好：已做的选择、被否决的方案、风格/格式偏好、能力或模式切换\n"
+                "- 进展：目前已经产出或完成的内容\n"
+                "- 待办事项：未回答的问题、未完成的任务、已知阻塞\n"
+                "已有摘要中仍然有效的条目应原样保留，仅在新信息与之矛盾时修改，只删除确已过时"
+                "的内容。优先保留具体细节（数字、标识符、确切措辞），不要抽象转述，绝不虚构。"
+                f"摘要正文本身请使用{summary_language}撰写。"
+            )
         user_prompt = (
             f"Update the summary using the material below. "
             f"Keep the total under {target_tokens} tokens.\n\n{source_text}"
         )
+        if language.startswith("zh"):
+            user_prompt = (
+                f"请基于下面的材料更新摘要，总长度不超过 {target_tokens} tokens。\n\n{source_text}"
+            )
         try:
             _chunks: list[str] = []
             replay_kwargs: dict[str, Any] = {}
@@ -506,6 +525,9 @@ class ContextBuilder:
         if session is None:
             return ContextBuildResult([], "", "", [], 0, self._history_budget(llm_config))
 
+        learner_messages = [
+            str(item.get("content") or "") for item in messages if item.get("role") == "user"
+        ]
         budget = self._history_budget(llm_config)
         summary_budget = self._summary_budget(budget, llm_config)
         recent_budget = self._recent_budget(budget)
@@ -545,6 +567,7 @@ class ContextBuilder:
                 budget=budget,
                 model_history=replay_history(unsummarized, stored_summary, route),
                 previous_model_turn=previous_model_turn,
+                learner_messages=learner_messages,
             )
 
         older_unsummarized, recent_messages = self._select_recent_messages(
@@ -639,6 +662,7 @@ class ContextBuilder:
             budget=budget,
             model_history=replay_history(retained_rows, stored_summary, route),
             previous_model_turn=previous_model_turn,
+            learner_messages=learner_messages,
         )
 
 
