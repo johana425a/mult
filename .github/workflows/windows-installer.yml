@@ -1,7 +1,8 @@
 name: windows-installer
 
 # Builds a DeepSteam installer candidate from this checkout, then installs, starts, probes,
-# stops and uninstalls it on a second clean runner. With a release tag (pushed tag r*, or the
+# stops and uninstalls it on a second clean runner, and on a third installs r11.6.8 with
+# synthetic learner data, installs the candidate beside it and checks that the data moved. With a release tag (pushed tag r*, or the
 # release_tag input), an installer that passed the smoke test is attached to a DRAFT
 # pre-release for that tag. Nothing here makes a release public: a maintainer reviews the
 # draft and publishes it by hand.
@@ -229,6 +230,62 @@ jobs:
           path: D:\ci\smoke
           retention-days: 7
 
+  upgrade:
+    name: Upgrade from r11.6.8 keeps learner data
+    needs: [package]
+    if: ${{ always() && (needs.package.result == 'success' || inputs.reuse_run) }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      OLD_TAG: r11.6.8-settings
+      OLD_NAME: DeepSteam-Setup-2026.10.19-r11.6-settings-x64.exe
+      OLD_SHA256: 962915fd6265d6642b3aaef7436e21a43e014242304e9735b28bcec8caea8955
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: D:\ci\setup
+          run-id: ${{ inputs.reuse_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Older installer from its public release (split into parts)
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force D:\ci\old | Out-Null
+          $assets = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:OLD_TAG" --jq '.assets[] | [.id, .name] | @tsv'
+          $parts = @()
+          foreach ($line in $assets) {
+            $id, $name = $line -split "`t"
+            if ($name -like "$env:OLD_NAME.part*") {
+              Invoke-WebRequest -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } `
+                -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$id" -OutFile "D:\ci\old\$name"
+              $parts += "D:\ci\old\$name"
+            }
+          }
+          $parts = $parts | Sort-Object
+          if ($parts.Count -ne 3) { throw "expected 3 parts, found $($parts.Count)" }
+          $target = [System.IO.File]::Create("D:\ci\old\$env:OLD_NAME")
+          foreach ($part in $parts) { $source = [System.IO.File]::OpenRead($part); $source.CopyTo($target); $source.Close(); Remove-Item $part }
+          $target.Close()
+          $hash = (Get-FileHash "D:\ci\old\$env:OLD_NAME" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:OLD_SHA256) { throw "older installer hash $hash does not match the release notes" }
+      - name: Upgrade test
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
+          & .\.github\ci\windows_upgrade.ps1 -OldSetup "D:\ci\old\$env:OLD_NAME" -NewSetup $setup.FullName -Work D:\ci\upgrade
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-logs
+          path: D:\ci\upgrade
+          retention-days: 7
+
   installer-tests:
     name: Installer folder choice and languages (compiled)
     runs-on: windows-latest
@@ -270,8 +327,8 @@ jobs:
 
   draft-release:
     name: Draft pre-release (not published)
-    needs: [smoke, installer-tests]
-    if: ${{ always() && !inputs.test_signing && needs.smoke.result == 'success' && (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') && (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/r')) }}
+    needs: [smoke, upgrade, installer-tests]
+    if: ${{ always() && !inputs.test_signing && needs.smoke.result == 'success' && needs.upgrade.result == 'success' && (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') && (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/r')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
