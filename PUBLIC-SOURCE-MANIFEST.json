@@ -598,9 +598,9 @@
     },
     {
       "path": "docs/installer-theme.md",
-      "bytes": 5664,
-      "sha256": "f7f1a260d207f78967a663bfd9bd68c375bf960c30f521f9309ff401031f7cb5",
-      "git_blob_sha": "8fb26ee015ce587b127c85acce65b60a51122f0b"
+      "bytes": 6681,
+      "sha256": "a8cc028fdce435da6befbc4d2aaf2b66c69db3079cd32b7e88ed590b615840a7",
+      "git_blob_sha": "a024d0eb6adefc1f7918ef322d7889931b926dfb"
     },
     {
       "path": "docs/mastery-control-plane-acceptance.md",
@@ -730,9 +730,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 286226,
-      "sha256": "7330cd55234360a8b2a048ea9c060466f555d90e3f3887dcffe12a44604a9c05",
-      "git_blob_sha": "f8ec946d14268019ebcf6854930db4fcd56befeb"
+      "bytes": 286583,
+      "sha256": "5d87328bcba6e15d392f0fc59ec5f28f8b720100a17935b5c61704d771f78289",
+      "git_blob_sha": "5a21857a6829dc03b3d03556f2b0c6d012f7318e"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -6706,9 +6706,9 @@
     },
     {
       "path": "tests/release/InstallerPresentationTests.cs",
-      "bytes": 7302,
-      "sha256": "c34e9576982a1cfcdaa94984117aa4d551cc457fc71c56c8bf816ab1ab83828f",
-      "git_blob_sha": "c733123e7bfaf96edb47f61a7d65fbe7363108c8"
+      "bytes": 9754,
+      "sha256": "02c067e0b3ab457aa21382d186fd20fa55870e1575f8afd8d877bf625d292ad5",
+      "git_blob_sha": "078d3e08bca816237b934534230235397a038344"
     },
     {
       "path": "tests/release/InstallerShortcutTests.cs",
