@@ -1,13 +1,14 @@
 /** Durable operation identity: uncertain pre-crash effects are never replayed. */
-import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
+import { writeStateFile } from './state_files.mjs';
 import {join} from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = (code,message) => Object.assign(new Error(message),{code});
 export async function createOperationReceipts(profile) {
   const root=join(profile,'operation-receipts'); await mkdir(root,{recursive:true});
   const live=new Map();
-  const save=async(path,value)=>{const temp=path+'.'+randomUUID()+'.tmp';await writeFile(temp,JSON.stringify(value),{mode:0o600});await rename(temp,path);};
+  const save=(path,value)=>writeStateFile(path,JSON.stringify(value),{mode:0o600});
   async function perform(identity,descriptor,execute,signal) {
     const key=hash(identity), path=join(root,key+'.json'), fingerprint=hash(descriptor);
     let old;

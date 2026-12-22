@@ -1,7 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import * as React from 'react'
+import { useEffect } from 'react'
+import { ACCOUNT_SCOPE, useRetained } from '@/lib/sidebar-view-state.cjs'
 import { deepsteamRequest } from '@/lib/deepsteam-api'
 import type { ModelConnection } from '@/lib/model-connection'
 import ProviderIcon from '@/components/common/ProviderIcon'
@@ -12,7 +14,7 @@ import Tooltip from '@/shared/ui/Tooltip'
 /** Read-only status; never probes or calls a model while rendering navigation. */
 export function ModelConnectionChip() {
   useStandaloneCopy()
-  const [connection, setConnection] = useState<ModelConnection | null>(null)
+  const [connection, setConnection] = useRetained<ModelConnection | null>(React, 'modelConnection', null, ACCOUNT_SCOPE)
   useEffect(() => {
     let alive = true
     const refresh = () => { void deepsteamRequest<ModelConnection>('/models/connection').then(value => { if (alive) setConnection(value) }).catch(() => { if (alive) setConnection(null) }) }
@@ -21,7 +23,7 @@ export function ModelConnectionChip() {
     window.addEventListener('focus', refresh)
     window.addEventListener(LLM_OPTIONS_UPDATED_EVENT, refresh)
     return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener(LLM_OPTIONS_UPDATED_EVENT, refresh) }
-  }, [])
+  }, [setConnection])
   if (!connection?.model) return null
   const summary = `${connection.provider_label} · ${connection.model}; ${standaloneCopy('Learning:')} ${standaloneCopy(connection.targets.learning === 'selected' ? 'Connected' : 'Not connected')}; ${standaloneCopy('Classroom:')} ${standaloneCopy(connection.targets.classroom === 'selected' ? 'Connected' : 'Not connected')}`
   return <Tooltip label={summary} as="div" className="mb-2 min-w-0" side="top">

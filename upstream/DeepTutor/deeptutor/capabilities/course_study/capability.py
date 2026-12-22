@@ -513,6 +513,8 @@ class CourseStudyLoopCapability:
                     course_id,
                     exc_info=True,
                 )
+        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
+        context.metadata.setdefault("server_read_tools", []).append("course_overview")
         return PromptBlock(
             "course_state_summary",
             summarize_course_state(

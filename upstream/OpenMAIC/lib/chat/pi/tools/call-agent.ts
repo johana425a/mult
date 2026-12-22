@@ -3,6 +3,7 @@ import { Type, type Static } from 'typebox';
 import type { LanguageModel } from 'ai';
 import { nanoid } from 'nanoid';
 import { buildAgent } from '@/lib/agent/runtime/build-agent';
+import { evidenceNote, harnessCoreEnabled, usedTools } from '@/lib/agent/runtime/harness-agent';
 import { runNativeChild } from '@/lib/agent/runtime/run-native-child';
 import { createCallLlmStreamFn } from '@/lib/agent/runtime/stream-fn';
 import {
@@ -101,6 +102,21 @@ function abortChildError(...signals: Array<AbortSignal | undefined>): Error {
     typeof aborted?.reason === 'string' ? aborted.reason : 'Operation aborted',
     'AbortError',
   );
+}
+
+/** Add the server's note under speech that claims a lookup nobody made (ADR 0024). */
+async function sendEvidenceNote(
+  send: SendEvent,
+  messageId: string,
+  spoken: string,
+  tools: string[],
+): Promise<string> {
+  if (!spoken || !harnessCoreEnabled()) return '';
+  // The current slide and the course materials are part of a teacher's prompt.
+  const note = await evidenceNote(spoken, tools, { supplied: true });
+  if (!note) return '';
+  await send({ type: 'text_delta', data: { content: `\n\n${note}`, messageId } });
+  return `\n\n${note}`;
 }
 
 async function emitTextDelta(opts: {
@@ -820,7 +836,8 @@ export function buildCallAgentTool(opts: {
           throw abortChildError(opts.abortSignal, signal);
         }
 
-        const finalText = nativeResult.visibleOutput.trim();
+        const spokenText = nativeResult.visibleOutput.trim();
+        const finalText = spokenText + (await sendEvidenceNote(opts.send, messageId, spokenText, nativeResult.evidenceTools));
         const isCompleted = nativeResult.status === 'completed';
         consecutiveEmptyTurns = isCompleted ? 0 : consecutiveEmptyTurns + 1;
         await opts.send({ type: 'agent_end', data: { messageId, agentId: agent.id } });
@@ -847,6 +864,7 @@ export function buildCallAgentTool(opts: {
             runtimeMode: childRuntimeMode,
             availableToolNames,
             nativeChildRun: nativeResult,
+            evidenceTools: nativeResult.evidenceTools,
             ...(sceneEvidence ? { sceneEvidence: sceneEvidence.metadata } : {}),
             ...(elementReferenceEvidence?.metadata
               ? {
@@ -897,6 +915,7 @@ export function buildCallAgentTool(opts: {
         allowedToolNames: new Set(),
         history: toHistoryMessages(opts.body.messages),
       });
+      const historyLength = child.state.messages.length;
 
       const parserState = createParserState();
       const unsubscribe = child.subscribe(async (event) => {
@@ -972,11 +991,13 @@ export function buildCallAgentTool(opts: {
       // it only classifies the already-drained result.
       const safeFallback =
         fallbackText && !isLikelyRawStructuredFallback(fallbackText) ? fallbackText : '';
-      const finalText = emittedText || safeFallback;
-      const hasVisibleText = finalText.length > 0;
-      if (finalText && !emittedText) {
-        await opts.send({ type: 'text_delta', data: { content: finalText, messageId } });
+      const spokenText = emittedText || safeFallback;
+      const hasVisibleText = spokenText.length > 0;
+      if (spokenText && !emittedText) {
+        await opts.send({ type: 'text_delta', data: { content: spokenText, messageId } });
       }
+      const evidenceTools = usedTools(child.state.messages.slice(historyLength));
+      const finalText = spokenText + (await sendEvidenceNote(opts.send, messageId, spokenText, evidenceTools));
       const isEmptyTurn = childErrored || (!hasVisibleText && actionCount === 0);
       consecutiveEmptyTurns = isEmptyTurn ? consecutiveEmptyTurns + 1 : 0;
       await opts.send({ type: 'agent_end', data: { messageId, agentId: agent.id } });
@@ -1000,6 +1021,7 @@ export function buildCallAgentTool(opts: {
           agentId: agent.id,
           agentName: agent.name,
           text: finalText,
+          evidenceTools,
           actionWarnings,
           ...(childErrored ? {error:{code:'classroom_agent_failed',phase:'execution',message:childError,retryable:false}} : {}),
           ...(sceneEvidence ? { sceneEvidence: sceneEvidence.metadata } : {}),

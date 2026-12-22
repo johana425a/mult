@@ -21,10 +21,10 @@ const { workspaceRequest } = await import(new URL('workspace_http.mjs', files));
 const taskURL = new URL('execution_tasks.mjs', files);
 const hooks = registerHooks({
   resolve(name, context, next) {
-    if (context.parentURL === taskURL.href && name === 'node:fs/promises') {
+    if (context.parentURL === taskURL.href && ['node:fs/promises', './state_files.mjs'].includes(name)) {
       // Exercise the admission and polling controller with a clean store.
-      const fake = 'export async function readFile(){return "{}"}; export async function mkdir(){}; ' +
-        'export async function writeFile(){}; export async function rename(){};';
+      const fake = 'export async function mkdir(){}; export async function readStateFile(){return null}; ' +
+        'export async function writeStateFile(){};';
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(fake) };
     }
     return next(name, context);

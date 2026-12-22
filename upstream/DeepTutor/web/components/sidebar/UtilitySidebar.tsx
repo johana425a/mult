@@ -1,6 +1,6 @@
 "use client";
 import * as React from 'react';
-import { useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
+import { ACCOUNT_SCOPE, useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
 
 import { navigateTask } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
@@ -36,14 +36,14 @@ export default function UtilitySidebar() {
   const { t } = useTranslation();
   const router = useRouter();
   const { activeSessionId, setActiveSessionId } = useAppShell();
-  const [sessions, setSessions] = useRetained<SessionSummary[]>(React, 'sessions', []);
+  const [sessions, setSessions] = useRetained<SessionSummary[]>(React, 'sessions', [], ACCOUNT_SCOPE);
   const [courses, setCourses] = useRetained<StudyCourse[]>(React, 'courses', []);
   const [masteryTopics, setMasteryTopics] = useRetained<MasteryTopicLabel[]>(React, 'masteryTopics', []);
   const [readingCollections, setReadingCollections] = useRetained<
     ReadingCollectionLabel[]
   >(React, 'readingCollections', []);
   const [loadingSessions, setLoadingSessions] = useState(false);
-  const hasLoadedSessionsRef = useRef(hasRetained('sessions'));
+  const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
     if (!hasLoadedSessionsRef.current) {
@@ -68,7 +68,7 @@ export default function UtilitySidebar() {
     } finally {
       setLoadingSessions(false);
     }
-  }, []);
+  }, [setSessions, setCourses, setMasteryTopics, setReadingCollections]);
 
   useEffect(() => {
     void refreshSessions();

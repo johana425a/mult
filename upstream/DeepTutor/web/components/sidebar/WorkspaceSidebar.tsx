@@ -1,13 +1,13 @@
 "use client";
 import * as React from 'react';
-import { useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
+import { ACCOUNT_SCOPE, useRetained, has as hasRetained } from '@/lib/sidebar-view-state.cjs';
 
 import { navigateTask, selectWorkspace } from "@/lib/workspace-scope";
 import { sessionWorkspaceId } from "@/lib/session-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { workspaceChatHref } from "@/lib/workspaces-api";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { SidebarShell } from "@/components/sidebar/SidebarShell";
 import { reconcileUnread } from "@/lib/session-unread";
@@ -47,14 +47,19 @@ export default function WorkspaceSidebar() {
     sessionStatuses,
     sidebarRefreshToken,
   } = useChatStateAdapter();
-  const [sessions, setSessions] = useRetained<SessionSummary[]>(React, 'sessions', []);
-  const [courses, setCourses] = useRetained<StudyCourse[]>(React, 'courses', []);
-  const [masteryTopics, setMasteryTopics] = useRetained<MasteryTopicLabel[]>(React, 'masteryTopics', []);
+  // On a workspace switch this tree renders before the address bar changes, so
+  // the scope comes from the route being rendered rather than from `location`.
+  const query = useSearchParams();
+  const workspaceId = query.get("dt_workspace") ?? query.get("workspace") ?? "";
+  const scope = useMemo(() => ({ workspaceId }), [workspaceId]);
+  const [sessions, setSessions] = useRetained<SessionSummary[]>(React, 'sessions', [], ACCOUNT_SCOPE);
+  const [courses, setCourses] = useRetained<StudyCourse[]>(React, 'courses', [], scope);
+  const [masteryTopics, setMasteryTopics] = useRetained<MasteryTopicLabel[]>(React, 'masteryTopics', [], scope);
   const [readingCollections, setReadingCollections] = useRetained<
     ReadingCollectionLabel[]
-  >(React, 'readingCollections', []);
+  >(React, 'readingCollections', [], scope);
   const [loadingSessions, setLoadingSessions] = useState(false);
-  const hasLoadedSessionsRef = useRef(hasRetained('sessions'));
+  const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
     if (!hasLoadedSessionsRef.current) {
@@ -81,7 +86,7 @@ export default function WorkspaceSidebar() {
     } finally {
       setLoadingSessions(false);
     }
-  }, []);
+  }, [setSessions, setCourses, setMasteryTopics, setReadingCollections]);
 
   // First mount shows the skeleton; subsequent refreshes triggered by
   // ``sidebarRefreshToken`` (STREAM_END, server-side session bind,
@@ -180,7 +185,7 @@ export default function WorkspaceSidebar() {
         ),
       );
     },
-    [sessions],
+    [sessions, setSessions],
   );
 
   const handleDeleteSession = useCallback(
@@ -205,7 +210,7 @@ export default function WorkspaceSidebar() {
         );
       }
     },
-    [cancelStreamingTurn, newSession, router, selectedSessionId, t, sessions],
+    [cancelStreamingTurn, newSession, router, selectedSessionId, t, sessions, setSessions],
   );
 
   const handleOrganizeSession = useCallback(
@@ -231,7 +236,7 @@ export default function WorkspaceSidebar() {
         ),
       );
     },
-    [configureSession, sessions, selectedSessionId, router],
+    [configureSession, sessions, setSessions, selectedSessionId, router],
   );
 
   return (
