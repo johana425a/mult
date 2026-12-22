@@ -27,6 +27,7 @@ import {
 import {
   MASTERY_OPENING_SCOPE,
   hasChosenMaterials,
+  learningSession,
   masteryNextStepScope,
   masteryOpeningMessage,
   masterySessionRoute,
@@ -311,7 +312,7 @@ export default function MasteryTopicPage() {
   const continuationSessionId =
     topic.next.action === "answer_pending"
       ? pendingSessionId
-      : sessions[0]?.session_id;
+      : learningSession(sessions)?.session_id;
 
   return (
     // One screen, not a scroll. A goal's dashboard answers "where am I and
@@ -467,7 +468,9 @@ export default function MasteryTopicPage() {
                   );
                   return;
                 }
-                if (topic.next.action === "chapter_test" && nextCta) {
+                // Without a conversation yet, the button is the first request in a new one.
+                const first = topic.next.action === "teach" && !continuationSessionId;
+                if ((topic.next.action === "chapter_test" || first) && nextCta) {
                   setPendingPrompt(
                     zh ? nextCta.zh : nextCta.en,
                     continuationSessionId

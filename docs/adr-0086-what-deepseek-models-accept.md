@@ -15,4 +15,4 @@
 
 `tests/test_deepseek_strengths.py`、`web/tests/reasoning-effort.test.ts`、`web/tests/provider-registry-workflow.spec.tsx`。
 
-この修正のあとの動きは、本物の DeepSeek ではまだ確かめていません。`glm-5.3` も本物では確かめていません。
+2026-12-22 に、修正したアプリから本物の `deepseek-flash` へ「低」で質問し、アプリの要求に `reasoning_effort: low` が入り、答えが返ることを確かめました。ほかの強さと `glm-5.3` は、本物では確かめていません。

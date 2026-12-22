@@ -85,6 +85,18 @@ export function masteryNextStepScope(sessionId: string): string {
   return `mastery_next_step.${sessionId}`;
 }
 
+/**
+ * Where learning goes on, newest first: a conversation that only designs the
+ * outline teaches nothing, so "learn this point" must not lead into it.
+ */
+export function learningSession<T extends { mastery_session_mode?: string }>(
+  sessions: readonly T[],
+): T | undefined {
+  return sessions.find(
+    (session) => normalizeMasteryMode(session.mastery_session_mode) !== "outline",
+  );
+}
+
 /** Whether a goal has material to work from; the wording of the goal itself is stored as a source too. */
 export function hasChosenMaterials(topic: { sources?: { kind: string }[] } | null | undefined): boolean {
   return (topic?.sources ?? []).some((source) => source.kind !== "goal");
