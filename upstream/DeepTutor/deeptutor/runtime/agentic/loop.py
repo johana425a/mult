@@ -60,6 +60,9 @@ class LabelProtocol:
       ending the turn).
     * ``tool_label``   — the single label that means "call tools this
       round" (or ``None`` to disable native tool calling for this loop).
+    * ``unshown``      — labels whose text is data for the program (JSON with
+      the plan, or a question with its answer). It is returned as usual and
+      kept out of the activity list the learner reads.
     """
 
     allowed: tuple[str, ...]
@@ -67,6 +70,7 @@ class LabelProtocol:
     intermediate: frozenset[str]
     final: frozenset[str]
     tool_label: str | None
+    unshown: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -266,6 +270,7 @@ async def run_agentic_loop(
             final_meta=final_meta if stream_body_live else None,
             eager_sub_trace=eager_sub_trace,
             implicit_think_label=implicit_think_label,
+            unshown_labels=protocol.unshown,
         )
         iterations_run += 1
 

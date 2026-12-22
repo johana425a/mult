@@ -169,6 +169,7 @@ _PROTOCOL_DECOMPOSE = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset({LABEL_OUTLINE}),
     tool_label=None,
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 
 # Per-block research: the headline agentic loop. ``APPEND`` is the
@@ -191,6 +192,7 @@ _PROTOCOL_REPORT_OUTLINE = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset({LABEL_OUTLINE}),
     tool_label=None,
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 _PROTOCOL_REPORT_INTRO = LabelProtocol(
     allowed=(LABEL_INTRO,),
@@ -2401,6 +2403,7 @@ class ResearchPipeline:
             usage=self.usage,
             final_meta=final_meta,
             eager_sub_trace=eager_sub_trace,
+            unshown_labels=protocol.unshown,
         )
 
     # ------------------------------------------------------------------

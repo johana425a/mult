@@ -181,6 +181,7 @@ async def _labeled_call(
     eager_sub_trace: bool = False,
     implicit_think_label: str | None = None,
     shown: list[bool] | None = None,
+    unshown_labels: frozenset[str] = frozenset(),
 ) -> LabeledStepResult:
     """Drive one streaming LLM call under the label protocol.
 
@@ -206,6 +207,9 @@ async def _labeled_call(
     actions; the formal content stream must still provide the protocol label.
 
     ``shown`` gets an entry once text of this call has reached the answer.
+
+    ``unshown_labels`` name the labels whose text is data for the program. It
+    is returned, but not streamed into the reasoning sub-trace.
     """
     kwargs: dict[str, Any] = {
         "model": model,
@@ -308,7 +312,8 @@ async def _labeled_call(
           fragment is *also* emitted live as a ``content`` event so the chat
           bubble streams chunk-by-chunk (call_kind ``llm_final_response``),
           with any inline ``<think>`` block split off to the reasoning trace.
-        * Non-final labels: streamed into the reasoning sub-trace.
+        * Non-final labels: streamed into the reasoning sub-trace, except for
+          those in ``unshown_labels``.
         """
         nonlocal output_chars_seen
         if not text:
@@ -318,6 +323,8 @@ async def _labeled_call(
         if label in final_labels:
             if final_meta is not None:
                 await _emit_final_segments(post_label_think.feed(text))
+            return
+        if label in unshown_labels:
             return
         await _open_sub_trace()
         await stream.thinking(

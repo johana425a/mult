@@ -9,6 +9,11 @@ from typing import Any
 #: rather than ``"minimal"``: local/Qwen models served via vLLM reject
 #: ``"minimal"``, and it disables thinking outright rather than trimming it.
 RETRY_REASONING_EFFORT = "low"
+#: DeepSteam: settings of a call whose whole reply is one line (a title, a
+#: hint). With the learner's own reasoning level a model spends such a small
+#: budget on thinking and answers nothing, so thinking is off, and there is
+#: room for the models that think anyway.
+SHORT_REPLY: dict[str, Any] = {"max_tokens": 400, "reasoning_effort": "none"}
 
 _THINKING_STYLE_MAP = {
     "thinking_type": lambda enabled: {"thinking": {"type": "enabled" if enabled else "disabled"}},

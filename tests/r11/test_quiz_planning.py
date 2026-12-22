@@ -42,7 +42,7 @@ class QuizPlanTests(unittest.IsolatedAsyncioTestCase):
     async def plan(self,p):
         return await p._plan(user_message='Five questions from the open reading source',
             exploration_trace='ORIGINAL_SOURCE_MARKER_73',num_questions=5,difficulty='',
-            allowed_types=TYPES,per_type_counts=COUNTS,stream=NS(progress=AsyncMock()),client=None)
+            allowed_types=TYPES,per_type_counts=COUNTS,stream=NS(progress=AsyncMock(),thinking=AsyncMock()),client=None)
 
     async def test_valid_plan_uses_one_call_and_exact_five_types(self):
         p=pipeline();p._run_labeled_step=AsyncMock(return_value=reply())
@@ -54,7 +54,7 @@ class QuizPlanTests(unittest.IsolatedAsyncioTestCase):
         p=pipeline();p.language='en';p._run_labeled_step=AsyncMock(return_value=reply())
         await p._plan(user_message='Please write this quiz in Chinese.',
             exploration_trace='SOURCE_EVIDENCE',num_questions=5,difficulty='',
-            allowed_types=TYPES,per_type_counts=COUNTS,stream=NS(progress=AsyncMock()),client=None)
+            allowed_types=TYPES,per_type_counts=COUNTS,stream=NS(progress=AsyncMock(),thinking=AsyncMock()),client=None)
         messages=p._run_labeled_step.call_args.kwargs['messages']
         self.assertIn('honour that request',messages[0]['content'])
         self.assertIn('Please write this quiz in Chinese.',messages[1]['content'])
@@ -124,7 +124,7 @@ class QuizPlanTests(unittest.IsolatedAsyncioTestCase):
         p._run_labeled_step=AsyncMock(side_effect=[LabeledStepResult('UNKNOWN','',reasoning_only=True),
             LabeledStepResult('FINISH','{"question":"original source","correct_answer":"yes","explanation":"source"}')])
         result=await p._repair_quiz_payload(template=NS(question_id='q1',topic='source',question_type='short_answer',difficulty='medium'),
-            payload={},issues=['missing'],stream=NS(progress=AsyncMock()),client=None,exploration_trace='SOURCE_MARKER_73',
+            payload={},issues=['missing'],stream=NS(progress=AsyncMock(),thinking=AsyncMock()),client=None,exploration_trace='SOURCE_MARKER_73',
             user_message='Please keep questions and explanations in Chinese.')
         self.assertEqual(result['correct_answer'],'yes')
         later=p._run_labeled_step.call_args_list[1].kwargs
