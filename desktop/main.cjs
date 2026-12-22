@@ -2,7 +2,7 @@
 
 const { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, protocol, session, net, Tray, Menu, nativeImage, clipboard } = require('electron');
 const { Buffer } = require('node:buffer');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const tcp = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,6 +18,7 @@ const { createUiToken, publishUiToken } = require('./ui-token.cjs');
 const startupCopy = require('./startup-copy.cjs');
 const { readReport, supportText } = require('./startup-report.cjs');
 const { createPreferences, modelUsable, chooseStartRoute, safeRoute, sameDay } = require('./desktop-preferences.cjs');
+const previousInstall = require('./previous-install.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
@@ -55,6 +56,11 @@ if (root) {
     bootProblem = bootProblem || { reason: 'boot_storage', services: [] };
   }
 }
+// First launch beside an older installation: its window profile (classroom
+// records kept in the browser storage, preferences) can only be copied before
+// Chromium opens this profile. The rest is copied before the services start.
+const previousInstallRelaunched = process.argv.includes(previousInstall.RELAUNCH_FLAG);
+if (root && python && !bootProblem) previousInstall.runProfilePhase({ fs, path, spawnSync, python, root, stateRoot });
 const preferences = createPreferences({ fs, folder: stateRoot ? path.join(stateRoot, 'runtime', 'desktop-profile') : path.join(os.tmpdir(), 'deepsteam-unavailable') });
 let language = 'en';
 
@@ -439,7 +445,8 @@ function sendStartupCopy() {
   try { window.webContents.send('deepsteam:startup-copy', startupWording()); } catch {}
 }
 function startupWording() {
-  return { language, dir: startupCopy.direction(language), ...startupCopy.splashCopy(language) };
+  const note = previousInstallNote ? { noteStarting: previousInstallNote } : {};
+  return { language, dir: startupCopy.direction(language), ...startupCopy.splashCopy(language), ...note };
 }
 
 async function showStartupFailure(stage, phase, error, port = null) {
@@ -520,6 +527,9 @@ function startStartup() {
         catch (error) { return showStartupFailure('error-cleanup', 'owned_cleanup', error); }
       }
       if (closing) return false;
+      const moved = await carryOverPreviousInstall();
+      if (moved !== true) return moved;
+      if (closing) return false;
       claimNeedsCleanup = true;
       recordStartupProgress('service_starting');
       watchStartupServices();
@@ -542,6 +552,41 @@ function startStartup() {
     }
   }).finally(() => { startupAttempt = null; });
   return startupAttempt;
+}
+
+// Copies the older installation's learner data before any service opens it.
+// Returns true to continue starting, or the value startStartup should return.
+let previousInstallNote = null;
+async function carryOverPreviousInstall() {
+  if (!previousInstall.dataPhaseNeeded(previousInstall.journalState({ fs, path, stateRoot }))) return true;
+  const sendCopy = (extra) => {
+    if (!window || window.isDestroyed() || window.webContents.getURL() !== startupURL) return;
+    try { window.webContents.send('deepsteam:startup-copy', { ...startupWording(), ...extra }); } catch {}
+  };
+  sendCopy(previousInstall.movingCopy(language, null));
+  const result = await previousInstall.runDataPhase({ spawn, path, python, root,
+    withoutProfile: previousInstallRelaunched,
+    onProgress: (progress) => sendCopy(previousInstall.movingCopy(language, progress)) });
+  const step = previousInstall.nextStep(result, { relaunched: previousInstallRelaunched });
+  if (step === 'relaunch') {
+    // Copy the window profile on a fresh start, before Chromium opens it.
+    relaunchAfterStop = true;
+    relaunchArguments = [previousInstall.RELAUNCH_FLAG];
+    app.quit();
+    return false;
+  }
+  if (step === 'previous_running')
+    return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_RUNNING',
+      report: { ok: false, reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] } });
+  if (step === 'no_space')
+    return showStartupFailure('error-services', 'service_start', { code: 'PREVIOUS_NO_SPACE', report: { ok: false, reason: 'disk_full', services: [] } });
+  if (result && ['done', 'partial'].includes(result.state)) {
+    // The interface language came over with the settings.
+    language = detectStartupLanguage();
+    previousInstallNote = previousInstall.resultNote(result, language);
+  }
+  sendStartupCopy();
+  return true;
 }
 
 function isStartupSender(event) {
@@ -798,6 +843,7 @@ function detectStartupLanguage() {
 // error dialog. Record a fixed code; before the app page is open, show the
 // calm startup failure with a retry instead.
 let relaunchAfterStop = false;
+let relaunchArguments = [];
 if (typeof process.on === 'function') {
   const onMainProcessError = (error) => {
     recordStartupFailure('main_process', error);
@@ -983,7 +1029,7 @@ else {
       tray?.destroy();
       tray = null;
       if (relaunchAfterStop && typeof app.relaunch === 'function') {
-        try { app.relaunch({ args: process.argv.slice(1).filter(item => item !== '--background' && item !== '--quit') }); } catch {}
+        try { app.relaunch({ args: process.argv.slice(1).filter(item => item !== '--background' && item !== '--quit' && item !== previousInstall.RELAUNCH_FLAG).concat(relaunchArguments) }); } catch {}
       }
       app.quit();
     });
