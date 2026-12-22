@@ -53,8 +53,11 @@ class RetryAccessTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(execution.task, 10)
         stored = await self.store.get_turn(turn["id"])
         self.assertEqual(stored["status"], "failed", stored.get("error"))
-        self.assertIsNotNone(stored["assistant_message_id"], stored.get("error"))
-        return stored["assistant_message_id"]
+        # A retry that wrote nothing gives back the text it was to replace.
+        done = (await self.store.get_turn_events(turn["id"]))[-1]
+        answer = stored["assistant_message_id"] or done["metadata"].get("kept_answer_id")
+        self.assertIsNotNone(answer, stored.get("error"))
+        return answer
 
     async def start(self, access, **kwargs):
         return await self.finish(self.runtime.start_turn({
@@ -105,7 +108,7 @@ class RetryAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_without_an_answer_uses_only_its_own_receipt(self):
         answer = await self.start("full")
         question = await self.store.get_last_message("s", role="user")
-        await self.store.remove_regeneration_answer("s", question["id"], answer)
+        await self.store.delete_message(answer)
         for index, (access, question_id, expected) in enumerate((
             ("workspace", question["id"], "workspace"),
             ("full", question["id"], "full"),
@@ -122,14 +125,14 @@ class RetryAccessTests(unittest.IsolatedAsyncioTestCase):
             await self.store.transition_turn(turn_id, "failed", expected_status="running")
             resent = await self.retry(None, "full")
             self.assertEqual(expected, self.grants_seen[-1])
-            await self.store.remove_regeneration_answer("s", question["id"], resent)
+            await self.store.delete_message(resent)
 
     async def test_linked_original_grant_and_legacy_regeneration_without_grant(self):
         original = await self.start("full")
         answer = await self.retry(original, "full")
         self.assertEqual(["full", "full"], self.grants_seen)
         question = await self.store.get_last_message("s", role="user")
-        await self.store.remove_regeneration_answer("s", question["id"], answer)
+        await self.store.delete_message(answer)
         await self.store.begin_turn("s", turn_id="old")
         old = await self.store.add_message("s", "assistant", "old", parent_message_id=question["id"])
         await self.store.link_turn_message("old", old)
@@ -144,6 +147,14 @@ class RetryAccessTests(unittest.IsolatedAsyncioTestCase):
         answer = await self.store.add_message("s", "assistant", "legacy")
         await self.retry(answer, "full")
         self.assertEqual(["workspace"], self.grants_seen)
+
+    async def test_a_kept_answer_does_not_undo_a_narrower_retry(self):
+        answer = await self.start("full")
+        with self.store._connect() as conn:
+            conn.execute("UPDATE messages SET content='half an answer' WHERE id=?", (answer,))
+        self.assertEqual(answer, await self.retry(answer, "workspace", replay=False))
+        self.assertEqual(answer, await self.retry(answer, "full"))
+        self.assertEqual(["full", "workspace", "workspace"], self.grants_seen)
 
     async def test_original_question_is_still_an_upper_bound(self):
         answer = await self.start("workspace")

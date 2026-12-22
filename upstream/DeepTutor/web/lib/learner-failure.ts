@@ -610,6 +610,36 @@ export function learnerStoppedText(language: unknown): string {
   return STOPPED[learnerLanguage(language)];
 }
 
+const KEPT: Record<"failed" | "stopped" | "version", Pair> = {
+  failed: {
+    zh: "重新生成没有完成，原来的回答还在。",
+    en: "The new answer didn't finish, so your earlier one is still here.",
+  },
+  stopped: {
+    zh: "已停止重新生成，原来的回答还在。",
+    en: "Regenerating was stopped; your earlier answer is still here.",
+  },
+  version: {
+    zh: "没写完的那一版也留着，可以用箭头切换查看。",
+    en: "The unfinished version is kept too; use the arrows to see it.",
+  },
+};
+
+/** The line under an answer that a regeneration was to replace and did not. */
+export function learnerKeptAnswerText(input: {
+  kind: LearnerFailureKind;
+  language: unknown;
+  stopped: boolean;
+  /** What the unfinished attempt wrote is there as another version. */
+  hasUnfinishedVersion: boolean;
+}): string {
+  const lang = learnerLanguage(input.language);
+  const parts = [KEPT[input.stopped ? "stopped" : "failed"][lang]];
+  if (!input.stopped && SELF_EXPLAINED_KINDS.has(input.kind)) parts.push(LEAD[input.kind][lang]);
+  if (input.hasUnfinishedVersion) parts.push(KEPT.version[lang]);
+  return parts.join(lang === "zh" ? "" : " ");
+}
+
 /**
  * Something other than a turn failed while the learner was in a conversation
  * (opening a session, saving a model choice, changing a mode, confirming an

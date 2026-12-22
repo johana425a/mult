@@ -52,6 +52,7 @@ import {
   type MessageTracePage,
   type SessionMessage,
   type OrphanedFailedTurn,
+  type UnfinishedReplacement,
 } from "@/lib/session-api";
 import {
   TraceCache,
@@ -83,6 +84,7 @@ import { reconcileTurnIds } from "@/lib/turn-reconcile";
 import {
   decideFailedTurnReplay,
   isFailedTurnVisible,
+  isFinishedAnswer,
   resendSnapshot,
   withoutUnsentTail,
 } from "@/lib/chat-resend";
@@ -407,6 +409,8 @@ export interface MessageItem {
   failedSubmissionCode?: string;
   /** A backend failure with a saved user row and no assistant reply (#1570). */
   orphanedFailedTurn?: OrphanedFailedTurn;
+  /** The last regeneration of this answer ended without a new one. */
+  unfinishedReplacement?: UnfinishedReplacement;
 }
 
 interface SessionEntry extends Omit<ChatState, "sessionKey"> {
@@ -1570,6 +1574,12 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       const toRemove = new Set<number>();
       toRemove.add(idx);
       if (msg.role === "user") {
+        // Every version of its answer goes with the question.
+        session.messages.forEach((row, at) => {
+          if (row.role === "assistant" && row.parentMessageId === action.messageId) toRemove.add(at);
+        });
+      }
+      if (msg.role === "user") {
         if (
           idx + 1 < session.messages.length &&
           session.messages[idx + 1].role === "assistant"
@@ -2287,6 +2297,9 @@ export function ChatStateAdapterProvider({
             ...(message.role === "user" && message.metadata?.orphaned_failed_turn
               ? { orphanedFailedTurn: message.metadata.orphaned_failed_turn }
               : {}),
+            ...(message.role === "assistant" && message.metadata?.unfinished_replacement
+              ? { unfinishedReplacement: message.metadata.unfinished_replacement }
+              : {}),
           };
         });
     },
@@ -2369,6 +2382,37 @@ export function ChatStateAdapterProvider({
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [scheduleAutoRetry]);
+
+  /** End a regeneration that brought no answer: the reply it was to replace
+   *  goes back to its place. False when the attempt replaced nothing. */
+  const giveBackAnswer = useCallback((key: string, attempt?: UnfinishedReplacement): boolean => {
+    const stash = pendingRegenerateRef.current.get(key);
+    if (!stash) return false;
+    const placement = displacedPlacementRef.current.get(key);
+    pendingRegenerateRef.current.delete(key);
+    displacedPlacementRef.current.delete(key);
+    const failed = (stash.events ?? []).some(
+      (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
+    );
+    dispatch({ type: "STREAM_END", key, status: failed ? "failed" : "completed" });
+    dispatch({
+      type: "RESTORE_ASSISTANT",
+      key,
+      message: attempt ? { ...stash, unfinishedReplacement: attempt } : stash,
+      ...(placement ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice } : {}),
+    });
+    return true;
+  }, [dispatch]);
+
+  /** Read the transcript again once the server has settled the turn. */
+  const refreshSettled = useCallback((key: string, sessionId: string) => {
+    window.setTimeout(() => {
+      if (runnersRef.current.has(key)) return;
+      loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
+        /* non-fatal: what is on screen stays usable */
+      });
+    }, SETTLED_REFRESH_DELAY_MS);
+  }, []);
 
   const handleRunnerEvent = useCallback(
     (record: TurnRunner, event: StreamEvent) => {
@@ -2535,14 +2579,29 @@ export function ChatStateAdapterProvider({
           ...(doneMetadata.auto_retry === false ? { auto_retry: false as const } : {}),
           ...(doneMetadata.side_effects === true ? { side_effects: true as const } : {}),
         };
-        dispatch({
-          type: "STREAM_END",
-          key: effectiveKey,
-          status: (status as SessionRuntimeStatus) || "completed",
-          turnId: event.turn_id || null,
-          ...(Object.keys(recovery).length ? { recovery } : {}),
-        });
-        if (status === "failed") scheduleAutoRetry(effectiveKey);
+        // A finished answer is only replaced by a finished one. The server
+        // gave it back; show it, with what happened, instead of the attempt.
+        const replaced = pendingRegenerateRef.current.get(effectiveKey);
+        const unanswered = status !== "completed" || doneMetadata.kept_answer_id != null;
+        const kept = unanswered && replaced !== undefined && isFinishedAnswer(replaced) &&
+          giveBackAnswer(effectiveKey, {
+            turn_id: event.turn_id || "",
+            status,
+            failure_code: String(doneMetadata.error_code ?? ""),
+            cause_code: String(doneMetadata.cause_code ?? ""),
+            retryable: doneMetadata.retryable !== false,
+          });
+        if (!kept) {
+          dispatch({
+            type: "STREAM_END",
+            key: effectiveKey,
+            status: (status as SessionRuntimeStatus) || "completed",
+            turnId: event.turn_id || null,
+            ...(Object.keys(recovery).length ? { recovery } : {}),
+          });
+        }
+        if (kept) markAutoRetry(effectiveKey, "retried", false);
+        else if (status === "failed") scheduleAutoRetry(effectiveKey);
         else if (status === "completed") markAutoRetry(effectiveKey, "retried", false);
         // A regenerated answer became the question's selected branch; keep
         // that choice on the server too, so a reload shows the same answer.
@@ -2597,6 +2656,12 @@ export function ChatStateAdapterProvider({
           user_message_id?: number;
           assistant_message_id?: number;
         } | null;
+        const settledSessionId = stateRef.current.sessions[effectiveKey]?.sessionId;
+        if (unanswered && settledSessionId && (kept || doneMetadata.kept_answer_id != null)) {
+          // What the attempt wrote is saved as another version of the answer.
+          refreshSettled(effectiveKey, settledSessionId);
+        }
+        if (kept) return;
         const userMessageId = doneMeta?.user_message_id ?? null;
         const assistantMessageId = doneMeta?.assistant_message_id ?? null;
         // A failed turn can still have persisted its user row. Reconcile its
@@ -2624,15 +2689,7 @@ export function ChatStateAdapterProvider({
           // Older backend without ids on ``done`` 鈥?fall back to a refetch.
           // A background refresh: it must not take focus from a chat the
           // learner opened meanwhile, nor undo a control changed since.
-          const finishedSession = stateRef.current.sessions[effectiveKey];
-          const sessionId = finishedSession?.sessionId;
-          if (sessionId) {
-            window.setTimeout(() => {
-              loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
-                /* non-fatal 鈥?local state remains usable */
-              });
-            }, SETTLED_REFRESH_DELAY_MS);
-          }
+          if (settledSessionId) refreshSettled(effectiveKey, settledSessionId);
         }
         return;
       }
@@ -2655,6 +2712,11 @@ export function ChatStateAdapterProvider({
       if (!submissionRejected) {
         dispatch({ type: "STREAM_EVENT", key: effectiveKey, event });
       }
+      // The turn was regenerating a finished answer. Its DONE, right behind
+      // this error, decides which of the two stays.
+      const regenerating = pendingRegenerateRef.current.get(effectiveKey);
+      if (terminalError && !reason && event.source !== "transport" &&
+          regenerating && isFinishedAnswer(regenerating)) return;
       if (terminalError) {
         let restoredStatus: SessionRuntimeStatus | null = null;
         // Pre-flight regenerate rejections never mutate server state, so we
@@ -2737,7 +2799,7 @@ export function ChatStateAdapterProvider({
         }
       }
     },
-    [moveRunner, scheduleAutoRetry, markAutoRetry, dispatch],
+    [moveRunner, scheduleAutoRetry, markAutoRetry, giveBackAnswer, refreshSettled, dispatch],
   );
 
   const ensureRunner = useCallback(
@@ -2856,25 +2918,11 @@ export function ChatStateAdapterProvider({
     runnersRef.current.delete(key);
     clearStartWatches(record);
     record.client.disconnect();
-    const stash = pendingRegenerateRef.current.get(key);
-    const placement = displacedPlacementRef.current.get(key);
-    pendingRegenerateRef.current.delete(key);
     pendingResendRef.current.delete(key);
-    displacedPlacementRef.current.delete(key);
-    const unsent = !stash && pendingSubmissionIdsRef.current.has(key);
+    const unsent = pendingSubmissionIdsRef.current.has(key);
     pendingSubmissionIdsRef.current.delete(key);
-    if (stash) {
-      const stashFailed = (stash.events ?? []).some(
-        (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
-      );
-      dispatch({ type: "STREAM_END", key, status: stashFailed ? "failed" : "completed" });
-      dispatch({
-        type: "RESTORE_ASSISTANT",
-        key,
-        message: stash,
-        ...(placement ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice } : {}),
-      });
-    } else {
+    if (!giveBackAnswer(key)) {
+      displacedPlacementRef.current.delete(key);
       dispatch({
         type: "STREAM_END",
         key,
@@ -2887,13 +2935,8 @@ export function ChatStateAdapterProvider({
         }),
       });
     }
-    if (sessionId) {
-      window.setTimeout(() => {
-        if (runnersRef.current.has(key)) return;
-        loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => undefined);
-      }, SETTLED_REFRESH_DELAY_MS);
-    }
-  }, [dispatch]);
+    if (sessionId) refreshSettled(key, sessionId);
+  }, [giveBackAnswer, refreshSettled, dispatch]);
   recoverInterruptedRef.current = recoverInterrupted;
 
   /** Take a start the server has not named off this conversation. Its
@@ -4122,6 +4165,7 @@ export function ChatStateAdapterProvider({
         // its pending connection retries.
         runner.client.disconnect();
         runnersRef.current.delete(key);
+        if (giveBackAnswer(key)) return;
       }
     }
     if (session.isStreaming) {
@@ -4137,7 +4181,7 @@ export function ChatStateAdapterProvider({
         submissionFailed: Boolean(pendingSubmission && !turnId),
       });
     }
-  }, [requestStop]);
+  }, [requestStop, giveBackAnswer]);
 
   const submitUserReply = useCallback(
     async (

@@ -32,6 +32,7 @@ export interface SessionMessage {
   }>;
   metadata?: Record<string, unknown> & {
     orphaned_failed_turn?: OrphanedFailedTurn;
+    unfinished_replacement?: UnfinishedReplacement;
   };
   trace?: MessageTraceMetadata;
   created_at: number;
@@ -49,6 +50,16 @@ export interface OrphanedFailedTurn {
   cause_code?: string;
   retryable: boolean;
   finished_at: number;
+}
+
+/** The last attempt to replace this answer, which ended without a new one. */
+export interface UnfinishedReplacement {
+  turn_id: string;
+  status: string;
+  error?: string;
+  failure_code?: string;
+  cause_code?: string;
+  retryable?: boolean;
 }
 
 export interface MessageTraceMetadata {

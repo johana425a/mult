@@ -104,7 +104,7 @@ class TurnLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer, self.runtime.start_turn.await_args.kwargs["replace_assistant_message_id"])
         # Another tab has now continued the original answer. Never detach its child.
         child = await self.store.add_message("s", "user", "follow", parent_message_id=answer)
-        self.assertFalse(await self.store.remove_regeneration_answer("s", self.user_id, answer))
+        self.assertFalse(await self.store.set_aside_answer("s", self.user_id, answer, "t"))
         with self.assertRaises(RuntimeError):
             await self.store.regeneration_pair("s", answer)
         self.assertEqual([self.user_id, answer, child],

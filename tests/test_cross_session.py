@@ -177,7 +177,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resend_after_another_tab_replaced_the_answer(self):
         user, answer = await self._failed_submission()
-        self.assertTrue(await self.store.remove_regeneration_answer("s", user, answer))
+        self.assertTrue(await self.store.delete_message(answer))
         replacement = await self.store.add_message("s", "assistant", "other tab", parent_message_id=user)
         with self.assertRaisesRegex(RuntimeError, "Reload"):
             await self.store.begin_turn("s", submission_id="submission")

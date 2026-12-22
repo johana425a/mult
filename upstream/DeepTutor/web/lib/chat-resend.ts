@@ -10,6 +10,8 @@ interface ChatBranchMessage extends BranchMessage {
   /** A quota fallback kept the text but not enough context for safe resend. */
   failedSubmissionNeedsReview?: boolean;
   orphanedFailedTurn?: { retryable: boolean };
+  /** A finished answer that a failed regeneration did not replace. */
+  unfinishedReplacement?: unknown;
 }
 
 /** A failed turn can be retried only while its tail is on the visible branch:
@@ -23,6 +25,7 @@ export function isFailedTurnVisible<T extends ChatBranchMessage>(
   if (isStreaming || (status !== "failed" && status !== "rejected")) return false;
   const tail = messages[messages.length - 1];
   if (tail?.role === "assistant") {
+    if (tail.unfinishedReplacement) return false;
     return buildVisiblePath(messages, selectedBranches).messages.at(-1) === tail;
   }
   if (tail?.role === "user" && tail.failedSubmission && !tail.failedSubmissionNeedsReview) {
@@ -32,6 +35,19 @@ export function isFailedTurnVisible<T extends ChatBranchMessage>(
     return buildVisiblePath(messages, selectedBranches).messages.at(-1) === tail;
   }
   return false;
+}
+
+/** An answer that ended on its own, with something to show. Regenerating it may
+ *  only replace it once the new answer is complete. */
+export function isFinishedAnswer(message: {
+  content?: string;
+  attachments?: readonly unknown[];
+  events?: readonly { type: string; metadata?: Record<string, unknown> | null }[];
+}): boolean {
+  return Boolean(message.content?.trim() || message.attachments?.length) &&
+    !message.events?.some(
+      (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
+    );
 }
 
 /** What a refused message is sent again with. Everything stays as written; only
