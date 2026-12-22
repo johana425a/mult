@@ -1012,6 +1012,41 @@ class StopAndRegenerateTests(JourneyCase):
         await self.assertNextSendWorks()
 
 
+class EditedQuestionTests(JourneyCase):
+    """What the learner just sent is what a reopened conversation shows."""
+
+    async def ask(self, text, answer, **extra):
+        self.cap.script(say(answer))
+        turn = await self.app.send(text, **extra)
+        turn, _ = await self.assertJourneyHealthy(turn["id"], status="completed", answer=answer)
+        messages = await self.app.store.get_messages("s")
+        return next(m for m in reversed(messages) if m["role"] == "user" and m["content"] == text), turn
+
+    async def chosen(self):
+        return (await self.app.store.get_session("s"))["preferences"].get("selected_branches") or {}
+
+    async def test_an_edited_question_is_shown_after_a_reload(self):
+        first, first_turn = await self.ask("问一", "答一")
+        second, _ = await self.ask("问二", "答二")
+        await self.ask("问三", "答三")
+        self.assertEqual({}, await self.chosen(), "a straight conversation needs no choice")
+        # Editing question two starts a branch that is shorter than the old one.
+        parent = first_turn["assistant_message_id"]
+        edited, _ = await self.ask("问二改", "答二改", parent_message_id=parent)
+        self.assertNotEqual(second["id"], edited["id"])
+        self.assertEqual({str(parent): edited["id"]}, await self.chosen())
+        again, _ = await self.ask("问一改", "答一改", parent_message_id=None)
+        self.assertEqual({str(parent): edited["id"], "null": again["id"]}, await self.chosen())
+
+    async def test_an_edit_replaces_an_older_choice(self):
+        first, first_turn = await self.ask("问一", "答一")
+        second, _ = await self.ask("问二", "答二")
+        parent = first_turn["assistant_message_id"]
+        await self.app.store.update_session_preferences("s", {"selected_branches": {str(parent): second["id"]}})
+        edited, _ = await self.ask("问二改", "答二改", parent_message_id=parent)
+        self.assertEqual({str(parent): edited["id"]}, await self.chosen())
+
+
 class KeptAnswerTests(JourneyCase):
     """Regenerate replaces an answer only once the new one is there."""
 
@@ -1826,6 +1861,20 @@ class RestartTests(JourneyCase):
                 self.assertEqual([{"role": "assistant", "content": (
                     f"{intro}\n\n[Asked the learner on a question card, which was closed without an "
                     "answer]\n- A/B? (A / B)").strip()}], expand_message_context(asked))
+
+    async def test_a_page_that_returns_before_recovery_has_finished_keeps_the_question(self):
+        turn = await self.killed_at_a_card()
+        # Recovery ends the turn first. Its last event follows a moment later.
+        seen = []
+
+        async def page_returns(*_args, **_kwargs):
+            seen.extend(await self.app.stream(turn["id"]))
+
+        with patch("deeptutor.services.session.recovered_answer.save_recovered_answer", page_returns):
+            self.assertEqual(1, await self.recovered())
+        done = seen[-1]
+        self.assertEqual(("done", True, True), (
+            done["type"], done["metadata"]["synthesized"], done["metadata"].get("open_question")))
 
     async def test_what_a_lesson_said_on_its_cards_stays_in_the_conversation(self):
         from deeptutor.core.stream import StreamEvent, StreamEventType

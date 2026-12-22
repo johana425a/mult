@@ -329,6 +329,14 @@ class TurnApplicationService:
                     cause = normalize_cause(metadata["error_code"])
                     if cause:
                         metadata["cause_code"] = cause
+                elif status == "completed":
+                    from deeptutor.services.session.ask_user_trace import open_question
+
+                    # Recovery ends the turn a moment before it publishes DONE
+                    # (ADR 0049). Without this, a page that returns in between
+                    # closes the question that can still be answered.
+                    if open_question(await store.get_events(turn_id, 0)) is not None:
+                        metadata["open_question"] = True
                 yield {
                     "type": "done",
                     "source": "turn_application",

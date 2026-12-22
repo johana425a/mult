@@ -129,6 +129,34 @@ def _show(
     )
 
 
+def show_question(
+    conn: sqlite3.Connection, session_id: str, parent_id: int | None, question_id: int
+) -> None:
+    """Make a question that starts another branch the one a reopened conversation shows.
+
+    Without a choice the page follows the longest branch, and an older choice stays
+    in force. An edited question is the start of a short branch, so its answer and
+    everything after it was hidden after a reload.
+    """
+    siblings = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE session_id=? AND role='user' AND parent_message_id IS ?",
+        (session_id, parent_id),
+    ).fetchone()[0]
+    if siblings < 2:
+        return
+    row = conn.execute("SELECT preferences_json FROM sessions WHERE id=?", (session_id,)).fetchone()
+    preferences = _loads(row["preferences_json"], {})
+    selected = preferences.get("selected_branches")
+    selected = selected if isinstance(selected, dict) else {}
+    # The page writes the start of the conversation as "null".
+    key = "null" if parent_id is None else str(parent_id)
+    preferences["selected_branches"] = {**selected, key: question_id}
+    conn.execute(
+        "UPDATE sessions SET preferences_json=? WHERE id=?",
+        (json.dumps(preferences, ensure_ascii=False), session_id),
+    )
+
+
 def shown_version(conn: sqlite3.Connection, session_id: str, leaf: int | None) -> int | None:
     """The version of the answer ``leaf`` that the conversation shows.
 
@@ -252,5 +280,5 @@ def kept_answer(conn: sqlite3.Connection, turn: Any, question_id: int) -> int | 
 
 __all__ = [
     "SCHEMA", "UNFINISHED_FIELD", "is_being_replaced", "kept_answer", "set_aside", "settle",
-    "shown_version",
+    "show_question", "shown_version",
 ]

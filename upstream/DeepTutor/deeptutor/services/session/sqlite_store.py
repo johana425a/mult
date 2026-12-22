@@ -2220,6 +2220,11 @@ class SQLiteSessionStore:
                 ),
             )
 
+            if role == "user":
+                replaced_answer.show_question(
+                    conn, session_id, resolved_parent_id, int(cur.lastrowid)
+                )
+
             # Title is no longer derived from the first user message — the
             # turn runtime calls an LLM to generate a real summary title
             # once the first user+assistant pair is complete. Until then
