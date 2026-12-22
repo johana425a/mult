@@ -12,7 +12,12 @@ import uuid
 from openai import AsyncOpenAI
 
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
-from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse
+from deeptutor.services.llm.provider_core.base import (
+    LLMProvider,
+    LLMResponse,
+    is_delta_event,
+    until_silent,
+)
 from deeptutor.services.llm.provider_core.openai_responses import (
     adapt_chat_kwargs_to_responses,
     consume_sdk_stream,
@@ -210,23 +215,11 @@ class AzureOpenAIProvider(LLMProvider):
         )
         body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
         body["stream"] = True
-        idle_timeout_s = 90
 
         try:
             stream = await self._client.responses.create(**body)
-
-            async def _timed_stream():
-                stream_iter = stream.__aiter__()
-                while True:
-                    try:
-                        yield await asyncio.wait_for(
-                            stream_iter.__anext__(), timeout=idle_timeout_s
-                        )
-                    except StopAsyncIteration:
-                        break
-
             content, tool_calls, finish_reason, usage, reasoning_content = await consume_sdk_stream(
-                _timed_stream(),
+                until_silent(stream, is_delta_event),
                 on_content_delta,
                 on_reasoning_delta=on_reasoning_delta,
             )
@@ -239,7 +232,7 @@ class AzureOpenAIProvider(LLMProvider):
             )
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling Azure OpenAI: stream stalled for more than {idle_timeout_s} seconds",
+                content="Error calling Azure OpenAI: stream stalled",
                 finish_reason="error",
             )
         except Exception as exc:

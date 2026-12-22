@@ -374,7 +374,9 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             await kwargs['on_live']({'id': 'last', 'text': 'do'})
             return DONE
         result = await self.run_fixture(execute)
-        self.assertEqual(self.shown(), result['response'])
+        # These responses name no run, so the finished result settles it. The
+        # saved reply is stripped, which removes the unused paragraph break.
+        self.assertEqual(self.shown().strip(), result['response'])
         self.assertEqual(result['response'], 'done')
         retracted = [e.metadata['call_id'] for e in self.stream._history
                      if e.type == 'progress' and e.metadata.get('finish_rejected')]
