@@ -1,0 +1,146 @@
+# Upgrade test: install an older DeepSteam, give it learner data, install the new candidate
+# beside it, open the new version once and check that the data came over and the older
+# installation is unchanged. Windows PowerShell 5.1 compatible; ASCII only.
+# No model credentials exist here; the saved connection key is a fixed fake.
+param(
+    [Parameter(Mandatory = $true)][string]$OldSetup,
+    [Parameter(Mandatory = $true)][string]$NewSetup,
+    [Parameter(Mandatory = $true)][string]$Work,
+    [string]$OldRoot = 'D:\i\DeepSteam',
+    [string]$NewRoot = 'D:\i\DeepSteam-r11.7'
+)
+$ErrorActionPreference = 'Stop'
+$results = [ordered]@{}
+$failed = $false
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+$ports = 3791, 3792, 3793, 3794, 3795, 3796, 8011
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Step([string]$Name, [scriptblock]$Body, [switch]$Continue) {
+    $started = Get-Date
+    Write-Host "=== $Name"
+    try {
+        & $Body
+        $results[$Name] = 'PASS'
+        Write-Host ("=== {0}: PASS ({1:n1}s)" -f $Name, ((Get-Date) - $started).TotalSeconds)
+    } catch {
+        $results[$Name] = 'FAIL: ' + $_.Exception.Message
+        Write-Host ("=== {0}: FAIL ({1:n1}s): {2}" -f $Name, ((Get-Date) - $started).TotalSeconds, $_.Exception.Message)
+        $script:failed = $true
+        if (-not $Continue) { throw }
+    }
+}
+
+function Invoke-Logged([string]$File, [string[]]$Arguments, [string]$Label, [int]$TimeoutSeconds = 1800) {
+    $out = Join-Path $Work ($Label + '.out.txt')
+    $err = Join-Path $Work ($Label + '.err.txt')
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -NoNewWindow `
+        -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $process.Handle
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $process.Kill() } catch { }
+        throw "$Label timed out after $TimeoutSeconds s"
+    }
+    $process.WaitForExit()
+    if (Test-Path $out) { Get-Content -LiteralPath $out -Encoding UTF8 | Select-Object -Last 60 | ForEach-Object { Write-Host "  | $_" } }
+    if (Test-Path $err) { Get-Content -LiteralPath $err -Encoding UTF8 | Select-Object -Last 30 | ForEach-Object { Write-Host "  ! $_" } }
+    return $process.ExitCode
+}
+
+function Test-Up([int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try { $client.Connect('127.0.0.1', $Port); return $true } catch { return $false } finally { $client.Close() }
+}
+
+function Stop-Install([string]$Root, [string]$Label) {
+    $script = Join-Path $Root 'installer\Stop-DeepSteam.ps1'
+    if (Test-Path -LiteralPath $script) {
+        $null = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $Root) $Label 300
+    }
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Root + '\', [System.StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Write-Host "  stopping $($_.ProcessName) $($_.Id)"; try { $_.Kill() } catch { } }
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and @($ports | Where-Object { Test-Up $_ }).Count) { Start-Sleep -Seconds 2 }
+    $left = @($ports | Where-Object { Test-Up $_ })
+    if ($left.Count) { throw ('still listening: ' + ($left -join ', ')) }
+}
+
+$oldPython = Join-Path $OldRoot 'runtime\python\python.exe'
+$newPython = Join-Path $NewRoot 'runtime\python\python.exe'
+try {
+    Step 'install older version' {
+        $code = Invoke-Logged $OldSetup @('--install-to', $OldRoot, '--no-launch') 'install-old' 3600
+        if ($code -ne 0) { throw "older installer exit $code" }
+        Get-Content -LiteralPath (Join-Path $OldRoot '.deepsteam-installed') | Write-Host
+    }
+    Step 'first start of the older version' {
+        $script = Join-Path $OldRoot 'installer\Start-DeepSteam.ps1'
+        $code = Invoke-Logged 'powershell.exe' @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-InstallRoot', $OldRoot, '-NoBrowser') 'start-old' 900
+        if ($code -ne 0) { throw "older Start-DeepSteam.ps1 exit $code" }
+        Stop-Install $OldRoot 'stop-old'
+    }
+    Step 'learner data in the older version' {
+        $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_seed.py'), $OldRoot, (Join-Path $Work 'expected.json')) 'seed' 300
+        if ($code -ne 0) { throw "seed exit $code" }
+        $state = (Get-Content -LiteralPath (Join-Path $Work 'expected.json') -Raw | ConvertFrom-Json).state_root
+        $code = Invoke-Logged $oldPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'hash', $state, (Join-Path $Work 'before.json')) 'hash-old' 300
+        if ($code -ne 0) { throw "hash exit $code" }
+    }
+    Step 'install new version beside it' {
+        $code = Invoke-Logged $NewSetup @('--install-to', $NewRoot, '--no-launch') 'install-new' 3600
+        if ($code -ne 0) { throw "new installer exit $code" }
+        Get-Content -LiteralPath (Join-Path $NewRoot '.deepsteam-installed') | Write-Host
+        if (Test-Path -LiteralPath (Join-Path $NewRoot 'data\.previous-install\journal.json')) { throw 'the installer must leave the move to the first launch' }
+    }
+    Step 'first launch of the new desktop' {
+        $desktop = Join-Path $NewRoot 'DeepSteam.exe'
+        Start-Process -FilePath $desktop -WorkingDirectory $NewRoot | Out-Null
+        $journal = Join-Path $NewRoot 'data\.previous-install\journal.json'
+        $deadline = (Get-Date).AddMinutes(20)
+        $state = ''
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+            if (Test-Path -LiteralPath $journal) {
+                try { $state = (Get-Content -LiteralPath $journal -Raw | ConvertFrom-Json).state } catch { }
+            }
+            if (@('done', 'partial', 'skipped', 'none') -contains $state -and (Test-Up 3791) -and (Test-Up 8011)) { break }
+        }
+        Write-Host "  journal state: $state"
+        if (Test-Path -LiteralPath $journal) { Get-Content -LiteralPath $journal -Raw | Write-Host }
+        if ($state -ne 'done') { throw "the move did not finish (state '$state')" }
+        $deadline = (Get-Date).AddMinutes(10)
+        while ((Get-Date) -lt $deadline -and -not ((Test-Up 3791) -and (Test-Up 8011))) { Start-Sleep -Seconds 5 }
+        if (-not ((Test-Up 3791) -and (Test-Up 8011))) { throw 'the new version did not finish starting' }
+        Start-Sleep -Seconds 20   # backend first-start work (workspace rebind) settles
+    }
+    Step 'data checks' {
+        $code = Invoke-Logged $newPython @('-I', '-B', (Join-Path $here 'upgrade_verify.py'), 'check', $NewRoot,
+            (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
+        if ($code -ne 0) { throw "verify exit $code" }
+    } -Continue
+} catch {
+    $failed = $true
+} finally {
+    foreach ($root in $NewRoot, $OldRoot) {
+        try { Stop-Install $root ('stop-' + (Split-Path $root -Leaf)) } catch { Write-Host "  stop: $($_.Exception.Message)" }
+    }
+    $logs = Join-Path $Work 'installed-logs'
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    foreach ($root in $NewRoot, $OldRoot) {
+        foreach ($folder in 'logs', 'reports', 'data\.previous-install') {
+            $path = Join-Path $root $folder
+            if (Test-Path -LiteralPath $path) {
+                Get-ChildItem -LiteralPath $path -Recurse -File -Include *.log, *.json, *.jsonl, *.txt -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Length -lt 20MB } |
+                    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $logs ((Split-Path $root -Leaf) + '_' + ($folder -replace '[\\.]', '_') + '_' + $_.Name)) -Force }
+            }
+        }
+    }
+}
+
+Write-Host ''
+Write-Host '=== Upgrade test summary'
+foreach ($name in $results.Keys) { Write-Host ("  {0,-40} {1}" -f $name, $results[$name]) }
+$results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Work 'upgrade-summary.json') -Encoding UTF8
+if ($failed) { exit 1 }
+exit 0
