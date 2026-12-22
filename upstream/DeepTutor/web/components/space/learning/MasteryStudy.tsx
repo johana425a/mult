@@ -38,10 +38,9 @@ import {
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
 import { useHydratedState } from "@/hooks/useHydratedState";
-import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
+import { useCourseScroll } from "@/hooks/useCourseScroll";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
 import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
-import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import {
   fetchMasteryAskHint,
@@ -275,52 +274,24 @@ export function MasteryStudy({
   const [summaryError, setSummaryError] = useState("");
   const [showSaveModal, setShowSaveModal] = useState(false);
   const sessionActivity = buildSessionActivity(state.messages);
-  /* ── Transcript scrolling ────────────────────────────────────────────
-     Was a bare `scrollIntoView` keyed on message count — no notion of the
-     user having scrolled away, so it yanked the view back to the bottom
-     on every delta regardless. See ReadingCompanion for the same wiring. */
-  const { ref: composerBoxRef, height: composerHeight } =
-    useMeasuredHeight<HTMLDivElement>();
   const lastMessage = state.messages[state.messages.length - 1];
   const {
     containerRef: messagesContainerRef,
-    endRef: messagesEndRef,
-    shouldAutoScrollRef,
-    scrollToBottom,
-    handleScroll: handleMessagesScroll,
-  } = useChatAutoScroll({
-    hasMessages,
+    release: releaseScroll,
+    scrollToEnd,
+    scrollHandlers,
+  } = useCourseScroll({
+    sessionId: state.sessionId,
+    ready: Boolean(topic) && !sessionLoading && !sessionError,
     isStreaming: state.isStreaming,
-    composerHeight,
     messageCount: state.messages.length,
     lastMessageContent: lastMessage?.content,
     lastEventCount: lastMessage?.events?.length,
-    autoFollow: false,
   });
   const chatOutline = useMemo(
     () => buildChatOutline(state.messages, state.selectedBranches),
     [state.messages, state.selectedBranches],
   );
-
-  useEffect(() => {
-    if (!hasMessages || state.isStreaming) return;
-    const container = messagesContainerRef.current;
-    if (!container) return;
-    const timer = window.setTimeout(() => {
-      const nodes = container.querySelectorAll(
-        '[data-chat-message-role="assistant"]',
-      );
-      const last = nodes[nodes.length - 1] as HTMLElement | undefined;
-      if (!last) return;
-      const top =
-        last.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop -
-        12;
-      container.scrollTop = Math.max(0, top);
-    }, 1600);
-    return () => window.clearTimeout(timer);
-  }, [hasMessages, messagesContainerRef, state.isStreaming, state.messages.length, state.sessionId]);
 
   // The study composer lists KB sources by label, but the stored request
   // snapshot keeps the qualified ref — resolve it so sent-message reference
@@ -339,21 +310,14 @@ export function MasteryStudy({
   );
   const jumpToTurn = useCallback(
     (key: string) => {
-      if (
-        scrollToChatTurn(messagesContainerRef.current, key, {
-          topOffset: 56,
-          flash: true,
-        })
-      ) {
-        shouldAutoScrollRef.current = false;
-      }
+      releaseScroll();
+      scrollToChatTurn(messagesContainerRef.current, key, {
+        topOffset: 56,
+        flash: true,
+      });
     },
-    [messagesContainerRef, shouldAutoScrollRef],
+    [messagesContainerRef, releaseScroll],
   );
-  const resumeFollowingLatest = useCallback(() => {
-    shouldAutoScrollRef.current = true;
-    scrollToBottom("instant");
-  }, [scrollToBottom, shouldAutoScrollRef]);
 
   const notebookFallbackTitle = topic
     ? topicDisplayName(topic, t)
@@ -376,15 +340,6 @@ export function MasteryStudy({
         state.sessionId,
       ],
     );
-  // A new turn is the clearest possible "show me the answer" — re-arm the
-  // pin even if a previous turn's browsing had released it.
-  useEffect(() => {
-    if (!state.isStreaming) return;
-    if ((window as unknown as { __dshMasteryScrollLock?: boolean }).__dshMasteryScrollLock) return;
-    shouldAutoScrollRef.current = true;
-    const container = messagesContainerRef.current;
-    if (container) container.scrollTop = container.scrollHeight;
-  }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
   const [skippingPending, setSkippingPending] = useState(false);
   const [pendingFallback, setPendingFallback] = useState<PendingQuestionView | null>(null);
   useEffect(() => {
@@ -427,8 +382,9 @@ export function MasteryStudy({
     const card = document.querySelector(
       `[data-mastery-question-id="${openMasteryQuestion?.questionId ?? ""}"]`,
     );
+    releaseScroll();
     card?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [openMasteryQuestion]);
+  }, [openMasteryQuestion, releaseScroll]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -585,20 +541,17 @@ export function MasteryStudy({
       }, 1500);
       if (answer.mode === "explain") {
         sendMessage(text);
-        shouldAutoScrollRef.current = true;
         return true;
       }
       sendMessage(text, undefined, undefined, undefined, undefined, {
         masteryAnswer: { question_id: answer.questionId, text },
       });
-      shouldAutoScrollRef.current = true;
       return true;
     },
     [
       sendMessage,
       sessionError,
       sessionLoading,
-      shouldAutoScrollRef,
       state.isStreaming,
     ],
   );
@@ -618,14 +571,12 @@ export function MasteryStudy({
         undefined,
         { masterySkip: { question_id: questionId } },
       );
-      shouldAutoScrollRef.current = true;
       return true;
     },
     [
       sendMessage,
       sessionError,
       sessionLoading,
-      shouldAutoScrollRef,
       state.isStreaming,
       t,
     ],
@@ -933,23 +884,7 @@ export function MasteryStudy({
               // rule; without it the browser's own scroll anchoring fights
               // the pin every time a code block or KaTeX span reflows.
               data-chat-scroll-root="true"
-              onScroll={() => {
-                const container = messagesContainerRef.current;
-                if (!container) return;
-                const distanceFromBottom =
-                  container.scrollHeight -
-                  container.scrollTop -
-                  container.clientHeight;
-                // Arm-only while streaming: position alone should never
-                // RELEASE the pin mid-turn (a gesture already does that,
-                // unconditionally, inside the hook) — only ever confirm the
-                // user scrolled back down to resume following.
-                if (distanceFromBottom < 80) {
-                  shouldAutoScrollRef.current = true;
-                } else if (!state.isStreaming) {
-                  handleMessagesScroll();
-                }
-              }}
+              {...scrollHandlers}
               className="h-full overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             >
               <div
@@ -1117,14 +1052,13 @@ export function MasteryStudy({
                     />
                   </div>
                 )}
-                <div ref={messagesEndRef} className="h-px" />
               </div>
             </div>
             <TurnNavigator
               entries={chatOutline}
               scrollRootRef={messagesContainerRef}
               onJump={jumpToTurn}
-              onJumpToBottom={resumeFollowingLatest}
+              onJumpToBottom={scrollToEnd}
             />
           </div>
 
@@ -1169,10 +1103,7 @@ export function MasteryStudy({
             </div>
           )}
           {!sessionError && (
-            <div
-              ref={composerBoxRef}
-              className="shrink-0 bg-[var(--background)]"
-            >
+            <div className="shrink-0 bg-[var(--background)]">
               <MasteryComposer
                 placeholder={t("Ask your tutor about “{{waypoint}}”…", {
                   waypoint: waypoint.name,

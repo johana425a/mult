@@ -679,6 +679,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   hostsOpenQuestion = false,
   hasLaterAnswer = false,
   hasLaterCard = false,
+  replyRunning = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -759,6 +760,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterAnswer?: boolean;
   /** The course posed its next card further down. */
   hasLaterCard?: boolean;
+  /** A later reply is being written, which may settle this message's card. */
+  replyRunning?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1287,7 +1290,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                       text,
                     )
                   }
-                  disabled={isStreaming}
+                  disabled={isStreaming || replyRunning}
                 />
               </div>
             ) : block.segment.kind === "ask_user" ? (
@@ -2666,6 +2669,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 hostsOpenQuestion={i === openQuestionIndex}
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
                 hasLaterCard={i < lastCardIndex}
+                replyRunning={isStreaming && i === lastCardIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }

@@ -235,11 +235,13 @@ class AnswersInTheComposer(CourseCase):
             with self.subTest(right=right):
                 self.build(MEMORY)
                 await self.open_card()
-                answer = await self.typed(f"我选{self.pick(right)}")
+                label = self.pick(right)
+                answer = await self.typed(f"我选{label}")
                 payload = await _Adapter()._grade_submitted_card_answer(
                     _Execution(), path_id=PATH, answer=answer
                 )
                 self.assertEqual(payload["is_correct"], right)
+                self.assertEqual(payload["result"]["learner_answer"], label, "the card marks it")
                 self.assertIsNone(self.progress.pending_question)
                 self.assertEqual(self.progress.quiz_attempts[-1].is_correct, right)
 
