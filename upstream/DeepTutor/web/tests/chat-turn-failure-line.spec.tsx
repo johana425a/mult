@@ -110,3 +110,25 @@ it("shows the open question of a stopped turn as history", () => {
   expect(screen.getByText("重新生成")).toBeInTheDocument();
   expect(screen.getByText("编辑")).toBeInTheDocument();
 });
+
+it("says when the record of an old answer could not be read, and reads it again on request", async () => {
+  const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  render(
+    <ChatMessageList
+      messages={[
+        { id: 1, role: "user", content: "问" },
+        { id: 2, role: "assistant", content: "答", parentMessageId: 1, events: [], trace: { turn_id: "t", total: 9, truncated: true } },
+      ] as unknown as MessageItem[]}
+      isStreaming={false}
+      sessionId="session"
+      onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={async () => undefined}
+      onLoadMessageTrace={load}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+  expect(await screen.findByText("完整推理轨迹没能载入。")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("完整推理轨迹没能载入。")).toBeNull();
+});
