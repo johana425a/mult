@@ -145,8 +145,20 @@ export function providerIconSpec(provider?: string | null): ProviderIconSpec | u
   return Object.hasOwn(PROVIDER_ICONS, key) ? PROVIDER_ICONS[key] : undefined;
 }
 
+// A brand keeps its own name in every language. These are not brands but kinds
+// of connection, so the learner reads them in the interface language.
+const CONNECTION_KINDS_ZH: Readonly<Record<string, string>> = {
+  "Custom": "自定义",
+  "Custom (OpenAI API)": "自定义（OpenAI 接口）",
+  "Custom (OpenAI SDK)": "自定义（OpenAI SDK）",
+  "Custom (Anthropic API)": "自定义（Anthropic 接口）",
+  "Chat Completions (Custom)": "自定义（Chat Completions 接口）",
+  "Async Task (Custom)": "自定义（异步任务接口）",
+};
+
 /** Provider names use the English public interface. */
-export function formatProviderLabel(provider: string, label: string, _language: string): string {
+export function formatProviderLabel(provider: string, label: string, language: string): string {
+  if (language.startsWith("zh") && Object.hasOwn(CONNECTION_KINDS_ZH, label)) return CONNECTION_KINDS_ZH[label];
   const key = canonicalProviderBrand(provider);
   const brand = Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key] : undefined;
   if (!brand) return label;

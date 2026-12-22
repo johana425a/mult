@@ -562,6 +562,25 @@ it("adds a provider over plain HTTP, where crypto.randomUUID does not exist", ()
   }
 });
 
+it("opens a newly added provider at its top, on a wide window too", async () => {
+  // The add form is longer than the page. A learner who had scrolled to
+  // "Continue" used to land below the address and key of the new provider.
+  const scrollTo = vi.fn();
+  render(
+    <div data-settings-scroll ref={(node) => { if (node) node.scrollTo = scrollTo as typeof node.scrollTo; }}>
+      <Harness page="providers" />
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+  fireEvent.change(screen.getByLabelText("settings.providerServices.name"), { target: { value: "My gateway" } });
+  fireEvent.change(screen.getByLabelText("Provider URL"), { target: { value: "https://gateway.test/v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("region", { name: "Provider settings" })).toBeTruthy();
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(2));
+});
+
 it("enabling speech on a provider makes it selectable and keeps the chosen service adapter", () => {
   window.history.replaceState(null, "", "/settings/connections?provider=llm%3Alegacy");
   const view = render(<Harness page="providers" />);

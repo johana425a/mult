@@ -75,6 +75,11 @@ function options(values: string[], current: string): ReasoningEffortOption[] {
  * can be reset to Auto — that is the recovery path for a profile that is
  * currently sending a value its provider rejects.
  */
+/** The name of a level as an English key for `t()`; an unknown one is shown as it is. */
+export function reasoningEffortLabel(value: string): string {
+  return Object.hasOwn(LABELS, value) ? LABELS[value] : value;
+}
+
 export function reasoningEffortOptions(
   binding: string | null | undefined,
   model: string | null | undefined,

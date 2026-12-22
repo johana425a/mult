@@ -51,6 +51,7 @@ import {
 } from "./WorkspaceShell";
 
 import { randomUuid } from "@/lib/random-uuid";
+import { reasoningEffortLabel } from "@/lib/reasoning-effort";
 import { ModelSetupStatus } from '@/components/education/ModelSetupStatus';
 import { visibleModelId } from '@/lib/model-connection';
 import { isNewProvider, providerSetupOptions } from '@/lib/provider-setup-options';
@@ -289,7 +290,7 @@ export function ModelsWorkspace({
                 (row.model ? t("New model") : row.profile.name);
               const visibleId = row.model ? visibleModelId(row.model, Boolean(row.model.managed_by || row.profile.managed_by || row.profile.read_only || row.profile.id.startsWith('deepsteam-harness-'))) : '';
               const harnessProfile = row.profile.id.startsWith('deepsteam-harness-');
-              const providerName = harnessProfile ? 'DeepSeek · Desktop connection' : provider ? formatConfiguredProviderName(provider.provider, provider.name, uiLanguage) : t("Provider unavailable");
+              const providerName = harnessProfile ? `DeepSeek · ${t('Desktop connection')}` : provider ? formatConfiguredProviderName(provider.provider, provider.name, uiLanguage) : t("Provider unavailable");
               const editing = !adding && row.key === selected;
               return (
                 <button
@@ -672,7 +673,7 @@ function ModelEditor({
         <div className="mt-2 flex items-center gap-2 text-[13px] text-[var(--muted-foreground)]">
           <ProviderIcon provider={profile.id.startsWith('deepsteam-harness-') ? 'deepseek' : provider?.provider || "custom"} size={16} />
           <span className="break-all">
-            {profile.id.startsWith('deepsteam-harness-') ? 'DeepSeek · Desktop connection' : provider ? formatConfiguredProviderName(provider.provider, provider.name, uiLanguage) : t("Provider unavailable")}
+            {profile.id.startsWith('deepsteam-harness-') ? `DeepSeek · ${t('Desktop connection')}` : provider ? formatConfiguredProviderName(provider.provider, provider.name, uiLanguage) : t("Provider unavailable")}
           </span>
         </div>
         {model?.model && (
@@ -943,7 +944,7 @@ function ModelParameters({
                   ]),
                 ].map((v) => (
                   <option key={v} value={v}>
-                    {v}
+                    {t(reasoningEffortLabel(v))}
                   </option>
                 ))}
               </select>

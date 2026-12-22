@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import zh from "../locales/zh/app.json";
 import {
+  reasoningEffortLabel,
   reasoningEffortOptions,
   reasoningEffortOptionsFromSupportedLevels,
   setModelReasoningEffort,
@@ -203,4 +205,10 @@ test("GLM effort choices follow the documented model family and retain invalid v
   assert.deepEqual(values("openai", "glm-5.3-unknown"), []);
   assert.deepEqual(values("openai", "glm-5.3", "medium"), ["", "low", "high", "max", "medium"]);
   assert.deepEqual(values("openai", "glm-4.7", "vendor-level"), ["", "vendor-level"]);
+});
+
+test("every level a model page offers has a Chinese name", () => {
+  for (const level of ["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    assert.match((zh as Record<string, string>)[reasoningEffortLabel(level)] ?? "", /[\u4e00-\u9fff]/, level);
+  assert.equal(reasoningEffortLabel("ultra"), "ultra");
 });
