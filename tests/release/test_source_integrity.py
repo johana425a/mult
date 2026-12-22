@@ -9,6 +9,18 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 class SourceTests(unittest.TestCase):
+    def test_release_omits_developer_timezone(self):
+        log = (ROOT / 'PROJECT-LOG.md').read_text('utf-8')
+        self.assertNotRegex(log, r'(?i)\b(?:times?\s+are\s+local|local\s+time)\s*\([^)]*/|\bAsia/(?!Tokyo\b)[A-Za-z_]+')
+        for name, key, expected in [
+            ('RELEASE-IDENTITY.json', 'timezone_policy', 'runtime_local'),
+            ('PACKAGE-MANIFEST.json', 'default_timezone', 'runtime_local'),
+            ('LOCAL-BUILD-INFO.json', 'timezone_policy', 'runtime_local'),
+            ('PUBLIC-SOURCE-MANIFEST.json', 'timezone_policy', 'detect_at_runtime'),
+        ]:
+            with self.subTest(file=name):
+                self.assertEqual(json.loads((ROOT / name).read_text('utf-8'))[key], expected)
+
     def test_manifest_hashes_and_release_sources_are_current(self):
         result=subprocess.run([sys.executable,'-B',str(ROOT/'scripts/verify_public_source.py')],
             capture_output=True,text=True,encoding='utf-8',timeout=180,

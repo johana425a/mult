@@ -203,7 +203,7 @@ describe('tool-session-query with the real SQLite provider', () => {
     const upperBound = await execute({
       session_id: persisted,
       query: 'fractional integration needle',
-      time_to: '2026-07-24T08:00:00.1239999+08:00',
+      time_to: '2026-07-24T09:00:00.1239999+09:00',
     })
     expect(upperBound.isError).toBe(false)
     const upperText = upperBound.content.map(block => block.type === 'text' ? block.text : '').join('\n')
@@ -214,7 +214,7 @@ describe('tool-session-query with the real SQLite provider', () => {
       session_id: persisted,
       query: 'fractional integration needle',
       time_from: '2026-07-24T00:00:00.12300001Z',
-      time_to: '2026-07-24T08:00:00.1239999+08:00',
+      time_to: '2026-07-24T09:00:00.1239999+09:00',
     })
     expect(emptySameMillisecond.isError).toBe(false)
     expect(emptySameMillisecond.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
