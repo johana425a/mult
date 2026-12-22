@@ -18,6 +18,7 @@
 9. **ツールバーの操作が、使える返答を捨てる。** 長さの下限が英語の字数で決まっていて、「什么是 Km？」は短すぎる問題、「酶」は短すぎる用語、「对」は短すぎる選択肢でした。三問のうち一問がだめなら三問とも捨て、画面には「できなかった」とだけ出ました。
 10. **画面で選んだ言葉が見つからない。** 太字や表の印は画面では見えないので、選んだ文と本文が一致しませんでした。
 11. **図だけのページで、図の名前から問題を作る。読み上げは、図のファイル名と `**` まで読む。**
+12. **フォントを埋め込んでいない中国語の PDF が、全部のページで真っ白になる。** 文字の番号と文字を結ぶ表（CMap）を画面側に渡していなかったためです。モデルは本文を読めるので、画面だけが空になりました。標準の欧文フォントと、印刷用の色の表も同じでした。
 
 ## 決定
 
@@ -29,6 +30,7 @@
 | 図の印の形 | `deeptutor/utils/document_images.py`（`marker_text`） |
 | 断る理由の種類 | `ReadingError.reason`（`deeptutor/reading/models.py`） |
 | 理由と注意の文、翻訳のキー | `web/lib/reading-notes.ts` |
+| PDF が内側に持たない表とフォント | `web/scripts/copy-pdfjs-assets.mjs`（配布）、`web/lib/pdfjs-loader.ts`（`pdfjsAssetUrls`） |
 | 表の描画 | `web/lib/reading-inline-markdown.tsx`（`TableLines`） |
 | 組み直す前の引用の行き先 | `deeptutor/reading/moved_units.py` |
 | 今のページの本文を質問に添える | `deeptutor/capabilities/reading/capability.py`（`_page_on_screen`） |
@@ -48,6 +50,7 @@
 - 翻訳の言語は、返答の `target_language` ではなく、訳文の文字で判断します。
 - 文字のないページでは、モデルを呼ぶ前に、文字がないことを伝えます。操作が止まった理由は、文字がない、前の操作が続いている、時間切れ、モデルが答えない、返答が使えない、の五つに分けて画面に出します。
 - 読み上げる声は、画面の言語ではなく、本文の言語に合わせます。長い本文は、文の切れ目で分けて渡します。
+- PDF.js の文字の表、標準フォント、色の表を、画像の復号器と同じくアプリに入れて渡します（合計約 2.5 MB）。インターネットからは取得しません。文字の形は、Windows にあるフォントを使います。
 - タブで区切った二行以上は表として描きます。タブと改行は DOM に残すので、保存したハイライトの位置は変わりません。
 
 ## 制限
@@ -60,4 +63,6 @@
 
 ## 確認
 
-`tests/test_reading_file_layout.py`、`tests/test_reading_turn_context.py`、`tests/test_reading_toolbar_replies.py`、`upstream/DeepTutor/web/tests/reading-read-aloud-speech.spec.ts`、`upstream/DeepTutor/web/tests/reading-file-refusals.spec.tsx`、`upstream/DeepTutor/web/tests/reading-inline-markdown.test.ts`
+`tests/test_reading_file_layout.py`、`tests/test_reading_turn_context.py`、`tests/test_reading_toolbar_replies.py`、`upstream/DeepTutor/web/tests/reading-read-aloud-speech.spec.ts`、`upstream/DeepTutor/web/tests/reading-file-refusals.spec.tsx`、`upstream/DeepTutor/web/tests/reading-inline-markdown.test.ts`、`upstream/DeepTutor/web/tests/build-wrapper.test.ts`
+
+フォントを埋め込んでいない十二ページの中国語の PDF は、Chromium で本文が表示され、文字を選べることを確認しました。

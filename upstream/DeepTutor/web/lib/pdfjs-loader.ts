@@ -29,7 +29,21 @@ export type Pdfjs = typeof PdfjsModule;
 export type PdfDocument = Awaited<ReturnType<Pdfjs["getDocument"]>["promise"]>;
 export type PdfPageProxy = Awaited<ReturnType<PdfDocument["getPage"]>>;
 
-const PDFJS_WASM_PATH = "/pdfjs/wasm/";
+/**
+ * What PDF.js fetches while it reads a file, by the option that names it.
+ * `scripts/copy-pdfjs-assets.mjs` publishes these folders of the package.
+ */
+const PDFJS_ASSET_PATHS = {
+  // OpenJPEG/JBIG2/QCMS, for JPEG2000 and other formats not decoded in pure JS.
+  wasmUrl: "/pdfjs/wasm/",
+  // Chinese, Japanese and Korean text that names its characters by a standard
+  // table. Without the tables a textbook with such fonts is an empty page.
+  cMapUrl: "/pdfjs/cmaps/",
+  // Helvetica, Times and the like, which a file may use without bringing them.
+  standardFontDataUrl: "/pdfjs/standard_fonts/",
+  // The CMYK profile of printed books.
+  iccUrl: "/pdfjs/iccs/",
+} as const;
 
 let pending: Promise<Pdfjs> | null = null;
 
@@ -56,10 +70,15 @@ export function loadPdfjs(): Promise<Pdfjs> {
   return pending;
 }
 
-/** Absolute same-origin base URL used by PDF.js for decoder modules. */
-export function pdfjsWasmUrl(): string {
-  if (typeof window === "undefined") return PDFJS_WASM_PATH;
-  return new URL(PDFJS_WASM_PATH, window.location.href).toString();
+/** Absolute same-origin URLs of the files above, for `getDocument`. */
+export function pdfjsAssetUrls(): Record<keyof typeof PDFJS_ASSET_PATHS, string> {
+  if (typeof window === "undefined") return { ...PDFJS_ASSET_PATHS };
+  return Object.fromEntries(
+    Object.entries(PDFJS_ASSET_PATHS).map(([option, folder]) => [
+      option,
+      new URL(folder, window.location.href).toString(),
+    ]),
+  ) as Record<keyof typeof PDFJS_ASSET_PATHS, string>;
 }
 
 /**
