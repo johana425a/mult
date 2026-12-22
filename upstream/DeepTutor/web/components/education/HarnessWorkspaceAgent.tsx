@@ -1,7 +1,7 @@
 'use client'
 
 import { calmActionError } from "@/lib/learner-copy";
-import { LearnerFacingError } from "@/lib/learner-failure";
+import { classifyTurnFailure, LearnerFacingError } from "@/lib/learner-failure";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import Link from 'next/link'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
@@ -27,6 +27,8 @@ import { subscribeSessionChanges } from '@/lib/session-events'
 import { AccessLevelControl } from './AccessLevelControl'
 import { WORKSPACE_AGENT_SOURCE } from './DesktopControls'
 import { WorkspaceInteractions } from './DesktopWorkspaceInteractions'
+import { TurnFailureLine, StoppedLine } from '@/features/chat/messages/TurnEndLine'
+import { useTaskDrafts } from '@/hooks/useTaskDrafts'
 import { MAX_WORKSPACE_TASK_CHARS, migratedLocation, selectableWorkspace, workspaceDraftKey, workspaceTaskProblem } from '@/lib/workspace-agent-tasks'
 
 const panel = 'rounded-xl border border-[var(--border)] bg-[var(--card)] p-4'
@@ -60,9 +62,19 @@ function workspaceTitle(item: { title?: string; name?: string; path: string }): 
   return title === 'General workspace' ? standaloneCopy(title) : title
 }
 
+/** A task that did not finish says why. The next one can be sent at once. */
+function TaskEnd({ event }: { event: HarnessEvent }) {
+  if (event.outcome === 'aborted') return <StoppedLine />
+  if (event.outcome === 'max-tokens') return <TurnFailureLine kind="incomplete" partial />
+  if (event.outcome === 'interrupted') return <TurnFailureLine kind="incomplete" />
+  if (event.outcome !== 'error') return null
+  return <TurnFailureLine kind={classifyTurnFailure({ code: event.error?.code, content: event.error?.message, retryable: event.error?.retryable }).kind} />
+}
+
 function EventCard({ event, pending, decision, sessionId }: { event: HarnessEvent; pending?: boolean; decision?: string; sessionId: string }) {
   useStandaloneCopy()
   if (event.approval) return pending ? null : <article className="rounded-lg border border-[var(--border)] p-3 text-xs"><strong>{standaloneCopy("Operation approval record:")} {decision === 'allowed-once' ? standaloneCopy("Allowed once") : decision === 'rejected' ? standaloneCopy("Rejected") : decision === 'cancelled' ? standaloneCopy("Cancelled") : standaloneCopy("Waiting for a result")}</strong><p className="mt-2 break-all">{standaloneCopy("Directory:")} {event.approval.exact_action.cwd}</p><pre className="mt-2 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(event.approval.exact_action.arguments, null, 2)}</pre></article>
+  if (event.type === 'turn/end') return <TaskEnd event={event} />
   const text = harnessEventText(event)
   const images = harnessEventImages(event)
   const tool = Boolean(event.tool_name) || event.type.includes('tool')
@@ -104,9 +116,10 @@ export function HarnessWorkspaceAgent() {
   const [path, setPath] = useState('')
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  // Goes away by itself once the session answers again.
+  const [connectionError, setConnectionError] = useState('')
   const [notice, setNotice] = useState('')
   const [management, setManagement] = useState<{ workspace: HarnessWorkspace; mode: 'rename' | 'archive' } | null>(null)
   const [newName, setNewName] = useState('')
@@ -130,17 +143,7 @@ export function HarnessWorkspaceAgent() {
   const archivedWorkspaces = workspaces.filter(item => item.archived)
   const running = Boolean(session && activeStatus(session.status))
   const [modelSelection, setModelSelection] = useSurfaceModelSelection(`workspace:${session?.id || workspaceId || 'draft'}`, session?.llm_selection)
-  const draftOwner = workspaceDraftKey(workspaceId, session?.id)
-  const prompt = (draftOwner && drafts.get(draftOwner)) || ''
-  const writeDraft = useCallback((owner: string | null, value: string) => {
-    if (!owner) return
-    setDrafts(previous => {
-      if ((previous.get(owner) || '') === value) return previous
-      const next = new Map(previous)
-      if (value) next.set(owner, value); else next.delete(owner)
-      return next
-    })
-  }, [])
+  const { task: prompt, owner: draftOwner, write: writeDraft } = useTaskDrafts(workspaceId, session?.id)
   const setPrompt = (value: string) => writeDraft(draftOwner, value)
   const { isComposingRef, onCompositionStart, onCompositionEnd } = useImeComposing()
   const taskLength = prompt.trim().length
@@ -190,7 +193,7 @@ export function HarnessWorkspaceAgent() {
   }, [workspaceId])
   useEffect(() => {
     const current = ++eventGeneration.current
-    sequence.current = -1; setEvents([]); setApprovals([])
+    sequence.current = -1; setEvents([]); setApprovals([]); setConnectionError('')
     if (!session?.id) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -198,13 +201,14 @@ export function HarnessWorkspaceAgent() {
       try {
         const value = await api.events(session.id, sequence.current)
         if (stopped || eventGeneration.current !== current) return
+        setConnectionError('')
         sequence.current = value.next_seq
         setEvents(previous => mergeHarnessEvents(previous, value.events))
         setSession(value.session)
         setApprovals(value.pending_approvals || [])
         timer = setTimeout(poll, activeStatus(value.session.status) || value.pending_approvals?.length ? 900 : 3000)
       } catch (failure) {
-        if (!stopped && eventGeneration.current === current) { setError(calmActionError(failure, "action")); timer = setTimeout(poll, 4000) }
+        if (!stopped && eventGeneration.current === current) { setConnectionError(calmActionError(failure, "action")); timer = setTimeout(poll, 4000) }
       }
     }
     void poll()
@@ -370,7 +374,7 @@ export function HarnessWorkspaceAgent() {
   return <FeaturePage>
     <PageHeader title={standaloneCopy("Workspace agent")} description={standaloneCopy("Select a local folder for the agent to read, search and process files. Sessions and tool execution records are saved.")} action={<><button className={secondary} disabled={Boolean(busy)} onClick={() => void act('refresh', refresh)}><RefreshCw size={14} />{standaloneCopy("Refresh")}</button><Link className={secondary} href="/settings/workspace">{standaloneCopy("Learning workspace")}</Link></>} />
     <div className={`${panel} ds-rise mb-5 flex flex-wrap items-start justify-between gap-4`}><UnifiedModelControl value={modelSelection} onChange={setModelSelection} surface="workspace" placement="bottom" label={standaloneCopy("Model for this session")} disabled={Boolean(busy)} /><AccessLevelControl key={accessRevision} disabled={Boolean(busy) || running} onChange={setAccessLevel} onSaving={setAccessSaving} sessionId={session?.id} /><Link href="/settings" className="text-xs underline">{standaloneCopy("Full model and API settings")}</Link></div>
-    {error && <p role="alert" className="mb-4 rounded-lg border border-[var(--destructive)]/30 p-3 text-sm">{serviceMessage(error)}</p>}
+    {(error || connectionError) && <p role="alert" className="mb-4 rounded-lg border border-[var(--destructive)]/30 p-3 text-sm">{serviceMessage(error || connectionError)}</p>}
     {notice && <p role="status" className="mb-4 break-all text-xs text-[var(--muted-foreground)]">{notice}</p>}
     <div className="grid items-start gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
       <aside className="space-y-4">
