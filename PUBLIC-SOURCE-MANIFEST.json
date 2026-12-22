@@ -7390,9 +7390,9 @@
     },
     {
       "path": "tests/test_previous_install_migration.py",
-      "bytes": 27484,
-      "sha256": "4b7ae6a514f49741543659537693355c7e93117833768fd489d41a34c27c7eef",
-      "git_blob_sha": "b91c5b3d021cba49d36c2af0d86574e89c659754"
+      "bytes": 27622,
+      "sha256": "7aa7ca3e68eabffeeeba2aa8650bbfb8f705772ba4322ace4522515929bef539",
+      "git_blob_sha": "1b809681b00125a774cfff29037bc90be197e85c"
     },
     {
       "path": "tests/test_public_share_mineru_licenses.py",

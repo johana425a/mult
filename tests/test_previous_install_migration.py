@@ -198,6 +198,8 @@ class PreviousInstallMigrationTests(unittest.TestCase):
     def migration(self, **options):
         options.setdefault("ports", ())
         options.setdefault("desktop_check", lambda _root: False)
+        # The fixture's protected values are stand-ins, not real DPAPI blobs.
+        options.setdefault("can_open", lambda _value: True)
         return pim.Migration(self.new, **options)
 
     def run_both(self, migration=None):
