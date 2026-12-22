@@ -473,7 +473,7 @@ class Wording(unittest.TestCase):
         options = {o["label"]: o["body"] for o in OPTIONS}
         for message in ("C", "我选C", "答案：C", "应该是 c 吧", "磷脂无法侧向扩散"):
             self.assertTrue(is_typed_choice(message, options), message)
-        for message in ("C为什么错", "不选C", "A和C", "讲讲C"):
+        for message in ("C为什么错", "不选C", "我不会选C", "应该别选 C", "I wouldn't pick C", "A和C", "讲讲C"):
             self.assertFalse(is_typed_choice(message, options), message)
 
 

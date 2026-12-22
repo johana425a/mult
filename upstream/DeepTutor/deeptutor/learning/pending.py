@@ -194,7 +194,10 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
     # such as "why is B wrong?" used to resolve to B and freeze the gate.
     if re.search(
         r"[?？]|\b(?:why|what|how|can|could|would|explain)\b|"
-        r"(?:为什么|为何|怎么|如何|什么|解释一下|请解释)",
+        r"(?:为什么|为何|怎么|如何|什么|解释一下|请解释)|"
+        # Ruling an option out is the opposite of choosing it.
+        r"(?:n't|\bnot|\bnever)\s+(?:\w+\s+)?(?:choose|pick|select|go\s+with)\b|"
+        r"(?:不|没|别)[^，。,.；;]{0,4}选",
         candidate,
         re.IGNORECASE,
     ):
