@@ -580,9 +580,9 @@
     },
     {
       "path": "docs/adr-0027-unused-payload.md",
-      "bytes": 4928,
-      "sha256": "b3222ade8cf8184e33b78f93fcac552aff5a520cd6a7011f1e2c41197531ea7a",
-      "git_blob_sha": "793292aae36291bf90e7741ad4a512a4fc40a116"
+      "bytes": 5473,
+      "sha256": "cdd9711575c0f6a54922fdf29f5fa9de23ec3d119e21dc8d22005a9638fc2768",
+      "git_blob_sha": "f7dc9e108f06b2f95f21ac5b3922ef284126ce03"
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
