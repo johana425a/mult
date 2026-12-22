@@ -6,7 +6,7 @@
 | --- | --- |
 | r11.7 | [プレリリース](https://github.com/johana425a/mult/releases/tag/r11.7)として公開中。リポジトリのソースだけからビルドし、新しい Windows 環境でインストール、起動、応答、停止、アンインストールを自動で確認済み |
 | r11.6.8 | 安定版として公開中 |
-| `main` | r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 36 を統合済み。PR 32 と PR 36 には、PR 24、26～29、31、33、34 の変更が入っています。同じ内容のソースからビルドしたインストーラーは [Windows での自動確認](https://github.com/johana425a/mult/actions/runs/51040639579)に合格しましたが、公開していません |
+| `main` | r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35、PR 36 を統合済み。PR 32 と PR 36 には、PR 24、26～29、31、33、34 の変更が入っています。PR 35 を統合する前の `main` と同じ内容のソースからビルドしたインストーラーは [Windows での自動確認](https://github.com/johana425a/mult/actions/runs/51040639579)に合格しましたが、公開していません。PR 35 を含むインストーラーは、まだビルドしていません |
 
 変更の内容は[更新内容](../RELEASE.md)、確認した範囲は[検証記録](validation.md)をご覧ください。
 
@@ -25,6 +25,7 @@
 - **サイドバーとマークの動き**　Chromium、Mono、Windows ランナーでの描画は確認しましたが、Windows の実機と Electron の画面は目で見ていません。
 - **学習者の指示と習得の判定**　指示の取り出し、助けを求めたかどうか、説明になっているかどうかは、中国語と英語の言い回しで判定するため、見逃しや取り違えがあります。指示を渡しても、モデルが必ず守るとは限りません（[ADR 0031](adr-0031-learner-requirements.md)、[ADR 0029](adr-0029-mastery-needs-real-evidence.md)）。
 - **長い会話**　上限を申告せず、65,536 トークンより小さいモデルでは、提供元に一度拒否されるまで要約が始まりません。非常に長い履歴を小さいモデルへ引き継ぐと、長いメッセージの中央は要約に入りません（[ADR 0036](adr-0036-long-conversations-and-turn-continuity.md)）。
+- **DeepTutor の修正**　2026 年 12 月 20 日までの公式の修正から選んで取り込みました。模擬のモデルと Linux の実際のバックエンドで確認し、実際のモデル、検索サービス、インストール済みのアプリでは確認していません。すでに誤答として保存された記述式の解答は、そのまま残ります（[ADR 0034](adr-0034-deeptutor-upstream-fixes.md)、[ADR 0040](adr-0040-quiz-and-research-replies.md)）。
 - **進捗表示の翻訳**　r11.7 では、一部の進捗表示が、表示言語を切り替えても英語のまま残ります。`main` では翻訳し、訳の漏れをテストで見つけます。提供元が返した説明など、訳のない文は元の言語で表示します（[ADR 0032](adr-0032-service-message-language.md)）。
 - **決定記録の番号**　ADR 0019 が[学習記録](adr-0019-one-learning-record.md)と[表示言語](adr-0019-launcher-languages.md)、ADR 0020 が[「今日」の画面](adr-0020-today-home.md)と[旧版からの引き継ぎ](adr-0020-previous-install-migration.md)で重複しています。参照するときはファイル名で区別してください。
 

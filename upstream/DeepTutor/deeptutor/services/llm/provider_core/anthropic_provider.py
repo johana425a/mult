@@ -13,8 +13,6 @@ import secrets
 import string
 from typing import Any
 
-import json_repair
-
 from deeptutor.services.llm.provider_core.base import (
     STREAM_IDLE_TIMEOUT_S,
     LLMProvider,
@@ -23,6 +21,7 @@ from deeptutor.services.llm.provider_core.base import (
     is_delta_event,
     until_silent,
 )
+from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
 from deeptutor.services.provider_registry import ANTHROPIC_EFFORT_BASED_FAMILIES
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
@@ -212,7 +211,7 @@ class AnthropicProvider(LLMProvider):
             func = tc.get("function", {})
             args = func.get("arguments", "{}")
             if isinstance(args, str):
-                args = json_repair.loads(args)
+                args = load_tool_arguments(args)
             blocks.append(
                 {
                     "type": "tool_use",

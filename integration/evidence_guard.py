@@ -103,7 +103,8 @@ _ATTACHED = re.compile(r'^\[(?:Attached Documents|Book Context|Notebook Context|
 
 # The manifest of attached sources: a preview that ends in "…" was cut.
 _PREVIEW = re.compile(r"^  preview: (.*?)['\"]?$", re.MULTILINE)
-_PREVIEW_CHARS = 2000
+# The longest attachment that chat shows in full (MANIFEST_WHOLE_CHARS in source_inventory).
+_PREVIEW_CHARS = 6000
 _SELECTED = re.compile(r"^\[(?:Learner's exact selection|Selected passage)\]", re.MULTILINE)
 _REMEMBERED = ((learner_record.STATUS, re.compile(r'\S')),
                (learner_record.MASTERY, re.compile(r'掌握|熟练|薄弱|master|proficien|weak', re.IGNORECASE)),

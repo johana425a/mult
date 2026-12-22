@@ -30,7 +30,12 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **長い会話を続ける**　自分の API キーを使う長い会話が途中から失敗し続ける問題を修正しました。履歴は、これから使うモデルの上限に合わせて要約し、学習者が書いた文章を原文で添えます。API キー、残高、モデル名、内容の長さの問題には、それぞれの対処を表示します（[ADR 0036](docs/adr-0036-long-conversations-and-turn-continuity.md)、[PR 33](https://github.com/johana425a/mult/pull/33)）。
 - **回答と添付を失わない**　再生成しても、新しい回答が完成するまで元の回答を残します。失敗や停止の後も、質問に付けた画像とファイルが残ります。回答の途中でパソコンがスリープしても、復帰後に続きから進みます。書きかけの回答は 1 秒ごとに保存し、バックエンドが途中で終了しても残します（[ADR 0036](docs/adr-0036-long-conversations-and-turn-continuity.md)、[PR 33](https://github.com/johana425a/mult/pull/33)）。
 - **添付資料を最後まで読む**　長い添付資料の先頭だけを見て答えることがないよう、残りを自分で読むようモデルに伝え、全文を分けて渡します。32,000 文字を超える貼り付けは切り捨てず、会話の入力欄ではファイルとして添付します。約 12 MB を超える添付で接続が切れる問題も直しました（[ADR 0037](docs/adr-0037-attached-source-reading.md)、[PR 32](https://github.com/johana425a/mult/pull/32)、[PR 36](https://github.com/johana425a/mult/pull/36)）。
+- **添付資料の読み取り**　パスワード付き、破損、文字のないファイルは、それぞれの理由を伝えます。大きな PDF を読んでいる間に、ほかの会話が止まらなくなりました。200 ページの PDF で回答が始まるまで約 55 秒かかっていた、使わない画像の作成もなくしました（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **問題と調査レポート**　問題や節の一部が作れなくても、できた部分を残し、足りない数や箇所を示します。必ず失敗していた簡易モードのレポートも動きます。失敗した検索や結果のない検索は、出典に並びません。まだ採点していない記述式の解答は、誤答として数えません（[ADR 0040](docs/adr-0040-quiz-and-research-replies.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **モデルの記法をそのまま表示しない**　ツールの呼び出しや考えている途中の文を本文に書くモデルでも、呼び出しを実行し、思考を分けて表示します。`\frac` などの数式が崩れる問題も直しました（[ADR 0039](docs/adr-0039-model-output-forms.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
+- **使えない機能を選択肢に出さない**　インストーラーに部品が入っていない数学アニメーション（Manim）、パートナーの連絡先 8 種、知識エンジン 2 種は、すでに使っている場合を除いて表示しません。音声解説は、音声合成を設定したときだけ表示し、台本も保存します。音声入力と手元の動画には、同梱の ffmpeg を使います（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **中国語での利用**　英語に置き換わっていた DeepTutor の中国語のプロンプトと入力規則を戻しました。「选B」のような回答、中国語での小テストの依頼、中国語の問題表の取り込みが使えます（[ADR 0030](docs/adr-0030-deeptutor-chinese-language.md)、[PR 27](https://github.com/johana425a/mult/pull/27)）。
+- **回答の言語**　回答の言語を選んでいない場合は、画面の言語で答えます。これまで初回起動時のシステムの言語で答えていた環境では、更新後に一度だけ切り替わります（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **進捗と警告の翻訳**　サービスが英語で返していた進捗、警告、失敗の文を、画面の言語で表示します。すべてのツールに中国語と英語の名前を付けました（[ADR 0032](docs/adr-0032-service-message-language.md)、[PR 32](https://github.com/johana425a/mult/pull/32)）。
 - **操作に合わせた動き**　メニュー、ダイアログ、展開する欄、タブ、並べ替えなどに、開くときと閉じるときの動きを付けました。端末の「視差効果を減らす」設定では動きません（[ADR 0033](docs/adr-0033-interaction-motion.md)、[PR 31](https://github.com/johana425a/mult/pull/31)）。
 - **会話の復旧**　実行基盤（Harness）が終了または停止しても、アプリを再起動せずに復旧します。ウィンドウを開いている間は、回答、画面、教室などのほかのサービスが終わった場合も、自動的に起動し直します。壊れた状態ファイルは別名で残し、起動を続けます。大きな画像を含む質問が上限で拒否される問題も直しました（[ADR 0025](docs/adr-0025-host-recovery-and-state-files.md)、[PR 22](https://github.com/johana425a/mult/pull/22)、[PR 36](https://github.com/johana425a/mult/pull/36)）。
@@ -44,6 +49,7 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - 依存パッケージに付いてくるだけで使わないファイルを、インストーラーから外しました。インストーラーは約 1.26 GB から約 0.99 GB に、ファイル数は約 83,000 から約 56,000 に、展開後の容量は約 3.08 GB から約 2.47 GB に減りました（[ADR 0027](docs/adr-0027-unused-payload.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
 - Windows Defender の監視が有効なとき、インストールに時間がかかりすぎる問題を修正しました。インストーラー自身が何度も検査し直されていたためです。測定用の環境では、約 24 分から約 4 分半になりました。書き出したファイルは、これまでどおりすべて検査されます（[ADR 0027](docs/adr-0027-unused-payload.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
 - 証明書を設定すると、インストーラーと DeepSteam の実行ファイルに署名できるようになりました。証明書は未取得のため、公開中のインストーラーに署名はありません（[コード署名](docs/code-signing.md)、[PR 13](https://github.com/johana425a/mult/pull/13)）。
+- DeepTutor の公式版から、v1.6.14 より後の修正 115 件を選んで取り込みました。版全体は入れ替えていません。取り込んだコミットと見送った修正は [ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md) にあります（[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - `backend-tests` ワークフローが、インストーラーと同じ Python 実行環境を使って Windows で Python のテストを実行します（[PR 15](https://github.com/johana425a/mult/pull/15)）。
 
 確認した範囲は[検証記録](docs/validation.md#main-after-r11-7)、残る課題は[対応状況](docs/project-status.md)にまとめています。

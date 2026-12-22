@@ -16,7 +16,6 @@ import sys
 import time
 from typing import TYPE_CHECKING, Any
 
-import json_repair
 from loguru import logger
 from openai import AsyncOpenAI
 
@@ -44,6 +43,7 @@ from deeptutor.services.llm.provider_core.openai_responses import (
     convert_tools,
     parse_response_output,
 )
+from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
 from deeptutor.services.llm.reasoning_params import (
     build_openai_compatible_reasoning_kwargs,
 )
@@ -103,8 +103,54 @@ def _has_output(chunk: Any) -> bool:
     )
 
 
+def _tool_call_slot(buffers: dict[int, dict[str, Any]], tc_delta: Any) -> int:
+    """Buffer slot for a streamed tool-call delta.
+
+    Providers that send no ``index`` (Gemini's and Mistral's compatible
+    endpoints) are told apart by ``id``: a new one starts the next call, a
+    delta without one continues the last. Others (Ollama's ``/v1``) repeat one
+    ``index`` for every call, so there a new ``id`` that comes with a function
+    name starts a new call too.
+    """
+    index = _get(tc_delta, "index")
+    tc_id = _get(tc_delta, "id")
+    if index is not None:
+        wire = int(index)
+        # Calls opened under this wire index, most recently addressed first.
+        slots = [key for key in reversed(buffers) if buffers[key].get("index") == wire]
+        same_id = [key for key in slots if tc_id and buffers[key]["id"] == str(tc_id)]
+        if same_id:
+            slot = same_id[0]
+        else:
+            slot = slots[0] if slots else wire
+            held_id = buffers[slot]["id"] if slot in buffers else ""
+            # A slot taken by a call split off another index is not ours.
+            taken = not slots and slot in buffers and "index" in buffers[slot]
+            starts_call = (
+                tc_id
+                and held_id
+                and held_id != str(tc_id)
+                and _get(_get(tc_delta, "function"), "name")
+            )
+            if taken or starts_call:
+                slot = max(buffers) + 1
+    elif tc_id and any(buf["id"] == str(tc_id) for buf in buffers.values()):
+        slot = next(key for key, buf in buffers.items() if buf["id"] == str(tc_id))
+    elif not buffers:
+        slot = 0
+    else:
+        last = next(reversed(buffers))
+        slot = max(buffers) + 1 if tc_id and buffers[last]["id"] else last
+    # Recency is independent of the wire index: an id-less fragment continues
+    # the last addressed call, including a resumed earlier call. Final responses
+    # use sorted slots so this bookkeeping does not reorder calls.
+    if slot in buffers:
+        buffers[slot] = buffers.pop(slot)
+    return slot
+
+
 def _accumulate_streamed_tool_call(
-    buffers: dict[int, dict[str, str]],
+    buffers: dict[int, dict[str, Any]],
     tc_delta: Any,
 ) -> dict[str, str] | None:
     """Fold one live ``delta.tool_calls`` entry into *buffers*, return it.
@@ -115,8 +161,11 @@ def _accumulate_streamed_tool_call(
     stream index so a provider that streams arguments before an id still
     yields something a consumer can correlate previews by.
     """
-    index = int(_get(tc_delta, "index") or 0)
+    index = _tool_call_slot(buffers, tc_delta)
     buffer = buffers.setdefault(index, {"id": "", "name": "", "arguments": ""})
+    wire_index = _get(tc_delta, "index")
+    if wire_index is not None:
+        buffer["index"] = int(wire_index)
     tc_id = _get(tc_delta, "id")
     if tc_id:
         buffer["id"] = str(tc_id)
@@ -128,9 +177,11 @@ def _accumulate_streamed_tool_call(
         fn_args = _get(fn, "arguments")
         if fn_args:
             buffer["arguments"] += str(fn_args)
-    if not buffer["id"]:
-        buffer["id"] = f"call_{index}"
-    return buffer
+    return {
+        "id": buffer["id"] or f"call_{index}",
+        "name": buffer["name"],
+        "arguments": buffer["arguments"],
+    }
 
 
 def _coerce_dict(value: Any) -> dict[str, Any] | None:
@@ -336,11 +387,23 @@ class OpenAICompatProvider(LLMProvider):
         return hashlib.sha256(tool_call_id.encode()).hexdigest()[:9]
 
     def _sanitize_messages(
-        self,
+        self, messages: list[dict[str, Any]], *, responses_api: bool = False
+    ) -> list[dict[str, Any]]:
+        return self.project_messages(
+            messages,
+            responses_api=responses_api,
+            provider_name=getattr(self._spec, "name", None),
+        )
+
+    @classmethod
+    def project_messages(
+        cls,
         messages: list[dict[str, Any]],
         *,
         responses_api: bool = False,
+        provider_name: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Drop private replay fields; only ``provider_name`` decides ID rewriting."""
         prepared: list[dict[str, Any]] = []
         for message in messages:
             if not isinstance(message, dict):
@@ -387,7 +450,7 @@ class OpenAICompatProvider(LLMProvider):
         # Only Mistral requires its nine-character tool identifier dialect.
         # Rewriting provider-issued DeepSeek/OpenAI IDs destroys replay
         # identity: the first call succeeds but its result is rejected (400).
-        if getattr(self._spec, "name", None) != "mistral":
+        if provider_name != "mistral":
             return sanitized
 
         id_map: dict[str, str] = {}
@@ -395,7 +458,7 @@ class OpenAICompatProvider(LLMProvider):
         def map_id(value: Any) -> Any:
             if not isinstance(value, str):
                 return value
-            return id_map.setdefault(value, self._normalize_tool_call_id(value))
+            return id_map.setdefault(value, cls._normalize_tool_call_id(value))
 
         for clean in sanitized:
             if isinstance(clean.get("tool_calls"), list):
@@ -838,7 +901,7 @@ class OpenAICompatProvider(LLMProvider):
 
         choice = response.choices[0]
         msg = choice.message
-        content = msg.content
+        content = self._extract_text_content(msg.content)
         finish_reason = choice.finish_reason
 
         raw_tool_calls: list[Any] = []
@@ -849,13 +912,13 @@ class OpenAICompatProvider(LLMProvider):
                 if ch.finish_reason in ("tool_calls", "stop"):
                     finish_reason = ch.finish_reason
             if not content and m.content:
-                content = m.content
+                content = self._extract_text_content(m.content)
 
         tool_calls = []
         for tc in raw_tool_calls:
             args = tc.function.arguments
             if isinstance(args, str):
-                args = json_repair.loads(args)
+                args = load_tool_arguments(args)
             tool_calls.append(
                 ToolCallRequest(
                     id=getattr(tc, "id", None) or _short_tool_id(),
@@ -896,28 +959,6 @@ class OpenAICompatProvider(LLMProvider):
         finish_reason = "stop"
         usage: dict[str, int] = {}
 
-        def _accum_tc(tc: Any, idx_hint: int) -> None:
-            tc_index: int = _get(tc, "index") if _get(tc, "index") is not None else idx_hint
-            buf = tc_bufs.setdefault(
-                tc_index,
-                {
-                    "id": "",
-                    "name": "",
-                    "arguments": "",
-                },
-            )
-            tc_id = _get(tc, "id")
-            if tc_id:
-                buf["id"] = str(tc_id)
-            fn = _get(tc, "function")
-            if fn is not None:
-                fn_name = _get(fn, "name")
-                if fn_name:
-                    buf["name"] = str(fn_name)
-                fn_args = _get(fn, "arguments")
-                if fn_args:
-                    buf["arguments"] += str(fn_args)
-
         for chunk in chunks:
             if isinstance(chunk, str):
                 content_parts.append(chunk)
@@ -942,7 +983,9 @@ class OpenAICompatProvider(LLMProvider):
                 finish_reason = choice.finish_reason
             delta = choice.delta
             if delta and delta.content:
-                content_parts.append(delta.content)
+                text = cls._extract_text_content(delta.content)
+                if text:
+                    content_parts.append(text)
             if delta:
                 reasoning = getattr(delta, "reasoning_content", None)
                 if not reasoning:
@@ -950,7 +993,7 @@ class OpenAICompatProvider(LLMProvider):
                 if reasoning:
                     reasoning_parts.append(reasoning)
             for tc in (delta.tool_calls or []) if delta else []:
-                _accum_tc(tc, getattr(tc, "index", 0))
+                _accumulate_streamed_tool_call(tc_bufs, tc)
 
         content = "".join(content_parts) or None
         reasoning_content = "".join(reasoning_parts) or None
@@ -961,9 +1004,9 @@ class OpenAICompatProvider(LLMProvider):
                 ToolCallRequest(
                     id=b["id"] or _short_tool_id(),
                     name=b["name"],
-                    arguments=json_repair.loads(b["arguments"]) if b["arguments"] else {},
+                    arguments=load_tool_arguments(b["arguments"]) if b["arguments"] else {},
                 )
-                for b in tc_bufs.values()
+                for _, b in sorted(tc_bufs.items())
             ],
             finish_reason=finish_reason,
             usage=usage,
@@ -997,13 +1040,11 @@ class OpenAICompatProvider(LLMProvider):
         well-formed response.
         """
         text = str(getattr(e, "body", None) or getattr(e, "message", None) or e).lower()
-        return any(
-            kw in text
-            for kw in (
-                "function.arguments",
-                "must be in json format",
-                "invalid.*parameter.*function",
-            )
+        return (
+            any(kw in text for kw in ("function.arguments", "must be in json format"))
+            # Regex marker — must be searched, not membership-tested, or the
+            # ``.*`` is taken literally and the marker never matches.
+            or re.search(r"invalid.*parameter.*function", text) is not None
         )
 
     async def chat(
@@ -1225,7 +1266,7 @@ class OpenAICompatProvider(LLMProvider):
             # Mirrors the accumulation ``_parse_chunks`` does after the fact,
             # but live, so ``on_tool_args_delta`` can report a call while it is
             # still being written. The authoritative parse stays below.
-            streaming_tool_args: dict[int, dict[str, str]] = {}
+            streaming_tool_args: dict[int, dict[str, Any]] = {}
             async for chunk in until_silent(stream, _has_output):
                 chunks.append(chunk)
                 if chunk.choices:
@@ -1237,7 +1278,7 @@ class OpenAICompatProvider(LLMProvider):
                         if reasoning_text:
                             await on_reasoning_delta(reasoning_text)
                     if on_content_delta and delta is not None:
-                        text = getattr(delta, "content", None)
+                        text = self._extract_text_content(getattr(delta, "content", None))
                         if text:
                             await on_content_delta(text)
                     if on_tool_args_delta and delta is not None:

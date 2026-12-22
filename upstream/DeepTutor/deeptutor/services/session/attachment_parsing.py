@@ -15,6 +15,8 @@ from deeptutor.utils.document_images import find_markers
 
 logger = logging.getLogger(__name__)
 _PDF_PAGE_HEADER = re.compile(r"--- Page (\d+) ---")
+# The parse cache holds these pictures; nothing in a chat turn can open them.
+_PARSER_IMAGE_LINE = re.compile(r"^!\[[^\]]*\]\(images/[^)\s]+\)[ \t]*\n?", re.MULTILINE)
 
 
 async def parse_chat_pdf_attachments(
@@ -53,7 +55,9 @@ async def parse_chat_pdf_attachments(
         text = ""
         fallback_text = str(record.get("extracted_text") or "").strip()
         if path is None:
-            error = "stored attachment could not be found for configured parsing"
+            error = str(record.get("extraction_error") or "") or (
+                "stored attachment could not be found for configured parsing"
+            )
         elif limits.max_chars_total - total_chars <= 0:
             error = "total extracted-text quota exceeded"
         else:
@@ -61,13 +65,14 @@ async def parse_chat_pdf_attachments(
                 parsed = await asyncio.to_thread(
                     get_parse_service().parse,
                     path,
+                    pictures=False,
                     on_output=lambda message: (
                         on_progress(attachment_id, "parsing", message) if on_progress else None
                     ),
                 )
                 if on_progress:
                     on_progress(attachment_id, "retrieving", "Retrieving parsed document result")
-                text = str(parsed.markdown or "").strip()
+                text = _PARSER_IMAGE_LINE.sub("", str(parsed.markdown or "")).strip()
                 if not text:
                     error = "configured parser produced no content"
             except Exception as exc:
@@ -151,8 +156,11 @@ def _replace_context(contexts: list[str], filename: str, text: str, error: str) 
         if not error
         else f"[File: {filename} - could not be read: {error}]"
     )
+    # The first reading may have left a note instead of text. Kept beside the
+    # parsed text, it told the model that a scan it can read is unreadable.
+    earlier = (f"[File: {filename}]", f"[File: {filename} — ", f"[File: {filename} - ")
     for index, context in enumerate(contexts):
-        if context.startswith(f"[File: {filename}]"):
+        if context.startswith(earlier):
             contexts[index] = replacement
             return
     contexts.append(replacement)

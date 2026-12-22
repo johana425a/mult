@@ -990,6 +990,7 @@ class LearningStore:
         self._import_legacy_if_needed(path_id)
         bounded_limit = max(1, min(int(limit), 1000))
         with self._connect() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
             ).fetchone()
@@ -1583,6 +1584,7 @@ class LearningStore:
         """Read the atlas in a constant number of bounded SQLite queries."""
 
         with self._connect() as conn:
+            conn.execute("BEGIN")
             progress_rows = conn.execute(
                 """
                 SELECT p.* FROM mastery_paths p
@@ -1931,6 +1933,7 @@ class LearningStore:
         turn_id: str,
         *,
         bind_session: bool = True,
+        create_unbound_path: bool = True,
     ) -> MasteryPathLease:
         path_id = self._validate_id(path_id)
         session_id = str(session_id or "").strip()
@@ -1939,7 +1942,7 @@ class LearningStore:
             raise ValueError("session_id and turn_id are required for a path lease")
         if bind_session:
             self.bind_session(path_id, session_id, owns_path=False)
-        else:
+        elif create_unbound_path:
             # Administrative mutations need exclusion without creating a fake
             # conversation association.
             with self.transaction(path_id, create=True):
@@ -1954,17 +1957,19 @@ class LearningStore:
                 existing = self._lease_from_row(row)
                 if existing is not None and existing.turn_id != turn_id:
                     raise PathLeaseConflictError(existing)
-                conn.execute(
+                cursor = conn.execute(
                     """
                     INSERT INTO mastery_path_leases (path_id, session_id, turn_id, acquired_at)
-                    VALUES (?, ?, ?, ?)
+                    SELECT path_id, ?, ?, ? FROM mastery_paths WHERE path_id = ?
                     ON CONFLICT(path_id) DO UPDATE SET
                         session_id = excluded.session_id,
                         turn_id = excluded.turn_id,
                         acquired_at = excluded.acquired_at
                     """,
-                    (path_id, session_id, turn_id, now),
+                    (session_id, turn_id, now, path_id),
                 )
+                if cursor.rowcount == 0:
+                    raise KeyError(path_id)
                 conn.commit()
             except Exception:
                 conn.rollback()

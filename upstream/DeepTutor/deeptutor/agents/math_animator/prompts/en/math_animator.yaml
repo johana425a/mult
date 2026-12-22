@@ -5,3 +5,4 @@ status:
   artifacts_one: "Prepared {count} artifact."
   artifacts_many: "Prepared {count} artifacts."
   llm_call_failed: "LLM call failed."
+  unavailable: "This version has no animation renderer. Choose Visualize to get the same idea as a diagram or an interactive page."

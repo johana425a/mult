@@ -20,6 +20,7 @@ import {
   writeStoredCodeBlockTheme,
   writeStoredCodeBlockWrapLongLines,
   writeStoredLanguage,
+  resolveResponseLanguage,
   writeStoredResponseLanguage,
   type ResponseLanguage,
 } from "@/context/app-shell-storage";
@@ -157,6 +158,21 @@ export async function persistUiSettingsPatch(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
+}
+
+/** The reply language the server now uses; it may have followed the interface. */
+export async function fetchReplyLanguage(
+  fetcher: typeof apiFetch = apiFetch,
+): Promise<ResponseLanguage | null> {
+  try {
+    const response = await fetcher(apiUrl("/api/settings/ui"));
+    if (!response.ok) return null;
+    const ui = (await response.json()) as { language?: string; response_language?: string };
+    return resolveResponseLanguage(ui.response_language, ui.language);
+  } catch {
+    // The preference is saved. Only this page's copy waits for the next load.
+    return null;
+  }
 }
 
 export type SystemStatus = {
@@ -928,11 +944,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // change depend on applying unrelated provider credentials or model drafts.
   // Serialize writes so rapid selections cannot arrive at the server backwards.
   const uiSaveQueue = useRef<Promise<void>>(Promise.resolve());
-  const saveUiPreference = useCallback((patch: Partial<UiSettings>) => {
+  const saveUiPreference = useCallback((change: Partial<UiSettings>) => {
     const save = uiSaveQueue.current.then(async () => {
-      await applyExtensionPayload("ui", patch);
+      await applyExtensionPayload("ui", change);
+      const patch = { ...change };
       if (patch.theme !== undefined) { setTheme(patch.theme); applyThemePreference(patch.theme); }
       if (patch.language !== undefined) { setLanguage(patch.language); writeStoredLanguage(patch.language); }
+      if (change.language !== undefined && change.response_language === undefined) {
+        const followed = await fetchReplyLanguage();
+        if (followed) patch.response_language = followed;
+      }
       if (patch.response_language !== undefined) { setResponseLanguage(patch.response_language); writeStoredResponseLanguage(patch.response_language); }
       if (patch.code_block_theme !== undefined) writeStoredCodeBlockTheme(normalizeCodeBlockTheme(patch.code_block_theme));
       if (patch.code_block_show_line_numbers !== undefined) writeStoredCodeBlockShowLineNumbers(patch.code_block_show_line_numbers);

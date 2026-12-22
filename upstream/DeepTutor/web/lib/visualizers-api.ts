@@ -12,6 +12,8 @@ export interface VisualizerCatalogItem {
   origin: "core" | "bundled" | "user";
   installed: boolean;
   enabled: boolean;
+  /** False when this build lacks what the type needs to render. */
+  available?: boolean;
   uninstallable: boolean;
   agentic: boolean;
 }

@@ -25,6 +25,9 @@ UiLanguage = Literal["en", "zh", "fr", "de", "uk", "pl"]
 # Saved user choices continue to override it in resolve_languages().
 DEFAULT_INTERFACE_LANGUAGE = "zh" if os.environ.get("DEEPSTEAM_DEFAULT_LANGUAGE") == "zh" else "en"
 
+# Set while the stored reply language was written by the program, not picked.
+REPLY_LANGUAGE_IS_DEFAULT = "response_language_is_default"
+
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
     # DeepSteam defaults to warm dark; explicit saved choices remain intact.
     "theme": "dark",
@@ -66,7 +69,16 @@ def _settings_lock(path: Path) -> threading.Lock:
     multi-user deployment each account has its own ``interface.json``; making
     them contend would serialise unrelated users' preference writes.
     """
-    key = str(path.resolve() if path.is_absolute() else path)
+    # Resolve the directory only: resolving the file can open it on Windows
+    # before its lock is acquired, preventing another writer from replacing it.
+    key = os.path.normcase(str(path.parent.resolve() / path.name))
+    # Windows may return an extended path while a directory is being created.
+    # Both spellings must identify the same lock.
+    if os.name == "nt":
+        if key.startswith("\\\\?\\unc\\"):
+            key = "\\\\" + key[8:]
+        elif key.startswith("\\\\?\\"):
+            key = key[4:]
     with _LOCKS_GUARD:
         lock = _LOCKS.get(key)
         if lock is None:
@@ -267,6 +279,25 @@ def atomic_update(
         return payload
 
 
+def merge_ui_fields(stored: Mapping[str, Any], updates: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply changed fields, letting an unpicked reply language follow the interface.
+
+    A first run writes the system language as the reply language. That is a
+    default, not a choice: someone who then switched the interface to Chinese
+    kept getting answers in the old language. ``REPLY_LANGUAGE_IS_DEFAULT``
+    marks such a value; picking a reply language removes the mark for good.
+    """
+    merged = {**stored, **updates}
+    if REPLY_LANGUAGE_IS_DEFAULT in updates:
+        return merged
+    if "response_language" in updates:
+        merged.pop(REPLY_LANGUAGE_IS_DEFAULT, None)
+    elif "language" in updates and merged.pop(REPLY_LANGUAGE_IS_DEFAULT, False):
+        # Without a value of its own the field inherits (resolve_languages).
+        merged.pop("response_language", None)
+    return merged
+
+
 def update_ui_settings(patch: Mapping[str, Any]) -> dict[str, Any]:
     """Merge ``patch`` into the stored settings, leaving every other field intact.
 
@@ -280,12 +311,9 @@ def update_ui_settings(patch: Mapping[str, Any]) -> dict[str, Any]:
     Returns the mapping now on disk.
     """
     updates = dict(patch)
-
-    def _mutate(stored: dict[str, Any]) -> dict[str, Any]:
-        stored.update(updates)
-        return stored
-
-    return atomic_update(_interface_settings_file(), _mutate)
+    return atomic_update(
+        _interface_settings_file(), lambda stored: merge_ui_fields(stored, updates)
+    )
 
 
 def replace_ui_settings(settings: Mapping[str, Any]) -> dict[str, Any]:

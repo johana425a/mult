@@ -40,6 +40,8 @@ import hashlib
 import logging
 from typing import Any
 
+from deeptutor.core.assessment import RESULT_MARKS, result_of
+
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("overview", "list", "organize", "unfile", "bookmark", "record")
@@ -103,7 +105,7 @@ def _coerce_ids(raw: Any) -> tuple[list[int], list[str]]:
 
 
 def _render_entry(entry: dict[str, Any]) -> str:
-    mark = "✓" if entry.get("is_correct") else "✗"
+    mark = RESULT_MARKS[result_of(entry)]
     star = " ★" if entry.get("bookmarked") else ""
     line = f"- [{entry.get('id')}] {mark}{star} {_truncate(entry.get('question', ''), MAX_QUESTION_PREVIEW)}"
     given = _truncate(entry.get("user_answer", ""), MAX_ANSWER_PREVIEW)
