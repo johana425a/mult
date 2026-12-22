@@ -74,7 +74,11 @@ class ReviewDraftTests(unittest.TestCase):
         self.assertEqual(lesson['classroom_id'], 'retained_draft')
         self.assertEqual(lesson['classroom_url'], 'http://127.0.0.1:3793/classroom/retained_draft')
         self.assertIsNone(lesson['tts_coverage'])
-        self.assertIn('verification pending', lesson['progress'])
+        # The learner is told the source check failed, that only a review
+        # draft was kept, and that it is not a finished classroom.
+        self.assertIn('failed source verification', lesson['progress'])
+        self.assertIn('review draft', lesson['progress'])
+        self.assertIn('not a completed classroom', lesson['warning'])
         self.assertIn('SOURCE_FIDELITY_REVIEW_REQUIRED', lesson['error'])
         exported = self.client.get('/api/export-records').json()
         self.assertEqual(exported['lessons'][0]['review_required'], 1)
