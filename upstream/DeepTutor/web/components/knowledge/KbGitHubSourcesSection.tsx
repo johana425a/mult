@@ -166,7 +166,7 @@ export default function KbGitHubSourcesSection({
 
       {/* Add form */}
       {showForm && (
-        <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+        <div data-anim="fold" className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField label={t("Repo (owner/name)")}>
               <input

@@ -466,7 +466,7 @@ export default function ToolsSettingsPage() {
                           </div>
                         </div>
                         {isOpen && (
-                          <div className="space-y-4 border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-4 text-[12.5px] leading-relaxed">
+                          <div data-anim="fold" className="space-y-4 border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-4 text-[12.5px] leading-relaxed">
                             {hints.when_to_use && (
                               <Field
                                 label={t("When to use")}
@@ -560,7 +560,7 @@ function ToolToggle({
       } ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
     >
       <span
-        className={`inline-block h-[12px] w-[12px] transform rounded-full bg-white shadow transition-transform ${
+        className={`inline-block h-[12px] w-[12px] transform rounded-full bg-white shadow ds-switch-thumb ${
           checked ? "translate-x-[16px]" : "translate-x-[2px]"
         }`}
       />

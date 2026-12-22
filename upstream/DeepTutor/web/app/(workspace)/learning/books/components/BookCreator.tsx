@@ -296,7 +296,10 @@ export default function BookCreator({
 
                 <div className="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
                   {t('Depth')}
-                  <div className="inline-flex overflow-hidden rounded-md border border-[var(--border)] text-[11px]">
+                  <div
+                    data-slide="fill"
+                    className="inline-flex overflow-hidden rounded-md border border-[var(--border)] text-[11px] [--slide-bg:color-mix(in_srgb,var(--primary)_12%,transparent)] [--slide-radius:0px]"
+                  >
                     {DEPTH_OPTIONS.map(option => (
                       <Tooltip key={option.value} label={t(option.hint)}>
                         <button

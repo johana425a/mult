@@ -431,7 +431,7 @@ export const PartnerComposer = memo(function PartnerComposer({
       />
 
       {slashOpen && (
-        <div className="absolute bottom-full left-0 z-20 mb-2 w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg">
+        <div data-anim="pop" className="absolute bottom-full left-0 z-20 mb-2 w-full max-w-sm overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg">
           {slashMatches.map((command, index) => (
             <button
               key={command.command}
@@ -579,7 +579,7 @@ export const PartnerComposer = memo(function PartnerComposer({
               <Info className="h-4 w-4" strokeWidth={1.9} />
             </button>
             {showHelp && (
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)] shadow-lg">
+              <div data-anim="pop" className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)] shadow-lg">
                 <p className="mb-1 font-medium text-[var(--foreground)]">
                   {t("Tips")}
                 </p>

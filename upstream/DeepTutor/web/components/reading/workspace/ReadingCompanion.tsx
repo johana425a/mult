@@ -366,7 +366,7 @@ export function ReadingCompanion({
   );
 
   return (
-    <aside className="absolute inset-y-0 right-0 z-30 flex w-[min(420px,100%)] min-h-0 min-w-0 flex-col bg-[var(--card)] shadow-[-18px_0_42px_rgba(0,0,0,.12)] dark:bg-[var(--background)] xl:static xl:w-auto xl:shadow-none">
+    <aside data-anim="drawer" className="absolute inset-y-0 right-0 z-30 flex w-[min(420px,100%)] min-h-0 min-w-0 flex-col bg-[var(--card)] shadow-[-18px_0_42px_rgba(0,0,0,.12)] dark:bg-[var(--background)] xl:static xl:w-auto xl:shadow-none">
       {/* No header of its own: the workspace bar above already names this
           column, and its actions live there (new conversation, quiz) or in
           the workspace ⋯ (save, export, link). The question list is the one

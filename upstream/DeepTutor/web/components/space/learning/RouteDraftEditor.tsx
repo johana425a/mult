@@ -114,6 +114,7 @@ export function RouteDraftEditor({
       )}
       {showDescription && (
         <label
+          data-anim="fold"
           className={`${compact ? "" : "mt-5"} block text-xs font-medium text-[var(--foreground)]`}
         >
           {t("Map description")}

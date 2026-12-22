@@ -322,7 +322,7 @@ function ConnectionRow({
   );
 
   return (
-    <div className={first ? "" : "border-t border-[var(--border)]/50"}>
+    <div data-anim="fold" className={first ? "" : "border-t border-[var(--border)]/50"}>
       <div className="flex items-start gap-3 py-3.5">
         <ProviderIcon
           provider={connection.provider}
@@ -397,7 +397,7 @@ function ConnectionRow({
       </div>
 
       {confirmingDelete && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--muted)]/25 px-4 py-3">
+        <div data-anim="fold" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--muted)]/25 px-4 py-3">
           <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
             {linked.length > 0
               ? t(
@@ -425,7 +425,7 @@ function ConnectionRow({
       )}
 
       {editing && (
-        <div className="grid gap-3 border-t border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4 sm:grid-cols-2">
+        <div data-anim="fold" className="grid gap-3 border-t border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4 sm:grid-cols-2">
           <div>
             <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">
               {t("Name")}
@@ -565,7 +565,7 @@ function AddConnectionPanel({
   const canSubmit = Boolean(provider) && selected.size > 0;
 
   return (
-    <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4">
+    <div data-anim="fold" className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">

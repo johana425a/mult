@@ -106,7 +106,7 @@ export function RuntimeHealthCard({
       ) : null}
 
       {status && showDetails ? (
-        <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-border pt-4 md:grid-cols-4">
+        <dl data-anim="fold" className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-border pt-4 md:grid-cols-4">
           <Metric label={t("Workers")} value={String(status.workerCount)} />
           <Metric
             label={t("Coordination")}

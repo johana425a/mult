@@ -40,7 +40,7 @@ function PlaybackToggle({
         aria-label={label}
       >
         <span
-          className={`inline-block h-4 w-4 transform rounded-full bg-[var(--background)] shadow-sm transition-transform ${
+          className={`inline-block h-4 w-4 transform rounded-full bg-[var(--background)] shadow-sm ds-switch-thumb ${
             value ? "translate-x-4" : "translate-x-0.5"
           }`}
         />

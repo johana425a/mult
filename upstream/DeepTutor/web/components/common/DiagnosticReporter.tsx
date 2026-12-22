@@ -278,6 +278,7 @@ export default function DiagnosticReporter() {
       </button>
       {open ? (
         <div
+          data-anim="pop"
           data-diagnostic-ignore
           className="fixed bottom-16 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 shadow-2xl"
         >

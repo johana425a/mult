@@ -331,7 +331,7 @@ export function HarnessWorkspaceAgent() {
           <h2 className="mb-3 text-sm font-semibold">{standaloneCopy("Folder workspaces")}</h2>
           {canPickWorkspaceDirectory() && <button className={`${primary} w-full justify-center`} disabled={Boolean(busy) || running} onClick={() => void openFolder()}>{busy === 'open-folder' ? <Loader2 className="animate-spin" size={14} /> : <FolderOpen size={14} />}{standaloneCopy("Open folder")}</button>}
           <button className={`${secondary} mt-2`} disabled={Boolean(busy) || running} onClick={() => canPickWorkspaceDirectory() ? void chooseFolder() : setCreating(true)}><Plus size={14} />{standaloneCopy("Create from a folder")}</button>
-          {creating && <form onSubmit={create} className="mt-4 space-y-3">
+          {creating && <form data-anim="fold" onSubmit={create} className="mt-4 space-y-3">
             <label className="block text-xs">{standaloneCopy("Workspace name")}<input className={`${input} mt-1`} value={name} onChange={event => setName(event.target.value)} maxLength={100} /></label>
             <label className="block text-xs">{standaloneCopy("Existing folder path")}<input required className={`${input} mt-1 font-mono text-xs`} value={path} onChange={event => setPath(event.target.value)} placeholder={standaloneCopy("Enter the full local folder path")} /></label>
             {canPickWorkspaceDirectory() && <button type="button" className="text-xs underline" disabled={Boolean(busy)} onClick={() => void chooseFolder()}>{standaloneCopy("Choose another folder")}</button>}

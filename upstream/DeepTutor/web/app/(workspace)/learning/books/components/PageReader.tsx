@@ -690,7 +690,7 @@ export default function PageReader({
                   {t("Insert block")}
                 </button>
                 {showInsertMenu && (
-                  <div className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
+                  <div data-anim="pop" className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
                     {INSERTABLE_TYPES.map((blockType) => (
                       <button
                         key={blockType}

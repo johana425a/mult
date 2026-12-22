@@ -181,6 +181,7 @@ export default function MathAnimatorViewer({
 
       {fullscreenUrl ? (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-6"
           onClick={() => setFullscreenUrl(null)}
         >

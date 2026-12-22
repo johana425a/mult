@@ -169,6 +169,7 @@ export default function PersonaSelector({
 
       {open && (
         <div
+          data-anim="pop"
           className={
             embedded
               ? "w-full"

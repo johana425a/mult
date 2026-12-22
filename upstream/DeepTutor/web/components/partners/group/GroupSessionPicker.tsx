@@ -100,7 +100,7 @@ export default function GroupSessionPicker({
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-40 mt-1.5 w-[290px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-xl">
+        <div data-anim="pop" className="absolute right-0 z-40 mt-1.5 w-[290px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-xl">
           <button
             type="button"
             onClick={() => {

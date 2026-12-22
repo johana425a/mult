@@ -476,7 +476,7 @@ export default function SpineEditor({
                   />
                 </button>
                 {typesOpen && (
-                  <div className="dt-detail-in absolute bottom-full right-0 z-40 mb-1.5 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
+                  <div data-anim="pop" className="absolute bottom-full right-0 z-40 mb-1.5 w-64 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
                     <p className="px-1.5 pb-1.5 text-[11px] leading-snug text-[var(--muted-foreground)]">
                       {t(
                         "Kinds of content the chapters may contain. Each one is a separate model call per chapter.",

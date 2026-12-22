@@ -1013,7 +1013,7 @@ export function EducationStudio() {
           </ConfirmDialog>
           {materials.length ? (
             materials.map(item => (
-              <article key={item.id} className={`${panelClass} p-4`}>
+              <article data-anim="fold" key={item.id} className={`${panelClass} p-4`}>
                 <div className="flex items-start gap-3">
                   <input type="checkbox" className="mt-1.5 shrink-0" aria-label={`Select material: ${item.title}`}
                     checked={selectedMaterialIds.has(item.id)} disabled={Boolean(busy)}
