@@ -22,9 +22,9 @@ WEB_SOURCE = ROOT / "upstream" / "DeepTutor" / "web"
 MANIFEST = ROOT / "runtime" / "native-frontend.json"
 
 
-# Copied from node_modules by scripts/copy-pdfjs-assets.mjs inside every build
+# Copied from node_modules by scripts/copy-*-assets.mjs inside every build
 # (git-ignored); counting it made a first build on a clean checkout fail.
-GENERATED_DIRS = {Path("public") / "pdfjs"}
+GENERATED_DIRS = {Path("public") / "pdfjs", Path("public") / "figure-kit"}
 
 
 def source_fingerprint():

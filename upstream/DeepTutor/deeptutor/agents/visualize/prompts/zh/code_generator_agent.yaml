@@ -127,8 +127,10 @@ rules_html: |
     放在 `</body>` 前的 `<script>` 里。
   - 页面在沙箱 iframe（null origin）中渲染。只能从这些 CDN 加载库——
     cdn.jsdelivr.net、cdnjs.cloudflare.com、unpkg.com，其它一律被拦截。KaTeX 由
-    宿主自动注入（`$...$` / `$$...$$`）。推荐：Chart.js 做图表，d3 + topojson 做
-    数据可视化 / 地图。
+    宿主自动注入（`$...$` / `$$...$$`）。优先用 Chart.js 4
+    （`cdn.jsdelivr.net/npm/chart.js@4`）做图表、d3 7（`cdn.jsdelivr.net/npm/d3@7`）
+    做数据可视化：这两个库由宿主自带，断网也能用。其它库和地图数据都要联网下载，
+    只有非用不可时才用（地图用 d3 + topojson）。
   - 地理地图：拉取真实拓扑数据，绝不手编坐标。美国各州：
     `cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json`（d3.geoAlbersUsa）。
     世界：`cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json`

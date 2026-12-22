@@ -8,6 +8,7 @@
 2. **図の代わりに、道具の使い方の誤りが出る。** モデルが図を答えの本文に書くと、図は捨てられ、「可視化の道具が呼ばれなかった」という誤りで終わりました。
 3. **少しの違いで図が捨てられる。** `chart.js` という名前、JSON ではなく JavaScript で書いた設定、説明文の付いた SVG、「リセット」という言葉のないページは、受け取られませんでした。
 4. **本の図は一度の失敗で終わる。** 直す手順は「可視化」にだけありました。
+5. **操作できる図が、外のサイトにつながらないと空になる。** 数式も Chart.js も d3 も公開 CDN から読んでいました。つながらない場所では、数式は `$…$` のまま、図は何も言わずに空でした。
 
 ## 決定
 
@@ -17,6 +18,7 @@
 | 返答から図を取り出し、形をそろえる | `deeptutor/agents/visualize/settling.py`（`settled`） |
 | 描く、確かめる、一度直す | `deeptutor/agents/visualize/pipeline.py`（`draw`） |
 | 可視化の一回の会話の終わり方 | `deeptutor/visualizers/loop_capability.py`、`deeptutor/visualizers/tool.py` |
+| 図が使うライブラリ | `web/scripts/copy-figure-assets.mjs`、`web/lib/figure-kit.ts`、`web/lib/iframe-html.ts` |
 | 図だけの答えに付く注記 | `integration/harness_turn.py` |
 
 - Mermaid は、先に書かれたままで描きます。描けないときだけ書き直して、もう一度描きます。描ける図は変えません。書き直すのは、引用符のないラベル、予約された名前、矢印、注釈、色の指定などの書き方だけで、点と線は足しません。
@@ -25,14 +27,17 @@
 - 安全の検査は変えません。スクリプトや外部の読み込みを含む SVG は、これまでどおり断ります。
 - 図が得られないときは、モデルの説明を残し、描けなかったことと次にできることを一文で伝えて終わります。会話は失敗になりません。モデルが何も返さなかったときは、これまでどおり「もう一度」が出ます。
 - 本の図と操作できる図も、同じ手順で描き、一度だけ直します。
+- KaTeX、Chart.js 4、d3 7 は、アプリに入っているものを使います。モデルが CDN の住所を書いても、同じ大きな版ならアプリのものに置き換えます。ほかの版とほかのライブラリは、書かれた住所のままです。図は発信元のない枠で動くので、数式の字体は CSS の中に入れます。
+- ほかの部品を読み込めなかったときは、図の下にそう書き、「もう一度」を出します。
 - 道具を使えないモデルでも、図を本文に書く方法で「可視化」が使えます。
 
 ## 制限
 
 - Mermaid では、`A[a]:文字`、`A[a](b)`、括弧を含むクラス名の三つの形が、まだ描けません。その場合は、これまでどおり、元の文が出ます。
+- 地図のデータと、ほかのライブラリを使う図は、ネットワークが必要です。
 - 図の内容が正しいかどうかは、確かめません。
 - インストール済みのアプリと実際のモデルでは確認していません。
 
 ## 確認
 
-`tests/test_visualization_payloads.py`、`tests/test_harness_turn_journeys.py`、`upstream/DeepTutor/web/tests/mermaid-repair.spec.tsx`
+`tests/test_visualization_payloads.py`、`tests/test_harness_turn_journeys.py`、`upstream/DeepTutor/web/tests/mermaid-repair.spec.tsx`、`upstream/DeepTutor/web/tests/figure-kit.test.ts`、`upstream/DeepTutor/web/tests/figure-missing-library.spec.tsx`

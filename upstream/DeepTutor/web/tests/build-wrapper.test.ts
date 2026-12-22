@@ -30,8 +30,10 @@ test("the build publishes what PDF.js fetches for standalone deployments", () =>
     string,
     string
   >;
-  assert.equal(scripts.predev, "node ./scripts/copy-pdfjs-assets.mjs");
-  assert.equal(scripts["predev:turbo"], "node ./scripts/copy-pdfjs-assets.mjs");
+  const copies =
+    "node ./scripts/copy-pdfjs-assets.mjs && node ./scripts/copy-figure-assets.mjs";
+  assert.equal(scripts.predev, copies);
+  assert.equal(scripts["predev:turbo"], copies);
 
   const result = spawnSync(
     process.execPath,
