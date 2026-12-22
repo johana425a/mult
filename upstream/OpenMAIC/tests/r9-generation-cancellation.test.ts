@@ -138,6 +138,13 @@ describe('generation lifecycle ownership', () => {
   });
 });
 
+/** Handlers the transpiled preview page hands back through __capture. */
+interface CapturedPreview {
+  startGeneration: () => Promise<void>;
+  goBackToHome: () => void;
+  agentRevealResolveRef: { current: unknown };
+}
+
 /** Execute the actual preview flow with deterministic local dependencies. */
 function previewFixture(
   options: { agentMode?: string; previewPhase?: string; save?: () => Promise<boolean> } = {},
@@ -153,7 +160,7 @@ function previewFixture(
   const contentResult = deferred<{ success: boolean; content: object }>();
   const save = options.save ?? vi.fn(async () => true);
   const stageStore = {
-    stage: null as any,
+    stage: null as { id: string } | null,
     setStage: vi.fn((stage) => {
       stageStore.stage = stage;
     }),
@@ -174,20 +181,21 @@ function previewFixture(
   const settingsHook = Object.assign(() => false, { getState: () => settings });
   const router = { push: vi.fn() };
   let stateIndex = 0;
-  let capture: any;
+  // Set by the transpiled page through globalThis.__capture during runInNewContext.
+  let capture!: CapturedPreview;
   const effects: Array<() => unknown> = [];
   const lifecycle = {
     assertGenerationRunCurrent,
     finishGenerationWhenSaved,
     waitForGenerationChoice,
   };
-  const modules: Record<string, any> = {
+  const modules: Record<string, unknown> = {
     react: {
-      useState: (initial: any) => [
+      useState: (initial: unknown) => [
         stateIndex++ === 0 ? session : stateIndex === 2 ? true : initial,
         vi.fn(),
       ],
-      useRef: (current: any) => ({ current }),
+      useRef: (current: unknown) => ({ current }),
       useEffect: (effect: () => unknown) => effects.push(effect),
     },
     'next/navigation': { useRouter: () => router },
@@ -213,7 +221,9 @@ function previewFixture(
       fetchSceneContent: vi.fn(() => contentResult.promise),
       fetchSceneActions: vi.fn(async () => ({ success: true, scene: { id: 'scene-1', order: 1 } })),
     },
-    '@openmaic/generation/browser': { isAbortError: (error: any) => error?.name === 'AbortError' },
+    '@openmaic/generation/browser': {
+      isAbortError: (error: unknown) => (error as { name?: unknown } | null)?.name === 'AbortError',
+    },
     '@/lib/media/video-manifest': { buildVideoManifestFromOutlines: () => [] },
     '@/lib/logger': {
       createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -242,7 +252,7 @@ function previewFixture(
   const context = {
     exports: {},
     require: (name: string) => modules[name] ?? {},
-    __capture: (value: any) => {
+    __capture: (value: CapturedPreview) => {
       capture = value;
     },
     AbortController,

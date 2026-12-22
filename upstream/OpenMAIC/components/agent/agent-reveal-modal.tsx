@@ -49,21 +49,27 @@ export function AgentRevealModal({ agents, open, onClose, onAllRevealed }: Agent
   const [flipsComplete, setFlipsComplete] = useState(false);
   const allRevealedFiredRef = useRef(false);
   const onAllRevealedRef = useRef(onAllRevealed);
-  onAllRevealedRef.current = onAllRevealed;
+  // Keep the latest callback without writing a ref during render. Declared
+  // before the reveal effect so it is current when that effect schedules.
+  useEffect(() => {
+    onAllRevealedRef.current = onAllRevealed;
+  }, [onAllRevealed]);
+
+  // Restart the reveal whenever the modal opens/closes or the roster changes.
+  // The visible counters reset during render (no extra effect pass); the
+  // effect below only owns the timers and the fired-once guard.
+  const [revealFor, setRevealFor] = useState({ open, agents });
+  if (revealFor.open !== open || revealFor.agents !== agents) {
+    setRevealFor({ open, agents });
+    setRevealedCount(0);
+    setFlipsComplete(false);
+  }
 
   const allRevealed = revealedCount >= agents.length && agents.length > 0;
 
   useEffect(() => {
-    if (!open) {
-      setRevealedCount(0);
-      setFlipsComplete(false);
-      allRevealedFiredRef.current = false;
-      return;
-    }
-
-    setRevealedCount(0);
-    setFlipsComplete(false);
     allRevealedFiredRef.current = false;
+    if (!open) return;
     return scheduleAgentReveal(agents.length, setRevealedCount, () => {
       if (!allRevealedFiredRef.current) {
         allRevealedFiredRef.current = true;

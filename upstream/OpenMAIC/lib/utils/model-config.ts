@@ -21,9 +21,15 @@ export function getCurrentModelConfig() {
   const modelInfo = findModelById(providerId, providerConfig?.models, modelId);
   const thinking =
     modelInfo?.capabilities?.thinking ?? getCatalogThinkingCapability(providerId, modelId);
-  const thinkingConfig = supportsConfigurableThinking(thinking)
-    ? normalizeThinkingConfig(thinking, thinkingConfigs[getThinkingConfigKey(providerId, modelId)])
-    : undefined;
+  // DeepSteam r9: send only the learner's explicit reasoning choice. With no
+  // choice the server applies the highest supported setting, bounded by the
+  // resolved model's real output ceiling (an unbounded client default could
+  // exceed it, e.g. a maximum thinking budget above max output tokens).
+  const storedThinking = thinkingConfigs[getThinkingConfigKey(providerId, modelId)];
+  const thinkingConfig =
+    storedThinking && supportsConfigurableThinking(thinking)
+      ? normalizeThinkingConfig(thinking, storedThinking)
+      : undefined;
 
   return {
     providerId,

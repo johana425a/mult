@@ -217,6 +217,13 @@ export async function audioProviderFetch(
   init?: RequestInit,
   policy: AudioProviderFetchPolicy = {},
 ): Promise<Response> {
+  // DeepSteam modification: strict cancellation fences. A caller that already
+  // cancelled never reaches a dispatcher or transport, and a transport that
+  // ignores the signal cannot hand back a late result or an unrelated late
+  // failure: both settle with the signal's own reason, so a native timeout
+  // reason stays distinct from a caller cancel.
+  const signal = init?.signal ?? undefined;
+  signal?.throwIfAborted();
   const allowLocalNetworks = resolveAllowLocalNetworks(policy.allowLocalNetworks);
   assertIpLiteralHostAllowed(input, allowLocalNetworks);
   const dispatcher = dispatcherFor(allowLocalNetworks, policy);
@@ -230,14 +237,17 @@ export async function audioProviderFetch(
     // dispatcher and the caller's `redirect: 'error'`; never hand it to the
     // per-hop loop, which would follow the redirect.
     if (policy.rejectRedirects) {
-      return await undiciTransport(input, {
-        ...(normalizedInit ?? {}),
-        redirect: 'error',
-        dispatcher,
-      } as RequestInit);
+      return fenceLateResult(
+        await undiciTransport(input, {
+          ...(normalizedInit ?? {}),
+          redirect: 'error',
+          dispatcher,
+        } as RequestInit),
+        signal,
+      );
     }
     const hopAllowLocalNetworks = policy.redirectAllowLocalNetworks ?? allowLocalNetworks;
-    return await fetchWithRedirectValidation(input, normalizedInit, {
+    const response = await fetchWithRedirectValidation(input, normalizedInit, {
       fetchImpl: undiciTransport,
       dispatcher,
       allowLocalNetworks,
@@ -249,7 +259,11 @@ export async function audioProviderFetch(
         : {}),
       ...(policy.requireHttps ? { requireHttps: true } : {}),
     });
+    return fenceLateResult(response, signal);
   } catch (error) {
+    // Whatever the transport reported after the signal fired (a late network
+    // error, a generic AbortError), the signal's reason is the real outcome.
+    if (signal?.aborted) throw signal.reason;
     // Undici reports a connect-time lookup refusal as `TypeError: fetch failed`
     // with the guard error as `cause`; surface the typed refusal so routes can
     // answer 403 (the same mapping `/api/proxy-media` uses) instead of an
@@ -260,13 +274,42 @@ export async function audioProviderFetch(
   }
 }
 
+/**
+ * Drop a response that arrived after its signal fired: release the unread body
+ * and settle with the signal's reason instead of publishing a stale result.
+ */
+function fenceLateResult(response: Response, signal: AbortSignal | undefined): Response {
+  if (!signal?.aborted) return response;
+  void response.body?.cancel().catch(() => undefined);
+  throw signal.reason;
+}
+
 export { isRejectedRedirectError } from '@/lib/utils/rejected-redirect';
 
-/** Bind {@link audioProviderFetch} to one policy (e.g. for the AI SDK). */
+/**
+ * Bind {@link audioProviderFetch} to one policy (e.g. for the AI SDK).
+ *
+ * `signal` is the caller's own lifetime (e.g. the API request). It is combined
+ * with any per-request signal the SDK passes, never replacing either: the SDK
+ * keeps its own retry/timeout lifecycle and the caller's cancel still stops
+ * every request the SDK issues through this transport.
+ */
 export function createAudioProviderFetch(
   policy: AudioProviderFetchPolicy = {},
+  signal?: AbortSignal,
 ): AudioProviderFetch {
-  return (input, init) => audioProviderFetch(input, init, policy);
+  return (input, init) => {
+    const requestSignal = init?.signal ?? undefined;
+    const combined =
+      signal && requestSignal
+        ? AbortSignal.any([requestSignal, signal])
+        : (signal ?? requestSignal);
+    return audioProviderFetch(
+      input,
+      combined === requestSignal ? init : { ...(init ?? {}), signal: combined },
+      policy,
+    );
+  };
 }
 
 /**

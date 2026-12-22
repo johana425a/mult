@@ -75,9 +75,9 @@ it("hides reference answers, waits for the server, and only counts saved reviews
   fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
   await screen.findByText("Reference explanation");
   expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "B", undefined);
-  fireEvent.click(screen.getByRole("button", { name: "Mastered · Next question" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remembered · Next question" }));
   expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Mastered · Next question" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Remembered · Next question" })).toBeDisabled();
   await act(async () =>
     finish({ due_at: 200000, is_mistake: true, correct: true, rating: "good" }),
   );
@@ -94,10 +94,10 @@ it("keeps a failed save retryable with the same submission ID", async () => {
   render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("radio", { name: "B Atlantic" }));
   fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Mastered · Next question" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remembered · Next question" }));
   await screen.findByText("This step didn't finish this time. Try once more.");
   expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Mastered · Next question" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remembered · Next question" }));
   await screen.findByText("Practice complete");
   expect(vi.mocked(api.savePracticeReview).mock.calls[0]).toEqual(
     vi.mocked(api.savePracticeReview).mock.calls[1],
@@ -110,7 +110,7 @@ it("does not allow a success rating when the server marked the answer wrong", as
   fireEvent.click(await screen.findByRole("radio", { name: "A Pacific" }));
   fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
   await screen.findByText("Needs another try");
-  expect(screen.queryByRole("button", { name: "Mastered · Next question" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remembered · Next question" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Practice again" })).not.toBeDisabled();
 });
 
@@ -121,7 +121,7 @@ it("requires reloading a stale question instead of retrying its old version", as
   render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("radio", { name: "B Atlantic" }));
   fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Mastered · Next question" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remembered · Next question" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reload question" }));
   await waitFor(() => expect(api.getPracticeQuestion).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Reference explanation")).not.toBeInTheDocument();
@@ -137,7 +137,7 @@ it("keeps forgotten questions in the round and removes only mastered questions",
   await waitFor(() => expect(api.getPracticeQuestion).toHaveBeenCalledTimes(2));
   expect(screen.getByText("1 remaining")).toBeInTheDocument();
   expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "I have mastered this" }));
+  fireEvent.click(await screen.findByRole("button", { name: "I already remember this" }));
   expect(await screen.findByText("Practice complete")).toBeInTheDocument();
   expect(api.savePracticeReview).toHaveBeenLastCalledWith(8, expect.objectContaining({ self_report: true, rating: "good" }), "source-a");
   expect(screen.getByText("0 remaining")).toBeInTheDocument();
@@ -145,9 +145,9 @@ it("keeps forgotten questions in the round and removes only mastered questions",
 
 it("loads and saves equal question IDs in their own workspaces", async () => {
   render(<PracticeSession questions={[{ id: 8, content_workspace_id: "" }, { id: 8, content_workspace_id: "other" }]} onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "I have mastered this" }));
+  fireEvent.click(await screen.findByRole("button", { name: "I already remember this" }));
   await waitFor(() => expect(api.getPracticeQuestion).toHaveBeenLastCalledWith(8, "other"));
-  fireEvent.click(await screen.findByRole("button", { name: "I have mastered this" }));
+  fireEvent.click(await screen.findByRole("button", { name: "I already remember this" }));
   await screen.findByText("Practice complete");
   expect(vi.mocked(api.savePracticeReview).mock.calls.map(call => call[2])).toEqual(["", "other"]);
 });

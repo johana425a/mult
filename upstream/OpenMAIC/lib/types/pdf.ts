@@ -3,6 +3,8 @@
  * Extended to support advanced features from providers like MinerU
  */
 
+import type { ClassroomImageSource, SourceDocumentLocator } from './generation';
+
 /**
  * Parsed PDF content with text and images
  */
@@ -12,6 +14,13 @@ export interface ParsedPdfContent {
 
   /** Array of images as base64 data URLs */
   images: string[];
+
+  /**
+   * DeepSteam: provenance of each entry in `images` (same order, one-based
+   * image_index), as reported by the document reader. Present only when every
+   * image carries a real source location.
+   */
+  image_sources?: ClassroomImageSource[];
 
   /** Extracted tables (MinerU feature) */
   tables?: Array<{
@@ -59,6 +68,13 @@ export interface ParsedPdfContent {
        * hit names the image's pool asset instead of materializing its bytes.
        */
       assetId?: string;
+      /** DeepSteam: reader asset id of the original figure or page image. */
+      originalId?: string;
+      /** DeepSteam: SHA-256 of the original document that contains this image. */
+      sourceDocumentId?: string;
+      sourceDocumentName?: string;
+      /** DeepSteam: real page/slide/paragraph location in the original. */
+      sourceLocator?: SourceDocumentLocator;
     }>;
     [key: string]: unknown;
   };

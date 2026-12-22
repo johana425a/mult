@@ -298,6 +298,7 @@ export async function POST(req: NextRequest) {
       modelInfo,
       modelString,
       thinkingConfig,
+      thinkingIsDefault,
       resolvedModel,
     } = await resolveModelFromRequest(req, body, 'scene-outlines-stream');
     resolvedModelString = modelString;
@@ -324,7 +325,7 @@ export async function POST(req: NextRequest) {
         : '';
 
     // Detect vision capability
-    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig };
+    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig, thinkingIsDefault };
     const hasVision = hasVerifiedClassroomImageInput(imageInputModel);
 
     // Build prompt (same logic as generateSceneOutlinesFromRequirements)

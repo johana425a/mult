@@ -14367,7 +14367,9 @@ export interface components {
         | "immersive_reading"
         | "book"
         | "partner_chat"
-        | "import";
+        | "import"
+        | "practice_review"
+        | "classroom";
       /**
        * Turn Id
        * @default
@@ -16745,7 +16747,9 @@ export interface components {
         | "immersive_reading"
         | "book"
         | "partner_chat"
-        | "import";
+        | "import"
+        | "practice_review"
+        | "classroom";
       /**
        * Turn Id
        * @default
@@ -31433,6 +31437,8 @@ export interface operations {
               | "book"
               | "partner_chat"
               | "import"
+              | "practice_review"
+              | "classroom"
             )
           | "";
         /** @description Only entries filed under no category — the triage inbox. Ignored when category_id is set. */
