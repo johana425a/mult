@@ -47,9 +47,9 @@ def _leaves_for_study(progress: LearningProgress, message: str, mode: str) -> bo
 def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     """Read the path, taking the step past a finished sitting the learner asks for.
 
-    A finished module opens the next one, or asks once more about itself when
-    it was the last or they want practice; a finished review goes on for as
-    many questions as they want. The
+    A finished module opens the next one, or asks about itself again when it
+    was the last or they want practice or several questions; a finished review
+    goes on. Both ask as many as they want, until they have had enough. The
     cards have buttons for that, but a closed card must not leave the learner
     with no way forward, and the tutor has no tool for it: moving along the
     path belongs to the program (docs/mastery-control-plane.md).
@@ -58,7 +58,11 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     from deeptutor.learning.requests import (
         asks_for_more_questions,
         asks_for_practice,
+        asks_for_the_next_module,
         asks_to_go_on,
+        asks_to_start_studying,
+        asks_to_stop,
+        just_goes_on,
     )
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.storage import LearningStore
@@ -67,14 +71,22 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     progress = store.load(path_id)
     if progress is None:
         return LearningProgress(book_id=path_id)
-    state = build_state(progress, mode=mode)
     more = asks_for_more_questions(message)
-    if state.pending_action == "ack_review" and more:
-        return LearningService(store).ask_extra_questions(path_id, more)
+    if progress.extra_questions and (asks_to_stop(message) or asks_for_the_next_module(message)):
+        progress = LearningService(store).ask_extra_questions(path_id, 0)
+        more = 0
+    left = progress.extra_questions
+    state = build_state(progress, mode=mode)
+    finished = state.pending_action == "ack_review"
+    if finished and just_goes_on(message) and asks_to_go_on(message):
+        # "Start the next module" leaves the review instead.
+        more = more or int(not asks_to_start_studying(message))
+    if more and (left or finished):
+        return LearningService(store).ask_extra_questions(path_id, max(more, left))
     if state.state_id != "module_summary":
         return progress
-    if more and (ROUTE_COMPLETE in state.blockers or asks_for_practice(message)):
-        return LearningService(store).review_module(path_id)[0]
+    if more > 1 or more and (ROUTE_COMPLETE in state.blockers or asks_for_practice(message)):
+        return LearningService(store).review_module(path_id, questions=more)[0]
     if asks_to_go_on(message):
         return LearningService(store).open_next_module(path_id, progress.current_module_id)
     return progress

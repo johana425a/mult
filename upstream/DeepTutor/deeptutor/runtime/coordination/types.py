@@ -47,6 +47,7 @@ class TurnLease:
     session_id: str
     owner_id: str
     fencing_token: int
+    #: On the clock of the coordinator that gave the lease.
     expires_at: float
 
 

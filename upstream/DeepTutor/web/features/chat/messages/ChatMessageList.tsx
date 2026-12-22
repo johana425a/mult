@@ -87,6 +87,7 @@ import {
 } from "@/components/chat/home/AskUserOptions";
 import { MasteryQuestionCard } from "@/components/chat/home/MasteryQuestionCard";
 import { MasteryExplainCard } from "@/components/chat/home/MasteryExplainCard";
+import { lastMessageWithLearningCard } from "@/lib/mastery-explain";
 import {
   collectMasteryGrades,
   collectMasterySkips,
@@ -677,6 +678,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   openMasteryQuestion,
   hostsOpenQuestion = false,
   hasLaterAnswer = false,
+  hasLaterCard = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -705,7 +707,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   researchRequestSnapshot?: MessageRequestSnapshot | null;
   /** Notified when a persisted trace is opened or collapsed. Takes the id so
    *  the list can hand one callback to every row — see ``handleTraceToggle``. */
-  onTraceToggle?: (messageId: number, open: boolean) => void;
+  onTraceToggle?: (messageId: number, open: boolean) => void | Promise<void>;
   onConfirmOutline?: (
     outline: Array<{ title: string; overview: string }>,
     topic: string,
@@ -755,6 +757,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hostsOpenQuestion?: boolean;
   /** A later answer follows this message. */
   hasLaterAnswer?: boolean;
+  /** The course posed its next card further down. */
+  hasLaterCard?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1271,6 +1275,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   pointId={block.segment.data.pointId}
                   options={block.segment.data.options}
                   submitted={submittedExplains.has(block.key)}
+                  replaced={hasLaterCard}
                   onSubmit={(text) =>
                     submitExplain(
                       block.key,
@@ -2338,13 +2343,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   // outright: every message in the conversation re-rendered on every streamed
   // delta of the turn at the bottom.
   const handleTraceToggle = useCallback(
-    (messageId: number, open: boolean) => {
-      if (open) {
-        void onLoadMessageTrace?.(messageId);
-      } else {
-        onReleaseMessageTrace?.(messageId);
-      }
-    },
+    (messageId: number, open: boolean) =>
+      open ? onLoadMessageTrace?.(messageId) : onReleaseMessageTrace?.(messageId),
     [onLoadMessageTrace, onReleaseMessageTrace],
   );
 
@@ -2397,6 +2397,10 @@ export const ChatMessageList = memo(function ChatMessageList({
         ? lastMessagePosing(visibleMessages, openMasteryQuestion.questionId)
         : -1,
     [openMasteryQuestion, visibleMessages],
+  );
+  const lastCardIndex = useMemo(
+    () => lastMessageWithLearningCard(visibleMessages),
+    [visibleMessages],
   );
 
   const outlineStatusByIndex = useMemo(() => {
@@ -2614,7 +2618,9 @@ export const ChatMessageList = memo(function ChatMessageList({
           isLastAssistant &&
           Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
           (showActions || terminalErrorRetryable);
+        // One way to ask again is enough: both buttons look the same.
         const showResend =
+          !showRegenerate &&
           !isStreaming &&
           isLastAssistant &&
           canResendLastTurn &&
@@ -2659,6 +2665,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 openMasteryQuestion={openMasteryQuestion}
                 hostsOpenQuestion={i === openQuestionIndex}
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
+                hasLaterCard={i < lastCardIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
@@ -2680,7 +2687,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               if (stopped) return (
                 <StoppedLine
                   language={language}
-                  onRegenerate={emptyResponse && !isStreaming && isLastAssistant &&
+                  // Without text there is no action row under the reply to offer it.
+                  onRegenerate={!showActions && !isStreaming && isLastAssistant &&
                     pairedUserMessage && isChatQuestion(pairedUserMessage)
                     ? () => onRegenerateMessage()
                     : undefined}

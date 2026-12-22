@@ -673,7 +673,7 @@ class MasteryLoopCapability:
                 "quiz, or micro drill first."
             )
         message = _learner_message(context)
-        wants_question = asks_for_question(message)
+        wants_question = asks_for_question(message) or asks_for_another_question(message)
         if (
             (asks_for_explanation(message) or wants_question)
             and _explains_next(context)
@@ -797,7 +797,7 @@ class MasteryLoopCapability:
                 "question with mastery_quiz so the learner has a card to answer."
             )
         if (
-            (wants_question or goes_on or asks_for_another_question(message))
+            (wants_question or goes_on)
             and _poses_next(context)
             and not state.get("card_posted")
             and not state.get("quiz_requested")

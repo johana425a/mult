@@ -54,6 +54,7 @@ _ACTIONS = {
         "This module is finished and its summary is shown above the conversation. Say "
         "briefly what the learner can do now. The next module opens when they press the "
         "button on the summary or simply write that they want to continue; tell them so. "
+        "Writing how many more questions they want practises this module instead. "
         "Pose no question this turn."
     ),
     "ack_review": (

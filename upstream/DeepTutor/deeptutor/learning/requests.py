@@ -33,14 +33,16 @@ _EXPLANATION_RE = re.compile(
 _QUESTION_RE = re.compile(
     r"出题|考我|考考我|测我|测测我|考一[遍次下]|(?:下|换)一?[道个]?题|换一道"
     r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做|练(?![了过完]))[^这那该错第]{0,12}?"
-    r"(?:选择题|判断题|测验|小测|[一两二三四五六七八九十几\d]\s*[道个]?题|[一两二三四五六七八九十几]道)"
+    r"(?:选择题|判断题|测验|小测|[一两二三四五六七八九十几\d]\s*[道个]?题"
+    r"|[一两二三四五六七八九十几\d]\s*道(?![理德路]))"
     r"|\bquiz\s+me\b|\btest\s+me\b"
-    r"|\b(?:ask|give|start\s+with|pose)\b.{0,24}?\b(?:question|quiz)\b"
+    r"|(?<!\bi )(?<!\bme )\b(?:ask|give|start\s+with|pose)\b.{0,24}?\b(?:questions?|quiz)\b"
     r"|\banother\s+question\b",
     re.IGNORECASE,
 )
 _ANOTHER_QUESTION_RE = re.compile(
     r"换一?道|换一?个?(?=题|问题|\s*$)|另外?(?:出|来|一?[道个])|别的题|下一[道个]?题"
+    r"|再来(?:[一两二三四五六七八九十几\d]+\s*[个道次])?(?=\s*[吧呗]?\s*$)"
     r"|\b(?:another|a\s+different|a\s+new|the\s+next)\s+(?:question|one)\b",
     re.IGNORECASE,
 )
@@ -53,13 +55,34 @@ _PRACTICE_RE = re.compile(
 _MICRO_DRILL_RE = re.compile(
     r"只补|错点|微练习|\bmastery_micro_drill\b|\bmicro[\s-]?drills?\b", re.IGNORECASE
 )
+_NUMBER = (
+    r"\d{1,2}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一两二三四五六七八九几]"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|few)\b"
+)
 _QUESTION_COUNT_RE = re.compile(
-    r"(?<![第\d])(\d{1,2}|[一两二三四五六七八九十])\s*(?:[道个]|more\b|(?:practice\s+)?questions?\b)?\s*"
-    r"(?:[^\s，,。；;]{0,4}题|(?:more\s+)?(?:\w+\s+)?questions?\b)",
+    rf"(?<![第\d])({_NUMBER})\s*"
+    r"(?:道(?![理德路])|个(?=[吧呗]?(?:\W|$))|[道个]?\s*[^\s，,。；;]{0,4}题"
+    r"|more(?=\W*(?:please\W*)?$)|(?:more\s+)?(?:\w+\s+)?questions?\b)",
     re.IGNORECASE,
 )
-_NUMERALS = {word: value for value, word in enumerate("一二三四五六七八九十", start=1)} | {"两": 2}
+_NUMERALS = (
+    {word: value for value, word in enumerate("一二三四五六七八九", start=1)}
+    | {word: value for value, word in enumerate("one two three four five six seven eight nine ten".split(), start=1)}
+    | {"两": 2, "几": 3, "few": 3}
+)
 _MOST_EXTRA_QUESTIONS = 10
+# Only means questions once nothing else is left to do.
+_MORE_PRACTICE_RE = re.compile(
+    r"(?:继续|接着|多)练(?!了)|来点题"
+    rf"|\bpracti[cs]e\s+(?:(?:a\s+)?(?:{_NUMBER})\s+)?more\b"
+    rf"|(?<!have )(?<!got )(?:{_NUMBER})\s+more(?=\s*(?:questions?)?\s*(?:please)?\s*$)",
+    re.IGNORECASE,
+)
+_STOP_RE = re.compile(
+    r"够了|不(?:想|要)?再?(?:练|做|学|出题?)了|不(?:想|要)再?(?:练|做|学|出题)|停(?![留顿])|到这里|到此|先这样|结束|休息"
+    r"|\b(?:stop|enough|no\s+more|that['’]?s\s+(?:all|it)|take\s+a\s+break|done\s+for)\b",
+    re.IGNORECASE,
+)
 _DRILL_ANSWER_RE = re.compile(r"\bmastery_micro_drill_result\b", re.IGNORECASE)
 # "开始" by itself only counts when it is the whole clause: "开始调整第二章" is
 # still about the outline.
@@ -69,6 +92,9 @@ _START_STUDYING_RE = re.compile(
     r"|\b(?:start|begin)\s+(?:learning|studying|the\s+(?:lessons?|course|first))\b"
     r"|\blet['’]?s\s+(?:start|begin|study|learn)\b(?!\s+(?:by|with)\s+(?:chang|edit|add|remov))",
     re.IGNORECASE,
+)
+_NEXT_MODULE_RE = re.compile(
+    r"下一个?(?:模块|章|节|课|单元)|\bnext\s+(?:module|chapter|lesson|unit)\b", re.IGNORECASE
 )
 _WHEN_OR_WHY_RE = re.compile(r"什么时候|何时|为什么|为何|\b(?:when|why|how)\b", re.IGNORECASE)
 _GO_ON_RE = re.compile(
@@ -125,6 +151,11 @@ def asks_to_start_studying(message: str | None) -> bool:
     return _asks(message, _START_STUDYING_RE, unless=_WHEN_OR_WHY_RE)
 
 
+def asks_for_the_next_module(message: str | None) -> bool:
+    """Whether the learner names the next module as where they want to go."""
+    return _asks(message, _NEXT_MODULE_RE, unless=_WHEN_OR_WHY_RE)
+
+
 def asks_for_practice(message: str | None) -> bool:
     """Whether the learner asks for an ungraded variant of the last question."""
     return not answers_micro_drill(message) and _asks(message, _PRACTICE_RE)
@@ -136,13 +167,21 @@ def asks_for_more_questions(message: str | None) -> int:
         asks_for_question(message)
         or asks_for_another_question(message)
         or asks_for_practice(message)
+        or _asks(message, _MORE_PRACTICE_RE)
     ):
         return 0
     count = _QUESTION_COUNT_RE.search(_QUOTED_RE.sub(" ", str(message or "")))
     if count is None:
         return 1
-    said = count.group(1)
+    said = count.group(1).lower()
+    if "十" in said:
+        return _MOST_EXTRA_QUESTIONS
     return min(max(_NUMERALS.get(said) or int(said), 1), _MOST_EXTRA_QUESTIONS)
+
+
+def asks_to_stop(message: str | None) -> bool:
+    """Whether the learner has had enough of the extra questions they asked for."""
+    return _asks(message, _STOP_RE)
 
 
 def asks_for_micro_drill(message: str | None) -> bool:
@@ -180,7 +219,9 @@ __all__ = [
     "asks_for_more_questions",
     "asks_for_practice",
     "asks_for_question",
+    "asks_for_the_next_module",
     "asks_to_go_on",
     "asks_to_start_studying",
+    "asks_to_stop",
     "just_goes_on",
 ]
