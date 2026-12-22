@@ -15,9 +15,12 @@ import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import type { Block, QuizAttempt } from "@/lib/book-types";
 import {
   isChoiceQuizQuestion,
+  isConceptQuizQuestion,
   normalizeQuizQuestionType,
   resolveChoiceAnswerKey,
+  resolveConceptAnswer,
 } from "@/lib/quiz-question-type";
+import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
 
 export interface QuizAttemptArgs {
   questionId?: string;
@@ -146,10 +149,19 @@ function QuizQuestionCard({
 }) {
   const { t } = useTranslation();
   const normalizedType = normalizeQuizQuestionType(question.question_type);
-  const options = question.options || {};
-  const isChoice = isChoiceQuizQuestion(normalizedType);
   const correct = String(question.correct_answer || "").trim();
-  const correctChoiceKey = resolveChoiceAnswerKey(correct, options);
+  // A true-or-false statement is a choice of two, not a text to compare.
+  const trueOrFalse = isConceptQuizQuestion(normalizedType)
+    ? resolveConceptAnswer(correct).toUpperCase()
+    : "";
+  const options = trueOrFalse
+    ? { TRUE: t("True"), FALSE: t("False") }
+    : question.options || {};
+  // Without options there is nothing to pick, so the reader grades it.
+  const isChoice =
+    !!trueOrFalse ||
+    (isChoiceQuizQuestion(normalizedType) && Object.keys(options).length > 0);
+  const correctChoiceKey = trueOrFalse || resolveChoiceAnswerKey(correct, options);
 
   // Restore what the reader last did, so leaving and coming back doesn't wipe
   // their answers — the attempts were always persisted, just never read back.
@@ -215,12 +227,12 @@ function QuizQuestionCard({
         </div>
         {question.difficulty && (
           <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
-            {question.difficulty}
+            {t(DIFFICULTY_LABEL_KEYS[question.difficulty] ?? question.difficulty)}
           </span>
         )}
       </div>
 
-      {isChoice && Object.keys(options).length > 0 ? (
+      {isChoice ? (
         <div className="mt-3 space-y-1.5">
           {Object.entries(options).map(([key, label]) => {
             const upperKey = key.toUpperCase();
@@ -231,20 +243,26 @@ function QuizQuestionCard({
             return (
               <button
                 key={key}
+                type="button"
+                aria-pressed={isSelected}
+                // Once the answer shows, a pick says nothing about the reader.
+                disabled={revealed}
                 onClick={() => setSelected(upperKey)}
-                className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:cursor-default ${
                   isCorrect
                     ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-100"
                     : isWrongPick
                       ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100"
                       : isSelected
                         ? "border-[var(--primary)] bg-[var(--primary)]/8 text-[var(--foreground)]"
-                        : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]/40"
+                        : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] enabled:hover:border-[var(--primary)]/40"
                 }`}
               >
-                <span className="font-mono text-xs uppercase text-[var(--muted-foreground)]">
-                  {upperKey}.
-                </span>
+                {!trueOrFalse && (
+                  <span className="font-mono text-xs uppercase text-[var(--muted-foreground)]">
+                    {upperKey}.
+                  </span>
+                )}
                 <div className="min-w-0 flex-1 break-words">
                   <MarkdownRenderer
                     content={label}
@@ -277,13 +295,19 @@ function QuizQuestionCard({
           ) : (
             <Eye className="h-3.5 w-3.5" />
           )}
-          {revealed ? t("Hide answer") : t("Reveal answer")}
+          {revealed
+            ? t("Hide answer")
+            : selected
+              ? t("Check Answer")
+              : t("Reveal answer")}
         </button>
         {revealed && correct && isChoice && (
           <span className="text-xs text-[var(--muted-foreground)]">
             {t("Answer")}:{" "}
             <span className="font-mono text-[var(--foreground)]">
-              {correctChoiceKey || correct}
+              {trueOrFalse
+                ? t(trueOrFalse === "TRUE" ? "True" : "False")
+                : correctChoiceKey || correct}
             </span>
           </span>
         )}

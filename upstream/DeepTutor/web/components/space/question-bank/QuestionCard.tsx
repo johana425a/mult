@@ -20,6 +20,7 @@ import CategoryMenu from "./CategoryMenu";
 import { practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
+import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
 import { VERDICT_BADGES, entryVerdict } from "@/lib/quiz-verdict";
 
 const SOURCE_LABELS: Record<NotebookEntry["source"], string> = {
@@ -212,7 +213,7 @@ export default function QuestionCard({
                       : "bg-green-50 text-green-600 dark:bg-green-950/30 dark:text-green-400"
                 }`}
               >
-                {entry.difficulty}
+                {t(DIFFICULTY_LABEL_KEYS[entry.difficulty] ?? entry.difficulty)}
               </span>
             )}
             {entry.question_type && (

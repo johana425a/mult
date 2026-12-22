@@ -88,6 +88,14 @@ export interface BookCreatorProps {
   confirmLoading?: boolean
 }
 
+/** The model names a level with one of these words; the reader may type any. */
+const TARGET_LEVEL_LABELS: Record<string, string> = {
+  introductory: 'Introductory',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+  mixed: 'Mixed levels',
+}
+
 export default function BookCreator({
   back,
   onCreate,
@@ -434,7 +442,11 @@ function ProposalForm({
           {t('Target level')}
         </span>
         <input
-          value={proposal.target_level}
+          value={
+            TARGET_LEVEL_LABELS[proposal.target_level]
+              ? t(TARGET_LEVEL_LABELS[proposal.target_level])
+              : proposal.target_level
+          }
           onChange={e => update({ target_level: e.target.value })}
           className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
