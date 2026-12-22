@@ -26,6 +26,9 @@ import type { CourseState, SyllabusUnit } from "@/lib/courses-api";
  */
 
 const TOPIC_SEPARATOR = "|";
+// A Chinese keyboard writes the same signs differently.
+const TYPED_SEPARATOR = /[|｜]/;
+const TYPED_COMMA = /[,，、]/;
 
 function unitsToText(units: SyllabusUnit[]): string {
   return units
@@ -50,14 +53,14 @@ function textToUnits(
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [rawTitle, rawTopics = ""] = line.split(TOPIC_SEPARATOR);
+      const [rawTitle, rawTopics = ""] = line.split(TYPED_SEPARATOR);
       const title = rawTitle.trim();
       const previous = byTitle.get(title.toLowerCase());
       return {
         ...(previous ? { id: previous.id } : {}),
         title,
         topics: rawTopics
-          .split(",")
+          .split(TYPED_COMMA)
           .map((topic) => topic.trim())
           .filter(Boolean),
       };

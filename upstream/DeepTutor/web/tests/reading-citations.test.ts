@@ -334,6 +334,27 @@ test("verifiedReadingLocators uses only matching reading-tool evidence", () => {
   assert.deepEqual([...verifiedReadingLocators([], materialId)], []);
 });
 
+test("a citation of the page that came with the question can be opened", () => {
+  const materialId = "0123456789abcdef";
+  const quoted = (type: string) => [
+    {
+      type,
+      metadata: {
+        reading_evidence: {
+          material_id: materialId,
+          material_revision: 4,
+          locators: [2, 5],
+        },
+      },
+    },
+  ];
+  assert.deepEqual([...verifiedReadingLocators(quoted("progress"), materialId, 4)], [2, 5]);
+  assert.deepEqual([...verifiedReadingLocators(quoted("progress"), materialId, 3)], []);
+  assert.deepEqual([...verifiedReadingLocators(quoted("progress"), "fedcba9876543210", 4)], []);
+  // Only the server's own row counts, not text that a tool brought along.
+  assert.deepEqual([...verifiedReadingLocators(quoted("tool_result"), materialId, 4)], []);
+});
+
 test("locatorLabel uses the material's own unit word", () => {
   assert.equal(locatorLabel("page", 12), "page 12");
   assert.equal(locatorLabel("chapter", 3), "chapter 3");

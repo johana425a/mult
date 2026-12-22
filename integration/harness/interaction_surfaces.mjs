@@ -113,9 +113,13 @@ export async function createInteractionSurfaces(ctx, options) {
   await ctx.plugin(WorkspaceChanges, { maxFiles: 100, maxFileBytes: 512 * 1024 });
   await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-official', fetchProvider: 'http' });
   await ctx.plugin(HttpFetch);
-  const searchRoute = () => {
+  const deepSeekRoute = () => {
     const route = requestCredential.getStore()?.searchRoute;
-    if (route?.eligible !== true || !['account', 'apikey'].includes(route.kind)) throw new WebError(
+    return route?.eligible === true && ['account', 'apikey'].includes(route.kind) ? route : null;
+  };
+  const searchRoute = () => {
+    const route = deepSeekRoute();
+    if (!route) throw new WebError(
       'Web search needs an explicitly selected DeepSeek account or API connection. Public webpage fetch is available without a search key.', 'WEB_PROVIDER_CREDENTIAL_MISSING');
     return route;
   };
@@ -127,11 +131,23 @@ export async function createInteractionSurfaces(ctx, options) {
       resolveApiKey: async () => route.kind === 'apikey' ? route.api_key : undefined,
       recordRequest: request => ctx.agents.currentInitiator()?.session.append('web/deepseek-search-llm-request', request) };
   });
+  // DeepSteam (ADR 0056): any other model searches with the service that the
+  // learner chose in Settings. It had no web search at all.
+  async function learnerSearch(request, signal) {
+    try {
+      const result = await options.searchWeb(request.query, signal);
+      return { ...(result.content ? { content: result.content } : {}), sources: result.sources, truncated: false };
+    } catch (cause) {
+      if (signal?.aborted) throw cause;
+      throw new WebError(cause.message, cause.code === 'web_search_off' ? 'WEB_PROVIDER_UNAVAILABLE' : 'WEB_PROVIDER_ERROR', { cause });
+    }
+  }
   // The official provider normally advertises endpoint availability before
   // credentials are checked; a request without a selected route reports its
   // precise configuration error, never guessed search results.
   const registeredSearch = { id: 'deepseek-official', available: () => true,
     async search(request, signal) {
+      if (!deepSeekRoute() && options.searchWeb) return learnerSearch(request, signal);
       const current = options.requestSignal?.(searchRoute().kind, signal) ?? signal;
       try { return await searchProvider.search(request, current); }
       catch (cause) {
@@ -257,19 +273,23 @@ export async function createInteractionSurfaces(ctx, options) {
   }, { global: true });
 
   async function webStatus(agent, taskPoll) {
-    let eligible = options.workspaces.searchEligible?.(agent.id) === true;
+    let eligible = options.workspaces.searchEligible?.(agent.id) === true, own = null;
     // This metadata request does not make a model/search call. It resolves the
     // session's explicit selection and only reports a masked availability state.
     // Polling an execution every 250ms must not reenter the portal, reload
     // the catalog and decrypt the account grant on every chunk.
     if (!taskPoll) {
       const wire = (await options.workspaces.events(agent.id, { after_seq: 1000000000 })).session;
-      try { eligible = (await options.resolveWorkspaceSearchStatus?.(wire.llm_selection ?? null))?.eligible === true; }
+      try { own = await options.resolveWorkspaceSearchStatus?.(wire.llm_selection ?? null); eligible = own?.eligible === true; }
       catch { eligible = false; }
+    }
+    if (!eligible && options.searchWeb && own?.provider !== 'none') {
+      return { fetch: { status: 'ready', provider: 'http' },
+        search: { status: 'ready', provider: 'learner-settings', consumes_model_quota: false } };
     }
     return { fetch: { status: 'ready', provider: 'http' }, search: { status: eligible ? 'ready' : 'configuration_required',
       provider: 'deepseek-official', consumes_model_quota: true,
-      ...(eligible ? {} : { message: 'Select a verified DeepSeek connection for native web search. Public webpage fetch is already available.' }) } };
+      ...(eligible ? {} : { message: 'Choose a search service in Settings, or a verified DeepSeek connection. Public webpage fetch is already available.' }) } };
   }
   const surface = {
     async discardCancelledQuestions(check) {

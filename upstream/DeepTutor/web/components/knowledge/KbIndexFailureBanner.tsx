@@ -27,10 +27,10 @@ export default function KbIndexFailureBanner({
       <div className="flex min-w-0 flex-1 items-start gap-2">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span className="break-words">
-          {failure.message ||
-            t(
+          {t(
+            failure.message ||
               "Indexing failed. Review the error details, update the configuration if needed, then retry.",
-            )}
+          )}
         </span>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">

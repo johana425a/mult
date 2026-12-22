@@ -63,8 +63,10 @@ from deeptutor.reading.knowledge_capture import (
     send_workspace_to_notebook,
 )
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
+from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
+from deeptutor.services.settings.interface_settings import get_ui_language
 from deeptutor.utils.document_validator import DocumentValidator
 
 logger = logging.getLogger(__name__)
@@ -171,6 +173,10 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ReadingUpgradeConflict):
         return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, ReadingError):
+        if exc.reason:
+            return HTTPException(status_code=400, detail={
+                "code": "reading_import_failed", "reason": exc.reason, "message": str(exc),
+            })
         return HTTPException(status_code=400, detail=str(exc))
     logger.warning("unexpected reading error", exc_info=True)
     return HTTPException(status_code=500, detail="The reader could not complete that request.")
@@ -236,6 +242,8 @@ class MaterialInfo(BaseModel):
     source_url: str = ""
     revision: int = 1
     annotation_count: int = 0
+    # What this view of the file cannot show; see ``office_layout.READING_NOTES``.
+    notes: list[str] = Field(default_factory=list)
 
 
 class MaterialDetail(MaterialInfo):
@@ -741,7 +749,7 @@ async def get_workspace(workspace_id: str) -> dict[str, Any]:
             raise MaterialNotFound(f"reading workspace {workspace_id!r} not found")
         return {
             "workspace": _workspace_payload(row),
-            "sessions": [session.to_dict() for session in catalog.list_sessions(workspace_id)],
+            "sessions": await _named_sessions(catalog, workspace_id),
         }
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -837,39 +845,50 @@ async def remove_workspace_material(workspace_id: str, material_id: str) -> dict
         raise _http_error(exc) from exc
 
 
-@router.get("/workspaces/{workspace_id}/sessions")
-async def list_reading_sessions(workspace_id: str) -> dict[str, Any]:
+async def _named_sessions(catalog: Any, workspace_id: str) -> list[dict[str, Any]]:
+    """The conversations of one group, named and dated as the sidebar shows them.
+
+    The catalog keeps the title a conversation was attached with, which is the
+    placeholder every conversation starts life as: the real name is written
+    after its first turn, into the session store, and so is every later turn.
+    """
     from deeptutor.services.session import get_session_store
 
+    rows = catalog.list_sessions(workspace_id)
+    live: dict[str, dict[str, Any]] = {}
+    try:
+        summaries = await get_session_store().get_session_summaries(
+            [row.session_id for row in rows]
+        )
+        live = {str(item.get("session_id") or item.get("id") or ""): item for item in summaries}
+    except Exception:
+        logger.debug("reading sessions: live titles unavailable", exc_info=True)
+    named = [
+        row.to_dict()
+        | {
+            "title": str(live.get(row.session_id, {}).get("title") or "") or row.title,
+            "updated_at": max(
+                float(live.get(row.session_id, {}).get("updated_at") or 0), row.updated_at
+            ),
+        }
+        for row in rows
+    ]
+    return sorted(named, key=lambda item: item["updated_at"], reverse=True)
+
+
+@router.get("/workspaces/{workspace_id}/sessions")
+async def list_reading_sessions(workspace_id: str) -> dict[str, Any]:
     try:
         catalog = _catalog()
-        rows = catalog.list_sessions(workspace_id)
-        # The catalog stores the title a conversation was attached with, which
-        # is the placeholder every conversation starts life as: the real name
-        # is written by the title model *after* that first turn finishes, into
-        # the session store. Read it from there so the reader sees the same
-        # name the sidebar does instead of a list of "New conversation".
-        titles: dict[str, str] = {}
-        try:
-            summaries = await get_session_store().get_session_summaries(
-                [row.session_id for row in rows]
-            )
-            titles = {
-                str(summary.get("session_id") or summary.get("id") or ""): str(
-                    summary.get("title") or ""
-                )
-                for summary in summaries
-            }
-        except Exception:
-            logger.debug("reading sessions: live titles unavailable", exc_info=True)
         return {
             "sessions": [
-                row.to_dict()
+                item
                 | {
-                    "title": titles.get(row.session_id) or row.title,
-                    "linked_session_ids": catalog.list_session_links(workspace_id, row.session_id),
+                    "linked_session_ids": catalog.list_session_links(
+                        workspace_id, item["session_id"]
+                    )
                 }
-                for row in rows
+                for item in await _named_sessions(catalog, workspace_id)
             ]
         }
     except Exception as exc:
@@ -989,6 +1008,7 @@ async def organize_reading_notes(
             material_ids=payload.material_ids,
             catalog=catalog,
             reading_store=ReadingStore(catalog.root),
+            language=get_ui_language(),
         )
         return {"notes": notes.to_dict()}
     except Exception as exc:
@@ -1011,6 +1031,7 @@ async def capture_reading_to_notebook(
             summary=payload.summary,
             catalog=catalog,
             reading_store=ReadingStore(catalog.root),
+            language=get_ui_language(),
         )
         return {"success": True, **result}
     except Exception as exc:
@@ -1082,16 +1103,14 @@ async def upload_material(
             while chunk := await file.read(_UPLOAD_CHUNK):
                 written += len(chunk)
                 if material_limit is not None and written > material_limit:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=(
-                            f"{filename} exceeds the "
-                            f"{MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit."
-                        ),
-                    )
+                    raise HTTPException(status_code=413, detail={
+                        "code": "reading_import_failed", "reason": "too_large",
+                        "message": f"{filename} exceeds the "
+                        f"{MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit.",
+                    })
                 sink.write(chunk)
         if written == 0:
-            raise HTTPException(status_code=400, detail=f"{filename} is empty.")
+            raise ReadingError(f"{filename} is empty.", reason="no_text")
 
         store = _store()
         if Path(filename).suffix.lower() in _MEDIA_EXTENSIONS:
@@ -1121,6 +1140,7 @@ def _read_material(material_id: str) -> MaterialDetail:
     store = _store()
     try:
         assert_learning_material(material_id)
+        upgrade_layout(store, material_id)
         return _stable_read(store, material_id, _detail)
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -1322,6 +1342,22 @@ async def get_revision_unit(material_id: str, revision: int, locator: int) -> Un
             unit=manifest.unit,
             text=store.revision_unit_text(material_id, revision, locator),
         )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/materials/{material_id}/revisions/{revision}/units/{locator}/current")
+async def find_revision_unit(material_id: str, revision: int, locator: int) -> dict[str, int]:
+    """Where the unit an old citation names is in the material as it is now."""
+    from deeptutor.reading.moved_units import current_locator
+
+    store = _store()
+    try:
+        assert_learning_material(material_id)
+        found = await asyncio.to_thread(current_locator, store, material_id, revision, locator)
+        if found is None:
+            raise MaterialNotFound(f"unit {locator} of revision {revision} has no counterpart")
+        return {"locator": found}
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -1577,6 +1613,22 @@ async def export(
 # === Helpers ==================================================================
 
 
+def _copy_title(catalog: ReadingCatalogStore, manifest: Any, filename: str) -> str:
+    """A title that tells a separate copy from the material it was copied from."""
+    title = Path(filename).stem if filename != manifest.filename else manifest.title
+    taken = {
+        row.title
+        for row in catalog.list_materials()
+        if row.content_id == manifest.material_id
+    }
+    if title not in taken:
+        return title
+    number = 2
+    while f"{title} ({number})" in taken:
+        number += 1
+    return f"{title} ({number})"
+
+
 async def _ingest_uploaded_document(
     store: ReadingStore, source: Path, *, filename: str, reuse: bool
 ) -> MaterialDetail:
@@ -1613,17 +1665,22 @@ async def _ingest_uploaded_document(
             finally:
                 temporary.unlink(missing_ok=True)
         manifest = store.ingest(retained, filename=filename)
+        if upgrade_layout(store, manifest.material_id):
+            manifest = store.manifest(manifest.material_id)
         catalog = _catalog()
         if reuse or catalog.get_material(manifest.material_id) is None:
             catalog.register_manifest(manifest)
             return _detail(store, manifest)
         # A separate material over the same extracted content: the bytes are
         # stored once, while annotations and reading position remain separate.
+        # It carries the name of the file it came from; the shared manifest
+        # carries the first one's.
+        name = Path(filename).name or manifest.filename
         record = catalog.upsert_material(
             content_id=manifest.material_id,
             material_id=_new_material_id(),
-            filename=manifest.filename,
-            title=manifest.title,
+            filename=name,
+            title=_copy_title(catalog, manifest, name),
             source_kind=SourceKind.FILE,
             mime=manifest.mime,
             render_mode=manifest.render_mode,

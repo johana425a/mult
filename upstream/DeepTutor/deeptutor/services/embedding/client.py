@@ -18,6 +18,8 @@ from deeptutor.services.config.provider_runtime import (
 
 from .adapters import ADAPTER_BACKENDS, BaseEmbeddingAdapter, EmbeddingRequest
 from .config import EmbeddingConfig, get_embedding_config
+from .failures import RATE_LIMIT, passing_fault
+from .limits import announce_wait
 from .validation import validate_embedding_batch
 
 
@@ -116,6 +118,29 @@ class EmbeddingClient:
             f"(model: {self.config.model}, dimensions: {self.config.dim})"
         )
 
+    async def _request(self, request: EmbeddingRequest):
+        """One request, repeated for the passing faults its adapter does not repeat.
+
+        One HTTP 500 or one dropped connection used to end the indexing of a
+        whole knowledge base.
+        """
+        import asyncio
+
+        handled = getattr(self.adapter, "REPEATS", frozenset())
+        for wait in (1.0, None) if request.interactive else (2.0, 6.0, 15.0, None):
+            await self._wait_for_request_slot()
+            try:
+                return await self.adapter.embed(request)
+            except Exception as exc:
+                fault = passing_fault(exc)
+                if wait is None or fault is None or fault in handled:
+                    raise
+                if fault == RATE_LIMIT:
+                    wait *= 3
+                    announce_wait(wait)
+                self.logger.warning("Embedding request failed (%s); repeating in %.0f s", exc, wait)
+                await asyncio.sleep(wait)
+
     async def embed(
         self,
         texts: List[str],
@@ -155,10 +180,10 @@ class EmbeddingClient:
                 model=self.config.model,
                 dimensions=self.config.dim or None,
                 input_type=role,
+                interactive=input_type == "search_query",
             )
             try:
-                await self._wait_for_request_slot()
-                response = await self.adapter.embed(request)
+                response = await self._request(request)
             except Exception as exc:
                 # Capture batch context so the task log stream / KB diagnostics
                 # show actionable info instead of a bare exception string.
@@ -263,8 +288,7 @@ class EmbeddingClient:
                 contents=batch,
                 enable_fusion=False,
             )
-            await self._wait_for_request_slot()
-            response = await self.adapter.embed(request)
+            response = await self._request(request)
             validated = validate_embedding_batch(
                 response.embeddings,
                 expected_count=len(batch),

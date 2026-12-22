@@ -103,7 +103,9 @@ describe('Book page model routing', () => {
       mocks.event?.({ type: 'session', timestamp: 1, metadata: { session_id: 'created', resolved_model: identity }, content: '', source: '', stage: '' })
       mocks.event?.({ type: 'content', timestamp: 2, metadata: {}, content: 'Generated fixture answer', source: 'chat', stage: 'responding' })
       mocks.event?.({ type: 'done', timestamp: 3, metadata: {}, content: '', source: '', stage: '' })
+      // The title of the conversation is written after the answer.
+      mocks.event?.({ type: 'session_meta', timestamp: 4, metadata: { title: 'Explain' }, content: '', source: '', stage: '' })
     })
-    expect(screen.getByText('OpenAI · recorded-model')).toBeTruthy()
+    expect(screen.getAllByText('OpenAI · recorded-model')).toHaveLength(1)
   })
 })

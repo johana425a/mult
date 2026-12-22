@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "Đang đọc mô hình hiện tại của DeepSteam…",
+    "unavailable": "Không đọc được kết nối hiện tại. Hãy kiểm tra dịch vụ trên máy đã chạy rồi thử lại.",
+    "routeAccount": "Đăng nhập tài khoản",
+    "routeKey": "Kết nối API",
+    "routeCurrent": "Kết nối hiện tại",
+    "textVerified": "Đã xác minh văn bản",
+    "textPending": "Chưa xác minh văn bản",
+    "visionVerified": "Đã xác minh hình ảnh",
+    "visionConfigured": "Đã thiết lập hình ảnh, chưa thử",
+    "visionPending": "Chưa xác minh hình ảnh",
+    "narration": "Lời dẫn: {{mode}}",
+    "narrationWindows": "giọng Windows trên máy này",
+    "narrationBrowser": "giọng của trình duyệt (xuất video cần thiết lập riêng)",
+    "narrationOther": "dịch vụ giọng nói riêng",
+    "narrationOff": "tắt",
+    "enableNarration": "Bật lời dẫn trên máy này",
+    "mediaHint": "Có thể chọn riêng dịch vụ tạo hình ảnh và video trong phần cài đặt.",
+    "madeWithAi": "Được tạo với sự hỗ trợ của AI · Công cụ chính: Codex",
+    "localDocuments": "Tài liệu được đọc trên máy này, không cần API phân tích. Trang quét dùng OCR có sẵn. Hãy đối chiếu biểu đồ, công thức và bố cục phức tạp với bản gốc. Ghi chú đọc được lưu cùng kết quả."
   }
 }

@@ -24,6 +24,7 @@ class RuntimeModules(unittest.TestCase):
         self.put('runtime/render-service/src/main.ts', "import type { Gone } from 'types-only';\nimport { a } from './part.js';")
         self.put('runtime/render-service/src/part.ts', "// import 'only-a-comment';\nexport { b } from 'three';")
         self.put('runtime/render-service/src/chunk-worker.ts', "import fs from 'fs';")
+        self.put('runtime/render-service/preview-slide-client.js', '')
         self.put(WORKER, "import { parseHTML } from 'linkedom/worker';")
         self.put('runtime/pglite/package.json', '{}')
         for name in ('runtime/harness/node_modules/@scope/one', 'runtime/harness/node_modules/two',
@@ -50,9 +51,11 @@ class RuntimeModules(unittest.TestCase):
                         'runtime/openmaic-standalone/node_modules/linkedom',
                         'runtime/pglite/node_modules/@electric-sql/pglite'):
             shutil.rmtree(self.stage / package)
+        (self.stage / 'runtime/render-service/preview-slide-client.js').unlink()
         result = self.check()
         self.assertEqual(result.returncode, 1)
-        for name, owner in (('@scope/one', 'host.mjs'), ('three', 'part.ts'), ('linkedom', 'import-pptx-worker.mjs'),
+        for name, owner in (('runtime/render-service/preview-slide-client.js', 'preview-renderer.ts'),
+                            ('@scope/one', 'host.mjs'), ('three', 'part.ts'), ('linkedom', 'import-pptx-worker.mjs'),
                             ('@electric-sql/pglite', 'package.json')):
             line = next(row for row in result.stderr.splitlines() if row.startswith(f'Missing: {name},'))
             self.assertTrue(line.endswith(owner), line)

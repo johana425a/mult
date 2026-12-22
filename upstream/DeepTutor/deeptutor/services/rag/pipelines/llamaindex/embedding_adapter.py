@@ -6,6 +6,7 @@ import asyncio
 from contextvars import ContextVar
 from dataclasses import dataclass
 import logging
+import re
 from typing import Any, Callable, List
 
 from llama_index.core import Settings
@@ -134,7 +135,11 @@ class CustomEmbedding(BaseEmbedding):
 
     async def _aget_query_embedding(self, query: str) -> List[float]:
         client = self.refresh_client()
-        embeddings = await client.embed([query], input_type="search_query")
+        # Somebody waits for the answer. A service that keeps the connection
+        # open without a word would hold the turn for minutes otherwise.
+        embeddings = await asyncio.wait_for(
+            client.embed([query], input_type="search_query"), QUERY_TIMEOUT_SECONDS
+        )
         return validate_embedding_batch(
             embeddings,
             expected_count=1,
@@ -204,8 +209,41 @@ def current_embedding():
     return Settings.embed_model
 
 
+# Long enough for a local model that is loaded for the first question.
+QUERY_TIMEOUT_SECONDS = 45.0
+
+_APPROXIMATE_TOKENS = re.compile(r"[A-Za-z0-9]{1,4}|[^\sA-Za-z0-9]")
+
+
+def _approximate_tokens(text: str) -> list[str]:
+    """About one token per CJK character or sign and per four letters or digits."""
+    return _APPROXIMATE_TOKENS.findall(text)
+
+
+def _ensure_token_counter() -> None:
+    """Give LlamaIndex a token counter also while no tokenizer table can be read.
+
+    Its splitter measures passages with tiktoken and lets a missing table end
+    the whole knowledge base. The measure only decides where a passage ends, so
+    an estimate serves until the table is there; every later run asks again.
+    """
+    import llama_index.core as llama_index_core
+    from llama_index.core.utils import get_tokenizer, set_global_tokenizer
+
+    if llama_index_core.global_tokenizer is _approximate_tokens:
+        llama_index_core.global_tokenizer = None
+    try:
+        get_tokenizer()
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "No tokenizer table is available (%s); passages are measured by an estimate.", exc
+        )
+        set_global_tokenizer(_approximate_tokens)
+
+
 def configure_llamaindex_settings(logger=None) -> None:
     """Configure LlamaIndex globals for DeepTutor's current embedding config."""
+    _ensure_token_counter()
     embedding_cfg = get_embedding_config()
 
     current = (
@@ -259,6 +297,4 @@ async def verify_embedding_connectivity(logger=None) -> None:
     except Exception as exc:
         if logger is not None:
             logger.error(f"Embedding API connectivity check failed: {exc}")
-        raise RuntimeError(
-            f"Cannot reach embedding API. Please check your embedding configuration. Error: {exc}"
-        ) from exc
+        raise

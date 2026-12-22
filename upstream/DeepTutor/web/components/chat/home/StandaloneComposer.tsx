@@ -70,8 +70,7 @@ import {
 } from "@/lib/visualize-types";
 import {
   buildResearchWSConfig,
-  createEmptyResearchConfig,
-  validateResearchConfig,
+  defaultResearchConfig,
   type DeepResearchFormConfig,
 } from "@/lib/research-types";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
@@ -279,10 +278,8 @@ function StandaloneComposerImpl({
     ...DEFAULT_VISUALIZE_CONFIG,
   });
   const [researchConfig, setResearchConfig] = useState<DeepResearchFormConfig>(
-    createEmptyResearchConfig(),
+    defaultResearchConfig(),
   );
-  const [capabilityConfigConfirmed, setCapabilityConfigConfirmed] =
-    useState(false);
 
   const [ownKnowledgeBases, setOwnKnowledgeBases] = useState<string[]>([]);
   const selectedKnowledgeBases = controlledKnowledgeBases ?? ownKnowledgeBases;
@@ -684,10 +681,6 @@ function StandaloneComposerImpl({
   const capabilityNeedsConfig = workspaceActionNeedsConfiguration(
     activeCap.value,
   );
-  const researchValidation = useMemo(
-    () => validateResearchConfig(researchConfig),
-    [researchConfig],
-  );
   const quizValidationErrors =
     quizConfig.mode === "mimic" && !quizPdf
       ? [t("Upload a PDF to mimic its question style.")]
@@ -695,7 +688,6 @@ function StandaloneComposerImpl({
 
   const selectCapability = useCallback(
     (value: string) => {
-      setCapabilityConfigConfirmed(false);
       setCapMenuOpen(false);
       onSelectCapability?.(value);
     },
@@ -723,7 +715,7 @@ function StandaloneComposerImpl({
         mime_type: attachment.mimeType,
       }));
       if (isQuizMode) {
-        config = buildQuizWSConfig(quizConfig);
+        config = buildQuizWSConfig(quizConfig, content);
         if (quizConfig.mode === "mimic" && quizPdf) {
           const raw = await readFileAsDataUrl(quizPdf);
           outgoingAttachments = [
@@ -739,7 +731,6 @@ function StandaloneComposerImpl({
       } else if (isVisualizeMode) {
         config = buildVisualizeWSConfig(visualizeConfig);
       } else if (isResearchMode) {
-        if (!researchValidation.valid) return;
         config = buildResearchWSConfig(researchConfig);
       }
 
@@ -797,7 +788,6 @@ function StandaloneComposerImpl({
       quizConfig,
       quizPdf,
       researchConfig,
-      researchValidation.valid,
       selectedAgent,
       selectedBookReferences,
       selectedHistorySessions,
@@ -818,54 +808,31 @@ function StandaloneComposerImpl({
       {isQuizMode ? (
         <CapabilityConfigCard
           capability="deep_question"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm={quizValidationErrors.length === 0}
           validationErrors={quizValidationErrors}
-          onConfirm={() => setCapabilityConfigConfirmed(true)}
         >
           <QuizConfigPanel
             value={quizConfig}
-            onChange={(next) => {
-              setQuizConfig(next);
-              setCapabilityConfigConfirmed(false);
-            }}
+            onChange={setQuizConfig}
             uploadedPdf={quizPdf}
-            onUploadPdf={(file) => {
-              setQuizPdf(file);
-              setCapabilityConfigConfirmed(false);
-            }}
+            onUploadPdf={setQuizPdf}
           />
         </CapabilityConfigCard>
       ) : isVisualizeMode ? (
         <CapabilityConfigCard
           capability="visualize"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm
-          onConfirm={() => setCapabilityConfigConfirmed(true)}
         >
           <VisualizeConfigPanel
             value={visualizeConfig}
-            onChange={(next) => {
-              setVisualizeConfig(next);
-              setCapabilityConfigConfirmed(false);
-            }}
+            onChange={setVisualizeConfig}
           />
         </CapabilityConfigCard>
       ) : (
         <CapabilityConfigCard
           capability="deep_research"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm={researchValidation.valid}
-          validationErrors={Object.values(researchValidation.errors)}
-          onConfirm={() => setCapabilityConfigConfirmed(true)}
         >
           <ResearchConfigPanel
             value={researchConfig}
-            errors={researchValidation.errors}
-            onChange={(next) => {
-              setResearchConfig(next);
-              setCapabilityConfigConfirmed(false);
-            }}
+            onChange={setResearchConfig}
           />
         </CapabilityConfigCard>
       )}
@@ -926,9 +893,6 @@ function StandaloneComposerImpl({
         submissionBlocked={submissionBlocked}
         awaitingUserReply={awaitingUserReply}
         isVisualizeMode={isVisualizeMode}
-        capabilityNeedsConfig={capabilityNeedsConfig}
-        capabilityConfigConfirmed={capabilityConfigConfirmed}
-        onRequestConfigConfirm={() => setCapabilityConfigConfirmed(false)}
         capabilities={resolvedCapabilities}
         onSetCapMenuOpen={setCapMenuOpen}
         onSetSpaceMenuOpen={setSpaceMenuOpen}

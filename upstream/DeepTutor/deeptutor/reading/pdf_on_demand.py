@@ -11,10 +11,31 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import traceback
 import uuid
 
 EXTRACTOR = 'pdf-on-demand'
 INDEX_NAME = 'pdf-index.json'
+
+# The shared extractor returns its own picture of the page it was given. The
+# selected page is always the first and only one of its file.
+_PAGE_COPIES = ('pdf-page:1', 'source-page-1')
+_PAGE_COPY_NAMES = tuple(
+    'source-' + hashlib.sha256(asset.encode()).hexdigest()[:16] + '.png' for asset in _PAGE_COPIES
+)
+
+
+def page_picture_name(locator: int) -> str:
+    """The stored picture of the whole page, at the resolution it is read from."""
+    return f'original-page-{locator}.png'
+
+
+def without_page_copies(rows: list, locator: int) -> list:
+    """Pages read before 2026-12-22 keep a second, smaller picture of themselves."""
+    if not any(row.get('name') == page_picture_name(locator) for row in rows):
+        return rows
+    copies = {f'page-{locator}-{name}' for name in _PAGE_COPY_NAMES}
+    return [row for row in rows if row.get('name') not in copies]
 
 
 _locks = {}
@@ -43,6 +64,16 @@ def search_text_rows(store, material_id: str):
             # Already extracted scans may contribute their verified text too.
             text = cached.read_text('utf-8') if cached.is_file() else document[index].get_text('text')
             yield locator, text
+
+
+def page_text_layer(store, material_id: str, locator: int) -> str:
+    """The words of one page at once: extracted before, or as typed in the PDF."""
+    cached = store._unit_file(store._dir(material_id), locator)
+    if cached.is_file():
+        return cached.read_text('utf-8')
+    import pymupdf
+    with pymupdf.open(store.raw_path(material_id)) as document:
+        return document[locator - 1].get_text('text') if 1 <= locator <= document.page_count else ''
 
 
 def browser_pdf(store, material_id: str) -> Path:
@@ -98,6 +129,20 @@ def browser_pdf(store, material_id: str) -> Path:
         return output
 
 
+def release_failed_open(exc: BaseException) -> None:
+    """Close the file that PyMuPDF opened before it gave up.
+
+    The frames of its error hold the file. Until the next garbage collection
+    Windows then tells the learner that DeepSteam is using the damaged PDF, and
+    they can neither delete nor replace it.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        traceback.clear_frames(exc.__traceback__)
+        exc = exc.__cause__ or exc.__context__
+
+
 def ingest_pdf(store, source: Path, filename: str | None = None):
     import pymupdf
     from .extract import _pdf_outline
@@ -119,16 +164,18 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         try:
             with pymupdf.open(source) as document:
                 if document.is_encrypted and not document.authenticate(''):
-                    raise ReadingError('This PDF is encrypted and cannot be opened.')
+                    raise ReadingError('This PDF is encrypted and cannot be opened.', reason='locked')
                 count = document.page_count
                 if not count:
-                    raise ReadingError('The PDF has no pages.')
+                    raise ReadingError('The PDF has no pages.', reason='damaged')
                 outline = _pdf_outline(document, page_count=count)
                 title = str((document.metadata or {}).get('title') or '').strip()
         except ReadingError:
             raise
         except Exception as exc:
-            raise ReadingError('The PDF could not be indexed; the original has been retained.') from exc
+            release_failed_open(exc)
+            raise ReadingError(
+                'The PDF could not be indexed; the original has been retained.', reason='damaged') from exc
         stage = store.root / f'.{material_id}.{uuid.uuid4().hex}.staging'
         raw = stage / RAW_DIR / _safe_filename(display_name, fallback=source.name)
         raw.parent.mkdir(parents=True)
@@ -154,6 +201,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
 
 def read_page(store, material_id: str, locator: int) -> str:
     import pymupdf
+    from deeptutor.utils.document_images import marker_text
     from integration.shared_document_extraction import extract_document
     from .models import ReadingError
     from .store import MEDIA_DIR, MEDIA_INDEX_NAME, _atomic_write
@@ -170,7 +218,7 @@ def read_page(store, material_id: str, locator: int) -> str:
         original = store.raw_path(material_id)
         selected = directory / 'page-sources' / f'page-{locator}.pdf'
         selected.parent.mkdir(parents=True, exist_ok=True)
-        picture_name = f'original-page-{locator}.png'
+        picture_name = page_picture_name(locator)
         media_dir = directory / MEDIA_DIR
         media_dir.mkdir(parents=True, exist_ok=True)
         with pymupdf.open(original) as document:
@@ -190,12 +238,13 @@ def read_page(store, material_id: str, locator: int) -> str:
         text = '' if row.get('text_is_placeholder') else row['text']
         # Prefix per-page media names so distinct pages never overwrite them.
         media = [r for r in store.media_items(material_id) if r.get('locator') != locator]
-        for index, image in enumerate(result['images'], 1):
+        figures = [image for image in result['images'] if image.get('source_asset_id') not in _PAGE_COPIES]
+        for index, image in enumerate(figures, 1):
             name = f'page-{locator}-' + Path(image['name']).name
             (media_dir / name).write_bytes(image['data'])
-            text += f'\n[Image {index}: {name}]'
+            text += '\n' + marker_text(index, name)
             media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
-        text += f'\n[Image {len(result["images"])+1}: {picture_name}]'
+        text += '\n' + marker_text(len(figures) + 1, picture_name)
         media.append({'name':picture_name,'locator':locator,'mime':'image/png',
             'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))

@@ -34,7 +34,7 @@ export default function SettingsNav({ onNavigate }: { onNavigate?: () => void })
       page.blurb.en,
       page.blurb.zh,
       page.key,
-      page.key === 'connections' ? 'API Key token base url 密钥 凭据 地址 供应商' : '',
+      page.key === 'connections' ? 'API Key token base url 密钥 凭据 地址 供应商 提供商 服务商' : '',
       ...Object.values(settingsPageLabel(page.key, page.label)),
     ]
       .join(' ')

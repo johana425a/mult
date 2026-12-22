@@ -41,13 +41,19 @@ import {
   activeReaderHeading,
   extractReaderHeadings,
   readerLinesWithHeadings,
+  type ReaderDisplayLine,
   type ReaderHeading,
 } from "@/lib/reading-outline";
 import { cleanQuote } from "@/lib/reading-selection";
 import {
+  CollapsedBreak,
   imageMarkerNames,
+  lineShape,
   MarkdownLine,
+  TableLines,
 } from "@/lib/reading-inline-markdown";
+import { collapsedLineBreaks } from "@/lib/reading-line-breaks";
+import { readingViewNotes } from "@/lib/reading-notes";
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
@@ -70,6 +76,8 @@ export interface TextUnitViewProps {
   unit: UnitKind;
   unitCount: number;
   contentFormat?: "plain_text" | "web_markdown";
+  /** Codes for what this text view leaves out; see lib/reading-notes.ts. */
+  notes?: string[];
   annotations: AnnotationItem[];
   jump: JumpRequest | null;
   highlightedAnnotationId?: string | null;
@@ -95,6 +103,7 @@ export function TextUnitView({
   unit,
   unitCount,
   contentFormat = "plain_text",
+  notes,
   annotations,
   jump,
   highlightedAnnotationId,
@@ -130,6 +139,7 @@ export function TextUnitView({
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>("auto");
   const [spreadMode, setSpreadMode] = useState<EpubSpreadMode>("none");
   const isWebMarkdown = contentFormat === "web_markdown";
+  const viewNotes = readingViewNotes(notes);
   // Sepia and Night are whole-surface paper: a sheet drawn on top of them
   // would be a second, differently coloured page inside the first.
   const paperSheet = readerTheme === "auto";
@@ -540,6 +550,14 @@ export function TextUnitView({
           <p className="text-[12px] text-[var(--muted-foreground)]">{error}</p>
         ) : (
           <>
+          {viewNotes.length > 0 && (
+            <p
+              className="mx-auto mb-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]"
+              style={{ maxWidth: `${lineWidth}ch` }}
+            >
+              {viewNotes.map((note) => t(note)).join(" ")}
+            </p>
+          )}
           <article
             ref={articleRef}
             // The sheet. Text used to run edge to edge on the same white as
@@ -627,6 +645,25 @@ export function TextUnitView({
   );
 }
 
+/** The lines to draw, with a run of tab-separated lines taken as one table. */
+function readerBlocks(lines: ReaderDisplayLine[]) {
+  const blocks: { line: ReaderDisplayLine; lineIndex: number; table: string[] }[] = [];
+  lines.forEach((line, lineIndex) => {
+    const cells = !line.heading && !line.fence && line.text.includes("\t");
+    const table = blocks.at(-1)?.table;
+    if (cells && table?.length) table.push(line.text);
+    else blocks.push({ line, lineIndex, table: cells ? [line.text] : [] });
+  });
+  return blocks;
+}
+
+// In `em`, so headings follow the reader's own text size.
+const HEADING_SIZE: Record<number, string> = {
+  1: "text-[1.4em]",
+  2: "text-[1.2em]",
+  3: "text-[1.08em]",
+};
+
 function TextWithHeadings({
   text,
   headings,
@@ -638,10 +675,21 @@ function TextWithHeadings({
   media: MaterialMediaItem[];
   materialId: string;
 }) {
-  const lines = useMemo(
-    () => readerLinesWithHeadings(text, headings),
+  const blocks = useMemo(
+    () => readerBlocks(readerLinesWithHeadings(text, headings)),
     [headings, text],
   );
+  const collapsedBreaks = useMemo(() => {
+    const pictures = new Set(media.map((row) => row.name));
+    return collapsedLineBreaks(
+      blocks.map(({ line, table }) => {
+        if (line.fence) return "text";
+        if (line.heading || table.length > 1) return "spaced";
+        if (!line.text.trim()) return "blank";
+        return lineShape(line.text, (name) => pictures.has(name));
+      }),
+    );
+  }, [blocks, media]);
 
   // An embedded-picture marker line renders as the picture itself, at the
   // picture's original position between paragraphs. The marker text stays in
@@ -676,8 +724,18 @@ function TextWithHeadings({
 
   return (
     <>
-      {lines.map((line, lineIndex) => {
+      {blocks.map(({ line, lineIndex, table }, blockIndex) => {
         const key = `line-${lineIndex}`;
+        const lineBreak =
+          lineIndex === 0 ? null : collapsedBreaks.has(blockIndex) ? <CollapsedBreak /> : "\n";
+        if (table.length > 1) {
+          return (
+            <Fragment key={key}>
+              {lineBreak}
+              <TableLines lines={table} />
+            </Fragment>
+          );
+        }
         if (line.heading) {
           const Heading = `h${line.heading.level}` as
             | "h1"
@@ -695,11 +753,13 @@ function TextWithHeadings({
               : "";
           return (
             <Fragment key={key}>
-              {lineIndex > 0 && "\n"}
+              {lineBreak}
               <Heading
                 id={line.heading.id}
                 data-reader-heading-id={line.heading.id}
-                className="mt-5 mb-2 font-serif text-[var(--foreground)] first:mt-0"
+                className={`mt-6 mb-2 font-serif font-semibold leading-snug text-[var(--foreground)] first:mt-0 ${
+                  HEADING_SIZE[line.heading.level] ?? "text-[1em]"
+                }`}
               >
                 {markerPrefix && (
                   <span
@@ -724,7 +784,7 @@ function TextWithHeadings({
         }
         return (
           <Fragment key={key}>
-            {lineIndex > 0 && "\n"}
+            {lineBreak}
             {/* Fenced code stays completely literal — Markdown syntax
                 inside a code block is content, not formatting. */}
             {line.fence ? line.text : (

@@ -94,6 +94,19 @@ test("early file reads leave the card, the result and the ending alone", () => {
   assert.ok(events[0].content.length < 300, "older steps keep an outline");
 });
 
+test("a long reading turn keeps what its citations are linked by", () => {
+  const quoted = event("progress", "", { reading_evidence: { locators: [2] } });
+  const reads = Array.from({ length: 30 }, (_, index) =>
+    event("tool_result", "x".repeat(200_000), {
+      tool_name: "read_material",
+      tool_metadata: { material_id: "m", locators: [index + 1], rows: [{ text: "x" }] },
+    }),
+  );
+  const { events } = compactTracePreview([quoted, ...reads, event("done")]);
+  assert.deepEqual(events[0], quoted);
+  assert.deepEqual(events[1].metadata?.tool_metadata, { material_id: "m", locators: [1] });
+});
+
 test("a long turn still knows how many tools it called", () => {
   // The header counted the rows of the preview: 99 for a turn with 700 calls.
   const steps = Array.from({ length: 700 }, (_, index) => [

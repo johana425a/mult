@@ -17,6 +17,8 @@ export interface BrandConfig {
   shortName: string;
   /** Horizontal logo asset under `public/`. */
   logoSrc: string;
+  /** The same logo for a dark page; its lettering is light. */
+  logoOnDarkSrc: string;
   /** Whether `logoSrc` already carries the product wordmark. */
   logoHasWordmark: boolean;
   /** Square brand mark under `public/` (favicon, workspace header). */
@@ -30,6 +32,7 @@ export const DEFAULT_BRAND: BrandConfig = {
   productName: 'DeepSteam',
   shortName: 'DeepSteam',
   logoSrc: '/deepsteam-wordmark.svg',
+  logoOnDarkSrc: '/deepsteam-wordmark-light.svg',
   logoHasWordmark: true,
   markSrc: '/deepsteam-mark.svg',
   themeColor: '#c77758',

@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "Reading DeepSteam's current model…",
+    "unavailable": "The current connection could not be read. Make sure the desktop services are running, then try again.",
+    "routeAccount": "Account sign-in",
+    "routeKey": "API key",
+    "routeCurrent": "Current connection",
+    "textVerified": "Text verified",
+    "textPending": "Text not verified yet",
+    "visionVerified": "Image input verified",
+    "visionConfigured": "Image input set up, not tested yet",
+    "visionPending": "Image input not verified",
+    "narration": "Narration: {{mode}}",
+    "narrationWindows": "Windows voice on this computer",
+    "narrationBrowser": "Browser voice (video export needs its own setup)",
+    "narrationOther": "Separate speech service",
+    "narrationOff": "Off",
+    "enableNarration": "Turn on narration on this computer",
+    "mediaHint": "Image and video generation can be chosen separately in the settings.",
+    "madeWithAi": "Made with the help of AI · Main tool: Codex",
+    "localDocuments": "Documents are read on this computer; no parsing API is needed. Scanned pages use the built-in OCR. Check charts, formulas and complex layouts against the original. Reading notes are kept with the result."
   }
 }

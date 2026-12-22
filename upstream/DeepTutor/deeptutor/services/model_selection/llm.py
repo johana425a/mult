@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from deeptutor.core.reasoning_efforts import VALID_REASONING_EFFORTS, normalize_reasoning_effort
-from deeptutor.services.provider_registry import find_by_name
+from deeptutor.services.provider_registry import find_by_name, provider_display_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,9 +116,11 @@ def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
                 "model": model_value,
                 "actual_model": str(model.get("actual_model") or model_value).strip(),
                 "provider": model_provider,
-                "provider_label": model_spec.label
-                if model_spec
-                else model_provider or provider_label,
+                "provider_label": provider_display_name(
+                    model_spec,
+                    model_provider or provider_label,
+                    str(effective.get("name") or profile_name),
+                ),
                 "is_active_default": (
                     profile_id == active_profile_id and model_id == active_model_id
                 ),

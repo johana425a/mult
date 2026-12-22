@@ -9,6 +9,8 @@ from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_toke
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.prompt.manager import get_prompt_manager
 
+_MAX_TOKENS = 4_000
+
 
 class NotebookSummarizeAgent:
     """Generate concise summaries for notebook records."""
@@ -66,9 +68,10 @@ class NotebookSummarizeAgent:
             output=output,
             metadata=metadata or {},
         )
-        kwargs = {"temperature": 0.2}
+        kwargs = {"temperature": 0.2, "reasoning_effort": "none"}
         if self.model:
-            kwargs.update(get_token_limit_kwargs(self.model, 300))
+            # A model that thinks first spent all of a 300-token cap on that.
+            kwargs.update(get_token_limit_kwargs(self.model, _MAX_TOKENS))
 
         if self.extra_headers:
             kwargs["extra_headers"] = self.extra_headers

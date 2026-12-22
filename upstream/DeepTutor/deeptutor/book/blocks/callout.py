@@ -8,13 +8,16 @@ from __future__ import annotations
 from typing import Any
 
 from ..models import BlockType, SourceAnchor
-from ._llm_writer import llm_text
+from ._llm_writer import llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _VARIANT_LABELS = {
     "key_idea": ("Key Idea", "核心要点"),
     "common_pitfall": ("Watch Out", "常见误区"),
+    "warning": ("Watch Out", "注意"),
+    "insight": ("Insight", "深入理解"),
+    "connection": ("Connection", "联系"),
     "summary": ("Summary", "小结"),
     "tip": ("Tip", "小提示"),
 }
@@ -44,13 +47,12 @@ class CalloutGenerator(BlockGenerator):
             variant=variant,
             label=label,
         )
-        body = await llm_text(
-            user_prompt=user_prompt,
+        body = await llm_prose(
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=250,
             temperature=0.5,
             language=ctx.language,
-            reasoning_effort="none",
         )
         if not body.strip():
             raise GenerationFailure("LLM returned no visible callout content.")

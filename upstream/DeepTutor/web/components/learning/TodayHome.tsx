@@ -375,10 +375,17 @@ function ReviewRow({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
       >
         {starting === key && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
-        {t('Review')}
+        {t('Start review')}
       </button>
     </li>
   )
+}
+
+/** What a press on the row leads to, where that is not simply the next lesson. */
+const LEARN_ACTIONS: Record<string, string> = {
+  answer_pending: 'Answer the open question',
+  chapter_test: 'Take the chapter test',
+  review: 'Start review',
 }
 
 function LearnRow({
@@ -421,7 +428,7 @@ function LearnRow({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
       >
         {starting && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
-        {item.action === 'answer_pending' ? t('Answer the open question') : t('Continue')}
+        {t(LEARN_ACTIONS[item.action] ?? 'Continue')}
       </button>
     </li>
   )

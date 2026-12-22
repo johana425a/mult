@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -48,7 +49,8 @@ def cleanup_failed_version_dir(storage_dir: Path) -> bool:
     """Remove an empty flat version dir created by a failed indexing attempt."""
     if not storage_dir.is_dir() or not storage_dir.name.startswith("version-"):
         return False
-    storage_empty = not any(child for child in storage_dir.iterdir() if child.name != "meta.json")
+    marks = {"meta.json", ".building.json"}
+    storage_empty = not any(child for child in storage_dir.iterdir() if child.name not in marks)
     meta_path = storage_dir / "meta.json"
     if storage_empty and not meta_path.exists():
         shutil.rmtree(storage_dir, ignore_errors=True)
@@ -285,9 +287,18 @@ def prune_index_cache() -> int:
         return before - len(_INDEX_CACHE)
 
 
-def retrieve_nodes(storage_dir: Path, query: str, *, top_k: int = 5) -> list[Any]:
+def retrieve_nodes(
+    storage_dir: Path, query: str, *, top_k: int = 5, gone: Collection[str] = ()
+) -> list[Any]:
     index = _cached_index(Path(storage_dir))
-    return retrievers.retrieve_nodes(index, Path(storage_dir), query, top_k=top_k)
+    return retrievers.retrieve_nodes(index, Path(storage_dir), query, top_k=top_k, gone=gone)
+
+
+def retrieve_by_words(
+    storage_dir: Path, query: str, *, top_k: int = 5, gone: Collection[str] = ()
+) -> list[Any]:
+    index = _cached_index(Path(storage_dir))
+    return retrievers.retrieve_by_words(index, Path(storage_dir), query, top_k=top_k, gone=gone)
 
 
 def delete_kb_dir(kb_dir: Path) -> bool:

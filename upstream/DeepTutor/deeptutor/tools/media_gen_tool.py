@@ -3,9 +3,11 @@
 Thin BaseTool front-ends over the ``imagegen`` / ``videogen`` services. Each
 call generates media via the active catalog model, writes the bytes into the
 turn's content workspace, and returns the files as artifacts — reusing the exact
-same ``collect_public_artifacts`` convention as the unified exec tool. Saving and
-presentation are intentionally separate: the model must pass each returned
-workspace-relative path to ``workspace_present`` before linking it.
+same ``collect_public_artifacts`` convention as the unified exec tool.
+
+Unlike files written by code, the picture or video *is* what the learner asked
+for, and it was paid for. It is therefore shown by the tool itself; it does not
+depend on the model remembering a second call to ``workspace_present``.
 
 Mounting & gating (set by the chat pipeline, not here):
 
@@ -17,6 +19,7 @@ Mounting & gating (set by the chat pipeline, not here):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 import re
@@ -43,10 +46,11 @@ _EXT_BY_CONTENT_TYPE = {
 
 
 def _slug(prompt: str, fallback: str) -> str:
-    """Short ascii filename stem from a prompt; ``fallback`` when none survives."""
-    words = re.findall(r"[A-Za-z0-9]+", prompt.lower())
-    stem = "_".join(words[:6])[:40]
-    return stem or fallback
+    """Short filename stem from a prompt, in any script; ``fallback`` when none survives."""
+    words = re.findall(r"[^\W_]+", prompt.lower())
+    stem = "_".join(words[:6])[:40].strip("_")
+    # Characters outside the usual range take more room in a path on some systems.
+    return (stem if stem.isascii() else stem[:24].strip("_")) or fallback
 
 
 def _ext(content_type: str, default: str) -> str:
@@ -103,7 +107,24 @@ def _write_media(
     return collect_public_artifacts(str(run_dir), workspace_id=workspace_id)
 
 
-def _artifact_result(
+def _show(artifacts: list[SandboxArtifact], workspace_id: str, title: str) -> list[dict[str, Any]]:
+    """Publish the files as cards in the chat; an empty list when that failed."""
+    from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
+
+    service = get_content_workspace_service()
+    try:
+        items = service.publish(
+            service.binding_by_id(workspace_id),
+            [{"path": artifact.relative_path, "title": title} for artifact in artifacts],
+        )
+    except (WorkspaceError, OSError):
+        # The files are saved; the model is then told how to show them.
+        logger.warning("generated media could not be presented", exc_info=True)
+        return []
+    return [item.to_dict() for item in items]
+
+
+async def _artifact_result(
     artifacts: list[SandboxArtifact], *, empty_message: str, workspace_id: str = "", **meta: Any
 ) -> ToolResult:
     from deeptutor.services.sandbox.artifacts import render_artifacts_for_tool
@@ -111,10 +132,17 @@ def _artifact_result(
     if not artifacts:
         return ToolResult(content=empty_message, success=False)
     rows = [artifact.to_dict() for artifact in artifacts]
+    shown = (
+        await asyncio.to_thread(_show, artifacts, workspace_id, str(meta.get("prompt") or ""))
+        if workspace_id
+        else []
+    )
     return ToolResult(
-        content=render_artifacts_for_tool(artifacts, already_presented=not bool(workspace_id)),
+        content=render_artifacts_for_tool(
+            artifacts, already_presented=bool(shown) or not workspace_id
+        ),
         sources=(
-            []
+            [{"type": "workspace_item", **item} for item in shown]
             if workspace_id
             else [
                 {
@@ -128,7 +156,7 @@ def _artifact_result(
                 for row in rows
             ]
         ),
-        metadata={"artifacts": rows, "workspace_items": [], **meta},
+        metadata={"artifacts": rows, "workspace_items": shown, **meta},
     )
 
 
@@ -145,10 +173,9 @@ class ImagegenTool(BaseTool):
                 "Generate one or more images from a text description using the "
                 "configured image-generation model. Write a vivid, self-contained "
                 "`prompt` describing the subject, style, and composition. Generated "
-                "images are saved under the active workspace's outputs/. After "
-                "generation, call workspace_present with each returned exact path "
-                "before linking it in Markdown; never invent a path or paste a "
-                "provider URL."
+                "images are saved under the active workspace's outputs/ and shown to "
+                "the user right away. To place one in the text, link the exact returned "
+                "path in Markdown; never invent a path or paste a provider URL."
             ),
             parameters=[
                 ToolParameter(
@@ -204,7 +231,7 @@ class ImagegenTool(BaseTool):
             default_ext="png",
             workspace_id=workspace_id,
         )
-        return _artifact_result(
+        return await _artifact_result(
             artifacts,
             empty_message="Image generation produced no saved files.",
             workspace_id=workspace_id,
@@ -228,9 +255,9 @@ class VideogenTool(BaseTool):
                 "video-generation model. Write a vivid, self-contained `prompt` "
                 "describing the scene, motion, and style. Rendering is slow (it may "
                 "take a minute or more). The video is saved under the active "
-                "workspace's outputs/. After generation, call workspace_present with "
-                "the returned exact path before linking it in Markdown; never invent "
-                "a path or paste a provider URL."
+                "workspace's outputs/ and shown to the user right away. To place it in "
+                "the text, link the exact returned path in Markdown; never invent a path "
+                "or paste a provider URL."
             ),
             parameters=[
                 ToolParameter(
@@ -296,7 +323,7 @@ class VideogenTool(BaseTool):
             default_ext="mp4",
             workspace_id=workspace_id,
         )
-        return _artifact_result(
+        return await _artifact_result(
             artifacts,
             empty_message="Video generation produced no saved file.",
             workspace_id=workspace_id,

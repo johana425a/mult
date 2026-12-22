@@ -61,6 +61,65 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(outcome['items'][0]['deleted'])
         self.assertEqual(self.original.read_text('utf8'), 'Original fixture.')
 
+    def lesson_fixture(self, **bridge):
+        async def document(workspace, action, **payload):
+            if action == 'asset': return {'ok': True, 'status': 'ready', 'asset': {'base64': 'RklYVFVSRQ=='}}
+            return result(image=True)
+        def close_task(coroutine, *args): coroutine.close()
+        return (patch.object(sources, 'workspace_request', side_effect=document),
+                patch.object(api, 'harness_bridge', return_value=Mock(**bridge)),
+                patch.object(api, 'launch', side_effect=close_task))
+
+    async def test_the_first_lesson_with_pictures_checks_the_learners_own_model(self):
+        # No screen offered this check, so a model of one's own could never pass it.
+        material = await self.add_workspace(result(image=True))
+        provider = {'model': 'fixture', 'base_url': 'http://fixture.invalid'}
+        seen = {'capabilities': {'vision': True, 'vision_verified': True}}
+        configure = AsyncMock(side_effect=[
+            {'provider': provider, 'model_snapshot': None, 'resolved_model': {'capabilities': {}}},
+            {'provider': provider, 'model_snapshot': None, 'resolved_model': seen, 'execution_id': 'after_check'}])
+        check = AsyncMock(return_value=True)
+        selection = {'profile_id': 'mine', 'model_id': 'sees'}
+        documents, bridge, launched = self.lesson_fixture(execution_config=configure, check_picture_input=check)
+        with documents, bridge, launched:
+            lesson = await api.create_lesson(api.LessonInput(
+                material_id=material['id'], title='Fixture', goal='Read it', llm_selection=selection))
+        check.assert_awaited_once_with(selection)
+        self.assertEqual(lesson['resolved_model'], seen)
+        self.assertEqual(len(json.loads(self.store.get('lessons', lesson['id'])['source_snapshot'])['images']), 1)
+
+    async def test_a_text_only_lesson_is_the_learners_choice_and_says_so(self):
+        material = await self.add_workspace(result(image=True))
+        check = AsyncMock(return_value=False)
+        documents, bridge, launched = self.lesson_fixture(check_picture_input=check, execution_config=AsyncMock(
+            return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}))
+        with documents, bridge, launched:
+            lesson = await api.create_lesson(api.LessonInput(
+                material_id=material['id'], title='Fixture', goal='Read it', pictures='leave_out'))
+        check.assert_not_awaited()
+        frozen = json.loads(self.store.get('lessons', lesson['id'])['source_snapshot'])
+        self.assertEqual((frozen['images'], frozen['image_sources'], frozen['pictures_left_out']), ([], [], 1))
+        classroom = Mock(generate=AsyncMock(return_value={'jobId': 'job_fixture'}),
+                         poll=AsyncMock(return_value={'status': 'succeeded', 'classroomId': 'class_fixture', 'result': {'classroomId': 'class_fixture'}}),
+                         classroom=AsyncMock(return_value={'id': 'class_fixture', 'scenes': []}))
+        with patch.object(api, 'om_bridge', return_value=classroom), patch.object(api, 'sync_material', AsyncMock(return_value=None)):
+            await api.generate_lesson(lesson['id'], frozen_provider={'model': 'fixture'})
+        sent = classroom.generate.call_args.kwargs
+        self.assertEqual(sent['image_urls'], [])
+        self.assertIn('Never describe these pictures', sent['requirement'])
+        self.assertIn(api.PICTURES_LEFT_OUT, self.store.get('lessons', lesson['id'])['warning'])
+
+    async def test_a_material_of_pictures_alone_cannot_become_a_text_only_lesson(self):
+        scan = result(text='', image=True)
+        material = await self.add_workspace(scan)
+        documents, bridge, launched = self.lesson_fixture(execution_config=AsyncMock(), check_picture_input=AsyncMock())
+        with documents, bridge, launched as launch, patch.object(sources, 'read_source', AsyncMock(return_value=scan)):
+            with self.assertRaises(HTTPException) as refused:
+                await api.create_lesson(api.LessonInput(
+                    material_id=material['id'], title='Fixture', goal='Read it', pictures='leave_out'))
+        self.assertEqual(refused.exception.detail['code'], 'material_only_pictures')
+        launch.assert_not_called()
+
     async def test_generation_freezes_selected_hash_range_and_images_before_dispatch(self):
         material = await self.add_workspace(result(cursor='next', image=True), cursor='selected', max_units=1)
         calls = []
@@ -70,12 +129,15 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
             return result('different OCR must not replace selected text', cursor='next', image=True)
         def close_task(coroutine, *args): coroutine.close()
         # Images are only sent to a model that passed a real image-input check.
-        unverified = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}))
+        unverified = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}),
+                          check_picture_input=AsyncMock(return_value=False))
         with patch.object(sources, 'workspace_request', side_effect=document), patch.object(api, 'harness_bridge', return_value=unverified), patch.object(api, 'launch', side_effect=close_task) as launched:
             with self.assertRaises(HTTPException) as refused:
                 await api.create_lesson(api.LessonInput(material_id=material['id'], title='Fixture', goal='Read selected page'))
         self.assertEqual(refused.exception.status_code, 409)
         self.assertEqual(refused.exception.detail['code'], 'model_vision_not_verified')
+        self.assertEqual(refused.exception.detail['pictures'], 1)
+        unverified.check_picture_input.assert_awaited_once()
         launched.assert_not_called()
         calls.clear()
         execution = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None,
@@ -99,6 +161,10 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bridge.generate.call_args.kwargs['image_urls'], frozen['images'])
         self.assertEqual(bridge.generate.call_args.kwargs['image_sources'][0]['source_document_name'], 'source.md')
         self.assertIn('Cover only the attached selected scope', bridge.generate.call_args.kwargs['requirement'])
+        # No formula detector ran here: say that, and do not claim that there are formulas.
+        warning = self.store.get('lessons', lesson['id'])['warning']
+        self.assertIn('The pictures were not checked for formulas', warning)
+        self.assertNotIn('Some formulas remain unverified', warning)
 
     async def test_changed_version_rejects_before_model_acceptance(self):
         material = await self.add_workspace()
@@ -114,7 +180,8 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         material = await self.add_workspace()
         frozen = {'text': 'fixture', 'images': ['data:image/png;base64,RklYVFVSRQ==']}
         bridge = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'text-only'},
-                      'resolved_model': {'capabilities': {'vision': False}}}))
+                      'resolved_model': {'capabilities': {'vision': False}}}),
+                      check_picture_input=AsyncMock(return_value=False))
         with patch.object(sources, 'classroom_snapshot', AsyncMock(return_value=frozen)), patch.object(api, 'harness_bridge', return_value=bridge), patch.object(api, 'launch') as launch:
             with self.assertRaises(HTTPException) as failure:
                 await api.create_lesson(api.LessonInput(material_id=material['id'], title='Fixture', goal='Fixture'))

@@ -41,6 +41,7 @@ import {
 } from "@/features/chat/model/protocol";
 import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
 import type { QuizQuestion } from "@/lib/quiz-types";
+import type { QuizVerdict } from "@/lib/quiz-verdict";
 import type { SelectionTutorContext } from "@/lib/selection-tutor";
 
 export interface FollowupMessage {
@@ -86,8 +87,8 @@ export interface QuizFollowupTabContext {
   question: QuizQuestion;
   /** Plain-text user answer the learner submitted. */
   userAnswer: string;
-  /** True / false / null (open-ended). */
-  isCorrect: boolean | null;
+  /** "ungraded" while nobody has judged an open-ended answer. */
+  verdict: QuizVerdict;
   /** Image attachments associated with the answer (multi-image supported). */
   answerImages: Array<{
     id: string;

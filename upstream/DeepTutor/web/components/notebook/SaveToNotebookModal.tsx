@@ -160,6 +160,9 @@ export default function SaveToNotebookModal({
   const [titleEdited, setTitleEdited] = useState(false);
   const [summaryPreview, setSummaryPreview] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  // The record is stored before its summary is written. From then on closing
+  // the dialog loses nothing, and saving again would only store it twice.
+  const [isSaved, setIsSaved] = useState(false);
   const [isLoadingNotebooks, setIsLoadingNotebooks] = useState(false);
   const [error, setError] = useState("");
   const [selectedMessageIdx, setSelectedMessageIdx] = useState<Set<number>>(
@@ -172,13 +175,18 @@ export default function SaveToNotebookModal({
   const abortRef = useRef<AbortController | null>(null);
 
   const hasMessageSelection = Array.isArray(messages) && messages.length > 0;
+  // payload may be null while the parent is preparing the save context.
+  // Treat that as "not open" so the shell never renders without content.
+  const isOpen = open && !!payload;
 
   useEffect(() => {
-    if (!open) {
+    if (!isOpen) {
       abortRef.current?.abort();
       return;
     }
     setSummaryPreview("");
+    setIsLoading(false);
+    setIsSaved(false);
     setError("");
     setSelectedIds([]);
     setTitleEdited(false);
@@ -203,7 +211,10 @@ export default function SaveToNotebookModal({
         setIsLoadingNotebooks(false);
       }
     })();
-  }, [open, payload, messages, hasMessageSelection]);
+    // Only when the dialog opens: the conversation behind it may go on, and each
+    // new piece of an answer used to undo what the learner had chosen here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const handleCreateNotebook = async () => {
     const name = newNotebookName.trim();
@@ -317,8 +328,41 @@ export default function SaveToNotebookModal({
     const controller = new AbortController();
     abortRef.current = controller;
     setIsLoading(true);
+    setIsSaved(false);
     setError("");
     setSummaryPreview("");
+    let stored = false;
+    let complete = false;
+    const accept = (event: Record<string, unknown>) => {
+      if (stored) return;
+      // The backend skips notebooks it cannot write to and still returns a
+      // record, so success has to be judged by which notebooks actually
+      // accepted it — not by the response arriving.
+      const accepted = Array.isArray(event.added_to_notebooks)
+        ? (event.added_to_notebooks as string[])
+        : [];
+      if (!accepted.length) {
+        throw new Error(
+          t(
+            "No notebook accepted this save. Their files may be missing or damaged.",
+          ),
+        );
+      }
+      stored = true;
+      const rejected = selectedIds.filter((id) => !accepted.includes(id));
+      complete = !rejected.length;
+      setIsSaved(complete);
+      if (rejected.length) {
+        // Partial success: the save happened, but say what missed, and let
+        // "Save" try only those again.
+        const names = rejected
+          .map((id) => notebooks.find((n) => n.id === id)?.name ?? id)
+          .join(", ");
+        setError(t("Could not save to: {{names}}", { names }));
+        setSelectedIds(rejected);
+      }
+      onSaved?.({ summary: String(event.summary || "") });
+    };
 
     const metadata: Record<string, unknown> = {
       ...(payload.metadata || {}),
@@ -372,41 +416,23 @@ export default function SaveToNotebookModal({
 
         for (const event of parseSseEvents(consumable)) {
           const type = String(event.payload.type || "");
-          if (type === "summary_chunk") {
-            const chunk = String(event.payload.content || "");
-            finalSummary += chunk;
+          if (type === "saved") {
+            accept(event.payload);
+            finalSummary = String(event.payload.summary || "");
+            setSummaryPreview(finalSummary);
+          } else if (type === "summary_chunk") {
+            // The whole summary, in place of the plain one from the record.
+            finalSummary = String(event.payload.content || "");
             setSummaryPreview(finalSummary);
           } else if (type === "error") {
             throw new Error(
               String(event.payload.detail || t("Failed to save to notebook.")),
             );
           } else if (type === "result") {
-            // The backend skips notebooks it cannot write to and still
-            // returns a record, so success has to be judged by which
-            // notebooks actually accepted it — not by the response arriving.
-            const accepted = Array.isArray(event.payload.added_to_notebooks)
-              ? (event.payload.added_to_notebooks as string[])
-              : [];
-            const rejected = selectedIds.filter((id) => !accepted.includes(id));
-            if (!accepted.length) {
-              throw new Error(
-                t(
-                  "No notebook accepted this save. Their files may be missing or damaged.",
-                ),
-              );
-            }
-            const summary = String(event.payload.summary || finalSummary);
-            setSummaryPreview(summary);
-            if (rejected.length) {
-              // Partial success: the save happened, but say what missed.
-              const names = rejected
-                .map((id) => notebooks.find((n) => n.id === id)?.name ?? id)
-                .join(", ");
-              setError(t("Could not save to: {{names}}", { names }));
-            }
-            onSaved?.({ summary });
+            accept(event.payload);
+            setSummaryPreview(String(event.payload.summary || finalSummary));
             setIsLoading(false);
-            if (!rejected.length) onClose();
+            if (complete) onClose();
             return;
           }
         }
@@ -415,16 +441,18 @@ export default function SaveToNotebookModal({
       throw new Error(t("Notebook save stream ended unexpectedly."));
     } catch (err) {
       if (controller.signal.aborted) return;
+      if (stored) {
+        // Only the summary is missing, and the record has a plain one.
+        setIsLoading(false);
+        if (complete) onClose();
+        return;
+      }
       setError(
         calmActionError(err, "save"),
       );
       setIsLoading(false);
     }
   };
-
-  // payload may be null while the parent is preparing the save context.
-  // Treat that as "not open" so the shell never renders without content.
-  const isOpen = open && !!payload;
 
   const totalMessages = messages?.length ?? 0;
   const selectedMessageCount = selectedMessageIdx.size;
@@ -693,15 +721,24 @@ export default function SaveToNotebookModal({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--card)] px-5 py-4">
+          {isSaved && (
+            <span
+              role="status"
+              className="mr-auto inline-flex items-center gap-1.5 text-sm text-[var(--muted-foreground)]"
+            >
+              <Check className="h-4 w-4 text-[var(--primary)]" />
+              {t("Saved. The summary is being written; you can close this window.")}
+            </span>
+          )}
           <button
             onClick={onClose}
             className="rounded-xl px-4 py-2 text-sm text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
           >
-            {t("Cancel")}
+            {isSaved ? t("Close") : t("Cancel")}
           </button>
           <button
             onClick={handleSave}
-            disabled={!canSave || isLoading}
+            disabled={!canSave || isLoading || isSaved}
             className="btn-primary inline-flex items-center gap-2 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}

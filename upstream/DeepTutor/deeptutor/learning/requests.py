@@ -30,6 +30,37 @@ _EXPLANATION_RE = re.compile(
     r"|\b(?:explain|teach\s+me|walk\s+me\s+through)\b",
     re.IGNORECASE,
 )
+# These start the lessons. "Explain cholesterol" may be about the open question.
+_LESSON_FIRST_RE = re.compile(
+    r"先(?:给我|帮我|跟我)?(?:讲|教|学)(?![完了到])|从头(?:开始)?(?:讲|教|学)"
+    r"|直接(?:开始)?(?:讲|教|学|上课)|(?:教教?|讲给)我(?:吧|呗)|零基础"
+    r"|\bteach\s+me\b|\bfrom\s+scratch\b|\bstart\s+with\s+(?:a|the)\s+lesson\b",
+    re.IGNORECASE,
+)
+_NO_TEST_RE = re.compile(
+    r"(?:不想|不要|不用|不需要|别|跳过|免了)(?:再|先|给我|做|来|这个?|这些|入门|\s)*"
+    r"(?:考(?![虑察])|测(?![定量序])|出题|做题|答题|诊断|摸底)"
+    r"|\b(?:skip|no|without)\s+(?:the\s+|this\s+|any\s+|more\s+)?(?:quiz(?:zes)?|tests?|diagnos(?:tic|is))\b"
+    r"(?=\W*(?:$|please|now|yet|first))"
+    r"|\bdon['’]?t\s+(?:quiz|test)\s+me\b",
+    re.IGNORECASE,
+)
+# One whole clause again: "不会改变" is part of an answer.
+_PASS_RE = re.compile(
+    r"\s*(?:(?:我|这个?|这道?题|真的?|完全|都|也|好像|还|根本|从来|那|就|先)\s*)*"
+    r"(?:(?:不太?(?:会|知道|懂|清楚|了解|认识)|没有?(?:学|听|接触)过|没印象)(?:做|答|选|这个?)?"
+    r"|跳过(?:这[道个]?题?)?|下一[道个]?题|不想[做答]这[道个]?题?)(?:吧|呢|啊|呀|诶|哦|了|\s)*"
+    r"|\s*(?:i\s+)?(?:really\s+)?(?:don['’]?t\s+know|do\s+not\s+know|have\s+no\s+idea|no\s+idea|not\s+sure"
+    r"|(?:have\s+)?never\s+(?:learned|learnt|studied)|haven['’]?t\s+(?:learned|learnt|studied)|pass|skip|next\s+question)"
+    r"(?:\s+(?:this|that|it|one|question|yet))*\s*",
+    re.IGNORECASE,
+)
+# "跳过" alone, as on the card's own button. "跳过诊断" is about something else.
+_SKIP_RE = re.compile(
+    r"\s*(?:(?:我|这个?|这道?题|就|先|想|要|直接)\s*)*跳过(?:这[道个]?题?)?(?:吧|呢|啊|呀|诶|哦|了|\s)*"
+    r"|\s*(?:please\s+)?skip(?:\s+(?:this|that|it|one|question|please))*\s*",
+    re.IGNORECASE,
+)
 _QUESTION_RE = re.compile(
     r"出题|考我|考考我|测我|测测我|考一[遍次下]|(?:下|换)一?[道个]?题|换一道"
     r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做|练(?![了过完]))[^这那该错第]{0,12}?"
@@ -156,6 +187,27 @@ def asks_for_explanation(message: str | None) -> bool:
     return _asks(message, _EXPLANATION_RE)
 
 
+def asks_for_lessons_first(message: str | None) -> bool:
+    """Whether the learner wants the lessons to begin instead of being tested."""
+    text = _QUOTED_RE.sub(" ", str(message or ""))
+    return _asks(message, _LESSON_FIRST_RE) or bool(_NO_TEST_RE.search(text))
+
+
+def just_passes(message: str | None) -> bool:
+    """Whether the message only says "I don't know" or "skip this one"."""
+    clauses = _clauses(message)
+    return bool(clauses) and all(_PASS_RE.fullmatch(clause) for clause in clauses)
+
+
+def just_skips(message: str | None) -> bool:
+    """Whether the message only says "skip this one", perhaps with "I don't know"."""
+    clauses = _clauses(message)
+    skips = [bool(_SKIP_RE.fullmatch(clause)) for clause in clauses]
+    return any(skips) and all(
+        skip or _PASS_RE.fullmatch(clause) for skip, clause in zip(skips, clauses, strict=True)
+    )
+
+
 def asks_for_question(message: str | None) -> bool:
     """Whether the learner asks for a question they answer on a card."""
     return _asks(message, _QUESTION_RE, unless=_WRITTEN_QUESTION_RE)
@@ -259,6 +311,7 @@ __all__ = [
     "answers_micro_drill",
     "asks_for_another_question",
     "asks_for_explanation",
+    "asks_for_lessons_first",
     "asks_for_micro_drill",
     "asks_for_more_questions",
     "asks_for_practice",
@@ -269,5 +322,6 @@ __all__ = [
     "asks_to_stop",
     "just_goes_on",
     "just_leaves",
+    "just_passes",
     "just_stops",
 ]

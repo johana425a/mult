@@ -84,6 +84,9 @@ class LoopExtension(Protocol):
     the round's other calls and re-binds those calls afterwards, so a switch
     and a write issued in the same round cannot land on different targets.
 
+    A capability MAY define ``after_tools(context, dispatch)``. It is called
+    after each round of tool calls, with what the tools returned.
+
     A capability MAY also define ``finish_instruction(context, final_text)``.
     It is called after a tool-less LLM round and may return a short protocol
     instruction when that round must not finalize the turn. The answer loop

@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { bookApi, type EstimateBasis } from "@/lib/book-api";
 import type { BookDepth, Chapter, ContentType, Spine } from "@/lib/book-types";
+import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
 
 /**
@@ -403,15 +404,10 @@ export default function SpineEditor({
 
               <label className="mt-3 block text-xs text-[var(--muted-foreground)]">
                 {t("Learning objectives (one per line)")}
-                <textarea
-                  value={chapter.learning_objectives.join("\n")}
-                  onChange={(e) =>
-                    updateChapter(idx, {
-                      learning_objectives: e.target.value
-                        .split("\n")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
+                <LinesTextarea
+                  value={chapter.learning_objectives}
+                  onChange={(learning_objectives) =>
+                    updateChapter(idx, { learning_objectives })
                   }
                   rows={3}
                   className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
@@ -577,7 +573,8 @@ export default function SpineEditor({
                 the thing you had just picked. */}
             <button
               onClick={handleConfirm}
-              disabled={loading}
+              // A book without chapters would be an overview of nothing.
+              disabled={loading || !chapters.some((c) => c.title.trim())}
               className="inline-flex items-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:opacity-50"
             >
               {loading ? (

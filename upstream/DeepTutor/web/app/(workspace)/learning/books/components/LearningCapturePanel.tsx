@@ -106,7 +106,7 @@ export default function LearningCapturePanel({
               className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
             >
               <ListFilter className="h-3.5 w-3.5" />
-              {showAll ? t("Review") : t("All")}
+              {showAll ? t("Review_learning") : t("All")}
             </button>
           </Tooltip>
         )}

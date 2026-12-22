@@ -110,3 +110,22 @@ it('uploads real audio and displays its transcript', async () => {
   await screen.findByText('Hello from the recording')
   expect(JSON.parse(mock.fetch.mock.calls[0][1].body).audio).toBe(btoa('spoken audio'))
 })
+
+it('says what to check when a search test fails, and keeps the general line for the rest', async () => {
+  const failed = (reason?: string) => stream([{ type: 'progress', phase: 'requesting' }, { type: 'error', code: 'failed', reason }])
+  mock.fetch
+    .mockResolvedValueOnce(failed('model_connection_failed'))
+    .mockResolvedValueOnce(failed('address_wrong'))
+    .mockResolvedValueOnce(failed('internal_error'))
+  render(<ServicePreviewPanel service="search" profile={mock.draft.services.search.profiles[0]} model={undefined} />)
+  const run = () => {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '线粒体' } })
+    fireEvent.click(screen.getAllByRole('button')[0])
+  }
+  run()
+  await screen.findByText('The provider could not be reached. Check the address and your network.')
+  run()
+  await screen.findByText("The address answers, but there is no search service behind it. Check the provider's address.")
+  run()
+  await screen.findByText('settings.servicePreview.status.failed')
+})

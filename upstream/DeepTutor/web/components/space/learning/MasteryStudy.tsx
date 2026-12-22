@@ -38,10 +38,9 @@ import {
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
 import { useHydratedState } from "@/hooks/useHydratedState";
-import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
+import { useCourseScroll } from "@/hooks/useCourseScroll";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
 import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
-import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import {
   fetchMasteryAskHint,
@@ -63,6 +62,7 @@ import {
   MASTERY_OPENING_SCOPE,
   type MasteryMode,
 } from "@/lib/mastery-mode";
+import { stepLabel } from "@/lib/mastery-step";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 
@@ -165,7 +165,10 @@ function currentWaypoint(topic: MasteryTopic, fallback: string, t: Translate) {
   if (topic.control?.objective_name) {
     return {
       id: topic.control.objective_id,
-      name: topic.control.objective_name,
+      // The entry check belongs to no objective; the server names it in Chinese.
+      name: topic.control.state_id === "diagnostic"
+        ? t("mastery.step.entry_check")
+        : topic.control.objective_name,
     };
   }
   for (const region of topic.map.modules) {
@@ -275,52 +278,24 @@ export function MasteryStudy({
   const [summaryError, setSummaryError] = useState("");
   const [showSaveModal, setShowSaveModal] = useState(false);
   const sessionActivity = buildSessionActivity(state.messages);
-  /* ── Transcript scrolling ────────────────────────────────────────────
-     Was a bare `scrollIntoView` keyed on message count — no notion of the
-     user having scrolled away, so it yanked the view back to the bottom
-     on every delta regardless. See ReadingCompanion for the same wiring. */
-  const { ref: composerBoxRef, height: composerHeight } =
-    useMeasuredHeight<HTMLDivElement>();
   const lastMessage = state.messages[state.messages.length - 1];
   const {
     containerRef: messagesContainerRef,
-    endRef: messagesEndRef,
-    shouldAutoScrollRef,
-    scrollToBottom,
-    handleScroll: handleMessagesScroll,
-  } = useChatAutoScroll({
-    hasMessages,
+    release: releaseScroll,
+    scrollToEnd,
+    scrollHandlers,
+  } = useCourseScroll({
+    sessionId: state.sessionId,
+    ready: Boolean(topic) && !sessionLoading && !sessionError,
     isStreaming: state.isStreaming,
-    composerHeight,
     messageCount: state.messages.length,
     lastMessageContent: lastMessage?.content,
     lastEventCount: lastMessage?.events?.length,
-    autoFollow: false,
   });
   const chatOutline = useMemo(
     () => buildChatOutline(state.messages, state.selectedBranches),
     [state.messages, state.selectedBranches],
   );
-
-  useEffect(() => {
-    if (!hasMessages || state.isStreaming) return;
-    const container = messagesContainerRef.current;
-    if (!container) return;
-    const timer = window.setTimeout(() => {
-      const nodes = container.querySelectorAll(
-        '[data-chat-message-role="assistant"]',
-      );
-      const last = nodes[nodes.length - 1] as HTMLElement | undefined;
-      if (!last) return;
-      const top =
-        last.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop -
-        12;
-      container.scrollTop = Math.max(0, top);
-    }, 1600);
-    return () => window.clearTimeout(timer);
-  }, [hasMessages, messagesContainerRef, state.isStreaming, state.messages.length, state.sessionId]);
 
   // The study composer lists KB sources by label, but the stored request
   // snapshot keeps the qualified ref — resolve it so sent-message reference
@@ -339,21 +314,14 @@ export function MasteryStudy({
   );
   const jumpToTurn = useCallback(
     (key: string) => {
-      if (
-        scrollToChatTurn(messagesContainerRef.current, key, {
-          topOffset: 56,
-          flash: true,
-        })
-      ) {
-        shouldAutoScrollRef.current = false;
-      }
+      releaseScroll();
+      scrollToChatTurn(messagesContainerRef.current, key, {
+        topOffset: 56,
+        flash: true,
+      });
     },
-    [messagesContainerRef, shouldAutoScrollRef],
+    [messagesContainerRef, releaseScroll],
   );
-  const resumeFollowingLatest = useCallback(() => {
-    shouldAutoScrollRef.current = true;
-    scrollToBottom("instant");
-  }, [scrollToBottom, shouldAutoScrollRef]);
 
   const notebookFallbackTitle = topic
     ? topicDisplayName(topic, t)
@@ -376,15 +344,6 @@ export function MasteryStudy({
         state.sessionId,
       ],
     );
-  // A new turn is the clearest possible "show me the answer" — re-arm the
-  // pin even if a previous turn's browsing had released it.
-  useEffect(() => {
-    if (!state.isStreaming) return;
-    if ((window as unknown as { __dshMasteryScrollLock?: boolean }).__dshMasteryScrollLock) return;
-    shouldAutoScrollRef.current = true;
-    const container = messagesContainerRef.current;
-    if (container) container.scrollTop = container.scrollHeight;
-  }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
   const [skippingPending, setSkippingPending] = useState(false);
   const [pendingFallback, setPendingFallback] = useState<PendingQuestionView | null>(null);
   useEffect(() => {
@@ -423,12 +382,21 @@ export function MasteryStudy({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only whether the map is loaded matters here.
     [Boolean(topic), pendingQuestion],
   );
+  /** The open question's card, when this conversation is the one that shows it. */
+  const openQuestionElement = useCallback(
+    () =>
+      openMasteryQuestion
+        ? document.querySelector(
+            `[data-mastery-question-id="${openMasteryQuestion.questionId}"]`,
+          )
+        : null,
+    [openMasteryQuestion],
+  );
   const showOpenQuestion = useCallback(() => {
-    const card = document.querySelector(
-      `[data-mastery-question-id="${openMasteryQuestion?.questionId ?? ""}"]`,
-    );
+    const card = openQuestionElement();
+    releaseScroll();
     card?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [openMasteryQuestion]);
+  }, [openQuestionElement, releaseScroll]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -585,20 +553,17 @@ export function MasteryStudy({
       }, 1500);
       if (answer.mode === "explain") {
         sendMessage(text);
-        shouldAutoScrollRef.current = true;
         return true;
       }
       sendMessage(text, undefined, undefined, undefined, undefined, {
         masteryAnswer: { question_id: answer.questionId, text },
       });
-      shouldAutoScrollRef.current = true;
       return true;
     },
     [
       sendMessage,
       sessionError,
       sessionLoading,
-      shouldAutoScrollRef,
       state.isStreaming,
     ],
   );
@@ -618,14 +583,12 @@ export function MasteryStudy({
         undefined,
         { masterySkip: { question_id: questionId } },
       );
-      shouldAutoScrollRef.current = true;
       return true;
     },
     [
       sendMessage,
       sessionError,
       sessionLoading,
-      shouldAutoScrollRef,
       state.isStreaming,
       t,
     ],
@@ -633,6 +596,12 @@ export function MasteryStudy({
 
   const skipPendingFromApi = useCallback(async () => {
     if (skippingPending) return;
+    // Skipping behind the back of a card on screen would leave it open to
+    // answer, and that answer would count for nothing.
+    if (openMasteryQuestion && openQuestionElement()) {
+      skipMasteryQuestion(openMasteryQuestion.questionId);
+      return;
+    }
     setSkippingPending(true);
     try {
       await skipPendingQuestion(pathId);
@@ -640,7 +609,7 @@ export function MasteryStudy({
     } finally {
       setSkippingPending(false);
     }
-  }, [pathId, skippingPending]);
+  }, [openMasteryQuestion, openQuestionElement, pathId, skipMasteryQuestion, skippingPending]);
 
   const startFromPrompt = useCallback(
     async (prompt: string) => {
@@ -785,16 +754,19 @@ export function MasteryStudy({
           >
             /
           </span>
-          {waypoint.name ? (
+          {/* Before there is an outline no step has begun, so none is named. */}
+          {waypoint.name && topic.map.counts.total > 0 ? (
             <span className="hidden min-w-0 truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
-              {topic.control?.intent ? `${topic.control.intent} · ` : ""}
-              {waypoint.name}
-              {topic.control?.estimated_minutes
-                ? ` · ${topic.control.estimated_minutes} 分钟`
-                : ""}
-              {topic.control?.summary?.due_count
-                ? ` · 剩余 ${topic.control.summary.due_count} 项`
-                : ""}
+              {[
+                stepLabel(topic.control?.state_id, t),
+                waypoint.name,
+                topic.control?.estimated_minutes
+                  ? t("mastery.step.minutes", { minutes: topic.control.estimated_minutes })
+                  : "",
+                topic.control?.summary?.due_count
+                  ? t("mastery.step.left", { left: topic.control.summary.due_count })
+                  : "",
+              ].filter(Boolean).join(" · ")}
             </span>
           ) : null}
         </div>
@@ -933,23 +905,7 @@ export function MasteryStudy({
               // rule; without it the browser's own scroll anchoring fights
               // the pin every time a code block or KaTeX span reflows.
               data-chat-scroll-root="true"
-              onScroll={() => {
-                const container = messagesContainerRef.current;
-                if (!container) return;
-                const distanceFromBottom =
-                  container.scrollHeight -
-                  container.scrollTop -
-                  container.clientHeight;
-                // Arm-only while streaming: position alone should never
-                // RELEASE the pin mid-turn (a gesture already does that,
-                // unconditionally, inside the hook) — only ever confirm the
-                // user scrolled back down to resume following.
-                if (distanceFromBottom < 80) {
-                  shouldAutoScrollRef.current = true;
-                } else if (!state.isStreaming) {
-                  handleMessagesScroll();
-                }
-              }}
+              {...scrollHandlers}
               className="h-full overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             >
               <div
@@ -1117,14 +1073,13 @@ export function MasteryStudy({
                     />
                   </div>
                 )}
-                <div ref={messagesEndRef} className="h-px" />
               </div>
             </div>
             <TurnNavigator
               entries={chatOutline}
               scrollRootRef={messagesContainerRef}
               onJump={jumpToTurn}
-              onJumpToBottom={resumeFollowingLatest}
+              onJumpToBottom={scrollToEnd}
             />
           </div>
 
@@ -1161,7 +1116,7 @@ export function MasteryStudy({
                 type="button"
                 data-testid="mastery-skip-pending"
                 onClick={() => void skipPendingFromApi()}
-                disabled={skippingPending}
+                disabled={skippingPending || state.isStreaming}
                 className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
               >
                 {t("Skip this question")}
@@ -1169,10 +1124,7 @@ export function MasteryStudy({
             </div>
           )}
           {!sessionError && (
-            <div
-              ref={composerBoxRef}
-              className="shrink-0 bg-[var(--background)]"
-            >
+            <div className="shrink-0 bg-[var(--background)]">
               <MasteryComposer
                 placeholder={t("Ask your tutor about “{{waypoint}}”…", {
                   waypoint: waypoint.name,

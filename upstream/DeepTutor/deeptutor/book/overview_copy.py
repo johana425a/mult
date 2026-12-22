@@ -29,6 +29,12 @@ REQUIRED_KEYS = frozenset(
         "concept_map_title",
         "chapter_index_title",
         "chapter_index_heading",
+        "deep_dive_title",
+        "deep_dive_objective",
+        "deep_dive_summary",
+        "sources_partly",
+        "sources_unread",
+        "sources_pictures",
     }
 )
 
@@ -45,8 +51,8 @@ _COPY: dict[str, dict[str, Any]] = {
         ],
         "intro_title": "How to read this book",
         "intro_body": (
-            "The diagram below maps the {concepts} core concepts in this book and "
-            "how they depend on each other. The chapter index that follows lists "
+            "The diagram below shows how the chapters of this book "
+            "depend on each other. The chapter index that follows lists "
             "all {chapters} chapters — read top-to-bottom for the recommended "
             "path, or jump straight to whatever you're most curious about."
         ),
@@ -54,6 +60,15 @@ _COPY: dict[str, dict[str, Any]] = {
         "concept_map_title": "Concept map",
         "chapter_index_title": "Chapter index",
         "chapter_index_heading": "## Chapter index",
+        "deep_dive_title": "{topic} (deep dive)",
+        "deep_dive_objective": "Go deeper into {topic}",
+        "deep_dive_summary": "Goes deeper into one topic of the chapter “{parent}”.",
+        "sources_partly": "Too long to read in full, so only parts from all over it were used: {names}.",
+        "sources_unread": "Could not be read and is not part of this book: {names}.",
+        "sources_pictures": (
+            "{count} pictures in the materials were not looked at. "
+            "What the book says about those places comes from their text."
+        ),
     },
     "zh": {
         "chapter_title": "本书导览",
@@ -65,7 +80,7 @@ _COPY: dict[str, dict[str, Any]] = {
         ],
         "intro_title": "如何阅读这本书",
         "intro_body": (
-            "下方的概念图展示了本书 {concepts} 个核心概念以及它们之间的依赖关系；"
+            "下方的概念图展示了各章之间的依赖关系；"
             "再下方是 {chapters} 个章节的入口。"
             "你可以按从上到下的顺序阅读，也可以根据自己的兴趣或先验知识选择切入点。"
         ),
@@ -73,6 +88,12 @@ _COPY: dict[str, dict[str, Any]] = {
         "concept_map_title": "概念图",
         "chapter_index_title": "章节索引",
         "chapter_index_heading": "## 章节索引",
+        "deep_dive_title": "{topic}（深入）",
+        "deep_dive_objective": "深入理解{topic}",
+        "deep_dive_summary": "从「{parent}」这一章展开，深入讲一个主题。",
+        "sources_partly": "这些资料太长，没有全部读完，用的是从头到尾均匀选取的部分：{names}。",
+        "sources_unread": "这些资料没能读出来，书里没有用到：{names}。",
+        "sources_pictures": "资料里有 {count} 张图片没有看过，书中相关的内容只依据文字。",
     },
 }
 

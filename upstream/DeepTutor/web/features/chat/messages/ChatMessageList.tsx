@@ -679,6 +679,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   hostsOpenQuestion = false,
   hasLaterAnswer = false,
   hasLaterCard = false,
+  replyRunning = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -759,6 +760,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterAnswer?: boolean;
   /** The course posed its next card further down. */
   hasLaterCard?: boolean;
+  /** A later reply is being written, which may settle this message's card. */
+  replyRunning?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1287,7 +1290,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                       text,
                     )
                   }
-                  disabled={isStreaming}
+                  disabled={isStreaming || replyRunning}
                 />
               </div>
             ) : block.segment.kind === "ask_user" ? (
@@ -1787,7 +1790,9 @@ export const UserMessage = memo(function UserMessage({
       label: consultation.name,
       onClick: onOpenConsultation,
     }] : []),
-    ...(msg.attachments ?? []).map((a, ai): ContextTreeItem => {
+    // Pictures that the server took out of a document or of the open page are
+    // not something the learner attached.
+    ...(msg.attachments ?? []).filter((a) => !a.embedded).map((a, ai): ContextTreeItem => {
       const filename = a.filename || t("Attachment");
       const spec = docIconFor(filename);
       const src = a.type === "image" ? imageSrcForAttachment(a) : null;
@@ -2135,6 +2140,18 @@ function TurnFailureLine({
 /** Another mode replays its turn with Resend, which keeps the mode's own request. */
 function isChatQuestion(question: { capability?: string }): boolean {
   return !question.capability || question.capability === "chat";
+}
+
+/** A report with parts that could not be written; asking again completes it. */
+function isUnfinishedReport(events: readonly StreamEvent[]): boolean {
+  return events.some((event) => {
+    const report = event.type === "result" ? event.metadata?.metadata : null;
+    return Boolean(
+      report && typeof report === "object" &&
+      (report as { mode?: unknown }).mode === "agentic_research" &&
+      (report as { partial?: unknown }).partial,
+    );
+  });
 }
 
 /** Says that the learner stopped this turn. One that wrote nothing offers to ask again. */
@@ -2616,7 +2633,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showRegenerate =
           !isStreaming &&
           isLastAssistant &&
-          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
+          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage) || isUnfinishedReport(events)) &&
           (showActions || terminalErrorRetryable);
         // One way to ask again is enough: both buttons look the same.
         const showResend =
@@ -2666,6 +2683,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 hostsOpenQuestion={i === openQuestionIndex}
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
                 hasLaterCard={i < lastCardIndex}
+                replyRunning={isStreaming && i === lastCardIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }

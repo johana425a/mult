@@ -23,12 +23,13 @@ MATERIAL, WEB, RAN, ANY = 'material', 'web', 'ran', 'any'
 # statements about that work true.
 TOOL, WROTE, MADE, SHOWN = 'tool', 'wrote', 'made', 'shown'
 _NOTED = 'noted:'  # a part of the learner's record that this turn wrote
+_IN_VAIN = 'in-vain:'  # a kind of source that this turn tried to open and could not
 
 # What a successful call proves. A tool that is not listed (MCP, exec, a
 # subagent) may have read anything, so it is accepted for every claim.
 _MATERIAL_TOOLS = frozenset({
     'read', 'grep', 'read_image', 'read_document', 'read_document_image', 'read_file', 'read_source',
-    'read_material', 'search_material', 'view_figure', 'rag', 'kb_files', 'obsidian_read',
+    'read_note', 'read_material', 'search_material', 'view_figure', 'rag', 'kb_files', 'obsidian_read',
     'obsidian_search', 'marginnote_read', 'marginnote_search', 'ima_read', 'ima_note_search',
     'workspace_read', 'workspace_search', 'workspace_document_read', 'workspace_document_image',
     # classroom (OpenMAIC)
@@ -52,7 +53,7 @@ _NO_EVIDENCE = frozenset({
     'surface_tools', 'invoke_surface_tool', 'read_surface_context', 'read_skill', 'job_kill',
     'document_engine_status', 'prepare_documents', 'workspace_document_prepare', 'workspace_present',
     'workspace_export', 'reader_goto', 'reader_annotate', 'reading_switch_tab', 'send_message',
-    'brainstorm', 'reason', 'cron',
+    'brainstorm', 'reason', 'cron', 'imagegen', 'videogen',
     # classroom (OpenMAIC); a child teacher reports its own lookups separately
     'call_agent', 'teacher', 'cue_user', 'close_session', 'request_parent_input', 'spotlight', 'set_roster',
     'wait_for_materials', 'use_material_media', 'edit_deck', 'duplicate_scene', 'rename_stage',
@@ -61,9 +62,9 @@ _NO_EVIDENCE = frozenset({
 _NO_EVIDENCE_PREFIXES = ('mastery_', 'wb_', 'create_', 'generate_', 'patch_')
 # What the tutor says about the result of these, it knows from making it.
 _WRITING_TOOLS = frozenset({'todo_write', 'write_memory', 'save_task_progress', 'learning_update', 'reader_annotate', 'rename_stage'})
-_MAKING_TOOLS = frozenset({'write', 'edit', 'write_file', 'edit_file', 'write_note', 'workspace_export', 'edit_deck', 'duplicate_scene'})
+_MAKING_TOOLS = frozenset({'imagegen', 'videogen', 'write', 'edit', 'write_file', 'edit_file', 'write_note', 'workspace_export', 'edit_deck', 'duplicate_scene'})
 _MAKING_PREFIXES = ('create_', 'generate_', 'patch_')
-_SHOWING_TOOLS = frozenset({'present', 'workspace_present', 'reader_goto', 'reading_switch_tab', 'reader_annotate'})
+_SHOWING_TOOLS = frozenset({'imagegen', 'videogen', 'present', 'workspace_present', 'reader_goto', 'reading_switch_tab', 'reader_annotate'})
 
 
 def evidence_of(tool_name, result='') -> frozenset:
@@ -94,6 +95,12 @@ def evidence_of(tool_name, result='') -> frozenset:
     else:
         did |= {ANY, MATERIAL, WEB, RAN, WROTE, MADE, SHOWN}
     return frozenset(did)
+
+
+def tried_in_vain(tool_name) -> frozenset:
+    """The kind of source that this failed call was meant to open."""
+    return frozenset(_IN_VAIN + kind for kind, tools in ((WEB, _WEB_TOOLS), (MATERIAL, _MATERIAL_TOOLS))
+                     if tool_name in tools)
 
 
 _QUESTION_MARK = '[User Question]\n'
@@ -445,7 +452,25 @@ def missing_evidence(question, answer, evidence, *, supplied=False, earlier=froz
         needs = _requested(question, shown=SHOWN in evidence) - have - ({MATERIAL} if pasted else set())
         # A question about the record is settled above, by the right tool.
         missing |= needs - ({ANY} if learner_record.asks(question) else set())
-    return next((kind for kind in (MATERIAL, WEB, RAN, TOOL, ANY) if kind in missing), '')
+        if not missing:
+            missing = _kept_quiet(evidence, have | known | ({MATERIAL} if pasted else set()), supplied or pasted)
+    return next((kind for kind in (MATERIAL, WEB, RAN, TOOL, ANY, *_QUIET) if kind in missing), '')
+
+
+_QUIET = (_IN_VAIN + WEB, _IN_VAIN + MATERIAL)
+
+
+def _kept_quiet(evidence, have, given):
+    """The kind of source that failed to open, when no other one was opened instead.
+
+    The learner sees that a search was made. An answer that does not say that it
+    failed reads as if it had been looked up, although it claims nothing.
+    """
+    if given or evidence & {WEB, MATERIAL}:
+        return set()
+    # A file that could not be read may be the one that was then written.
+    return {kind for kind in _QUIET if kind in evidence
+            and (kind != _IN_VAIN + MATERIAL or not have & {MATERIAL, WROTE})}
 
 
 def _shown_whole(attachment, capability) -> bool:
@@ -538,6 +563,9 @@ def _zh(language):
 
 
 def correction_prompt(kind, language) -> str:
+    """What the model is told before it answers again, or '' when the note alone will do."""
+    if kind in _QUIET:
+        return ''
     if kind in learner_record.KINDS:
         return learner_record.correction_prompt(kind, _zh(language))
     if _zh(language):
@@ -560,6 +588,14 @@ def correction_prompt(kind, language) -> str:
 def unverified_note(kind, language) -> str:
     if kind in learner_record.KINDS:
         return learner_record.unverified_note(kind, _zh(language))
+    if kind in _QUIET:
+        web = kind == _IN_VAIN + WEB
+        if _zh(language):
+            return (f'（未经查证：本轮{"联网查询" if web else "读取文件或资料"}没有成功，'
+                    f'以上内容来自模型自身的知识{"，可能不是最新的" if web else ""}，请核对后再使用。）')
+        return (f'(Not verified: {"the web lookup" if web else "reading the file or source"} failed in this turn. The '
+                f'answer above comes from the model’s own knowledge{" and may be out of date" if web else ""}. '
+                'Check it before relying on it.)')
     if _zh(language):
         what = {MATERIAL: '没有读取到相应的文件或资料', WEB: '没有联网查询到结果', RAN: '没有成功运行任何代码', TOOL: '没有成功调用任何工具'}.get(kind, '没有查询或读取任何资料')
         return f'（未经查证：系统记录显示，本轮{what}。以上内容来自模型自身的知识，请核对后再使用。）'

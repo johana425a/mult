@@ -69,6 +69,7 @@ async function desktopFixture(options = {}) {
     isDestroyed() { return false; }
     hide() { this.hidden = true; }
     show() { this.hidden = false; }
+    isVisible() { return !this.hidden; }
     isMinimized() { return false; }
     focus() {}
     setMenuBarVisibility() {}
@@ -131,7 +132,8 @@ async function desktopFixture(options = {}) {
       }
       if (module === 'electron') return {
         app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
-        dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; } },
+        dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; },
+          showMessageBoxSync: (_owner, value) => { dialogs.push(value); return options.closeResponse ?? 0; } },
         clipboard: { writeText: value => clipboardWrites.push(value) },
         ...(options.tray ? { Tray: class extends EventEmitter { setToolTip(value) { this.tooltip = value; } setContextMenu(value) { this.menu = value; options.tray.menus.push(value); } destroy() {} },
           Menu: { buildFromTemplate: items => items }, nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createFromBitmap: () => ({}) } } : {}),
@@ -804,4 +806,64 @@ test('opening DeepSteam again while the previous window is still stopping reopen
   quitting.app.emit('second-instance', {}, ['DeepSteam.exe', '--background']);
   quitting.children.at(-1).emit('exit', 0); await flush(); await flush();
   assert.equal(quitting.relaunches.length, 0);
+});
+
+/** An app window on Settings with changes nobody saved. */
+async function unsavedSettings(options = {}) {
+  const fixture = await desktopFixture({ tray: { menus: [] }, files: { 'desktop-preferences.json': '{"close_action":"quit"}' }, ...options });
+  await startServices(fixture);
+  fixture.window.webContents.currentURL = 'deepsteam://app/settings/llm';
+  fixture.window.webContents.executeJavaScript = options.answer || (async (code) => { assert.match(code, /beforeunload/); return true; });
+  return fixture;
+}
+const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+
+test('closing with unsaved settings asks first, before the window or a service is gone', async () => {
+  const stay = await unsavedSettings({ closeResponse: 1 });
+  const services = stay.children.length;
+  stay.window.emit('close', closeEvent()); await settle();
+  assert.equal(stay.dialogs.length, 1);
+  assert.equal(stay.quits(), 0);
+  assert.notEqual(stay.window.hidden, true);
+  assert.equal(stay.children.length, services, 'no service was stopped');
+  stay.window.emit('close', closeEvent()); await settle();
+  assert.equal(stay.dialogs.length, 2, 'a later close asks again');
+  const leave = await unsavedSettings({ closeResponse: 0 });
+  leave.window.emit('close', closeEvent()); await settle();
+  assert.equal(leave.quits(), 1);
+});
+
+test('an agreed quit is never held back by the page', async () => {
+  // Electron cancelled the last close, and DeepSteam stayed as a hidden
+  // process that no later start could get past.
+  const fixture = await unsavedSettings({ closeResponse: 0 });
+  fixture.app.emit('before-quit', { preventDefault() {} }); await settle();
+  const asked = fixture.dialogs.length;
+  let left = false;
+  fixture.window.webContents.emit('will-prevent-unload', { preventDefault() { left = true; } });
+  assert.equal(left, true);
+  assert.equal(fixture.dialogs.length, asked, 'the quit is already under way');
+});
+
+test('a reload that would lose unsaved settings is the learner\'s choice', async () => {
+  for (const [closeResponse, expected] of [[0, true], [1, false]]) {
+    const fixture = await unsavedSettings({ closeResponse });
+    let left = false;
+    fixture.window.webContents.emit('will-prevent-unload', { preventDefault() { left = true; } });
+    assert.equal(left, expected);
+    assert.equal(fixture.dialogs.length, 1);
+  }
+});
+
+test('a page that no longer answers, and an installer that waits, do not keep DeepSteam open', async () => {
+  const hanging = await unsavedSettings({ fakeTimers: true, answer: () => new Promise(() => {}) });
+  hanging.window.emit('close', closeEvent()); await settle();
+  assert.equal(hanging.quits(), 0);
+  [...hanging.timers.values()].find(timer => timer.milliseconds === 1500).callback(); await settle();
+  assert.equal(hanging.quits(), 1);
+  assert.equal(hanging.dialogs.length, 0);
+  const installer = await unsavedSettings({ argv: ['DeepSteam.exe', '--install-root=' + root] });
+  installer.app.emit('second-instance', {}, ['DeepSteam.exe', '--quit', '--install-root=' + root]); await settle();
+  assert.equal(installer.quits(), 1);
+  assert.equal(installer.dialogs.length, 0);
 });

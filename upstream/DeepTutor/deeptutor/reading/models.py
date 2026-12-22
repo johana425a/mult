@@ -52,7 +52,15 @@ class ReadingError(RuntimeError):
     Carries a user-facing message; the API layer maps it to a 4xx and the tool
     layer returns it as a failed :class:`~deeptutor.core.tool_protocol.ToolResult`
     so the model can recover instead of the turn dying.
+
+    ``reason`` says why a file cannot be imported; the interface has a sentence
+    for each (web/lib/reading-notes.ts): ``old_office``, ``unsupported``,
+    ``locked``, ``damaged``, ``no_text`` or ``too_large``.
     """
+
+    def __init__(self, message: str = "", *, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class MaterialNotFound(ReadingError):
@@ -234,6 +242,8 @@ class MaterialManifest:
     source_type: str = "upload"
     source_url: str = ""
     revision: int = 1
+    # What the text view of this file cannot show (``office_layout.READING_NOTES``).
+    notes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -255,6 +265,7 @@ class MaterialManifest:
             "source_type": self.source_type,
             "source_url": self.source_url,
             "revision": self.revision,
+            "notes": list(self.notes),
         }
 
     @classmethod
@@ -285,6 +296,7 @@ class MaterialManifest:
             source_type=str(data.get("source_type") or "upload"),
             source_url=str(data.get("source_url") or ""),
             revision=max(1, int(data.get("revision") or 1)),
+            notes=tuple(str(code) for code in data.get("notes") or []),
         )
 
 

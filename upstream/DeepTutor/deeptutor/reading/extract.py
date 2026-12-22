@@ -35,7 +35,15 @@ import logging
 from pathlib import Path
 import re
 
-from deeptutor.reading.models import OutlineEntry, ReadingError, RenderMode, UnitKind, UnitReference
+from deeptutor.reading.models import (
+    ContentFormat,
+    OutlineEntry,
+    ReadingError,
+    RenderMode,
+    UnitKind,
+    UnitReference,
+)
+from deeptutor.reading.office_layout import OFFICE_EXTRACTOR, lay_out, reading_notes
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -43,6 +51,7 @@ from deeptutor.utils.document_images import (
     extract_pdf_images,
     extract_pptx_rich,
     find_markers,
+    marker_text,
     reading_image_budget,
 )
 
@@ -95,6 +104,12 @@ class Extraction:
     unit_refs: tuple[UnitReference, ...] = field(default_factory=tuple)
     # Embedded pictures (DOCX/PPTX) mapped to the unit that mentions them.
     media: tuple[MediaItem, ...] = field(default_factory=tuple)
+    content_format: ContentFormat = "plain_text"
+    # What the text view of this file cannot show; see ``READING_NOTES``.
+    notes: tuple[str, ...] = field(default_factory=tuple)
+    # The unit that now holds each paragraph, table, row or slide of an Office
+    # file. Earlier versions made each of them a unit of its own.
+    placement: tuple[int, ...] = field(default_factory=tuple)
 
     @property
     def char_count(self) -> int:
@@ -156,6 +171,8 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
         extraction = _extract_epub(data, source.name)
     elif suffix == ".pptx":
         extraction = _extract_slides(source)
+    elif suffix in {".html", ".htm"}:
+        extraction = _extract_html(source)
     elif suffix in {".md", ".markdown"}:
         units, outline = split_markdown_by_headings(_shared_extract(source))
         extraction = Extraction(units=units, unit="section", extractor="text", outline=outline)
@@ -165,35 +182,47 @@ def extract_material(path: str | Path, *, data: bytes | None = None) -> Extracti
     if not any(unit.strip() for unit in extraction.units):
         raise ReadingError(
             f"{source.name}: no readable text could be extracted. "
-            "A scanned document needs OCR before it can be read here."
+            "A scanned document needs OCR before it can be read here.",
+            reason="no_text",
         )
     return extraction
+
+
+_SHARED_READER_REASONS = {
+    "ENCRYPTED_DOCUMENT": "locked",
+    "CORRUPT_DOCUMENT": "damaged",
+    "FORMAT_MISMATCH": "damaged",
+    "UNSAFE_ARCHIVE": "damaged",
+    "ARCHIVE_LIMIT": "too_large",
+    "DOCUMENT_LIMIT": "too_large",
+    "FILE_TOO_LARGE": "too_large",
+    "IMAGE_TOO_LARGE": "too_large",
+}
 
 
 def _extract_bundled_document(source: Path) -> Extraction:
     """DeepSteam: use the same local evidence as workspace/KB/attachments.
 
     Preserve native PDF views/bookmarks and existing figure marker semantics.
-    Other formats retain exact Office locators in text rather than inventing
-    paper-page numbers. Incomplete cursor/OCR reads fail before store commits.
+    Other formats are laid out in sections a learner can read; see
+    ``office_layout``. Incomplete cursor/OCR reads fail before store commits.
     """
-    from integration.shared_document_extraction import (
-        SharedDocumentError, extract_document, locator_label, warning_note,
-    )
+    from integration.shared_document_extraction import SharedDocumentError, extract_document
 
     suffix = source.suffix.lower()
     try:
         result = extract_document(source, include_assets=suffix != ".pdf")
     except SharedDocumentError as exc:
-        raise ReadingError(str(exc)) from exc
+        raise ReadingError(str(exc), reason=_SHARED_READER_REASONS.get(exc.code, "")) from exc
     rows = result['units']
-    units = tuple(row['text'] if suffix == '.pdf' else locator_label(row) + '\n' + row['text'] for row in rows)
-    notes = warning_note(result['warnings'])
-    if notes and units:
-        # Never discard fidelity notes just because native Reading has no
-        # separate warnings field. They remain visible to both user and model.
-        units = (units[0] + notes, *units[1:])
     if suffix == '.pdf':
+        from integration.shared_document_extraction import warning_note
+
+        units = tuple(row['text'] for row in rows)
+        notes = warning_note(result['warnings'])
+        if notes and units:
+            # A PDF is read as pages; only the model reads this text.
+            units = (units[0] + notes, *units[1:])
         import pymupdf
 
         try:
@@ -213,25 +242,31 @@ def _extract_bundled_document(source: Path) -> Extraction:
                 continue
             number += 1
             index = picture['unit_index']
-            text[index] += f"\n[Image {number}: {picture['name']}]"
+            text[index] += "\n" + marker_text(number, picture["name"])
             pictures.append(MediaItem(name=picture['name'], mime_type=picture['mime_type'],
                                       data=picture['data'], locator=index + 1))
         units, media = tuple(text), tuple(pictures)
         return Extraction(units=units, unit='page', extractor='shared-local',
                           has_raw_view=True, title=title, outline=outline,
                           render_mode='pdf', media=media)
-    text = list(units)
-    media = []
-    numbering: dict[str, int] = {}
+    numbers: dict[str, int] = {}
+    pictures: dict[int, list[str]] = {}
     for picture in result['images']:
-        name = picture['name']
-        number = numbering.setdefault(name, len(numbering) + 1)
-        index = picture['unit_index']
-        text[index] += f'\n[Image {number}: {name}]'
-        media.append(MediaItem(name=name, mime_type=picture['mime_type'],
-                               data=picture['data'], locator=index + 1))
-    return Extraction(units=tuple(text), unit='slide' if suffix == '.pptx' else 'section',
-                      extractor='shared-local', media=tuple(media))
+        number = numbers.setdefault(picture['name'], len(numbers) + 1)
+        pictures.setdefault(picture['unit_index'], []).append(marker_text(number, picture['name']))
+    layout = lay_out(rows, pictures, suffix)
+    media = {
+        (picture['name'], layout.placement[picture['unit_index']]): MediaItem(
+            name=picture['name'], mime_type=picture['mime_type'], data=picture['data'],
+            locator=layout.placement[picture['unit_index']],
+        )
+        for picture in result['images']
+    }
+    return Extraction(
+        units=layout.units, unit='slide' if suffix == '.pptx' else 'section',
+        extractor=OFFICE_EXTRACTOR, outline=layout.outline, media=tuple(media.values()),
+        notes=reading_notes(result['warnings']), placement=layout.placement,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +353,7 @@ def _extract_epub(data: bytes, filename: str) -> Extraction:
     try:
         units, navigation = extract_epub_spine(data, filename)
     except (OSError, DocumentExtractionError) as exc:
-        raise ReadingError(f"{filename}: failed to read EPUB ({exc})") from exc
+        raise ReadingError(f"{filename}: failed to read EPUB ({exc})", reason="damaged") from exc
 
     refs = tuple(
         UnitReference(locator=index, source_href=unit.href, title=unit.title)
@@ -423,6 +458,18 @@ def _slides_text_and_images(source: Path) -> tuple[str, tuple[EmbeddedImage, ...
             text += f"\n\n{note}"
         return text, rich.collection.images
     return _shared_extract(source), ()
+
+
+def _extract_html(source: Path) -> Extraction:
+    """A saved web page reads like one that was imported by its address."""
+    from deeptutor.services.web_source.html_extractor import extract_article_markdown
+
+    title, text = extract_article_markdown(_shared_extract(source))
+    units, outline = split_markdown_by_headings(text)
+    return Extraction(
+        units=units, unit="section", extractor="html", title=title, outline=outline,
+        content_format="web_markdown",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -557,12 +604,19 @@ def split_markdown_by_headings(
 
     units: list[str] = []
     outline: list[OutlineEntry] = []
+    waiting: int | None = None
     for index, (start, level, title) in enumerate(boundaries):
         end = boundaries[index + 1][0] if index + 1 < len(boundaries) else len(normalised)
         # Keep prose before the first heading instead of dropping it.  In web
         # extraction this is uncommon (the title is normally first), but hand-
         # authored pages sometimes place a short deck or byline above it.
-        section_start = 0 if index == 0 else start
+        section_start = (0 if index == 0 else start) if waiting is None else waiting
+        if index + 1 < len(boundaries) and "\n" not in normalised[start:end].strip():
+            # A chapter title right above its first section is no page of its own.
+            waiting = section_start
+            outline.append(OutlineEntry(locator=len(units) + 1, title=title, level=level))
+            continue
+        waiting = None
         for piece in split_into_sections(normalised[section_start:end], markdown=True):
             units.append(piece)
             outline.append(OutlineEntry(locator=len(units), title=title, level=level))
@@ -686,7 +740,11 @@ def _shared_extract(source: Path) -> str:
     pathological upload still fails fast instead of being read into memory.
     """
     from deeptutor.utils.document_extractor import (
+        CorruptDocumentError,
         DocumentExtractionError,
+        DocumentTooLargeError,
+        EmptyDocumentError,
+        UnsupportedDocumentError,
         extract_text_from_path,
     )
     from deeptutor.utils.document_validator import DocumentValidator
@@ -696,7 +754,19 @@ def _shared_extract(source: Path) -> str:
             source, max_bytes=DocumentValidator.MAX_FILE_SIZE, max_chars=None
         )
     except DocumentExtractionError as exc:
-        raise ReadingError(f"{source.name}: {exc}") from exc
+        reasons = {
+            CorruptDocumentError: "damaged",
+            DocumentTooLargeError: "too_large",
+            EmptyDocumentError: "no_text",
+            UnsupportedDocumentError: "unsupported",
+        }
+        reason = next((why for kind, why in reasons.items() if isinstance(exc, kind)), "")
+        if reason == "unsupported" and source.suffix.lower() in {".doc", ".ppt", ".xls", ".wps"}:
+            reason = "old_office"
+        message = str(exc)
+        if not message.startswith(source.name):
+            message = f"{source.name}: {message}"
+        raise ReadingError(message, reason=reason) from exc
     except OSError as exc:
         raise ReadingError(f"{source.name}: could not be read ({exc})") from exc
 

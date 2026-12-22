@@ -399,6 +399,14 @@ export function verifySourceAudit(contract: SourceContract, scenes: Scene[], raw
         entry.channel === 'post_submission' && unit?.practiceAnswer ? plain(delivery.postSubmission) : '';
       const repeated = !usesIds && evidence.some(quote => evidenceOwners.has(quote) &&
         contract.units.find(u => u.id === evidenceOwners.get(quote))?.text !== unit?.text);
+      // A quotation of a few letters proves nothing on its own. Excerpts chosen
+      // by ID are really delivered text, so a short one may stand beside a full
+      // one, or alone when the source states it: a Chinese heading such as
+      // 糖酵解 is complete in three characters.
+      const unitText = plain(unit?.text ?? '');
+      const tooShort = usesIds
+        ? !evidence.some(quote => quote.length >= 5 || (quote.length >= 2 && unitText.includes(quote)))
+        : evidence.some(quote => quote.length < 5);
       const why = typeof entry.why === 'string' ? plain(entry.why) : '';
       const idsKey = usesIds ? JSON.stringify([...entry.evidenceIds as string[]].sort()) : '';
       const priorSelection = selectedEvidenceReasons.get(idsKey);
@@ -409,7 +417,7 @@ export function verifySourceAudit(contract: SourceContract, scenes: Scene[], raw
         contract.units.find(candidate => candidate.id === priorSelection.sourceId)?.text !== unit?.text && priorSelection.why === why;
       const invalidIds = usesIds && (!selected.length || selected.some(excerpt => !excerpt || excerpt.channel !== entry.channel) ||
         typeof entry.checkedSourceText !== 'string' || plain(entry.checkedSourceText) !== plain(unit?.text ?? '') || !why || blanket);
-      if (!unit || invalidIds || !evidence.length || evidence.some(quote => quote.length < 5 || !allowed.includes(quote)) || repeated) {
+      if (!unit || invalidIds || !evidence.length || tooShort || evidence.some(quote => !allowed.includes(quote)) || repeated) {
         issues.push({ kind: 'invalid_audit', sourceId: String(entry.sourceId), detail: repeated
           ? 'One generic quotation was reused as blanket coverage of distinct source units; select distinct, localized evidence.'
           : 'Coverage evidence is absent from actual delivered teaching or uses a hidden/distractor answer.' });

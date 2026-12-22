@@ -21,6 +21,7 @@ import re
 from typing import Sequence
 
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError
+from deeptutor.reading.office_layout import READING_NOTES
 from deeptutor.reading.search import SearchResult, locate_quote, search_units
 from deeptutor.reading.store import MAX_READ_CHARS, ReadingStore
 
@@ -32,6 +33,11 @@ MAX_LOCATORS_PER_READ = 24
 MAX_OUTLINE_ROWS = 120
 
 _RANGE = re.compile(r"^\s*(\d+)\s*(?:[-–—:]\s*(\d+))?\s*$")
+# "第2节", "p. 12" and "[p.3]" name a unit as plainly as the bare number does.
+_UNIT_WORDS = re.compile(
+    r"第|[页頁节節章张張段]|\b(?:pages?|sections?|slides?|chapters?|segments?|pp?)\b\.?|[\[\]]",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +89,7 @@ def parse_locators(spec: str | int | Sequence[int], unit_count: int) -> list[int
     if isinstance(spec, int):
         raw = [spec]
     elif isinstance(spec, str):
-        for chunk in spec.replace("\uff0c", ",").split(","):
+        for chunk in re.sub(r"[\uff0c\u3001]", ",", _UNIT_WORDS.sub("", spec)).split(","):
             if not chunk.strip():
                 continue
             match = _RANGE.match(chunk)
@@ -242,6 +248,7 @@ def render_outline(store: ReadingStore, material_id: str) -> str:
         f"{manifest.filename} — {manifest.unit_count} {label}s"
         f"{f', titled “{manifest.title}”' if manifest.title else ''}"
     )
+    header = "\n".join([header, *(READING_NOTES[code] for code in manifest.notes if code in READING_NOTES)])
     if not entries:
         return f"{header}\n(no outline available; read {label}s directly)"
 

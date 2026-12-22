@@ -12,12 +12,17 @@ import uuid
 from openai import AsyncOpenAI
 
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
+from deeptutor.services.llm.openai_models import (
+    is_openai_reasoning_model,
+    openai_reasoning_body,
+)
 from deeptutor.services.llm.provider_core.base import (
     LLMProvider,
     LLMResponse,
     is_delta_event,
     until_silent,
 )
+from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.llm.provider_core.openai_responses import (
     adapt_chat_kwargs_to_responses,
     consume_sdk_stream,
@@ -116,6 +121,11 @@ class AzureOpenAIProvider(LLMProvider):
             **openai_client_kwargs(),
         )
 
+    async def _create(self, body: dict[str, Any]) -> Any:
+        return await create_within_limits(
+            self._client.responses.create, body, route=self.api_base or ""
+        )
+
     @staticmethod
     def _supports_temperature(
         deployment_name: str,
@@ -123,8 +133,7 @@ class AzureOpenAIProvider(LLMProvider):
     ) -> bool:
         if reasoning_effort and reasoning_effort.lower() != "none":
             return False
-        name = deployment_name.lower()
-        return not any(token in name for token in ("gpt-5", "o1", "o3", "o4"))
+        return not is_openai_reasoning_model(deployment_name)
 
     def _build_body(
         self,
@@ -149,9 +158,7 @@ class AzureOpenAIProvider(LLMProvider):
         }
         if self._supports_temperature(deployment, reasoning_effort):
             body["temperature"] = temperature
-        if reasoning_effort and reasoning_effort.lower() != "none":
-            body["reasoning"] = {"effort": reasoning_effort}
-            body["include"] = ["reasoning.encrypted_content"]
+        body.update(openai_reasoning_body(deployment, reasoning_effort))
         if tools:
             body["tools"] = convert_tools(tools)
             body["tool_choice"] = convert_tool_choice(tool_choice) or "auto"
@@ -187,7 +194,7 @@ class AzureOpenAIProvider(LLMProvider):
         )
         body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
         try:
-            return parse_response_output(await self._client.responses.create(**body))
+            return parse_response_output(await self._create(body))
         except Exception as exc:
             return self._handle_error(exc)
 
@@ -217,7 +224,7 @@ class AzureOpenAIProvider(LLMProvider):
         body["stream"] = True
 
         try:
-            stream = await self._client.responses.create(**body)
+            stream = await self._create(body)
             content, tool_calls, finish_reason, usage, reasoning_content = await consume_sdk_stream(
                 until_silent(stream, is_delta_event),
                 on_content_delta,

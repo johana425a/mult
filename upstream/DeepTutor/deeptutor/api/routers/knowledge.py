@@ -44,13 +44,16 @@ from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stre
 from deeptutor.knowledge.add_documents import (
     DocumentAdder,
     hashes_for_indexed_files,
+    move_indexed_hashes,
     remove_raw_document,
 )
+from deeptutor.knowledge.failures import no_files, nothing_readable
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
+from deeptutor.knowledge.unread_files import record_not_added, unread_progress
 from deeptutor.logging import PROCESS_LOG_PRIVATE_ATTR
 from deeptutor.multi_user.context import (
     get_current_user,
@@ -686,7 +689,26 @@ def _server_task_trace(task_id: str, trace: str) -> None:
     )
 
 
-def _exception_failure_metadata(exc: Exception) -> dict:
+def _raw_relative(path: Path, raw_dir: Path) -> str:
+    try:
+        return path.resolve().relative_to(raw_dir.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _tell_waits(tracker: ProgressTracker):
+    """Show a learner why nothing moves while the embedding service limits requests."""
+    from deeptutor.services.embedding.limits import tell_embedding_waits
+
+    return tell_embedding_waits(
+        lambda seconds: tracker.notice(
+            "The embedding service is limiting requests. Continuing in {{seconds}} seconds.",
+            seconds=round(seconds),
+        )
+    )
+
+
+def _exception_failure_metadata(exc: BaseException) -> dict:
     """Extract stable, user-facing failure metadata from a typed exception."""
     metadata = {}
     error_code = getattr(exc, "code", None)
@@ -1017,7 +1039,8 @@ async def run_initialization_task(
 
             _task_log(task_id, f"Initializing knowledge base '{initializer.kb_name}'")
 
-            await initializer.process_documents()
+            with _tell_waits(initializer.progress_tracker):
+                await initializer.process_documents()
             _task_log(task_id, "Document processing complete")
             _task_log(task_id, "Finalizing initialization")
             indexed_count = len(
@@ -1026,14 +1049,18 @@ async def run_initialization_task(
             from deeptutor.knowledge.indexing_run import load_run
 
             receipt = load_run(initializer.raw_dir.parent)
+            finished = {"message_key": "Knowledge base initialization complete!"}
             if receipt and receipt.get("provider") == "llamaindex":
                 indexed_count = sum(
                     doc.get("status") == "completed" for doc in receipt["documents"].values()
                 )
+                finished |= unread_progress(
+                    initializer.raw_dir.parent, receipt["documents"], indexed_count
+                )
 
             initializer.progress_tracker.update(
                 ProgressStage.COMPLETED,
-                message_key="Knowledge base initialization complete!",
+                **finished,
                 current=1,
                 total=1,
                 indexed_count=indexed_count,
@@ -1069,7 +1096,6 @@ async def run_initialization_task(
         except Exception as e:
             import traceback as _tb
 
-            error_msg = str(e)
             trace = _tb.format_exc()
             if getattr(initializer, "index_published", False):
                 _task_log(
@@ -1084,37 +1110,19 @@ async def run_initialization_task(
                     f"Knowledge base '{initializer.kb_name}' index published",
                 )
                 return
-            failure_metadata = _exception_failure_metadata(e)
-
-            _task_log(task_id, f"Initialization failed: {error_msg}", level="error")
             _server_task_trace(task_id, trace)
-
-            task_manager.update_task_status(task_id, "error", error=error_msg)
-
-            manager = get_kb_manager()
-            manager.update_kb_status(
-                name=initializer.kb_name,
-                status="error",
-                progress={
-                    "stage": "error",
-                    "message": f"Initialization failed: {error_msg}",
-                    "percent": 0,
-                    "error": error_msg,
-                    **failure_metadata,
-                    "task_id": task_id,
-                    "timestamp": datetime.now().isoformat(),
-                },
-            )
-
-            if initializer.progress_tracker:
-                initializer.progress_tracker.update(
-                    ProgressStage.ERROR,
-                    message_key="Initialization failed: {{error}}",
-                    message_params={"error": error_msg},
-                    error=error_msg,
-                    **failure_metadata,
+            if initializer.progress_tracker is None:
+                initializer.progress_tracker = ProgressTracker(
+                    initializer.kb_name, initializer.base_dir
                 )
-            task_stream_manager.emit_failed(task_id, error_msg, **failure_metadata)
+                initializer.progress_tracker.task_id = task_id
+            # Also marks the knowledge base itself as failed.
+            failure = initializer.progress_tracker.fail(e)
+            _task_log(task_id, str(failure), level="error")
+            task_manager.update_task_status(task_id, "error", error=str(failure))
+            task_stream_manager.emit_failed(
+                task_id, str(failure), **_exception_failure_metadata(failure)
+            )
 
 
 async def run_upload_processing_task(
@@ -1263,40 +1271,44 @@ async def run_upload_processing_task(
                 )
                 return
 
-            index_result = await adder.process_new_documents(staged_files)
+            with _tell_waits(progress_tracker):
+                index_result = await adder.process_new_documents(staged_files)
             _task_log(task_id, f"Indexed {index_result.processed_count} file(s)")
 
-            if index_result.has_failures:
-                failure_summary = index_result.failure_summary()
-                error_msg = (
-                    f"Indexed {index_result.processed_count}/{len(staged_files)} file(s); "
-                    f"{index_result.failed_count} failed: {failure_summary}"
+            for failure in index_result.failures:
+                logger.error("[%s] %s: %s", task_id, failure.file_path.name, failure.error)
+            unread = [
+                _raw_relative(failure.file_path, adder.raw_dir)
+                for failure in index_result.failures
+                if failure.unreadable
+            ]
+            # A service that is out concerns every file and can be tried again.
+            # A file nobody can read must not stop the others or block the
+            # knowledge base; it is named instead.
+            broken = next((item for item in index_result.failures if not item.unreadable), None)
+            if broken is not None:
+                record_not_added(
+                    adder.kb_dir,
+                    [
+                        _raw_relative(item.file_path, adder.raw_dir)
+                        for item in index_result.failures
+                        if not item.unreadable
+                    ],
                 )
-                _task_log(task_id, error_msg, level="error")
-                for failure in index_result.failures:
-                    _task_log(
-                        task_id,
-                        f"Failed to index {failure.file_path.name}: {failure.error}",
-                        level="error",
-                    )
-                progress_tracker.update(
-                    ProgressStage.ERROR,
-                    message_key="Processing failed: {{error}}",
-                    message_params={"error": error_msg},
+            if broken is not None or (unread and not index_result.processed_count):
+                failure = progress_tracker.fail(
+                    broken.cause or RuntimeError(broken.error) if broken else nothing_readable(),
                     current=index_result.processed_count,
                     total=len(staged_files),
-                    error=error_msg,
                     indexed_count=index_result.processed_count,
                     index_changed=index_result.processed_count > 0,
                     index_action="upload",
+                    kb_usable=broken is None,
                 )
-                task_manager.update_task_status(task_id, "error", error=error_msg)
+                _task_log(task_id, str(failure), level="error")
+                task_manager.update_task_status(task_id, "error", error=str(failure))
                 task_stream_manager.emit_failed(
-                    task_id,
-                    error_msg,
-                    details="\n".join(
-                        f"{failure.file_path}: {failure.error}" for failure in index_result.failures
-                    ),
+                    task_id, str(failure), **_exception_failure_metadata(failure)
                 )
                 return
 
@@ -1329,10 +1341,13 @@ async def run_upload_processing_task(
                     )
 
             num_processed = index_result.processed_count
+            finished = {
+                "message_key": "Successfully processed {{count}} files!",
+                "message_params": {"count": num_processed},
+            } | unread_progress(adder.kb_dir, unread, num_processed)
             progress_tracker.update(
                 ProgressStage.COMPLETED,
-                message_key="Successfully processed {{count}} files!",
-                message_params={"count": num_processed},
+                **finished,
                 current=num_processed,
                 total=num_processed,
                 indexed_count=num_processed,
@@ -1350,7 +1365,6 @@ async def run_upload_processing_task(
         except Exception as e:
             import traceback as _tb
 
-            error_msg = f"Upload processing failed (KB '{kb_name}'): {e}"
             trace = _tb.format_exc()
             if index_published:
                 _task_log(
@@ -1365,20 +1379,13 @@ async def run_upload_processing_task(
                     task_id, f"LightRAG changes for '{kb_name}' published"
                 )
                 return
-            failure_metadata = _exception_failure_metadata(e)
-            _task_log(task_id, error_msg, level="error")
             _server_task_trace(task_id, trace)
-
-            task_manager.update_task_status(task_id, "error", error=error_msg)
-
-            progress_tracker.update(
-                ProgressStage.ERROR,
-                message_key="Processing failed: {{error}}",
-                message_params={"error": error_msg},
-                error=error_msg,
-                **failure_metadata,
+            failure = progress_tracker.fail(e)
+            _task_log(task_id, str(failure), level="error")
+            task_manager.update_task_status(task_id, "error", error=str(failure))
+            task_stream_manager.emit_failed(
+                task_id, str(failure), **_exception_failure_metadata(failure)
             )
-            task_stream_manager.emit_failed(task_id, error_msg, **failure_metadata)
 
 
 @router.get("/knowledge-bases/health")
@@ -3109,6 +3116,9 @@ async def list_kb_raw_files(kb_name: str):
     if not raw_dir.exists() or not raw_dir.is_dir():
         return {"files": []}
 
+    from deeptutor.knowledge.unread_files import unread_files
+
+    unread = unread_files(raw_dir.parent) if raw_dir.name == "raw" else {}
     files = []
     for entry in sorted(raw_dir.rglob("*"), key=lambda p: str(p).lower()):
         rel = entry.relative_to(raw_dir).as_posix()
@@ -3129,6 +3139,8 @@ async def list_kb_raw_files(kb_name: str):
                 "size": stat.st_size,
                 "modified": stat.st_mtime,
                 "mime_type": media_type,
+                # Why no search can reach this file; absent for an indexed one.
+                **({"unread": unread[rel]} if rel in unread else {}),
             }
         )
     return {"files": files}
@@ -3191,6 +3203,18 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(dest))
+    from deeptutor.knowledge.unread_files import move_record
+    from deeptutor.services.rag.pipelines.llamaindex.source_changes import relocate
+
+    target_rel = dest.relative_to(raw_dir.resolve()).as_posix()
+    move_record(manager.get_knowledge_base_path(kb_name), source_rel, target_rel)
+    try:
+        move_indexed_hashes(manager.get_knowledge_base_path(kb_name), source_rel, target_rel)
+        await asyncio.to_thread(
+            relocate, manager.get_knowledge_base_path(kb_name), source_rel, target_rel
+        )
+    except Exception:
+        logger.warning("Citations keep the old place of %s", source_rel, exc_info=True)
     VisualAssetStore(manager.get_knowledge_base_path(kb_name)).move_source(
         source_rel, dest.relative_to(raw_dir.resolve()).as_posix()
     )
@@ -3340,7 +3364,7 @@ async def delete_kb_file(kb_name: str, filename: str):
         )
     # Source figures are dropped by remove_raw_document, the layer every
     # deletion path (this route and both source syncs) shares.
-    removal = remove_raw_document(Path(kb_dir), target)
+    removal = await asyncio.to_thread(remove_raw_document, Path(kb_dir), target)
     return {
         "status": "ok",
         "path": removal.rel_path,
@@ -3751,7 +3775,7 @@ async def _create_knowledge_base_owned(
         if not files:
             progress_tracker.update(
                 ProgressStage.COMPLETED,
-                "Knowledge base created (no documents yet).",
+                message_key="Knowledge base created (no documents yet).",
                 current=0,
                 total=0,
             )
@@ -3878,13 +3902,13 @@ async def run_reindex_task(
             kb_dir = base_path / kb_name
             raw_dir = kb_dir / "raw"
             if not raw_dir.is_dir():
-                raise FileNotFoundError(f"KB '{kb_name}' has no `raw/` directory; cannot reindex.")
+                raise no_files()
             file_paths = [
                 str(path)
                 for path in FileTypeRouter.collect_supported_files(raw_dir, recursive=True)
             ]
             if not file_paths:
-                raise ValueError(f"KB '{kb_name}' has no source files in `raw/` to reindex.")
+                raise no_files()
 
             _task_log(
                 task_id,
@@ -3962,9 +3986,13 @@ async def run_reindex_task(
                     except Exception:
                         raise
 
+                names = [_raw_relative(Path(path), raw_dir) for path in file_paths]
                 progress_tracker.update(
                     ProgressStage.COMPLETED,
-                    "Re-index complete",
+                    **(
+                        {"message_key": "Re-index complete"}
+                        | unread_progress(kb_dir, names, completed_count)
+                    ),
                     current=len(file_paths),
                     total=len(file_paths),
                     indexed_count=completed_count,
@@ -4020,27 +4048,28 @@ async def run_reindex_task(
                 if mutated:
                     manager._save_config()
 
-            success = await rag_service.initialize(
-                task_id=task_id,
-                kb_name=kb_name,
-                file_paths=file_paths,
-                progress_callback=_on_progress,
-                indexing_snapshot=indexing_snapshot,
-                indexed_file_callback=remember_indexed_files,
-                before_publish=persist_terminal_state
-                if signature_hash == LIGHTRAG_PROVIDER
-                else None,
-                **(
-                    {
-                        "embedding_selection": embedding_selection,
-                        "embedding_config": embedding_config,
-                    }
-                    if embedding_selection
-                    else {}
-                ),
-            )
+            with _tell_waits(progress_tracker):
+                success = await rag_service.initialize(
+                    task_id=task_id,
+                    kb_name=kb_name,
+                    file_paths=file_paths,
+                    progress_callback=_on_progress,
+                    indexing_snapshot=indexing_snapshot,
+                    indexed_file_callback=remember_indexed_files,
+                    before_publish=persist_terminal_state
+                    if signature_hash == LIGHTRAG_PROVIDER
+                    else None,
+                    **(
+                        {
+                            "embedding_selection": embedding_selection,
+                            "embedding_config": embedding_config,
+                        }
+                        if embedding_selection
+                        else {}
+                    ),
+                )
             if not success:
-                raise RuntimeError(f"Re-index found no valid documents to index in '{kb_name}'.")
+                raise nothing_readable()
             index_published = signature_hash == LIGHTRAG_PROVIDER
 
             if indexed_files is not None:
@@ -4063,7 +4092,6 @@ async def run_reindex_task(
         except Exception as e:
             import traceback as _tb
 
-            error_msg = str(e)
             trace = _tb.format_exc()
             if index_published:
                 _task_log(
@@ -4075,28 +4103,15 @@ async def run_reindex_task(
                 task_manager.update_task_status(task_id, "completed")
                 task_stream_manager.emit_complete(task_id, f"Re-index of '{kb_name}' published")
                 return
-            failure_metadata = _exception_failure_metadata(e)
-            _task_log(task_id, f"Re-index failed: {error_msg}", level="error")
             _server_task_trace(task_id, trace)
-            task_manager.update_task_status(task_id, "error", error=error_msg)
-            try:
-                ProgressTracker(kb_name, Path(base_dir)).update(
-                    ProgressStage.ERROR,
-                    f"Re-index failed: {error_msg}",
-                    error=error_msg,
-                    **failure_metadata,
-                )
-            except Exception as progress_err:
-                # The task-level error above stays authoritative; degrade loudly
-                # instead of silently, so a stale KB progress view is explainable.
-                logger.warning(
-                    "[%s] Re-index of '%s' failed, and persisting its error progress "
-                    "also failed (%s); the KB progress view may stay stale.",
-                    task_id,
-                    kb_name,
-                    progress_err,
-                )
-            task_stream_manager.emit_failed(task_id, error_msg, **failure_metadata)
+            tracker = ProgressTracker(kb_name, Path(base_dir))
+            tracker.task_id = task_id
+            failure = tracker.fail(e)
+            _task_log(task_id, str(failure), level="error")
+            task_manager.update_task_status(task_id, "error", error=str(failure))
+            task_stream_manager.emit_failed(
+                task_id, str(failure), **_exception_failure_metadata(failure)
+            )
 
 
 @router.get("/knowledge-bases/{kb_name}/reindex-config")

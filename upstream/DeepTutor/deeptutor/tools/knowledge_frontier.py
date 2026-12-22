@@ -98,7 +98,7 @@ async def discover_frontier(
 
 
 async def _search_kb(*, kb_name: str, focus: str) -> dict[str, Any]:
-    from deeptutor.tools.rag_tool import rag_search
+    from deeptutor.tools.rag_tool import retrieve_material
 
     query_parts = [
         part
@@ -109,7 +109,7 @@ async def _search_kb(*, kb_name: str, focus: str) -> dict[str, Any]:
         )
         if part
     ]
-    return await rag_search(query=" ".join(query_parts), kb_name=kb_name)
+    return await retrieve_material(query=" ".join(query_parts), kb_name=kb_name)
 
 
 async def _derive_queries(

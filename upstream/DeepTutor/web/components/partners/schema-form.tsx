@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
+import LinesTextarea from "@/shared/ui/LinesTextarea";
 import Tooltip from "@/shared/ui/Tooltip";
 
 export type JsonSchema = {
@@ -225,16 +226,9 @@ export function SchemaField({
           label={label}
           description={description ?? t("One value per line")}
         />
-        <textarea
-          value={lines.join("\n")}
-          onChange={(e) =>
-            onChange(
-              e.target.value
-                .split("\n")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            )
-          }
+        <LinesTextarea
+          value={lines}
+          onChange={onChange}
           rows={Math.max(3, Math.min(8, lines.length + 1))}
           className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 font-mono text-[13px] outline-none focus:border-[var(--ring)]"
         />

@@ -104,7 +104,7 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
         : buildQuizFollowupConfig(
             context.question,
             context.userAnswer,
-            context.isCorrect,
+            context.verdict,
             context.parentQuizSessionId,
             {
               userAnswerImageFilenames: context.answerImages.map(

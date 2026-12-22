@@ -71,7 +71,7 @@ export function followsDeepSteamConnection(providerId: string): boolean {
   return !providerId || providerId === DEEPSTEAM_SHARED_PROVIDER;
 }
 
-export function deepsteamConnectionLabel(connection: DeepSteamConnection): string {
-  const route = connection.route === 'account' ? '账号登录' : connection.route === 'apikey' ? 'API 接入' : '当前连接';
-  return `${connection.provider_label} · ${connection.model} · ${route}`;
+export function deepsteamConnectionLabel(connection: DeepSteamConnection, t: (key: string) => string): string {
+  const route = connection.route === 'account' ? 'routeAccount' : connection.route === 'apikey' ? 'routeKey' : 'routeCurrent';
+  return `${connection.provider_label} · ${connection.model} · ${t(`deepsteam.${route}`)}`;
 }

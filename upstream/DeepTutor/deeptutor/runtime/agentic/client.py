@@ -33,9 +33,11 @@ from deeptutor.services.llm.openai_http_client import (
     openai_sdk_client_kwargs,
     sanitize_invalid_ssl_env,
 )
+from deeptutor.services.llm.openai_models import is_openai_reasoning_model
 from deeptutor.services.llm.reasoning_params import (
     build_openai_compatible_reasoning_kwargs,
 )
+from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
     api_format_from_legacy,
@@ -204,7 +206,7 @@ def _sanitize_chat_client(client: Any, provider_name: str | None = None) -> Any:
             request["messages"] = OpenAICompatProvider.project_messages(
                 request["messages"], provider_name=provider_name
             )
-        return await create(**request)
+        return await create_within_limits(create, request, route=str(client.base_url))
 
     client.chat.completions.create = create_chat_completion
     return client
@@ -448,7 +450,7 @@ def _build_native_provider_adapter(
         spec.name == "openai"
         and not config.api_version
         and "api.openai.com" in endpoint
-        and any(token in model for token in ("gpt-5", "o1", "o3", "o4"))
+        and is_openai_reasoning_model(model)
     ):
         # Reuse the services provider: it already converts messages, tools,
         # streaming events and token limits for the Responses API.

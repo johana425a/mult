@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+import re
 from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from deeptutor.reading._grounding import grounded_prompt as _prompt
 from deeptutor.reading.extensions import (
@@ -13,8 +13,14 @@ from deeptutor.reading.extensions import (
     ReadingExtensionManifest,
     ReadingExtensionResult,
 )
+from deeptutor.utils.model_replies import (
+    ask_until_enough,
+    first_value,
+    reply_object,
+    unique,
+    words,
+)
 from deeptutor.services.llm import complete
-from deeptutor.utils.json_parser import parse_json_response
 
 _MAX_TRANSLATION_CHARS = 12_000
 
@@ -35,23 +41,11 @@ _SYSTEM_ZH = """你将一段已验证的阅读选文翻译成中文。
 """
 
 
-class _Translation(BaseModel):
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
-
-    translation: str = Field(min_length=1, max_length=_MAX_TRANSLATION_CHARS)
-    alternatives: list[str] = Field(default_factory=list, max_length=3)
-    note: str = Field(default="", max_length=600)
-    target_language: Literal["en", "zh"]
-
-    @field_validator("alternatives")
-    @classmethod
-    def validate_alternatives(cls, value: list[str]) -> list[str]:
-        if any(not 1 <= len(alternative) <= _MAX_TRANSLATION_CHARS for alternative in value):
-            raise ValueError("Each translation alternative must contain 1 to 12,000 characters.")
-        normalized = [" ".join(row.casefold().split()) for row in value]
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("Translation alternatives must be unique.")
-        return value
+@dataclass(frozen=True)
+class _Translation:
+    translation: str = ""
+    alternatives: list[str] = field(default_factory=list)
+    note: str = ""
 
 
 def _target_language(action: str) -> Literal["en", "zh"]:
@@ -65,25 +59,40 @@ def _target_language(action: str) -> Literal["en", "zh"]:
         raise ValueError(f"Unsupported translation action: {action}") from exc
 
 
-def _translation(raw: str, target_language: str) -> _Translation:
-    data: Any = parse_json_response(raw, fallback=None)
-    if not isinstance(data, dict):
-        raise ValueError("Translation model returned invalid JSON.")
-    try:
-        translation = _Translation.model_validate(
-            {
-                "translation": data.get("translation"),
-                "alternatives": data.get("alternatives", []),
-                "note": data.get("note", ""),
-                "target_language": data.get("target_language"),
-            }
-        )
-    except ValidationError as exc:
-        raise ValueError("Translation model returned an invalid shape.") from exc
+_CJK = re.compile(r"[\u3400-\u9fff]")
+_LATIN = re.compile(r"[A-Za-z]")
 
-    if translation.target_language != target_language:
-        raise ValueError("Translation model returned the wrong target language.")
-    return translation
+
+def _in_language(text: str, target_language: str) -> bool:
+    """Whether *text* can be a translation into *target_language*.
+
+    Read from the text itself: the language a reply names says nothing about
+    the language it is written in. Names, formulas and numbers stay as they are.
+    """
+    chinese, latin = len(_CJK.findall(text)), len(_LATIN.findall(text))
+    if target_language == "zh":
+        return chinese > 0 or latin < 12
+    return chinese <= latin
+
+
+def _text(value: Any) -> str:
+    """A translation keeps its paragraphs; a list of paragraphs is one text."""
+    if isinstance(value, list):
+        return "\n\n".join(filter(None, map(_text, value)))
+    return value.strip()[:_MAX_TRANSLATION_CHARS] if isinstance(value, str) else ""
+
+
+def _translation(raw: str, target_language: str) -> _Translation:
+    data = reply_object(raw)
+    text = _text(first_value(data, ("translation", "translated_text", "text", "result")))
+    if not data and not re.search(r"[{}]|```|<think", raw):
+        text = _text(raw)  # The model just wrote the translation.
+    if not text or not _in_language(text, target_language):
+        return _Translation()
+    others = first_value(data, ("alternatives", "alternative")) or []
+    others = [_text(row) for row in (others if isinstance(others, list) else [others])]
+    others = [row for row in unique([text, *others])[1:] if _in_language(row, target_language)]
+    return _Translation(text, others[:3], words(first_value(data, ("note", "notes")), 600))
 
 
 class TranslationExtension:
@@ -107,16 +116,27 @@ class TranslationExtension:
 
         from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
-        with task_llm_scope(TaskKind.READING_TRANSLATION):
-            raw = await complete(
+        async def _run(reasoning_effort: str | None) -> str:
+            return await complete(
                 prompt=_prompt(context),
                 system_prompt=_SYSTEM_ZH if target_language == "zh" else _SYSTEM_EN,
                 temperature=0.1,
-                max_tokens=5_000,
-                max_retries=0,
+                # Room for the longest selection: a cut reply still parses, and
+                # would pass for the whole translation.
+                max_tokens=4_000 + len(context.selection),
+                max_retries=1,
                 response_format={"type": "json_object"},
+                reasoning_effort=reasoning_effort,
             )
-        translation = _translation(raw, target_language)
+
+        with task_llm_scope(TaskKind.READING_TRANSLATION):
+            translation = await ask_until_enough(
+                _run,
+                lambda raw: _translation(raw, target_language),
+                size=lambda reply: len(reply.translation),
+            )
+        if not translation.translation:
+            raise ValueError("Translation model returned no translation.")
         is_zh = target_language == "zh"
         return ReadingExtensionResult(
             type="card",

@@ -290,4 +290,6 @@ export interface BookDetail {
   pages: Page[];
   progress: Progress;
   generation: GenerationSummary;
+  /** Only while the book is a draft of one's own. */
+  inputs?: import("@/lib/book-draft-inputs").BookDraftInputs | null;
 }

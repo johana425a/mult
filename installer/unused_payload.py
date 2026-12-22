@@ -23,6 +23,10 @@ UNUSED_FOLDERS = {
     RENDERER_MODULES + 'hyperframes-resource-producer/':
         'second video renderer, only for the Linux resource service (src/resource-main.ts)',
     'runtime/harness/node_modules/node-pty/prebuilds/win32-arm64/': 'terminal library for ARM64; the installer is x64 only',
+    # render-service/scripts/build-slide-client.ts turns these into runtime/render-service/preview-slide-client.js.
+    **{RENDERER_MODULES + name + '/': 'packages already built into preview-slide-client.js'
+       for name in ('@shikijs', 'echarts', 'framer-motion', 'lucide-react', 'motion', 'motion-dom',
+                    'motion-utils', 'shiki', 'zrender')},
 }
 UNUSED_FILES = {
     SITE_PACKAGES + 'PyWin32.chm': 'pywin32 help file',

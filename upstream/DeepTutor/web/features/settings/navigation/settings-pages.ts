@@ -62,8 +62,8 @@ export function settingsPageFamily(key: string): string[] {
 const extraPages: SettingsLeaf[] = [
   {
     key: 'progress',
-    label: { en: 'Learning progress', zh: '学习进度' },
-    blurb: { en: 'Reading progress and recent learning actions', zh: '阅读进度与近期学习活动' },
+    label: { en: 'Reading progress', zh: '阅读进度' },
+    blurb: { en: 'How far you have read each material', zh: '每份资料读到了哪里' },
     icon: BarChart3,
     href: '/settings/progress',
     tile: '',

@@ -78,9 +78,9 @@ export const MONO_LOGO_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'open
 export const PROVIDERS: Record<ProviderId, ProviderConfig> = {
   // Shared desktop connection; secrets and the actual gateway route are server-only.
   'custom-deepsteam-shared': {
-    id: 'custom-deepsteam-shared', name: 'DeepSteam 当前模型', type: 'openai',
+    id: 'custom-deepsteam-shared', name: 'DeepSteam', type: 'openai',
     requiresApiKey: true, supportsModelDiscovery: false, icon: '/deepsteam-mark.svg',
-    models: [{ id: 'current', name: '跟随 DeepSteam 当前连接' }],
+    models: [{ id: 'current', name: 'DeepSteam' }],
   },
   // DeepSteam desktop addition: independent from every user API provider.
   'custom-deepsteam-local': {
