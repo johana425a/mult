@@ -16,7 +16,6 @@ import {
 
 interface ResearchConfigPanelProps {
   value: DeepResearchFormConfig;
-  errors: Record<string, string>;
   /**
    * When provided, the panel is wrapped in a `CollapsibleConfigSection`.
    * Omit both to render bare for the chat Activity panel.
@@ -28,7 +27,7 @@ interface ResearchConfigPanelProps {
 
 // Note: `label` values are i18n keys resolved via `t(...)` at render time so
 // the dropdown options match the active UI language.
-const MODE_OPTIONS: Array<{ value: Exclude<ResearchMode, "">; label: string }> =
+const MODE_OPTIONS: Array<{ value: ResearchMode; label: string }> =
   [
     { value: "notes", label: "Study Notes" },
     { value: "report", label: "Report" },
@@ -37,7 +36,7 @@ const MODE_OPTIONS: Array<{ value: Exclude<ResearchMode, "">; label: string }> =
   ];
 
 const DEPTH_OPTIONS: Array<{
-  value: Exclude<ResearchDepth, "">;
+  value: ResearchDepth;
   label: string;
 }> = [
   { value: "quick", label: "Quick" },
@@ -82,7 +81,6 @@ function NumberSlider({
 
 export default memo(function ResearchConfigPanel({
   value,
-  errors: _errors,
   collapsed,
   onChange,
   onToggleCollapsed,
@@ -93,9 +91,7 @@ export default memo(function ResearchConfigPanel({
     next: DeepResearchFormConfig[K],
   ) => onChange({ ...value, [key]: next });
 
-  const rawSummary = summarizeResearchConfig(value, t);
-  const summary =
-    rawSummary === t("Incomplete settings") ? undefined : rawSummary;
+  const summary = summarizeResearchConfig(value, t);
 
   const body = (
     <>
@@ -106,7 +102,6 @@ export default memo(function ResearchConfigPanel({
             onChange={(e) => update("mode", e.target.value as ResearchMode)}
             className={`${INPUT_CLS} w-full`}
           >
-            <option value="">{t("Select...")}</option>
             {MODE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {t(option.label)}
@@ -120,7 +115,6 @@ export default memo(function ResearchConfigPanel({
             onChange={(e) => update("depth", e.target.value as ResearchDepth)}
             className={`${INPUT_CLS} w-full`}
           >
-            <option value="">{t("Select...")}</option>
             {DEPTH_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {t(option.label)}

@@ -492,7 +492,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                       en: "Detect Grok CLI in the backend environment. Leave model and reasoning effort blank for CLI defaults, or enter them manually.",
                     })
                   : tr({
-                      zh: "供应商会不定期增删模型与推理档位——随时点同步即可重新拉取最新列表。",
+                      zh: "提供方会不定期增删模型与推理档位——随时点同步即可重新拉取最新列表。",
                       en: "Vendors add and retire models and effort levels over time — sync any time to re-pull the latest lists.",
                     })
             }

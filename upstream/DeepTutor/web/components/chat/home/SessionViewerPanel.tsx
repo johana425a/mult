@@ -500,7 +500,7 @@ function SessionViewerPanelInner(
           explanation: "",
         },
         userAnswer: "",
-        isCorrect: null,
+        verdict: "ungraded",
         answerImages: [],
         aiJudgment: "",
         parentQuizSessionId: null,

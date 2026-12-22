@@ -64,7 +64,7 @@
 - 案には、その下書きが使う資料をすべて出し、読めなかったもの、途中までのものにはそう書きます。資料を替えられるのはこの時点だけだからです。ファイルの本文は画面に送りません。共有の本では何も送りません。
 - 「編集」からは、同じ希望と同じ資料で作り直せます。前の下書きは消しません。
 - 資料を読めずに作った本を「作り直す」と、先に資料を読み直します。
-- 章の小テストは、選んでから「答えを確かめる」を押したときに、一度だけ記録します。答えを見た後は選べません。「もう一度答える」で選び直すと、次の解答として記録します。何も選ばずに答えを見た場合、その後に選んだものは記録しません。正誤問題は「正しい・誤り」から選び、プログラムが採点します。正解がどの選択肢とも一致しない問題は、間違いとして数えません。
+- 章の小テストは、答えを見る前に選んだものだけを、一度だけ記録します。答えが出ている間は選べず、隠してから選び直したものは記録しません。そう表示します。正誤問題は「正しい・誤り」から選び、プログラムが採点します。
 - 書き出した Markdown では、答えと解説を一緒に折りたたみます。SVG の図は画像として埋め込み、Mermaid はそのまま、ほかのプログラムは折りたたみます。アプリの中でしか動かないものは、そう書きます（`deeptutor/book/export.py`）。
 - 章の文章を選ぶと、そのすぐ横に「保存」を出します（`SelectionCapture.tsx`）。保存した文章は、出典を付けてノートに入れられます。ノートが受け取ったときだけ、確認済みにします。式は、元の LaTeX で保存します。
 
@@ -76,4 +76,4 @@
 
 ## 確認
 
-`tests/test_book_generation.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-answers.spec.tsx`、`web/tests/book-highlights.spec.tsx`
+`tests/test_book_generation.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`、`web/tests/book-quiz-block.spec.tsx`、`web/tests/book-highlights.spec.tsx`

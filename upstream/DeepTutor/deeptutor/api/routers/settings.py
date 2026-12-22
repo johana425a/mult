@@ -2233,7 +2233,8 @@ async def preview_voice(payload: VoicePreviewPayload) -> Response:
     """Audition the model being edited without saving or activating its catalog."""
     _require_settings_admin()
     from deeptutor.services.voice.base import VoiceProviderError, VoiceProviderTimeout
-    from deeptutor.services.voice.preview import preview_failure_message, synthesize_preview
+    from deeptutor.services.voice.failure import PREVIEW_FAILED, voice_failure_message
+    from deeptutor.services.voice.preview import synthesize_preview
 
     service = get_model_catalog_service()
     current = service.load()
@@ -2254,7 +2255,7 @@ async def preview_voice(payload: VoicePreviewPayload) -> Response:
     except VoiceProviderError as exc:
         raise HTTPException(
             status_code=502,
-            detail=preview_failure_message(exc),
+            detail=voice_failure_message(exc, PREVIEW_FAILED),
         ) from exc
     return Response(audio, media_type=content_type, headers={"Cache-Control": "no-store"})
 

@@ -59,7 +59,10 @@ async def synthesize_speech(
         else text.strip()
     )
     if not prepared:
-        raise VoiceProviderError("Nothing to speak after cleaning the text.")
+        raise VoiceProviderError(
+            "Nothing to speak after cleaning the text.",
+            public_message="This reply has no text that can be read aloud.",
+        )
     adapter = get_tts_adapter(config.adapter)
     return await synthesize_with_timeout(adapter, prepared, config)
 

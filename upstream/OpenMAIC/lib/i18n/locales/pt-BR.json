@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "Lendo o modelo atual do DeepSteam…",
+    "unavailable": "Não foi possível ler a conexão atual. Confirme que os serviços do computador estão ativos e tente de novo.",
+    "routeAccount": "Login com conta",
+    "routeKey": "Acesso por API",
+    "routeCurrent": "Conexão atual",
+    "textVerified": "Texto verificado",
+    "textPending": "Texto ainda não verificado",
+    "visionVerified": "Imagens verificadas",
+    "visionConfigured": "Imagens configuradas, ainda não testadas",
+    "visionPending": "Imagens não verificadas",
+    "narration": "Narração: {{mode}}",
+    "narrationWindows": "Voz do Windows deste computador",
+    "narrationBrowser": "Voz do navegador (exportar vídeo exige outra configuração)",
+    "narrationOther": "Serviço de voz separado",
+    "narrationOff": "Desativada",
+    "enableNarration": "Ativar a narração deste computador",
+    "mediaHint": "A geração de imagens e vídeos é escolhida separadamente nas configurações.",
+    "madeWithAi": "Feito com ajuda de IA · Ferramenta principal: Codex",
+    "localDocuments": "Os documentos são lidos neste computador, sem API de análise. Páginas digitalizadas usam o OCR incluído. Compare gráficos, fórmulas e layouts complexos com o original. As notas de leitura ficam com o resultado."
   }
 }

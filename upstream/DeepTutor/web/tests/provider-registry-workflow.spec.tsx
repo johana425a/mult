@@ -19,6 +19,7 @@ import {
   providerRegistry,
   providerProbeInput,
   reconcileRegistrySave,
+  providerLacksAddress,
   providerServiceSupport,
   updateProvider,
 } from "@/lib/provider-registry";
@@ -562,6 +563,25 @@ it("adds a provider over plain HTTP, where crypto.randomUUID does not exist", ()
   }
 });
 
+it("opens a newly added provider at its top, on a wide window too", async () => {
+  // The add form is longer than the page. A learner who had scrolled to
+  // "Continue" used to land below the address and key of the new provider.
+  const scrollTo = vi.fn();
+  render(
+    <div data-settings-scroll ref={(node) => { if (node) node.scrollTo = scrollTo as typeof node.scrollTo; }}>
+      <Harness page="providers" />
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+  fireEvent.change(screen.getByLabelText("settings.providerServices.name"), { target: { value: "My gateway" } });
+  fireEvent.change(screen.getByLabelText("Provider URL"), { target: { value: "https://gateway.test/v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByRole("region", { name: "Provider settings" })).toBeTruthy();
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(2));
+});
+
 it("enabling speech on a provider makes it selectable and keeps the chosen service adapter", () => {
   window.history.replaceState(null, "", "/settings/connections?provider=llm%3Alegacy");
   const view = render(<Harness page="providers" />);
@@ -621,4 +641,20 @@ it("failed reprobes replace stale discovery instead of retaining a green capabil
   fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
   await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: "unreachable", models: [] })));
   expect(screen.queryByText("settings.providerServices.catalogListed")).toBeNull();
+});
+
+it("points at a missing address on the model page, before anything is tested", () => {
+  const catalog = fixture();
+  const own = { id: "relay", name: "My relay", provider: "custom", source_service: "imagegen" as const, api_key: "", base_url: "", api_version: "" };
+  catalog.connections = [own];
+  const source = () => providerRegistry(catalog).find((p) => p.name === "My relay")!;
+  const lacks = (service: "imagegen" | "search", provider = "custom") =>
+    providerLacksAddress({ ...source(), provider }, service, [], mocks.settings.providers);
+  expect(lacks("imagegen")).toBe(true);
+  expect(lacks("imagegen", "codebuddy")).toBe(false);
+  // A hosted search engine has a fixed address; a self-hosted one does not.
+  expect(lacks("search", "tavily")).toBe(false);
+  expect(lacks("search", "searxng")).toBe(true);
+  own.base_url = "http://127.0.0.1:9100/v1";
+  expect(lacks("imagegen")).toBe(false);
 });

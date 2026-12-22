@@ -24,14 +24,33 @@ export function isConfirmedResearchFollowup(
   );
 }
 
+/**
+ * How the research turn ended, or `null` while it runs.
+ *
+ * A stored conversation ends with a `done` event. The page that watched the
+ * turn never adds that event to the message, so the report itself and the
+ * closing error count as well.
+ */
+function researchTurnEnd(events: StreamEvent[] | undefined): string | null {
+  const ending = [...(events ?? [])]
+    .reverse()
+    .find(
+      (event) =>
+        event.type === "done" ||
+        (event.type === "error" && eventMetadata(event).turn_terminal === true) ||
+        (event.type === "result" && eventMetadata(event).outline_preview !== true),
+    );
+  if (!ending) return null;
+  const status = eventMetadata(ending).status;
+  if (typeof status === "string" && status) return status;
+  return ending.type === "error" ? "failed" : "completed";
+}
+
 export function researchFollowupStatus(
   events: StreamEvent[] | undefined,
 ): DeepResearchFollowupStatus {
-  const done = [...(events ?? [])]
-    .reverse()
-    .find((event) => event.type === "done");
-  if (!done) return "researching";
-  const status = String(eventMetadata(done).status || "completed");
+  const status = researchTurnEnd(events);
+  if (status === null) return "researching";
   if (status !== "completed") return "failed";
   const response = authoritativeResearchReport(events, "");
   return isStructurallyCompleteResearchReport(response) ? "done" : "failed";
@@ -74,5 +93,5 @@ export function shouldReturnToChatAfterResearch(
   events: StreamEvent[] | undefined,
 ): boolean {
   if (!isConfirmedResearchFollowup(events)) return false;
-  return Boolean(events?.some((event) => event.type === "done"));
+  return researchTurnEnd(events) !== null;
 }

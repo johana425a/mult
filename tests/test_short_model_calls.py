@@ -83,6 +83,30 @@ def test_the_reason_reaches_the_page_on_the_click_and_on_the_next_visit(ask, ans
     assert (shown['status'], shown['reason']) == ('error', reason)
 
 
+def test_after_a_language_change_a_failing_model_is_asked_once(ask, monkeypatch):
+    # The page asks again every few seconds while it waits.
+    monkeypatch.setattr(suggestions, '_last_probe', {})
+    cached = suggestions.SuggestionSet((suggestions.Suggestion('Why enzymes', 'Explain it'),), 'en', 0.0, '')
+    monkeypatch.setattr(suggestions, '_load', lambda: cached)
+    calls = []
+
+    async def complete(**request):
+        calls.append(request)
+        return '我可以帮你复习。'
+    monkeypatch.setattr(llm, 'complete', complete)
+
+    async def page():
+        shown = []
+        for _ in range(5):
+            shown.append(await suggestions.get_suggestions())
+            while suggestions._inflight:
+                await asyncio.sleep(0.01)
+        return shown
+    shown = asyncio.run(page())
+    assert len(calls) == 1
+    assert (shown[0]['status'], shown[-1]['status'], shown[-1]['reason']) == ('working', 'error', 'unusable-reply')
+
+
 def test_nothing_learnt_yet_is_not_a_failure(ask, monkeypatch):
     monkeypatch.setattr(suggestions, '_collect_material', lambda _count: suggestions._Material(profile='', topics=[]))
     value, shown = ask(reply(LINES))

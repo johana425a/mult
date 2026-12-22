@@ -24,7 +24,7 @@ export function toolAvailabilityCopy(
     return language === "zh"
       ? {
           badge: "未配置",
-          detail: "请先在搜索设置中选择提供商。DuckDuckGo 无需 API 密钥。",
+          detail: "请先在搜索设置中选择提供方。DuckDuckGo 无需 API 密钥。",
           href: "/settings#search",
         }
       : {
@@ -38,7 +38,7 @@ export function toolAvailabilityCopy(
     return language === "zh"
       ? {
           badge: "缺少凭证",
-          detail: "当前搜索提供商缺少所需凭证，请检查搜索设置。",
+          detail: "当前搜索提供方缺少所需凭证，请检查搜索设置。",
           href: "/settings#search",
         }
       : {

@@ -76,6 +76,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** What the page looks like now; for parts that may render without the provider. */
+export function useResolvedTheme(): 'light' | 'dark' {
+  return useContext(ThemeContext)?.resolvedTheme ?? DEFAULT_THEME;
+}
+
 export function useTheme() {
   const context = useContext(ThemeContext);
   if (!context) {

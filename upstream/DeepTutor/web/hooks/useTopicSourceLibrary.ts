@@ -5,11 +5,13 @@ import type { LearningOrigin } from '@/lib/learning-library'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import { deepsteamJSON, deepsteamRequest } from '@/lib/deepsteam-api'
+import { listWorkspaces } from '@/lib/workspaces-api'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { SUBAGENT_KB_TYPE } from '@/lib/knowledge-helpers'
 import type { TopicSourceInput, TopicSourceKind } from '@/lib/learning-api'
 import { listNotebookEntries } from '@/lib/notebook-api'
+import { entryVerdict } from '@/lib/quiz-verdict'
 import { listPartnerGroups, listPartnerGroupSessions } from '@/lib/partner-groups-api'
 import { getPartnerSessions, listPartners } from '@/lib/partners-api'
 
@@ -119,7 +121,7 @@ export function useTopicSourceLibrary(tr: Translate, workspaceId = activeWorkspa
       ),
       listPartners().catch(() => []),
       listPartnerGroups().catch(() => []),
-      workspaceId ? listWorkspaceFiles(workspaceId, '').then(value => ({ ...value, error: '' })).catch(reason => ({ candidates: [], truncated: false, error: calmActionError(reason, "action") })) : Promise.resolve({ candidates: [], truncated: false, error: '' }),
+      workspaceId ? registeredName(workspaceId).then(name => listWorkspaceFiles(workspaceId, '', name)).then(value => ({ ...value, error: '' })).catch(reason => ({ candidates: [], truncated: false, error: calmActionError(reason, "action") })) : Promise.resolve({ candidates: [], truncated: false, error: '' }),
     ]).then(([results, partners, groups, workspace]) => {
       if (disposed) return
       const failures: string[] = []
@@ -268,7 +270,8 @@ async function fetchChildren(
 ): Promise<SourceCandidate[]> {
   const parentKey = candidate.key
   if (candidate.kind === 'workspace_directory') {
-    const result = await listWorkspaceFiles(candidate.content_workspace_id ?? '', candidate.path ?? '')
+    const result = await listWorkspaceFiles(
+      candidate.content_workspace_id ?? '', candidate.path ?? '', candidate.content_workspace_name)
     return result.candidates.map(child => ({ ...child, parentKey }))
   }
   if (candidate.kind === 'knowledge_base') {
@@ -309,9 +312,12 @@ async function fetchChildren(
       kind: 'question_bank' as const,
       sourceId: String(entry.id),
       label: entry.question.slice(0, 80) || tr('未命名题目', 'Untitled question'),
-      detail: entry.is_correct
-        ? tr('已答对', 'Answered correctly')
-        : tr('答错过', 'Answered wrong'),
+      detail: {
+        correct: tr('已答对', 'Answered correctly'),
+        partial: tr('部分答对', 'Partly right'),
+        incorrect: tr('答错过', 'Answered wrong'),
+        ungraded: tr('还没有评判', 'Not judged yet'),
+      }[entryVerdict(entry)],
       available: true,
       excerpt: entry.question,
       parentKey,
@@ -501,8 +507,14 @@ export async function sourceRequest<T>(path: string, workspaceId = ''): Promise<
   return response.json() as Promise<T>
 }
 
+/** The name the learner gave the folder; without it a row would show an internal id. */
+async function registeredName(workspaceId: string): Promise<string> {
+  const rows = await listWorkspaces().catch(() => [])
+  return rows.find(row => row.workspace_id === workspaceId)?.display_name ?? ''
+}
+
 /** Listing only: file contents stay on disk until the trusted reader needs them. */
-export async function listWorkspaceFiles(workspaceId: string, path: string): Promise<{ candidates: SourceCandidate[]; truncated: boolean }> {
+export async function listWorkspaceFiles(workspaceId: string, path: string, workspaceName = ''): Promise<{ candidates: SourceCandidate[]; truncated: boolean }> {
   const value = await deepsteamRequest<{ ok?: boolean; error?: string; entries: Array<{ path: string; name: string; is_dir: boolean; size_bytes?: number; supported?: boolean }>; truncated?: boolean }>(
     `/workspaces/${encodeURIComponent(workspaceId)}/documents/list`, deepsteamJSON({ path, limit: 200 })
   )
@@ -513,11 +525,13 @@ export async function listWorkspaceFiles(workspaceId: string, path: string): Pro
     sourceId: entry.path,
     path: entry.path,
     label: entry.name,
-    detail: entry.path,
+    // At the top of the folder the path is the name again.
+    detail: entry.path === entry.name ? '' : entry.path,
     available: entry.is_dir || entry.supported !== false,
     selectable: !entry.is_dir,
     expandable: entry.is_dir,
     content_workspace_id: workspaceId,
+    content_workspace_name: workspaceName,
   }))
   return { candidates, truncated: value.truncated === true }
 }

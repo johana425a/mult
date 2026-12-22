@@ -136,6 +136,14 @@ describe("MasteryExplainCard structured feedback", () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
+    it("says once what to do, and nothing more after a choice", () => {
+      drill([open]);
+      expect(screen.getAllByText(/Choose/)).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      expect(screen.queryByText(/Choose/)).toBeNull();
+      expect(screen.getByText(/^Selected/)).toBeTruthy();
+    });
+
     it("sends point_id, shows the result and waits for the learner to go on", async () => {
       const { fetchMock, onSubmit } = drill([open], {
         correct: false,

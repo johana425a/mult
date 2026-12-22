@@ -26,6 +26,7 @@ import {
   type ChapterScrollPlacement,
   type SequentialReadDirection,
 } from "@/lib/book-reader-navigation";
+import { useOutsideClick } from "@/hooks/use-outside-click";
 import { useUnavailableBlockTypes } from "@/hooks/useUnavailableBlockTypes";
 import { textFromDomSelection } from "@/lib/selection-tutor";
 import { browserStorage } from "@/shared/storage";
@@ -151,6 +152,8 @@ export default function PageReader({
   const { t, i18n } = useTranslation();
   const pathname = usePathname();
   const [showInsertMenu, setShowInsertMenu] = useState(false);
+  const insertMenuRef = useRef<HTMLDivElement>(null);
+  useOutsideClick(insertMenuRef, showInsertMenu, () => setShowInsertMenu(false));
   const unavailableTypes = useUnavailableBlockTypes(
     Boolean(onInsertBlock || onChangeBlockType),
   );
@@ -675,8 +678,16 @@ export default function PageReader({
             )}
 
             {onInsertBlock && !writing && !queued && !hydrating && (
-              <div className="relative mt-2 flex justify-center">
+              <div
+                ref={insertMenuRef}
+                className="relative mt-2 flex justify-center gap-2"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setShowInsertMenu(false);
+                }}
+              >
                 <button
+                  type="button"
+                  aria-expanded={showInsertMenu}
                   onClick={() => setShowInsertMenu((v) => !v)}
                   disabled={inserting}
                   className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/50 hover:text-[var(--primary)] disabled:opacity-60"
@@ -689,7 +700,7 @@ export default function PageReader({
                   {t("Insert block")}
                 </button>
                 {showInsertMenu && (
-                  <div data-anim="pop" className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
+                  <div data-anim="pop" className="absolute bottom-full mb-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
                     {INSERTABLE_TYPES.filter(
                       (blockType) => !unavailableTypes.includes(blockType),
                     ).map((blockType) => (
@@ -746,7 +757,7 @@ export default function PageReader({
                   </span>
                   <progress
                     data-testid="chapter-progress"
-                    className="h-1.5 w-24 appearance-none overflow-hidden rounded-full bg-[var(--border)] [&::-moz-progress-bar]:bg-[var(--primary)] [&::-webkit-progress-bar]:bg-[var(--border)] [&::-webkit-progress-value]:bg-[var(--primary)]"
+                    className="h-1.5 w-24"
                     max={100}
                     value={readingPercent}
                     aria-label={t("Chapter progress: {{percent}}%", {

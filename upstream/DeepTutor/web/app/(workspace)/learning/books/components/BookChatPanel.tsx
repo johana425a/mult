@@ -277,6 +277,9 @@ export default function BookChatPanel({
       const contentDelta = shouldAppendEventContent(event)
         ? event.content || ""
         : "";
+      // The title and other follow-ups arrive after the answer has ended.
+      // They belong to it and are not the start of an empty answer.
+      if (last?.role === "assistant" && !last.streaming && !contentDelta) return prev;
       if (last && last.role === "assistant" && last.streaming) {
         next[next.length - 1] = {
           ...last,
@@ -604,7 +607,8 @@ export default function BookChatPanel({
           e.preventDefault();
           void send();
         }}
-        className="border-t border-[var(--border)] p-3"
+        // Room below for the small report button in the corner of the window.
+        className="border-t border-[var(--border)] p-3 pb-10"
       >
         <div className="mb-2">
           <WorkspaceSourceStatus workspaceId={workspaceId} compact />
@@ -612,7 +616,7 @@ export default function BookChatPanel({
             value={llmSelection}
             onChange={(selection) => void changeModel(selection)}
             surface="book_chat"
-            label="Page Q&A model"
+            label={t("Page Q&A model")}
             disabled={busy || modelSaving || historyLoading}
           />
           {modelError && <p role="alert" className="mt-1 text-xs text-red-500">{modelError}</p>}

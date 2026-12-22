@@ -59,6 +59,7 @@ const TYPE_LABEL_EN: Record<BlockType, string> = {
 /** The planner's own words for a part. A word it made up is left out. */
 const PART_LABEL_EN: Record<string, string> = {
   introduction: "Introduction",
+  overview_intro: "Introduction",
   core: "Core content",
   definition: "Definition",
   context: "Background",
@@ -72,7 +73,7 @@ const PART_LABEL_EN: Record<string, string> = {
   interpretation: "What it means",
   synthesis: "Synthesis",
   brief: "In short",
-  remediation: "More practice",
+  remediation: "Extra explanation",
   key_idea: "Key idea",
   common_pitfall: "Common mistake",
   warning: "Watch out",
@@ -87,17 +88,20 @@ const PART_LABEL_EN: Record<string, string> = {
 };
 
 export function shortLabel(
-  block: Block,
+  block: Pick<Block, "title" | "params" | "payload">,
   fallback: string,
   t: (key: string) => string,
 ): string {
   const title = (block.title || "").trim();
   if (title) return title;
-  const params = (block.params || {}) as Record<string, unknown>;
-  const focus = typeof params.focus === "string" ? params.focus.trim() : "";
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const focus = text(block.params?.focus);
   if (focus) return focus;
-  const part = [params.role, params.variant]
-    .map((name) => PART_LABEL_EN[String(name ?? "").trim()])
+  // A callout carries the heading that the page shows above it.
+  const heading = text(block.payload?.label);
+  if (heading) return heading;
+  const part = [block.params?.role, block.params?.variant]
+    .map((name) => PART_LABEL_EN[text(name)])
     .find(Boolean);
   return part ? `${fallback} · ${t(part)}` : fallback;
 }

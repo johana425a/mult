@@ -30,6 +30,7 @@ import { useTranslation } from "react-i18next";
 import { docIconFor, formatBytes, isSvgFilename } from "@/lib/doc-attachments";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { listSessions, type SessionSummary } from "@/lib/session-api";
+import { toolActionLabel } from "@/features/chat/trace/TracePresentation";
 import { listNotebooks, type NotebookSummary } from "@/lib/notebook-api";
 import { bookApi } from "@/lib/book-api";
 import type { Book } from "@/lib/book-types";
@@ -332,7 +333,7 @@ export function ActivityBody({
                   key={tool.name}
                   className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px] text-[var(--foreground)]"
                 >
-                  <span className="truncate font-medium">{tool.name}</span>
+                  <span className="truncate font-medium" title={tool.name}>{toolActionLabel(tool.name, t)}</span>
                   <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted-foreground)]">
                     ×{tool.count}
                   </span>

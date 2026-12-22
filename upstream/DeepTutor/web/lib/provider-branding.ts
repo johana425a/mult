@@ -145,8 +145,21 @@ export function providerIconSpec(provider?: string | null): ProviderIconSpec | u
   return Object.hasOwn(PROVIDER_ICONS, key) ? PROVIDER_ICONS[key] : undefined;
 }
 
+// A brand keeps its own name in every language. These are not brands but kinds
+// of connection, so the learner reads them in the interface language.
+const CONNECTION_KINDS_ZH: Readonly<Record<string, string>> = {
+  "Custom": "自定义",
+  "OpenAI Compatible": "自定义（兼容 OpenAI 的接口）",
+  "Custom (OpenAI API)": "自定义（OpenAI 接口）",
+  "Custom (OpenAI SDK)": "自定义（OpenAI SDK）",
+  "Custom (Anthropic API)": "自定义（Anthropic 接口）",
+  "Chat Completions (Custom)": "自定义（Chat Completions 接口）",
+  "Async Task (Custom)": "自定义（异步任务接口）",
+};
+
 /** Provider names use the English public interface. */
-export function formatProviderLabel(provider: string, label: string, _language: string): string {
+export function formatProviderLabel(provider: string, label: string, language: string): string {
+  if (language.startsWith("zh") && Object.hasOwn(CONNECTION_KINDS_ZH, label)) return CONNECTION_KINDS_ZH[label];
   const key = canonicalProviderBrand(provider);
   const brand = Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key] : undefined;
   if (!brand) return label;
@@ -155,10 +168,22 @@ export function formatProviderLabel(provider: string, label: string, _language: 
   return english;
 }
 
+/** The name of the provider in a usage record, which keeps only its technical id. */
+export function usageProviderName(provider: string, language: string): string {
+  // Calls recorded before a connection was chosen carry the name of a program class.
+  if (/^[A-Z]\w*Provider$/.test(provider)) return "";
+  const kinds: Record<string, string> = { custom: "Custom", custom_anthropic: "Custom (Anthropic API)" };
+  if (Object.hasOwn(kinds, provider)) return formatProviderLabel(provider, kinds[provider], language);
+  const key = canonicalProviderBrand(provider);
+  return Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key].name : provider;
+}
+
 /** Enrich default account names while preserving names the user chose themselves. */
 export function formatConfiguredProviderName(provider: string, name: string, language: string): string {
   const key = canonicalProviderBrand(provider);
   const brand = Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key] : undefined;
+  // A connection nobody named keeps the label of its kind.
+  if (language.startsWith("zh") && Object.hasOwn(CONNECTION_KINDS_ZH, name)) return CONNECTION_KINDS_ZH[name];
   const english = formatProviderLabel(provider, name, "en");
   if (!brand?.labels.some(label => label.toLowerCase() === english.trim().toLowerCase())) return name;
   return formatProviderLabel(provider, english, language);

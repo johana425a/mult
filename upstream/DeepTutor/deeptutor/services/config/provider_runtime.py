@@ -613,6 +613,8 @@ class ResolvedLLMConfig:
     max_output_tokens: int | None = None
     # The active model's explicit capability overrides (see MODEL_CAPABILITY_KEYS).
     capabilities: dict[str, bool] = field(default_factory=dict)
+    # What the learner called this connection in Settings.
+    profile_name: str = ""
 
 
 @dataclass(slots=True)
@@ -953,6 +955,7 @@ def resolve_llm_runtime_config(
         context_window_source=_as_str((model or {}).get("context_window_source")) or None,
         max_output_tokens=_coerce_optional_int((model or {}).get("max_output_tokens")),
         capabilities=_model_capabilities(model),
+        profile_name=_as_str((profile or {}).get("name")),
     )
 
 
