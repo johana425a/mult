@@ -37,7 +37,7 @@ class DesktopPublicNavigationTests(unittest.TestCase):
         self.assertEqual(value['counts'], {'materials': 0, 'lessons': 0, 'attempts': 0})
 
     def test_browser_development_entries_only_allow_known_destinations(self):
-        for name, destination in [('learning', '/chat'), ('settings', '/settings'), ('classroom', '/')]:
+        for name, destination in [('learning', '/today'), ('settings', '/settings'), ('classroom', '/')]:
             response = self.client.get('/open/' + name, follow_redirects=False)
             self.assertEqual(response.status_code, 307)
             self.assertTrue(response.headers['location'].endswith(destination))

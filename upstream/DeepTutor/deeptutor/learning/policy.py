@@ -257,6 +257,7 @@ def next_objective(
     *,
     now: float | None = None,
     pending_session_id: str = "",
+    include_reviews: bool = True,
 ) -> NextStep:
     """Decide the next thing to work on. Order of precedence:
 
@@ -265,6 +266,9 @@ def next_objective(
     3. the first not-yet-mastered objective in module/KP order (the gate IS
        the cursor — mastered objectives are skipped);
     4. otherwise the path is complete.
+
+    ``include_reviews=False`` skips step 2. The Today view lists due reviews
+    on their own and asks this function only for the next thing to learn.
     """
     pending = progress.pending_question
     if pending is not None:
@@ -306,7 +310,7 @@ def next_objective(
             )
     due = [
         task
-        for task in due_reviews(progress, now=now)
+        for task in (due_reviews(progress, now=now) if include_reviews else [])
         if task.knowledge_point_id not in deferred_ids
     ]
     if due:

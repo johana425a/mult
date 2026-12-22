@@ -650,13 +650,18 @@ function connection(body) {
 }
 
 test('with a usable model the app reopens the last learning page instead of the connection page', async () => {
-  const preferences = JSON.stringify({ version: 1, last_route: '/chat/session-7', model_ready: true });
+  const preferences = JSON.stringify({ version: 1, last_route: '/chat/session-7', last_route_at: Date.now(), model_ready: true });
   const reopen = await desktopFixture({ loopbackFetch: connection({ selection: 'native', available: true }), files: { 'desktop-preferences.json': preferences } });
   await startServices(reopen);
   assert.equal(reopen.window.navigations[0], 'deepsteam://app/chat/session-7');
   const home = await desktopFixture({ loopbackFetch: connection({ selection: 'current', text: { verified: true } }) });
   await startServices(home);
-  assert.equal(home.window.navigations[0], 'deepsteam://app/chat');
+  assert.equal(home.window.navigations[0], 'deepsteam://app/today');
+  // The next day opens Today, not yesterday's page.
+  const yesterday = JSON.stringify({ version: 1, last_route: '/chat/session-7', last_route_at: Date.now() - 2 * 86400000, model_ready: true });
+  const newDay = await desktopFixture({ loopbackFetch: connection({ selection: 'native', available: true }), files: { 'desktop-preferences.json': yesterday } });
+  await startServices(newDay);
+  assert.equal(newDay.window.navigations[0], 'deepsteam://app/today');
   const firstRun = await desktopFixture({ loopbackFetch: connection({ selection: 'unconfigured', selection_source: 'default' }), files: { 'desktop-preferences.json': preferences } });
   await startServices(firstRun);
   assert.equal(firstRun.window.navigations[0], 'deepsteam://app/connect');
@@ -679,6 +684,7 @@ test('the last learning page is remembered, but connection and sign-in pages are
   contents.emit('did-navigate-in-page', {}, 'deepsteam://app/chat/s9', true);
   const saved = JSON.parse(fixture.files.get('desktop-preferences.json'));
   assert.equal(saved.last_route, '/chat/s9');
+  assert.ok(Math.abs(saved.last_route_at - Date.now()) < 60000);
   assert.equal(saved.model_ready, true);
 });
 
