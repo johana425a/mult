@@ -764,6 +764,8 @@ class MasteryLoopCapability:
         ):
             return None
         payload = json.loads(result.content)
+        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
+        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
         if control.get("has_pending_question"):
