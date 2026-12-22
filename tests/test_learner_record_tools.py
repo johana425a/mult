@@ -21,7 +21,7 @@ READERS = ('learning_status', 'mastery_topics', 'question_bank')
 def setUpModule():
     stack = ExitStack()
     unittest.addModuleCleanup(stack.close)
-    home = stack.enter_context(tempfile.TemporaryDirectory(prefix='ds-record-'))
+    home = stack.enter_context(tempfile.TemporaryDirectory(prefix='ds-record-', ignore_cleanup_errors=True))
     stack.enter_context(patch.dict(os.environ, {
         **{name: home for name in ('DEEPTUTOR_HOME', 'DEEPTUTOR_WORKSPACE_ROOT', 'DEEPSTEAM_STATE_ROOT',
                                    'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA')},
@@ -101,6 +101,64 @@ class ServerReads(unittest.IsolatedAsyncioTestCase):
                  patch.object(loop.MasteryLoopCapability, 'is_active', return_value=True):
                 await capability.pre_loop(context, None)
             self.assertEqual(context.metadata.get('server_read_tools'), ['mastery_status'] if success else None)
+
+    async def mastery_turn(self, question, status, **metadata):
+        import json
+        from deeptutor.capabilities.mastery import loop, tools
+        from deeptutor.core.context import UnifiedContext
+        from deeptutor.core.tool_protocol import ToolResult
+        context = UnifiedContext(user_message=question, metadata={'mastery_mode': True, 'mastery_path_id': 'p1', **metadata})
+        result = ToolResult(content=json.dumps({'path_id': 'p1', **(status or {})}), success=status is not None)
+        with patch.object(tools.MasteryStatusTool, 'execute', AsyncMock(return_value=result)):
+            block = await loop.MasteryLoopCapability().pre_loop(context, None)
+        return getattr(block, 'content', ''), context.metadata.get('server_read_tools', [])
+
+    async def test_wrong_answers_reach_a_mastery_turn_that_asks_for_them(self):
+        from deeptutor.learning.assessment import AssessmentRecord, record_assessment
+        from deeptutor.services.session import get_sqlite_session_store
+        asked = '我的错题有哪些？'
+        text, read = await self.mastery_turn(asked, {})
+        self.assertIn('question bank is empty', text)
+        self.assertEqual(read, ['question_bank', 'mastery_status'])
+        await get_sqlite_session_store().create_session(session_id='s1')
+        for number, given in ((1, 'Vmax'), (2, 'Km'), (3, 'v')):
+            await record_assessment(AssessmentRecord(
+                session_id='s1', turn_id=f't{number}', question_id=f'q{number}', question=f'第 {number} 题：米氏常数是哪个？', question_type='short',
+                correct_answer='Km', user_answer=given, is_correct=given == 'Km', result='correct' if given == 'Km' else 'incorrect',
+                source='mastery_path', material_id='p1', mastery_path_id='p1', knowledge_point_id='k1'))
+
+        text, read = await self.mastery_turn(asked, {})
+        self.assertIn('第 1 题', text)
+        self.assertNotIn('第 2 题', text, 'answered correctly')
+        self.assertIn('correct: Km', text)
+        self.assertNotIn('organize', text, 'the tool is not mounted here')
+
+        from deeptutor.capabilities.mastery import loop
+        with patch.object(loop, '_WRONG_ANSWERS_SHOWN', 1):
+            text, read = await self.mastery_turn(asked, {})
+        self.assertIn('1 more', text)
+        self.assertNotIn('raise', text)
+
+        text, read = await self.mastery_turn('讲讲米氏方程', {})
+        self.assertNotIn('第 1 题', text)
+        self.assertEqual(read, ['mastery_status'])
+
+        # The open question may be the same one, and its key is withheld from the tutor.
+        for status in ({'control': {'has_pending_question': True}}, {'pending_interaction': {'status': 'open'}}, None):
+            with self.subTest(status=status):
+                text, read = await self.mastery_turn(asked, status)
+                self.assertIn('answered: Vmax', text)
+                self.assertNotIn('correct: Km', text)
+                self.assertIn('question_bank', read)
+        text, read = await self.mastery_turn(asked, None, mastery_path_id='')
+        self.assertIn('第 1 题', text)
+
+    async def test_wrong_answers_that_cannot_be_read_are_not_a_lookup(self):
+        from deeptutor.tools import question_bank
+        with patch.object(question_bank, '_resolve_store', AsyncMock(side_effect=OSError('locked'))):
+            text, read = await self.mastery_turn('我的错题有哪些？', {})
+        self.assertIn('could not be read', text)
+        self.assertEqual(read, ['mastery_status'])
 
     async def test_reading_excerpts(self):
         from deeptutor.capabilities.reading import capability

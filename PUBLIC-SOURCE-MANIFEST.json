@@ -544,9 +544,9 @@
     },
     {
       "path": "docs/adr-0024-evidence-before-claims.md",
-      "bytes": 8649,
-      "sha256": "240ccabfc908984448da1d3fcce0f5f9f62c2b1445c3143a18d9e5e90ce04e26",
-      "git_blob_sha": "19bc1dff74430d5c97508c4b7fdfdda78b26907a"
+      "bytes": 8823,
+      "sha256": "fd45a5ac97e4eb8597dadaebccf6527a3467433d82fd76b560c3f1a15ffdd779",
+      "git_blob_sha": "8eeb265e62fbe47fbd8d567c94b2c3ca3a53d21a"
     },
     {
       "path": "docs/architecture.md",
@@ -7330,9 +7330,9 @@
     },
     {
       "path": "tests/test_learner_record_tools.py",
-      "bytes": 6361,
-      "sha256": "85c12bc0df1162e9a060b18e0174d782e0bcec54ee2fe9a277abb0c730801f5f",
-      "git_blob_sha": "c8b73ccffc177f2fcc7a2972699ff1be584ffc81"
+      "bytes": 9931,
+      "sha256": "954915e862abb9252057356af9f5867396b63106e21b793888296f6c744aafd5",
+      "git_blob_sha": "274433e7c4d8eb6dec370a244b422a9ef0d06124"
     },
     {
       "path": "tests/test_local_narration_mode.py",
@@ -46633,9 +46633,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/loop.py",
-      "bytes": 48816,
-      "sha256": "0f126839544ed4536b121d8187201f050a51c65178494dd2d664948a494f14da",
-      "git_blob_sha": "4e812aa692ded1083f027a8a5253f9873e6151eb"
+      "bytes": 51691,
+      "sha256": "fad9bb5705ddf3e93f0e2934ad581821a725f258f657f1acbad0e29b54c0cb09",
+      "git_blob_sha": "17da12f1cd00542ce886d39be7a5ca57f85dc295"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/mode.py",
