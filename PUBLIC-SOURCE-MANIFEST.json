@@ -561,10 +561,10 @@
       "git_blob_sha": "9f0778240a07a16272f30e0bcde0c595263f76f7"
     },
     {
-      "path": "docs/adr-0030-long-conversations-and-turn-continuity.md",
+      "path": "docs/adr-0036-long-conversations-and-turn-continuity.md",
       "bytes": 5998,
-      "sha256": "4f880b05e7e5555995e6e4336dc0230f8644a118a92b60dcd1adc45552058056",
-      "git_blob_sha": "3f93d20a96565d2fc579964ec1ef86875fff4a42"
+      "sha256": "7c49b8bf843ede292be72657f1d83c96395d2eabbdf841f65fb813305ae1f73d",
+      "git_blob_sha": "2a0f76b6b860bce0d3a9939b9d19c2fa530b3fb0"
     },
     {
       "path": "docs/architecture.md",
@@ -1361,8 +1361,8 @@
     {
       "path": "integration/harness/compaction.mjs",
       "bytes": 15241,
-      "sha256": "eff9387e29db314fda6e96247dfe9ee03825189e8f9ae2eb900fbae80a1dc523",
-      "git_blob_sha": "1f157e6890fa3d3883f16f081558e6bf1f4b519e"
+      "sha256": "d87210b59c5bdf4dec5a7938981b5134220bbf8919c89c4f7f12766bceabc3bd",
+      "git_blob_sha": "2c54fba9e37d50bc319efbd0af79e2ed8f3210b3"
     },
     {
       "path": "integration/harness/compile_pinned_source.mjs",
@@ -7379,8 +7379,8 @@
     {
       "path": "tests/test_history_preview.py",
       "bytes": 10899,
-      "sha256": "d5f7db457756905fe9a22d9103b9dee6605a183e03a1d7b539b4f2bfa72a0628",
-      "git_blob_sha": "47272ba7768f502de404db650520f8f0159e397d"
+      "sha256": "9d7fcdcbb9248151620831410d6e1cf8b6be7dcf4ac19a758bea60374d40dccf",
+      "git_blob_sha": "97fd2a7d849491f74b1350645d4c36d2df4c3b0c"
     },
     {
       "path": "tests/test_host_recovery.py",
@@ -49088,8 +49088,8 @@
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/context_window.py",
       "bytes": 5742,
-      "sha256": "ef68b662114635aae7e7beaae3cecda578ff6c371d9ad93965d1fb3f14bb722f",
-      "git_blob_sha": "1c34d260f0e282efa2df53eabaa3ab14d724d385"
+      "sha256": "8ed6bab3ade1ad24058d3dad463db12fcf303fb2f9d08f096420be40c40a91a1",
+      "git_blob_sha": "d89d053b823488b2adeea1150933f99b6f51543c"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/error_mapping.py",
@@ -51050,8 +51050,8 @@
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/event_preview.py",
       "bytes": 10172,
-      "sha256": "11320ad669b064e0cdc24ded989e81a81f79466c9de05dd8735ec5ddd35432bd",
-      "git_blob_sha": "f0ad75ac0034a22bb4c8e9b1ec17ed536da51311"
+      "sha256": "577f2fe027749dcb193bdc71b7e892e69eca6588a08e1e936d231813d432464d",
+      "git_blob_sha": "fa1ab1ef46da923a7c4b1fc49eae87483488fdbf"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/legacy_migration.py",
@@ -56438,8 +56438,8 @@
     {
       "path": "upstream/DeepTutor/web/features/chat/trace/memory.ts",
       "bytes": 14898,
-      "sha256": "c6908a5d87c8d3df045918692073abfc66f1a43b8e8dc4d0a222af8f81e8dbce",
-      "git_blob_sha": "2aeea945c091e4b59539d7ce0b4cdd7036c476b8"
+      "sha256": "59fac6b70cb14aab6e497f34336e393d79135b42584eea7ec5d1aaae41d85058",
+      "git_blob_sha": "04ee08483770fd3cd65409c2f9b98f57b6ada914"
     },
     {
       "path": "upstream/DeepTutor/web/features/chat/trace/model.ts",
@@ -61382,8 +61382,8 @@
     {
       "path": "upstream/DeepTutor/web/tests/trace-memory.test.ts",
       "bytes": 9409,
-      "sha256": "3dfd3e9656bca573b67922854504317241f64df3be3c18626fb50206e5cbfd77",
-      "git_blob_sha": "8cfb4f57d78b83f0d69ef399b3ece96533e0d32a"
+      "sha256": "eba0f4b686726dfd7486bbfca980202c94bd50a4782492cea9fde75fe8d1d8dd",
+      "git_blob_sha": "a353d432d595e57d06a264cd83c7dfbf33abc786"
     },
     {
       "path": "upstream/DeepTutor/web/tests/trace-selectors.test.ts",
