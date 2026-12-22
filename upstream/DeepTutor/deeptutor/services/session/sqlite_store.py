@@ -54,7 +54,6 @@ from .event_preview import (
     compact_trace_preview,
     stored_trace_page,
 )
-from .naming import title_from_message
 from .provider_response_state import redact_private_message_metadata
 from .search import bounded_search_excerpt, normalize_search_query
 from .workspace_preferences import upgrade_workspace_preferences
@@ -3221,13 +3220,7 @@ class SQLiteSessionStore:
                    AND TRIM(COALESCE(m2.content, '')) != ''
                  ORDER BY m2.id DESC LIMIT 1),
                 ''
-            ) AS last_message,
-            CASE WHEN s.title IN ('', 'New conversation') THEN
-                (SELECT m1.content FROM messages m1
-                 WHERE m1.session_id = s.id AND m1.role = 'user'
-                   AND TRIM(COALESCE(m1.content, '')) != ''
-                 ORDER BY m1.id LIMIT 1)
-            END AS first_message
+            ) AS last_message
         FROM sessions s
         LEFT JOIN messages m ON m.session_id = s.id
         {where}
@@ -3265,10 +3258,6 @@ class SQLiteSessionStore:
     @staticmethod
     def _session_summary_payload(row: sqlite3.Row) -> dict[str, Any]:
         payload = dict(row)
-        # A title is written after the first answer. A conversation that was
-        # stopped or failed before it has none, and a list of them reads alike.
-        opening = title_from_message(payload.pop("first_message", None) or "")
-        payload["title"] = opening or payload["title"]
         payload["session_id"] = payload["id"]
         payload["preferences"] = _json_loads(payload.pop("preferences_json", ""), {})
         return payload
@@ -3419,12 +3408,6 @@ class SQLiteSessionStore:
                          ORDER BY latest.id DESC LIMIT 1),
                         ''
                     ) AS last_message,
-                    CASE WHEN s.title IN ('', 'New conversation') THEN
-                        (SELECT opening.content FROM messages opening
-                         WHERE opening.session_id = s.id AND opening.role = 'user'
-                           AND TRIM(COALESCE(opening.content, '')) != ''
-                         ORDER BY opening.id LIMIT 1)
-                    END AS first_message,
                     bm.id AS match_message_id,
                     bm.role AS match_role,
                     bm.created_at AS match_created_at,
