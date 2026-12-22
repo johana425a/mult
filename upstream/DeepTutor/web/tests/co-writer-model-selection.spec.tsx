@@ -79,7 +79,7 @@ it("sends the selected model with a full-draft edit", async () => {
     render(<CoWriterWorkspace docId="document-1" />);
     expect(await screen.findByDisplayValue("Existing draft content")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Full Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full Draft AI Edit" }));
     await user.click(await screen.findByRole("button", { name: "Select model" }));
     await user.click(
       screen.getByRole("button", { name: "Writing model | Writing profile" }),

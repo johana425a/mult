@@ -18,6 +18,17 @@ export interface CoWriterDocument {
   updated_at: number;
 }
 
+/**
+ * The server names a draft without a heading "Untitled draft", in English, and
+ * recognises that name later. The page has its own word for it, so a draft
+ * without a name arrives here with an empty title.
+ */
+function withoutDefaultTitle<T extends { title: string }>(document: T): T {
+  return document?.title === "Untitled draft"
+    ? { ...document, title: "" }
+    : document;
+}
+
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -35,7 +46,9 @@ export async function listCoWriterDocuments(): Promise<
     cache: "no-store",
   });
   const data = await jsonOrThrow<{ documents: CoWriterDocumentSummary[] }>(res);
-  return Array.isArray(data?.documents) ? data.documents : [];
+  return Array.isArray(data?.documents)
+    ? data.documents.map(withoutDefaultTitle)
+    : [];
 }
 
 export async function createCoWriterDocument(payload?: {
@@ -50,7 +63,7 @@ export async function createCoWriterDocument(payload?: {
       content: payload?.content ?? "",
     }),
   });
-  return jsonOrThrow<CoWriterDocument>(res);
+  return withoutDefaultTitle(await jsonOrThrow<CoWriterDocument>(res));
 }
 
 export async function getCoWriterDocument(
@@ -62,7 +75,7 @@ export async function getCoWriterDocument(
       cache: "no-store",
     },
   );
-  return jsonOrThrow<CoWriterDocument>(res);
+  return withoutDefaultTitle(await jsonOrThrow<CoWriterDocument>(res));
 }
 
 export async function updateCoWriterDocument(
@@ -80,7 +93,7 @@ export async function updateCoWriterDocument(
       }),
     },
   );
-  return jsonOrThrow<CoWriterDocument>(res);
+  return withoutDefaultTitle(await jsonOrThrow<CoWriterDocument>(res));
 }
 
 export async function deleteCoWriterDocument(docId: string): Promise<boolean> {
@@ -103,7 +116,7 @@ export async function importCoWriterDocx(
     method: "POST",
     body,
   });
-  return jsonOrThrow<CoWriterDocument>(res);
+  return withoutDefaultTitle(await jsonOrThrow<CoWriterDocument>(res));
 }
 
 export async function exportCoWriterDocx(payload: {

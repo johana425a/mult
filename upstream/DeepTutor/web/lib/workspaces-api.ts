@@ -184,7 +184,7 @@ export function getSystemWorkspaceSnapshot(): Promise<SystemWorkspaceSnapshot> {
 
 export function workspaceLabel(row: ChatWorkspaceRegistration, zh: boolean): string {
   if (row.kind === 'system') return zh ? '系统工作区' : 'System workspace'
-  if (row.kind === 'general') return zh ? '通用工作区' : 'General workspace'
+  if (row.kind === 'general') return zh ? '默认工作区' : 'Default workspace'
   return row.display_name
 }
 

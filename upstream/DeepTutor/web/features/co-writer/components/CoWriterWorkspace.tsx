@@ -15,7 +15,6 @@ import {
 } from "@/components/activity";
 import {
   ArrowRight,
-  ArrowUpRight,
   Bold,
   Braces,
   Check,
@@ -72,6 +71,10 @@ import {
   loadDraft,
   saveDraft,
 } from "@/features/co-writer/storage/drafts";
+import {
+  applyTextFormat,
+  type TextFormat,
+} from "@/features/co-writer/model/formatting";
 import { useSelectionEdit } from "@/features/co-writer/hooks/useSelectionEdit";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import { useSplitPane } from "@/features/co-writer/hooks/useSplitPane";
@@ -81,7 +84,10 @@ import type { NotebookSavePayload } from "@/components/notebook/SaveToNotebookMo
 import { CO_WRITER_SAMPLE_TEMPLATE } from "@/app/(workspace)/co-writer/sampleTemplate";
 import ModelSelector from "@/components/chat/home/ModelSelector";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
+import { Dialog } from "@/shared/ui/Dialog";
+import { InlineAlert } from "@/shared/ui/InlineAlert";
 import Tooltip from "@/shared/ui/Tooltip";
+import styles from "./CoWriterWorkspace.module.css";
 
 const MarkdownRenderer = dynamic(
   () => import("@/components/common/MarkdownRenderer"),
@@ -112,7 +118,13 @@ const AUTOSAVE_DEBOUNCE_MS = 1500;
 const ACTION_LABELS: Record<EditAction, string> = {
   rewrite: "Rewrite",
   shorten: "Shorten",
-  expand: "Expand",
+  expand: "Lengthen",
+};
+
+// Shorten and lengthen say what to do by themselves; rewrite does not.
+const DEFAULT_INSTRUCTIONS: Partial<Record<EditAction, string>> = {
+  shorten: "Make the text shorter and keep every point.",
+  expand: "Write the text in more detail and keep its meaning.",
 };
 
 const TOOL_OPTIONS: Array<{ name: ToolName; label: string }> = [
@@ -123,15 +135,19 @@ const TOOL_OPTIONS: Array<{ name: ToolName; label: string }> = [
 const MODE_OPTIONS: Array<{ value: SelectionMode; label: string }> = [
   { value: "none", label: "None" },
   { value: "shorten", label: "Shorten" },
-  { value: "expand", label: "Expand" },
+  { value: "expand", label: "Lengthen" },
   { value: "rewrite", label: "Rewrite" },
 ];
+
+const BOLD: TextFormat = { kind: "wrap", before: "**", after: "**" };
+const ITALIC: TextFormat = { kind: "wrap", before: "*", after: "*" };
 
 interface ToolbarItem {
   id: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
   title: string;
-  snippet?: string;
+  format?: TextFormat;
+  shortcut?: string;
   type?: "separator";
   action?: () => void;
 }
@@ -482,11 +498,39 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
     setMarkdown(next);
   }, [redoStack, markdown]);
 
+  const formatSelection = useCallback(
+    (format: TextFormat) => {
+      const textarea = textareaRef.current;
+      const next = applyTextFormat(
+        markdown,
+        textarea?.selectionStart ?? markdown.length,
+        textarea?.selectionEnd ?? markdown.length,
+        format,
+      );
+      if (next.content === markdown) return;
+      commitPendingTypingUndo();
+      pushUndo(markdown);
+      setMarkdown(next.content);
+      if (!textarea) return;
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(next.selectionStart, next.selectionEnd);
+      });
+    },
+    [commitPendingTypingUndo, markdown, pushUndo],
+  );
+
   const handleEditorKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       const key = event.key.toLowerCase();
-      const hasUndoModifier = event.metaKey || event.ctrlKey;
-      if (!hasUndoModifier || event.altKey) return;
+      const hasModifier = event.metaKey || event.ctrlKey;
+      if (!hasModifier || event.altKey) return;
+
+      if ((key === "b" || key === "i") && !event.shiftKey) {
+        event.preventDefault();
+        formatSelection(key === "b" ? BOLD : ITALIC);
+        return;
+      }
 
       if (key === "z" && event.shiftKey) {
         event.preventDefault();
@@ -505,7 +549,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         handleRedo();
       }
     },
-    [handleRedo, handleUndo],
+    [formatSelection, handleRedo, handleUndo],
   );
 
   const startEditingTitle = useCallback(() => {
@@ -703,28 +747,6 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
     measureSelectionAnchor,
     selectionPopoverPinned,
   ]);
-
-  const insertSnippet = useCallback(
-    (snippet: string) => {
-      commitPendingTypingUndo();
-      pushUndo(markdown);
-      const textarea = textareaRef.current;
-      if (!textarea) {
-        setMarkdown((prev) => `${prev}\n${snippet}`);
-        return;
-      }
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const next = `${markdown.slice(0, start)}${snippet}${markdown.slice(end)}`;
-      setMarkdown(next);
-      requestAnimationFrame(() => {
-        textarea.focus();
-        const cursor = start + snippet.length;
-        textarea.setSelectionRange(cursor, cursor);
-      });
-    },
-    [commitPendingTypingUndo, markdown, pushUndo],
-  );
 
   const clearDocument = useCallback(() => {
     if (!markdown) {
@@ -1106,7 +1128,10 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
   ]);
 
   const applyEdit = async () => {
-    if (!instruction.trim()) {
+    // With a source the instruction is also the search query, so it is needed.
+    const fallback = source === "none" ? DEFAULT_INSTRUCTIONS[action] : undefined;
+    const request = instruction.trim() || (fallback ? t(fallback) : "");
+    if (!request) {
       setError(t("Please enter an editing instruction first."));
       return;
     }
@@ -1120,7 +1145,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: snapshot,
-          instruction: instruction.trim(),
+          instruction: request,
           action,
           source: source === "none" ? null : source,
           kb_name: source === "rag" ? kbName || null : null,
@@ -1195,78 +1220,124 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
 
   const TOOLBAR: ToolbarItem[] = useMemo(
     () => [
-      { id: "undo", icon: Undo2, title: "Undo", action: handleUndo },
-      { id: "redo", icon: Redo2, title: "Redo", action: handleRedo },
+      {
+        id: "undo",
+        icon: Undo2,
+        title: "Undo",
+        shortcut: "Ctrl+Z",
+        action: handleUndo,
+      },
+      {
+        id: "redo",
+        icon: Redo2,
+        title: "Redo",
+        shortcut: "Ctrl+Y",
+        action: handleRedo,
+      },
       { id: "sep-1", icon: Minus, title: "", type: "separator" },
-      { id: "h1", icon: Heading1, title: "Heading 1", snippet: "\n# " },
-      { id: "h2", icon: Heading2, title: "Heading 2", snippet: "\n## " },
-      { id: "h3", icon: Heading3, title: "Heading 3", snippet: "\n### " },
-      { id: "h4", icon: Heading4, title: "Heading 4", snippet: "\n#### " },
-      { id: "h5", icon: Heading5, title: "Heading 5", snippet: "\n##### " },
-      { id: "h6", icon: Heading6, title: "Heading 6", snippet: "\n###### " },
+      ...[Heading1, Heading2, Heading3, Heading4, Heading5, Heading6].map(
+        (icon, index): ToolbarItem => ({
+          id: `h${index + 1}`,
+          icon,
+          title: `Heading ${index + 1}`,
+          format: { kind: "line", prefix: `${"#".repeat(index + 1)} ` },
+        }),
+      ),
       { id: "sep-2", icon: Minus, title: "", type: "separator" },
-      { id: "bold", icon: Bold, title: "Bold", snippet: "**bold**" },
-      { id: "italic", icon: Italic, title: "Italic", snippet: "*italic*" },
+      {
+        id: "bold",
+        icon: Bold,
+        title: "Bold",
+        shortcut: "Ctrl+B",
+        format: BOLD,
+      },
+      {
+        id: "italic",
+        icon: Italic,
+        title: "Italic",
+        shortcut: "Ctrl+I",
+        format: ITALIC,
+      },
       {
         id: "strikethrough",
         icon: Strikethrough,
         title: "Strikethrough",
-        snippet: "~~text~~",
+        format: { kind: "wrap", before: "~~", after: "~~" },
       },
-      { id: "code", icon: Braces, title: "Inline Code", snippet: "`code`" },
+      {
+        id: "code",
+        icon: Braces,
+        title: "Inline Code",
+        format: { kind: "wrap", before: "`", after: "`" },
+      },
       { id: "sep-3", icon: Minus, title: "", type: "separator" },
-      { id: "quote", icon: Quote, title: "Blockquote", snippet: "\n> " },
+      {
+        id: "quote",
+        icon: Quote,
+        title: "Blockquote",
+        format: { kind: "line", prefix: "> " },
+      },
       {
         id: "ul",
         icon: List,
         title: "Bullet List",
-        snippet: "\n- Item\n- Item\n",
+        format: { kind: "line", prefix: "- " },
       },
       {
         id: "ol",
         icon: ListOrdered,
         title: "Numbered List",
-        snippet: "\n1. Item\n2. Item\n",
+        format: { kind: "line", prefix: "1. " },
       },
       {
         id: "task",
         icon: ListTodo,
         title: "Task List",
-        snippet: "\n- [ ] Task\n- [x] Done\n",
+        format: { kind: "line", prefix: "- [ ] " },
       },
       { id: "sep-4", icon: Minus, title: "", type: "separator" },
-      { id: "hr", icon: Minus, title: "Horizontal Rule", snippet: "\n---\n" },
+      {
+        id: "hr",
+        icon: Minus,
+        title: "Horizontal Rule",
+        format: { kind: "block", text: "---" },
+      },
       {
         id: "table",
         icon: Table2,
         title: "Table",
-        snippet:
-          "\n| Column | Column |\n| ------ | ------ |\n| Cell   | Cell   |\n",
+        format: {
+          kind: "block",
+          text: "| Column | Column |\n| ------ | ------ |\n| Cell   | Cell   |",
+        },
       },
       {
         id: "link",
         icon: LinkIcon,
         title: "Link",
-        snippet: "[text](https://)",
+        format: { kind: "address", before: "[", url: "https://" },
       },
       {
         id: "image",
         icon: ImageIcon,
         title: "Image",
-        snippet: "![alt](https://)",
+        format: { kind: "address", before: "![", url: "https://" },
       },
       { id: "sep-5", icon: Minus, title: "", type: "separator" },
       {
         id: "codeblock",
         icon: Code2,
         title: "Code Block",
-        snippet: '\n```python\nprint("hello")\n```\n',
+        format: { kind: "fence", before: "```", after: "```" },
       },
       {
         id: "mermaid",
         icon: Workflow,
         title: "Mermaid Diagram",
-        snippet: "\n```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```\n",
+        format: {
+          kind: "block",
+          text: "```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```",
+        },
       },
       {
         id: "math",
@@ -1276,7 +1347,7 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           </span>
         ),
         title: "Math Block",
-        snippet: "\n$$\na^2 + b^2 = c^2\n$$\n",
+        format: { kind: "fence", before: "$$", after: "$$" },
       },
     ],
     [handleUndo, handleRedo],
@@ -1697,10 +1768,12 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
   }
 
   return (
-    <div className="flex h-full min-h-full flex-col overflow-hidden bg-[var(--background)]">
+    <div
+      className={`${styles.surface} flex h-full min-h-full flex-col overflow-hidden bg-[var(--background)]`}
+    >
       {/* ── Top bar ── */}
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-4 py-1.5">
-        <div className="flex min-w-0 items-center gap-3 text-sm text-[var(--muted-foreground)]">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3 whitespace-nowrap text-sm text-[var(--muted-foreground)]">
           <Tooltip label={t("Back to documents")}>
             <button
               type="button"
@@ -1756,21 +1829,21 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
               </Tooltip>
             </>
           )}
-          <span className="hidden text-xs sm:inline">
+          <span className={`${styles.wideOnly} shrink-0 text-xs`}>
             {wordCount} {t("words")} &middot; {charCount} {t("chars")}
           </span>
           {isSavingDoc ? (
-            <span className="hidden items-center gap-1 text-[10px] text-[var(--muted-foreground)]/70 sm:inline-flex">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-[var(--muted-foreground)]/70">
               <Loader2 size={10} className="animate-spin" />
               {t("Saving…")}
             </span>
           ) : lastSavedAt ? (
-            <span className="hidden text-[10px] text-[var(--muted-foreground)]/60 sm:inline">
+            <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]/60">
               {t("Saved")}
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <ToolbarIconBtn
             title={t("Clear")}
             onClick={requestClearDocument}
@@ -1807,28 +1880,23 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           >
             <FileText size={17} strokeWidth={1.7} />
           </ToolbarIconBtn>
-          <a
-            href="https://litewrite.ai/"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-          >
-            <span>{t("Pro Vide Writing")}</span>
-            <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden="true" />
-          </a>
           <div className="mx-1 h-5 w-px bg-[var(--border)]" />
           <button
-            onClick={() => setIsEditModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97]"
+            type="button"
+            onClick={() => {
+              setError("");
+              setIsEditModalOpen(true);
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-[opacity,transform] duration-150 hover:opacity-90 active:scale-[0.97] whitespace-nowrap"
           >
             <WandSparkles size={13} />
-            {t("Full Draft")}
+            {t("Full Draft AI Edit")}
           </button>
         </div>
       </header>
 
       {/* ── Toolbar ── */}
-      <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border)] px-3 py-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-3 py-1">
         {TOOLBAR.map((item) => {
           if (item.type === "separator") {
             return (
@@ -1840,12 +1908,19 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           }
           const Icon = item.icon;
           return (
-            <Tooltip key={item.id} label={t(item.title)}>
+            <Tooltip
+              key={item.id}
+              label={
+                item.shortcut
+                  ? `${t(item.title)} (${item.shortcut})`
+                  : t(item.title)
+              }
+            >
               <button
                 type="button"
                 aria-label={t(item.title)}
                 onClick={() =>
-                  item.action ? item.action() : insertSnippet(item.snippet || "")
+                  item.format ? formatSelection(item.format) : item.action?.()
                 }
                 className="shrink-0 rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)] active:scale-[0.97]"
               >
@@ -1885,19 +1960,6 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
               {t("Sync Scroll")}
             </button>
           </Tooltip>
-          <span
-            className="mx-0.5 h-3 w-px bg-[var(--border)]"
-            aria-hidden="true"
-          />
-          <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5">
-            {"GFM"}
-          </span>
-          <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5">
-            {"KaTeX"}
-          </span>
-          <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5">
-            {"Mermaid"}
-          </span>
         </div>
       </div>
 
@@ -1936,8 +1998,17 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
               value={markdown}
               onChange={(e) => handleMarkdownChange(e.target.value)}
               onSelect={updateSelectionPopover}
-              onKeyDown={handleEditorKeyDown}
-              onKeyUp={updateSelectionPopover}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && selectionPopover.visible) {
+                  hideSelectionPopover();
+                  return;
+                }
+                handleEditorKeyDown(event);
+              }}
+              onKeyUp={(event) => {
+                // The text stays selected, so Escape must not reopen it.
+                if (event.key !== "Escape") updateSelectionPopover();
+              }}
               onMouseUp={updateSelectionPopover}
               onScroll={handleEditorScrollSync}
               spellCheck={false}
@@ -2060,6 +2131,11 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
           data-anim="pop"
           ref={selectionPopoverRef}
           onMouseDown={handleSelectionPopoverDragStart}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            hideSelectionPopover();
+            textareaRef.current?.focus();
+          }}
           className={`fixed z-50 rounded-2xl border border-[var(--border)] bg-[var(--popover)] p-2.5 shadow-lg backdrop-blur-md ${
             isDraggingSelectionPopover ? "cursor-grabbing" : "cursor-grab"
           }`}
@@ -2321,175 +2397,137 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
       )}
 
       {/* ── AI Edit modal ── */}
-      {isEditModalOpen && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsEditModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <h2 className="text-sm font-semibold text-[var(--foreground)]">
-                {t("Full Draft AI Edit")}
-              </h2>
+      <Dialog
+        open={isEditModalOpen}
+        title={t("Full Draft AI Edit")}
+        closeLabel={t("Close")}
+        onClose={() => setIsEditModalOpen(false)}
+        // The model list opens downwards, past the edge of the dialog.
+        className="max-w-md overflow-visible"
+        bodyClassName="overflow-visible"
+        footer={
+          <>
+            <button
+              onClick={applyAutoMark}
+              disabled={isEditing || isAutoMarking}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/55 disabled:opacity-50"
+            >
+              {isAutoMarking ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Highlighter size={13} />
+              )}
+              {t("Auto Mark")}
+            </button>
+            <button
+              onClick={applyEdit}
+              disabled={isEditing || isAutoMarking}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {isEditing ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <ArrowRight size={13} />
+              )}
+              {t("Apply")}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex gap-1.5">
+            {(Object.keys(ACTION_LABELS) as EditAction[]).map((a) => (
               <button
-                onClick={() => setIsEditModalOpen(false)}
-                className="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                key={a}
+                onClick={() => setAction(a)}
+                className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                  action === a
+                    ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
+                    : "border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--muted)]/55"
+                }`}
               >
-                {t("Close")}
+                {t(ACTION_LABELS[a])}
               </button>
-            </div>
+            ))}
+          </div>
 
-            <div className="space-y-3 px-4 py-4">
-              <div className="flex gap-1.5">
-                {(Object.keys(ACTION_LABELS) as EditAction[]).map((a) => (
-                  <button
-                    key={a}
-                    onClick={() => setAction(a)}
-                    className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                      action === a
-                        ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
-                        : "border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--muted)]/55"
-                    }`}
-                  >
-                    {t(ACTION_LABELS[a])}
-                  </button>
+          <textarea
+            data-autofocus
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            rows={4}
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+            placeholder={t("Describe how you want the text edited...")}
+          />
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
+                {t("Source")}
+              </label>
+              <select
+                value={source}
+                onChange={(e) => setSource(e.target.value as SourceOption)}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--primary)]"
+              >
+                <option value="none">{t("None")}</option>
+                <option value="rag">{t("Knowledge Base")}</option>
+                <option value="web">{t("Web Search")}</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
+                {t("Knowledge Base")}
+              </label>
+              <select
+                value={kbName}
+                onChange={(e) => setKbName(e.target.value)}
+                disabled={source !== "rag"}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <option value="">{t("Select...")}</option>
+                {knowledgeBases.map((k) => (
+                  <option key={knowledgeBaseRef(k)} value={knowledgeBaseRef(k)}>
+                    {k.name}
+                  </option>
                 ))}
-              </div>
-
-              <textarea
-                value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                rows={4}
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
-                placeholder={t("Describe how you want the text edited...")}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                    {t("Source")}
-                  </label>
-                  <select
-                    value={source}
-                    onChange={(e) => setSource(e.target.value as SourceOption)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--primary)]"
-                  >
-                    <option value="none">{t("None")}</option>
-                    <option value="rag">{t("Knowledge Base")}</option>
-                    <option value="web">{t("Web Search")}</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                    {t("Knowledge Base")}
-                  </label>
-                  <select
-                    value={kbName}
-                    onChange={(e) => setKbName(e.target.value)}
-                    disabled={source !== "rag"}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <option value="">{t("Select...")}</option>
-                    {knowledgeBases.map((k) => (
-                      <option key={knowledgeBaseRef(k)} value={knowledgeBaseRef(k)}>
-                        {k.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                  {t("Model")}
-                </label>
-                <ModelSelector
-                  options={llmOptions}
-                  activeDefault={activeLLMDefault}
-                  value={llmSelection}
-                  loading={llmOptionsLoading}
-                  error={llmOptionsError}
-                  onChange={setLLMSelection}
-                  onRefresh={() => void refreshLLMOptions({ force: true })}
-                  placement="bottom"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 border-t border-[var(--border)] px-4 py-3">
-              <button
-                onClick={applyAutoMark}
-                disabled={isEditing || isAutoMarking}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/55 disabled:opacity-50"
-              >
-                {isAutoMarking ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Highlighter size={13} />
-                )}
-                {t("Auto Mark")}
-              </button>
-              <button
-                onClick={applyEdit}
-                disabled={isEditing || isAutoMarking}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {isEditing ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <ArrowRight size={13} />
-                )}
-                {t("Apply")}
-              </button>
+              </select>
             </div>
           </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
+              {t("Model")}
+            </label>
+            <ModelSelector
+              options={llmOptions}
+              activeDefault={activeLLMDefault}
+              value={llmSelection}
+              loading={llmOptionsLoading}
+              error={llmOptionsError}
+              onChange={setLLMSelection}
+              onRefresh={() => void refreshLLMOptions({ force: true })}
+              placement="bottom"
+            />
+          </div>
+          {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
         </div>
-      )}
+      </Dialog>
 
-      {confirmActionCopy && (
-        <div
-          data-anim="overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPendingConfirmAction(null);
-          }}
-        >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="co-writer-confirm-title"
-            aria-describedby="co-writer-confirm-description"
-            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
-          >
-            <div className="border-b border-[var(--border)] px-4 py-3">
-              <h2
-                id="co-writer-confirm-title"
-                className="text-sm font-semibold text-[var(--foreground)]"
-              >
-                {confirmActionCopy.title}
-              </h2>
-              <p
-                id="co-writer-confirm-description"
-                className="mt-1 text-xs leading-relaxed text-[var(--muted-foreground)]"
-              >
-                {confirmActionCopy.description}
-              </p>
-            </div>
-
-            <div className="px-4 py-3">
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                {t(
-                  "Undo is available with Ctrl/Cmd+Z or the toolbar Undo button.",
-                )}
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 border-t border-[var(--border)] px-4 py-3">
+      {confirmActionCopy ? (
+        <Dialog
+          open
+          alert
+          size="sm"
+          title={confirmActionCopy.title}
+          description={confirmActionCopy.description}
+          closeLabel={t("Close")}
+          onClose={() => setPendingConfirmAction(null)}
+          footer={
+            <>
               <button
                 type="button"
+                data-autofocus
                 onClick={() => setPendingConfirmAction(null)}
                 className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/55"
               >
@@ -2510,10 +2548,14 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
               >
                 {confirmActionCopy.confirmLabel}
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+            {t("Undo is available with Ctrl/Cmd+Z or the toolbar Undo button.")}
           </div>
-        </div>
-      )}
+        </Dialog>
+      ) : null}
 
       <SaveToNotebookModal
         open={notebookSavePayload !== null}
