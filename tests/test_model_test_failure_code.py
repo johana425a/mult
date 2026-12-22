@@ -10,6 +10,7 @@ import openai
 
 from deeptutor.services.config import test_runner
 from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, _failure_code
+from deeptutor.services.llm.exceptions import LLMAPIError
 
 
 def refused(status, message):
@@ -30,6 +31,15 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             (openai.APIConnectionError(request=request), "model_connection_failed"),
             (openai.APITimeoutError(request=request), "model_connection_failed"),
             (ValueError("LLM returned an empty response."), "internal_error"),
+            # What the model adapter really raises: the words, without a status.
+            (LLMAPIError("[custom] Error calling LLM: Connection error."), "model_connection_failed"),
+            (LLMAPIError("[custom] Error: {'detail': 'Not Found'}"), "model_not_found"),
+            (LLMAPIError("[custom] Error: {'message': 'Model Not Exist'}"), "model_not_found"),
+            (LLMAPIError("[custom] Error: {'message': 'Service is too busy'}"), "provider_unavailable"),
+            (
+                LLMAPIError("[custom] Error: {'message': 'Authentication Fails, Your api key is invalid'}"),
+                "account_sign_in_required",
+            ),
         ):
             with self.subTest(code=code, error=type(error).__name__):
                 self.assertEqual(code, _failure_code(error))

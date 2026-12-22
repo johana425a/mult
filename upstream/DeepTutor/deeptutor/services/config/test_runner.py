@@ -69,11 +69,20 @@ def _failure_code(exc: Exception) -> str:
     )
 
     code = failure_code_for(classify_failure(exc))
-    if code == "provider_rejected" and is_missing_model(failure_text(exc)):
+    if code in ("account_sign_in_required", "model_rate_or_quota_limit"):
+        return code
+    # The adapters pass on the words of the provider, but often not its status.
+    text = failure_text(exc).lower()
+    if is_missing_model(text) or "not found" in text:
         return "model_not_found"
     names = " ".join(type(item).__name__.lower() for item in exception_chain(exc))
-    if code == "provider_unavailable" and ("connect" in names or "timeout" in names):
+    if any(
+        word in names or word in text
+        for word in ("connection error", "connecterror", "connectionerror", "timeout", "timed out")
+    ):
         return "model_connection_failed"
+    if "too busy" in text or "overloaded" in text:
+        return "provider_unavailable"
     return code
 
 
