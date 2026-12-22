@@ -152,6 +152,19 @@ class SavingFromAPage(WithNotebooks):
         self.assertFalse(saved['success'])
         self.assertEqual(notebook_router._summary_tasks, set())
 
+    def test_a_note_the_learner_wrote_asks_no_model_and_keeps_its_kind(self) -> None:
+        async def write() -> dict:
+            with self.agent(error=AssertionError('no model is needed')):
+                saved = await notebook_router.add_record(
+                    self.request(record_type='note', title='我的话', user_query='', output=f'## 记住\n\n{KM}'))
+                self.assertEqual(notebook_router._summary_tasks, set())
+            return saved
+
+        self.assertTrue(asyncio.run(write())['success'])
+        stored = self.records(self.notebook)[0]
+        self.assertEqual((stored['type'], stored['summary']), ('note', f'记住 {KM}'))
+        self.assertEqual(self.manager.get_statistics()['records_by_type']['note'], 1)
+
     def test_the_summary_call_leaves_room_for_a_model_that_thinks(self) -> None:
         seen: dict = {}
 
@@ -269,6 +282,7 @@ class ANotebookTakenOut(WithNotebooks):
         self.assertIn(f'### 提问\n什么是 Km？\n\n### 回答\n{KM}', text)
         self.assertNotIn('User', text)
         self.assertIn('### Question\n', self.export('en', output=f'## 提问\n什么是 Km？\n\n## 回答\n{KM}'))
+        self.assertIn('*笔记 · ', self.export(record_type='note', output=KM))
 
     def test_the_headings_of_a_record_stay_below_its_title(self) -> None:
         text = self.export(output='# 推导\n\n## 第一步\n\n```python\n# 注释\n```\n\n#不是标题')

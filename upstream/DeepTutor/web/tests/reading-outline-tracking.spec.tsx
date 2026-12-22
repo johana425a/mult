@@ -7,7 +7,7 @@ import { initI18n } from "@/i18n/init";
 initI18n("en");
 
 const material = {
-  material_id: "m-1",
+  material_id: "0a1b2c3d",
   title: "A Book",
   render_mode: "text",
   unit: "section",
@@ -94,5 +94,38 @@ describe("the reading outline", () => {
     expect(screen.getByText("Second chapter")).toBeInTheDocument();
     expect(screen.getByText(/37%/)).toBeInTheDocument();
     expect(screen.queryByText("chapter 5 / 20")).not.toBeInTheDocument();
+  });
+
+  it("keeps the page on screen when the first question opens a conversation", async () => {
+    material.render_mode = "text";
+    material.unit_count = 100;
+    const onToggleBookmark = vi.fn();
+    const pane = (sessionId: string | null) => (
+      <ReaderPane onClose={vi.fn()} sessionId={sessionId} onToggleBookmark={onToggleBookmark} />
+    );
+    const view = render(pane(null));
+    fireEvent.click(await screen.findByText("turn to section 5"));
+
+    view.rerender(pane("session-1"));
+
+    // It said "1 / 100", and the bookmark went to page 1 as well.
+    fireEvent.click(screen.getByRole("button", { name: /Bookmark this section/ }));
+    expect(onToggleBookmark).toHaveBeenCalledWith(5);
+  });
+
+  it("keeps the way back to earlier places in the conversation that begins", async () => {
+    material.render_mode = "text";
+    material.unit_count = 100;
+    const pane = (sessionId: string | null) => <ReaderPane onClose={vi.fn()} sessionId={sessionId} />;
+    const view = render(pane(null));
+    fireEvent.click(await screen.findByRole("button", { name: /100/ }));
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "20" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+
+    view.rerender(pane("session-2"));
+
+    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   });
 });

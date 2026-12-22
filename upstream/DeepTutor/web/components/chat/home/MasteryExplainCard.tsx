@@ -24,6 +24,7 @@ import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
+import { submitsAnswer } from "@/lib/composer-keyboard";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -264,7 +265,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       : failed
         ? t("Not sent")
       : text.trim()
-        ? ""
+        ? t(effectiveOptions.length ? "Enter submits it too." : "Ctrl+Enter submits it too.")
         : effectiveOptions.length
           ? t("Choose an answer to continue.")
           : t("Write your answer to continue.");
@@ -511,6 +512,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                 disabled={microLocked || done}
                 aria-label={letter}
                 onClick={() => setText(letter)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.repeat || text !== letter) return;
+                  event.preventDefault();
+                  handleSubmit();
+                }}
                 className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
                   text.trim() === letter
                     ? "border-[var(--primary)] bg-[var(--accent)]"
@@ -534,6 +540,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           id={textareaId}
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (!submitsAnswer(event)) return;
+            event.preventDefault();
+            handleSubmit();
+          }}
           placeholder={t("Write your answer…")}
           rows={4}
           disabled={microLocked}

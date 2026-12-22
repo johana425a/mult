@@ -3,16 +3,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
+import { FolderPlus, Loader2 } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
+import { carryForm } from '@/hooks/useCarriedState'
+import { useHydrated } from '@/hooks/useHydratedState'
+import { canPickWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
+import { calmActionError } from '@/lib/learner-copy'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import type { LearningOrigin } from '@/lib/learning-library'
-import type { ChatWorkspaceRegistration } from '@/lib/workspaces-api'
+import { notify } from '@/lib/notifications'
+import { openWorkspaceFolder, type ChatWorkspaceRegistration } from '@/lib/workspaces-api'
 import { browserStorage } from '@/shared/storage'
 
 export function workspaceName(row: LearningOrigin, t: TFunction) {
-  // An internal id tells the learner nothing, so a missing name is said as such.
-  return row.content_workspace_name || t(row.content_workspace_id ? 'Unnamed workspace' : 'Default workspace')
+  // The learner names a workspace; the account's own place is named here, in
+  // their language. An internal id tells nothing, so a missing name is said as such.
+  return row.content_workspace_id
+    ? row.content_workspace_name || t('Unnamed workspace')
+    : t('Default workspace')
 }
 
 export function WorkspaceLabel({ row }: { row: LearningOrigin }) {
@@ -116,12 +125,52 @@ export function SaveDestination({ disabled = false }: { disabled?: boolean }) {
     <span className="shrink-0">{t('Save to workspace')}</span>
     <select disabled={disabled} value={query.get('dt_workspace') ?? query.get('workspace') ?? ''} onChange={event => {
       browserStorage.writeRaw('local', SAVE_TO, event.target.value)
+      carryForm()
       router.push(creationUrl(pathname, query, event.target.value))
     }} className="h-8 min-w-0 max-w-64 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50">
       <option value="">{t('Default workspace')}</option>
       {places.map(row => <option key={row.workspace_id} value={row.workspace_id}>{row.display_name}</option>)}
     </select>
   </label>
+}
+
+/** Textbooks on this computer: takes their folder in and goes on with the same form there. */
+export function AddSourceFolder() {
+  const { t } = useTranslation()
+  const router = useRouter()
+  const pathname = usePathname()
+  const query = useSearchParams()
+  const [busy, setBusy] = useState(false)
+  // Whether a folder can be chosen is known in the window only.
+  const hydrated = useHydrated()
+  if (!hydrated || query.has('course')) return null
+  if (!canPickWorkspaceDirectory()) return <p className="text-xs leading-5 text-muted-foreground">
+    {t('To use textbooks from this computer, press “Add workspace” in the sidebar, choose their folder, and save the new content to that workspace.')}
+  </p>
+  const add = async () => {
+    setBusy(true)
+    try {
+      const folder = await pickWorkspaceDirectory()
+      if (!folder) return
+      const row = await openWorkspaceFolder(folder)
+      browserStorage.writeRaw('local', SAVE_TO, row.workspace_id)
+      carryForm()
+      router.push(creationUrl(pathname, query, row.workspace_id))
+    } catch (failure) {
+      notify(calmActionError(failure, 'open'), { tone: 'info' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <button type="button" disabled={busy} onClick={() => void add()} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground transition hover:bg-accent disabled:opacity-50">
+      {busy ? <Loader2 size={14} className="animate-spin" /> : <FolderPlus size={14} />}
+      {t('Use a folder on this computer')}
+    </button>
+    <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+      {t('Its files can be used without uploading. New content is saved to that folder too.')}
+    </p>
+  </div>
 }
 
 export function requestedLearningCreation() {

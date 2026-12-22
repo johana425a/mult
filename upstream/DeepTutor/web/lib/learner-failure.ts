@@ -471,7 +471,7 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   },
   topic_changed: {
     zh: "学习目标刚刚换了，再问一次就会按新的目标回答。",
-    en: "The learning topic just changed; asking again will use the new topic.",
+    en: "The learning goal just changed; asking again will use the new one.",
   },
   tool_unavailable: {
     zh: "这次要用的学习工具没能及时准备好，回复没完成。",

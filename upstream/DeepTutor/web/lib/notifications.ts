@@ -17,11 +17,18 @@ import { safeServiceError } from './deepsteam-transport';
 
 export type NotificationTone = "info" | "success" | "error";
 
+/** Where the learner can see what the notice is about. */
+export interface NotificationLink {
+  label: string;
+  href: string;
+}
+
 export interface Notification {
   id: number;
   message: string;
   tone: NotificationTone;
   durationMs: number;
+  link?: NotificationLink;
 }
 
 type Listener = (n: Notification) => void;
@@ -31,7 +38,11 @@ let counter = 0;
 
 export function notify(
   message: string,
-  options: { tone?: NotificationTone; durationMs?: number } = {},
+  options: {
+    tone?: NotificationTone;
+    durationMs?: number;
+    link?: NotificationLink;
+  } = {},
 ): void {
   if (!message) return;
   counter += 1;
@@ -39,7 +50,9 @@ export function notify(
     id: counter,
     message: safeServiceError(message),
     tone: options.tone ?? "info",
-    durationMs: options.durationMs ?? 4000,
+    // A link needs the time to be read and reached.
+    durationMs: options.durationMs ?? (options.link ? 8000 : 4000),
+    ...(options.link ? { link: options.link } : {}),
   };
   for (const listener of Array.from(listeners)) {
     try {

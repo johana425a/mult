@@ -1012,7 +1012,6 @@ function BookPageInner() {
 
   /** The notebook has it. Only now is the highlight settled. */
   const handleCaptureSaved = async (capture: LearningCapture) => {
-    notify(t('Saved to notebook.'), { tone: 'success', durationMs: 3000 })
     if (!reviewableStatuses.has(capture.status)) return
     const result = await bookApi.updateLearningCapture(capture.book_id, capture.id, {
       status: 'approved',

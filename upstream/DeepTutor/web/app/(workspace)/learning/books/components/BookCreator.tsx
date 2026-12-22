@@ -2,19 +2,18 @@
 
 import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronUp, Database, Loader2, Pencil, Sparkles, X } from 'lucide-react'
+import { ChevronUp, Database, Loader2, Pencil, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
+import { useCarriedState } from '@/hooks/useCarriedState'
 import { useFormDraft } from '@/hooks/useFormDraft'
+import { useSourceSelection } from '@/hooks/useSourceSelection'
 import { SaveDestination } from '@/components/learning/LibraryWorkspace'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
 import type { TopicSourceInput } from '@/lib/learning-api'
-import {
-  useTopicSourceLibrary,
-  hydrateTopicSource,
-  toggleSourceSelection,
-} from '@/hooks/useTopicSourceLibrary'
+import { useTopicSourceLibrary, hydrateTopicSource } from '@/hooks/useTopicSourceLibrary'
+import { ChosenMaterials } from '@/components/space/learning/ChosenMaterials'
 import { SourcesStep } from '@/components/space/learning/TopicWizardSteps'
 import Tooltip from '@/shared/ui/Tooltip'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
@@ -106,12 +105,15 @@ export default function BookCreator({
   const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
   const [intent, setIntent, forgetIntent] = useFormDraft('new-book', book ? (inputs?.user_intent ?? '') : undefined)
-  const [language, setLanguage] = useState<string>(() =>
+  const [language, setLanguage] = useCarriedState<string>('new-book.language', () =>
     BOOK_LANGUAGES.some(option => option.code === inputs?.language) ? inputs!.language : 'auto'
   )
-  const [depth, setDepth] = useState<BookDepth>(book?.depth ?? 'standard')
-  const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(book?.llm_selection ?? null)
-  const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => inputs?.source_mode ?? ((book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general'))
+  const [depth, setDepth] = useCarriedState<BookDepth>('new-book.depth', () => book?.depth ?? 'standard')
+  const [llmSelection, setLLMSelection] = useCarriedState<LLMSelection | null>('new-book.model', () => book?.llm_selection ?? null)
+  const workspaceId = book?.content_workspace_id ?? activeWorkspaceId()
+  // What the learner picked, if anything: until then the place decides.
+  const [pickedMode, setSourceMode] = useCarriedState<'materials' | 'general' | null>('new-book.mode', () => inputs?.source_mode ?? null)
+  const sourceMode = pickedMode ?? (workspaceId ? 'materials' : 'general')
   const {
     library,
     loading: libraryLoading,
@@ -124,13 +126,16 @@ export default function BookCreator({
   const [saved] = useState(
     () => new Map((inputs?.sources ?? []).map(source => [draftSourceKey(source), source] as const))
   )
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(saved.keys()))
+  const { selected, toggle, chosen, leftOut } = useSourceSelection('new-book', candidates, workspaceId, saved.keys())
+  const choose = (key: string) => {
+    // Materials were chosen: another place to save does not change that.
+    setSourceMode('materials')
+    toggle(key)
+  }
   const [sourceError, setSourceError] = useState('')
   const [preparing, setPreparing] = useState(false)
   const kept = [...saved].filter(([key]) => selected.has(key))
-  const picked = candidates.filter(
-    item => selected.has(item.key) && !kept.some(([, source]) => isDraftSource(source, item))
-  )
+  const picked = chosen.filter(item => !kept.some(([, source]) => isDraftSource(source, item)))
   // The proposal lists what its own draft was made from, not what the form
   // above it is being changed to.
   const materials: ProposalMaterial[] = inputs
@@ -282,33 +287,20 @@ export default function BookCreator({
               <label className="flex items-center gap-2"><input type="radio" name="book-source-mode" value="materials" checked={sourceMode === 'materials'} onChange={() => setSourceMode('materials')} />{t('Create from materials')}</label>
               <label className="flex items-center gap-2"><input type="radio" name="book-source-mode" value="general" checked={sourceMode === 'general'} onChange={() => setSourceMode('general')} />{t('Create from a topic')}</label>
             </fieldset>
-            {sourceMode === 'materials' && kept.length > 0 && (
-              <div>
-                <p className="text-xs text-muted-foreground">{t('Materials of this draft')}</p>
-                <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                  {kept.map(([key, source]) => (
-                    <li key={key} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted/40 py-0.5 pl-2.5 pr-1 text-[11px]">
-                      <span className="truncate">{source.label}</span>
-                      <button
-                        type="button"
-                        aria-label={t('Remove {{name}}', { name: source.label })}
-                        onClick={() => setSelected(previous => new Set([...previous].filter(item => item !== key)))}
-                        className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            {sourceMode === 'materials' && (
+              <ChosenMaterials
+                title={t('Materials of this draft')}
+                items={kept.map(([key, source]) => ({ key, label: source.label }))}
+                onRemove={choose}
+              />
             )}
             {sourceMode === 'general' ? <p className="text-xs leading-5 text-muted-foreground">{t('This mode uses general model knowledge. It does not claim to have read your workspace materials.')}</p> : <SourcesStep
               library={library}
               loading={libraryLoading}
               selected={selected}
-              onToggle={key =>
-                setSelected(previous => toggleSourceSelection(previous, key, candidates))
-              }
+              chosen={picked}
+              leftOut={leftOut}
+              onToggle={choose}
               childLists={childLists}
               onExpand={loadChildren}
               automaticDiscovery={false}

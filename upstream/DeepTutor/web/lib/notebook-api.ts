@@ -21,12 +21,16 @@ export type NotebookRecordType =
   | "co_writer"
   | "reading"
   | "tutorbot"
-  | "video_learning";
+  | "video_learning"
+  /** Written by the learner in the notebook itself. */
+  | "note";
 
 /** What the save dialog is asked to keep. */
 export interface NotebookSavePayload {
-  recordType: Exclude<NotebookRecordType, "video_learning">;
+  recordType: Exclude<NotebookRecordType, "video_learning" | "note">;
   title: string;
+  /** The title names the subject; do not take one from the first message. */
+  keepTitle?: boolean;
   userQuery: string;
   output: string;
   metadata?: Record<string, unknown>;
@@ -148,6 +152,32 @@ export async function deleteNotebookRecord(
  * field from an explicit `null`, so spreading a whole record in here would
  * rewrite values the user never touched.
  */
+/** Keep what the learner wrote as a record of its own. */
+export async function addNotebookNote(
+  notebookId: string,
+  note: { title: string; text: string },
+): Promise<NotebookRecordItem> {
+  const response = await apiFetch(apiUrl("/api/notebooks/actions/add-record"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      notebook_ids: [notebookId],
+      record_type: "note",
+      title: note.title,
+      user_query: "",
+      output: note.text,
+    }),
+  });
+  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+  const data = (await response.json()) as {
+    success: boolean;
+    record: NotebookRecordItem;
+  };
+  // A notebook that is gone or damaged takes no record and says so only here.
+  if (!data.success) throw new Error("The notebook did not take the note.");
+  return data.record;
+}
+
 export async function updateNotebookRecord(
   notebookId: string,
   recordId: string,

@@ -1,6 +1,8 @@
 import i18n from "i18next";
 
+import type { StreamEvent } from "@/features/chat/model/protocol";
 import { interfaceLocale } from "@/lib/datetime";
+import { messageTranscripts } from "@/lib/message-transcript";
 import { roleName } from "@/lib/transcript-roles";
 
 /**
@@ -21,6 +23,8 @@ export interface ExportableMessage {
   speaker?: string;
   capability?: string;
   attachments?: ExportableAttachment[];
+  /** Where the cards of the message are: questions, lessons, verdicts. */
+  events?: StreamEvent[];
 }
 
 /** Without a loaded interface (tests, the server) the key is the English text. */
@@ -60,12 +64,13 @@ export function buildChatMarkdown(
     interfaceLocale(),
   );
   const header = `# ${title}\n\n_${words("Exported")} ${exportedAt}_\n\n---\n\n`;
+  const texts = messageTranscripts(messages);
   const body = messages
-    .map((msg) => {
+    .map((msg, index) => {
       const role = messageHeading(msg);
       const cap = msg.capability ? ` _(${msg.capability})_` : "";
       const attachments = formatAttachments(msg.attachments);
-      const content = (msg.content ?? "").trim();
+      const content = (texts[index] ?? "").trim();
       return `## ${role}${cap}\n\n${attachments}${content}`.trimEnd();
     })
     .join("\n\n---\n\n");

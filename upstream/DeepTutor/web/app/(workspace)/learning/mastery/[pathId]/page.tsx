@@ -288,10 +288,8 @@ export default function MasteryTopicPage() {
     );
   }
 
-  const nextCopy = NEXT_LABELS[topic.next.action] ?? {
-    zh: topic.next.reason,
-    en: topic.next.reason,
-  };
+  // `next.reason` is written for the tutor and names its tools.
+  const nextCopy = NEXT_LABELS[topic.next.action] ?? NEXT_LABELS.learn;
   const progress = topic.map.counts.total
     ? Math.round((topic.map.counts.mastered / topic.map.counts.total) * 100)
     : 0;

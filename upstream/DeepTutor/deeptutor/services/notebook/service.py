@@ -38,6 +38,8 @@ class RecordType(str, Enum):
     TUTORBOT = "tutorbot"
     READING = "reading"
     VIDEO_LEARNING = "video_learning"
+    #: DeepSteam: written by the learner in the notebook itself.
+    NOTE = "note"
 
 
 class NotebookRecord(BaseModel):

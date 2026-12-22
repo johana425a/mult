@@ -58,6 +58,7 @@ import type {
 import { apiFetch, apiUrl } from "@/lib/api";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/lib/doc-attachments";
+import { knowledgeBaseName } from "@/lib/knowledge-helpers";
 import { useVoiceAutoplay } from "@/hooks/useVoiceAutoplay";
 import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
@@ -93,6 +94,7 @@ import { lastMessageWithLearningCard } from "@/lib/mastery-explain";
 import {
   collectMasteryGrades,
   collectMasterySkips,
+  collectPrecedingGrades,
   extractMasteryQuestion,
   lastMessagePosing,
   openQuestionCard,
@@ -686,6 +688,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   onTraceToggle,
   masteryGrades,
   masterySkips,
+  precedingGrades,
 }: {
   msg: {
     id?: number;
@@ -704,6 +707,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   /** Every question the learner dropped, by id — collected the same way and
    *  for the same reason: the skip lands on a later turn than the card. */
   masterySkips?: Set<string>;
+  /** The verdict each question follows, by the new question's id. */
+  precedingGrades?: Map<string, MasteryGradeResult>;
   outlineStatus?: "editing" | "researching" | "done" | "failed";
   sessionId?: string | null;
   language?: string;
@@ -884,6 +889,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             !skipped
           }
           submittedAnswer={grade?.learnerAnswer ?? ""}
+          previous={precedingGrades?.get(question.questionId)}
           onSubmit={({ text }) =>
             onAnswerMasteryQuestion
               ? onAnswerMasteryQuestion({
@@ -900,6 +906,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     [
       masteryGrades,
       masterySkips,
+      precedingGrades,
       onAnswerMasteryQuestion,
       onSkipMasteryQuestion,
       onChallengeMasteryQuestion,
@@ -1844,7 +1851,7 @@ export const UserMessage = memo(function UserMessage({
           key: `kb-${name}`,
           icon: Database,
           kind: t("Knowledge"),
-          label: kbDisplayNames?.[name] ?? name,
+          label: kbDisplayNames?.[name] ?? knowledgeBaseName(name),
         };
       }),
     ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => ({
@@ -2470,6 +2477,10 @@ const ChatMessageRows = memo(function ChatMessageRows({
     () => collectMasterySkips(visibleMessages),
     [visibleMessages],
   );
+  const precedingGrades = useMemo(
+    () => collectPrecedingGrades(visibleMessages),
+    [visibleMessages],
+  );
   const openQuestionIndex = useMemo(
     () =>
       openMasteryQuestion
@@ -2755,6 +2766,7 @@ const ChatMessageRows = memo(function ChatMessageRows({
                   onTraceToggle={handleTraceToggle}
                   masteryGrades={masteryGrades}
                   masterySkips={masterySkips}
+                  precedingGrades={precedingGrades}
                 />
               </InlineFileCardProvider>
             </PartBoundary>

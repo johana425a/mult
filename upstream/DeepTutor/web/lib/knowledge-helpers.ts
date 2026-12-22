@@ -588,6 +588,15 @@ export function validateFiles(
   };
 }
 
+/**
+ * The name inside a reference, for a library that is not in the list at hand:
+ * a goal may use one of another workspace. The reference itself says nothing
+ * to the learner.
+ */
+export function knowledgeBaseName(ref: string): string {
+  return ref.replace(/^(?:account|admin|user|workspace:[^:]+):kb:/, '');
+}
+
 /** Resource identity is distinct from its display name across workspace catalogs. */
 export function knowledgeBaseRef(kb: { id?: string; name: string; assigned?: boolean }): string {
   return kb.assigned && kb.id ? kb.id : kb.id?.startsWith('account:kb:') || kb.id?.startsWith('workspace:') ? kb.id : kb.name;

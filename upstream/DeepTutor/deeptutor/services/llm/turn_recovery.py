@@ -607,9 +607,9 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "ja": "回答中に動画や資料が更新されました。開き直してから、もう一度質問を送ってください。会話とメモは残っています。",
     },
     MASTERY_BINDING_CHANGED: {
-        "en": "This conversation moved to a different topic. Send your message again to continue with the new topic.",
-        "zh": "这个对话已经切换到了新的主题。再发送一次消息，就会按新主题继续。",
-        "ja": "この会話は別のトピックに切り替わりました。もう一度メッセージを送ると、新しいトピックで続けます。",
+        "en": "This conversation moved to a different learning goal. Send your message again to continue with it.",
+        "zh": "这个对话已经切换到了新的学习目标。再发送一次消息，就会按新目标继续。",
+        "ja": "この会話は別の学習目標に切り替わりました。もう一度メッセージを送ると、新しい目標で続けます。",
     },
     FINISH_REJECTED: {
         "en": "This step could not be finished this time. Your question is saved; press Retry to try again.",

@@ -718,7 +718,7 @@ test('journey: switching mode/topic mid-turn ends calmly and is not retried behi
     assert.equal(client.autoRetryCount, 0, expectKind);
     const line = client.assertCalm(expectKind);
     assert.ok(line, expectKind);
-    if (expectKind === 'topic_changed') assert.match(line, /新的主题/);
+    if (expectKind === 'topic_changed') assert.match(line, /新的目标/);
     if (expectKind === 'source_changed') assert.match(line, /资料/);
     // the next send goes through normally (loads the new topic)
     assert.equal(client.type('好的，换个问题'), 'sent');
@@ -1093,7 +1093,7 @@ test('journey: admission rejected with a cause keeps the specific calm line', as
   assert.equal(client.autoRetryCount, 0, 'the learner chose a new topic: never resent for them');
   assert.equal(client.session.messages.at(-1).failedSubmissionCode, 'mastery_binding_changed');
   const line = client.assertCalm('admission');
-  assert.match(line, /新的主题/);
+  assert.match(line, /新的目标/);
   assert.match(line, /重新发送/);
 });
 

@@ -3,7 +3,7 @@
 import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Bot,
@@ -20,8 +20,11 @@ import {
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import NotebookRecordActions from "@/components/notebook/NotebookRecordActions";
+import NotebookRecordEditor from "@/components/notebook/NotebookRecordEditor";
+import { plainTextPreview } from "@/lib/chat-outline";
 import { notify } from "@/lib/notifications";
 import type { NotebookRecordItem, NotebookSummary } from "@/lib/notebook-api";
+import { recordTypeLabel } from "@/lib/notebook-selection-types";
 import { interfaceLocale } from "@/lib/datetime";
 import { withLocalRoles } from "@/lib/transcript-roles";
 
@@ -47,57 +50,56 @@ interface NotebookRecordRowProps {
     mode: "move" | "copy",
   ) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
+  /** Bring this record into view: the learner has just saved it or asked for it. */
+  bringIntoView?: boolean;
 }
 
 const BADGES: Record<
   string,
-  { labelKey: string; className: string; icon: typeof MessageSquare }
+  { className: string; icon: typeof MessageSquare }
 > = {
   chat: {
-    labelKey: "Chat",
     className: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300",
     icon: MessageSquare,
   },
   tutorbot: {
-    labelKey: "Partner",
     className:
       "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
     icon: Bot,
   },
   research: {
-    labelKey: "Research",
     className:
       "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
     icon: Search,
   },
   co_writer: {
-    labelKey: "Co-Writer",
     className:
       "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
     icon: Pencil,
   },
   solve: {
-    labelKey: "Solve",
     className:
       "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300",
     icon: Lightbulb,
   },
   question: {
-    labelKey: "Quiz",
     className:
       "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300",
     icon: ListChecks,
   },
   reading: {
-    labelKey: "Reading",
     className:
       "bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300",
     icon: BookOpen,
   },
   video_learning: {
-    labelKey: "Video Learning",
     className: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
     icon: Video,
+  },
+  note: {
+    className:
+      "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+    icon: NotebookPen,
   },
 };
 
@@ -106,6 +108,12 @@ const FALLBACK_BADGE = {
     "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400",
   icon: NotebookPen,
 };
+
+/** Whether the summary only says how the text below it begins. */
+function repeatsTheText(summary: string, output: string): boolean {
+  const begins = plainTextPreview(summary, 80).replace(/…$/, "");
+  return plainTextPreview(output, 2_000).startsWith(begins);
+}
 
 /** Which confirmation the dialog is currently asking for, if any. */
 type Pending = null | "delete" | "discard";
@@ -120,10 +128,22 @@ export default function NotebookRecordRow({
   onDelete,
   onRelocate,
   onOpenSession,
+  bringIntoView = false,
 }: NotebookRecordRowProps) {
   const { t } = useTranslation();
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (bringIntoView) rowRef.current?.scrollIntoView({ block: "start" });
+  }, [bringIntoView]);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    onToggle();
+    // Closing a long record above takes away the page under the reader's eyes.
+    requestAnimationFrame(() =>
+      headerRef.current?.scrollIntoView?.({ block: "nearest" }),
+    );
+  };
   const [editing, setEditing] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [draftTitle, setDraftTitle] = useState(record.title);
@@ -146,11 +166,10 @@ export default function NotebookRecordRow({
     typeof record.metadata?.partner_name === "string"
       ? record.metadata.partner_name.trim()
       : "";
-  const badgeLabel = badge
-    ? record.type === "tutorbot" && partnerName
+  const badgeLabel =
+    record.type === "tutorbot" && partnerName
       ? partnerName
-      : t(badge.labelKey)
-    : record.type;
+      : t(recordTypeLabel(record.type));
 
   const sessionId = String(record.metadata?.session_id ?? "");
   const canOpenSession = record.type === "chat" && Boolean(sessionId);
@@ -168,7 +187,6 @@ export default function NotebookRecordRow({
     setDraftSummary(record.summary ?? "");
     setDraftOutput(record.output ?? "");
     setFailure(null);
-    setPreviewing(false);
     setEditing(true);
   };
 
@@ -249,12 +267,21 @@ export default function NotebookRecordRow({
 
   return (
     <div
+      ref={rowRef}
       className={`group/row transition-opacity duration-150 ${busy ? "pointer-events-none opacity-50" : ""}`}
     >
-      <div className="flex items-center gap-2.5 px-3 transition-colors duration-150 hover:bg-[var(--muted)]/40">
+      {/* The line of an open record stays in sight above its text. */}
+      <div
+        ref={headerRef}
+        className={`flex items-center gap-2.5 px-3 transition-colors duration-150 ${
+          expanded
+            ? "sticky top-0 z-10 bg-[var(--background)] hover:bg-[color-mix(in_srgb,var(--muted)_40%,var(--background))]"
+            : "hover:bg-[var(--muted)]/40"
+        }`}
+      >
         <button
           type="button"
-          onClick={onToggle}
+          onClick={toggle}
           className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 text-left focus-visible:outline-none"
           aria-expanded={expanded}
         >
@@ -318,23 +345,21 @@ export default function NotebookRecordRow({
           )}
 
           {editing ? (
-            <RecordEditor
+            <NotebookRecordEditor
               title={draftTitle}
               summary={draftSummary}
               output={draftOutput}
-              previewing={previewing}
               busy={busy}
               dirty={dirty}
               onTitleChange={setDraftTitle}
               onSummaryChange={setDraftSummary}
               onOutputChange={setDraftOutput}
-              onTogglePreview={() => setPreviewing((v) => !v)}
               onSave={() => void save()}
               onCancel={requestCancel}
             />
           ) : (
             <>
-              {record.summary && (
+              {record.summary && !repeatsTheText(record.summary, record.output) && (
                 <p className="mb-2.5 text-[12.5px] leading-6 text-[var(--foreground)]/80">
                   {record.summary}
                 </p>
@@ -355,7 +380,7 @@ export default function NotebookRecordRow({
                   {t("Open chat session")}
                 </button>
               )}
-              <div className="max-h-[420px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-2.5">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-2.5">
                 <MarkdownRenderer
                   content={withLocalRoles(record.output || "", t)}
                   variant="prose"
@@ -395,145 +420,6 @@ export default function NotebookRecordRow({
           {t("Your edits to this record have not been saved yet.")}
         </p>
       </ConfirmDialog>
-    </div>
-  );
-}
-
-/**
- * The record editor.
- *
- * Fields read as one continuous document — title, then summary, then body —
- * rather than three boxed inputs, so editing feels like working on the
- * record instead of filling a form.
- */
-function RecordEditor({
-  title,
-  summary,
-  output,
-  previewing,
-  busy,
-  dirty,
-  onTitleChange,
-  onSummaryChange,
-  onOutputChange,
-  onTogglePreview,
-  onSave,
-  onCancel,
-}: {
-  title: string;
-  summary: string;
-  output: string;
-  previewing: boolean;
-  busy: boolean;
-  dirty: boolean;
-  onTitleChange: (value: string) => void;
-  onSummaryChange: (value: string) => void;
-  onOutputChange: (value: string) => void;
-  onTogglePreview: () => void;
-  onSave: () => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
-      <div className="flex flex-col gap-1 border-b border-[var(--border)]/70 px-3 py-2.5">
-        <input
-          autoFocus
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          placeholder={t("Record title")}
-          aria-label={t("Record title")}
-          className="w-full border-0 bg-transparent p-0 text-[13.5px] font-semibold text-[var(--foreground)] outline-none placeholder:font-normal placeholder:text-[var(--muted-foreground)]"
-        />
-        <textarea
-          value={summary}
-          onChange={(e) => onSummaryChange(e.target.value)}
-          placeholder={t("Short summary")}
-          aria-label={t("Short summary")}
-          rows={2}
-          className="w-full resize-none border-0 bg-transparent p-0 text-[12.5px] leading-6 text-[var(--foreground)]/80 outline-none placeholder:text-[var(--muted-foreground)]"
-        />
-      </div>
-
-      <div className="flex items-center justify-between border-b border-[var(--border)]/70 bg-[var(--muted)]/25 px-3 py-1.5">
-        <span className="text-[10.5px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-          {t("Body")}
-        </span>
-        {/* A segmented switch rather than a toggling button: both states stay
-            visible, so it never reads as "what am I looking at now?". */}
-        <div
-          role="tablist"
-          data-slide="fill"
-          aria-label={t("Body")}
-          className="flex items-center gap-0.5 rounded-lg bg-[var(--muted)]/70 p-0.5 [--slide-bg:var(--background)] [--slide-shadow:var(--ds-elev-1)]"
-        >
-          {[
-            { key: "write", label: t("Write"), active: !previewing },
-            { key: "preview", label: t("Preview"), active: previewing },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={tab.active}
-              onClick={() => {
-                if (!tab.active) onTogglePreview();
-              }}
-              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-[background-color,color] duration-150 ${
-                tab.active
-                  ? "bg-[var(--background)] text-[var(--foreground)] shadow-sm"
-                  : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {previewing ? (
-        <div className="max-h-[380px] min-h-[180px] overflow-y-auto px-3 py-2.5">
-          <MarkdownRenderer
-            content={output || t("Nothing to preview yet.")}
-            variant="prose"
-            className="text-[12.5px] leading-relaxed text-[var(--foreground)]"
-          />
-        </div>
-      ) : (
-        <textarea
-          value={output}
-          onChange={(e) => onOutputChange(e.target.value)}
-          rows={14}
-          spellCheck={false}
-          aria-label={t("Body")}
-          className="max-h-[380px] min-h-[180px] w-full resize-y border-0 bg-transparent px-3 py-2.5 font-mono text-[12px] leading-relaxed text-[var(--foreground)] outline-none"
-        />
-      )}
-
-      <div className="flex items-center justify-end gap-2 border-t border-[var(--border)]/70 px-3 py-2">
-        {dirty && (
-          <span className="mr-auto text-[11px] text-[var(--muted-foreground)]">
-            {t("Unsaved changes")}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={busy}
-          className="rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--muted-foreground)] transition-colors duration-150 hover:text-[var(--foreground)] disabled:opacity-40"
-        >
-          {t("Cancel")}
-        </button>
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={busy || !dirty}
-          className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-[opacity,transform] duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {t("Save")}
-        </button>
-      </div>
     </div>
   );
 }

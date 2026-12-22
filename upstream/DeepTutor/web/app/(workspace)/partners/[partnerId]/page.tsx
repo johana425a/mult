@@ -712,10 +712,7 @@ function PartnerDetail() {
         payload={savePayload}
         messages={saveMessages}
         onClose={() => setShowSaveModal(false)}
-        onSaved={() => {
-          setShowSaveModal(false);
-          setToast(t("Saved to notebook."));
-        }}
+        onSaved={() => setShowSaveModal(false)}
       />
 
       {toast && (

@@ -133,7 +133,6 @@ export function ReviewTrail({
                   {review.due
                     ? t("Ready now")
                     : formatRelative(review.due_at, zh)}
-                  <span className="ml-2">{t("risk {{risk}}%", { risk: Math.round(review.forgetting_risk * 100) })}</span>
                   {review.recent_failure && (
                     <span className="ml-2 text-red-600 dark:text-red-400">
                       {t("recent failure")}

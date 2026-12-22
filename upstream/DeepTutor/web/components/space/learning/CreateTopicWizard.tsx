@@ -14,11 +14,12 @@ import {
 } from "lucide-react";
 
 import { SaveDestination } from "@/components/learning/LibraryWorkspace";
+import { useCarriedState } from "@/hooks/useCarriedState";
 import { useFormDraft } from "@/hooks/useFormDraft";
 import { useModalDialog } from "@/hooks/useModalDialog";
+import { useSourceSelection } from "@/hooks/useSourceSelection";
 import {
   hydrateTopicSource,
-  toggleSourceSelection,
   useTopicSourceLibrary,
 } from "@/hooks/useTopicSourceLibrary";
 import {
@@ -27,8 +28,8 @@ import {
   type MasteryTopic,
   type TopicSourceInput,
 } from "@/lib/learning-api";
+import { activeWorkspaceId } from "@/lib/workspace-scope";
 
-import type { Translate } from "./format";
 import { GoalStep, SourcesStep } from "./TopicWizardSteps";
 import { WorkspaceSourceStatus } from "@/components/workspaces/WorkspaceSourceStatus";
 
@@ -56,32 +57,29 @@ export function CreateTopicWizard({
   returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useCarriedState("new-goal.step", () => 1);
   const [goal, setGoal, forgetGoal] = useFormDraft("learning-goal");
-  const [emoji, setEmoji] = useState("🧭");
+  const [emoji, setEmoji] = useCarriedState("new-goal.emoji", () => "🧭");
   const {
     library,
     loading: libraryLoading,
     candidates,
     childLists,
     loadChildren,
-  } = useTopicSourceLibrary(t as Translate);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  } = useTopicSourceLibrary(t);
+  const { selected, toggle, chosen, leftOut } = useSourceSelection(
+    "new-goal",
+    candidates,
+    activeWorkspaceId(),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useModalDialog(onClose, busy, returnFocusRef);
-
-  const toggleSource = (key: string) => {
-    setSelected((previous) => toggleSourceSelection(previous, key, candidates));
-  };
 
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
-      const chosen = candidates.filter((candidate) =>
-        selected.has(candidate.key),
-      );
       const hydrated = await Promise.all(chosen.map(hydrateTopicSource));
       const sources: TopicSourceInput[] = [
         {
@@ -203,7 +201,9 @@ export function CreateTopicWizard({
               library={library}
               loading={libraryLoading}
               selected={selected}
-              onToggle={toggleSource}
+              chosen={chosen}
+              leftOut={leftOut}
+              onToggle={toggle}
               childLists={childLists}
               onExpand={loadChildren}
             />

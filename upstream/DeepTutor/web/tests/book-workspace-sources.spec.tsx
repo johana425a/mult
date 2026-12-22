@@ -11,9 +11,9 @@ vi.mock('@/hooks/useChatWorkspaces', () => ({ useChatWorkspaces: () => ({ worksp
 vi.mock('@/context/AppShellContext', () => ({ useAppShell: () => ({ language: 'en' }) }))
 vi.mock('@/components/workspaces/WorkspaceSourceStatus', () => ({ WorkspaceSourceStatus: () => <span>Bound workspace</span> }))
 vi.mock('@/components/common/UnifiedModelControl', () => ({ UnifiedModelControl: () => <span>Model</span> }))
-vi.mock('@/hooks/useTopicSourceLibrary', () => ({
+vi.mock('@/hooks/useTopicSourceLibrary', async original => ({
+  ...(await original<typeof import('@/hooks/useTopicSourceLibrary')>()),
   useTopicSourceLibrary: () => ({ library: {}, loading: false, candidates: [{ key: 'file', kind: 'workspace_file', path: 'lesson.docx', sourceId: 'lesson.docx' }], childLists: {}, loadChildren: vi.fn() }),
-  toggleSourceSelection: (_selected: Set<string>, key: string) => new Set([key]),
   hydrateTopicSource: async () => ({ kind: 'workspace_file', source_id: 'lesson.docx', label: 'lesson.docx', metadata: { workspace_id: 'lesson', path: 'lesson.docx' } }),
 }))
 vi.mock('@/components/space/learning/TopicWizardSteps', () => ({ SourcesStep: ({ onToggle, automaticDiscovery }: { onToggle: (key: string) => void; automaticDiscovery: boolean }) => <div><button onClick={() => onToggle('file')}>Select workspace document</button><span>{String(automaticDiscovery)}</span></div> }))

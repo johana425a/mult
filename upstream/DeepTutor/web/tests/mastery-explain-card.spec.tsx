@@ -102,6 +102,25 @@ describe("MasteryExplainCard structured feedback", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
   });
 
+  it("can be handed in from the keyboard", async () => {
+    const onSubmit = vi.fn();
+    const { unmount } = render(<MasteryExplainCard prompt="Say it" focus={[]} onSubmit={onSubmit} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "It stores energy." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith("It stores energy."));
+    unmount();
+
+    render(<MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />);
+    const option = screen.getByRole("button", { name: "B" });
+    fireEvent.click(option);
+    fireEvent.keyDown(option, { key: "Enter" });
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
+  });
+
   describe("micro drill", () => {
     const drill = (points: unknown[], result: Record<string, unknown> = {}) => {
       window.history.pushState(

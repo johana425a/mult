@@ -23,6 +23,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { WatchingBrowser } from "@/components/watching/WatchingBrowser";
+import { useCarriedState } from "@/hooks/useCarriedState";
 import { uploadMaterial } from "@/lib/reading-api";
 import { ReadingImportError } from "@/lib/reading-notes";
 import { isDeepSteamDesktopLocation } from "@/lib/deepsteam-transport";
@@ -82,6 +83,15 @@ export function pendingFiles(files: File[], before = 0): PendingItem[] {
   }));
 }
 
+/** The same files in another library: what is known there about them is asked again. */
+function forAnotherPlace(items: PendingItem[]): PendingItem[] {
+  return items
+    .filter((item) => item.kind !== "library")
+    .map(({ key, kind, label, file, url, sizeBytes }) => ({
+      key, kind, label, file, url, sizeBytes, decision: "reuse",
+    }));
+}
+
 /**
  * One dialog for every way material enters Immersive Reading: a new
  * collection, an existing collection, or the library on its own. Files and
@@ -108,7 +118,11 @@ export function AddMaterialsDialog({
   const { t } = useTranslation();
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = useState("");
-  const [items, setItems] = useState<PendingItem[]>(() => initialItems ?? []);
+  const [items, setItems] = useCarriedState<PendingItem[]>(
+    "reading-materials.items",
+    () => initialItems ?? [],
+    forAnotherPlace,
+  );
   const [linkDraft, setLinkDraft] = useState("");
   const [dragging, setDragging] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -127,7 +141,7 @@ export function AddMaterialsDialog({
   const addFiles = useCallback((files: File[]) => {
     if (!files.length) return;
     setItems((current) => [...current, ...pendingFiles(files, current.length)]);
-  }, []);
+  }, [setItems]);
 
   const addLink = useCallback(() => {
     const urls = linkDraft
@@ -146,7 +160,7 @@ export function AddMaterialsDialog({
       })),
     ]);
     setLinkDraft("");
-  }, [linkDraft]);
+  }, [linkDraft, setItems]);
 
   const importInvidiousUrl = useCallback(
     async (url: string) => {
@@ -240,7 +254,7 @@ export function AddMaterialsDialog({
     return () => {
       alive = false;
     };
-  }, [items]);
+  }, [items, setItems]);
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();

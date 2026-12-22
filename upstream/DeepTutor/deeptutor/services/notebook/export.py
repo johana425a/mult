@@ -23,6 +23,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "question": "Quiz",
         "reading": "Reading",
         "video_learning": "Video Learning",
+        "note": "Note",
     },
     "zh": {
         "untitled": "未命名",
@@ -37,6 +38,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "question": "测验",
         "reading": "阅读",
         "video_learning": "视频学习",
+        "note": "笔记",
     },
 }
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")

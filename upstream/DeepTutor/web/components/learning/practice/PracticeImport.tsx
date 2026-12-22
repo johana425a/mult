@@ -1,7 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, FileSpreadsheet, FileUp, Loader2, X } from "lucide-react";
 import {
@@ -12,6 +12,7 @@ import {
   type ImportPreview,
 } from "@/lib/practice-api";
 import { isKnownServiceMessage, serviceMessage } from "@/lib/service-message";
+import { useCarriedState } from "@/hooks/useCarriedState";
 import { useFileDrop } from "@/hooks/useFileDrop";
 
 /** Why a file was turned down, in words that say what to change in the file. */
@@ -42,9 +43,10 @@ export function PracticeImport({
   destination?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [target, setTarget] = useState(initialTarget);
+  const [target, setTarget] = useCarriedState("question-import.target", () => initialTarget);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [filename, setFilename] = useState("");
+  const [chosen, setChosen] = useCarriedState<File | null>("question-import.file", () => null);
+  const filename = chosen?.name ?? "";
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const chooser = useRef<HTMLInputElement>(null);
@@ -55,7 +57,7 @@ export function PracticeImport({
     setBusy(true);
     setError("");
     setPreview(null);
-    setFilename(file.name);
+    setChosen(file);
     try {
       setPreview(await previewPracticeImport(file, target, courseId));
     } catch (err) {
@@ -66,6 +68,15 @@ export function PracticeImport({
     }
   }
   const { dragging, area } = useFileDrop(([file]) => void select(file));
+  // Another workspace was chosen with a file in hand: what is new in it is
+  // found out again there.
+  const carried = useRef(chosen);
+  useEffect(() => {
+    if (carried.current) void select(carried.current);
+    carried.current = null;
+    // Once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   async function commit() {
     if (!preview?.token || pending.current) return;
     pending.current = true;
@@ -117,7 +128,7 @@ export function PracticeImport({
             onChange={event => {
               setTarget(event.target.value as typeof target);
               setPreview(null);
-              setFilename("");
+              setChosen(null);
             }}
             className="rounded-lg border border-border bg-background p-2"
           >
