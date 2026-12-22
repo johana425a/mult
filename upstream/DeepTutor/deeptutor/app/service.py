@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator
 import contextlib
 import hashlib
 import json
+import logging
 import time
 from typing import Any
 
@@ -16,6 +18,8 @@ from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace.activity import workspace_writer
 
 from .contracts import TurnRequest
+
+logger = logging.getLogger(__name__)
 
 
 class TurnApplicationService:
@@ -28,6 +32,9 @@ class TurnApplicationService:
         self.store_provider = store_provider
         self.runtime_registry = runtime_registry
         self.coordinator = coordinator
+        #: Starts in progress per submission. A repeated send of one message
+        #: shares its reservation with the first one.
+        self._starting: Counter[str] = Counter()
 
     def _resolve(self) -> tuple[SessionStoreProtocol, TurnRuntimeManager]:
         store = self.store_provider.get()
@@ -50,6 +57,37 @@ class TurnApplicationService:
             with workspace_context(payload.get("workspace_id")):
                 return await self.start_turn(payload)
         store, runtime = self._resolve()
+        submission_id = str(request.client_submission_id or "")
+        self._starting[submission_id] += 1
+        try:
+            return await self._start_admitted(request, payload, store, runtime)
+        except Exception:
+            release = getattr(store, "release_unstarted", None)
+            session_id = str(payload.get("session_id") or "")
+            shared = submission_id and self._starting[submission_id] > 1
+            if callable(release) and session_id and not shared:
+                try:
+                    await release(
+                        session_id,
+                        submission_id or None,
+                        created_session=not request.session_id,
+                    )
+                except Exception:
+                    logger.warning("Could not undo a refused start", exc_info=True)
+            raise
+        finally:
+            self._starting[submission_id] -= 1
+            if not self._starting[submission_id]:
+                del self._starting[submission_id]
+
+    async def _start_admitted(
+        self,
+        request: TurnRequest,
+        payload: dict[str, Any],
+        store: SessionStoreProtocol,
+        runtime: TurnRuntimeManager,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Start the turn. ``payload`` names the session as soon as it is known."""
         reserve = getattr(store, "reserve_submission", None)
         submission_turn = getattr(store, "submission_turn", None)
         if (
@@ -76,6 +114,8 @@ class TurnApplicationService:
                 if session is None:
                     raise RuntimeError("Conversation not found in this workspace.")
                 return session, prior
+        elif not request.session_id and callable(getattr(store, "release_unstarted", None)):
+            payload["session_id"] = (await store.ensure_session(None))["id"]
         try:
             session, turn = await runtime.start_turn(payload)
         except ActiveTurnConflict:

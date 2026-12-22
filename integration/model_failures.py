@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
-    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request
+    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request, stated_context_limit
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -41,11 +41,13 @@ def failure_details(exc):
         # Only the name and the address in the settings can be wrong here.
         code='model_not_found';phase='configuration'
         message='MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.'
-    elif status in (None,400,413,422) and is_oversized_request(words):
+    elif status==413 or status in (None,400,422) and is_oversized_request(words):
         # The Host recognizes "exceeds the context window" and shortens the
         # conversation before it asks again.
         status=status or 400;code='model_context_exceeded';phase='request'
         message='The request exceeds the context window of the selected model.'
+        # With the size, the Host needs no further attempts to find it out.
+        if limit:=stated_context_limit(words):message+=f' Its maximum context length is {limit} tokens.'
     elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'

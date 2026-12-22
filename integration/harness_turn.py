@@ -1483,12 +1483,15 @@ async def run_pipeline(pipeline, context, stream):
         if typ == 'deliverables/presented' and entry.get('mastery_changed'):
             return
         if typ.startswith('compaction/'):
-            entry['compaction_seen'] = True
-            if typ == 'compaction/start':
-                compacting = True
-            elif typ in {'compaction/end', 'compaction/summary'}:
-                compacting = False
+            if typ in {'compaction/start', 'compaction/end'}:
+                # The model writes nothing for the learner meanwhile, so say what it does.
+                compacting = typ == 'compaction/start'
+                await stream.progress('', source=pipeline.event_source, stage='responding',
+                    metadata={'trace_kind': 'context_condensing', 'call_state': 'running' if compacting else 'complete',
+                              'execution_engine': 'harness'})
             if typ == 'compaction/summary':
+                compacting = False
+                entry['compaction_seen'] = True
                 data = event.get('data') or event
                 summary = data.get('summary') or data.get('text') or data.get('content') or ''
                 if isinstance(summary, list):

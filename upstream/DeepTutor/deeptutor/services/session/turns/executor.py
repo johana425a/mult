@@ -294,6 +294,31 @@ class TurnExecutor:
             ui_language: str,
         ) -> None: ...
 
+    async def _answer_rows(
+        self, execution: _TurnExecution, persisted_ids: dict[str, int | str]
+    ) -> dict[str, int | str]:
+        """The rows DONE may name, once the end of the turn has settled them.
+
+        A turn that was to replace an answer and did not gives that answer back
+        (``kept_answer_id``), and its own row goes when it held nothing.
+        """
+        replaced = execution.replaced_answer_id
+        if replaced is None:
+            return persisted_ids
+        own = persisted_ids.get("assistant_message_id")
+        try:
+            left = await self.store.existing_message_ids(
+                [row for row in (replaced, own) if row is not None]
+            )
+        except Exception:
+            logger.warning("Cannot read the answers of turn %s", execution.turn_id, exc_info=True)
+            return persisted_ids
+        rows = {
+            name: row for name, row in persisted_ids.items()
+            if name != "assistant_message_id" or row in left
+        }
+        return {**rows, "kept_answer_id": replaced} if replaced in left else rows
+
     async def _finish_interrupted_turn(
         self,
         execution: _TurnExecution,
@@ -348,7 +373,7 @@ class TurnExecutor:
         done_event = StreamEvent(
             type=StreamEventType.DONE,
             source=execution.capability,
-            metadata={**metadata, **persisted_ids},
+            metadata={**metadata, **await self._answer_rows(execution, persisted_ids)},
         )
         if usage_summary:
             done_event.metadata["usage_summary"] = usage_summary
@@ -1619,10 +1644,6 @@ class TurnExecutor:
                 pending_done_event.metadata.update(retry_flags)
             elif retryable:
                 pending_done_event.metadata["retryable"] = True
-            # Attach the persisted row ids so the frontend can reconcile its
-            # optimistic (negative) message ids with a targeted in-place swap
-            # instead of refetching and re-rendering the whole session.
-            pending_done_event.metadata.update(persisted_ids)
             # Commit all non-terminal events and the terminal row before DONE
             # becomes visible. The DONE envelope itself is then appended and
             # synchronously flushed, so a reconnect can never observe a
@@ -1639,6 +1660,10 @@ class TurnExecutor:
                 execution.lease_lost = True
                 raise asyncio.CancelledError
             terminal_committed = True
+            # Attach the persisted row ids so the frontend can reconcile its
+            # optimistic (negative) message ids with a targeted in-place swap
+            # instead of refetching and re-rendering the whole session.
+            pending_done_event.metadata.update(await self._answer_rows(execution, persisted_ids))
             await self._publish_live_event(execution, pending_done_event)
             await self._flush_buffered_events(execution)
             if not is_regenerate and turn_status == "completed":

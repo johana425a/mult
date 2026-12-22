@@ -473,7 +473,11 @@ class TurnRequestPreparer:
             ),
             "config": validated_public_config,
         }
-        from deeptutor.services.session.turn_rejection import TurnInputRequired, has_turn_input
+        from deeptutor.services.session.turn_rejection import (
+            TurnInputRequired,
+            TurnModelRequired,
+            has_turn_input,
+        )
 
         if not has_turn_input(payload):
             # Nothing to answer: refuse before a turn or an empty question row
@@ -638,7 +642,7 @@ class TurnRequestPreparer:
             frozen_llm_config, resolved_selection, resolved_model = resolve_model_selection(raw_llm_selection)
             llm_selection = _llm_selection_dict(raw_llm_selection)
         except (ValueError, PermissionError) as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise TurnModelRequired(str(exc)) from exc
         # If the caller didn't pin a per-turn tool list (e.g. non-web
         # channels or the new web UI which sources tools from
         # /settings/tools), back-fill from the user's saved toggleable-tool
@@ -950,16 +954,19 @@ class TurnRequestPreparer:
                     metadata=session_metadata,
                 ),
             )
-            # Regenerate must remove the old answer before the new task reads
-            # conversation history. Do it only after the new turn has passed
-            # admission (including workspace, capability, and model access),
-            # while no execution task has been scheduled yet. A rejected replay
-            # must leave the original assistant row and its id intact.
+            # Regenerate must take the old answer out of the conversation before
+            # the new task reads its history. Do it only after the new turn has
+            # passed admission (including workspace, capability, and model
+            # access), while no execution task has been scheduled yet. A rejected
+            # replay must leave the original assistant row and its id intact, and
+            # a turn that ends without an answer gives it back.
             if replace_assistant_message_id is not None:
-                if callable(getattr(type(self.store), "remove_regeneration_answer", None)):
-                    removed = await self.store.remove_regeneration_answer(
-                        session["id"], payload["regenerated_from_message_id"], replace_assistant_message_id,
+                if callable(getattr(type(self.store), "set_aside_answer", None)):
+                    removed = await self.store.set_aside_answer(
+                        session["id"], payload["regenerated_from_message_id"],
+                        replace_assistant_message_id, turn["id"],
                     )
+                    execution.replaced_answer_id = replace_assistant_message_id
                 else:
                     removed = await self.store.delete_message(replace_assistant_message_id)
                 if not removed:
@@ -1064,8 +1071,8 @@ class TurnRequestPreparer:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Re-run the prior user message in ``session_id``.
 
-        Deletes the trailing assistant message (if any), then dispatches a new
-        turn with ``persist_user_message=False`` and ``regenerate=True`` so
+        Sets the trailing assistant message (if any) aside until the new turn
+        has ended (see ``replaced_answer``), then dispatches that turn with ``persist_user_message=False`` and ``regenerate=True`` so
         the runtime knows not to duplicate the user row or refresh long-term
         memory a second time. The original user message stays in place.
 

@@ -277,6 +277,20 @@ export function hasStoredTrace(message: {
   );
 }
 
+function countToolCalls(events: StreamEvent[]): number {
+  return events.filter((event) => event.type === "tool_call").length;
+}
+
+/** Tool calls of this message that the server holds and the page does not. A
+ *  preview leaves out the oldest rows, so these come before all it shows. */
+export function omittedToolCalls(message: {
+  events?: StreamEvent[];
+  trace?: MessageTraceMetadata;
+}): number {
+  const held = countToolCalls(message.events ?? []);
+  return Math.max(0, (message.trace?.tool_calls ?? held) - held);
+}
+
 /**
  * Settle a finished message on the trace it keeps in memory: the compact
  * preview, plus the handle the disclosure needs to fetch the full trace back.
@@ -337,6 +351,7 @@ export function settleMessageTrace(
       total: events.length,
       last_seq: lastSeq,
       truncated: preview.truncated,
+      tool_calls: countToolCalls(events),
       // Measured over the full stream before it is previewed away, for the
       // same reason the server sends these: the preview drops the events that
       // mark where the turn started.
@@ -388,6 +403,8 @@ export interface MessageTraceMetadata {
   total?: number;
   last_seq?: number;
   truncated?: boolean;
+  /** Tool calls in the whole turn. The preview of a long one holds fewer. */
+  tool_calls?: number;
   /** Wall-clock start of the whole turn, epoch seconds. Supplied because the
    *  preview keeps only tool and terminal events: the moment the turn began
    *  is never among them, so timing the preview alone starts the clock at the

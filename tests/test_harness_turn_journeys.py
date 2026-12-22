@@ -485,6 +485,9 @@ class CompactionJourneys(JourneyCase):
         outcome = await self.run_turn(Host(round_one))
         self.assertEqual(self.stream.shown(), 'Checking.\nKm is half-saturation.')
         self.assertEqual(outcome.final_text, 'Checking.\nKm is half-saturation.')
+        # The learner is told what happens while nothing is written.
+        self.assertEqual([meta['call_state'] for _, _, meta in self.stream.events
+                          if meta.get('trace_kind') == 'context_condensing'], ['running', 'complete'])
         self.assertNoProtocolLeak('learner reviews enzyme kinetics')
 
     async def test_untagged_checkpoint_only_turn_stays_quiet(self):

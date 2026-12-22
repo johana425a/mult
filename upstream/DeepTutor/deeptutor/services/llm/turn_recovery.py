@@ -512,6 +512,7 @@ HARNESS_UNAVAILABLE = "harness_unavailable"
 INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
 MODEL_NOT_FOUND = "model_not_found"
+MODEL_REQUIRED = "model_selection_required"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -528,6 +529,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     CONTENT_TOO_LONG: False,
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
+    # The learner chooses a model, then sends the same message.
+    MODEL_REQUIRED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -549,6 +552,11 @@ _CAUSE_ALIASES: dict[str, str] = {
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
+    MODEL_REQUIRED: MODEL_REQUIRED,
+    # The chosen model disappeared, or cannot run a turn, after it was admitted.
+    "model_selection_unavailable": MODEL_REQUIRED,
+    "model_not_allowed": MODEL_REQUIRED,
+    "model_tools_unsupported": MODEL_REQUIRED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -598,6 +606,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
         "zh": "服务商那边找不到所选的模型。请在模型设置中检查模型名称和接口地址，或换一个模型，然后点「重试」；你的问题已经保存。",
         "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_REQUIRED: {
+        "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
+        "zh": "这个对话还没有可用的模型。请先选择一个模型，或到「设置」里连接一个，然后重新发送；消息内容已经保留。",
+        "ja": "この会話で使えるモデルがありません。モデルを選ぶか、「設定」で接続してから、もう一度送信してください。メッセージの内容は残っています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
@@ -943,6 +956,31 @@ def is_oversized_request(text: str) -> bool:
     """Whether a rejection says that the text itself is too long for the model."""
     hints = request_hints(text)
     return "context" in hints and "image" not in hints
+
+
+# The wording differs per provider, and most messages also give the size of the
+# request. The first pattern that matches decides, so the exact ones come first.
+_CONTEXT_LIMITS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
+        r"\bn_ctx\W{1,5}([\d,]+)",
+        r"(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed"
+        r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
+        r"input length should be \[\d+,\s*([\d,]+)\]",
+        r"([\d,]+)(?: tokens?)? maximum\b",
+    )
+)
+
+
+def stated_context_limit(text: str) -> int | None:
+    """The window size that a provider names when it refuses an oversized request."""
+    for pattern in _CONTEXT_LIMITS:
+        found = pattern.search(text or "")
+        digits = found.group(1).replace(",", "") if found else ""
+        if digits:
+            return int(digits)
+    return None
 
 
 def request_hints(text: str) -> set[str]:

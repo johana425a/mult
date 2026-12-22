@@ -139,7 +139,7 @@ function seedUnsentSubmission(content = "Hello offline") {
 }
 
 function Harness() {
-  const { state, sendMessage, resendLastMessage, loadSession, cancelStreamingTurn,
+  const { state, sendMessage, resendLastMessage, discardUnsentMessage, loadSession, cancelStreamingTurn,
     configureSession, setPersonaSelection, setLLMSelection,
     setReplyLanguageOverride, newSession } =
     useChatStateAdapter();
@@ -152,6 +152,8 @@ function Harness() {
       <button onClick={() => sendMessage("Second offline")}>Send another</button>
       <button onClick={() => sendMessage("", [{ type: "image", filename: "figure.png", base64: "YWJj" }])}>Send image only</button>
       <button onClick={() => void resendLastMessage()}>Resend</button>
+      <button onClick={() => discardUnsentMessage()}>Discard</button>
+      <button onClick={() => setLLMSelection({ model_id: "chosen", profile_id: "p" })}>Choose model</button>
       <button onClick={cancelStreamingTurn}>Stop</button>
       <button onClick={() => {
         configureSession({
@@ -181,6 +183,7 @@ function Harness() {
       <div data-testid="submissionFailed">
         {String(state.submissionFailed)}
       </div>
+      <div data-testid="failureCode">{String(state.submissionFailureCode)}</div>
       <div data-testid="lastTurnFailed">{String(state.lastTurnFailed)}</div>
       <div data-testid="capability">{state.activeCapability}</div>
       <div data-testid="submissionNeedsReview">{String(state.submissionNeedsReview)}</div>
@@ -739,6 +742,47 @@ it("keeps a start_turn_rejected submission as an unsent user row across reload",
     role: "user", content: "Hello offline", failed: true,
   });
   expect(screen.getByTestId("lastTurnFailed").textContent).toBe("true");
+});
+
+it("says that a model is missing, sends with the one chosen next, and can discard", async () => {
+  fixture.connected = true;
+  fixture.session = undefined;
+  const refuse = () => act(async () => {
+    fixture.emit?.({
+      type: "error", source: "transport", stage: "", content: "no model",
+      timestamp: Date.now() / 1000,
+      metadata: {
+        reason: "start_turn_rejected", rejection_reason: "model_selection_required",
+        cause_code: "model_selection_required", retryable: true,
+        turn_terminal: true, status: "failed",
+      },
+    });
+  });
+  const firstView = render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+  fireEvent.click(screen.getByText("Send"));
+  await refuse();
+  expect(screen.getByTestId("failureCode").textContent).toBe("model_selection_required");
+  firstView.unmount();
+
+  // The restored message still says why, and takes the model chosen since.
+  render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+  expect(readMessages()).toEqual([{ role: "user", content: "Hello offline", failed: true }]);
+  expect(screen.getByTestId("failureCode").textContent).toBe("model_selection_required");
+  fireEvent.click(screen.getByText("Choose model"));
+  await act(async () => { fireEvent.click(screen.getByText("Resend")); });
+  expect(fixture.sent.at(-1)).toMatchObject({
+    type: "start_turn", content: "Hello offline",
+    llm_selection: { model_id: "chosen", profile_id: "p" },
+    client_submission_id: fixture.sent[0].client_submission_id,
+  });
+
+  await refuse();
+  fireEvent.click(screen.getByText("Discard"));
+  expect(readMessages()).toEqual([]);
+  expect(screen.getByTestId("submissionFailed").textContent).toBe("false");
+  expect(readFailedSubmissions("draft:general")).toEqual([]);
+  fireEvent.click(screen.getByText("New after load"));
+  expect(readMessages()).toEqual([]);
 });
 
 it("keeps both unsent messages when a second direct send fails", async () => {

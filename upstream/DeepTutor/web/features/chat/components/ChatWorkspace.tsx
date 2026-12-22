@@ -168,6 +168,7 @@ import { shouldReturnToChatAfterResearch } from "@/lib/deep-research-report";
 import {
   learnerFailureCopy,
   learnerNotice,
+  discardUnsentLabel,
   submissionFailureKind,
 } from "@/lib/learner-failure";
 
@@ -298,6 +299,7 @@ export default function ChatWorkspace() {
     takeReplyRefusal,
     regenerateLastMessage,
     resendLastMessage,
+    discardUnsentMessage,
     deleteTurn,
     editMessage,
     switchBranch,
@@ -2784,6 +2786,13 @@ export default function ChatWorkspace() {
                           {copy.actionLabel}
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        onClick={discardUnsentMessage}
+                        className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                      >
+                        {discardUnsentLabel(i18n?.language)}
+                      </button>
                     </div>
                   </div>
                 );
