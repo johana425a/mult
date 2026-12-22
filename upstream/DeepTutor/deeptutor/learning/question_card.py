@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.learning.models import LearningProgress, PendingQuestion
-from deeptutor.learning.pending import public_pending_question
+from deeptutor.learning.pending import public_pending_question, resolve_choice_submission
 
 _GLOBAL_OCR_CONFUSIONS = {
     "鞣能同多糖": "糖胺聚糖",
@@ -200,10 +200,12 @@ def build_grade_result(
     it is graded — which is exactly when they are worth reading.
     """
     label = str(correct_label or "").strip()
+    said = str(learner_answer or "")
     payload = {
         "question_id": str(question_id or ""),
         "is_correct": bool(is_correct),
-        "learner_answer": str(learner_answer or ""),
+        # The card marks the pick by its label; "我选A" would mark none.
+        "learner_answer": resolve_choice_submission(said, choice_options) or said,
         "correct_label": label,
         "correct_body": str(choice_options.get(label) or "") if label else "",
         "explanation": str(explanation or ""),

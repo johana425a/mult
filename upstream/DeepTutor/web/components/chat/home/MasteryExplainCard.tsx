@@ -17,7 +17,7 @@
  * show, only "submitted".
  */
 
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
@@ -168,48 +168,6 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     !feedback?.rubric?.length &&
     !feedback?.errorPattern;
   const textareaId = useId();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const summaryRef = useRef<HTMLDivElement>(null);
-  const focusStartedRef = useRef(false);
-
-  useEffect(() => {
-    if (!feedback || !prompt || focusStartedRef.current) return;
-    focusStartedRef.current = true;
-    const focus = () => {
-      if (document.querySelector('[data-mastery-grade-kind="question"]')) return;
-      const cards = Array.from(
-        document.querySelectorAll('[data-mastery-grade-card="true"]'),
-      );
-      if (cards[cards.length - 1] !== cardRef.current) return;
-      const summary = summaryRef.current;
-      if (!summary) return;
-      const container = summary.closest(
-        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
-      ) as HTMLElement | null;
-      if (!container) return;
-      const offset =
-        summary.getBoundingClientRect().top -
-        container.getBoundingClientRect().top;
-      if (offset < -4 || offset > 24) {
-        container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
-      }
-    };
-    // The transcript auto-pins to the bottom on every streaming delta. A
-    // single delayed scroll loses that race; keep re-focusing the summary
-    // until it is actually at the top (or the user has moved it).
-    const timer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 400);
-    const late = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 1200);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(late);
-    };
-  }, [feedback, prompt]);
 
   // Either the host already knows this card was answered, or this browser sent
   // it just now. Both mean the same thing on screen.
@@ -312,7 +270,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           : t("Write your answer to continue.");
 
   return (
-    <div ref={cardRef} data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+    <div data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       {!feedback && (kind === "restate" || kind === "chapter_test") ? (
         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           {kind === "restate"
@@ -342,7 +300,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             renderer or every newline collapses into one run-on paragraph. */}
         {feedback ? (
           <div className="flex flex-col gap-3 pb-16">
-            <div ref={summaryRef} className="flex scroll-mt-24 flex-col gap-3">
+            <div className="flex scroll-mt-24 flex-col gap-3">
               {feedback.summary && !summaryDuplicatesAnswer ? <MarkdownRenderer content={feedback.summary} /> : null}
               {/* A lesson after a wrong answer arrives whole in ``prompt``. An
                   assessment also fills the fields below, and its ``prompt``

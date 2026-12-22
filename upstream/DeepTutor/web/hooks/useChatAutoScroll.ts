@@ -9,8 +9,6 @@ interface AutoScrollOptions {
   messageCount: number;
   lastMessageContent?: string;
   lastEventCount?: number;
-  /** False for surfaces that own their own scroll position (mastery cards). */
-  autoFollow?: boolean;
 }
 
 /**
@@ -20,7 +18,7 @@ interface AutoScrollOptions {
  * separate scroll paths (a throttled timer, a rAF tick, a smooth-vs-
  * instant branch on stream state) into one: a single
  * ``useLayoutEffect`` that assigns ``scrollTop = scrollHeight`` while
- * ``autoFollow`` is true. That is the only writer to ``scrollTop``
+ * the pin is armed. That is the only writer to ``scrollTop``
  * during streaming, which removes all the races that previously made
  * the viewport visibly stutter — smooth-scroll animation interrupted
  * by the next delta's instant snap, throttle + rAF firing within the
@@ -56,23 +54,12 @@ export function useChatAutoScroll({
   messageCount,
   lastMessageContent,
   lastEventCount,
-  autoFollow = true,
 }: AutoScrollOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
 
-  useEffect(() => {
-    const release = () => {
-      shouldAutoScrollRef.current = false;
-      (window as unknown as { __dshMasteryScrollLock?: boolean }).__dshMasteryScrollLock = true;
-    };
-    window.addEventListener("mastery-answer-focus", release);
-    return () => window.removeEventListener("mastery-answer-focus", release);
-  }, []);
-
   const pinToBottom = useCallback(() => {
-    if ((window as unknown as { __dshMasteryScrollLock?: boolean }).__dshMasteryScrollLock) return;
     const container = containerRef.current;
     if (!container) return;
     // Direct assignment, not ``scrollTo({behavior})``. The browser
@@ -89,10 +76,9 @@ export function useChatAutoScroll({
   // viewer briefly shows the new layout at the old scroll position
   // and we observe a flash.
   useLayoutEffect(() => {
-    if (!autoFollow || !hasMessages || !shouldAutoScrollRef.current) return;
+    if (!hasMessages || !shouldAutoScrollRef.current) return;
     pinToBottom();
   }, [
-    autoFollow,
     pinToBottom,
     hasMessages,
     isStreaming,
@@ -127,7 +113,7 @@ export function useChatAutoScroll({
   // phase ``load`` listener (case 3), coalesced to at most one pin per
   // frame, covers the same growth for a cost proportional to actual change.
   useEffect(() => {
-    if (!autoFollow || !isStreaming || !hasMessages) return;
+    if (!isStreaming || !hasMessages) return;
     const container = containerRef.current;
     if (!container) return;
     let rafId = 0;
@@ -177,7 +163,7 @@ export function useChatAutoScroll({
       container.removeEventListener("scroll", onScroll);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [autoFollow, isStreaming, hasMessages]);
+  }, [isStreaming, hasMessages]);
 
   // After streaming ends, capability viewers loaded via ``next/dynamic``
   // (MathAnimatorViewer, QuizViewer, VisualizationViewer, RichCodeBlock,
@@ -197,7 +183,7 @@ export function useChatAutoScroll({
   const POST_STREAM_AUTOSCROLL_WINDOW_MS = 4000;
   const LATE_VIEWER_AUTOSCROLL_WINDOW_MS = 12_000;
   useEffect(() => {
-    if (!autoFollow || isStreaming) return;
+    if (isStreaming) return;
     if (!hasMessages) return;
 
     const container = containerRef.current;
@@ -263,7 +249,7 @@ export function useChatAutoScroll({
     armStop();
 
     return stop;
-  }, [autoFollow, hasMessages, isStreaming, pinToBottom]);
+  }, [hasMessages, isStreaming, pinToBottom]);
 
   const handleScroll = useCallback(() => {
     const container = containerRef.current;

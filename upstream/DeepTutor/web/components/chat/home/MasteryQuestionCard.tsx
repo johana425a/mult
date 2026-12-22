@@ -27,7 +27,6 @@ import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
-import { browserStorage } from "@/shared/storage";
 import type {
   MasteryGradeResult,
   MasteryQuestion,
@@ -137,48 +136,6 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const [freeSelected, setFreeSelected] = useState(false);
   const { sending, failed: sendFailed, submit } = useCardSubmission(onSubmit);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const gradeRef = useRef<HTMLDivElement>(null);
-  const focusStartedRef = useRef(false);
-  const gradeStorageKey = `mastery:last-graded:${typeof window === "undefined" ? "" : window.location.pathname}`;
-
-  useEffect(() => {
-    if (!grade || !answered) return;
-    browserStorage.writeRaw("session", gradeStorageKey, question.questionId);
-  }, [answered, grade, gradeStorageKey, question.questionId]);
-
-  useEffect(() => {
-    if (!grade || focusStartedRef.current) return;
-    focusStartedRef.current = true;
-    if (cardRef.current) cardRef.current.dataset.mqFocus = "running";
-    const focus = () => {
-      const target = cardRef.current;
-      if (!target) return;
-      const lastGraded = browserStorage.readRaw("session", gradeStorageKey) || "";
-      if (lastGraded && lastGraded !== question.questionId) return;
-      const container = target.closest(
-        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
-      ) as HTMLElement | null;
-      if (!container) return;
-      const offset =
-        target.getBoundingClientRect().top -
-        container.getBoundingClientRect().top;
-      container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
-    };
-    const timer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-      if (cardRef.current) cardRef.current.dataset.mqFocus = "done";
-    }, 400);
-    const late = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 1200);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(late);
-    };
-  }, [grade]);
 
   useEffect(() => {
     if (freeSelected) textareaRef.current?.focus();
@@ -346,7 +303,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           ))}
         </div>
       ) : null}
-      <div ref={cardRef} data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      <div data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -421,7 +378,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
       {/* The ruling, as prose under a hairline — not another coloured panel. */}
       {grade ? (
-        <div ref={gradeRef} className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
+        <div className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
           <div className="text-[12.5px] leading-relaxed">
             <span
               className={
