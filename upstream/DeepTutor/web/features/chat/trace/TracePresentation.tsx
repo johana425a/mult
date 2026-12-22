@@ -13,7 +13,11 @@ import {
 import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { formatTurnDuration, getTurnDurationSeconds } from "@/lib/trace-timing";
-import { describeProviderTool, type ToolProvider } from "@/lib/trace-tools";
+import {
+  describeKnownTool,
+  describeProviderTool,
+  type ToolProvider,
+} from "@/lib/trace-tools";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import {
   ActivityDetailGrid,
@@ -327,11 +331,13 @@ function describeToolCall(
     case "math_animator":
       return { verb: t("Animating"), chip: null, mono: false };
     default:
-      return {
-        verb: titleCase(toolName),
-        chip: null,
-        mono: false,
-      };
+      return (
+        describeKnownTool(toolName, args, t) ?? {
+          verb: titleCase(toolName),
+          chip: null,
+          mono: false,
+        }
+      );
   }
 }
 

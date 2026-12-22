@@ -55,6 +55,7 @@ import {
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
 import { copyText } from "@/lib/clipboard";
+import { readSnapshotQuestion } from "@/lib/mastery-question";
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
 import {
@@ -414,16 +415,12 @@ export function MasteryStudy({
     if (container) container.scrollTop = container.scrollHeight;
   }, [messagesContainerRef, shouldAutoScrollRef, state.isStreaming]);
   const [skippingPending, setSkippingPending] = useState(false);
-  const [showPendingFallback, setShowPendingFallback] = useState(false);
   const [pendingFallback, setPendingFallback] = useState<PendingQuestionView | null>(null);
-  const [pendingAlreadyRendered, setPendingAlreadyRendered] = useState(false);
   useEffect(() => {
     if (!topic) return;
     if (topic.pending_question) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the open card is the whole state.
       setPendingFallback(topic.pending_question);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- a waiting card must be visible.
-      setShowPendingFallback(true);
       return;
     }
     if (!topic.control?.has_pending_question) return;
@@ -432,7 +429,6 @@ export function MasteryStudy({
       .then((fresh) => {
         if (alive && fresh.pending_question) {
           setPendingFallback(fresh.pending_question);
-          setShowPendingFallback(true);
         }
       })
       .catch(() => undefined);
@@ -440,25 +436,28 @@ export function MasteryStudy({
       alive = false;
     };
   }, [pathId, topic?.control?.has_pending_question, topic?.pending_question]);
-  useEffect(() => {
-    const questionId = (topic?.pending_question ?? pendingFallback)?.question_id;
-    if (!questionId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- no pending card.
-      setPendingAlreadyRendered(false);
-      return;
-    }
-    const check = () =>
-      setPendingAlreadyRendered(
-        Boolean(
-          document.querySelector(
-            `[data-mastery-question-id="${questionId}"]:not([data-testid="mastery-pending-fallback"])`,
-          ),
-        ),
-      );
-    check();
-    const timer = window.setTimeout(check, 400);
-    return () => window.clearTimeout(timer);
-  }, [pendingFallback, state.messages.length, topic?.pending_question]);
+  // A live update can say that a question is open without carrying it; the
+  // copy fetched above fills in only for that, never for an answered question.
+  const pendingQuestion =
+    topic?.pending_question ??
+    (topic?.control?.has_pending_question ? pendingFallback : null);
+  // Undefined until the map is loaded: the cards then behave as without one.
+  const openMasteryQuestion = useMemo(
+    () =>
+      !topic
+        ? undefined
+        : pendingQuestion && !pendingQuestion.invalid_reason
+          ? readSnapshotQuestion(pendingQuestion)
+          : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only whether the map is loaded matters here.
+    [Boolean(topic), pendingQuestion],
+  );
+  const showOpenQuestion = useCallback(() => {
+    const card = document.querySelector(
+      `[data-mastery-question-id="${openMasteryQuestion?.questionId ?? ""}"]`,
+    );
+    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [openMasteryQuestion]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -750,7 +749,6 @@ export function MasteryStudy({
   const waypoint = currentWaypoint(topic, displayName, t);
   const completed = topic.map.counts.mastered;
   const total = topic.map.counts.total;
-  const pendingQuestion = topic.pending_question ?? pendingFallback;
 
   return (
     <main className="mastery-shell flex h-full min-h-0 flex-col overflow-hidden">
@@ -848,7 +846,7 @@ export function MasteryStudy({
             onClick={() => {
               void skipPendingQuestion(pathId, undefined, "review")
                 .catch(() => undefined)
-                .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
+                .then(() => startFromPrompt(t("Ask me a new multiple-choice question on this point.")));
             }}
           >
             {t("Skip and ask a new one")}
@@ -885,7 +883,7 @@ export function MasteryStudy({
               className="rounded-lg bg-[var(--primary)] px-3 py-2 text-[12px] text-[var(--primary-foreground)]"
               onClick={() => {
                 ackReview();
-                setPendingPrompt("再练 3 题");
+                setPendingPrompt(t("Give me 3 more practice questions."));
               }}
             >
               {t("guidedLearning.reviewComplete.practice")}
@@ -1013,13 +1011,13 @@ export function MasteryStudy({
                               startFromPrompt(
                                 starter.key ===
                                   "Start with a quick check of what I already know"
-                                  ? "先出一道选择题，不要先讲解；答完再根据结果决定讲什么。"
+                                  ? t("Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.")
                                   : starter.key ===
                                       "Give me a challenging question right away"
-                                    ? "直接给我一道有难度的选择题，不要先讲解。"
+                                    ? t("Give me a hard multiple-choice question right away, without teaching first.")
                                     : starter.key ===
                                         "Teach me from intuition and one concrete example"
-                                      ? "先用一个直觉解释和一个具体例子讲清这个知识点，然后立即用 mastery_explain 出一道问答题，让我用自己的话回答。不要只讲解而不出卡。"
+                                      ? t("Explain this point with an intuition and one concrete example, then ask me to put it into my own words.")
                                       : label,
                               )
                             }
@@ -1093,9 +1091,7 @@ export function MasteryStudy({
                         sendMessage(t('Please review assessment {{questionId}} against its original source evidence. If it is unsupported, invalidate it and recompute learning state. Do not grant mastery merely because I challenged it.', { questionId }));
                         return true;
                       }}
-                      suppressMasteryQuestionId={
-                        pendingQuestion?.question_id
-                      }
+                      openMasteryQuestion={openMasteryQuestion}
                       onPreviewAttachment={handlePreviewMessageAttachment}
                       onConfirmOutline={confirmResearchOutline}
                       onLoadMessageTrace={(messageId) =>
@@ -1131,40 +1127,15 @@ export function MasteryStudy({
               className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
             >
               <span>{t("A question is still waiting for your answer.")}</span>
-              {pendingQuestion ? (
+              {openMasteryQuestion ? (
                 <button
                   type="button"
                   data-testid="mastery-show-pending"
-                  onClick={() => setShowPendingFallback((value) => !value)}
+                  onClick={showOpenQuestion}
                   className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)]"
                 >
                   {t("Show the waiting question")}
                 </button>
-              ) : null}
-              {showPendingFallback && pendingQuestion && !pendingAlreadyRendered ? (
-                <div
-                  data-testid="mastery-pending-fallback"
-                  data-mastery-question-id={pendingQuestion.question_id}
-                  data-mastery-explain-card="true"
-                  className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--foreground)]"
-                >
-                  <div className="mb-1 text-[13px] font-medium">{pendingQuestion.prompt}</div>
-                  {pendingQuestion.options?.map((option) => (
-                    <button
-                      key={option.label}
-                      type="button"
-                      onClick={() =>
-                        void answerMasteryQuestion({
-                          questionId: pendingQuestion.question_id,
-                          text: option.label,
-                        })
-                      }
-                      className="mb-1 block w-full rounded-md border border-[var(--border)] px-2 py-1 text-left text-[12px] hover:bg-[var(--accent)]"
-                    >
-                      {option.label}. {option.body}
-                    </button>
-                  ))}
-                </div>
               ) : null}
               <button
                 type="button"
@@ -1172,7 +1143,7 @@ export function MasteryStudy({
                 onClick={() => {
                   void skipPendingQuestion(pathId)
                     .catch(() => undefined)
-                    .then(() => startFromPrompt("请重新出一道当前考点的选择题。"));
+                    .then(() => startFromPrompt(t("Ask me a new multiple-choice question on this point.")));
                 }}
                 disabled={skippingPending}
                 className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"

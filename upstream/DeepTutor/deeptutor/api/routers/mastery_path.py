@@ -25,6 +25,7 @@ from deeptutor.learning.models import (
     LearningProgress,
     MasteryInteraction,
     MasteryTopic,
+    PendingQuestion,
     ReadingLearningRecords,
     TopicMetadata,
     TopicSource,
@@ -463,6 +464,23 @@ def _topic_payload_from_snapshot(
     }
 
 
+def _open_question_card(progress: LearningProgress, question: PendingQuestion) -> dict:
+    """The whole card of the open question, without its answer key (ADR 0033)."""
+    from deeptutor.learning.pending import public_pending_question
+    from deeptutor.learning.question_card import attempt_number, build_question_card
+
+    objective, _, _ = learning_policy.find_knowledge_point(progress, question.knowledge_point_id)
+    card = build_question_card(
+        question,
+        objective_name=objective.name if objective is not None else "",
+        attempt=attempt_number(progress, question.knowledge_point_id),
+        lead_in=question.lead_in,
+        teaching_text=question.teaching_text,
+        source_footer=question.source_footer,
+    )
+    return {**card, **public_pending_question(question).to_dict()}
+
+
 def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> dict:
     progress = store.load(path_id)
     if progress is None:
@@ -485,11 +503,7 @@ def _topic_payload(store: LearningStore, path_id: str, mode: str = "study") -> d
         and "pending_question" not in payload
         and payload.get("next", {}).get("action") == "answer_pending"
     ):
-        from deeptutor.learning.pending import public_pending_question
-
-        payload["pending_question"] = public_pending_question(
-            active_interaction.question
-        ).to_dict()
+        payload["pending_question"] = _open_question_card(progress, active_interaction.question)
         if (
             mode == "review"
             and str(payload["pending_question"].get("question_type") or "") != "choice"
@@ -1564,6 +1578,19 @@ async def micro_drill_status(path_id: str):
         "covered": sum(1 for row in queue if row.get("covered")),
         "total": len(queue),
         "complete": bool(queue) and all(row.get("covered") for row in queue),
+        # The key leaves the server only for a point that was already answered.
+        "points": [
+            {
+                "point_id": str(row.get("point_id") or ""),
+                "covered": bool(row.get("covered")),
+                "correct": bool(row.get("correct")),
+                "answer": str(row.get("answer") or ""),
+                "correct_answer": str(row.get("expected_answer") or "")
+                if row.get("covered")
+                else "",
+            }
+            for row in queue
+        ],
     }
 
 
@@ -1584,10 +1611,12 @@ async def submit_micro_drill_result(path_id: str, body: dict):
     )
     progress = await asyncio.to_thread(LearningStore().load, path_id)
     queue = list(getattr(progress, "micro_drill_queue", []) or [])
+    graded = (result.metadata or {}).get("mastery_micro_drill", {})
     return {
         "success": result.success,
         "content": result.content,
-        "correct": (result.metadata or {}).get("mastery_micro_drill", {}).get("correct"),
+        "correct": graded.get("correct"),
+        "correct_answer": str(graded.get("correct_answer") or ""),
         "covered": sum(1 for row in queue if row.get("covered")),
         "total": len(queue),
     }
