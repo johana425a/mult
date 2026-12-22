@@ -2624,10 +2624,16 @@ export function ChatStateAdapterProvider({
         const doneUserMessageId = (event.metadata as {
           user_message_id?: number | string | null;
         } | undefined)?.user_message_id;
-        if (pendingSubmission && doneUserMessageId != null) {
-          clearFailedSubmission(pendingSubmission.storageKey, pendingSubmission.submissionId);
-          if (pendingSubmission.sourceStorageKey) {
-            clearFailedSubmission(pendingSubmission.sourceStorageKey, pendingSubmission.submissionId);
+        // Stop and a terminal error let go of the pending id before DONE; the
+        // runner still knows which submission it carried.
+        const submissionId = pendingSubmission?.submissionId ?? record.startId;
+        if (submissionId && doneUserMessageId != null) {
+          for (const storageKey of new Set([
+            pendingSubmission?.storageKey,
+            pendingSubmission?.sourceStorageKey,
+            event.session_id,
+          ])) {
+            if (storageKey) clearFailedSubmission(storageKey, submissionId);
           }
         }
         pendingSubmissionIdsRef.current.delete(effectiveKey);
@@ -3472,23 +3478,22 @@ export function ChatStateAdapterProvider({
           clearFailedSubmission(unboundDraftKey, draftRecord.submissionId);
         }
       }
-      if (!options?.revalidate && loadedStatus !== "running") {
-        for (const failedRecord of readFailedSubmissions(key)) {
-          if (serverContainsFailedSubmission(session.messages ?? [], failedRecord)) {
-            clearFailedSubmission(key, failedRecord.submissionId);
-          } else {
-            restoredMessages = [
-              ...restoredMessages,
-              restoredFailedMessage(
-                failedRecord,
-                tipMessageId(buildVisiblePath(
-                  restoredMessages,
-                  normalizeSelectedBranches(session.preferences?.selected_branches),
-                ).messages),
-              ),
-            ];
-            restoredStatus = "failed";
-          }
+      const showsUnsent = !options?.revalidate && loadedStatus !== "running";
+      for (const failedRecord of readFailedSubmissions(key)) {
+        if (serverContainsFailedSubmission(session.messages ?? [], failedRecord)) {
+          clearFailedSubmission(key, failedRecord.submissionId);
+        } else if (showsUnsent) {
+          restoredMessages = [
+            ...restoredMessages,
+            restoredFailedMessage(
+              failedRecord,
+              tipMessageId(buildVisiblePath(
+                restoredMessages,
+                normalizeSelectedBranches(session.preferences?.selected_branches),
+              ).messages),
+            ),
+          ];
+          restoredStatus = "failed";
         }
       }
       const loaded: Action & SessionSnapshot = {
