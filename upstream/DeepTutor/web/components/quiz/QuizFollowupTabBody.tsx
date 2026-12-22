@@ -23,7 +23,7 @@ import {
 import { GraduationCap, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
-import FollowupChatComposer, { followupConfig } from "@/components/quiz/FollowupChatComposer";
+import FollowupChatComposer, { followupConfig, followupHint } from "@/components/quiz/FollowupChatComposer";
 import { SideChatAnswer, SideChatEndLine } from "@/features/chat/side-chat/SideChatAnswer";
 import { savedSideChat, type SideChatReply } from "@/features/chat/side-chat/SideChatRunner";
 import {
@@ -261,11 +261,7 @@ export default function QuizFollowupTabBody({
           <div className="flex flex-col gap-3 py-1">
             {visibleMessages.length === 0 ? (
               <div className="rounded-md border border-dashed border-[var(--border)] bg-[var(--background)]/40 px-3 py-3 text-[12px] text-[var(--muted-foreground)]">
-                {t(
-                  isSelectionTutor
-                    ? "Ask anything about the selected text."
-                    : "Ask anything about this question, your answer, or the AI judgment.",
-                )}
+                {t(followupHint(context))}
               </div>
             ) : (
               visibleMessages.map((message, index) => {

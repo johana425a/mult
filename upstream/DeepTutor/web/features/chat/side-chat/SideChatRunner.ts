@@ -10,6 +10,7 @@ import {
   failureInputFromEvent,
   type LearnerFailureKind,
 } from "@/lib/learner-failure";
+import { buildVisiblePath } from "@/lib/message-branches";
 import { publicResolvedModel } from "@/lib/resolved-model";
 import type { SessionDetail } from "@/lib/session-api";
 import {
@@ -29,6 +30,8 @@ import type { StartTurnMessage, StreamEvent, SubmitUserReplyMessage } from "../m
  * and says how it ended. A panel only draws `SideChatState`.
  */
 export interface SideChatMessage {
+  /** The saved row, once the server named it. */
+  id?: number;
   role: "user" | "assistant" | "system";
   content: string;
   /** Everything the turn reported, so that the panel can show its activity. */
@@ -77,9 +80,13 @@ export interface SavedSideChat {
 }
 
 export function savedSideChat(sessionId: string, session: SessionDetail): SavedSideChat {
+  // A question that was asked again replaced its failed attempt, which the
+  // server keeps as another branch.
+  const rows = (session.messages ?? []).map((message) => ({ ...message, parentMessageId: message.parent_message_id }));
   return {
     sessionId,
-    messages: (session.messages ?? []).map((message) => ({
+    messages: buildVisiblePath(rows, session.preferences?.selected_branches).messages.map((message) => ({
+      id: message.id,
       role: message.role,
       content: message.content || "",
       attachments: message.attachments ?? [],
@@ -133,6 +140,16 @@ function withEvent(messages: SideChatMessage[], event: StreamEvent, resolvedMode
   return last?.role === "assistant" ? [...messages.slice(0, -1), next] : [...messages, next];
 }
 
+/** DONE names the rows that the turn saved. */
+function withSavedIds(messages: SideChatMessage[], event: StreamEvent): SideChatMessage[] {
+  const saved = { user: event.metadata?.user_message_id, assistant: event.metadata?.assistant_message_id };
+  const question = messages.map((message) => message.role).lastIndexOf("user");
+  return messages.map((message, index) => {
+    const id = index >= question && message.role !== "system" ? saved[message.role] : undefined;
+    return typeof id === "number" ? { ...message, id } : message;
+  });
+}
+
 function endOf(messages: SideChatMessage[], event: StreamEvent, previous: SideChatEnd | null): SideChatEnd | null {
   const last = messages[messages.length - 1];
   const written = last?.role === "assistant" && last.content.trim().length > 0;
@@ -166,7 +183,7 @@ export function applySideChatEvent(previous: SideChatState, event: StreamEvent):
       activeTurnId: state.isStreaming && typeof turnId === "string" && turnId ? turnId : state.activeTurnId,
     };
   }
-  const messages = withEvent(state.messages, event, resolvedModel);
+  const messages = withSavedIds(withEvent(state.messages, event, resolvedModel), event);
   if (isLast(event)) {
     return {
       ...state,
@@ -190,7 +207,7 @@ export function applySideChatEvent(previous: SideChatState, event: StreamEvent):
 export class SideChatRunner {
   private current = emptySideChat();
   private client: UnifiedTurnClient | null = null;
-  private request: { message: StartTurnMessage; question: SideChatMessage; receipt: string } | null = null;
+  private request: { message: StartTurnMessage; receipt: string } | null = null;
   private replied: { fingerprint: string; commandId: string } | null = null;
   private stopping: { commandId: string; sent: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
 
@@ -231,7 +248,7 @@ export class SideChatRunner {
   /** False: an answer is still being written, so this was not sent. */
   ask(message: StartTurnMessage, question: SideChatMessage): boolean {
     if (this.current.isStreaming) return false;
-    this.request = { message, question, receipt: newCommandId() };
+    this.request = { message, receipt: newCommandId() };
     this.start([...this.current.messages, question]);
     return true;
   }
@@ -239,13 +256,23 @@ export class SideChatRunner {
   /** Ask the last question again. What its failed attempt wrote is replaced. */
   retry(): void {
     if (!this.canRetry || !this.request) return;
-    const { question } = this.request;
+    const { end, messages } = this.current;
+    const question = messages.map((message) => message.role).lastIndexOf("user");
     // An unconfirmed message keeps its receipt: if the server did get it, its
     // answer is shown instead of a second one being written.
-    const { end } = this.current;
-    if (end?.kind !== "failed" || end.failure !== "unsent") this.request.receipt = newCommandId();
-    const asked = this.current.messages.lastIndexOf(question);
-    this.start(asked < 0 ? [...this.current.messages, question] : this.current.messages.slice(0, asked + 1));
+    if (end?.kind !== "failed" || end.failure !== "unsent") {
+      const before = question > 0 ? messages[question - 1]!.id : null;
+      this.request = {
+        receipt: newCommandId(),
+        message: {
+          ...this.request.message,
+          // Beside the failed attempt, not after it: the model and the saved
+          // conversation would otherwise have the question twice.
+          ...(before === undefined ? {} : { parent_message_id: before }),
+        },
+      };
+    }
+    this.start(messages.slice(0, question + 1));
   }
 
   /** Pass a reply to the question the turn waits on. False: it no longer waits. */

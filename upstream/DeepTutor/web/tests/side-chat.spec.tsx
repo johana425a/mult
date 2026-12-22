@@ -211,6 +211,31 @@ describe("an answer that did not complete", () => {
     expect(line().sent[0]!.client_submission_id).not.toBe(first.client_submission_id);
   });
 
+  it("does not leave the question twice in the saved conversation", () => {
+    const chat = sideChat();
+    const saves = (status: string, user_message_id: number, assistant_message_id?: number) =>
+      event("done", { metadata: { status, user_message_id, assistant_message_id } });
+    chat.ask();
+    [session(), saves("failed", 1)].forEach((e) => line().receive(e));
+    chat.runner.retry();
+    expect(line().sent[0]).toMatchObject({ content: "Why?", parent_message_id: null });
+    [session(), text("Because."), saves("completed", 2, 3)].forEach((e) => line().receive(e));
+    chat.ask("And then?");
+    expect(line().sent[0]).not.toHaveProperty("parent_message_id");
+    [session(), text("Half"), saves("failed", 4, 5)].forEach((e) => line().receive(e));
+    chat.runner.retry();
+    expect(line().sent[0]).toMatchObject({ content: "And then?", parent_message_id: 3 });
+
+    const row = (id: number, role: string, content: string, parent_message_id: number | null) =>
+      ({ id, role, content, parent_message_id, created_at: id });
+    expect(savedSideChat("s1", { messages: [
+      row(1, "user", "Why?", null), row(2, "user", "Why?", null), row(3, "assistant", "Because.", 2),
+      row(4, "user", "And then?", 3), row(5, "assistant", "Half", 4),
+      row(6, "user", "And then?", 3), row(7, "assistant", "That.", 6),
+    ] } as unknown as SessionDetail).messages.map((m) => m.content))
+      .toEqual(["Why?", "Because.", "And then?", "That."]);
+  });
+
   it("keeps the receipt of a question that may have arrived", () => {
     const chat = sideChat();
     chat.ask();
@@ -275,7 +300,7 @@ describe("a saved conversation", () => {
   const saved = (over: Partial<SessionDetail> = {}) => savedSideChat("s1", {
     messages: [
       { id: 1, role: "user", content: "Why?", created_at: 1 },
-      { id: 2, role: "assistant", content: "Because.", created_at: 2, trace: { started_at: 1, ended_at: 8 } },
+      { id: 2, role: "assistant", content: "Because.", created_at: 2, parent_message_id: 1, trace: { started_at: 1, ended_at: 8 } },
     ],
     ...over,
   } as unknown as SessionDetail);

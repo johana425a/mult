@@ -61,6 +61,13 @@ export function followupConfig(context: QuizFollowupTabContext): Record<string, 
   );
 }
 
+/** What this conversation is for, before anything is asked. */
+export function followupHint(context: QuizFollowupTabContext): string {
+  return context.tutorSelection
+    ? "Ask anything about the selected text."
+    : "Ask anything about this question, your answer, or the AI judgment.";
+}
+
 interface FollowupChatComposerProps {
   context: QuizFollowupTabContext;
 }
@@ -178,9 +185,7 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
       onSubmit={handleSubmit}
       onCancelStreaming={handleCancelStreaming}
       prefillInputRef={prefillInputRef}
-      inputPlaceholder={t(
-        "Ask anything about this question, your answer, or the AI judgment.",
-      )}
+      inputPlaceholder={t(followupHint(context))}
     />
   );
 }
