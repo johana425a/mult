@@ -40,6 +40,7 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 ### 開発と配布の変更
 
 - 依存パッケージに付いてくるだけで使わないファイルを、インストーラーから外しました。インストーラーは約 1.26 GB から約 0.99 GB に、ファイル数は約 83,000 から約 56,000 に、展開後の容量は約 3.08 GB から約 2.47 GB に減りました（[ADR 0027](docs/adr-0027-unused-payload.md)、[PR 26](https://github.com/johana425a/mult/pull/26)）。
+- Windows Defender の監視が有効なとき、インストールに時間がかかりすぎる問題を修正しました。インストーラー自身が何度も検査し直されていたためです。測定用の環境では、約 24 分から約 4 分半になりました。書き出したファイルは、これまでどおりすべて検査されます（[PR 26](https://github.com/johana425a/mult/pull/26)）。
 - 証明書を設定すると、インストーラーと DeepSteam の実行ファイルに署名できるようになりました。証明書は未取得のため、公開中のインストーラーに署名はありません（[コード署名](docs/code-signing.md)、[PR 13](https://github.com/johana425a/mult/pull/13)）。
 - `backend-tests` ワークフローが、インストーラーと同じ Python 実行環境を使って Windows で Python のテストを実行します（[PR 15](https://github.com/johana425a/mult/pull/15)）。
 
