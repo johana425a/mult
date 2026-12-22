@@ -27,6 +27,8 @@ import { mapMarkdownProse } from "./markdown-code";
 const INLINE_CODE_SPAN_RE = /(`+)([^`\n]+?)\1/g;
 // `$$...$$` first so a display span is never split into two inline ones.
 const MATH_SPAN_RE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
+// A `$$` block that is not closed (yet) is a formula up to the end of the text.
+const OPEN_DISPLAY_RE = /(?:^|\n)[ \t>]*\$\$(?![\s\S]*\$\$)[\s\S]*$/;
 const CJK_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|(?![\x00-\x7f])\p{P}/u;
 const LATEX_STRUCTURE_RE = /\\[a-zA-Z]+|[\^_]|\\\\/;
@@ -567,10 +569,11 @@ function normalizeProse(text: string, mathContext: boolean, place: PlaceDisplay)
   result = convertParenDelimiters(result);
 
   const math = maskSpans(result, MATH_SPAN_RE, "MATH");
-  result = math.restore(wrapBareLatex(math.masked, place));
+  const open = maskSpans(math.masked, OPEN_DISPLAY_RE, "OPEN");
+  result = math.restore(wrapBareLatex(open.masked, place));
   result = escapeStrayDollars(result);
 
-  return code.restore(result);
+  return code.restore(math.restore(open.restore(result)));
 }
 
 /**

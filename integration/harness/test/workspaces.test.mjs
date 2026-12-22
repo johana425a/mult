@@ -242,6 +242,29 @@ test('authorized task tools write explicit outside paths without per-action appr
   } finally { await f.close(); }
 });
 
+test('workspace access takes the absolute paths that the model is told, and only those inside', { skip: !python, timeout: 60000 }, async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.folder, 'catalog'));
+    await writeFile(join(f.folder, 'catalog', 'source.md'), '# Synthetic source');
+    for (const path of [f.folder, join(f.folder, 'catalog')]) {
+      const catalog = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(catalog.result.is_error, false, catalog.result.text);
+      const state = JSON.parse(catalog.result.text);
+      assert.equal(state.catalog_complete, true, catalog.result.text);
+      assert.ok(state.sources.some(source => source.source_identity.source_id.endsWith('source.md')), catalog.result.text);
+    }
+    const read = await f.command('read_document', { path: join(f.folder, 'catalog', 'source.md') }, 'allow', 45000);
+    assert.equal(read.result.is_error, false, read.result.text);
+    assert.match(read.result.text, /Synthetic source/);
+    for (const path of [f.outside, join(f.folder, '..', 'outside'), join(f.folder, 'linked-outside')]) {
+      const denied = await f.command('catalog_workspace', { path }, 'allow', 45000);
+      assert.equal(denied.result.is_error, true, path);
+      assert.doesNotMatch(denied.result.text, /secret/);
+    }
+  } finally { await f.close(); }
+});
+
 test('real inventory protocol catalogs more than 600 files through the agent tool without a hidden list cap', { skip: !python, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {

@@ -781,13 +781,21 @@ export async function createWorkspaceAdapter(ctx, options) {
     if (!workspace || !publicWorkspace(workspace)) throw managementError('workspace_unknown', 404);
     await activeWorkspace(workspace);
     let root = await checkedRoot(workspace);
-    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode);
+    // The model is told absolute paths, and the document reader takes paths
+    // inside its folder. An absolute path elsewhere stays one and is refused.
+    const inside = path => {
+      if (typeof path !== 'string' || !isAbsolute(path)) return path;
+      const base = [root, workspace.path].find(folder => isWithin(folder, resolve(path)));
+      return base ? relative(base, resolve(path)) || '.' : path;
+    };
+    if (['prepare', 'queue'].includes(action)) return documentBatch(root, action, input, signal, taskMode, inside);
     if (taskMode && input.path) {
       const actual = await checkedTaskPath(root, input.path, protectedPaths);
       if (!isWithin(root, actual)) { root = dirname(actual); input = { ...input, path: basename(actual) }; }
       else input = { ...input, path: relative(root, actual) };
     }
     const checkPath = path => checkedWorkspacePath(root, path, protectedPaths);
+    input = { ...input, path: inside(input.path) };
     if (typeof input.path !== 'string' && input.path !== undefined || isAbsolute(input.path || '.')) throw managementError('document_path_invalid', 422);
     await checkPath(input.path || '.');
     if (['list', 'search'].includes(action)) return workspaceFileCatalog(root,
@@ -797,7 +805,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     return readDocument(options.python, options.documentHelper, root, action, input, signal);
   }
   /** prepare/queue for several documents; each path follows the access level. */
-  async function documentBatch(root, action, input, signal, taskMode) {
+  async function documentBatch(root, action, input, signal, taskMode, inside) {
     const { paths, ...rest } = input;
     const list = paths === undefined ? [] : Array.isArray(paths) ? paths : [paths];
     if (list.length > 50 || list.some(path => typeof path !== 'string' || !path || path.length > 2048) || (action === 'prepare' && !list.length)) {
@@ -813,8 +821,9 @@ export async function createWorkspaceAdapter(ctx, options) {
           const actual = await checkedTaskPath(root, raw, protectedPaths);
           if (!isWithin(root, actual)) { base = dirname(actual); path = basename(actual); } else path = relative(root, actual);
         } else {
-          if (isAbsolute(raw)) throw new Error('absolute');
-          await checkedWorkspacePath(root, raw, protectedPaths);
+          path = inside(raw);
+          if (isAbsolute(path)) throw new Error('absolute');
+          await checkedWorkspacePath(root, path, protectedPaths);
         }
         if (!groups.has(base)) groups.set(base, []);
         groups.get(base).push({ raw, path });

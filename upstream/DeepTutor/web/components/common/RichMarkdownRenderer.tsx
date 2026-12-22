@@ -245,7 +245,7 @@ export default function RichMarkdownRenderer({
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]/90">
-        {String(children).replace(/\n$/, "")}
+        {String(children ?? "").replace(/\n$/, "")}
       </code>
     ),
     img: () => null,
@@ -441,7 +441,7 @@ export default function RichMarkdownRenderer({
     ),
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, className: blockClassName, children, ...props }: any) => {
-      const raw = String(children).replace(/\n$/, "");
+      const raw = String(children ?? "").replace(/\n$/, "");
       const langMatch = /language-([A-Za-z0-9_+#.-]+)/.exec(
         blockClassName || "",
       );

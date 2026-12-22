@@ -72,6 +72,19 @@ it.each(["$\\ce{H2O -> H+ + OH-}$", "Water is \\ce{H2O}.", "$$\n\\ce{ATP + H2O -
   },
 );
 
+it("shows a formula that is still arriving in the colour of the text, without added marks", async () => {
+  const source = "$$\nK_m = \\frac{k_1";
+  expect(shown(source)).toBe(source);
+  const { container } = render(<RichMarkdownRenderer content={source} enableMath />);
+  await waitFor(() => expect(container.querySelector(".katex-error")).toBeTruthy(), { timeout: 5000 });
+  expect(container.querySelector<HTMLElement>(".katex-error")?.style.color).toBe("inherit");
+});
+
+it("shows a code block that has no line yet as empty", () => {
+  const { container } = render(<RichMarkdownRenderer content={"Look:\n\n```py"} />);
+  expect(container.textContent).not.toContain("undefined");
+});
+
 it("does not take a folder for a chemical formula", () => {
   expect(shown("The folder D:\\ce\\a.txt is empty.")).toBe("The folder D:\\ce\\a.txt is empty.");
 });

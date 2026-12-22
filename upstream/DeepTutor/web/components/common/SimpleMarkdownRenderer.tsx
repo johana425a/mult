@@ -88,7 +88,7 @@ export default function SimpleMarkdownRenderer({
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children }: any) => (
       <code className="rounded bg-[var(--muted)] px-1 py-0.5 font-mono text-[0.95em] text-[var(--foreground)]">
-        {String(children).replace(/\n$/, "")}
+        {String(children ?? "").replace(/\n$/, "")}
       </code>
     ),
     img: () => null,
@@ -271,7 +271,7 @@ export default function SimpleMarkdownRenderer({
     ),
     pre: ({ children }: any) => <>{children}</>,
     code: ({ node, children, ...props }: any) => {
-      const raw = String(children).replace(/\n$/, "");
+      const raw = String(children ?? "").replace(/\n$/, "");
 
       if (raw.includes("\n")) {
         // Compatibility fallback: keep multiline code readable when rich
