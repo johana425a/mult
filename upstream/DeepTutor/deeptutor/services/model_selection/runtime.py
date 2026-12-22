@@ -52,11 +52,12 @@ def resolve_llm_config_for_selection(selection: Any) -> LLMConfig:
 def with_supported_reasoning_default(config: LLMConfig, selection: Any = None, *, metadata=None) -> LLMConfig:
     """Default new choices to high only where the wire/model supports it.
 
-    Existing explicit profile/model/conversation choices keep precedence. The
+    Existing explicit profile/model/conversation choices keep precedence; one
+    that this model does not have becomes the nearest it has (ADR 0057). The
     returned config is request-owned; global profiles and running tasks are not
     mutated. Unsupported efforts are omitted, never advertised as performed.
     """
-    from deeptutor.services.model_selection.reasoning import supported_reasoning_efforts
+    from deeptutor.services.model_selection.reasoning import accepted_effort, supported_reasoning_efforts
     if metadata is None:
         metadata = {"capabilities": config.capabilities or {}}
         try:
@@ -86,7 +87,7 @@ def with_supported_reasoning_default(config: LLMConfig, selection: Any = None, *
         or any(part in name for part in ("qwen3", "qwq", "qwen-plus", "deepseek-reasoner",
             "deepseek-v4-pro")))
     default_allowed = provider not in {"custom", "openai_compatible", "custom_anthropic"} or known_custom
-    effort = ((explicit if explicit in choices else None) if explicit else
+    effort = (accepted_effort(explicit, choices) if explicit else
               ("high" if default_allowed and "high" in choices else None))
     return replace(config, reasoning_effort=effort)
 

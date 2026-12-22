@@ -4406,6 +4406,7 @@
   "Mastery goal names": "学习目标的名称",
   "Maximum results": "最多返回结果数",
   "Model capabilities": "模型能力",
+  "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.": "DeepSteam 不清楚这个模型有哪些推理强度。如果提供方的说明里有，请在下面的“模型能力”里把“推理”设为“已支持”。",
   "Model settings": "模型设置",
   "Model type": "模型类型",
   "Names a conversation from its opening exchange.": "根据开头的一问一答给对话起名。",

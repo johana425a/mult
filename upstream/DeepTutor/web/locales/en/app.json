@@ -4406,6 +4406,7 @@
   "Mastery goal names": "Learning goal names",
   "Maximum results": "Maximum results",
   "Model capabilities": "Model capabilities",
+  "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.": "DeepSteam knows no strengths for this model. If its provider lists some, set Reasoning to Supported under Model capabilities.",
   "Model settings": "Model settings",
   "Model type": "Model type",
   "Names a conversation from its opening exchange.": "Names a conversation from its opening exchange.",

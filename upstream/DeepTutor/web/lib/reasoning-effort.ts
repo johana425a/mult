@@ -170,6 +170,12 @@ function tableReasoningEffortOptions(
     return options(["none", "low", "medium", "high"], current);
   }
 
+  if (provider === "deepseek" && /deepseek-(?:flash|pro|v\d)/.test(modelName)) {
+    // DeepSeek's own service: thinking off, or one of three strengths.
+    // https://api-docs.deepseek.com/guides/thinking_mode (read 2026-12-22)
+    return options(["none", "low", "high", "max"], current);
+  }
+
   if (BINARY_THINKING_PROVIDERS.has(provider)) {
     const supported =
       provider === "minimax" ||

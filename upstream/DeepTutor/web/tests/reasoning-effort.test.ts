@@ -146,6 +146,15 @@ test("each OpenAI model offers the levels OpenAI accepts for it", () => {
   }
 });
 
+test("DeepSeek's own service offers off and its three strengths", () => {
+  // tests/test_deepseek_strengths.py checks the same table on the server.
+  for (const model of ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4.1-flash"]) {
+    assert.deepEqual(values("deepseek", model), ["", "none", "low", "high", "max"], model);
+  }
+  assert.deepEqual(values("deepseek", "deepseek-reasoner"), ["", "minimal", "high"]);
+  assert.deepEqual(values("siliconflow", "deepseek-ai/DeepSeek-V4.1-Flash"), []);
+});
+
 test("OpenAI-compatible gateways expose explicit effort levels", () => {
   assert.deepEqual(values("custom", "idrouter/qd/lite"), [
     "",

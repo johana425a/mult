@@ -8,6 +8,7 @@ import { useOutsideClick } from "@/hooks/use-outside-click";
 import Tooltip from "@/shared/ui/Tooltip";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import type { LLMSelection } from "@/features/chat/model/protocol";
+import { reasoningEffortLabel } from "@/lib/reasoning-effort";
 import { setGlobalDefaultModel } from "@/lib/resolved-model";
 import { isDesktopManagedOption, llmOptionPresentation } from "@/lib/llm-option-presentation";
 import {
@@ -88,7 +89,7 @@ function ModelOptionRow({
           {contextWindow}
         </span>
       ) : null}
-      {option.reasoning_effort && <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">{option.reasoning_effort}</span>}
+      {option.reasoning_effort && <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">{t("Reasoning")} {t(reasoningEffortLabel(option.reasoning_effort))}</span>}
       {selected && (
         <Check
           size={14}

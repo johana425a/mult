@@ -7,6 +7,7 @@ import { useLLMOptions } from '@/hooks/useLLMOptions'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { resolveModel, type ResolvedModel } from '@/lib/resolved-model'
 import { interfaceLocale } from '@/lib/datetime'
+import { reasoningEffortLabel } from '@/lib/reasoning-effort'
 
 export function UnifiedModelControl({ value, onChange, surface, disabled = false, label, placement = 'top', emptyHint }: {
   value: LLMSelection | null
@@ -40,6 +41,6 @@ export function UnifiedModelControl({ value, onChange, surface, disabled = false
       // First run: nothing is connected yet, which is a next step, not a fault.
       ? <p role="status" className="text-xs text-[var(--muted-foreground)]">{emptyHint ?? t("No model is connected yet. Open Connect model, pick a provider and add its key to get started.")}</p>
       : <p role="status" className="text-xs text-[var(--destructive)]">{t(error)}</p>)}
-    {resolved && <p className="text-[11px] text-[var(--muted-foreground)]">{resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString(interfaceLocale(), { maximumFractionDigits: 1 })}k` : t('Context capacity not provided')}{resolved.reasoning_effort ? ` · ${t('Reasoning')} ${resolved.reasoning_effort}` : ''}</p>}
+    {resolved && <p className="text-[11px] text-[var(--muted-foreground)]">{resolved.context_window ? `${t('Context')} ${(resolved.context_window / 1000).toLocaleString(interfaceLocale(), { maximumFractionDigits: 1 })}k` : t('Context capacity not provided')}{resolved.reasoning_effort ? ` · ${t('Reasoning')} ${t(reasoningEffortLabel(resolved.reasoning_effort))}` : ''}</p>}
   </div>
 }
