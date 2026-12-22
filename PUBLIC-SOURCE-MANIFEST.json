@@ -6682,9 +6682,9 @@
     },
     {
       "path": "tests/release/test_installer_shortcuts.py",
-      "bytes": 1713,
-      "sha256": "86f8cbb821091bd9d7c54c880fbbe00e7f66ad31cd34ad77a55af26aa8535605",
-      "git_blob_sha": "8be1464edf52c45187790d1b76fcb602911e67be"
+      "bytes": 2111,
+      "sha256": "ec65636c661316cb4b37f3c7bafd69aed142fb2e6ca557828892ec6176e0d911",
+      "git_blob_sha": "d2deabe1d21d64951139f9d2af71959a1211c2bb"
     },
     {
       "path": "tests/release/test_installer_upgrade_folder.py",
@@ -7174,9 +7174,9 @@
     },
     {
       "path": "tests/test_portal.py",
-      "bytes": 12586,
-      "sha256": "3c7a8c7b49f9b6b216b83e63cdb757c496290a6f900db330506657e795c92fdb",
-      "git_blob_sha": "f02ba7f025fd0dc4cfdf58da5291f1aa408e9b79"
+      "bytes": 12587,
+      "sha256": "c84b3d80175d77d907a405f57d7f0e5ce99215a7dfa55abad2fd8bb68df8d26e",
+      "git_blob_sha": "778b1213795d5d7a7e439f38cfbe0cfad3fce99b"
     },
     {
       "path": "tests/test_public_share_mineru_licenses.py",
