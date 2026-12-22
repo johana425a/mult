@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useReading } from "@/context/ReadingContext";
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { courseSessionConfiguration } from "@/lib/course-session-scope";
+import { readingSendBlock } from "@/lib/reading-send-block";
 import { SESSION_LOAD_TIMEOUT_MS, sessionSubmissionBlocked } from "@/lib/session-load";
 import {
   addBookmark,
@@ -58,8 +59,8 @@ export function useReadingWorkspace(
 ) {
   const router = useRouter();
   const { t } = useTranslation();
-  const { material: openedMaterial, annotations: openedAnnotations, openMaterial, closeMaterial, reportViewport } =
-    useReading();
+  const { material: openedMaterial, annotations: openedAnnotations, loading: openingMaterial,
+    openMaterial, closeMaterial, reportViewport } = useReading();
   const {
     state,
     configureSession,
@@ -67,7 +68,14 @@ export function useReadingWorkspace(
     newSession,
   } = useChatStateAdapter();
 
-  const [workspace, setWorkspace] = useState<ReadingWorkspace | null>(null);
+  const [workspace, showWorkspace] = useState<ReadingWorkspace | null>(null);
+  // Counts what the learner changed here. A list that was asked for before
+  // such a change is older than the screen and must not undo it.
+  const changesRef = useRef(0);
+  const setWorkspace = useCallback((next: ReadingWorkspace) => {
+    changesRef.current += 1;
+    showWorkspace(next);
+  }, []);
   const [conversations, setConversations] = useState<ReadingConversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -92,9 +100,10 @@ export function useReadingWorkspace(
   }, []);
 
   const refresh = useCallback(async () => {
+    const changes = changesRef.current;
     const result = await getReadingWorkspace(workspaceId);
     const sessionRows = await listReadingConversations(workspaceId);
-    setWorkspace(result.workspace);
+    if (changes === changesRef.current) showWorkspace(result.workspace);
     setConversations(sessionRows);
     return { workspace: result.workspace, sessions: sessionRows };
   }, [workspaceId]);
@@ -102,7 +111,6 @@ export function useReadingWorkspace(
   useEffect(() => {
     let cancelled = false;
     // The async refresh owns the initial network hydration for this route.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
       .catch((caught) => {
         if (!cancelled)
@@ -150,48 +158,78 @@ export function useReadingWorkspace(
   const annotations = material ? openedAnnotations : [];
   const transcript = material && loadedTranscript.materialId === material.material_id
     ? loadedTranscript.rows : [];
-  const submissionBlocked = loading || !workspace || !material || sessionReadyKey !== sessionBootKey ||
-    sessionSubmissionBlocked(sessionIdParam, state.sessionId, false, false);
+  const submissionBlocked = readingSendBlock({
+    conversationOpen: !loading && Boolean(workspace) && sessionReadyKey === sessionBootKey &&
+      !sessionSubmissionBlocked(sessionIdParam, state.sessionId, false, false),
+    status: activeTab?.material.status,
+    opening: openingMaterial,
+    open: Boolean(material),
+  });
 
+  // By id and status, not by the tab object: every refresh of the collection
+  // brings new objects, and opening the document again takes the page away
+  // from someone who is reading it.
+  const activeId = activeTab?.material.material_id ?? "";
+  const activeReady = activeTab?.material.status === "ready";
+  const openedId = openedMaterial?.material_id ?? "";
+  const openedIdRef = useRef("");
   useEffect(() => {
-    const active = activeTab?.material;
-    if (!active || active.status !== "ready") {
+    openedIdRef.current = openedId;
+  }, [openedId]);
+  useEffect(() => {
+    if (!activeId || !activeReady) {
       closeMaterial();
       return;
     }
+    if (openedIdRef.current === activeId) return;
     // Let ReadingContext own the request from its first tick. Prefetching the
     // detail here left `loading` false until that fetch completed, so the
     // reader briefly rendered its unavailable state between workspace and
     // material hydration (most visibly in Safari).
-    void openMaterial(active.material_id);
-  }, [activeTab?.material, closeMaterial, openMaterial]);
+    void openMaterial(activeId);
+  }, [activeId, activeReady, closeMaterial, openMaterial]);
+
+  // The reader opens other documents of the collection by itself: back and
+  // forward, a citation, the place where this conversation was left. The tab
+  // follows, or the conversation would wait for a document nobody will open.
+  const followedIdRef = useRef("");
+  useEffect(() => {
+    if (followedIdRef.current === openedId) return;
+    followedIdRef.current = openedId;
+    if (!openedId || openedId === activeId) return;
+    if (!workspace?.tabs.some((tab) => tab.material.material_id === openedId)) return;
+    void activateReadingMaterial(workspace.workspace_id, openedId)
+      .then(setWorkspace)
+      .catch((caught) => setNotice(calmActionError(caught, "open")));
+  }, [activeId, openedId, setWorkspace, workspace]);
 
   // Poll while anything is still being processed, backing off as the wait
   // grows. A flat 2.5s forever means a source wedged in "processing" quietly
-  // hammers the API for as long as the tab stays open.
+  // hammers the API for as long as the tab stays open. Each finished or added
+  // source starts the pace anew.
+  const waitingFor = (workspace?.tabs ?? [])
+    .filter(({ material: { status } }) => status === "processing" || status === "queued")
+    .map((tab) => tab.material.material_id)
+    .join(" ");
   useEffect(() => {
-    if (
-      !workspace?.tabs.some(
-        (tab) =>
-          tab.material.status === "processing" ||
-          tab.material.status === "queued",
-      )
-    )
-      return;
+    if (!waitingFor) return;
     let attempt = 0;
     let timer = 0;
-    const tick = () => {
-      attempt += 1;
-      void refresh().finally(() => {
-        timer = window.setTimeout(
-          tick,
-          Math.min(2500 * 2 ** Math.floor(attempt / 4), 30_000),
-        );
-      });
+    let stopped = false;
+    const wait = () => {
+      if (stopped) return;
+      timer = window.setTimeout(() => {
+        attempt += 1;
+        // A failed look is not news: the next one follows.
+        void refresh().catch(() => {}).finally(wait);
+      }, Math.min(2500 * 2 ** Math.floor(attempt / 4), 30_000));
     };
-    timer = window.setTimeout(tick, 2500);
-    return () => window.clearTimeout(timer);
-  }, [refresh, workspace]);
+    wait();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [refresh, waitingFor]);
 
   useEffect(() => {
     if (!workspace || loading) return;
@@ -384,8 +422,13 @@ export function useReadingWorkspace(
 
   const switchMaterial = useCallback(
     async (candidate: ReadingLibraryMaterial) => {
-      if (!workspace || candidate.material_id === workspace.active_material_id)
+      if (!workspace) return;
+      if (candidate.material_id === workspace.active_material_id) {
+        // Its tab is chosen, but another document is on screen or none is.
+        if (candidate.status === "ready" && openedId !== candidate.material_id)
+          void openMaterial(candidate.material_id);
         return;
+      }
       try {
         const updated = await activateReadingMaterial(
           workspace.workspace_id,
@@ -402,7 +445,7 @@ export function useReadingWorkspace(
         );
       }
     },
-    [reportViewport, t, workspace],
+    [openMaterial, openedId, reportViewport, setWorkspace, workspace],
   );
 
   useEffect(() => {
@@ -429,7 +472,7 @@ export function useReadingWorkspace(
         ),
       );
     },
-    [workspace],
+    [setWorkspace, workspace],
   );
 
   // The same gesture /chat's "new chat" makes: reset to a local draft and
@@ -528,7 +571,7 @@ export function useReadingWorkspace(
         }),
       );
     },
-    [workspace],
+    [setWorkspace, workspace],
   );
 
   return {
