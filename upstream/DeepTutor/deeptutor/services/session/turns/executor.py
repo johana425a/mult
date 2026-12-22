@@ -1326,6 +1326,7 @@ class TurnExecutor:
                     "history_budget": history_result.budget,
                     "_harness_history_branch": history_branch,
                     "_learner_messages": learner_messages,
+                    "_summary_covers": getattr(history_result, "summary_covers", None),
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
                     "question_followup_context": followup_question_context or {},

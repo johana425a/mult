@@ -1161,6 +1161,9 @@ async def run_pipeline(pipeline, context, stream):
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
             'runtime_context': paged, **({'history_summary': summary} if summary else {})}, ensure_ascii=False),
         'history_summary': '' if inline else summary,
+        # Where the summary ends, counted in the learner's own messages (passGap).
+        'history_position': {'learner_messages': len(context.metadata.get(learner_requirements.MESSAGES_KEY) or []),
+                             'summarised': context.metadata.get('_summary_covers')},
         'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
@@ -1700,11 +1703,15 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
-            restored = bool(correction and complete_answer and not final.strip() and not _structured_card_posted(entry))
+            # A lead-in, a tool call and then nothing is no answer either.
+            restored = bool(correction and complete_answer and not _structured_card_posted(entry)
+                            and (not final.strip() or len(final) * 3 < len(complete_answer) and entry.get('tool_result_pending')
+                                 and (not entry.get('assistant_after_tool') or entry.get('last_assistant_empty'))))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
                 final = complete_answer
+                entry['tool_result_pending'] = False
                 await restore_answer()
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.

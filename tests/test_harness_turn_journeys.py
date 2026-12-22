@@ -1679,9 +1679,16 @@ class LearnerRequirementJourneys(JourneyCase):
         async def not_started(kw):
             raise RuntimeError('HOST_GONE')
 
+        async def lead_in_only(kw):
+            await say(kw, 't2-s', '好的，换一种。')
+            await tool(kw, 'workspace_present', 'c1', 1)
+            await say(kw, 't2-e', '', live=False)
+            return task('t2', '好的，换一种。')
+
         claim = '以上内容已核实。\n\n' + self.TABLE
         labelled = claim + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
-        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed), ('not started', not_started)):
+        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed),
+                             ('not started', not_started), ('lead-in only', lead_in_only)):
             for first, expected in ((self.TABLE, self.TABLE), (claim, labelled)):
                 with self.subTest(second=name, first=first):
                     outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked())
