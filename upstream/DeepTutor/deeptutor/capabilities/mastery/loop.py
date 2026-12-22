@@ -286,6 +286,60 @@ def _explains_next(context: UnifiedContext) -> bool:
     }
 
 
+_WRONG_ANSWERS_SHOWN = 30
+_LISTED_KEY_RE = re.compile(r"^(    answered: .*?) \| correct: .*$", re.MULTILINE)
+
+
+def _without_answer_keys(wrong_answers: str) -> str:
+    """The same list for a turn in which a question may be open on the card.
+
+    ``mastery_status`` withholds the key of the open question. It may be one the
+    learner got wrong before, re-posed under a new id, so no key is listed.
+    """
+    listed, removed = _LISTED_KEY_RE.subn(r"\1", wrong_answers)
+    if not removed:
+        return wrong_answers
+    return (
+        listed + "\n[Correct answers are left out: a question may be open on the card. "
+        "Offer to go through them once it is settled.]"
+    )
+
+
+async def _wrong_answers(context: UnifiedContext) -> str:
+    """The learner's wrong answers, read on the server when they ask for them.
+
+    DeepSteam (ADR-0024): a mastery turn does not mount ``question_bank``, which
+    can also write. Without this read the tutor could only guess at the record.
+    """
+    from deeptutor.tools.question_bank import run_question_bank
+    from integration import evidence_guard, learner_record
+
+    question = evidence_guard.split_question(context.user_message)[0]
+    if learner_record.MISTAKES not in learner_record.asks(question):
+        return ""
+    found = [
+        await run_question_bank(action="overview"),
+        await run_question_bank(action="list", filter_mode="wrong", limit=_WRONG_ANSWERS_SHOWN),
+    ]
+    if not all(outcome.ok for outcome in found):
+        logger.warning("The question bank could not be read for this mastery turn")
+        return (
+            "[The learner's wrong answers could not be read this turn]\n"
+            "Say so. Do not guess what the record holds."
+        )
+    context.metadata.setdefault("server_read_tools", []).append("question_bank")
+    # The counts and the entries only: the tool's next steps cannot be taken here.
+    overview = found[0].text.split("\n")[0]
+    listed = found[1].text.split("\n\nThe number in [brackets]")[0]
+    listed = listed.replace("; raise `limit` or narrow with `search`", "")
+    return (
+        "[Current-turn question_bank read: the learner's wrong answers from every course]\n"
+        "The runtime has already read these for this turn. Answer from them; the "
+        "question_bank tool is not available here.\n"
+        f"{overview}\n{listed}"
+    )
+
+
 class MasteryLoopCapability:
     """Turn-scoped integration for mastery-path tutoring.
 
@@ -871,8 +925,14 @@ class MasteryLoopCapability:
         status tool so objective gates and pending answers have one authority.
         The loop's pre-pass wrapper falls back to the tool on read failure.
         """
-        if not self.is_active(context) or not context.metadata.get("mastery_path_id"):
+        if not self.is_active(context):
             return None
+        wrong_answers = await _wrong_answers(context)
+        # Until the status is known, a question may be open.
+        withheld = _without_answer_keys(wrong_answers)
+        without_status = PromptBlock("wrong_answers", withheld) if withheld else None
+        if not context.metadata.get("mastery_path_id"):
+            return without_status
         from deeptutor.capabilities.mastery.tools import MasteryStatusTool
 
         binding = (
@@ -883,7 +943,7 @@ class MasteryLoopCapability:
             **self.augment_kwargs("mastery_status", {}, context)
         )
         if not result.success:
-            return None
+            return without_status
         # A rebind during the read must not seed the new path with old state.
         current = (
             context.metadata.get("mastery_path_id"),
@@ -893,12 +953,16 @@ class MasteryLoopCapability:
             binding != current
             or json.loads(result.content).get("path_id") != str(binding[0]).strip()
         ):
-            return None
+            return without_status
         payload = json.loads(result.content)
         if payload.get("pending_interaction", {}).get("status") != "answered":
             await self._note_help_request(context, payload)
+        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
+        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
+        if payload.get("pending_interaction") or control.get("has_pending_question"):
+            wrong_answers = withheld
         if control.get("has_pending_question"):
             brief_text = (
                 "[A question is already on the learner's card] "
@@ -958,7 +1022,8 @@ class MasteryLoopCapability:
             "Refresh with mastery_status after changing the path, mode, outline, or progress "
             "when updated state is needed. Earlier turns' snapshots are historical only.\n"
             + result.content
-            + (f"\n\n{brief_text}" if brief_text else ""),
+            + (f"\n\n{brief_text}" if brief_text else "")
+            + (f"\n\n{wrong_answers}" if wrong_answers else ""),
         )
 
     def pre_loop_seed(self, context: UnifiedContext) -> str:

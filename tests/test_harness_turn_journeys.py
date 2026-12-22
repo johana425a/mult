@@ -1573,6 +1573,21 @@ class EvidenceJourneys(JourneyCase):
         await self.run_turn(host, context=make_context(message='Search the web for the latest version.'))
         self.assertEqual(self.stream.shown(), 'Version 4.')
 
+    async def test_the_learning_state_is_read_before_it_is_reported(self):
+        # Round 13 of the final test: the tools were offered and none was called.
+        guess, question = '当前学习状态为空。想从哪里开始？', '查询当前的学习状态'
+        host = Host(self.round('t1', guess), self.round('t2', '你上次学到 Km。', 'learning_status'))
+        await self.run_turn(host, context=make_context('zh', message=question))
+        self.assertEqual(self.host.calls[1]['text'], turns.evidence_guard.correction_prompt('status', 'zh'))
+        self.assertEqual(self.stream.shown(), '你上次学到 Km。')
+
+    async def test_a_guess_about_the_learning_state_is_labelled(self):
+        guess, question = '当前学习状态为空。', '查询当前的学习状态'
+        # An unrelated lookup in the second round does not stand in for the read.
+        host = Host(self.round('t1', guess), self.round('t2', guess, 'web_search'))
+        outcome = await self.run_turn(host, context=make_context('zh', message=question))
+        self.assertEqual(outcome.final_text, guess + '\n\n' + turns.evidence_guard.unverified_note('status', 'zh'))
+
     async def test_a_failed_second_round_keeps_the_answer_but_labels_it(self):
         async def broken(kw):
             await tool(kw, 'web_search', 'c1', 1)

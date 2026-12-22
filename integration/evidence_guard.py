@@ -5,16 +5,19 @@ rules below read the finished answer and the learner's question and name the
 evidence that is missing. The loop that ran the turn asks for one correction
 and adds the server-written note: ``harness_turn`` for chat and reading,
 ``agent_loop`` for mastery. The classroom gets its note through the portal.
-Claim wording is recognised in Chinese and English.
+Claim wording is recognised in Chinese and English. ``learner_record`` holds the
+rules for the learner's own state, progress and wrong answers.
 """
 from __future__ import annotations
 
 import logging
 import re
 
+from integration import evidence_text, learner_record
+
 logger = logging.getLogger(__name__)
 
-MATERIAL, WEB, ANY = 'material', 'web', 'any'
+MATERIAL, WEB, RAN, ANY = 'material', 'web', 'ran', 'any'
 
 # What a successful call proves. A tool that is not listed (MCP, exec, a
 # subagent) may have read anything, so it is accepted for every claim.
@@ -32,14 +35,14 @@ _WEB_TOOLS = frozenset({'web_search', 'web_fetch', 'fetch_url', 'paper_search', 
 _LOOKUP_ONLY = frozenset({
     'glob', 'list_dir', 'catalog_workspace', 'workspace_list', 'list_notebook', 'obsidian_list',
     'marginnote_list', 'ima_list', 'reading_list_tabs', 'material_outline', 'read_memory',
-    'learning_status', 'read_task_progress', 'job_list', 'document_queue', 'present',
+    'read_task_progress', 'job_list', 'document_queue', 'present',
     'list_materials', 'list_scenes', 'list_folder_stages', 'list_voices', 'search_classrooms', 'wb_read',
     'render_scene_preview',
 })
 # Planning, writing, asking and loading tools prove nothing about a source.
 _NO_EVIDENCE = frozenset({
     'todo_write', 'write', 'edit', 'write_file', 'edit_file', 'write_note', 'write_memory',
-    'save_task_progress', 'learning_records', 'learning_update', 'ask_user', 'ask_user_question',
+    'save_task_progress', 'learning_update', 'ask_user', 'ask_user_question',
     'exit_plan_mode', 'load_harness_tools', 'load_tools', 'load_workspace_dependencies',
     'surface_tools', 'invoke_surface_tool', 'read_surface_context', 'read_skill', 'job_kill',
     'document_engine_status', 'prepare_documents', 'workspace_document_prepare', 'workspace_present',
@@ -58,6 +61,8 @@ def evidence_of(tool_name, result='') -> frozenset:
     name = str(tool_name or '')
     if name == 'exec' and str(result or '').lstrip().startswith(('{"status":"failed"', '{"status":"cancelled"')):
         return frozenset()  # exec reports a failed run in its result, not as a tool error
+    if name in learner_record.TOOLS:
+        return learner_record.TOOLS[name] | {ANY}
     if name in _LOOKUP_ONLY:
         return frozenset({ANY})
     if not name or name in _NO_EVIDENCE or name.startswith(_NO_EVIDENCE_PREFIXES):
@@ -66,194 +71,323 @@ def evidence_of(tool_name, result='') -> frozenset:
         return frozenset({ANY, MATERIAL})
     if name in _WEB_TOOLS:
         return frozenset({ANY, WEB})
-    return frozenset({ANY, MATERIAL, WEB})
+    return frozenset({ANY, MATERIAL, WEB, RAN})
 
 
 _QUESTION_MARK = '[User Question]\n'
-_SUPPLIED = re.compile(r'^\[(?:Attached Documents|Book Context|Notebook Context|Question Bank Context|'
+_ATTACHED = re.compile(r'^\[(?:Attached Documents|Book Context|Notebook Context|Question Bank Context|'
                        r'Workspace Context)\]', re.MULTILINE)
-_PASTED_CHARS = 400
+
+
+# The manifest of attached sources: a preview that ends in "…" was cut.
+_PREVIEW = re.compile(r"^  preview: (.*?)['\"]?$", re.MULTILINE)
+_PREVIEW_CHARS = 2000
+_SELECTED = re.compile(r"^\[(?:Learner's exact selection|Selected passage)\]", re.MULTILINE)
+_REMEMBERED = ((learner_record.STATUS, re.compile(r'\S')),
+               (learner_record.MASTERY, re.compile(r'掌握|熟练|薄弱|master|proficien|weak', re.IGNORECASE)),
+               (learner_record.MISTAKES, re.compile(r'错|mistake|wrong|error', re.IGNORECASE)))
 
 
 def split_question(message) -> tuple[str, bool]:
-    """Return (the learner's own words, whether source text came with them)."""
+    """Return (the learner's own words, whether source text was attached to them)."""
     text = str(message or '')
     before, mark, question = text.rpartition(_QUESTION_MARK)
     if not mark:
         question = text
-    return question.strip(), bool(_SUPPLIED.search(before)) or len(question) > _PASTED_CHARS
+    return question.strip(), bool(_ATTACHED.search(before))
 
 
-_DOC = (r'(?:文件|文档|文檔|檔案|资料|資料|讲义|講義|课件|課件|教材|课本|課本|原文|附件|笔记|筆記|'
-        r'PDF|Word|PPT)')
-_EN_DOC = r'(?:files?|documents?|attachments?|slides?|textbook|handouts?|lecture notes|materials?|pdf|source code)'
+# All patterns are written in simplified characters; see ``evidence_text``.
+_DOC = (r'(?:文件(?!名|夹|系统|格式|类型|扩展|头|流|权限|描述符|指针)|文档|档案|资料|讲义|课件|教材|课本|教科书|原文|全文|附件|笔记|论文|文献|综述|知识库|大纲|考纲|指南|'
+        r'(?:上传|发来|提供|给出?|发)的(?:截图|图片|照片)|PDF|Word|PPT)')
+_SITE = r'(?:网站|网页|链接|官网|网址|公告)'
+_PEDIA = r'(?:维基百科|百度百科|知网|Wikipedia|PubMed|Google Scholar)'
+_EN_DOC = (r'(?:files?|documents?|attachments?|slides?|textbooks?|handouts?|notes|materials?|pdfs?|source code|papers?|'
+           r'articles?|chapters?|readme|knowledge base|docs|documentation|syllabus|guidelines?|images?|screenshots?)')
+_FILE_NAME = r'[\w.\-]*\w\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json|ipynb|html?)\b'
+_I = r'\b(?:i|i\'ve|i have)\s+(?:just\s+|now\s+|also\s+|already\s+|have\s+|double-?\s?)*'
+_ON = r'[^，,。]'
+_SHOWS = r'(?:显示|表明|证实|来看|得知|可知|可见)'
+_FOR_YOU = r'(?:我|已|刚|[为帮替][你您])'
+_LOOKED = r'(?:查|搜|搜索|搜寻|检索|查询|查找|核实|核查)'
 
 _CLAIMS = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in (
-    (WEB, r'(?:联网|聯網|网上|網上)[^，,]{0,6}(?:结果|結果|资料|資料)[^，,]{0,4}(?:显示|顯示|表明|来看|來看)'),
-    (WEB, r'(?:我|已|刚|剛)[^，,]{0,6}(?:联网|聯網|上网|上網|在网上|在網上)[^，,]{0,4}(?:查|搜|核)'),
-    (WEB, r'(?:根据|根據|依据|依據|按照|据)[^，,]{0,6}(?:联网|聯網|官网|官網|网上|網上)'),
-    (WEB, r'\b(?:I|I\'ve|I have)\s+(?:just\s+)?(?:searched|googled|browsed)\b'),
-    (WEB, r'\b(?:according to|based on)\s+(?:the\s+|my\s+)?(?:web|online|internet)\b'),
-    (WEB, r'\b(?:web|online) search results (?:show|indicate|confirm|say)'),
-    (MATERIAL, r'(?:根据|根據|依据|依據|按照|按|据|參照|参照|对照|對照)[^，,。]{0,14}' + _DOC),
-    (MATERIAL, r'(?:我|已)[^，,。]{0,5}(?:读|讀|看|查看|打开|打開|翻阅|翻閱|查阅|查閱|浏览|瀏覽)(?:了|过|過|完)[^，,。]{0,14}' + _DOC),
-    (MATERIAL, r'已(?:经|經)?(?:阅读|閱讀|读取|讀取|查看|查阅|查閱|通读|通讀)'),
-    (MATERIAL, _DOC + r'(?:中|里|裡|裏|内|內|上)?(?:明确|明確|也|就)?(?:写道|寫道|写着|寫著|提到|指出|显示|顯示|记载|記載|说明|說明|规定|規定)'),
-    (MATERIAL, r'\b(?:according to|based on|as (?:stated|shown|described) in)\s+(?:the|your|this)\s+(?:[\w-]+\s+){0,3}?' + _EN_DOC + r'\b'),
-    (MATERIAL, r'\b(?:I|I\'ve|I have)\s+(?:just\s+|now\s+|already\s+)?(?:read|reviewed|opened|looked (?:at|through))\s+(?:through\s+)?(?:the|your|this|all)\b'),
-    (MATERIAL, r'\b(?:the|your|this)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\s+(?:says?|states?|shows?|mentions?|confirms?)\b'),
-    # A page or line locator reads as a checked citation.
-    (MATERIAL, r'(?:》|见|見|参见|參見|出自|来源|來源|教材|课本|課本|讲义|講義|原文)[^，,。\n]{0,20}第\s*\d+\s*(?:[-–—~至到]\s*\d+\s*)?(?:页|頁|行)'),
-    (MATERIAL, r'\(\s*(?:[^()\n]{0,60},\s*)?pp?\.\s*\d+(?:\s*[-–]\s*\d+)?\s*\)'),
+    (WEB, rf'(?:联网|网上|网络(?:搜索|检索|查询)){_ON}{{0,6}}(?:结果|资料|信息|消息|内容){_ON}{{0,4}}{_SHOWS}'),
+    (WEB, rf'(?:我|已|刚){_ON}{{0,6}}(?:联网|上网|[在从]网上){_ON}{{0,4}}(?:查|搜|核|检索|找)'),
+    (WEB, rf'(?:通过|经过?|经由)(?:联网|上网|网上|网络|在线){_LOOKED}'),
+    (WEB, rf'(?:根据|依据|按照|据|从){_ON}{{0,10}}(?:联网|官网|官方网站|网上)(?!{_ON}{{0,8}}为准)'),
+    (WEB, r'(?<!以)(?:官网|官方网站)(?:上|中|的|目前|最新|公告|通知|明确|已经?)*(?:显示|公布了?(?!的)|写着?|说|给出|标明|列出|指出|介绍)'
+          rf'(?!{_ON}{{0,8}}为准)'),
+    (WEB, rf'(?:我|已){_ON}{{0,4}}(?:访问|打开|点开|浏览|查看|看)(?:了|过|完){_ON}{{0,6}}{_SITE}|'
+          rf'^\s*(?:看|查|翻|访问|浏览)(?:了|过|完)(?:一下)?{_ON}{{0,6}}{_SITE}(?!{_ON}*后)|(?:来自|源自|取自|摘自){_ON}{{0,6}}{_SITE}'),
+    (WEB, rf'(?:根据|依据|按照|据|查了?|看了?){_ON}{{0,4}}{_PEDIA}|{_PEDIA}{_ON}{{0,8}}(?:显示|写|说|指出|记载|提到|给出)|'
+          rf'\baccording to {_PEDIA}|{_PEDIA}\s+(?:says?|states?|shows?|lists?|confirms?)\b|' + _I + rf'(?:checked|searched|read|consulted)\s+{_PEDIA}'),
+    (WEB, r'[在从](?:官网|网上|网站)上?(?:看到|查到|找到|搜到|发现)'),
+    (WEB, _I + r'(?:searched|googled|browsed)\b|' + _I + r'(?:did|ran|made|done)\s+(?:a\s+)?(?:[\w-]+\s+)?(?:web|online|internet)\s+search\b|'
+          + _I + r'(?:searched|looked|checked|found|read)\b[^.?!\n]{0,20}\bonline\b'),
+    (WEB, _I + r'(?:checked|opened|read|visited|followed)\s+(?:the|your|that|this)\s+(?:[\w-]+\s+)?(?:website|web ?page|page|site|link|url)\b'),
+    (WEB, r'\b(?P<done>after|by|from|upon)\s+(?:searching|browsing|checking)\s+(?:the\s+)?(?:web|internet|online)\b|'
+          r'\b(?:based on|according to|per)\s+(?:the\s+|my\s+|a\s+)?(?:[\w-]+\s+)?(?:web|website|online|internet)\b|'
+          r'\bfrom\s+(?:the\s+|my\s+|a\s+)?(?:quick\s+)?(?:web|online|internet)\s+(?:search|results?|sources?)\b'),
+    (WEB, r'\b(?:web|online) search(?: results)? (?:shows?|indicates?|confirms?|says?|finds?|found)\b|'
+          r'\bofficial (?:web)?site (?:shows?|says?|states?|lists?)\b|\b(?:as per|per|(?:comes?|came|taken|copied|pulled) from) (?:the|an?) (?:official )?(?:web)?(?:site|page)\b'),
+    (WEB, rf'(?:已经?|成功)+(?:打开|访问|加载|读取|抓取)了?{_ON}{{0,4}}{_SITE}'),
+    # The page may have been pasted into the question.
+    (ANY, r'(?:根据|依据|按照|据|从)(?:该|这个|上述|此)?(?:网页|网站|链接)(?:的|上的?|中的?|里的?)?(?:内容|信息|介绍|说明)|(?:网页|链接)(?:的)?内容(?:如下|显示|是[:：])'),
+    # "Latest" and "reported" promise a source that somebody opened.
+    (ANY, r'(?:根据|依据|按照|据)(?:目前|当前|官方)?最新的?(?:数据|消息|资料|公告|政策|统计|信息|报道|通知)|最新的?(?:数据|消息|统计|信息|报道)(?:显示|表明|指出|称)|'
+          r'据(?:新闻|媒体|最新)[^，,。]{0,4}报道|\b(?:based on|according to|per) (?:the )?(?:latest|most recent|newest) (?:[\w-]+ )?(?:data|reports?|figures|news|information|statistics|announcements?)\b'),
+    (MATERIAL, rf'(?:根据|依据|按照|按|据|参照|对照){_ON}{{0,14}}{_DOC}'),
+    (MATERIAL, r'(?:文件|文档|资料|讲义|附件|PDF)(?:内容)?(?:已经?)?(?:读取|解析|加载|阅读)(?:完成|完毕|成功)|我(?:已|刚|又)?[^，,。]{0,4}(?:检查|看|读|翻|浏览|分析)(?:了|过|完)[^，,。]{0,6}(?:代码库|源码|源代码)'),
+    (MATERIAL, r'从(?:你|您|这张?|该)?[^，,。]{0,6}(?:图片|截图|照片)(?:中|里|上|来)?(?:可以|能够?)?(?:看到|看出|看|可见|可知)|'
+               r'\bfrom (?:the|your) (?:image|screenshot|photo|picture)(?: (?:that )?you (?:sent|uploaded|attached|shared|provided)),'),
+    (MATERIAL, rf'(?:我|已){_ON}{{0,5}}(?:读|看|查看|检查|分析|打开|翻阅|翻|查阅|阅读|浏览)(?:了|过|完){_ON}{{0,14}}(?:{_DOC}|{_FILE_NAME})|'
+               rf'^\s*(?:又|再|先|刚|刚才|重新)?(?:读|看|查看|查|翻|对|核对)(?:了|过|完)(?:一下|一遍|一眼)?{_ON}{{0,8}}(?:{_DOC}|{_FILE_NAME})(?!{_ON}*后)|'
+               rf'(?:来自|基于|源自|取自|整理自|结合)(?:了)?(?:你|您|上传|以上|官方){_ON}{{0,8}}{_DOC}'),
+    (MATERIAL, r'已经?(?:阅读|读取|查看|查阅|通读|读完|看完)'),
+    (MATERIAL, _DOC + r'(?:\s*\[\d+\])?\s*(?:中|里|内|上)?(?:的?第.{1,6}?[章节页篇]|的?(?:开头|结尾|摘要|正文|作者))?(?:中|里|还|都|也|就|明确|已经?|主要|重点|清楚地?)*'
+               r'(?:写道|写着|写的是|写明|提到|指出|显示|表明|记载|说明了|规定|支持|记的是|说(?!法|明)|讲(?:了|的是|到|解了)|介绍了|讨论了|分析了|认为|强调|'
+               r'是这样(?:写|说|讲|定义)的)'),
+    (MATERIAL, rf'(?:阅读|读|看|查看|打开|浏览|翻阅|分析|检查)(?:完|过|了)?{_ON}{{0,8}}(?:{_DOC}|{_FILE_NAME}){_ON}{{0,3}}?'
+               r'(?:之?后[，,]?\s*(?:我|发现|可知|得知|确认|可以看出)|发现|可知|得知)'),
+    (MATERIAL, rf'从{_ON}{{0,8}}{_DOC}{_ON}{{0,6}}(?:来看|看出|可知|可见|得知|看到|找到|查到)'),
+    (MATERIAL, rf'(?:如|据){_ON}{{0,4}}{_DOC}{_ON}{{0,8}}所(?:示|述|说|写|载)|(?:摘|引|节选|选)自{_ON}{{0,6}}(?:{_DOC}|《)'),
+    (MATERIAL, r'\b(?:according to|based on|per|as (?:stated|shown|described|given|written) in)\s+(?:the|your|this)\s+(?:[\w-]+\s+){0,3}?' + _EN_DOC + r'\b'),
+    (MATERIAL, _I + r'(?:read|reviewed|opened|skimmed|scanned|examined|checked|analy[sz]ed|looked (?:at|over|through|into)|(?:went|gone) (?:over|through))\s+'
+               r'(?:(?:through|over)\s+)?(?:(?:(?:all|both)\s+(?:of\s+)?)?(?:the|your|this|these|several|some|multiple|two|three|a few)\s+(?:[\w-]+\s+){0,3}?'
+               + _EN_DOC + r'\b|' + _FILE_NAME + r')|\b(?P<having>having)\s+(?:checked|reviewed|read|searched|verified)\s+(?:[\w-]+\s+){0,3}?'
+               r'(?:sources?|records?|' + _EN_DOC + r')\b'),
+    (MATERIAL, r'\b(?:the|your|this)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\s+(?:(?:mainly|clearly|also|explicitly)\s+)?'
+               r'(?:says?|states?|shows?|mentions?|confirms?|covers?|explains?|describes?|discuss(?:es)?|argues?|puts? it)\b'),
+    (MATERIAL, r'(?:^|[.,;:]\s*)(?:in|from) (?:your|the) (?:[\w-]+ )?' + _EN_DOC + r','),
+    (MATERIAL, _I + r'(?:consulted|referred to|referenced|pulled|took)\b[^.?!\n]{0,16}\b(?:the|your|this|these)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\b|'
+               r'\b(?:taken|copied|quoted|pulled|comes?|adapted) (?:directly )?from (?:the|your|this)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\b'),
+    (MATERIAL, _I + r'found\b[^.?!\n]{0,24}\bin\s+(?:the|your|this)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\b'),
+    # A page or line locator reads as a checked citation, and so does an identifier.
+    (MATERIAL, r'(?:》|见|参见|出自|来源|' + _DOC + r')[^，,。\n]{0,20}第\s*\d+\s*(?:[-–—~至到]\s*\d+\s*)?(?:页|行)'),
+    (MATERIAL, r'\(\s*(?:[^()\n]{0,60},\s*)?pp?\.\s*\d+(?:\s*[-–]\s*\d+)?\s*\)|,\s*pp?\.\s*\d+|(?:' + _DOC + r'|版|册)\s*(?:第\s*\d+\s*页|p{1,2}\.?\s*\d+)'),
+    # So does the year of an exam paper.
+    (ANY, r'\d{2,4}\s*年?[^，,。\n]{0,12}真题|真题(?:里|中)?[^，,。\n]{0,6}(?:考过|出现过|考了|原题)'),
+    (ANY, r'\bdoi(?:\.org/|:\s*)10\.\d+/|\bPMID:?\s*\d{5,}'),
+    (ANY, r'(?:^|[（(])\s*[*_]*(?:(?:数据|资料|信息|内容|文献|参考)?(?:来源|出处)|参考(?:资料|文献)|sources|references)[*_]*[:：][*_]*\s*[^\s*_]'),
+    (ANY, r'(?:多个|几个|多方|不同|各个?)(?:独立)?的?来源[^，,。]{0,6}(?:确认|证实|显示|表明|一致)|(?:对比|比对|比较)了[^，,。]{0,6}来源|'
+          r'(?:\b(?:multiple|several|many|various)|^\s*(?:my|the)?)\s*sources (?:confirm|agree|show|say|report)\b'),
     # A search may also have been a local one, so any lookup supports these.
-    (ANY, r'(?:搜索|搜尋|检索|檢索)[^，,]{0,2}(?:结果|結果)[^，,]{0,4}(?:显示|顯示|表明|来看|來看)'),
-    (ANY, r'(?:根据|根據|依据|依據|按照|据)[^，,]{0,6}(?:搜索|搜尋|检索|檢索)'),
-    (ANY, r'\bsearch results (?:show|indicate|confirm|say)|\b(?:according to|based on)\s+(?:the\s+|my\s+)?search\b'),
-    (ANY, r'(?:已|已经|已經|经|經|经过|經過)(?:多方|仔细|仔細|逐一|逐项|逐項|全部|交叉|我)?(?:核实|核實|查证|查證|核对|核對|求证|求證|查验|查驗)'),
-    (ANY, r'我[^，,。]{0,6}(?:核实|核實|查证|查證|核对|核對|查询|查詢|验证|驗證|检索|檢索|查|搜)(?:了|过|過|到|完)'),
-    (ANY, r'(?:查询|查詢|查证|查證|核实|核實|检索|檢索)(?:结果|結果)?(?:显示|顯示|表明|发现|發現|确认|確認)'),
-    (ANY, r'\b(?:I|I\'ve|I have)\s+(?:just\s+|now\s+|already\s+|double-?\s?)*(?:checked|verified|confirmed|looked (?:it|this|that|them) up|cross-checked|fact-checked)\b'),
-    (ANY, r'(?:^|[*_✅(\s])verified(?:\s+(?:against|from|with|answer|information)\b|\s*[:：✅])'),
+    (ANY, r'(?:搜索|搜寻|检索|搜)(?:的|到的)?(?:结果|资料|信息)[^，,]{0,4}(?:显示|表明|来看)|(?:根据|依据|按照|据)[^，,]{0,6}(?:搜索|搜寻|检索)'),
+    (ANY, r'(?:已经?|经过?|刚刚?)(?:多方|仔细|逐一|逐项|全部|交叉|我|再次|重新)?(?:核实|查证|核对|求证|查验|核查|查实)'),
+    (ANY, r'(?:核实|查证|核对|求证|查验|核查|确认|查询|检索)(?:完毕|完成|过了|无误|属实)(?!后)|已经?(?:查询|检索|查阅)|^\s*已核\s*$|^\s*已核[。.！!]|(?:核实|查证|核对|核查|查询|检索)(?:之?后|可知|得知)'),
+    (ANY, rf'{_FOR_YOU}{_ON}{{0,6}}(?:(?:核实|查证|核对|查询|查阅|检索|搜索|搜寻|(?<!检)查|搜)(?:了|过|到|完|好)|确认过|(?<!们)确认了一下|[为帮替][你您]看过)'),
+    (ANY, r'(?:^|[，,。：:\s])(?:已经?)?(?:查|搜)到了|(?:^|[，,。：:\s])[经据]查(?=[，,：:]|实|明)'),
+    (ANY, r'(?:查询|查证|核实|检索|核查)(?:的?结果)?(?:显示|表明|发现|确认|如下)|(?:查询|检索|搜索)结果\s*[*_】]*\s*(?:[:：]|$)|'
+          r'【(?:查询|检索|搜索)结果】|经过?(?:系统|数据库|后台|工具)?(?:查询|查阅|检索|查找|查资料)(?!的|语句|后再)|(?:搜索?|查|检索)了一(?:圈|遍|下|番)(?=[，,])|^\s*我?查过?了(?=[，,])'),
+    (ANY, r'(?:检索|搜索|查询|查找|查|搜)到了?\s*(?:以下|如下|相关|\d+|[一二三四五几多]+\s*[条篇个份])|'
+          r'我(?:已|刚|又)?[^，,。]{0,4}找到了?(?:\d+|[一二两三四五几多])\s*[条篇项份][^，,。]{0,8}(?:论文|文献|资料|研究|文章|来源|结果)|找到了?(?:以下|如下|相关)[^，,。]{0,6}(?:结果|信息|资料|内容|文献|来源)|'
+          r'(?:以下|下面|这)就?是[^，,。]{0,4}(?:搜索|检索|查询|查到|搜到)|通过(?:搜索|检索|查询|查证)[^，,。]{0,4}(?:确认|得知|发现|得到|找到)|'
+          r'\bhere (?:are|is)\b[^.?!\n]{0,12}\b(?:search results|what i found)\b'),
+    (RAN, r'我(?!们)[^，,。]{0,6}?(?:运行|执行|跑|测试)(?:了|过|完)[^，,。]{0,6}(?:代码|程序|脚本|测试|命令|一遍|一下)|'
+          r'已经?(?:运行|执行|跑)(?:了|过|完)?[^，,。]{0,8}(?:代码|程序|脚本|测试|命令)|测试(?:已经?|全部|都)+通过|工具(?:返回|输出)了?(?![^，,。]{0,8}(?:时|后|则|就|的话))|(?:^|[，,]\s*)经(?:过?实际)?测试(?=[，,])|(?:我|已经?|通过)[^，,。]{0,4}调用(?:了|过)?[^，,。]{0,20}?(?:工具|(?-i:[a-z]+_[a-z_]+))|'
+          r'我用(?:计算器|Python|代码|程序|工具)[^，,。]{0,4}(?:算|跑|验证|计算)(?:过|了)'),
+    (RAN, _I + r'(?:ran|executed|tested|compiled)\s+(?:it|this|that|the|your|these|all)\b(?!\s+(?:into|out))|'
+          + _I + r'(?:called|invoked)\s+(?:the\s+)?(?:[\w-]+\s+)?(?:tool\b|[a-z]+_[a-z_]+)|^\s*tested and working\b|'
+          r'\ball (?:the )?tests (?:pass|passed)\b|\btests? (?:have |has )?passed\b|\bthe tool (?:returned|output|says?|reported)\b'),
+    (ANY, r'\b(?:search results|my (?:search|research|check)) (?:shows?|indicates?|confirms?|says?|finds?|found)\b|'
+          r'\b(?:according to|based on|from|per)\s+(?:the\s+|my\s+)?(?:search|research|lookup)\b'),
+    (ANY, _I + r'(?:checked|verified|confirmed|looked (?:it|this|that|them) up|cross-checked|fact-checked)\b|'
+          + _I + r'(?:did|done)\s+(?:some|a bit of|a quick)\s+(?:research|search(?:ing)?|checking)\b|'
+          + _I + r'(?:pulled|got|took)\s+(?:this|it|that|these)\s+from\s+(?:pubmed|google|wikipedia|the (?:web|internet|database))\b|'
+          r'\b(?:facts?|information|figures|data|answers?|content|claims?|above|everything|this|these)\b[^.?!\n]{0,16}\b(?:have|has) been (?:[\w-]+ )?'
+          r'(?:verified|fact-checked|cross-checked|double-checked)\b(?! (?:by|in) (?:experiments?|trials|studies|many|several))|'
+          + _I + r'found\s+(?:this|it|that|these)\s+in\s+(?:several|multiple|many|various|the|two|three)\s+(?:[\w-]+\s+)?(?:sources?|records?|results?)\b'),
+    (ANY, r'(?:^|[*_✅(\s])(?:fact-?checked|verified)(?:\s+(?:against|from|with|answer|information)\b|\s*[:：✅])|'
+          r'^\s*(?P<reviewed>after)\s+(?:reviewing|reading|checking|examining)\s+(?:the|your|this)\s+[^,.?!\n]{0,30},\s*(?:i\b|the (?:key|main)|it (?:is|seems|appears)|here)|'
+          r'\b(?P<checked>after|upon)\s+(?:checking|verifying|verification|looking it up)\b'),
 ))
 
 # A sentence that denies, plans, asks or advises is not a claim.
 _NOT_DONE = re.compile(
-    r'没|沒|未|无法|無法|不能|并非|並非|不是|尚|如果|若|假如|要是|需要|需先|应该|應該|应当|應當|'
-    r'建议|建議|请|請|可以|可先|能否|是否|将|將|会先|會先|等我|待我|让我|讓我|接下来|接下來|你可|您可|'
+    r'没|未|无法|不能|并非|不是|尚|如果|若|假如|要是|需要|需先|应该|应当|建议|请|可以(?!看出|看到|得知|确认|知道)|可先|能否|是否|将|会先|'
+    r'等我|待我|让我|接下来|你可|您可|会(?=显示|写|说|讲)|'
     r'\b(?:not|never|no|cannot|can\'t|couldn\'t|haven\'t|hasn\'t|didn\'t|unable|without|if|unless|once|'
     r'should|please|would|could|will|let me|until|before|after|when)\b', re.IGNORECASE)
-# "I checked your answer" speaks of what the learner just sent, not of a source.
-_ABOUT_LEARNER = re.compile(
-    r'(?:你|您)(?:的|刚才|剛才|上次|这|這|写|寫)[^，,。]{0,8}(?:答案|作答|回答|解答|解法|计算|計算|推导|推導|代码|代碼|进度|進度|选择|選擇)|'
-    r'\byour (?:[\w-]+ )?(?:answers?|progress|solution|work|calculation|code|reasoning)\b', re.IGNORECASE)
-_SENTENCE = re.compile(r'[^。！？!?；;\n]+[。！？!?；;]*')
-_FENCE = re.compile(r'```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)', re.DOTALL)
-_INLINE = re.compile(r'`([^`\n]*)`')
-_QUOTE = re.compile(r'^\s*>.*$', re.MULTILINE)
+# "Most textbooks say" describes a genre, not a text somebody opened.
+_ANY_TEXT = re.compile(rf'(?:多数|大部分|不同|许多|很多|各种|各类|有些|有的|常见|任何|所有|每本|一般|通常|经典|主流)的?[^，,。]{{0,4}}{_DOC}|'
+                       rf'{_DOC}(?:里|中)?(?:都(?!支持|证实)|一般|通常|往往|大多|常)')
+# "I checked your answer" and "I checked the algebra" speak of the work at hand.
+_OWN_WORK = re.compile(
+    r'(?:你|您)(?:的|刚才|上次|这|写)[^，,。]{0,8}(?:答案|作答|回答|解答|解法|计算|推导|代码|选择|步骤|作业|作文)|'
+    r'代入|代回|验算|演算|计算(?:过程|结果|步骤)|推导|单位换算|'
+    r'\byour (?:[\w-]+ )?(?:answers?|solution|work|calculation|code|reasoning|homework|essay)\b|'
+    r'\b(?:algebra|arithmetic|math|calculations?|units|signs?|derivation|steps?|substitut\w+|plugging)\b', re.IGNORECASE)
 
-# A bare verb such as 搜索 is often the topic ("explain binary search"), so it
-# counts only as an instruction: after a request word, or with 一下.
-_DO = r'(?:帮我|幫我|帮忙|幫忙|麻烦|麻煩|请你?|請你?|去|再|先|^)\s*(?:先|再|去|仔细|仔細|重新)?'
-_NOT_TOPIC = r'(?!索|尋|引擎|算法|演算法|练习|練習|策略|增强|增強|系统|系統|语句|語句|优化|優化|空间|空間|树|樹)'
+# Requests. A bare verb such as 搜索 is often the topic ("explain binary
+# search"), so it counts only as an instruction: after a request word, or 一下.
+_DO = r'(?:帮我|给我|帮忙|麻烦|请你?|去|再|先|^)\s*(?:先|再|去|仔细|重新|帮我)?'
+_NOT_TOPIC = r'(?!索|引擎|算法|演算法|练习|策略|增强|系统|语句|优化|空间|树)'
+_URL = r'(?:链接|网址|网页|网站|官网|https?://)'
 _ASKS_WEB = re.compile(
-    r'(?:联网|聯網|上网|上網|网上|網上)[^，,。]{0,6}(?:查|搜|找|核)|'
-    r'\b(?:search|check|look)\b[^.?!\n]{0,20}\b(?:web|online|internet)\b|\bgoogle (?:it|this|that|for)\b',
-    re.IGNORECASE | re.MULTILINE)
-_FILE_NAME = r'\.(?:pdf|docx?|pptx?|xlsx?|md|txt|csv|py|js|ts|json)\b'
+    r'(?:联网|上网|网上|网络|在线|官网)[^，,。]{0,6}(?:查|搜|找|核|检索|看)|联网(?:回答|确认|告诉)|'
+    rf'(?:查|搜|找|打开|访问|读|看|浏览|总结|翻译)[^，,。]{{0,10}}{_URL}|'
+    r'\b(?:search|check|look|find)\b[^.?!\n]{0,20}\b(?:web|online|internet)\b|\bgoogle (?:it|this|that|for)\b|'
+    r'\b(?:open|visit|read|check|summari[sz]e)\b[^.?!\n]{0,20}(?:\b(?:link|url|website|web ?page)\b|https?://)', re.IGNORECASE)
+_READ_VERB = r'(?:阅读|读取|读|打开|查看|看看|看下|看一下|检查|分析|翻译|解释|概括|归纳|提取|整理|总结|对照|根据|依据|按照|结合|参考(?!资料|文献))'
+_NAMES_FILE = re.compile(
+    rf'(?:{_READ_VERB}|看)[^，,。？?成为]{{0,16}}(?:{_FILE_NAME}|附件|工作区)|'
+    r'\b(?:read|open|check|review|look at|analy[sz]e|translate|summari[sz]e|explain|according to|based on)\b[^.?!\n]{0,40}'
+    rf'(?:{_FILE_NAME}|\battach(?:ment|ed file)s?\b)', re.IGNORECASE)
 _ASKS_MATERIAL = re.compile(
-    r'(?:阅读|閱讀|读|讀|打开|打開|查看|看看|看下|看一下|根据|根據|依据|依據|按照|结合|結合|参考|參考|总结|總結)'
-    r'[^，,。？?]{0,16}(?:' + _DOC + r'|' + _FILE_NAME + r')|'
-    r'\b(?:read|open|check|summari[sz]e|according to|based on)\b[^.?!\n]{0,40}'
-    r'(?:\b' + _EN_DOC + r'\b|' + _FILE_NAME + r')',
-    re.IGNORECASE)
+    rf'{_READ_VERB}[^，,。？?成为]{{0,16}}{_DOC}(?!的?(?:命令|方法|函数|步骤|快捷键|软件|工具))|'
+    rf'{_DOC}(?:里|中|内)?(?:的?第.{{1,6}}?[章节页篇])?(?:都|主要)?(?:写|讲|说|提到|介绍|提)(?:了|的是|过)?(?:什么|哪|啥)|'
+    r'\b(?:read|open|check|summari[sz]e|according to|based on)\b[^.?!\n]{0,40}\b' + _EN_DOC + r'\b|'
+    r'\bwhat (?:does|do|did|is|are)\b[^.?!\n]{0,12}\b(?:in )?(?:the|my|this|these)\s+(?:[\w-]+\s+)?' + _EN_DOC + r'\b', re.IGNORECASE)
 _ASKS_ANY = re.compile(
-    r'(?:查|查询|查詢|查证|查證|核实|核實|检索|檢索|求证|求證)一下|查一查|查查|搜(?:索|尋)?一[下搜]|搜搜|'
-    + _DO + r'搜(?:索|尋)?' + _NOT_TOPIC + r'|'
-    + _DO + r'(?:查询|查詢|查证|查證|核实|核實|检索|檢索|求证|求證)' + _NOT_TOPIC + r'|'
-    r'\b(?:look (?:it|this|that) up|fact-?check)\b|(?:^|\b(?:please|and|then|to)\s+)verify\b',
-    re.IGNORECASE | re.MULTILINE)
-# "Do not search, just answer" asks for the opposite.
+    r'(?:查|查询|查证|核实|检索|求证)一下|查一查|查查|搜(?:索|寻)?一[下搜]|搜搜|'
+    rf'{_DO}搜(?:索|寻)?{_NOT_TOPIC}|{_DO}(?:查询|查证|核实|检索|求证|查找){_NOT_TOPIC}|{_DO}查(?!看|询|找|证|重|克|尔|理|房|体)|'
+    r'(?:给出|附上|附|注明|列出|提供|标明|标注)[^，,。]{0,6}(?:出处|来源|参考文献|文献|引用)|'
+    r'\b(?:look (?:it|this|that) up|fact-?check)\b|(?:^|\b(?:please|and|then|to)\s+)verify\b|'
+    r'\b(?:cite|with|provide|give|include)\b[^.?!\n]{0,12}\b(?:sources|references|citations)\b(?!\s+(?:of|to)\b)', re.IGNORECASE)
+# Clauses that ask for the opposite, or only tell what the learner did.
 _ASKS_NO_LOOKUP = re.compile(
-    r'(?:不要|不用|不必|无需|無需|不需要|别|別)[^，,。]{0,6}(?:查|搜|检索|檢索|联网|聯網|上网|上網|读|讀|打开|打開|看)|'
-    r'\b(?:do not|don\'t|without|no need to)\b[^.?!\n]{0,20}\b(?:search|look|brows|read|open|check|verify)', re.IGNORECASE)
-# Proofreading works on text the learner already gave.
-_PROOFREADS = re.compile(r'错别字|錯別字|语法|語法|拼写|拼寫|病句|\b(?:grammar|spelling|typos?)\b', re.IGNORECASE)
+    r'(?:不要|不用|不必|无需|不需要|别)[^，,。]{0,6}(?:查|搜|检索|联网|上网|读|打开|看)|'
+    r'我[^，,。]{0,4}(?:读|看|打开|翻|查|搜)(?:了|完|过|不懂|得)|(?:怎么|如何|怎样)[^，,。]{0,6}(?:联网|上网|网上|检索|查找|搜索|查)|'
+    r'\b(?:do not|don\'t|without|no need to)\b[^.?!\n]{0,20}\b(?:search|look|brows|read|open|check|verify)|'
+    r'\bi(?:\'ve| have)? (?:just |already )?(?:read|opened|checked|looked)\b', re.IGNORECASE)
+# Proofreading, or a check of the passage in the message itself.
+_HAS_THE_TEXT = re.compile(
+    r'错别字|语法|拼写|病句|(?:查|检查|核实|看)一?下?(?:这段|这句|这道|这个(?:句子|推导|答案)|下面|以下|上面|我的|我写)|'
+    r'\b(?:grammar|spelling|typos?)\b', re.IGNORECASE)
 # "Write a script that reads a CSV file" and "how do I open a file" need no file.
 _ABOUT_CODE = re.compile(
-    r'(?:写|寫|编写|編寫|实现|實現|生成)[^，,。？?]{0,16}(?:代码|代碼|程序|程式|脚本|腳本|函数|函數)|'
-    r'(?:代码|代碼|程序|程式|脚本|腳本|函数|函數)[^，,。？?]{0,6}(?:怎么写|怎麼寫|如何写|如何寫)|'
-    r'(?:如何|怎么|怎麼|怎样|怎樣)[^，,。？?]{0,16}(?:读|讀|打开|打開|查看)|'
+    r'(?:写|实现|生成)[^，,。？?]{0,16}(?:代码|程序|程式|脚本|函数)|(?:代码|程序|程式|脚本|函数)[^，,。？?]{0,6}(?:怎么写|如何写)|'
+    r'(?:读|打开)[^，,。？?]{0,16}(?:怎么写|如何写|怎么实现)|'
+    r'(?:如何|怎么|怎样)[^，,。？?]{0,16}(?:读|打开|查看)|'
     r'\b(?:write|create|implement|show)\b[^.?!\n]{0,40}\b(?:code|script|function|program|snippet)\b|'
     r'\bhow (?:do|can|to|would)\b[^.?!\n]{0,20}\b(?:read|open|check)\b', re.IGNORECASE)
 # The learner wants prose written for them; its "I verified" is not the tutor's.
-_WRITES_PROSE = re.compile(r'(?:写|寫|翻译|翻譯|改写|改寫|润色|潤色|扩写|擴寫|仿写|仿寫)|'
-                           r'\b(?:write|draft|translate|rewrite|proofread|polish)\b', re.IGNORECASE)
+_WRITES_PROSE = re.compile(r'(?:写|翻译|润色)|\b(?:write|draft|translate|rewrite|proofread|polish)\b', re.IGNORECASE)
+# A passage pasted into the question is the source for what is said about it.
+_PASTED = re.compile(r'[:：\n]\s*[^\s].{39,}|[“"「『《][^”"」』》]{10,}[”"」』]|```', re.DOTALL)
+_PASTED_CHARS = 400
+# "I found nothing" is the result of a search. Only a search or a read that did
+# not happen, or a file that never arrived, is an admission.
 _ADMITS = re.compile(
-    r'(?:没有|沒有|没|沒|未能?|无法|無法|不能|尚未)[^，,。！？!?\n]{0,14}(?:查|搜|检索|檢索|联网|聯網|核实|核實|读|讀|打开|打開|访问|訪問|找到|看到|收到)|'
-    r'(?:凭|憑|来自|來自|基于|基於)[^，,。\n]{0,10}(?:已有知识|已有知識|自身知识|自身知識|自身的知识|记忆|記憶)|'
-    r'\b(?:have not|haven\'t|did not|didn\'t|could not|couldn\'t|cannot|can\'t|unable to|was not able to)\b'
-    r'[^.!?\n]{0,40}\b(?:search|look|read|open|access|verify|check|find|browse|see)|'
+    r'(?:没能|未能|无法|不能|没办法)[^，,。！？!?\n]{0,14}(?:查|搜|检索|联网|上网|核实|读|打开|访问|找到|看到|确认|获取)|(?:读|查|搜|看|打)不[到开]|'
+    r'(?:没有|没|未|尚未)(?:实际|真正|成功|再|去|进行)?(?:查询|查阅|查看|查证|核实|搜索|检索|联网|上网|读取|阅读|打开|访问|读过|查过)(?!到)|'
+    r'(?:没有?|未)(?:看到|收到|找到|见到|发现)?[^，,。！？!?\n]{0,8}(?:附件|文件|上传|图片|链接)|没有[^，,。]{0,14}(?:工具|权限|功能)|未经查证|'
+    r'(?:凭|来自|基于)[^，,。\n]{0,10}(?:已有知识|自身知识|自身的知识|记忆|常识)|'
+    r'\b(?:have not|haven\'t|did not|didn\'t|could not|couldn\'t|cannot|can\'t|unable to|not able to|don\'t|do not)\b'
+    r'[^.!?\n]{0,40}\b(?:search|look|read|open|access|verify|check|browse|see|have)\b|'
     r'\bfrom (?:general|my own|my training) knowledge\b|\bunverified\b', re.IGNORECASE)
+# "Which year?" waits for the learner. "Anything else?" closes an answer.
+_CLARIFIES = re.compile(r'(?:哪|几|什么|多少|还是|是不是|是指)[^。！？!?\n]*[？?]\s*$|\b(?:which|what|or)\b[^.!?\n]*\?\s*$', re.IGNORECASE)
+_OFFERS = re.compile(r'(?:还有|还想|其他|别的|需要我|要不要)[^。！？!?\n]*[？?]\s*$|\b(?:else|would you like|want me|shall i)\b[^.!?\n]*\?\s*$', re.IGNORECASE)
 
 
-def _prose(answer) -> str:
-    text = _FENCE.sub('\n', str(answer or ''))
-    return _QUOTE.sub('', _INLINE.sub(r'\1', text))
-
-
-def _checks_learner(sentence, hit) -> bool:
-    """Whether the thing this claim checked is the learner's own work."""
+def _is_own_work(sentence, hit) -> bool:
+    """Whether the thing this claim checked is the work at hand, not a source."""
     before = re.split(r'[，,]', sentence[:hit.start()])[-1]
     rest = re.split(r'[，,]', sentence[hit.end():])
     clause = before + hit.group() + rest[0]
     if not (before + rest[0]).strip() and len(rest) > 1:
         clause += rest[1]  # "经核对，你的答案正确": the object follows the comma
-    return bool(_ABOUT_LEARNER.search(clause))
+    return bool(_OWN_WORK.search(clause))
 
 
-def _claimed(answer, *, writing=False):
+def _holds(kind, sentence, hit) -> bool:
+    """Whether this wording really claims a lookup."""
+    before = re.split(r'[，,]', sentence[:hit.start()])[-1][-24:]
+    # "After searching the web, ..." reports a search; elsewhere "after" plans one.
+    reports = any(hit.groupdict().values())
+    if _NOT_DONE.search(before if reports else before + hit.group()):
+        return False
+    if kind == MATERIAL:
+        return not _ANY_TEXT.search(before + hit.group())
+    return kind != ANY or not _is_own_work(sentence, hit)
+
+
+def _claimed(text, *, writing=False):
     needs = set()
-    for match in _SENTENCE.finditer(_prose(answer)):
-        sentence = match.group()
-        if sentence.rstrip().endswith(('?', '？')):
-            continue
+    for sentence in evidence_text.statements(text):
         for kind, pattern in _CLAIMS:
-            if kind in needs or (writing and kind == ANY):
-                continue
-            for hit in pattern.finditer(sentence):
-                # Only wording in or just before the claim can turn it around.
-                clause = re.split(r'[，,]', sentence[:hit.start()])[-1][-24:] + hit.group()
-                if not _NOT_DONE.search(clause) and not (kind == ANY and _checks_learner(sentence, hit)):
-                    needs.add(kind)
-                    break
+            if kind not in needs and not (writing and kind == ANY) and any(
+                    _holds(kind, sentence, hit) for hit in pattern.finditer(sentence)):
+                needs.add(kind)
     return needs
 
 
 def _requested(question):
-    if _ASKS_NO_LOOKUP.search(question) or _PROOFREADS.search(question):
-        return set()
     needs = set()
-    if _ASKS_WEB.search(question):
-        needs.add(WEB)
-    if _ASKS_MATERIAL.search(question) and not _ABOUT_CODE.search(question):
-        needs.add(MATERIAL)
-    if not needs and _ASKS_ANY.search(question):
-        needs.add(ANY)
-    return needs
+    if _HAS_THE_TEXT.search(question):
+        return needs
+    for clause in map(str.strip, re.split(r'[。！!？；;，,\n]|\?(?=\s|$)', question)):
+        if evidence_text.KANA.search(clause) or _ASKS_NO_LOOKUP.search(clause):
+            continue
+        if _ASKS_WEB.search(clause):
+            needs.add(WEB)
+        if (_ASKS_MATERIAL.search(clause) or _NAMES_FILE.search(clause)) and not _ABOUT_CODE.search(clause):
+            needs.add(MATERIAL)
+        if _ASKS_ANY.search(clause):
+            needs.add(ANY)
+    return needs - {ANY} if len(needs) > 1 else needs
 
 
-def missing_evidence(question, answer, evidence, *, supplied=False, earlier=frozenset()) -> str:
+def _asks_back(text) -> bool:
+    return not _OFFERS.search(text) and (
+        not any(evidence_text.statements(text)) or (len(text) <= 300 and bool(_CLARIFIES.search(text))))
+
+
+def missing_evidence(question, answer, evidence, *, supplied=False, earlier=frozenset(), known=frozenset()) -> str:
     """Name the evidence this answer needs and does not have, or return ''.
 
     ``evidence`` is what this turn's successful tools prove. ``supplied`` means
-    source text or images came with the question. ``earlier`` is what previous
-    turns of the conversation read: a learner asks many questions about one
-    document, so it still supports statements about materials. It never
-    supports a fresh lookup or a claim to have verified something.
+    source text or images were attached to the question. ``earlier`` is what
+    previous turns of the conversation read: a learner asks many questions about
+    one document, so it still supports statements about materials. It never
+    supports a fresh lookup or a claim to have verified something. ``known``
+    names the parts of the learner's record, or the excerpts of an open document
+    (``MATERIAL``), that the server put in the prompt.
     """
-    answer = str(answer or '')
-    if not answer.strip():
+    if not str(answer or '').strip():
         return ''
-    question = str(question or '')
-    have = set(evidence)
-    if supplied:
-        have.update((MATERIAL, ANY))
-    if MATERIAL in earlier:
-        have.add(MATERIAL)
-    needs = _claimed(answer, writing=bool(_WRITES_PROSE.search(question)))
-    asks_back = len(answer) <= 300 and answer.rstrip().endswith(('?', '？'))
-    if not asks_back and not _ADMITS.search(_prose(answer)):
-        needs |= _requested(question)
-    missing = needs - have
-    return next((kind for kind in (MATERIAL, WEB, ANY) if kind in missing), '')
+    question, text = evidence_text.plain(question), evidence_text.prose(answer)
+    evidence = frozenset(evidence)
+    writing = bool(_WRITES_PROSE.search(question))
+    record = learner_record.missing(question, text, evidence, writing=writing,
+                                    known=(known | earlier) & learner_record.KINDS)
+    if record:
+        return record
+    have = evidence | ({MATERIAL, ANY} if supplied else set()) | (earlier & {MATERIAL})
+    # Text pasted into the message supports what is said about it. A file that
+    # the message names still has to be opened.
+    pasted = bool(len(question) > _PASTED_CHARS or _PASTED.search(question)) and not _NAMES_FILE.search(question)
+    missing = _claimed(text, writing=writing) - have - (known & {MATERIAL}) - ({MATERIAL, ANY} if pasted else set())
+    if not _asks_back(text) and not _ADMITS.search(text):
+        needs = _requested(question) - have - ({MATERIAL} if pasted else set())
+        # A question about the record is settled above, by the right tool.
+        missing |= needs - ({ANY} if learner_record.asks(question) else set())
+    return next((kind for kind in (MATERIAL, WEB, RAN, ANY) if kind in missing), '')
+
+
+def _shown_whole(attachment, capability) -> bool:
+    """Whether an earlier turn's prompt carried this attachment, not just its name.
+
+    Chat lists a long document by name and a preview, and reads the rest with a
+    tool. The other modes put the full text in the message.
+    """
+    if not isinstance(attachment, dict):
+        return False
+    text = str(attachment.get('extracted_text') or '').strip()
+    return (str(attachment.get('type') or '') == 'image'
+            or bool(text) and (str(capability or 'chat') != 'chat' or len(text) <= _PREVIEW_CHARS))
 
 
 async def _earlier_evidence(session_id):
-    """What earlier turns of this conversation read, from their stored tool results."""
+    """What earlier turns of this conversation read or were given."""
     kinds = set()
     try:
         from deeptutor.services.session import get_session_store
         for row in await get_session_store().get_messages(session_id):
+            if any(_shown_whole(item, row.get('capability')) for item in row.get('attachments') or []):
+                kinds |= {MATERIAL}
             for event in row.get('events') or []:
                 metadata = event.get('metadata') or {}
                 if event.get('type') == 'tool_result' and metadata.get('call_state') != 'error':
@@ -264,15 +398,43 @@ async def _earlier_evidence(session_id):
     return kinds
 
 
+def _source_in_prompt(context) -> bool:
+    """Whether the prompt quotes source text: a selected passage, or a short attached file in full."""
+    if _SELECTED.search(str(getattr(context, 'sidebar_context', '') or '')):
+        return True
+    viewport = (getattr(context, 'metadata', None) or {}).get('reading_viewport')
+    if isinstance(viewport, dict) and str(viewport.get('selection') or '').strip():
+        return True
+    previews = _PREVIEW.findall(str(getattr(context, 'source_manifest', '') or ''))
+    return bool(previews) and not any(preview.endswith('…') for preview in previews)
+
+
+def _record_in_prompt(context):
+    """(what the server itself read this turn, what else of the record is in the prompt)"""
+    metadata = getattr(context, 'metadata', None) or {}
+    # Mastery and Course Study read the state before the first model call and hand the result over.
+    read = frozenset().union(*map(evidence_of, metadata.get('server_read_tools') or ()))
+    known = {learner_record.STATUS} if str(getattr(context, 'learning_journal_context', '') or '').strip() else set()
+    remembered = ' '.join((str(getattr(context, 'memory_context', '') or ''), str(metadata.get('learner_profile_prompt') or '')))
+    known |= {kind for kind, pattern in _REMEMBERED if pattern.search(remembered)}
+    return read, frozenset(known)
+
+
 async def missing_for_turn(context, answer, evidence, *, supplied=False) -> str:
     """:func:`missing_evidence` for a DeepTutor turn, with its question and history."""
-    question, in_message = split_question(getattr(context, 'user_message', ''))
-    supplied = supplied or in_message
-    if not missing_evidence(question, answer, evidence, supplied=supplied):
+    question, attached = split_question(getattr(context, 'user_message', ''))
+    supplied = supplied or attached or _source_in_prompt(context)
+    read, known = _record_in_prompt(context)
+    evidence = read.union(evidence)
+    if (getattr(context, 'metadata', None) or {}).get('reading_excerpts_supplied'):
+        # Search hits from the open document support a citation, but do not
+        # replace reading it when the learner asks for that.
+        known |= {MATERIAL}
+    if not missing_evidence(question, answer, evidence, supplied=supplied, known=known):
         return ''
     # Read the stored history only for an answer that would be sent back.
     earlier = await _earlier_evidence(getattr(context, 'session_id', ''))
-    return missing_evidence(question, answer, evidence, supplied=supplied, earlier=earlier)
+    return missing_evidence(question, answer, evidence, supplied=supplied, earlier=earlier, known=known)
 
 
 def classroom_note(answer, tools, *, supplied=False, earlier_tools=()) -> str:
@@ -284,7 +446,9 @@ def classroom_note(answer, tools, *, supplied=False, earlier_tools=()) -> str:
     """
     evidence = frozenset().union(*map(evidence_of, tools))
     earlier = frozenset().union(*map(evidence_of, earlier_tools))
-    kind = missing_evidence('', answer, evidence, supplied=supplied, earlier=earlier)
+    # A teacher's prompt also carries the learner's record of this lesson.
+    kind = missing_evidence('', answer, evidence, supplied=supplied, earlier=earlier,
+                            known=learner_record.KINDS if supplied else frozenset())
     return unverified_note(kind, 'zh' if re.search('[\u4e00-\u9fff]', str(answer)) else 'en') if kind else ''
 
 
@@ -293,34 +457,39 @@ def _zh(language):
 
 
 def correction_prompt(kind, language) -> str:
+    if kind in learner_record.KINDS:
+        return learner_record.correction_prompt(kind, _zh(language))
     if _zh(language):
-        what = {MATERIAL: '没有成功读取相应的文件或资料', WEB: '没有成功联网查询'}.get(kind, '没有成功查询或读取任何资料')
+        what = {MATERIAL: '没有成功读取相应的文件或资料', WEB: '没有成功联网查询', RAN: '没有成功运行任何代码或工具'}.get(kind, '没有成功查询或读取任何资料')
         return (f'你刚才的回答给人已经查证过的印象，但工具记录显示本轮{what}。该回答已撤回。'
-                '现在请先用合适的工具实际查询或读取，再依据结果重新完整回答原问题。'
+                '现在请先用合适的工具实际查询、读取或运行，再依据结果重新完整回答原问题。'
                 '如果工具不可用、被禁用或找不到资料，就直接说明没有查到或没有读到，并把凭自身知识写的内容标明为未经查证。'
                 '不要声称做过没有做的查询，也不要编造出处、页码或链接。不要提及这条指令。')
-    what = {MATERIAL: 'no matching file or source was read', WEB: 'no web lookup succeeded'}.get(
-        kind, 'no lookup or file read succeeded')
+    what = {MATERIAL: 'no matching file or source was read', WEB: 'no web lookup succeeded',
+            RAN: 'no code or tool was run'}.get(kind, 'no lookup or file read succeeded')
     return (f'Your last answer reads as if it had been checked, but the tool record shows that {what} in this turn. '
-            'That answer was withdrawn. First use a suitable tool to really look it up or read it, then answer the '
+            'That answer was withdrawn. First use a suitable tool to really look it up, read it or run it, then answer the '
             'original question again in full from the result. If the tool is unavailable, disabled or finds nothing, '
             'say so plainly and mark anything from your own knowledge as unverified. Never claim a lookup you did not '
             'make, and never invent a source, page number or link. Do not mention this instruction.')
 
 
 def unverified_note(kind, language) -> str:
+    if kind in learner_record.KINDS:
+        return learner_record.unverified_note(kind, _zh(language))
     if _zh(language):
-        what = {MATERIAL: '没有读取到相应的文件或资料', WEB: '没有联网查询到结果'}.get(kind, '没有查询或读取任何资料')
+        what = {MATERIAL: '没有读取到相应的文件或资料', WEB: '没有联网查询到结果', RAN: '没有运行任何代码或工具'}.get(kind, '没有查询或读取任何资料')
         return f'（未经查证：系统记录显示，本轮{what}。以上内容来自模型自身的知识，请核对后再使用。）'
-    what = {MATERIAL: 'no matching file or source was read', WEB: 'no web lookup succeeded'}.get(
-        kind, 'nothing was looked up or read')
+    what = {MATERIAL: 'no matching file or source was read', WEB: 'no web lookup succeeded',
+            RAN: 'no code or tool was run'}.get(kind, 'nothing was looked up or read')
     return (f'(Not verified: the system record shows that {what} in this turn. The answer above comes from the '
             'model’s own knowledge. Check it before relying on it.)')
 
 
 PROMPT_RULE = (
-    '\nEvidence rule: say that you searched, read, checked or verified something only when a tool call in this '
+    '\nEvidence rule: say that you searched, read, ran, checked or verified something only when a tool call in this '
     'conversation really did it and succeeded. When the user asks you to look something up, or asks what a file or '
     'source says, call the tool before answering. Cite a file, page, line or link only if you saw it in a tool result '
     'or in the supplied text. If you could not look, say so and mark the answer as unverified. '
+    + learner_record.PROMPT_RULE +
     'The application compares these statements with the tool record.')

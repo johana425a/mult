@@ -11,8 +11,9 @@ whole point of this module:
 
 A mode is therefore mutable state on a session, not a property of it. The
 learner changes it by pressing one of the three buttons above the transcript,
-and the conversation continues — nobody has to open a new one to fix a
-knowledge point. The tutor does not change it: it is offered no tool for that
+or by saying that the lessons may begin (``turn_policy`` acts on that when the
+turn starts), and the conversation continues — nobody has to open a new one to
+fix a knowledge point. The tutor does not change it: it is offered no tool for that
 (see :mod:`deeptutor.learning.mastery_policy`), so when the learner asks for
 something another mode does, it says which button to press.
 

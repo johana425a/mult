@@ -2719,6 +2719,10 @@ def _next_gate_error(progress: LearningProgress, kp_id: str, mode: str = "") -> 
         and next_kp is not None
         and target.id != next_kp.knowledge_point_id
         and not is_mastered(progress, target)
+        # A reopened objective whose review is due comes before the sequence,
+        # and then the step itself names it.
+        and target.id
+        != next_step(progress.model_copy(update={"pending_question": None})).knowledge_point_id
     ):
         return (
             f"Objective {target.name!r} is not next; the path gate requires "

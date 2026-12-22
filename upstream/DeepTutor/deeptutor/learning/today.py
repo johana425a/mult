@@ -26,7 +26,6 @@ _MISTAKE_RESULTS = ("incorrect", "partial")
 def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
     from deeptutor.learning import policy
     from deeptutor.learning.control_plane import next_step
-from deeptutor.learning.control_plane import next_step
 
     deferred = set(progress.deferred_objectives)
     name = policy.path_display_name(progress)

@@ -176,12 +176,13 @@ def objective_status(progress: LearningProgress, kp: KnowledgePoint) -> str:
 
 
 def due_reviews(progress: LearningProgress, *, now: float | None = None) -> list[ReviewTask]:
-    """Spaced-repetition tasks whose ``due_at`` has passed, highest forgetting
-    risk first. Pure read over ``progress.review_queue`` (built by the scheduler)."""
-    from deeptutor.learning.scheduler import review_sort_key
+    """Spaced-repetition tasks that are due (``SpacedRepetitionScheduler.is_due``),
+    highest forgetting risk first. Pure read over ``progress.review_queue``."""
+    from deeptutor.learning.scheduler import SpacedRepetitionScheduler, review_sort_key
 
     moment = time.time() if now is None else now
-    due = [task for task in progress.review_queue if task.due_at <= moment]
+    scheduler = SpacedRepetitionScheduler()
+    due = [task for task in progress.review_queue if scheduler.is_due(task, now=moment)]
     due.sort(key=lambda task: review_sort_key(task, now=moment))
     return due
 

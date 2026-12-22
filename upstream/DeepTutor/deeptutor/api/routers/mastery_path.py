@@ -374,7 +374,7 @@ def _review_queue(progress, *, now: float | None = None) -> list[dict]:
             "knowledge_type": task.knowledge_type.value,
             "due_at": task.due_at,
             "priority": task.priority,
-            "due": task.due_at <= moment,
+            "due": scheduler.is_due(task, now=moment),
             "forgetting_risk": round(task.forgetting_risk, 3),
             "reason": task.reason,
             "evidence_source": task.evidence_source,
@@ -1139,7 +1139,10 @@ async def get_progress_board(book_id: str):
     progress = _read_projection(progress, now=moment)
     summary = learning_policy.map_summary(progress, now=moment)
 
-    due_by_kp = {task.knowledge_point_id: task.due_at for task in progress.review_queue}
+    next_review_at = {task.knowledge_point_id: task.due_at for task in progress.review_queue}
+    due_ids = {
+        task.knowledge_point_id for task in learning_policy.due_reviews(progress, now=moment)
+    }
     kp_by_id = {
         kp.id: kp
         for module in progress.modules
@@ -1167,14 +1170,14 @@ async def get_progress_board(book_id: str):
                 else "",
                 "current_step": (
                     "review_due"
-                    if due_by_kp.get(kp["id"])
+                    if kp["id"] in due_ids
                     else "review"
                     if kp["status"] == "mastered"
                     else "study"
                     if kp["status"] == "learning"
                     else "learn"
                 ),
-                "next_review_at": due_by_kp.get(kp["id"]),
+                "next_review_at": next_review_at.get(kp["id"]),
                 "position": {"column": module["order"], "row": index},
             }
             cards.append(card)

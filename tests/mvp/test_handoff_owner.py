@@ -29,7 +29,12 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
 )
 from deeptutor.services.session.context_builder import ContextBuilder  # noqa: E402
 from deeptutor.learning.models import LearningProgress  # noqa: E402
-from deeptutor.learning.models import KnowledgePoint, LearningModule, KnowledgeType  # noqa: E402
+from deeptutor.learning.models import (  # noqa: E402
+    KnowledgePoint,
+    KnowledgeType,
+    LearningModule,
+    ReviewTask,
+)
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES  # noqa: E402
 from deeptutor.tools.mastery_tool import MasteryPracticeTool as RegisteredPracticeTool  # noqa: E402
 from deeptutor.tools.builtin_specs import BUILTIN_TOOL_SPEC_BY_NAME  # noqa: E402
@@ -119,7 +124,11 @@ def main() -> int:
         modules=[module],
         mastery_levels={"kp1": 1.0, "kp2": 0.5},
         qualitative_mastery={"kp1": True},
-        review_queue=[{"knowledge_point_id": "kp1"}],
+        review_queue=[
+            ReviewTask.model_construct(
+                knowledge_point_id="kp1", due_at=1.0, priority=3, state=None, forgetting_risk=0.5
+            )
+        ],
         pending_question={"knowledge_point_id": "kp3"},
     )
     assert _learning_next(progress).knowledge_point_id == "kp2"

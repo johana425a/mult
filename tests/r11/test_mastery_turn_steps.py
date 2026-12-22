@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +29,7 @@ from test_mastery_evidence_rules import (  # noqa: E402
     MasteryCase,
 )
 
+from deeptutor.api.routers.mastery_path import get_progress_board  # noqa: E402
 from deeptutor.capabilities.mastery import tools as T  # noqa: E402
 from deeptutor.capabilities.mastery.guidance import next_action  # noqa: E402
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability  # noqa: E402
@@ -57,6 +59,9 @@ from deeptutor.learning.requests import (  # noqa: E402
     asks_to_go_on,
     asks_to_start_studying,
 )
+
+from deeptutor.learning.today import _path_items  # noqa: E402
+from deeptutor.services.mastery_hints import _load_position  # noqa: E402
 
 PROMPTS = ROOT / "upstream/DeepTutor/deeptutor/capabilities/mastery/prompts"
 PROMPT = "请用自己的话解释胆固醇如何调节细胞膜的流动性，并说明高温和低温下的不同作用。"
@@ -124,6 +129,20 @@ class TurnCase(MasteryCase):
             expected_answer="A",
         )
 
+    def due(self, *kp_ids, last_review_at):
+        """Let the reviews of these objectives have fallen due a minute ago."""
+        progress = self.progress
+        for state in [progress.repetition_states[kp_id] for kp_id in kp_ids] + [
+            task.state for task in progress.review_queue if task.knowledge_point_id in kp_ids
+        ]:
+            state.next_review_at = time.time() - 60
+            state.last_review_at = last_review_at
+        for task in progress.review_queue:
+            task.due_at = task.state.next_review_at
+        self.change(
+            repetition_states=progress.repetition_states, review_queue=progress.review_queue
+        )
+
     def unlimited_review(self):
         """Keep review open although this small path has reached its target."""
         patcher = patch(
@@ -148,6 +167,9 @@ class ModulesInOrder(TurnCase):
         self.assertEqual(self.policy().objective_id, "k0")
         self.assertEqual(next_step(self.progress).action, "chapter_test")
         self.assertEqual(next_step(self.progress).knowledge_point_id, "k0")
+        # The home page and the topic card say the same thing.
+        self.assertEqual(_path_items(self.progress, time.time())[1]["objective_id"], "k0")
+        self.assertIn("k0", _load_position(PATH))
         context = await self.turn("出题吧")
         # "later" is in the next module, which nobody has taught yet.
         self.assertFalse((await self.pose(context, "later")).success)
@@ -213,6 +235,68 @@ class ModulesInOrder(TurnCase):
         self.assertEqual(self.progress.diagnostic_state, "done")
         self.assertEqual(self.progress.micro_drill_queue, [])
         self.assertIn(self.policy().state_id, {"study_explain", "study_quiz"})
+
+
+class ReviewSittings(TurnCase):
+    """Two mastered facts under review; "later" has not been taught."""
+
+    async def asyncSetUp(self):
+        self.unlimited_review()
+        self.build(MEMORY, MEMORY)
+        await self.finish_module("k0", "k1")
+
+    async def test_what_is_due_comes_first_and_is_counted_down(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        state = build_state(self.progress, mode="review")
+        self.assertEqual((state.objective_id, state.summary["due_count"]), ("k1", 1))
+        self.assertNotIn("No review is due", next_action(state))
+        await self.answer(kp_id="k1", mode="review")
+        state = build_state(self.progress, mode="review")
+        self.assertEqual((state.objective_id, state.summary["due_count"]), ("k0", 0))
+        self.assertIn("No review is due", next_action(self.policy("review")))
+
+    async def test_an_answer_in_the_same_session_does_not_leave_it_due(self):
+        # Practised minutes before it fell due: the scheduler keeps the date.
+        self.due("k0", last_review_at=time.time() - 300)
+        self.service.open_next_module(PATH)
+        self.assertEqual(self.policy().objective_id, "k0")
+        await self.answer(kp_id="k0")
+        self.assertLess(self.progress.repetition_states["k0"].next_review_at, time.time())
+        self.assertEqual(self.policy().objective_id, "later", "the lessons go on")
+
+        self.due("k0", last_review_at=time.time() - 3 * 86400)
+        self.assertEqual(self.policy().objective_id, "k0", "it comes back once it counts")
+
+    async def test_a_reopened_objective_that_is_due_can_be_asked(self):
+        await self.answer(right=False, kp_id="k0", mode="review")
+        await self.answer(right=False, kp_id="k1", mode="review")
+        self.change(focus_objective_id="", focus_reason="")
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        context = await self.turn("出题吧")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "k1")
+        self.assertFalse((await self.pose(context, "later")).success)
+        result = await self.pose(context, "k1")
+        self.assertTrue(result.success, result.content)
+
+    async def test_the_board_calls_due_only_what_is_due(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        board = await get_progress_board(PATH)
+        steps = {card["id"]: card["current_step"] for card in board["cards"]}
+        self.assertEqual(steps, {"k0": "review", "k1": "review_due", "later": "learn"})
+
+    async def test_extra_practice_goes_round(self):
+        asked = []
+        for _ in range(4):
+            asked.append(build_state(self.progress, mode="review").objective_id)
+            await self.answer(kp_id=asked[-1], mode="review")
+        self.assertEqual(asked, ["k0", "k1", "k0", "k1"])
+
+    async def test_only_what_the_gate_calls_mastered_is_reviewed(self):
+        self.change(quiz_attempts=[], mastery_levels={"k0": 0.8, "k1": 1.0})
+        self.assertFalse(self.mastered("k0"))
+        for _ in range(3):
+            await self.answer(kp_id="k1", mode="review")
+        self.assertEqual(build_state(self.progress, mode="review").objective_id, "k1")
 
 
 class ToolsAndInstructionsAgree(TurnCase):
@@ -301,6 +385,34 @@ class TheTurnFollowsTheStep(TurnCase):
             context, T.MasteryExplainTool(), knowledge_point_id="k1", prompt=PROMPT
         )
         self.assertTrue(result.success, result.content)
+
+    async def test_a_mastered_concept_that_is_due_gets_one_question(self):
+        self.build(CONCEPT, MEMORY)
+        await self.explain_card()
+        await self.assess(True)
+        self.assertEqual(self.policy().objective_id, "k1")
+        self.due("k0", last_review_at=time.time() - 14 * 86400)
+        state = self.policy()
+        self.assertEqual((state.state_id, state.objective_id), ("study_quiz", "k0"))
+        await self.answer(kp_id="k0")
+        self.assertTrue(self.mastered("k0"))
+        self.assertEqual(self.policy().objective_id, "k1", "the lessons go on")
+
+    async def test_a_verdict_leaves_no_second_verdict_owed(self):
+        for passed in (True, False):
+            with self.subTest(passed=passed):
+                self.build(CONCEPT, MEMORY, CONCEPT)
+                self.change(qualitative_mastery={}, learning_evidence=[], control_state="")
+                await self.explain_card()
+                points = "" if passed else "低温 | wrong | 防止磷脂堆积"
+                await self.assess(passed, points=points)
+                self.assertNotEqual(self.progress.control_state, "assess")
+                # Past the drill or past "k1", the next concept is taught first.
+                self.change(micro_drill_queue=[])
+                self.service.defer_objective(PATH, "k1")
+                state = self.policy()
+                self.assertEqual(state.state_id, "study_explain")
+                self.assertEqual(state.objective_id, "k2" if passed else "k0")
 
     async def test_a_verdict_without_a_card_does_not_end_the_turn(self):
         for feedback, card in (("", False), ("低温的作用讲得很清楚。", True)):

@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from deeptutor.learning import policy as learning_policy
-from deeptutor.learning.models import LearningModule, LearningProgress
+from deeptutor.learning.models import LearningModule, LearningProgress, ReviewTask
 from deeptutor.learning.module_summary import build_module_summary
 
 STATE_ACTIONS: dict[str, tuple[str, ...]] = {
@@ -81,6 +81,9 @@ _OWED_STATES = frozenset({"wrong_reteach", "micro_drill", "study_restate", "asse
 
 #: Blocker on the summary of the last module: there is no next one to open.
 ROUTE_COMPLETE = "route-complete"
+
+#: Blocker on a review question nothing asked for: no review is due today.
+REVIEW_EARLY = "review-early"
 
 #: ``focus_reason`` of an objective pinned by "review this module".
 MODULE_REVIEW = "module-close-review"
@@ -196,6 +199,11 @@ def _current_module(progress: LearningProgress) -> LearningModule | None:
     )
 
 
+def _in_current_module(progress: LearningProgress, kp_id: str) -> bool:
+    module = _current_module(progress)
+    return module is not None and any(kp.id == kp_id for kp in module.knowledge_points)
+
+
 def _module_complete(progress: LearningProgress) -> bool:
     """Every objective of the current module has cleared its own gate.
 
@@ -269,9 +277,8 @@ def module_review_objective(progress: LearningProgress) -> str:
     """
     if str(getattr(progress, "focus_reason", "") or "") != MODULE_REVIEW:
         return ""
-    module = _current_module(progress)
     focus_id = str(getattr(progress, "focus_objective_id", "") or "")
-    if module is None or focus_id not in {kp.id for kp in module.knowledge_points}:
+    if not _in_current_module(progress, focus_id):
         return ""
     return focus_id if _module_complete(progress) else ""
 
@@ -307,11 +314,27 @@ def _summary_state(mode: str, blockers: list[str], summary: dict[str, Any]) -> C
     )
 
 
-def _mastery_threshold(progress: LearningProgress, kp_id: str) -> float:
-    for module in getattr(progress, "modules", []):
-        if any(kp.id == kp_id for kp in module.knowledge_points):
-            return float(getattr(module, "pass_threshold", 0.7) or 0.7)
-    return 0.7
+def _review_order(progress: LearningProgress) -> tuple[list[ReviewTask], int]:
+    """Mastered objectives in the order a review sitting asks them, and how many are due.
+
+    What is due comes first. A learner may also review early; then the
+    objective left alone the longest comes next, so the sitting goes round
+    instead of asking the one just answered again.
+    """
+
+    def reviewable(task: ReviewTask) -> bool:
+        kp, _, _ = learning_policy.find_knowledge_point(progress, task.knowledge_point_id)
+        return bool(task.state) and kp is not None and learning_policy.is_mastered(progress, kp)
+
+    due = [task for task in learning_policy.due_reviews(progress) if reviewable(task)]
+    waiting = {task.knowledge_point_id for task in due}
+    early = [
+        task
+        for task in (progress.review_queue or [])
+        if task.knowledge_point_id not in waiting and reviewable(task)
+    ]
+    early.sort(key=lambda task: task.state.last_review_at or 0.0)
+    return [*due, *early], len(due)
 
 
 def build_state(
@@ -342,7 +365,7 @@ def build_state(
         and _module_complete(progress)
         and not bool(getattr(progress, "chapter_test_passed", True))
         # A question left open by a review of another module does not test this one.
-        and (pending is None or pending.module_id == progress.current_module_id)
+        and (pending is None or _in_current_module(progress, pending.knowledge_point_id))
     ):
         kp_id = (
             pending.knowledge_point_id
@@ -483,22 +506,18 @@ def build_state(
             )
 
     if mode == "review":
-        levels = getattr(progress, "mastery_levels", {}) or {}
-        due = [
-            task
-            for task in (progress.review_queue or [])
-            if task.state
-            and float(levels.get(task.knowledge_point_id, 0.0) or 0.0)
-            >= _mastery_threshold(progress, task.knowledge_point_id)
-        ]
-        if due:
+        reviews, due_count = _review_order(progress)
+        if reviews:
+            objective_id = reviews[0].knowledge_point_id
             return ControlState(
                 "review_due",
                 mode,
-                due[0].knowledge_point_id,
+                objective_id,
                 "quiz",
                 STATE_ACTIONS["review_due"],
-                summary={"due_count": len(due)},
+                () if due_count else (REVIEW_EARLY,),
+                {"due_count": due_count},
+                objective_name=_objective_name(progress, objective_id),
             )
         blockers.append("no-due-review")
 
@@ -513,8 +532,10 @@ def build_state(
     kp_id = reviewing_module or str(
         getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
     )
-    kp_type = _objective_type(progress, kp_id)
-    if mode == "study" and kp_type in {"concept", "design"} and not reviewing_module:
+    if mode == "study" and _needs_explanation(progress, kp_id):
+        # A mastered concept whose review is due gets a question, as it does in
+        # review mode. Its explanation is not owed any more, so asking for one
+        # led to no verdict and the same request came back every turn.
         state_id, action = "study_explain", "explain"
     else:
         state_id, action = "study_quiz", "quiz"
@@ -787,7 +808,16 @@ def apply_transition(progress: LearningProgress, event: str) -> TransitionResult
             ),
             "quiz",
         )
-    result = transition(build_state(progress), event)
+    current = build_state(progress)
+    if event in {"assess_pass", "assess_fail"}:
+        # The verdict is already recorded, so the derived state is past the
+        # explanation: at the next objective, or at the drill of a missed
+        # point. The stored "assess" has to go all the same. Left behind, it
+        # asked for a verdict on an explanation nobody had given.
+        current = ControlState(
+            "assess", current.mode, current.objective_id, "assess", STATE_ACTIONS["assess"]
+        )
+    result = transition(current, event)
     if result.ok:
         progress.control_state = result.state.state_id
         progress.control_revision += 1
