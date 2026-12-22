@@ -48,6 +48,13 @@ export const REPLY_KEPT_FOR_NEWER_QUESTION =
   "A newer question is waiting above. Your text is kept in the box so you can answer it.";
 
 /**
+ * Shown when a reply was delivered while files were attached. A reply carries
+ * text only, so the files stay in the box for the next message.
+ */
+export const REPLY_LEFT_ATTACHMENTS =
+  "Your answer was sent without the attachments. They stay in the box and go with your next message.";
+
+/**
  * The notice for a composer reply that was refused while its question is
  * still waiting, or null when the question is gone (then the text is sent as
  * a new message, see {@link REPLY_SENT_AS_NEW_MESSAGE}). `refusal` is the

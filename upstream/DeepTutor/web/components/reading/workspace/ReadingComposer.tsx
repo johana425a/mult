@@ -123,23 +123,24 @@ export function ReadingComposer({
       // — including the fall-through on a refusal, which is what keeps a dead
       // question from swallowing the text they just wrote.
       if (awaitingUserReply && submission.content.trim()) {
-        void submitUserReply({ text: submission.content }).then((sent) => {
-          if (sent) return;
+        return submitUserReply({ text: submission.content }).then((sent) => {
+          if (sent) return false;
           // Still waiting (a permission review, a newer question, a Stop on
           // its way): the text was meant for it, so it goes back in the box.
           const kept = keptReplyNotice(takeReplyRefusal());
           if (kept) {
             notify(t(kept), { tone: "info" });
             replyInputRef.current?.(submission.content);
-            return;
+            return false;
           }
           notify(t(REPLY_SENT_AS_NEW_MESSAGE));
           sendAsNewMessage();
+          return true;
         }).catch(() => {
           notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           replyInputRef.current?.(submission.content);
+          return false;
         });
-        return;
       }
       sendAsNewMessage();
     },

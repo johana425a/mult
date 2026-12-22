@@ -93,6 +93,7 @@ import {
   hasPendingAskUser,
   hasPendingUserCard,
   keptReplyNotice,
+  REPLY_LEFT_ATTACHMENTS,
   REPLY_SENT_AS_NEW_MESSAGE,
 } from "@/lib/ask-user-state";
 import {
@@ -1885,7 +1886,10 @@ export default function ChatWorkspace() {
       if (awaitingUserReplyRef.current) {
         if (!content.trim()) return;
         try {
-          if (await submitUserReply({ text: content })) return;
+          if (await submitUserReply({ text: content })) {
+            if (attachments.length > 0) notify(t(REPLY_LEFT_ATTACHMENTS), { tone: "info" });
+            return;
+          }
         } catch {
           notify(learnerNotice("answer_confirm", i18n?.language), { tone: "info" });
           prefillInputRef.current?.(content);

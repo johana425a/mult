@@ -28,56 +28,27 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { updateNotebookEntry } from "@/lib/notebook-api";
-import { shouldAppendEventContent } from "@/lib/stream";
-import { hasPendingAskUser } from "@/lib/ask-user-state";
 import {
-  SUBMIT_CONNECT_RETRY_INTERVAL_MS,
-  SUBMIT_CONNECT_RETRY_LIMIT,
-} from "@/lib/send-retry";
-import {
-  type ChatMessage,
-  type LLMSelection,
-  type StreamEvent,
-} from "@/features/chat/model/protocol";
-import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
+  emptySideChat,
+  SideChatRunner,
+  type SavedSideChat,
+  type SideChatReply,
+  type SideChatState,
+} from "@/features/chat/side-chat/SideChatRunner";
+import type { LLMSelection } from "@/features/chat/model/protocol";
 import type { QuizQuestion } from "@/lib/quiz-types";
 import type { QuizVerdict } from "@/lib/quiz-verdict";
 import type { SelectionTutorContext } from "@/lib/selection-tutor";
 
-export interface FollowupMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
-  /**
-   * Stream events that produced this message (assistant turns only).
-   * Keeping the full event log on the assistant message lets the
-   * follow-up tab render the same inline trace rows (``TraceFlow``) the
-   * main chat uses — reasoning blocks, tool calls, stage transitions, etc.
-   */
-  events?: StreamEvent[];
-}
-
-export interface FollowupThreadState {
-  isOpen: boolean;
-  input: string;
-  isStreaming: boolean;
-  currentStage: string;
-  sessionId: string | null;
-  activeTurnId: string | null;
-  messages: FollowupMessage[];
-  error: string | null;
+export interface FollowupThreadState extends SideChatState {
+  /** Something beside the answer went wrong; already in the learner's words. */
+  notice: string | null;
+  /** The last question can be asked again. */
+  canRetry: boolean;
 }
 
 export function createEmptyThreadState(): FollowupThreadState {
-  return {
-    isOpen: false,
-    input: "",
-    isStreaming: false,
-    currentStage: "",
-    sessionId: null,
-    activeTurnId: null,
-    messages: [],
-    error: null,
-  };
+  return { ...emptySideChat(), notice: null, canRetry: false };
 }
 
 /** Snapshot of the question + answer + judgment that a follow-up tab pins. */
@@ -145,48 +116,25 @@ export interface SendMessageInput {
   llmSelection?: LLMSelection | null;
 }
 
-export interface HydratedFollowupMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
-  events?: StreamEvent[];
-}
-
 export interface QuizFollowupController {
-  /** Returns the current thread snapshot for a question (or an empty one). */
-  getThread(questionKey: string): FollowupThreadState;
-  /** Patch a thread's state; merges into the existing entry. */
-  updateThread(
-    questionKey: string,
-    updater: (prev: FollowupThreadState) => FollowupThreadState,
-  ): void;
   /**
-   * Hydrate a thread from previously-persisted messages (e.g. from
-   * ``getSession()``). No-op when the thread already has messages — we
-   * never overwrite live state with a stale snapshot.
+   * Show a saved conversation (e.g. from ``getSession()``) and follow an
+   * answer that is still being written. No-op when the thread already has
+   * messages: a live conversation is never replaced by a saved one.
    */
-  hydrateThread(
-    questionKey: string,
-    sessionId: string,
-    messages: HydratedFollowupMessage[],
-  ): void;
-  /** Send a user turn through the chat capability for this question. */
-  sendMessage(input: SendMessageInput): void;
+  hydrateThread(questionKey: string, saved: SavedSideChat): void;
+  /** Send a user turn through the chat capability for this question. False
+   *  when nothing was sent because an answer is still being written. */
+  sendMessage(input: SendMessageInput): boolean;
+  /** Ask the last question again after it was stopped or failed. */
+  retry(questionKey: string): void;
+  /** Stop the answer that is being written. */
+  stop(questionKey: string): void;
   /**
-   * Deliver an answer for a turn paused on ``ask_user``. Mirrors the main
-   * chat's ``submitUserReply`` — sends a same-turn ``submit_user_reply``
-   * over the existing runner so the agent loop resumes without spawning a
-   * new user bubble. Accepts either a flat ``text`` string (legacy
-   * single-question) or a structured ``{text?, answers[]}`` (v2 path).
+   * Deliver an answer for a turn paused on ``ask_user``. Resolves false when
+   * the turn no longer waits; rejects when the delivery is unconfirmed.
    */
-  submitAskUserReply(
-    questionKey: string,
-    reply:
-      | string
-      | {
-          text?: string;
-          answers?: Array<{ questionId: string; text: string }>;
-        },
-  ): Promise<boolean>;
+  submitAskUserReply(questionKey: string, reply: SideChatReply): Promise<boolean>;
   /** Tab open helper — forwards to whoever registered an open handler. */
   openFollowupTab(context: QuizFollowupTabContext): void;
   /**
@@ -197,16 +145,6 @@ export interface QuizFollowupController {
   setOpenTabHandler(
     handler: ((ctx: QuizFollowupTabContext) => void) | null,
   ): void;
-  /**
-   * Subscribe to follow-up state changes — used by descendants that aren't
-   * part of the React subtree this provider wraps (i.e. components inside
-   * SessionViewerPanel rendered via a portal would still re-render through
-   * the normal React tree, but the subscriber API also lets non-React
-   * consumers observe state).
-   */
-  /* getSnapshot returns the full threads record. Components prefer to
-   * select via ``useFollowupThread`` rather than reading this directly. */
-  getAllThreads(): Record<string, FollowupThreadState>;
 }
 
 const QuizFollowupCtx = createContext<QuizFollowupController | null>(null);
@@ -226,241 +164,61 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
   const [threads, setThreads] = useState<Record<string, FollowupThreadState>>(
     {},
   );
-  const threadsRef = useRef<Record<string, FollowupThreadState>>({});
-  const runnersRef = useRef<
-    Map<string, { questionKey: string; client: UnifiedTurnClient }>
-  >(new Map());
-  // Notebook entry ids per question — captured from sendMessage so the
-  // ``session`` event handler can persist ``followup_session_id`` on the
-  // matching entry once the backend assigns one.
+  const runnersRef = useRef(new Map<string, SideChatRunner>());
+  // Notebook entry ids per question, so that the conversation the server
+  // creates can be linked to its entry.
   const entryIdsRef = useRef<Map<string, number | null>>(new Map());
   const openTabHandlerRef = useRef<
     ((ctx: QuizFollowupTabContext) => void) | null
   >(null);
 
   useEffect(() => {
-    threadsRef.current = threads;
-  }, [threads]);
+    const runners = runnersRef.current;
+    return () => {
+      runners.forEach((runner) => runner.dispose());
+      runners.clear();
+    };
+  }, []);
 
-  useEffect(
-    () => () => {
-      runnersRef.current.forEach(({ client }) => client.disconnect());
-      runnersRef.current.clear();
-    },
-    [],
-  );
-
-  const updateThread = useCallback(
-    (
-      key: string,
-      updater: (prev: FollowupThreadState) => FollowupThreadState,
-    ) => {
-      setThreads((prev) => ({
-        ...prev,
-        [key]: updater(prev[key] ?? createEmptyThreadState()),
-      }));
-    },
-    [],
-  );
-
-  const persistFollowupSessionId = useCallback(
-    (key: string, entryId: number, sessionId: string) => {
+  const linkToNotebookEntry = useCallback(
+    (key: string, sessionId: string) => {
+      const entryId = entryIdsRef.current.get(key);
+      if (!entryId) return;
       const write = () =>
         updateNotebookEntry(entryId, { followup_session_id: sessionId });
-      void (async () => {
-        try {
-          await write();
-        } catch {
-          try {
-            await write();
-          } catch {
-            updateThread(key, (prev) => ({
-              ...prev,
-              error:
-                prev.error ||
-                t("Failed to link this follow-up chat to its notebook entry."),
-            }));
-          }
-        }
-      })();
-    },
-    [t, updateThread],
-  );
-
-  const handleThreadEvent = useCallback(
-    (key: string, event: StreamEvent) => {
-      if (event.type === "session") {
-        const metadata = (event.metadata ?? {}) as {
-          session_id?: string;
-          turn_id?: string;
-        };
-        const nextSessionId = metadata.session_id || event.session_id || "";
-        const nextTurnId = metadata.turn_id || event.turn_id || null;
-        if (!nextSessionId) return;
-        updateThread(key, (prev) => ({
+      void write().catch(write).catch(() => {
+        const notice = t("Failed to link this follow-up chat to its notebook entry.");
+        setThreads((prev) => ({
           ...prev,
-          sessionId: nextSessionId,
-          activeTurnId: nextTurnId,
+          [key]: { ...(prev[key] ?? createEmptyThreadState()), notice },
         }));
-        const runner = runnersRef.current.get(key);
-        if (runner) runner.questionKey = nextSessionId;
-        const entryId = entryIdsRef.current.get(key);
-        if (entryId) {
-          persistFollowupSessionId(key, entryId, nextSessionId);
-        }
-        return;
-      }
-
-      if (event.type === "done") {
-        updateThread(key, (prev) => ({
-          ...prev,
-          isStreaming: false,
-          currentStage: "",
-          activeTurnId: null,
-        }));
-        const runner = runnersRef.current.get(key);
-        runner?.client.disconnect();
-        runnersRef.current.delete(key);
-        return;
-      }
-
-      updateThread(key, (prev) => {
-        const next = {
-          ...prev,
-          activeTurnId: event.turn_id || prev.activeTurnId,
-        };
-        if (event.type === "stage_start") {
-          next.currentStage = event.stage;
-        } else if (event.type === "stage_end") {
-          next.currentStage = "";
-        } else if (event.type === "error") {
-          next.error = event.content || prev.error;
-          const terminal = Boolean(
-            ((event.metadata ?? {}) as { turn_terminal?: boolean })
-              .turn_terminal,
-          );
-          if (terminal) {
-            next.isStreaming = false;
-            next.currentStage = "";
-            next.activeTurnId = null;
-          }
-        }
-        // Append the streaming event to the latest assistant message's
-        // event log so the trace surface can render the full reasoning /
-        // tool-call narrative — matching the main chat's behaviour.
-        const messages = [...prev.messages];
-        let last = messages[messages.length - 1];
-        if (!last || last.role !== "assistant") {
-          messages.push({ role: "assistant", content: "", events: [event] });
-        } else {
-          messages[messages.length - 1] = {
-            ...last,
-            events: [...(last.events ?? []), event],
-          };
-        }
-        last = messages[messages.length - 1];
-        if (
-          last &&
-          last.role === "assistant" &&
-          shouldAppendEventContent(event)
-        ) {
-          messages[messages.length - 1] = {
-            ...last,
-            content: `${last.content}${event.content}`,
-          };
-        }
-        next.messages = messages;
-        return next;
       });
     },
-    [persistFollowupSessionId, updateThread],
+    [t],
   );
 
-  const ensureRunner = useCallback(
-    (key: string) => {
+  const runnerFor = useCallback(
+    (key: string): SideChatRunner => {
       const existing = runnersRef.current.get(key);
-      if (existing) {
-        if (!existing.client.connected) existing.client.connect();
-        return existing;
-      }
-      const record = {
-        questionKey: key,
-        client: new UnifiedTurnClient(
-          (event) => handleThreadEvent(key, event),
-          () => {
-            const current = threadsRef.current[key];
-            if (current?.isStreaming) {
-              updateThread(key, (prev) => ({
-                ...prev,
-                isStreaming: false,
-                currentStage: "",
-                activeTurnId: null,
-                error:
-                  prev.error ||
-                  "Follow-up chat failed because the connection closed.",
-              }));
-            }
-          },
-        ),
-      };
-      runnersRef.current.set(key, record);
-      record.client.connect();
-      return record;
-    },
-    [handleThreadEvent, updateThread],
-  );
-
-  const sendThroughRunner = useCallback(
-    function send(
-      key: string,
-      message: ChatMessage,
-      options: { awaitAck?: boolean; attempt?: number } = {},
-    ): Promise<boolean> {
-      const attempt = options.attempt ?? 0;
-      const runner = ensureRunner(key);
-      if (!runner.client.connected) {
-        if (attempt >= SUBMIT_CONNECT_RETRY_LIMIT) {
-          updateThread(key, (prev) => ({
+      if (existing) return existing;
+      const runner: SideChatRunner = new SideChatRunner({
+        onChange: (state) =>
+          setThreads((prev) => ({
             ...prev,
-            isStreaming: false,
-            currentStage: "",
-            error: "Follow-up chat failed to connect.",
-          }));
-          return Promise.resolve(false);
-        }
-        return new Promise<boolean>((resolve) => {
-          window.setTimeout(
-            () => resolve(send(key, message, { ...options, attempt: attempt + 1 })),
-            SUBMIT_CONNECT_RETRY_INTERVAL_MS,
-          );
-        });
-      }
-      if (options.awaitAck) {
-        return runner.client.sendAwaitingAck(message);
-      }
-      runner.client.send(message);
-      return Promise.resolve(true);
+            [key]: { ...state, notice: prev[key]?.notice ?? null, canRetry: runner.canRetry },
+          })),
+        onSession: (sessionId) => linkToNotebookEntry(key, sessionId),
+      });
+      runnersRef.current.set(key, runner);
+      return runner;
     },
-    [ensureRunner, updateThread],
+    [linkToNotebookEntry],
   );
 
   const sendMessage = useCallback(
     (input: SendMessageInput) => {
-      const current =
-        threadsRef.current[input.questionKey] ?? createEmptyThreadState();
       const content = input.content.trim();
-      if (!content && input.attachments.length === 0) return;
-      if (current.isStreaming) return;
-
-      updateThread(input.questionKey, (prev) => ({
-        ...prev,
-        isOpen: true,
-        input: "",
-        isStreaming: true,
-        error: null,
-        messages: [...prev.messages, { role: "user", content }],
-      }));
-
+      if (!content && input.attachments.length === 0) return false;
       const {
         followup_question_context: followupQuestionContext,
         selection_tutor_context: selectionTutorContext,
@@ -470,13 +228,12 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         auto_route: autoRoute,
         ...capabilityConfig
       } = input.config ?? {};
-      sendThroughRunner(input.questionKey, {
+      return runnerFor(input.questionKey).ask({
         type: "start_turn",
         content,
         tools: [],
         capability: "chat",
         knowledge_bases: input.knowledgeBases ?? [],
-        session_id: current.sessionId,
         attachments: input.attachments,
         language: input.language,
         ...(Object.keys(capabilityConfig).length
@@ -516,62 +273,16 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         // picked for that turn.
         persona: input.persona ?? "",
         llm_selection: input.llmSelection ?? null,
-      });
+      }, { role: "user", content });
     },
-    [sendThroughRunner, updateThread],
+    [runnerFor],
   );
 
-  const submitAskUserReply = useCallback(
-    async (
-      key: string,
-      reply:
-        | string
-        | {
-            text?: string;
-            answers?: Array<{ questionId: string; text: string }>;
-          },
-    ): Promise<boolean> => {
-      const current = threadsRef.current[key];
-      const turnId = current?.activeTurnId;
-      if (!current || !turnId) return false;
-      // Allow submission either while the turn is still streaming OR while
-      // it's paused on an unresolved ask_user card (matches the main chat's
-      // ``submitUserReply`` guard).
-      const pendingAskUser = current.messages.some((m) =>
-        hasPendingAskUser(m.events, turnId),
-      );
-      if (!current.isStreaming && !pendingAskUser) return false;
-
-      const message: import("@/features/chat/model/protocol").SubmitUserReplyMessage =
-        {
-          type: "submit_user_reply",
-          turn_id: turnId,
-        };
-      if (typeof reply === "string") {
-        message.text = reply;
-      } else {
-        if (typeof reply.text === "string") message.text = reply.text;
-        if (Array.isArray(reply.answers)) message.answers = reply.answers;
-      }
-      // Flip the thread back into the streaming state so the trace surface
-      // shows the spinner while the resumed iteration runs. The runner is
-      // already alive (ask_user pauses without disconnecting), so we just
-      // forward the reply through it.
-      updateThread(key, (prev) => ({
-        ...prev,
-        isStreaming: true,
-        error: null,
-      }));
-      const accepted = await sendThroughRunner(key, message, {
-        awaitAck: true,
-      });
-      if (!accepted) {
-        // The turn is gone; stop showing a spinner for work nobody is doing.
-        updateThread(key, (prev) => ({ ...prev, isStreaming: false }));
-      }
-      return accepted;
-    },
-    [sendThroughRunner, updateThread],
+  const retry = useCallback((key: string) => runnersRef.current.get(key)?.retry(), []);
+  const stop = useCallback((key: string) => runnersRef.current.get(key)?.stop(), []);
+  const submitAskUserReply = useCallback<QuizFollowupController["submitAskUserReply"]>(
+    async (key, reply) => (await runnersRef.current.get(key)?.reply(reply)) ?? false,
+    [],
   );
 
   const openFollowupTab = useCallback((context: QuizFollowupTabContext) => {
@@ -581,26 +292,8 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
   }, []);
 
   const hydrateThread = useCallback(
-    (key: string, sessionId: string, messages: HydratedFollowupMessage[]) => {
-      // Skip when the thread already holds local state — we never
-      // overwrite an active conversation with a stale snapshot. The
-      // ``sessionId`` check covers the case where the in-memory thread
-      // is empty but we already wired a session id from a prior call.
-      const current = threadsRef.current[key];
-      if (current && (current.messages.length > 0 || current.isStreaming)) {
-        return;
-      }
-      updateThread(key, (prev) => ({
-        ...prev,
-        sessionId,
-        messages: messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-          events: m.events ?? [],
-        })),
-      }));
-    },
-    [updateThread],
+    (key: string, saved: SavedSideChat) => runnerFor(key).restore(saved),
+    [runnerFor],
   );
 
   const setOpenTabHandler = useCallback(
@@ -610,32 +303,24 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
     [],
   );
 
-  const getThread = useCallback((key: string): FollowupThreadState => {
-    return threadsRef.current[key] ?? createEmptyThreadState();
-  }, []);
-
-  const getAllThreads = useCallback(() => threadsRef.current, []);
-
   const controller = useMemo<QuizFollowupController>(
     () => ({
-      getThread,
-      updateThread,
       hydrateThread,
       sendMessage,
+      retry,
+      stop,
       submitAskUserReply,
       openFollowupTab,
       setOpenTabHandler,
-      getAllThreads,
     }),
     [
-      getThread,
-      updateThread,
       hydrateThread,
       sendMessage,
+      retry,
+      stop,
       submitAskUserReply,
       openFollowupTab,
       setOpenTabHandler,
-      getAllThreads,
     ],
   );
 
