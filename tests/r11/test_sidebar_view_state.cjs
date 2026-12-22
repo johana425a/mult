@@ -28,5 +28,20 @@ async function mount(){const element=document.createElement('div');document.body
   await act(async()=>update(['fresh-account']));assert.deepEqual(rendered,['fresh-account']);
   await act(async()=>update(previous=>[...previous,'second']));assert.equal(rendered.length,2);
   assert.equal(window.localStorage.length,0);await act(async()=>root.unmount());
-  console.log(JSON.stringify({passed:8,retainedFirstPaint:true,scopeIsolation:true,authInvalidation:true,unmountedAndStaleResponsesIgnored:true,noDiskStorage:true}));
+  // The account-wide index is one row set for every workspace, and still ends with the account.
+  let shared,sharedRows;
+  function Shared(){const [rows,setRows]=state.useRetained(React,'index',[],state.ACCOUNT_SCOPE);shared=setRows;sharedRows=rows;return null;}
+  const holder=document.createElement('div'),sharedRoot=createRoot(holder);
+  window.history.replaceState(null,'','/?dt_workspace=A');await act(async()=>sharedRoot.render(React.createElement(Shared)));
+  const inFlight=shared;window.history.replaceState(null,'','/?dt_workspace=B');
+  await act(async()=>inFlight(['everywhere']));assert.deepEqual(sharedRows,['everywhere'],'A workspace switch must not drop the shared response');
+  assert.equal(state.has('index',state.ACCOUNT_SCOPE),true);assert.equal(state.has('index'),false);
+  await act(async()=>state.clear());assert.deepEqual(sharedRows,[]);await act(async()=>inFlight(['old-account']));assert.deepEqual(sharedRows,[]);
+  // A pinned scope wins over an address bar that has not changed yet.
+  let pinned,pinnedRows;
+  function Pinned(){const [rows,setRows]=state.useRetained(React,'topics',[],{workspaceId:'C'});pinned=setRows;pinnedRows=rows;return null;}
+  await act(async()=>sharedRoot.render(React.createElement(Pinned)));
+  window.history.replaceState(null,'','/?dt_workspace=C');await act(async()=>pinned(['topic-C']));
+  assert.deepEqual(pinnedRows,['topic-C']);assert.deepEqual(state.read('topics'),['topic-C']);await act(async()=>sharedRoot.unmount());
+  console.log(JSON.stringify({passed:10,retainedFirstPaint:true,scopeIsolation:true,authInvalidation:true,unmountedAndStaleResponsesIgnored:true,noDiskStorage:true,accountScopeShared:true,pinnedScope:true}));
 })().catch(error=>{console.error(error);process.exitCode=1;});

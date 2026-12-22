@@ -78,13 +78,14 @@ export default function AppShell({ sidebar, children }: AppShellProps) {
       {/* dvh, not vh: iOS Safari's 100vh includes the retracted address bar, so
           a vh-sized shell pushes the composer under it. */}
       <div className="flex h-dvh overflow-hidden">
-        {drawerOpen ? (
-          <div
-            onClick={close}
-            aria-hidden
-            className="fixed inset-0 z-40 bg-black/40 md:hidden"
-          />
-        ) : null}
+        {/* Stays mounted so it fades with the drawer in both directions. */}
+        <div
+          onClick={close}
+          aria-hidden
+          className={`fixed inset-0 z-40 bg-black/40 transition-opacity duration-[var(--motion-slow)] md:hidden ${
+            drawerOpen ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        />
 
         {/* `inert` (not just translate-x) while closed: a drawer parked
             off-screen still holds ~20 focusable nav items, and without this
