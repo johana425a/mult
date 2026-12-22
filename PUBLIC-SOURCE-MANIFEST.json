@@ -628,9 +628,9 @@
     },
     {
       "path": "docs/adr-0031-learner-requirements.md",
-      "bytes": 13670,
-      "sha256": "2f70007eec8f215c8bcc6303da96c74fb4770639269aa9b560096b89f404caf8",
-      "git_blob_sha": "24c46960dc7956e0fc548638e5ef9bfc25d5d594"
+      "bytes": 13844,
+      "sha256": "b506376a8626b973ba172e5c18a504e65c6054f5bc576d43df50956e7043d327",
+      "git_blob_sha": "5a61807e72b725124117651127ba042e13df01aa"
     },
     {
       "path": "docs/adr-0032-service-message-language.md",
@@ -1816,9 +1816,9 @@
     },
     {
       "path": "integration/learner_requirements.py",
-      "bytes": 77318,
-      "sha256": "52530fe23c45a94db6ded5b7929b3146348f42e187d1fc4439ef8102c59c2248",
-      "git_blob_sha": "c4874c9cf9226d2782153bbb46187fb298fabb29"
+      "bytes": 79008,
+      "sha256": "d1c792e10d86f5e50d71803e5df2ad9d3500dbb80130278c4f84956fa63d9312",
+      "git_blob_sha": "dcf6308e2717412b1f58534086df1172f5a98b9b"
     },
     {
       "path": "integration/learning_defaults.py",
@@ -7636,9 +7636,9 @@
     },
     {
       "path": "tests/test_learner_requirements.py",
-      "bytes": 42283,
-      "sha256": "be1114b564327cf532d388fa002f4ad5f79a016981f22609cecc6185be08e724",
-      "git_blob_sha": "a2cd7c4d9a6813ed1169825f3b8195742d5a961c"
+      "bytes": 43217,
+      "sha256": "f842a9ab4481497ffba5b12e8e9fab6201cf820ccb90fe51e9accfdf6c9c8a6d",
+      "git_blob_sha": "92d4b805929033cc1e7ebf15f853838a5350703a"
     },
     {
       "path": "tests/test_learner_requirements_history.py",
