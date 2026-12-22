@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ObjectiveReport } from "@/lib/learning-api";
 
 import { formatAbsolute, formatRelative, type Translate } from "./format";
+import { reviewReason } from "@/lib/review-reason";
 
 /**
  * The evidence behind one objective.
@@ -53,7 +54,7 @@ export function ObjectiveDetail({
           </span>
           {report.review.reason && (
             <span className="block text-[var(--muted-foreground)]">
-              {report.review.reason}
+              {reviewReason(report.review.reason, t)}
             </span>
           )}
         </Row>

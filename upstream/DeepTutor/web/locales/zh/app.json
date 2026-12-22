@@ -5802,5 +5802,16 @@
   "Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.": "先出一道选择题，不要先讲解；答完再根据结果决定讲什么。",
   "Explain this point with an intuition and one concrete example, then ask me to put it into my own words.": "先用一个直觉解释和一个具体例子讲清这个知识点，再出一道问答题，让我用自己的话回答。",
   "Give me a hard multiple-choice question right away, without teaching first.": "直接给我一道有难度的选择题，不要先讲解。",
-  "Give me 3 more practice questions.": "再练 3 题"
+  "Give me 3 more practice questions.": "再练 3 题",
+  "a moment": "片刻",
+  "{{n}} h": "{{n}} 小时",
+  "{{n}} d": "{{n}} 天",
+  "Due now": "现在该复习",
+  "Due {{span}} ago": "{{span}}前就该复习",
+  "Due in {{span}}": "{{span}}后该复习",
+  "Remembered about {{n}}%, below your {{target}}% goal": "大约还记得 {{n}}%，低于 {{target}}% 的目标",
+  "Remembered about {{n}}%": "大约还记得 {{n}}%",
+  "Forgotten {{n}} times": "忘过 {{n}} 次",
+  "Latest result from {{source}}: {{result}}": "最近一次{{source}}结果：{{result}}",
+  "Study Partner": "学习伙伴"
 }

@@ -1064,6 +1064,9 @@ function TraceRowItem({
       (getTraceMeta(toolCallEvent).tool_name ||
         toolCallEvent.metadata?.tool)) ||
       toolCallEvent?.content ||
+      // The server runs some tools itself (it grades a card before the tutor
+      // writes) and then only publishes the result.
+      callEvents.find((event) => event.metadata?.tool)?.metadata?.tool ||
       "",
   ).trim();
   const toolArgs = toolCallEvent?.metadata?.args as

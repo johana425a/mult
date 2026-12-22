@@ -5802,5 +5802,16 @@
   "Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.": "Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.",
   "Explain this point with an intuition and one concrete example, then ask me to put it into my own words.": "Explain this point with an intuition and one concrete example, then ask me to put it into my own words.",
   "Give me a hard multiple-choice question right away, without teaching first.": "Give me a hard multiple-choice question right away, without teaching first.",
-  "Give me 3 more practice questions.": "Give me 3 more practice questions."
+  "Give me 3 more practice questions.": "Give me 3 more practice questions.",
+  "a moment": "a moment",
+  "{{n}} h": "{{n}} h",
+  "{{n}} d": "{{n}} d",
+  "Due now": "Due now",
+  "Due {{span}} ago": "Due {{span}} ago",
+  "Due in {{span}}": "Due in {{span}}",
+  "Remembered about {{n}}%, below your {{target}}% goal": "Remembered about {{n}}%, below your {{target}}% goal",
+  "Remembered about {{n}}%": "Remembered about {{n}}%",
+  "Forgotten {{n}} times": "Forgotten {{n}} times",
+  "Latest result from {{source}}: {{result}}": "Latest result from {{source}}: {{result}}",
+  "Study Partner": "Study Partner"
 }

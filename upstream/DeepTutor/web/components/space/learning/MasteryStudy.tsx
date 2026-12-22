@@ -1124,9 +1124,9 @@ export function MasteryStudy({
           {topic.control?.has_pending_question && (
             <div
               data-testid="mastery-pending-banner"
-              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
+              className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--secondary)] px-4 py-2 text-[12px] text-[var(--muted-foreground)]"
             >
-              <span>{t("A question is still waiting for your answer.")}</span>
+              <span className="mr-auto">{t("A question is still waiting for your answer.")}</span>
               {openMasteryQuestion ? (
                 <button
                   type="button"
