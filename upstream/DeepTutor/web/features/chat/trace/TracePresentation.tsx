@@ -1562,6 +1562,28 @@ function getQuietPhaseStatusLabel(
   return null;
 }
 
+/** A model that has said nothing for this long gets a word of explanation. */
+const SLOW_MODEL_SECONDS = 45;
+
+/**
+ * The model was asked and nothing has come back yet. The clock alone reads as
+ * a frozen page after a while. Text, reasoning and a running tool speak for
+ * themselves, and their merged events keep the time of the first piece.
+ */
+function getSlowModelStatusLabel(
+  events: StreamEvent[],
+  t: (key: string) => string,
+  isStreaming: boolean,
+  nowSeconds: number,
+) {
+  const last = events.at(-1);
+  if (!isStreaming || !last || !(last.timestamp > 0)) return null;
+  if (["content", "thinking", "tool_call"].includes(last.type)) return null;
+  return nowSeconds - last.timestamp >= SLOW_MODEL_SECONDS
+    ? t("The model is slower than usual. Still waiting for it…")
+    : null;
+}
+
 export function StreamingStatus({
   events,
   isStreaming,
@@ -1668,6 +1690,7 @@ export function StreamingStatus({
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
     getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??
+    getSlowModelStatusLabel(events, t, Boolean(isStreaming), nowSeconds) ??
     modeLabel;
 
   // Single turn-level clock. Ticks every second while the turn is in
