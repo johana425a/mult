@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from deeptutor.agents.research.utils.file_sources import WORKSPACE_FILE_TOOLS, shown_name
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -99,6 +100,13 @@ class CitationManager:
         self._lock = asyncio.Lock()
 
         self._load_citations()
+        # DeepSteam: the number each workspace file has, also in a report that
+        # goes on after an interruption.
+        self._file_ids: dict[str, str] = {
+            str(citation.get("query") or ""): citation_id
+            for citation_id, citation in self._citations.items()
+            if citation.get("tool_type") in WORKSPACE_FILE_TOOLS
+        }
 
     def generate_plan_citation_id(self) -> str:
         """
@@ -621,6 +629,9 @@ class CitationManager:
         if tool_type == "web_search" or citation.get("web_sources"):
             return self._format_web_search_with_links(citation)
 
+        if tool_type in WORKSPACE_FILE_TOOLS:
+            return html.escape(shown_name(str(citation.get("query", ""))))
+
         tool_type_display = {"exec": "Code Execution"}.get(tool_type, tool_type)
         query = html.escape(str(citation.get("query", "")))
         return f"{html.escape(str(tool_type_display))}: {query}"
@@ -892,6 +903,17 @@ class CitationManager:
         """
         async with self._lock:
             return self.generate_research_citation_id(block_id)
+
+    async def file_citation_id_async(self, block_id: str, path: str) -> str:
+        """The number of a workspace file: the one it already has, or a new one.
+
+        DeepSteam: several parts of one research read the same lecture. A number
+        for every read listed that lecture again and again.
+        """
+        async with self._lock:
+            if path not in self._file_ids:
+                self._file_ids[path] = self.generate_research_citation_id(block_id)
+            return self._file_ids[path]
 
     async def get_next_citation_id_async(self, stage: str = "research", block_id: str = "") -> str:
         """

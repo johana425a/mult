@@ -194,3 +194,5 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0083 | [スキャンの文字は、紙面での位置も使って読む](adr-0083-scanned-pages-by-place.md) |
 | 0084 | [アプリの決まりを、どのモデルにも必ず届ける](adr-0084-rules-reach-every-model.md) |
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
+| 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
+| 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |

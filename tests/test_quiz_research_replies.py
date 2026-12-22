@@ -22,6 +22,7 @@ from deeptutor.agents.research.request_config import (
     build_research_execution_policy,
 )
 from deeptutor.agents.research.utils.citation_manager import CitationManager
+from deeptutor.agents.research.utils.file_sources import shown_name, tidy_markers
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.runtime.agentic import LABEL_UNKNOWN, LabeledStepResult
@@ -455,6 +456,98 @@ async def test_only_a_search_that_found_something_becomes_a_source(tmp_path, nam
     if name == 'preprint':  # the original text stays readable, and its page is linked
         assert '原文全文' in outcome.tool_messages[0]['content']
         assert 'https://arxiv.org/abs/1' in citations.format_citation_for_report('CIT-1-01')
+
+
+PAGES = [{'kind': 'page', 'locator': {'page': n}, 'text': text} for n, text in ((3, '双倒数作图。'), (4, '竞争性抑制：Km 增大，Vmax 不变。'))]
+
+
+async def read_in_two_parts(tmp_path, *results, path='第一讲.pdf'):
+    """Two parts of one research read the same file."""
+    pipeline, queue = report_pipeline(), DynamicTopicQueue('t', max_length=5)
+    citations, context = CitationManager('r', cache_dir=tmp_path), UnifiedContext(session_id='s', user_message='酶')
+    blocks = []
+    for name, result in zip(('workspace_read', 'workspace_document_read'), results, strict=True):
+        block = queue.add_block(f'抑制 {name}', '')
+        host = research._BlockLoopHost(pipeline=pipeline, block=block, queue=queue, citations=citations, topic='酶', stream=StreamBus(), context=context, client=None)
+        calls = [{'id': 'c1', 'name': name, 'arguments': json.dumps({'path': path})}]
+        outcome = await dispatch_tool_calls(tool_calls=calls, context=context, stream=StreamBus(), source='x', stage='researching', iteration_index=0,
+                                            registry=Registry(**{name: result}), kwarg_augmenter=lambda _name, args, _context=None: args)
+        await host._summarise_and_record(calls, outcome)
+        blocks.append(research.ResearchedBlock(block=block, knowledge=''))
+    return pipeline, citations, blocks, outcome
+
+
+async def test_a_lecture_that_was_read_is_a_source_down_to_the_page(tmp_path):
+    read = ToolResult(content='{"ok": true}', metadata={'workspace_document': {'ok': True, 'path': '第一讲.pdf', 'units': PAGES}})
+    pipeline, citations, blocks, outcome = await read_in_two_parts(tmp_path, read, read)
+    assert list(citations.get_all_citations()) == ['CIT-1-01']  # one lecture, one line in the list
+    assert outcome.tool_messages[0]['content'].startswith('[CIT-1-01] ')
+    section = research.ReportSectionPlan('S1', '抑制', '', tuple(rb.block.block_id for rb in blocks))
+    evidence = pipeline._render_section_evidence(section=section, blocks=blocks, citations=citations)
+    assert evidence.count('[第 4 页]\n竞争性抑制：Km 增大') == 1 and '[CIT-1-01]' in evidence
+
+    async def outline(**_kwargs):
+        return research.ReportOutline(title='酶', sections=(section,))
+
+    async def step(*, expected_section_number, expected_title, **_kwargs):
+        return f'## {expected_section_number}. {expected_title}\n\n竞争性抑制使 Km 增大 [CIT-1-01 p4]。{PROSE}[CIT-1]'
+    pipeline._gen_report_outline, pipeline._stream_report_step = outline, step
+    text = await pipeline._write_report(topic='酶', blocks=blocks, citations=citations, stream=StreamBus(), client=None)
+    assert 'Km 增大 [1](#ref-cit-1-01 "citation")（第 4 页）。' in text
+    assert '未经查证' not in text and '[CIT-' not in text
+    assert re.findall(r'<li id="ref-cit-1-01".*?>第一讲\.pdf<', text)
+    # A report that goes on after an interruption keeps the number of the file.
+    assert await CitationManager('r', cache_dir=tmp_path).file_citation_id_async('block_7', '第一讲.pdf') == 'CIT-1-01'
+
+
+async def test_a_note_is_cited_and_a_file_that_is_still_being_read_is_not(tmp_path):
+    pending = ToolResult(content='{"status": "pending"}', metadata={'workspace_document': {'ok': True, 'status': 'running', 'job_id': 'j'}})
+    _, citations, _, outcome = await read_in_two_parts(tmp_path, pending, pending)
+    assert not citations.get_all_citations() and 'CIT-' not in outcome.tool_messages[0]['content']
+    note = ToolResult(content='Km 增大。', metadata={'workspace_read': {'path': '笔记.md'}})
+    _, citations, blocks, _ = await read_in_two_parts(tmp_path, note, pending)
+    assert citations.format_citation_for_report('CIT-1-01') == '笔记.md' == shown_name('chat/attachments/s_1/d4c4521650fa_笔记.md')
+    assert blocks[0].block.tool_traces[0].summary == 'Km 增大。'
+
+
+@pytest.mark.parametrize('written,shown', [
+    ('增大 [CIT-1-01]。', '增大 [CIT-1-01]。'), ('增大 `[CIT-1-01]`。', '增大 [CIT-1-01]。'), ('增大 [CIT-1-01](#ref-cit-1-01)。', '增大 [CIT-1-01]。'),
+    ('增大 [CIT-1-01](第 4 页，表 1)。', '增大 [CIT-1-01]（第 4 页、表 1）。'), ('增大 [CIT-1-01，p3–p4]。', '增大 [CIT-1-01]（第 3–4 页）。'),
+    ('增大 [CIT-1-01（第 4 页）]。', '增大 [CIT-1-01]（第 4 页）。'), ('增大 [CIT-1-01；CIT-2-01 第4页]。', '增大 [CIT-1-01][CIT-2-01]（第 4 页）。'),
+    ('增大 [CIT-1-01; CIT-2]。', '增大 [CIT-1-01]。'), ('增大 [CIT-9-01 p4]。', '增大。'), ('增大 [CIT-1]。', '增大。'), ('数组 [1, 2]', '数组 [1, 2]')])
+def test_a_marker_is_read_however_a_model_writes_it(written, shown):
+    assert tidy_markers(written, {'CIT-1-01', 'CIT-2-01'}.__contains__, chinese=True) == shown
+    assert tidy_markers('rises [CIT-1-01, pp. 3-4].', {'CIT-1-01'}.__contains__, chinese=False) == 'rises [CIT-1-01] (pp. 3–4).'
+
+
+async def test_a_long_lecture_can_be_read_past_its_first_pages():
+    pipeline, readers = report_pipeline(), {'workspace_read': 'text', 'workspace_document_read': 'pages'}
+    pipeline.registry = Registry(**readers)
+    assert set(pipeline._block_tool_names()) == set(readers)
+
+
+async def test_a_length_that_was_asked_for_is_shared_out():
+    pipeline, seen = report_pipeline(), []
+
+    async def step(*, user_prompt, **_kwargs):
+        seen.append(user_prompt.splitlines()[-1])
+        return ''
+    pipeline._stream_report_step = step
+    sections = [{'title': '抑制', 'block_ids': []}, {'title': '判断', 'block_ids': []}]
+    outline = pipeline._parse_report_outline('写一份约 800 字的小结', {'title': '酶', 'length': 800, 'sections': sections}, [])
+    given = {'topic': '酶', 'outline': outline, 'stream': None, 'client': None}
+    await pipeline._write_intro(**given)
+    await pipeline._write_section(section=outline.sections[0], section_index=1, section_count=2, section_number=2, blocks=[], citations=None, **given)
+    await pipeline._write_conclusion(section_bodies=['x'], section_number=4, **given)
+    assert ['约 800 字' in line and re.findall('部分约 ([0-9]+) 字', line) for line in seen] == [['130'], ['270'], ['130']]
+
+
+@pytest.mark.parametrize('topic,said,length', [
+    ('写一份约 800 字的小结', 800, 800), ('写八百字左右', '800', 800), ('about 1,500 words', 1500, 1500), ('写成两页', 1200, 1200),
+    ('比较两种抑制', 800, None), ('写一份约 800 字的小结', None, None), ('只写 5 个字', 5, None), ('写 3 段', True, None)])
+def test_only_a_length_that_was_asked_for_counts(topic, said, length):
+    assert research._asked_length(topic, {'length': said, 'sections': []}) == length
+    assert research._asked_length(topic, [{'title': 'x'}]) is None
 
 
 async def test_a_search_that_is_switched_off_is_no_lookup(monkeypatch):
