@@ -52,7 +52,16 @@ class OpenMAICDocumentReaderTests(unittest.TestCase):
         document.save(source)
         code, result = self.run_reader(source)
         self.assertEqual(code, 0, result)
-        self.assertTrue(result['coverage']['document_fully_read'])
+        # Every text unit is enumerated; the header picture stays a pending
+        # original image for the selected model, so the document is not
+        # claimed as fully read.
+        self.assertTrue(result['coverage']['source_units_enumerated'])
+        self.assertTrue(result['coverage']['text_layer_complete'])
+        self.assertFalse(result['coverage']['document_fully_read'])
+        self.assertEqual(result['coverage']['visual_status'], 'pending')
+        self.assertEqual(result['next_tool'], 'read_document_image')
+        self.assertEqual([item['locator'] for item in result['vision_pending']],
+                         [{'part': '/word/header1.xml', 'section': 'word_supplement'}])
         supplement = next(unit for unit in result['units'] if unit['locator'].get('part'))
         self.assertEqual(supplement['locator'], {'part': '/word/header1.xml', 'section': 'word_supplement'})
         self.assertIn('Synthetic header text', supplement['text'])
