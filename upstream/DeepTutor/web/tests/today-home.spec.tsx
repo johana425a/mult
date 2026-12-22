@@ -134,6 +134,18 @@ it("starts one review per press in the workspace that owns the path", async () =
 it("continues the next concept of a path", async () => {
   render(<TodayPage />);
   const learn = await screen.findByRole("region", { name: "Learn next" });
+  // A classroom lesson made from here counts toward this objective.
+  const lesson = new URL(
+    within(learn).getByRole("link", { name: "Make a classroom lesson" }).getAttribute("href")!,
+    "http://app.local",
+  );
+  expect(lesson.pathname).toBe("/education");
+  expect(Object.fromEntries(lesson.searchParams)).toEqual({
+    mastery_path: "biochem",
+    objective: "allostery",
+    objective_name: "Allosteric regulation",
+    objective_workspace: "ws-848",
+  });
   fireEvent.click(within(learn).getByRole("button", { name: "Continue" }));
   expect(start.startMasteryStudy).toHaveBeenCalledWith({
     pathId: "biochem",

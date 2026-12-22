@@ -612,6 +612,28 @@ async def internal_execution_provider(request: Request, require_managed: bool = 
     return await harness_bridge().execution_config(require_managed=require_managed)
 
 
+@app.post('/api/harness/internal/classroom-evidence')
+async def internal_classroom_evidence(request: Request):
+    """Graded classroom quiz answers from the classroom service (ADR 0021)."""
+    from portal.classroom_evidence import EvidenceError, forward
+    authenticate_service(request)
+    try:
+        report = await request.json()
+    except ValueError:
+        raise HTTPException(422, 'Invalid classroom report.') from None
+    if not isinstance(report, dict):
+        raise HTTPException(422, 'Invalid classroom report.')
+    try:
+        return await forward(store, dt_bridge(), report)
+    except EvidenceError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except httpx.HTTPStatusError as exc:
+        status = 422 if exc.response.status_code == 422 else 503
+        raise HTTPException(status, 'The learning record did not accept the answers yet.') from None
+    except httpx.HTTPError:
+        raise HTTPException(503, 'The learning record is not available yet.') from None
+
+
 @app.post('/api/harness/internal/workspace-provider')
 async def internal_workspace_provider(request: Request):
     authenticate_service(request)
@@ -1150,6 +1172,12 @@ class LessonInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     goal: str = Field(min_length=1, max_length=6000)
     llm_selection: dict | None = None
+    # Optional: the Mastery objective this lesson teaches. Its closing quiz
+    # then counts toward that objective (ADR 0021).
+    mastery_path_id: str = Field(default='', max_length=200, pattern=r'^[A-Za-z0-9_.:-]*$')
+    objective_id: str = Field(default='', max_length=200, pattern=r'^[A-Za-z0-9_.:-]*$')
+    objective_name: str = Field(default='', max_length=200)
+    objective_workspace_id: str = Field(default='', max_length=200, pattern=r'^[A-Za-z0-9_.:-]*$')
 
 
 @app.get('/api/lessons')
@@ -1232,6 +1260,10 @@ async def create_lesson(value: LessonInput):
     item = {'id': identifier('lesson'), 'title': value.title.strip(), 'material_id': value.material_id, 'goal': value.goal.strip(), 'status': 'queued', 'job_id': None, 'classroom_id': None, 'classroom_url': None, 'dt_course_id': None, 'error': None, 'progress': 'Preparing selected materials', 'created_at': now(), 'updated_at': now()}
     item['workspace_id'] = source.get('workspace_id')
     item['source_snapshot'] = json.dumps(snapshot, ensure_ascii=False) if snapshot else None
+    if value.mastery_path_id and value.objective_id:
+        item.update(mastery_path_id=value.mastery_path_id, objective_id=value.objective_id,
+                    objective_name=value.objective_name.strip(),
+                    objective_workspace_id=value.objective_workspace_id)
     try:
         store.insert('lessons', item)
     except ValueError:

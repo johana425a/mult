@@ -417,5 +417,8 @@
   "Open new location": "打开新位置",
   "New location not available. Refresh when it is connected.": "新位置暂不可用，连接后请刷新。",
   " / 24,000. Split the task or attach a file.": " / 24,000。请分段发送或改用文件。",
-  "Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation.": "终端命令使用你的系统账户权限。“整个电脑”模式下可直接执行。截屏和操作鼠标、键盘需另行确认。"
+  "Commands run with your user permissions. Full computer access can run them without another prompt. Screen, mouse and keyboard access requires separate confirmation.": "终端命令使用你的系统账户权限。“整个电脑”模式下可直接执行。截屏和操作鼠标、键盘需另行确认。",
+  "The closing quiz of this classroom counts toward:": "这堂课的课后小测会计入：",
+  "Do not link": "不关联",
+  "Counts toward:": "计入："
 }
