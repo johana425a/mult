@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_compare.ps1",
-      "bytes": 5861,
-      "sha256": "85bb994400d8fc03e37bfca6fe21f8be5f702eb2381a56b52251457da1e563c4",
-      "git_blob_sha": "f56d2d286bee25812d7d09d445da20dd4e81584e"
+      "bytes": 8138,
+      "sha256": "336a964fa7373aaa42c9edde06f703783afd37e00583f5a9f1b1c11b45fdbf79",
+      "git_blob_sha": "5b2abcc189af623f21aa64545b44ded43ffce7c4"
     },
     {
       "path": ".github/ci/windows_sign.ps1",

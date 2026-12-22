@@ -7,13 +7,16 @@ param(
     [Parameter(Mandatory = $true)][string]$After,
     [string]$InstallRoot = 'D:\i\DeepSteam',
     [int]$Rounds = 3,
-    [int]$ScannedRounds = 1
+    [int]$ScannedRounds = 1,
+    [int]$InstallMinutes = 25,
+    [int]$RecordSeconds = 900
 )
 $ErrorActionPreference = 'Stop'
 $rows = @()
+$stalled = $false
 
-# Prints what the installer reports as it happens and, every minute, who is using the processor:
-# a run that stalls must show where.
+# Prints what the installer reports as it happens and, every minute, who is using the processor,
+# how many files are in place and which are still being closed: a run that stalls must show where.
 function Measure-Process([string]$File, [string[]]$Arguments, [int]$TimeoutMinutes = 40) {
     $out = 'D:\ci\compare.out.txt'; $err = 'D:\ci\compare.err.txt'; $shown = 0; $minute = 0
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -27,8 +30,11 @@ function Measure-Process([string]$File, [string[]]$Arguments, [int]$TimeoutMinut
         $shown = $lines.Count
         $busy = Get-CimInstance Win32_Process | Select-Object Name, @{ n = 'Seconds'; e = { ($_.KernelModeTime + $_.UserModeTime) / 1e7 } } |
             Sort-Object Seconds -Descending | Select-Object -First 6 | ForEach-Object { '{0} {1:n0}s' -f $_.Name, $_.Seconds }
-        Write-Host ("    {0} min: {1}" -f $minute, ($busy -join ', '))
-        if ($minute -ge $TimeoutMinutes) { $process.Kill(); throw "$File did not end within $TimeoutMinutes minutes" }
+        $present = @(cmd.exe /d /c "dir /s /b /a-d $InstallRoot 2>nul")
+        $pending = @($present | Where-Object { $_ -match '\.deepsteam-[0-9a-f]{32}\.tmp$' } | ForEach-Object { $_.Substring($InstallRoot.Length + 1) -replace '\.deepsteam-[0-9a-f]{32}\.tmp$' })
+        Write-Host ("    {0} min: {1} files; {2}" -f $minute, $present.Count, ($busy -join ', '))
+        $pending | Select-Object -First 8 | ForEach-Object { Write-Host "      closing $_" }
+        if ($minute -ge $TimeoutMinutes) { $process.Kill(); $process.WaitForExit(); return $null }
     }
     $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     if ($process.ExitCode -ne 0) {
@@ -36,6 +42,21 @@ function Measure-Process([string]$File, [string[]]$Arguments, [int]$TimeoutMinut
         throw "$File exit $($process.ExitCode)"
     }
     return $seconds
+}
+
+# Defender's own account of the files it spent its time on, from the first minutes of a scanned
+# installation. It lists finished scans only; one that never ends shows as a file being closed.
+function Start-ScanRecording([string]$Path) {
+    if (-not (Get-Command New-MpPerformanceRecording).Parameters.ContainsKey('Seconds')) { Write-Host '  This Defender cannot record its scans'; return $null }
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    return Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "New-MpPerformanceRecording -RecordTo '$Path' -Seconds $RecordSeconds"
+}
+
+function Show-ScanRecording($Recorder, [string]$Path) {
+    if (-not $Recorder) { return }
+    $Recorder.WaitForExit()
+    if (-not (Test-Path -LiteralPath $Path)) { Write-Host '  Defender recorded nothing'; return }
+    Get-MpPerformanceReport -Path $Path -Overview -TopFiles 20 -TopExtensions 12 -TopProcesses 5 -TopPaths 12 -TopPathsDepth 5 | Out-String -Width 220 | Write-Host
 }
 
 function Measure-Service([string]$Name, [string[]]$Extra = @()) {
@@ -57,6 +78,9 @@ function Set-Scanning([bool]$On) {
     if ($state -ne $On) { throw "Windows Defender scanning is $state" }
 }
 
+$defender = Get-MpComputerStatus
+Write-Host "Defender $($defender.AMProductVersion), engine $($defender.AMEngineVersion), signatures $($defender.AntivirusSignatureVersion)"
+
 $plan = @(1..$ScannedRounds | ForEach-Object { @{ Round = $_; Scan = $true } }) + @(1..$Rounds | ForEach-Object { @{ Round = $_; Scan = $false } })
 foreach ($step in $plan) {
     $round = $step.Round
@@ -67,7 +91,17 @@ foreach ($step in $plan) {
         $setup = if ($name -eq 'before') { $Before } else { $After }
         $row = [ordered]@{ Scan = $step.Scan; Round = $round; Installer = $name }
         Write-Host "  $name, scanning $($step.Scan), round $round"
-        $row.Install = Measure-Process $setup @('--install-to', $InstallRoot, '--no-launch')
+        $recorder = if ($step.Scan) { Start-ScanRecording 'D:\ci\scans.etl' }
+        $row.Install = Measure-Process $setup @('--install-to', $InstallRoot, '--no-launch') $InstallMinutes
+        Show-ScanRecording $recorder 'D:\ci\scans.etl'
+        if ($null -eq $row.Install) {
+            Write-Host "  $name did not end within $InstallMinutes minutes"
+            $stalled = $true
+            Set-Scanning $false
+            cmd.exe /d /c rmdir /s /q $InstallRoot
+            Set-Scanning $step.Scan
+            continue
+        }
         $files = Get-ChildItem -LiteralPath $InstallRoot -Recurse -File -Force | Measure-Object -Property Length -Sum
         $row.Files = $files.Count
         $row.MB = [math]::Round($files.Sum / 1MB)
@@ -92,8 +126,9 @@ foreach ($scan in $true, $false) {
     foreach ($name in 'before', 'after') {
         $medians = foreach ($column in 'Install', 'FirstStart', 'Stop', 'SecondStart', 'Delete') {
             $values = @($rows | Where-Object { $_.Scan -eq $scan -and $_.Installer -eq $name } | ForEach-Object { $_.$column } | Sort-Object)
-            "$column=$($values[[math]::Floor($values.Count / 2)])"
+            if ($values.Count) { "$column=$($values[[math]::Floor($values.Count / 2)])" }
         }
         Write-Host "  scanning ${scan}, ${name}: $($medians -join ' ')"
     }
 }
+if ($stalled) { throw 'An installation did not end in time' }
