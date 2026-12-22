@@ -16,6 +16,26 @@ import uuid
 EXTRACTOR = 'pdf-on-demand'
 INDEX_NAME = 'pdf-index.json'
 
+# The shared extractor returns its own picture of the page it was given. The
+# selected page is always the first and only one of its file.
+_PAGE_COPIES = ('pdf-page:1', 'source-page-1')
+_PAGE_COPY_NAMES = tuple(
+    'source-' + hashlib.sha256(asset.encode()).hexdigest()[:16] + '.png' for asset in _PAGE_COPIES
+)
+
+
+def page_picture_name(locator: int) -> str:
+    """The stored picture of the whole page, at the resolution it is read from."""
+    return f'original-page-{locator}.png'
+
+
+def without_page_copies(rows: list, locator: int) -> list:
+    """Pages read before 2026-12-22 keep a second, smaller picture of themselves."""
+    if not any(row.get('name') == page_picture_name(locator) for row in rows):
+        return rows
+    copies = {f'page-{locator}-{name}' for name in _PAGE_COPY_NAMES}
+    return [row for row in rows if row.get('name') not in copies]
+
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -182,7 +202,7 @@ def read_page(store, material_id: str, locator: int) -> str:
         original = store.raw_path(material_id)
         selected = directory / 'page-sources' / f'page-{locator}.pdf'
         selected.parent.mkdir(parents=True, exist_ok=True)
-        picture_name = f'original-page-{locator}.png'
+        picture_name = page_picture_name(locator)
         media_dir = directory / MEDIA_DIR
         media_dir.mkdir(parents=True, exist_ok=True)
         with pymupdf.open(original) as document:
@@ -202,12 +222,13 @@ def read_page(store, material_id: str, locator: int) -> str:
         text = '' if row.get('text_is_placeholder') else row['text']
         # Prefix per-page media names so distinct pages never overwrite them.
         media = [r for r in store.media_items(material_id) if r.get('locator') != locator]
-        for index, image in enumerate(result['images'], 1):
+        figures = [image for image in result['images'] if image.get('source_asset_id') not in _PAGE_COPIES]
+        for index, image in enumerate(figures, 1):
             name = f'page-{locator}-' + Path(image['name']).name
             (media_dir / name).write_bytes(image['data'])
             text += '\n' + marker_text(index, name)
             media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
-        text += '\n' + marker_text(len(result['images']) + 1, picture_name)
+        text += '\n' + marker_text(len(figures) + 1, picture_name)
         media.append({'name':picture_name,'locator':locator,'mime':'image/png',
             'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))

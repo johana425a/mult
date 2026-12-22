@@ -263,18 +263,21 @@ class ReadingCapability:
         return rendered
 
     @staticmethod
-    def _embedded_image_count(material_id: str, locator: int) -> int:
-        """How many embedded images sit on the locator being viewed.
+    def _page_pictures(material_id: str, locator: int) -> tuple[int, bool]:
+        """The figures on the locator being viewed, and whether its whole page is a picture.
 
         Best-effort and silent on failure: the seed must never turn a missing
         media index into a broken turn.
         """
         try:
             from deeptutor.reading import ReadingStore
+            from deeptutor.reading.pdf_on_demand import page_picture_name
 
-            return len(ReadingStore().media_items_at(material_id, locator))
+            rows = ReadingStore().media_items_at(material_id, locator)
+            whole_page = any(row["name"] == page_picture_name(locator) for row in rows)
+            return len(rows) - whole_page, whole_page
         except Exception:
-            return 0
+            return 0, False
 
     @staticmethod
     def _figure_caption_line(material_id: str, locator: int) -> str:
@@ -389,14 +392,19 @@ class ReadingCapability:
                     "you cannot see it."
                 )
             else:
-                embedded = self._embedded_image_count(material_id, locator)
+                embedded, whole_page = self._page_pictures(material_id, locator)
+                if whole_page:
+                    parts.append(
+                        f"A picture of the whole page at locator {locator} is attached to this message; "
+                        "read figures, formulas and tables from it."
+                    )
                 if embedded:
                     parts.append(
                         f"Locator {locator} contains {embedded} embedded image(s) from the document; "
                         "they are attached to this message, so read them directly when the question "
                         "concerns a figure."
                     )
-                if self._page_render_attached(material_id, locator):
+                if not whole_page and self._page_render_attached(material_id, locator):
                     parts.append(
                         f"Locator {locator}'s content is drawn (diagrams/figures) rather than typed; "
                         "a rendered image of that page is attached to this message, so read it "

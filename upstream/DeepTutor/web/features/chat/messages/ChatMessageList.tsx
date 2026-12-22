@@ -1790,7 +1790,9 @@ export const UserMessage = memo(function UserMessage({
       label: consultation.name,
       onClick: onOpenConsultation,
     }] : []),
-    ...(msg.attachments ?? []).map((a, ai): ContextTreeItem => {
+    // Pictures that the server took out of a document or of the open page are
+    // not something the learner attached.
+    ...(msg.attachments ?? []).filter((a) => !a.embedded).map((a, ai): ContextTreeItem => {
       const filename = a.filename || t("Attachment");
       const spec = docIconFor(filename);
       const src = a.type === "image" ? imageSrcForAttachment(a) : null;
