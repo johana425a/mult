@@ -23,7 +23,7 @@ APP_FILES = (
     'package.json', 'main.cjs', 'preload.cjs', 'oauth-placeholder.cjs', 'policy.cjs',
     'transport.cjs', 'storage-migration.cjs', 'starting.html', 'icon.png', 'tray.png',
     'bilibili.cjs', 'bilibili-presentation.cjs', 'embedded-media.cjs', 'domestic-media.cjs',
-    'ui-token.cjs', 'startup-copy.cjs', 'startup-locales.json', 'startup-report.cjs', 'service-watch.cjs', 'service-wait.cjs', 'desktop-preferences.cjs', 'previous-install.cjs',
+    'ui-token.cjs', 'startup-copy.cjs', 'startup-locales.json', 'startup-report.cjs', 'service-watch.cjs', 'service-wait.cjs', 'learner-notice.cjs', 'desktop-preferences.cjs', 'previous-install.cjs',
 )
 
 

@@ -257,6 +257,8 @@ contextBridge.exposeInMainWorld('deepsteamDesktop', Object.freeze({
   openRegisteredWorkspaceDirectory: (workspaceId) => ipcRenderer.invoke('deepsteam:open-registered-workspace-directory', String(workspaceId)),
   // No renderer-supplied flags: native confirmation owns all uninstall choices.
   openUninstaller: () => ipcRenderer.invoke('deepsteam:open-uninstaller'),
+  // Shown only while the learner is not looking at DeepSteam; main decides.
+  learnerNotice: (message) => ipcRenderer.invoke('deepsteam:learner-notice', { title: String(message?.title ?? ''), text: String(message?.text ?? '') }),
   // Internal transport capability only. Callers must never present this URL as
   // user configuration or navigation; authority is checked again by main.
   webSocketUrl: (requestPath) => typeof requestPath === 'string' ? ipcRenderer.sendSync('deepsteam:websocket-url', requestPath) : null,

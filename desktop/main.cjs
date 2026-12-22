@@ -20,6 +20,7 @@ const { readReport, supportText } = require('./startup-report.cjs');
 const { createServiceWatch, probe: probeService } = require('./service-watch.cjs');
 const { createPreferences, modelUsable, chooseStartRoute, safeRoute, sameDay } = require('./desktop-preferences.cjs');
 const previousInstall = require('./previous-install.cjs');
+const { createLearnerNotice } = require('./learner-notice.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
@@ -156,6 +157,7 @@ function createTray() {
   tray = new Tray(fileIcon.isEmpty() ? nativeImage.createFromBitmap(pixels, { width: size, height: size }) : fileIcon);
   tray.on('double-click', showMainWindow);
   tray.on('click', showMainWindow);
+  tray.on('balloon-click', showMainWindow);
   refreshTrayMenu();
 }
 
@@ -973,6 +975,8 @@ else {
   ipcMain.handle('deepsteam:open-workspace-directory', openWorkspaceDirectory);
   ipcMain.handle('deepsteam:open-registered-workspace-directory', openRegisteredWorkspaceDirectory);
   ipcMain.handle('deepsteam:open-uninstaller', openUninstaller);
+  const learnerNotice = createLearnerNotice({ getWindow: () => window, getTray: () => tray });
+  ipcMain.handle('deepsteam:learner-notice', (event, message) => isWorkspaceDirectorySender(event) && learnerNotice(message));
   ipcMain.handle('deepsteam:retry-startup', (event) => {
     if (!isStartupSender(event) || startupAttempt || !startupStage.startsWith('error-')) return false;
     if (bootProblem) {

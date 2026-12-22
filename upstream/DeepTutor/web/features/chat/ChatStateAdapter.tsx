@@ -104,6 +104,7 @@ import { notify } from "@/lib/notifications";
 import { subscribeScheduledTurns } from "@/lib/scheduled-turns";
 import { displaySessionTitle } from "@/lib/session-title";
 import { notifySessionsChanged } from "@/lib/session-events";
+import { tellWhenSeen } from "@/lib/unasked-notice";
 import { publicResolvedModel, saveSessionModel, type ResolvedModel } from "@/lib/resolved-model";
 import { forwardReaderAction } from "@/lib/reading-reader-action";
 import {
@@ -2424,10 +2425,10 @@ export function ChatStateAdapterProvider({
   // open here shows it as if it had been sent here; the list is read again
   // either way, and a learner who is elsewhere gets a short line.
   useEffect(() => subscribeScheduledTurns((turn) => {
-    const inView = !document.hidden && window.location.href.includes(turn.session_id);
+    const open = () => window.location.href.includes(turn.session_id);
     const names = { name: turn.name, title: displaySessionTitle(turn.title, i18n.t("New conversation")) };
     if (turn.waiting) {
-      notify(i18n.t("Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.", names), { durationMs: 12_000 });
+      tellWhenSeen(i18n.t("Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.", names));
       return;
     }
     if (turn.workspace_id === activeWorkspaceId() && stateRef.current.sessions[turn.session_id]) {
@@ -2436,8 +2437,8 @@ export function ChatStateAdapterProvider({
       });
     }
     notifySessionsChanged();
-    if (inView) return;
-    notify(i18n.t("Your scheduled task “{{name}}” has started in “{{title}}”.", names), { durationMs: 12_000 });
+    // The open conversation shows the question itself.
+    tellWhenSeen(i18n.t("Your scheduled task “{{name}}” has started in “{{title}}”.", names), { unless: open });
   }), []);
 
   /** End a regeneration that brought no answer: the reply it was to replace

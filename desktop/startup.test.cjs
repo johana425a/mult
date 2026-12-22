@@ -473,7 +473,7 @@ test('preload distinguishes error phases and exposes no retry/log capability to 
   assert.match(dom.window.document.getElementById('startup-status').textContent, /未能完成启动/);
   assert.deepEqual(Object.keys(exposed).sort(), [
     'bilibiliPlayback', 'bilibiliSessionStatus', 'domesticVideo', 'importBilibiliSubtitles',
-    'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
+    'learnerNotice', 'onBilibiliSessionChanged', 'openBilibiliLogin', 'openOfficial', 'openRegisteredWorkspaceDirectory',
     'openUninstaller', 'openWorkspaceDirectory', 'pickWorkspaceDirectory', 'signOutBilibili', 'version', 'webSocketUrl'
   ].sort());
   dom.window.close();
