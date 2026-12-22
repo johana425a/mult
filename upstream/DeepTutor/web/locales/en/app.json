@@ -5821,5 +5821,18 @@
   "Back to home": "Back to home",
   "Pasted text": "Pasted text",
   "This text is too long for the input box, so all of it was attached as a file.": "This text is too long for the input box, so all of it was attached as a file.",
-  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "This box is full: the last {{cut}} characters of the text you pasted were left out."
+  "This box is full: the last {{cut}} characters of the text you pasted were left out.": "This box is full: the last {{cut}} characters of the text you pasted were left out.",
+  "Code generation": "Code generation",
+  "Code repair": "Code repair",
+  "Code retry {{n}}": "Code retry {{n}}",
+  "Concept analysis": "Concept analysis",
+  "Concept design": "Concept design",
+  "Notebook observation": "Notebook observation",
+  "Notebook reasoning": "Notebook reasoning",
+  "Notebook selection": "Notebook selection",
+  "Render output": "Render output",
+  "Summarize context": "Summarize context",
+  "Summarize result": "Summarize result",
+  "Visual quality review": "Visual quality review",
+  "Visualization analysis": "Visualization analysis"
 }
