@@ -2037,7 +2037,6 @@
   "Identity": "Identity",
   "e.g. Ada": "e.g. Ada",
   "Reply language": "Reply language",
-  "Auto (English)": "Auto (English)",
   "What is this partner for?": "What is this partner for?",
   "Face": "Face",
   "Who this partner is. Start from a template, clone a chat persona, or write it yourself.": "Who this partner is. Start from a template, clone a chat persona, or write it yourself.",
@@ -5929,5 +5928,6 @@
   "{{place}} / {{total}}": "{{place}} / {{total}}",
   "There are no words to read aloud here.": "There are no words to read aloud here.",
   "Connect a model first, then click again.": "Connect a model first, then click again.",
-  "The model answered without a usable suggestion. Click to try again.": "The model answered without a usable suggestion. Click to try again."
+  "The model answered without a usable suggestion. Click to try again.": "The model answered without a usable suggestion. Click to try again.",
+  "Same as the replies in the app": "Same as the replies in the app"
 }

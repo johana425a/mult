@@ -163,7 +163,7 @@ class ServerReads(unittest.IsolatedAsyncioTestCase):
     async def test_reading_excerpts(self):
         from deeptutor.capabilities.reading import capability
         from deeptutor.core.context import UnifiedContext
-        for hits in ([], ['- page 3 (verbatim): Km = 5']):
+        for hits in ([], [(3, '- page 3 (verbatim): Km = 5')]):
             context = UnifiedContext(user_message='什么是 Km', metadata={capability.MATERIAL_ID_KEY: 'm1'})
             with patch.object(capability.ReadingCapability, '_locate', return_value=hits):
                 await capability.ReadingCapability().pre_loop(context, None)

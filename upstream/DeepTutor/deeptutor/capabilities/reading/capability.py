@@ -426,23 +426,24 @@ class ReadingCapability:
         """The unit on screen, and where the question occurs in the document.
 
         No LLM call, so ``usage`` is untouched and the turn's first token is not
-        delayed. ``stream`` is accepted to satisfy the hook's signature; there is
-        no progress worth narrating for a few milliseconds of local search.
+        delayed. ``stream`` only learns which units the model has in front of
+        it: the page links a citation of them like one that a tool has read.
         """
-        del stream, usage
+        del usage
         material_id = resolve_material_id(context)
         question = (context.user_message or "").strip()
         if not material_id:
             return None
 
         own = _load_prompts(context.language or "en")
+        viewport = resolve_viewport(context)
         parts: list[str] = []
+        supplied: list[int] = []
         try:
-            page = await asyncio.to_thread(
-                self._page_on_screen, material_id, resolve_viewport(context), own
-            )
+            page = await asyncio.to_thread(self._page_on_screen, material_id, viewport, own)
             if page:
                 parts.append(page)
+                supplied.append(_as_int(viewport.get("locator")))
         except Exception:
             logger.info("reading page text unavailable", exc_info=True)
         try:
@@ -458,13 +459,38 @@ class ReadingCapability:
             header = str(own.get("locate_header") or "").strip() or (
                 "Search of the open document for the user's question found:"
             )
-            parts.append("\n".join([header, *hits]))
+            parts.append("\n".join([header, *(line for _, line in hits)]))
+            supplied.extend(locator for locator, _ in hits)
         if not parts:
             return None
+        await self._note_supplied(stream, material_id, supplied)
 
         # DeepSteam (ADR-0024): the prompt now quotes the document.
         context.metadata["reading_excerpts_supplied"] = True
         return PromptBlock(name="immersive_reading_locate", content="\n\n".join(parts))
+
+    @staticmethod
+    async def _note_supplied(stream: StreamBus | None, material_id: str, locators: list[int]) -> None:
+        """Record what the prompt quotes, so that its citations open the page."""
+        if stream is None:
+            return
+        try:
+            from deeptutor.reading import ReadingStore
+
+            manifest = await asyncio.to_thread(ReadingStore().manifest, material_id)
+            await stream.progress(
+                "",
+                source="immersive_reading",
+                metadata={
+                    "reading_evidence": {
+                        "material_id": manifest.material_id,
+                        "material_revision": manifest.revision,
+                        "locators": sorted(set(locators)),
+                    }
+                },
+            )
+        except Exception:
+            logger.info("reading evidence could not be recorded", exc_info=True)
 
     @staticmethod
     def _page_on_screen(
@@ -505,7 +531,8 @@ class ReadingCapability:
         ]))
 
     @staticmethod
-    def _locate(material_id: str, question: str) -> list[str]:
+    def _locate(material_id: str, question: str) -> list[tuple[int, str]]:
+        """Where the question occurs: each unit and the line that quotes it."""
         from deeptutor.multi_user.learning_access import learning_material_allowed
         from deeptutor.reading import ReadingStore, search_material
 
@@ -524,8 +551,11 @@ class ReadingCapability:
             return []
         confidence = "verbatim" if result.mode in ("exact", "normalised") else "loose"
         return [
-            f"- {manifest.unit} {hit.locator} ({confidence}): "
-            f"{_clip(hit.snippet, LOCATE_SNIPPET_CHARS)}"
+            (
+                hit.locator,
+                f"- {manifest.unit} {hit.locator} ({confidence}): "
+                f"{_clip(hit.snippet, LOCATE_SNIPPET_CHARS)}",
+            )
             for hit in result.hits
         ]
 

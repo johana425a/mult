@@ -2032,7 +2032,6 @@
   "Identity": "身份",
   "e.g. Ada": "例如 Ada",
   "Reply language": "回复语言",
-  "Auto (English)": "自动（英文）",
   "What is this partner for?": "这个伙伴是做什么的？",
   "Face": "形象",
   "Who this partner is. Start from a template, clone a chat persona, or write it yourself.": "它是谁。可以从模板开始、克隆一个聊天人格，或亲手撰写。",
@@ -5929,5 +5928,6 @@
   "{{place}} / {{total}}": "{{place}} / 共 {{total}}",
   "There are no words to read aloud here.": "这里没有可以朗读的文字。",
   "Connect a model first, then click again.": "先连接模型，再点一次即可。",
-  "The model answered without a usable suggestion. Click to try again.": "模型这次没给出能用的方向，再点一次试试。"
+  "The model answered without a usable suggestion. Click to try again.": "模型这次没给出能用的方向，再点一次试试。",
+  "Same as the replies in the app": "与应用的回答语言相同"
 }
