@@ -95,6 +95,12 @@ MODULE_REVIEW = "module-close-review"
 #: The learner said this is enough for now, so the turn asks nothing of them.
 LEARNER_STOPS = "learner-stops"
 
+#: Blocker on a question about something that has to be taught on the same card.
+LESSON_FIRST = "lesson-first"
+
+#: Questions of the opening diagnosis, each about another objective.
+DIAGNOSTIC_QUESTIONS = 3
+
 
 INTENT_BY_STATE = {
     "diagnostic": "诊断",
@@ -300,6 +306,102 @@ def module_review_objective(progress: LearningProgress) -> str:
     return min(module.knowledge_points, key=lambda kp: last_at.get(kp.id, 0.0)).id
 
 
+def _wants_lessons_first(progress: LearningProgress) -> bool:
+    profile = progress.learner_profile
+    return profile is not None and profile.teaching_strategy == "teach_first"
+
+
+def in_diagnostic(progress: LearningProgress) -> bool:
+    """Whether the path is still at its opening diagnosis.
+
+    It asks about what nobody has taught yet, so a learner who wants the lesson
+    before the question has none.
+    """
+    return (
+        getattr(progress, "diagnostic_state", "done") == "running"
+        and progress.diagnostic_total < DIAGNOSTIC_QUESTIONS
+        and not _wants_lessons_first(progress)
+    )
+
+
+def asked_in_diagnostic(progress: LearningProgress, kp_id: str) -> bool:
+    """Whether a question on *kp_id* belongs to the diagnosis now, in any mode.
+
+    Something the learner marked as known is reviewed as usual meanwhile.
+    """
+    if not in_diagnostic(progress):
+        return False
+    kp, _, _ = learning_policy.find_knowledge_point(progress, kp_id)
+    return kp is None or not learning_policy.is_mastered(progress, kp)
+
+
+def diagnostic_objective(progress: LearningProgress) -> str:
+    """The objective the diagnosis asks about next, ``""`` when it is over.
+
+    One module after another, and no objective twice. With all three questions
+    on the first objective, the diagnosis said nothing about the rest.
+    """
+    if not in_diagnostic(progress):
+        return ""
+    asked = set(progress.diagnostic_asked) | {
+        attempt.knowledge_point_id for attempt in progress.quiz_attempts
+    }
+    candidates = []
+    for position, module in enumerate(sorted(progress.modules, key=lambda item: item.order)):
+        for kp in module.knowledge_points:
+            if (
+                kp.id not in asked
+                and kp.id not in progress.deferred_objectives
+                and not learning_policy.is_mastered(progress, kp)
+            ):
+                already = sum(point.id in asked for point in module.knowledge_points)
+                candidates.append((already, position, kp.id))
+                break
+    return min(candidates)[2] if candidates else ""
+
+
+def _count_diagnostic_question(progress: LearningProgress, kp_id: str) -> None:
+    """Book one question of the diagnosis, and end it when nothing is left to ask."""
+    if kp_id and kp_id not in progress.diagnostic_asked:
+        progress.diagnostic_asked.append(kp_id)
+    progress.diagnostic_total += 1
+    if not diagnostic_objective(progress):
+        progress.diagnostic_state = "done"
+
+
+def skip_diagnostic_question(progress: LearningProgress, kp_id: str) -> None:
+    """Count a question of the diagnosis that the learner would not answer.
+
+    Without this the diagnosis asked about the same objective again, or went
+    through the whole course as long as the learner kept declining.
+    """
+    if asked_in_diagnostic(progress, kp_id):
+        _count_diagnostic_question(progress, kp_id)
+
+
+def lesson_owed(progress: LearningProgress, kp_id: str) -> bool:
+    """Whether the next question on *kp_id* has to come with its lesson.
+
+    Either they missed it or passed on it in the diagnosis, or they want to be
+    taught before they are asked. An explanation card always teaches, so this
+    matters for facts and procedures, which are only ever asked about.
+    """
+    if (
+        in_diagnostic(progress)
+        or kp_id in progress.teaching_cache
+        or kp_id in progress.explained_objectives
+    ):
+        return False
+    answers = [
+        attempt.is_correct
+        for attempt in progress.quiz_attempts
+        if attempt.knowledge_point_id == kp_id and not attempt.voided
+    ]
+    if kp_id in progress.diagnostic_asked:
+        return answers in ([], [False])
+    return not answers and _wants_lessons_first(progress)
+
+
 def pin_explanation(progress: LearningProgress, kp_id: str) -> None:
     """Keep the objective the learner owes an explanation for as the next one."""
     if kp_id and _needs_explanation(progress, kp_id):
@@ -365,18 +467,21 @@ def build_state(
     pending = progress.pending_question
     if (
         mode == "study"
-        and str(getattr(progress, "diagnostic_state", "done") or "done") == "running"
-        and int(getattr(progress, "diagnostic_total", 0) or 0) < 3
+        and in_diagnostic(progress)
+        # The diagnosis itself owes none; one left by a review comes first.
+        and progress.control_state not in _OWED_STATES
     ):
-        return ControlState(
-            "diagnostic",
-            mode,
-            "",
-            "quiz",
-            STATE_ACTIONS["diagnostic"],
-            has_pending_question=pending is not None,
-            objective_name="入门诊断",
-        )
+        kp_id = pending.knowledge_point_id if pending else diagnostic_objective(progress)
+        if kp_id:
+            return ControlState(
+                "diagnostic",
+                mode,
+                kp_id,
+                "quiz",
+                STATE_ACTIONS["diagnostic"],
+                has_pending_question=pending is not None,
+                objective_name=_objective_name(progress, kp_id),
+            )
     if (
         mode == "study"
         and _module_complete(progress)
@@ -563,6 +668,8 @@ def build_state(
         state_id, action = "study_explain", "explain"
     else:
         state_id, action = "study_quiz", "quiz"
+        if mode == "study" and lesson_owed(progress, kp_id):
+            blockers.append(LESSON_FIRST)
     return ControlState(
         state_id,
         mode,
@@ -583,7 +690,7 @@ def next_step(
     pending_session_id: str = "",
     include_reviews: bool = True,
 ) -> learning_policy.NextStep:
-    """What comes next on the path, chapter tests and module reviews included.
+    """What comes next on the path, with the diagnosis, chapter tests and module reviews.
 
     ``policy.next_objective`` knows objectives only. Once a module is mastered
     it already names the first objective of the next one, while the control
@@ -593,12 +700,14 @@ def next_step(
     if progress.pending_question is None and mode == "study":
         control = build_state(progress, mode=mode)
         testing = control.state_id == "chapter_test"
+        diagnosing = control.state_id == "diagnostic"
         kp, module_id, module_name = learning_policy.find_knowledge_point(
-            progress, control.objective_id if testing else module_review_objective(progress)
+            progress,
+            control.objective_id if testing or diagnosing else module_review_objective(progress),
         )
         if kp is not None:
             return learning_policy.NextStep(
-                action="chapter_test" if testing else "review",
+                action="chapter_test" if testing else "probe" if diagnosing else "review",
                 module_id=module_id,
                 module_name=module_name,
                 knowledge_point_id=kp.id,
@@ -612,6 +721,9 @@ def next_step(
                     "Every objective of this module is mastered; one question on it "
                     "closes the module."
                     if testing
+                    else "Opening diagnosis: one question each on a few objectives, "
+                    "before any lesson."
+                    if diagnosing
                     else "The learner asked to go over this finished module again."
                 ),
             )
@@ -670,10 +782,11 @@ def apply_quiz_result(
     ``None`` reads it from the current state.
     """
     needs_assess = needs_assess or _needs_explanation(progress, objective_id)
-    if correct:
+    diagnosing = asked_in_diagnostic(progress, objective_id)
+    if correct and not diagnosing:
         pin_explanation(progress, objective_id)
     before = str(getattr(progress, "control_state", "") or "")
-    if mode == "review":
+    if mode == "review" and not diagnosing:
         if correct and needs_assess:
             # A qualitative gate needs the learner's own explanation first.
             # Pose a restate card; assess happens after that answer.
@@ -743,31 +856,18 @@ def apply_quiz_result(
             ),
             "reteach",
         )
-    if str(getattr(progress, "diagnostic_state", "done") or "done") == "running":
-        progress.diagnostic_total = int(getattr(progress, "diagnostic_total", 0) or 0) + 1
-        if correct:
-            progress.diagnostic_correct = int(
-                getattr(progress, "diagnostic_correct", 0) or 0
-            ) + 1
-        if progress.diagnostic_total >= 3:
-            progress.diagnostic_state = "done"
-            progress.control_state = ""
-            next_state = build_state(progress)
-            progress.control_state = next_state.state_id
-            progress.control_revision += 1
-            _trace(progress, "diagnostic_done", before, progress.control_state)
-            return TransitionResult(True, next_state, next_state.pending_action)
-        else:
-            progress.control_state = "diagnostic"
-            progress.control_revision += 1
-            _trace(progress, "diagnostic_answer", before, progress.control_state)
-            return TransitionResult(
-                True,
-                ControlState(
-                    "diagnostic", "study", "", "quiz", STATE_ACTIONS["diagnostic"]
-                ),
-                "quiz",
-            )
+    if diagnosing:
+        _count_diagnostic_question(progress, objective_id)
+        progress.diagnostic_correct += int(correct)
+        # The lessons then begin at the first objective of the path. What was
+        # answered correctly keeps its evidence, and what was missed is taught.
+        progress.control_state = ""
+        next_state = build_state(progress)
+        progress.control_state = next_state.state_id
+        progress.control_revision += 1
+        event = "diagnostic_done" if progress.diagnostic_state == "done" else "diagnostic_answer"
+        _trace(progress, event, before, progress.control_state)
+        return TransitionResult(True, next_state, next_state.pending_action)
     if correct and objective_id and not needs_assess:
         # Restating is how a concept is checked. A memory or procedure objective
         # goes on to its next question, or to the next objective once its gate
