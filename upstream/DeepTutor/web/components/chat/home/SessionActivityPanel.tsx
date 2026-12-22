@@ -183,9 +183,7 @@ const SPACE_CATEGORIES: Record<string, SpaceCategoryDef> = {
 
 /* Activity home surface, shared with SessionViewerPanel's Open section.
    Groups are soft filled tiles under a small label — no border, no shadow —
-   so they sit inside the viewer sheet without drawing a frame within a frame.
-   (color-mix rather than `bg-[var(--x)]/NN`: Tailwind 3 emits nothing for an
-   opacity modifier on a hex CSS variable.) */
+   so they sit inside the viewer sheet without drawing a frame within a frame. */
 export const ACTIVITY_LABEL =
   "px-1.5 pb-1.5 text-[12px] font-medium text-[var(--muted-foreground)]";
 export const ACTIVITY_TILE =

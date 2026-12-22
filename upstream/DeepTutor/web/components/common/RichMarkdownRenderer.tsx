@@ -216,7 +216,7 @@ export default function RichMarkdownRenderer({
       <span className="underline underline-offset-2">{children}</span>
     ),
     blockquote: ({ node, children }: any) => (
-      <div className="border-l border-current/20 pl-3 opacity-80">
+      <div className="border-l border-[color-mix(in_srgb,currentColor_20%,transparent)] pl-3 opacity-80">
         {children}
       </div>
     ),

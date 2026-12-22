@@ -35,7 +35,7 @@ function select(node: Node) {
   selection.addRange(range);
 }
 
-const frame = () => act(() => new Promise((done) => requestAnimationFrame(() => done())));
+const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
 
 describe("highlights in a book", () => {
   it("offers to save where the text is selected", async () => {
