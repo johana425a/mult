@@ -32,6 +32,7 @@ from test_mastery_evidence_rules import (  # noqa: E402
 
 from deeptutor.api.routers.mastery_path import get_progress_board  # noqa: E402
 from deeptutor.capabilities.mastery import tools as T  # noqa: E402
+from deeptutor.capabilities.mastery.binding import change_mode  # noqa: E402
 from deeptutor.capabilities.mastery.guidance import next_action  # noqa: E402
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability  # noqa: E402
 from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy  # noqa: E402
@@ -239,6 +240,51 @@ class ModulesInOrder(TurnCase):
         self.assertEqual(self.progress.current_module_id, "m1")
         self.assertIn("mastery_practice", self.loop.finish_instruction(context, "好。"))
 
+    async def practise(self, message):
+        """Send a message and answer the card it leads to; returns the objective."""
+        context = await self.turn(message)
+        policy = context.metadata["mastery_policy"]
+        self.assertEqual(policy.pending_action, "quiz", message)
+        result = await self.pose(context, policy.objective_id)
+        self.assertTrue(result.success, result.content)
+        await self.grade(self.pick(True))
+        return policy.objective_id
+
+    async def test_a_finished_module_asks_as_many_as_requested(self):
+        self.build(MEMORY, MEMORY)
+        await self.finish_module("k0", "k1")
+        asked = [await self.practise(message) for message in ("考我三道", "继续", "继续")]
+        self.assertEqual(set(asked[:2]), {"k0", "k1"}, "the practice goes round")
+        self.assertEqual(asked[2], asked[0])
+        self.assertEqual(self.policy().state_id, "module_summary")
+        self.assertEqual(self.progress.current_module_id, "m1")
+
+    async def test_extra_practice_on_a_module_can_be_ended(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        for message, module in (("够了", "m1"), ("开始下一模块。", "m2")):
+            await self.practise("再练 3 题")
+            context = await self.turn(message)
+            self.assertEqual(self.progress.extra_questions, 0, message)
+            self.assertEqual(self.progress.current_module_id, module, message)
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+
+    async def test_a_skipped_review_question_is_not_asked_again(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        context = await self.turn("再练 1 题")
+        await self.pose(context, "k0")
+        self.service.abandon_active_question(PATH)
+        self.assertEqual(self.policy().state_id, "module_summary")
+
+    async def test_extra_practice_ends_with_its_sitting(self):
+        self.build(MEMORY)
+        await self.finish_module()
+        await self.turn("再练 3 题")
+        self.sessions.preferences["mastery_session_mode"] = "study"
+        await change_mode("session", PATH, "review", self.service.store)
+        self.assertEqual(self.progress.extra_questions, 0)
+
     async def test_an_objective_reopened_earlier_comes_before_the_summary(self):
         self.unlimited_review()
         self.build(MEMORY)
@@ -399,6 +445,8 @@ class PractisingWithNothingLeftToDo(TurnCase):
         context = await self.turn("再练 3 题")
         self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
         await self.answer_the_card(context)
+        for _ in range(2):
+            await self.answer_the_card(await self.turn("继续"))
         self.assertEqual(self.policy().state_id, "module_summary")
         context = await self.turn("这门课讲了什么？")
         self.assertEqual(context.metadata["mastery_policy"].state_id, "module_summary")

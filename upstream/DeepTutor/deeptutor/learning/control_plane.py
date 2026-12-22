@@ -279,17 +279,23 @@ def _needs_explanation(progress: LearningProgress, kp_id: str) -> bool:
 
 
 def module_review_objective(progress: LearningProgress) -> str:
-    """The objective picked by "review this module" on a finished module.
+    """The objective to ask about once more on a finished module.
 
     It is already mastered, so ``next_objective`` passes over it; without this
-    the button closed the summary and asked nothing. One answer clears it.
+    "review this module" closed the summary and asked nothing. The weakest one
+    is pinned and one answer clears it. When the learner asked for several, the
+    objective left alone the longest follows, so that the practice goes round.
     """
-    if str(getattr(progress, "focus_reason", "") or "") != MODULE_REVIEW:
+    if not _module_complete(progress):
         return ""
     focus_id = str(getattr(progress, "focus_objective_id", "") or "")
-    if not _in_current_module(progress, focus_id):
+    if progress.focus_reason == MODULE_REVIEW and _in_current_module(progress, focus_id):
+        return focus_id
+    module = _current_module(progress)
+    if not progress.extra_questions or module is None:
         return ""
-    return focus_id if _module_complete(progress) else ""
+    last_at = {row.knowledge_point_id: float(row.timestamp or 0.0) for row in progress.quiz_attempts}
+    return min(module.knowledge_points, key=lambda kp: last_at.get(kp.id, 0.0)).id
 
 
 def pin_explanation(progress: LearningProgress, kp_id: str) -> None:
@@ -422,7 +428,7 @@ def build_state(
         for row in queue_rows
     )
     persisted = str(progress.control_state or "")
-    reviewing_module = module_review_objective(progress)
+    reviewing_module = module_review_objective(progress) if mode == "study" else ""
     if (
         mode == "study"
         and persisted not in _OWED_STATES
