@@ -21,6 +21,7 @@ test("the libraries the app ships come from the app", () => {
     ["https://d3js.org/d3.v7.min.js", "d3.min.js"],
     ["https://fastly.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css", "katex.min.css"],
     ["https://unpkg.com/katex@latest/dist/contrib/auto-render.min.js", "auto-render.min.js"],
+    ["https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/mhchem.min.js", "mhchem.min.js"],
   ] as const) {
     assert.equal(localLibrary(address), `/figure-kit/${file}`, address);
   }
@@ -77,7 +78,7 @@ test("the build publishes the libraries with the fonts inside the sheet", () => 
   const kit = (name: string) => readFileSync(path.join(root, "public", "figure-kit", name), "utf8");
   // A page without an origin may not load font files from the app.
   assert.doesNotMatch(kit("katex.min.css"), /url\((?!data:font\/woff2)/);
-  for (const [name, global] of [["chart.min.js", "Chart"], ["d3.min.js", "d3"], ["katex.min.js", "katex"], ["auto-render.min.js", "renderMathInElement"]]) {
+  for (const [name, global] of [["chart.min.js", "Chart"], ["d3.min.js", "d3"], ["katex.min.js", "katex"], ["auto-render.min.js", "renderMathInElement"], ["mhchem.min.js", "mhchem"]]) {
     assert.ok(kit(name).includes(global), name);
     assert.doesNotMatch(kit(name), /sourceMappingURL/);
   }
