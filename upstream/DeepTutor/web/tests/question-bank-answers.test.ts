@@ -57,6 +57,11 @@ test("the reference names each right option with its wording", () => {
   );
   // Nothing readable: the saved text itself is shown.
   assert.equal(practiceAnswerText({ correct_answer: "见课本", options }, t), "见课本");
+  // Markdown would join the lines of a program into one.
+  assert.equal(
+    practiceAnswerText({ question_type: "coding", correct_answer: "a = 1\nb = 2" }, t),
+    "```python\na = 1\nb = 2\n```",
+  );
 });
 
 test("only a question marked resolved is out of the reviews", () => {

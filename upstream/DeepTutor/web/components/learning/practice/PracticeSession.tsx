@@ -239,7 +239,10 @@ function PracticeTurn({
       ]
     : options
   return (
-    <div data-anim="view" className="rounded-2xl border border-border bg-card p-5 sm:p-8">
+    <div
+      data-anim="view"
+      className="rounded-2xl border border-border bg-card p-5 sm:p-8 [&_.md-renderer>:last-child]:mb-0"
+    >
       {error && (
         <div role="alert" className="mb-4 rounded-lg bg-destructive/5 p-3 text-sm text-destructive">
           <p>{error}</p>
@@ -332,7 +335,7 @@ function PracticeTurn({
                 maxLength={20000}
                 rows={5}
                 placeholder={t('Try recalling the answer before revealing it.')}
-                className="mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-none focus:border-primary"
+                className={`mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-none focus:border-primary ${entry.question_type === 'coding' ? 'font-mono' : ''}`}
               />
             </label>
           )}

@@ -262,54 +262,47 @@ async def review(entry_id: int, payload: ReviewRequest):
         raise HTTPException(422, str(exc)) from exc
 
 
+_TEMPLATES = {
+    "en": [
+        ["question", "question_type", "A", "B", "C", "D",
+         "correct_answer", "explanation", "tags", "user_answer"],
+        ["2 + 2 = ?", "single_choice", "3", "4", "5", "6",
+         "B", "2 + 2 = 4", "Math,Addition", ""],
+        ["Select the prime numbers", "multi_choice", "2", "3", "4", "6",
+         "A,B", "2 and 3 are prime", "Math", ""],
+        ["The Earth orbits the Sun", "true_false", "", "", "", "",
+         "true", "", "Science", ""],
+        ["Explain photosynthesis", "short_answer", "", "", "", "",
+         "Plants convert light into chemical energy.", "", "Biology", ""],
+    ],
+    "zh": [
+        ["题目", "题型", "选项A", "选项B", "选项C", "选项D",
+         "正确答案", "解析", "标签", "我的答案"],
+        ["下列哪种酶属于水解酶？", "单选题", "胃蛋白酶", "己糖激酶", "乳酸脱氢酶", "DNA 连接酶",
+         "A", "胃蛋白酶催化肽键水解。", "酶", ""],
+        ["下列哪些是必需氨基酸？", "多选题", "赖氨酸", "甘氨酸", "色氨酸", "丙氨酸",
+         "A,C", "赖氨酸和色氨酸要从食物中获得。", "氨基酸", ""],
+        ["酶能改变反应的平衡点。", "判断题", "", "", "", "",
+         "错", "酶只加快到达平衡的速度。", "酶", ""],
+        ["同工酶", "名词解释", "", "", "", "",
+         "催化相同反应，但分子结构和理化性质不同的一组酶。", "", "酶", ""],
+    ],
+}
+
+
 @router.get("/import/template")
-async def import_template(format: Literal["csv", "xlsx"] = "csv"):
-    rows = [
-        [
-            "question",
-            "question_type",
-            "A",
-            "B",
-            "C",
-            "D",
-            "correct_answer",
-            "explanation",
-            "tags",
-            "user_answer",
-        ],
-        ["2 + 2 = ?", "single_choice", "3", "4", "5", "6", "B", "2 + 2 = 4", "Math,Addition", ""],
-        [
-            "Select the prime numbers",
-            "multi_choice",
-            "2",
-            "3",
-            "4",
-            "6",
-            "A,B",
-            "2 and 3 are prime",
-            "Math",
-            "",
-        ],
-        ["The Earth orbits the Sun", "true_false", "", "", "", "", "true", "", "Science", ""],
-        [
-            "Explain photosynthesis",
-            "short_answer",
-            "",
-            "",
-            "",
-            "",
-            "Plants convert light into chemical energy.",
-            "",
-            "Biology",
-            "",
-        ],
-    ]
+async def import_template(
+    format: Literal["csv", "xlsx"] = "csv", language: Literal["en", "zh"] = "en"
+):
+    rows = _TEMPLATES[language]
     if format == "xlsx":
         from openpyxl import Workbook
 
         book = Workbook()
         for row in rows:
             book.active.append(row)
+        for column, width in {"A": 36, "B": 14, "G": 24, "H": 36, "I": 16}.items():
+            book.active.column_dimensions[column].width = width
         output = io.BytesIO()
         book.save(output)
         book.close()
@@ -341,7 +334,9 @@ async def import_preview(
     finally:
         await file.close()
     token = None
-    if not parsed["errors"]:
+    # A row that cannot be read does not hold back the others. The same file
+    # can be chosen again once it is corrected: what is saved is skipped then.
+    if parsed["questions"]:
         token = await asyncio.to_thread(
             PracticeStore(get_sqlite_session_store().db_path).stage_import,
             file.filename or "",

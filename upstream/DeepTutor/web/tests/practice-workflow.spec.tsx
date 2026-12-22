@@ -154,11 +154,11 @@ it("loads and saves equal question IDs in their own workspaces", async () => {
   expect(vi.mocked(api.savePracticeReview).mock.calls.map(call => call[2])).toEqual(["", "other"]);
 });
 
-it("previews import errors without committing any rows", async () => {
+it("offers no import when no row could be read", async () => {
   vi.mocked(api.previewPracticeImport).mockResolvedValue({
     token: null,
-    total: 2,
-    valid: 1,
+    total: 1,
+    valid: 0,
     errors: [{ row: 3, message: "Answer is required" }],
     samples: [],
   });
@@ -169,6 +169,25 @@ it("previews import errors without committing any rows", async () => {
   expect(await screen.findByText(/Answer is required/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Confirm import" })).toBeDisabled();
   expect(api.commitPracticeImport).not.toHaveBeenCalled();
+});
+
+it("imports the readable rows and says which ones are left out", async () => {
+  vi.mocked(api.previewPracticeImport).mockResolvedValue({
+    token: "a".repeat(32),
+    total: 3,
+    valid: 2,
+    errors: [{ row: 4, message: "Question and correct answer are required" }],
+    samples: [],
+  });
+  vi.mocked(api.commitPracticeImport).mockResolvedValue({ created: 2, duplicates: 0 });
+  const onImported = vi.fn();
+  render(<PracticeImport onClose={vi.fn()} onImported={onImported} initialTarget="bank" />);
+  fireEvent.change(screen.getByLabelText(/Choose a question file/), {
+    target: { files: [new File(["q,a"], "questions.csv")] },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^These rows are left out.*Row 4/);
+  fireEvent.click(screen.getByRole("button", { name: "Import the 2 valid questions" }));
+  await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
 });
 
 it("keeps a successful preview available when import saving fails", async () => {

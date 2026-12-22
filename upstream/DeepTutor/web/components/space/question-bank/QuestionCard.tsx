@@ -22,7 +22,12 @@ import type {
 import { isPaused, optionMark } from "@/lib/question-bank-answers";
 import { bookRoute, masterySessionRoute } from "@/lib/learning-routes";
 import CategoryMenu from "./CategoryMenu";
-import { practiceAnswer, practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
+import {
+  answerMarkdown,
+  practiceAnswer,
+  practiceMarkdown,
+  practiceOptionText,
+} from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
 import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
@@ -83,13 +88,14 @@ function AnswerBlock({
   body,
   images = [],
   tone,
-  isCode,
+  questionType,
 }: {
   label: string;
   body: string;
   images?: NotebookAnswerImage[];
   tone: "correct" | "wrong" | "neutral";
-  isCode: boolean;
+  /** Left out for text that is no answer, such as a judgement. */
+  questionType?: string;
 }) {
   const toneClass =
     tone === "wrong"
@@ -112,9 +118,7 @@ function AnswerBlock({
       <div className="text-[13px] text-[var(--foreground)]">
         {body ? (
           <MarkdownRenderer
-            content={
-              isCode && !body.trimStart().startsWith("```") ? `\`\`\`python\n${body}\n\`\`\`` : body
-            }
+            content={answerMarkdown(questionType, body)}
             variant="prose"
             className="text-[13px] leading-relaxed"
             enableMath
@@ -164,7 +168,6 @@ export default function QuestionCard({
   const [now] = useState(() => Date.now());
   const options = entry.options || {};
   const hasOptions = Object.keys(options).length > 0;
-  const isCode = entry.question_type === "coding";
   const filed = entry.categories || [];
   const result = entryVerdict(entry);
   const badge = VERDICT_BADGES[result];
@@ -205,7 +208,7 @@ export default function QuestionCard({
   return (
     <li
       data-anim="fold"
-      className={`group rounded-xl border bg-[var(--card)] px-4 py-3.5 transition-all ${
+      className={`group rounded-xl border bg-[var(--card)] px-4 py-3.5 transition-all [&_.md-renderer>:last-child]:mb-0 ${
         selected
           ? "border-[var(--primary)]/50 shadow-sm ring-1 ring-[var(--primary)]/20"
           : "border-[var(--border)] hover:border-[var(--border)] hover:shadow-sm"
@@ -438,7 +441,7 @@ export default function QuestionCard({
                   tone={
                     result === "correct" ? "correct" : result === "incorrect" ? "wrong" : "neutral"
                   }
-                  isCode={isCode}
+                  questionType={entry.question_type}
                 />
               )}
               {showsReference && (
@@ -446,7 +449,7 @@ export default function QuestionCard({
                   label={t("Reference Answer")}
                   body={practiceAnswer(entry, entry.correct_answer, [], t)}
                   tone="correct"
-                  isCode={isCode}
+                  questionType={entry.question_type}
                 />
               )}
             </div>
@@ -457,7 +460,6 @@ export default function QuestionCard({
               label={t("AI Judgment")}
               body={entry.ai_judgment}
               tone="neutral"
-              isCode={false}
             />
           )}
 
@@ -489,7 +491,7 @@ export default function QuestionCard({
                 ) || t("No answer recorded.")
               }
               tone={entry.practice.last_rating === "again" ? "wrong" : "neutral"}
-              isCode={isCode && !!entry.practice.last_answer}
+              questionType={entry.practice.last_answer ? entry.question_type : undefined}
             />
           )}
         </details>

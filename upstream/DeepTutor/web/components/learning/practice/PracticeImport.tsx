@@ -177,7 +177,11 @@ export function PracticeImport({
               className="max-h-40 overflow-auto rounded-lg bg-destructive/5 p-3 text-sm text-destructive"
             >
               <p className="mb-2 font-medium">
-                {t("Nothing has been imported. Fix these rows and select the file again.")}
+                {preview.token
+                  ? t(
+                      "These rows are left out. Import the others now, or correct the file and choose it again.",
+                    )
+                  : t("Nothing has been imported. Fix these rows and select the file again.")}
               </p>
               {preview.errors.map(error => (
                 <p key={error.row}>
@@ -211,7 +215,9 @@ export function PracticeImport({
             onClick={() => void commit()}
             className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-40"
           >
-            {t("Confirm import")}
+            {preview.errors.length > 0 && preview.token
+              ? t("Import the {{count}} valid questions", { count: preview.valid })
+              : t("Confirm import")}
           </button>
         </div>
       )}

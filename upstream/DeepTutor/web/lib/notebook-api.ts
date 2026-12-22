@@ -1,4 +1,7 @@
+import i18n from "i18next";
+
 import { apiFetch, apiUrl } from "@/lib/api";
+import { LearnerFacingError } from "@/lib/learner-failure";
 
 // ── Notebooks (file-backed under data/user/workspace/notebook) ──
 //
@@ -657,13 +660,20 @@ export async function listCategories(
   return expectJson<NotebookCategory[]>(response);
 }
 
+/** The one refusal that trying again cannot change, so it says what to change. */
+async function expectTag<T>(response: Response): Promise<T> {
+  if (response.status === 409)
+    throw new LearnerFacingError(String(i18n.t("There is already a tag with this name.")));
+  return expectJson<T>(response);
+}
+
 export async function createCategory(name: string): Promise<NotebookCategory> {
   const response = await apiFetch(apiUrl("/api/question-notebook/categories"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  return expectJson<NotebookCategory>(response);
+  return expectTag<NotebookCategory>(response);
 }
 
 export async function renameCategory(
@@ -678,7 +688,7 @@ export async function renameCategory(
       body: JSON.stringify({ name }),
     },
   );
-  await expectJson<{ updated: boolean }>(response);
+  await expectTag<{ updated: boolean }>(response);
 }
 
 export async function deleteCategory(categoryId: number): Promise<void> {

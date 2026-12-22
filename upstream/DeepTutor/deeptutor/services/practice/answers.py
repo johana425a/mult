@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import json
 import re
+import unicodedata
 
 #: Question types where more than one option can be right.
 MULTIPLE_CHOICE = frozenset({"multi_choice", "multiple_select"})
@@ -22,14 +23,15 @@ _LIST_MARKS_AND_SPACE = re.compile(r"[,;、\uff0c\uff1b\s]+")
 
 
 def _folded(text: object) -> str:
-    return " ".join(str(text or "").upper().split())
+    return " ".join(unicodedata.normalize("NFKC", str(text or "")).upper().split())
 
 
-def _true_false(value: object) -> bool | None:
+def true_false(value: object) -> bool | None:
+    """True or false in any wording a learner or a question sheet uses."""
     text = str(value or "").strip().casefold()
-    if text in {"true", "t", "对", "正确", "yes", "y", "1"}:
+    if text in {"true", "t", "对", "正确", "是", "√", "✓", "✔", "yes", "y", "1"}:
         return True
-    if text in {"false", "f", "错", "错误", "no", "n", "0"}:
+    if text in {"false", "f", "错", "错误", "否", "×", "✗", "✘", "x", "no", "n", "0"}:
         return False
     return None
 
@@ -100,8 +102,8 @@ def _read(entry: Mapping, options: Mapping[str, str], value: object) -> list[str
     keys = option_keys(options, value, multiple=kind in MULTIPLE_CHOICE)
     if keys or kind not in _TRUE_FALSE:
         return keys
-    truth = _true_false(value)
-    alike = [key for key, text in options.items() if _true_false(text) is truth]
+    truth = true_false(value)
+    alike = [key for key, text in options.items() if true_false(text) is truth]
     return alike if truth is not None and len(alike) == 1 else []
 
 
@@ -159,10 +161,10 @@ def check_answer(entry: Mapping, answer: str) -> bool | None:
     kind = entry.get("question_type", "")
     options = entry_options(entry)
     if kind in _TRUE_FALSE and not options:
-        expected_bool = _true_false(entry.get("correct_answer"))
+        expected_bool = true_false(entry.get("correct_answer"))
         if expected_bool is None:
             return None
-        return _true_false(answer) is expected_bool
+        return true_false(answer) is expected_bool
     if not options or kind in _WRITTEN:
         return None
     expected = right_options(entry)
@@ -180,4 +182,5 @@ __all__ = [
     "picked_options",
     "right_options",
     "split_tutor_note",
+    "true_false",
 ]

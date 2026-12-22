@@ -6015,5 +6015,9 @@
   "From {{book}}, {{chapter}}": "出自《{{book}}》「{{chapter}}」",
   "Exported": "导出于",
   "Withdrawn": "已作废",
-  "Tutor's comment": "导师点评"
+  "Tutor's comment": "导师点评",
+  "There is already a tag with this name.": "已经有同名的标签了。",
+  "These rows are left out. Import the others now, or correct the file and choose it again.": "这些行先不导入。可以现在就导入其余题目，也可以改好文件后重新选择。",
+  "Import the {{count}} valid questions": "导入其余 {{count}} 道题",
+  "Question import template": "题目导入模板"
 }

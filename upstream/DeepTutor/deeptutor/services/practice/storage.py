@@ -27,6 +27,7 @@ import sqlite3
 import time
 import uuid
 
+from .answers import check_answer
 from .scheduler import DAY, Rating, day_bounds, rating_evidence
 
 logger = logging.getLogger(__name__)
@@ -562,8 +563,6 @@ class PracticeStore:
                         "This question changed in another tab. Reload it before reviewing again."
                     )
                 # Objective answers are checked again at the transaction boundary.
-                from .answers import check_answer
-
                 correct = None if self_report else check_answer(entry, answer)
                 if correct is False and rating != "again":
                     raise ValueError("An incorrect answer must be reviewed again")
@@ -761,13 +760,21 @@ class PracticeStore:
             origin_ref = "practice-import"
             created, skipped = 0, 0
             for question in questions:
+                # An answer of the learner's own that the file holds counts as one.
+                said = question["user_answer"]
+                graded = check_answer(question, said) if said else None
+                if staged["target"] == "mistakes":
+                    graded = False
+                result = {True: "correct", False: "incorrect", None: "ungraded"}[graded]
                 cursor = conn.execute(
                     """
                     INSERT OR IGNORE INTO notebook_entries(
                         session_id, origin_type, origin_ref, question_id, question, question_type,
                         options_json, correct_answer, explanation, difficulty, user_answer, source,
-                        result, assessment_type, created_at, updated_at, material_title, material_id)
-                    VALUES(NULL, 'external_import', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, 'quiz', ?, ?, ?, ?)
+                        result, is_correct, resolved, assessment_type, created_at, updated_at,
+                        material_title, material_id)
+                    VALUES(NULL, 'external_import', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?, 'quiz',
+                           ?, ?, ?, ?)
                 """,
                     (
                         origin_ref,
@@ -779,7 +786,9 @@ class PracticeStore:
                         question["explanation"],
                         question["difficulty"],
                         question["user_answer"],
-                        "incorrect" if staged["target"] == "mistakes" else "ungraded",
+                        result,
+                        int(graded is True),
+                        int(graded is True),
                         now,
                         now,
                         staged["filename"],

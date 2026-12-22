@@ -10,41 +10,44 @@ from pathlib import Path
 import re
 import zipfile
 
+from deeptutor.services.practice.answers import option_keys, true_false
+
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
 MAX_CELL = 20000
 MAX_COLUMNS = 64
+# Column names and question types as `_name` leaves them.
 ALIASES = {
-    "question": ("question", "stem", "题目", "题干"),
-    "question_type": ("question_type", "type", "题型"),
-    "correct_answer": ("correct_answer", "answer", "答案", "正确答案"),
-    "explanation": ("explanation", "rationale", "解析"),
+    "question": ("question", "stem", "题目", "题干", "问题", "试题"),
+    "question_type": ("questiontype", "type", "题型", "题目类型", "类型"),
+    "correct_answer": ("correctanswer", "answer", "答案", "正确答案", "参考答案", "标准答案"),
+    "explanation": ("explanation", "rationale", "解析", "答案解析", "详解", "解释"),
     "difficulty": ("difficulty", "难度"),
-    "tags": ("tags", "category", "标签", "分类"),
-    "user_answer": ("user_answer", "response", "我的答案", "作答"),
+    "tags": ("tags", "category", "标签", "分类", "知识点", "章节"),
+    "user_answer": ("useranswer", "response", "我的答案", "作答", "我的作答", "你的答案"),
     "options": ("options", "choices", "选项"),
 }
-TYPES = {
-    "single_choice": "single_choice",
-    "multiple_choice": "single_choice",
-    "mcq": "single_choice",
-    "单选": "single_choice",
-    "单选题": "single_choice",
-    "multi_choice": "multi_choice",
-    "多选": "multi_choice",
-    "多选题": "multi_choice",
-    "true_false": "true_false",
-    "判断": "true_false",
-    "判断题": "true_false",
-    "fill_blank": "fill_blank",
-    "填空": "fill_blank",
-    "填空题": "fill_blank",
-    "short_answer": "short_answer",
-    "简答": "short_answer",
-    "简答题": "short_answer",
-    "essay": "short_answer",
-    "free_response": "short_answer",
+_OPTION_COLUMN = re.compile(r"(?:选项|option|choice)?([a-j])(?:选项|项)?")
+_TYPE_NAMES = {
+    "single_choice": ("singlechoice", "multiplechoice", "mcq", "单选", "单项选择"),
+    "multi_choice": ("multichoice", "multipleselect", "多选", "多项选择", "不定项选择", "不定项"),
+    "true_false": ("truefalse", "trueorfalse", "判断", "判断对错", "判断正误", "是非", "正误"),
+    "fill_blank": ("fillblank", "fillinblank", "fillintheblank", "填空"),
+    "short_answer": ("shortanswer", "essay", "freeresponse", "简答"),
+    "coding": ("coding", "code", "编程", "代码"),
 }
+TYPES = {name: kind for kind, names in _TYPE_NAMES.items() for name in names}
+
+
+# "A. …", "（B）…", "C、…": an option written in running text.
+_OPTION_MARK = re.compile(
+    r"(?:^|(?<=[\s;,\uff0c\uff1b\u3002)\uff09]))[(\uff08]?([A-J])[)\uff09.、\uff0e:\uff1a]\s*"
+)
+
+
+def _name(text: object) -> str:
+    """A column or a type as it is meant: "选项 A" and "A选项：" are one name."""
+    return re.sub(r"[\W_]+", "", str(text)).lower()
 
 
 def _cell(value: object) -> str:
@@ -52,6 +55,11 @@ def _cell(value: object) -> str:
     if len(text) > MAX_CELL:
         raise ValueError("A cell exceeds 20,000 characters")
     return text
+
+
+def _names_columns(row: list) -> bool:
+    names = {_name(value) for value in row}
+    return all(names & set(ALIASES[field]) for field in ("question", "correct_answer"))
 
 
 def parse_rows(data: bytes, filename: str) -> list[tuple[int, dict]]:
@@ -112,9 +120,13 @@ def parse_rows(data: bytes, filename: str) -> list[tuple[int, dict]]:
             book.close()
     else:
         raise ValueError("Supported formats: .xlsx, .csv, .tsv and .json")
-    if not rows:
+    if not any(_cell(value) for row in rows for value in row):
         raise ValueError("The file is empty")
-    headers = [_cell(value).lower() for value in rows[0]]
+    # A sheet often starts with its title, and names the columns below that.
+    first = next((index for index, row in enumerate(rows[:5]) if _names_columns(row)), None)
+    if first is None:
+        raise ValueError("The first row must name the columns, at least the question and the answer")
+    headers = [_cell(value).lower() for value in rows[first]]
     nonempty = [header for header in headers if header]
     if len(nonempty) != len(set(nonempty)):
         raise ValueError("Column names must be unique")
@@ -122,20 +134,59 @@ def parse_rows(data: bytes, filename: str) -> list[tuple[int, dict]]:
         raise ValueError("Import at most 500 questions at a time")
     return [
         (n, dict(zip(headers, row, strict=False)))
-        for n, row in enumerate(rows[1:], 2)
+        for n, row in enumerate(rows[first + 1 :], first + 2)
         if any(_cell(value) for value in row)
     ]
 
 
+def _listed_options(text: str) -> tuple[str, dict[str, str]]:
+    """What stands before the first option, and the options, of one piece of text."""
+    before, *parts = _OPTION_MARK.split(text)
+    options = {
+        letter: body.strip(" \t\r\n;,\uff0c\uff1b") for letter, body in zip(parts[::2], parts[1::2], strict=True)
+    }
+    in_order = "".join(parts[::2]) == "ABCDEFGHIJ"[: len(options)]
+    if len(options) < 2 or not in_order or not all(options.values()):
+        return text, {}
+    return before.strip(), options
+
+
+def _options_cell(value: object) -> object:
+    """Options that share one cell: JSON, "A. … B. …", or one on each line."""
+    text = _cell(value)
+    if not isinstance(value, str) or not text:
+        return value or {}
+    if text[0] in "{[":
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
+    lines = [line.strip() for line in re.split(r"[\n|]", text) if line.strip()]
+    options = _listed_options(text)[1] or (lines if len(lines) > 1 else {})
+    if not options:
+        raise ValueError("The options could not be read. Give each one its own column: A, B, C")
+    return options
+
+
+def _truth(options: dict, value: str) -> bool | None:
+    """True or false, also by way of an option: "A" where A reads 对."""
+    named = option_keys(options, value)
+    return true_false(options[named[0]] if len(named) == 1 else value)
+
+
 def normalize_question(raw: dict) -> dict:
-    row = {str(key).strip().lower(): value for key, value in raw.items()}
-    fields = {key: next((row[a] for a in names if a in row), "") for key, names in ALIASES.items()}
+    row: dict = {}
+    for key, value in raw.items():
+        if not _cell(row.get(_name(key))):
+            row[_name(key)] = value
+    fields = {
+        key: next((row[name] for name in names if _cell(row.get(name))), "")
+        for key, names in ALIASES.items()
+    }
     question, answer = _cell(fields["question"]), _cell(fields["correct_answer"])
     if not question or not answer:
         raise ValueError("Question and correct answer are required")
-    options = fields["options"] or {}
-    if isinstance(options, str):
-        options = json.loads(options)
+    options = _options_cell(fields["options"])
     if isinstance(options, list):
         options = {chr(65 + i): value for i, value in enumerate(options)}
     if not isinstance(options, dict) or len(options) > 10:
@@ -143,38 +194,37 @@ def normalize_question(raw: dict) -> dict:
     options = {
         str(key).strip().upper(): _cell(value) for key, value in options.items() if _cell(value)
     }
-    for letter in "ABCDEFGHIJ":
-        value = row.get(letter.lower(), row.get(f"选项{letter.lower()}", row.get(f"option{letter.lower()}", "")))
-        if _cell(value):
-            options[letter] = _cell(value)
-    raw_type = _cell(fields["question_type"]).lower()
-    kind = TYPES.get(raw_type) if raw_type else ("single_choice" if options else "short_answer")
-    if kind is None:
-        raise ValueError("Unknown question type")
+    for column, value in row.items():
+        named = _OPTION_COLUMN.fullmatch(column)
+        if named and _cell(value):
+            options[named[1].upper()] = _cell(value)
+    user_answer = _cell(fields["user_answer"])
+    stated = re.sub("题$", "", _name(_cell(fields["question_type"])))
+    kind = TYPES.get(stated, "")
+    if not options and (kind in {"single_choice", "multi_choice"} or stated == "选择"):
+        question, options = _listed_options(question)
     if kind == "true_false":
-        truths = {"true", "yes", "正确", "对", "是", "t", "1"}
-        falses = {"false", "no", "错误", "错", "否", "f", "0"}
-        if answer.lower() not in truths | falses:
+        truth, said = _truth(options, answer), _truth(options, user_answer)
+        if truth is None:
             raise ValueError("A true/false answer must be true or false")
         options = {"T": "True", "F": "False"}
-        answer = "T" if answer.lower() in truths else "F"
-    if kind in {"single_choice", "multi_choice"}:
-        if len(options) < 2:
-            raise ValueError("Choice questions need at least two options")
-        if answer in options.values():
-            answer = next(key for key, text in options.items() if text == answer)
-        keys = [key.strip().upper() for key in re.split(r"[,;\uff0c\uff1b\s]+", answer) if key.strip()]
-        if kind == "multi_choice" and len(keys) == 1 and keys[0] not in options:
-            keys = list(keys[0])
-        if (
-            not keys
-            or any(key not in options for key in keys)
-            or (kind == "single_choice" and len(keys) != 1)
-        ):
+        answer = "T" if truth else "F"
+        user_answer = user_answer if said is None else "T" if said else "F"
+    elif options and kind in {"", "single_choice", "multi_choice"}:
+        keys = option_keys(options, answer, multiple=True)
+        # Papers write 选择题 over both kinds; the answer says which it is.
+        kind = kind or ("multi_choice" if len(keys) > 1 else "single_choice")
+        if not keys or (kind == "single_choice" and len(keys) > 1):
             raise ValueError("The answer must name existing option keys (multi-choice: A,C)")
-        answer = ",".join(sorted(set(keys)))
+        answer = ",".join(keys)
+        said_keys = option_keys(options, user_answer, multiple=kind == "multi_choice")
+        user_answer = ",".join(said_keys) or user_answer
+    if len(options) < 2 and (kind in {"single_choice", "multi_choice"} or stated == "选择"):
+        raise ValueError("Choice questions need at least two options")
+    # 名词解释, 论述题 and other names of a paper are answered in words.
+    kind = kind or "short_answer"
     tags_value = fields["tags"]
-    tags = tags_value if isinstance(tags_value, list) else re.split(r"[,;\uff0c\uff1b]", _cell(tags_value))
+    tags = tags_value if isinstance(tags_value, list) else re.split(r"[,;、\uff0c\uff1b\n]", _cell(tags_value))
     tags = list(dict.fromkeys(_cell(tag) for tag in tags if _cell(tag)))
     if len(tags) > 20 or any(len(tag) > 100 for tag in tags):
         raise ValueError("Use at most 20 tags, each up to 100 characters")
@@ -185,7 +235,7 @@ def normalize_question(raw: dict) -> dict:
         correct_answer=answer,
         explanation=_cell(fields["explanation"]),
         difficulty=_cell(fields["difficulty"]),
-        user_answer=_cell(fields["user_answer"]),
+        user_answer=user_answer,
         tags=tags,
     )
     identity = {

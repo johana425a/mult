@@ -60,3 +60,15 @@ test("every tint of a theme colour gets a rule", async () => {
   const escaped = (name: string) => name.replace(/[[\]()/.]/g, "\\$&");
   assert.deepEqual(tints.filter((name) => !css.includes(`.${escaped(name)}`)), []);
 });
+
+// `@apply` with a theme colour copies the colour with its opacity placeholder
+// in it, and the browser drops that line: every plain border took the colour
+// of the text.
+test("no style sheet keeps an opacity placeholder", async () => {
+  for (const name of fs.readdirSync("app").filter((file) => file.endsWith(".css"))) {
+    const { css } = await load("postcss")([
+      load("tailwindcss")({ ...load("./tailwind.config.js"), content: [{ raw: "", extension: "html" }] }),
+    ]).process(fs.readFileSync(path.join("app", name), "utf8"), { from: undefined });
+    assert.doesNotMatch(css, /<alpha-value>/, name);
+  }
+});

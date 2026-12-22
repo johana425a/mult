@@ -390,7 +390,10 @@ export function useQuestionBank(
     async (ids: number[], name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return false;
-      let categoryId = categories.find(category => category.name === trimmed)?.id;
+      // The server compares names without regard to case too.
+      let categoryId = categories.find(
+        category => category.name.toLowerCase() === trimmed.toLowerCase(),
+      )?.id;
       if (categoryId === undefined) {
         const created = await attempt(async () => {
           categoryId = (await createCategory(trimmed)).id;

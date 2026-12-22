@@ -6,6 +6,13 @@ export function practiceMarkdown(content: string): string {
   return content.replace(/([^\n])(```[\w+-]*[ \t]*\r?\n)/g, "$1\n\n$2");
 }
 
+/** An answer in code keeps its lines and indentation. */
+export function answerMarkdown(questionType: string | undefined, content: string): string {
+  return questionType === "coding" && !content.trimStart().startsWith("```")
+    ? `\`\`\`python\n${content}\n\`\`\``
+    : content;
+}
+
 /**
  * The text of one option. True/false questions carry the fixed English words
  * True and False, which have to follow the interface language.
@@ -51,5 +58,6 @@ export function practiceAnswerText(
   entry: AnsweredQuestion,
   t: (key: string) => string,
 ): string {
-  return practiceAnswer(entry, entry.correct_answer || "", entry.right_options || [], t);
+  const text = practiceAnswer(entry, entry.correct_answer || "", entry.right_options || [], t);
+  return text && answerMarkdown(entry.question_type, text);
 }

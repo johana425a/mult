@@ -6015,5 +6015,9 @@
   "From {{book}}, {{chapter}}": "From {{book}}, {{chapter}}",
   "Exported": "Exported",
   "Withdrawn": "Withdrawn",
-  "Tutor's comment": "Tutor's comment"
+  "Tutor's comment": "Tutor's comment",
+  "There is already a tag with this name.": "There is already a tag with this name.",
+  "These rows are left out. Import the others now, or correct the file and choose it again.": "These rows are left out. Import the others now, or correct the file and choose it again.",
+  "Import the {{count}} valid questions": "Import the {{count}} valid questions",
+  "Question import template": "Question import template"
 }
