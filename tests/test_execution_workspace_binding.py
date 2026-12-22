@@ -119,7 +119,11 @@ class WorkspaceBindingTests(unittest.TestCase):
             self.assertEqual(self.current.get(), 'ambient_admin')
 
     def test_archived_builtin_missing_and_disallowed_directories_fail_closed(self):
-        for key, value, code in [('archived', True, 409), ('kind', 'general', 403), ('status', 'invalid', 409)]:
+        # The built-in general workspace is a valid execution target (an
+        # explicit delegation without a workspace runs there); the system
+        # workspace and unknown kinds stay protected.
+        for key, value, code in [('archived', True, 409), ('kind', 'system', 403), ('kind', 'session', 403),
+                                 ('status', 'invalid', 409)]:
             original = self.rows['user_a'][0][key]
             self.rows['user_a'][0][key] = value
             with self.assertRaises(HTTPException) as error:
@@ -132,6 +136,10 @@ class WorkspaceBindingTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertNotIn('private directory', str(error.exception.detail))
         self.assertEqual(self.current.get(), 'ambient_admin')
+
+    def test_general_workspace_is_an_execution_target(self):
+        self.rows['user_a'][0]['kind'] = 'general'
+        self.assertEqual(self.binding()['kind'], 'general')
 
     def test_directory_migration_mismatch_is_rejected(self):
         self.mismatch = True
