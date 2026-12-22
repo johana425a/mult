@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CheckCircle2,
   Eye,
@@ -169,36 +169,26 @@ function QuizQuestionCard({
     previous && isChoice ? previous.user_answer || null : null,
   );
   const [revealed, setRevealed] = useState(!!previous);
+  // Once the answer has been on screen, hiding it again does not make the next
+  // pick the reader's own.
+  const [seen, setSeen] = useState(!!previous);
   const [selfGraded, setSelfGraded] = useState<boolean | null>(
     previous && !isChoice ? previous.is_correct : null,
   );
 
-  const reportedRef = useRef<string | null>(
-    previous
-      ? `${question.question_id || index}:${previous.user_answer || ""}`
-      : null,
-  );
-
-  // Choice questions grade themselves the moment the answer is revealed.
-  useEffect(() => {
-    if (!isChoice || !revealed || !selected || !onAttempt) return;
-    const reportKey = `${questionId}:${selected}`;
-    if (reportedRef.current === reportKey) return;
-    reportedRef.current = reportKey;
-    onAttempt({
-      questionId,
-      userAnswer: selected,
-      isCorrect: selected.toUpperCase() === correctChoiceKey,
-    });
-  }, [
-    isChoice,
-    revealed,
-    selected,
-    onAttempt,
-    questionId,
-    correctChoiceKey,
-    index,
-  ]);
+  const toggleAnswer = () => {
+    // Choice questions grade themselves the moment the answer is revealed.
+    if (!revealed && !seen) {
+      setSeen(true);
+      if (isChoice && selected)
+        onAttempt?.({
+          questionId,
+          userAnswer: selected,
+          isCorrect: selected.toUpperCase() === correctChoiceKey,
+        });
+    }
+    setRevealed(!revealed);
+  };
 
   const recordSelfGrade = (isCorrect: boolean) => {
     setSelfGraded(isCorrect);
@@ -287,7 +277,7 @@ function QuizQuestionCard({
 
       <div className="mt-3 flex items-center justify-between gap-2">
         <button
-          onClick={() => setRevealed((v) => !v)}
+          onClick={toggleAnswer}
           className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/40 hover:text-[var(--primary)]"
         >
           {revealed ? (
@@ -301,6 +291,11 @@ function QuizQuestionCard({
               ? t("Check Answer")
               : t("Reveal answer")}
         </button>
+        {isChoice && seen && !revealed && (
+          <span className="text-xs text-[var(--muted-foreground)]">
+            {t("You have seen the answer, so this try is not recorded.")}
+          </span>
+        )}
         {revealed && correct && isChoice && (
           <span className="text-xs text-[var(--muted-foreground)]">
             {t("Answer")}:{" "}

@@ -51,3 +51,27 @@ it("asks the reader to grade a question that has nothing to pick", () => {
   fireEvent.click(screen.getByRole("button", { name: "答对了" }));
   expect(attempts()).toEqual([{ questionId: "q3", userAnswer: "self:correct", isCorrect: true }]);
 });
+
+it("records the reader's first answer only, not a pick made after seeing the solution", () => {
+  const question = {
+    question_id: "q4", question: "在哪里？", question_type: "choice",
+    options: { A: "基质", B: "内膜" }, correct_answer: "A",
+  };
+  const retry = () => {
+    fireEvent.click(screen.getByRole("button", { name: "隐藏答案" }));
+    expect(screen.getByText(/答案已经看过/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /基质/ }));
+    fireEvent.click(screen.getByRole("button", { name: "检查答案" }));
+  };
+  const wrongFirst = show(question);
+  fireEvent.click(screen.getByRole("button", { name: /内膜/ }));
+  fireEvent.click(screen.getByRole("button", { name: "检查答案" }));
+  retry();
+  expect(wrongFirst()).toEqual([{ questionId: "q4", userAnswer: "B", isCorrect: false }]);
+  cleanup();
+
+  const peeked = show(question);
+  fireEvent.click(screen.getByRole("button", { name: "显示答案" }));
+  retry();
+  expect(peeked()).toEqual([]);
+});
