@@ -9,6 +9,8 @@ export interface PracticeSummary {
   mistakes: number
   due: number
   overdue: number
+  /** Marked resolved, or withdrawn by the tutor: in the bank, in no review. */
+  paused: number
   reviewed_today: number
   next_due_at: number | null
   day_end: number

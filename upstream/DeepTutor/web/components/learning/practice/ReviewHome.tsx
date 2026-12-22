@@ -190,10 +190,15 @@ export function ReviewHome() {
                 {t("Start today's review")}
               </button>
             </div>
-            <div className="grid grid-cols-3 divide-x divide-border border-t border-border bg-muted/20 px-2 py-4">
+            <div className="grid grid-flow-col auto-cols-fr divide-x divide-border border-t border-border bg-muted/20 px-2 py-4">
               {[
                 ['Reviewed today', summary?.reviewed_today],
-                ['Scheduled for later', summary ? summary.total - summary.due : undefined],
+                [
+                  'Scheduled for later',
+                  summary ? summary.total - summary.due - summary.paused : undefined,
+                ],
+                // Questions marked resolved are in the bank but in no review.
+                ...(summary?.paused ? [['Resolved', summary.paused]] : []),
                 ['Question Bank', summary?.total],
               ].map(([label, count]) => (
                 <div key={String(label)} className="px-4 text-center">

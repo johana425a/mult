@@ -6013,5 +6013,7 @@
   "Not finished": "Not finished",
   "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.": "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.",
   "From {{book}}, {{chapter}}": "From {{book}}, {{chapter}}",
-  "Exported": "Exported"
+  "Exported": "Exported",
+  "Withdrawn": "Withdrawn",
+  "Tutor's comment": "Tutor's comment"
 }

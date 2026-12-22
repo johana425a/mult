@@ -29,6 +29,8 @@ class PracticeSummary(BaseModel):
     mistakes: int
     due: int
     overdue: int
+    #: Marked resolved, or withdrawn by the tutor: in the bank, in no review.
+    paused: int = 0
     reviewed_today: int
     next_due_at: float | None
     day_end: float
@@ -114,7 +116,7 @@ async def summary(timezone: str = "UTC", course_id: str = "", all_workspaces: bo
         return {
             **{
                 key: sum(row[key] for row in rows)
-                for key in ("total", "mistakes", "due", "overdue", "reviewed_today")
+                for key in ("total", "mistakes", "due", "overdue", "paused", "reviewed_today")
             },
             "next_due_at": min(
                 (row["next_due_at"] for row in rows if row["next_due_at"]), default=None

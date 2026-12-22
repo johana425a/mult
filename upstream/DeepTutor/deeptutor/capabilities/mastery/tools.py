@@ -1520,10 +1520,19 @@ async def _sync_qualitative_to_question_bank(
     knowledge_point_id: str,
     knowledge_point_name: str,
     passed: bool,
-    evidence: str,
+    question: str,
+    answer: str,
+    answer_images: list[dict[str, str]] | None = None,
+    reference: str = "",
+    comment: str = "",
     material_title: str = "",
     quality: float | None = None,
 ) -> None:
+    """Save an explanation the way the learner will meet it again in a review.
+
+    That is the question they were asked, what they answered, and the tutor's
+    reference and comment next to it.
+    """
     if not session_id:
         return
     from deeptutor.learning.assessment import (
@@ -1531,14 +1540,18 @@ async def _sync_qualitative_to_question_bank(
         RecordAssessmentError,
         record_assessment,
     )
+    from deeptutor.services.practice.answers import explanation_question
 
     record = AssessmentRecord(
         session_id=session_id,
         turn_id=turn_id,
         question_id=f"qual:{knowledge_point_id}",
-        question=knowledge_point_name,
+        question=question or explanation_question(knowledge_point_name),
         question_type="written",
-        user_answer=evidence,
+        user_answer=answer,
+        user_answer_images=answer_images or [],
+        correct_answer=reference,
+        explanation=comment,
         is_correct=passed,
         result="correct" if passed else "partial",
         source="mastery_path",
@@ -3657,10 +3670,12 @@ class MasteryExplainTool(BaseTool):
         session_id = _resolve_session_id(kwargs)
         if session_id:
             from deeptutor.capabilities.mastery.binding import (
+                remember_asked,
                 remember_pending_assess,
                 remember_review_handoff,
             )
 
+            await remember_asked(session_id, kp_id, prompt)
             await remember_review_handoff(session_id, False)
             kind = str(payload.get("kind") or "explain")
             event = {
@@ -4350,6 +4365,8 @@ class MasteryAssessTool(BaseTool):
             return ToolResult(content=str(exc), success=False)
         kp, _, _ = find_knowledge_point(progress, kp_id)
         assert kp is not None
+        from deeptutor.capabilities.mastery.binding import asked_prompt
+
         await _sync_qualitative_to_question_bank(
             path_id=path_id,
             session_id=_resolve_session_id(kwargs),
@@ -4357,7 +4374,19 @@ class MasteryAssessTool(BaseTool):
             knowledge_point_id=kp_id,
             knowledge_point_name=kp.name,
             passed=passed,
-            evidence=feedback,
+            question=await asked_prompt(_resolve_session_id(kwargs), kp_id),
+            answer=str(kwargs.get("_mastery_answer_text") or said or ""),
+            answer_images=kwargs.get("_mastery_answer_images"),
+            reference=correct_answer,
+            comment="\n\n".join(
+                part
+                for part in (
+                    feedback,
+                    reasoning_steps and "**推理链**\n\n" + reasoning_steps,
+                    error_pattern and "**易错点**\n\n" + error_pattern,
+                )
+                if part
+            ),
             material_title=progress.name,
         )
         payload = {

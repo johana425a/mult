@@ -47,6 +47,7 @@ beforeEach(() => {
       question: "Which ocean?",
       options: { A: "Pacific", B: "Atlantic" },
       correct_answer: "B",
+      right_options: ["B"],
       explanation: "Reference explanation",
       question_type: "single_choice",
     },
@@ -256,4 +257,38 @@ it("says in the reader's language what to change in a refused question file", as
   } finally {
     await act(async () => void (await i18n.changeLanguage("en")));
   }
+});
+
+it("offers true and false as a choice when a saved question has no options", async () => {
+  const saved = await vi.mocked(api.getPracticeQuestion)(8);
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...saved,
+    entry: {
+      ...saved.entry,
+      question_type: "concept",
+      options: {},
+      correct_answer: "true",
+      right_options: [],
+    },
+  });
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("radio", { name: "True" }));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  await screen.findByText("Correct");
+  expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "true", undefined);
+});
+
+it("lets several options be chosen when several are right", async () => {
+  const saved = await vi.mocked(api.getPracticeQuestion)(8);
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...saved,
+    entry: { ...saved.entry, correct_answer: "A、B", right_options: ["A", "B"] },
+  });
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "A Pacific" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "B Atlantic" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  await screen.findByText("Correct");
+  expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "A,B", undefined);
 });

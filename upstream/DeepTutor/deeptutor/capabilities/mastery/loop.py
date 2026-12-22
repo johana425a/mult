@@ -159,16 +159,32 @@ def _offers(context: UnifiedContext, tool: str) -> bool:
     return policy is None or tool in (getattr(policy, "allowed_tools", ()) or ())
 
 
+def _typed_text(context: UnifiedContext) -> str:
+    """The learner's own words of this turn, without what the server added."""
+    said = context.metadata.get("learner_message")
+    return str(context.user_message or "") if said is None else str(said)
+
+
 def _learner_message(context: UnifiedContext) -> str | None:
     """What the learner said this turn, for checking a verdict against it.
 
     ``None`` when they answered with an attachment (a photo of handwriting):
     it cannot be read here and is left to the tutor's judgement.
     """
-    if getattr(context, "attachments", None):
-        return None
-    said = context.metadata.get("learner_message")
-    return str(context.user_message or "") if said is None else str(said)
+    return None if getattr(context, "attachments", None) else _typed_text(context)
+
+
+def _answer_images(context: UnifiedContext) -> list[dict[str, str]]:
+    """Photos of a handwritten answer, as the question bank shows them.
+
+    Without an id: the pictures belong to the conversation, and deleting the
+    saved question must not delete them there.
+    """
+    return [
+        {"url": item.url, "filename": item.filename, "mime_type": item.mime_type}
+        for item in getattr(context, "attachments", None) or []
+        if item.type == "image" and item.url
+    ]
 
 
 def _can_be_assessed(context: UnifiedContext) -> bool:
@@ -514,6 +530,8 @@ class MasteryLoopCapability:
                 state["quiz_graded"] = True
                 state["assessed_turn"] = getattr(context.runtime, "turn_id", "")
                 updated["_mastery_learner_message"] = _learner_message(context)
+                updated["_mastery_answer_text"] = _typed_text(context)
+                updated["_mastery_answer_images"] = _answer_images(context)
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_reteach":

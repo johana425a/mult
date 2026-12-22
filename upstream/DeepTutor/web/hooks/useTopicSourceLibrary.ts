@@ -317,6 +317,7 @@ async function fetchChildren(
         partial: tr('部分答对', 'Partly right'),
         incorrect: tr('答错过', 'Answered wrong'),
         ungraded: tr('还没有评判', 'Not judged yet'),
+        voided: tr('题目有误，已作废', 'Withdrawn, the question was faulty'),
       }[entryVerdict(entry)],
       available: true,
       excerpt: entry.question,

@@ -91,6 +91,7 @@ class AssessmentRecord(BaseModel):
     question_type: str = ""
     options: dict[str, str] = Field(default_factory=dict)
     user_answer: str = ""
+    user_answer_images: list[dict[str, str]] = Field(default_factory=list)
     correct_answer: str = ""
     explanation: str = ""
     difficulty: str = ""
@@ -421,6 +422,8 @@ def to_notebook_item(record: AssessmentRecord, diagnostics: list[str]) -> dict[s
         "response_time": record.response_time,
         "quality": record.quality,
     }
+    if record.user_answer_images:
+        item["user_answer_images"] = record.user_answer_images
     return item
 
 

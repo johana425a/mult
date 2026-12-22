@@ -6013,5 +6013,7 @@
   "Not finished": "未完成",
   "Text you save from a chapter is kept here. Put what you want to come back to into a notebook.": "你在章节里保存的划选先放在这里，以后还要看的可以存进笔记本。",
   "From {{book}}, {{chapter}}": "出自《{{book}}》「{{chapter}}」",
-  "Exported": "导出于"
+  "Exported": "导出于",
+  "Withdrawn": "已作废",
+  "Tutor's comment": "导师点评"
 }

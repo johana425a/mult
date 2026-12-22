@@ -126,4 +126,8 @@ export const VERDICT_BADGES: Record<QuizVerdict, { label: string; className: str
     label: "Not Graded",
     className: "bg-[var(--muted)] text-[var(--muted-foreground)]",
   },
+  voided: {
+    label: "Withdrawn",
+    className: "bg-[var(--muted)] text-[var(--muted-foreground)]",
+  },
 };

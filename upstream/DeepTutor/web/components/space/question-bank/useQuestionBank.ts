@@ -3,6 +3,7 @@
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notify } from "@/lib/notifications";
+import { isPaused } from "@/lib/question-bank-answers";
 import {
   addEntryToCategory,
   bulkLinkEntriesToCategory,
@@ -323,11 +324,19 @@ export function useQuestionBank(
 
   const toggleResolved = useCallback(
     async (entry: NotebookEntry) => {
-      const next = !entry.resolved;
+      const next = !isPaused(entry);
       return withPending([entry.id], async () => {
         await updateNotebookEntry(entry.id, { resolved: next });
         setItems(prev =>
-          prev.map(item => (item.id === entry.id ? { ...item, resolved: next } : item)),
+          prev.map(item =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  resolved: next,
+                  practice: item.practice && { ...item.practice, paused: next },
+                }
+              : item,
+          ),
         );
         await refresh();
       });

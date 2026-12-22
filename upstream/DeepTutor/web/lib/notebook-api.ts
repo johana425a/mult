@@ -224,9 +224,12 @@ export interface NotebookEntry {
   question_type: string;
   options: Record<string, string>;
   correct_answer: string;
+  /** The options that the two answers name; empty when they name none. */
+  right_options?: string[];
   explanation: string;
   difficulty: string;
   user_answer: string;
+  picked_options?: string[];
   user_answer_images?: NotebookAnswerImage[];
   source: AssessmentSource;
   material_id: string;
@@ -254,6 +257,8 @@ export interface NotebookEntry {
   categories?: NotebookCategory[];
   practice?: {
     is_mistake: boolean | number;
+    /** Marked resolved: kept in the bank, but in no review. */
+    paused?: boolean | number;
     due_at: number;
     review_count: number;
     last_answer: string | null;
@@ -289,7 +294,9 @@ export type AssessmentResult =
   | "correct"
   | "incorrect"
   | "partial"
-  | "ungraded";
+  | "ungraded"
+  /** The tutor withdrew the question because it was faulty. */
+  | "voided";
 
 export type ScoreTrend = "new" | "improved" | "declined" | "unchanged";
 

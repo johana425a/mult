@@ -221,6 +221,43 @@ async def review_handoff_pending(session_id: str) -> bool:
         return False
 
 
+async def remember_asked(session_id: str, knowledge_point_id: str, prompt: str) -> None:
+    """Keep the wording of an explanation question for the question bank.
+
+    The question lives on a card in the transcript, and the turn that judges
+    the answer no longer has to have that card in front of it.
+    """
+    if not session_id:
+        return
+    try:
+        from deeptutor.services.session import get_session_store
+
+        await get_session_store().update_session_preferences(
+            session_id, {"mastery_asked": {"objective": knowledge_point_id, "prompt": prompt}}
+        )
+    except Exception:
+        logger.warning(
+            "Failed to persist the explanation question on session %s", session_id, exc_info=True
+        )
+
+
+async def asked_prompt(session_id: str, knowledge_point_id: str) -> str:
+    """The last explanation question put for this objective, or ``""``."""
+    if not session_id:
+        return ""
+    try:
+        from deeptutor.services.session import get_session_store
+
+        session = await get_session_store().get_session(session_id)
+        asked = ((session or {}).get("preferences") or {}).get("mastery_asked") or {}
+        return str(asked["prompt"]) if asked.get("objective") == knowledge_point_id else ""
+    except Exception:
+        logger.warning(
+            "Failed to read the explanation question on session %s", session_id, exc_info=True
+        )
+        return ""
+
+
 async def remember_pending_assess(session_id: str, kind: str) -> None:
     """Persist that a long-answer card is waiting for ``mastery_assess``."""
     if not session_id:
