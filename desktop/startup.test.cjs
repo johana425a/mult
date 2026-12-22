@@ -575,13 +575,24 @@ test('startup wording follows the saved app language before the Windows language
 });
 
 test('startup and failure wording default to English without a supported system language', async () => {
-  for (const systemLanguages of [[], ['fr-FR', 'de-DE']]) {
+  for (const systemLanguages of [[], ['it-IT', 'th-TH']]) {
     const fixture = await desktopFixture({ systemLanguages });
     const [copy] = sentOn(fixture, 'deepsteam:startup-copy');
     assert.equal(copy.language, 'en');
     assert.equal(copy.retry, 'Try again');
     await startServices(fixture, 1);
     assert.equal(sentOn(fixture, 'deepsteam:startup-failure')[0].title, 'The learning services could not start');
+  }
+});
+
+test('a Windows display language from the classroom list chooses its own startup wording', async () => {
+  for (const [systemLanguages, language] of [[['de-DE'], 'de'], [['zh-Hant-TW'], 'zh-TW'], [['ar-SA'], 'ar'], [['pt-BR'], 'pt']]) {
+    const fixture = await desktopFixture({ systemLanguages });
+    const [copy] = sentOn(fixture, 'deepsteam:startup-copy');
+    assert.equal(copy.language, language);
+    assert.equal(copy.dir, language === 'ar' ? 'rtl' : 'ltr');
+    await startServices(fixture, 1);
+    assert.notEqual(sentOn(fixture, 'deepsteam:startup-failure')[0].title, 'The learning services could not start');
   }
 });
 

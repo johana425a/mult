@@ -9,33 +9,28 @@ let startupTipIndex = 0;
 let startupMotionQuery = null;
 let startupFailure = null;
 let startupSlow = false;
-// Chinese is the built-in fallback; the main process sends the learner's
-// language (Chinese, English or Japanese) as soon as the document is ready.
+// English is the built-in fallback (the public default language). The main
+// process supplies the learner's language before the first paint and again
+// whenever the page reloads.
 let startupCopy = {
-  tips: [
-    '从一份资料开始，连起阅读、提问与理解。',
-    '保留每一次练习，下一次从上次的地方继续。',
-    '模型与接口设置，仍可在应用内自由调整。',
-  ],
-  starting: '正在准备学习服务……',
-  opening: '学习服务已就绪，正在打开学习界面……',
-  'error-services': '本机学习服务未能完成启动。',
-  'error-page': '本机服务已启动，学习页面未能打开。',
-  'error-cleanup': '上次启动尚未完成清理，请重试。',
-  noteStarting: '准备完成后会自动进入。你的工作区、课程与学习记录会保留。',
-  noteFailed: '已有学习记录和模型设置已保留。可以重试，或查看启动日志。',
-  slow: '这次启动比平时久一些。安装或更新后的第一次启动可能需要几分钟，请稍候。',
-  phaseStarting: '准备中', phaseOpening: '即将进入', phaseFailed: '需要重试', ready: '已就绪',
-  copy: '复制详情', copied: '已复制', copyFailed: '未能复制，请改用“查看启动日志”。',
-  logsFailed: '未能打开日志文件夹。请重新打开应用后再试。',
-  details: {
-    engine: ['恢复对话与学习记录', '检查知识库与精通路径', '载入模型与工具设置'],
-    harness: ['载入工作区与本地工具', '核对文件访问范围'],
-    classroom: ['准备课堂场景与讲稿生成'],
-    renderer: ['准备 PDF、幻灯片与公式渲染'],
-    interface: ['启动学习界面'],
-    portal: ['连通各项服务'],
-  },
+  tips: ["Start from one document and connect reading, questions and understanding.", "Every practice is kept, so next time you continue where you left off.", "Model and API settings can be changed inside the app at any time."],
+  starting: "Preparing your learning services…",
+  opening: "Services are ready. Opening your learning space…",
+  "error-services": "The learning services did not finish starting.",
+  "error-page": "The services are running, but the learning page did not open.",
+  "error-cleanup": "The previous start is still being cleaned up.",
+  noteStarting: "DeepSteam opens automatically when everything is ready. Your workspaces, courses and records are kept.",
+  noteFailed: "Your learning records and model settings are kept. You can try again or open the startup logs.",
+  slow: "This start is taking longer than usual. The first start after installing or updating can take a few minutes.",
+  phaseStarting: "Preparing",
+  phaseOpening: "Almost there",
+  phaseFailed: "Needs a retry",
+  ready: "Ready",
+  copy: "Copy details",
+  copied: "Copied",
+  copyFailed: "Could not copy. Use \"Open startup logs\" instead.",
+  logsFailed: "Could not open the log folder. Reopen the app and try again.",
+  details: {"engine": ["Restoring chats and records", "Checking knowledge bases", "Loading model and tool settings"], "harness": ["Loading workspaces and tools", "Checking folder access"], "classroom": ["Preparing classroom scenes"], "renderer": ["Preparing PDF, slides and formulas"], "interface": ["Starting the interface"], "portal": ["Connecting the services"]},
 };
 const startupServiceNames = Object.freeze(['engine', 'harness', 'classroom', 'renderer', 'interface', 'portal']);
 function isStartupDocument() {
@@ -154,8 +149,8 @@ ipcRenderer.on('deepsteam:startup-services', (_event, states) => {
   renderStartupServices();
 });
 // Wording only: strings and string lists are accepted, nothing executable.
-ipcRenderer.on('deepsteam:startup-copy', (_event, value) => {
-  if (!value || typeof value !== 'object' || !isStartupDocument()) return;
+function acceptStartupCopy(value) {
+  if (!value || typeof value !== 'object' || !isStartupDocument()) return false;
   const next = { ...startupCopy };
   for (const [key, item] of Object.entries(value)) {
     if (key === 'tips' && Array.isArray(item) && item.length && item.every(tip => typeof tip === 'string')) next.tips = item.slice(0, 6).map(tip => tip.slice(0, 300));
@@ -165,7 +160,12 @@ ipcRenderer.on('deepsteam:startup-copy', (_event, value) => {
     } else if (typeof item === 'string' && key !== 'details' && key !== 'tips') next[key] = item.slice(0, 600);
   }
   startupCopy = next;
-  if (['zh', 'en', 'ja'].includes(value.language)) document.documentElement.lang = value.language;
+  if (typeof value.language === 'string' && /^[a-z]{2}(-[A-Z]{2})?$/.test(value.language)) document.documentElement.lang = value.language;
+  if (value.dir === 'rtl' || value.dir === 'ltr') document.documentElement.dir = value.dir;
+  return true;
+}
+ipcRenderer.on('deepsteam:startup-copy', (_event, value) => {
+  if (!acceptStartupCopy(value)) return;
   applyStartupCopy();
   renderStartupStage();
 });
@@ -191,7 +191,15 @@ ipcRenderer.on('deepsteam:startup-status', (_event, stage) => {
   startupStage = stage;
   renderStartupStage();
 });
+// Ask for the learner's wording synchronously while the page is still loading,
+// so it never paints in the fallback language first. The main process answers
+// only the startup page; anything else, or no answer, keeps the fallback.
+let earlyStartupCopy = null;
+if (window.location?.protocol === 'file:' && typeof ipcRenderer.sendSync === 'function') {
+  try { earlyStartupCopy = ipcRenderer.sendSync('deepsteam:startup-copy-now'); } catch {}
+}
 window.addEventListener('DOMContentLoaded', () => {
+  if (earlyStartupCopy) { acceptStartupCopy(earlyStartupCopy); earlyStartupCopy = null; }
   applyStartupCopy();
   renderStartupStage();
   if (!isStartupDocument()) return;

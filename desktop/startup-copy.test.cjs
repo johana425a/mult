@@ -34,9 +34,17 @@ test('language follows the saved app language, then the Windows language, then E
   assert.equal(copy.detectLanguage({ saved: { language: 'en' }, system: ['ja-JP'] }), 'en');
   assert.equal(copy.detectLanguage({ saved: { language: 'zh' }, system: ['ja-JP'] }), 'zh');
   assert.equal(copy.detectLanguage({ saved: null, system: ['ja-JP', 'en-US'] }), 'ja');
-  assert.equal(copy.detectLanguage({ saved: { language: 'fr' }, system: ['fr-FR', 'zh-Hans-CN'] }), 'zh');
+  assert.equal(copy.detectLanguage({ saved: { language: 'it' }, system: ['it-IT', 'zh-Hans-CN'] }), 'zh');
+  assert.equal(copy.detectLanguage({ saved: { language: 'fr' }, system: ['zh-Hans-CN'] }), 'fr');
   assert.equal(copy.detectLanguage({ system: ['en-GB'] }), 'en');
-  assert.equal(copy.detectLanguage({ system: ['de-DE'] }), 'en');
+  assert.equal(copy.detectLanguage({ system: ['de-DE'] }), 'de');
+  assert.equal(copy.detectLanguage({ system: ['it-IT', 'th-TH'] }), 'en');
+  assert.equal(copy.detectLanguage({ system: ['zh-Hant-TW'] }), 'zh-TW');
+  assert.equal(copy.detectLanguage({ system: ['zh-HK'] }), 'zh-TW');
+  assert.equal(copy.detectLanguage({ system: ['zh-Hans-SG'] }), 'zh');
+  assert.equal(copy.detectLanguage({ system: ['pt-PT'] }), 'pt');
+  assert.equal(copy.detectLanguage({ system: ['es-ES'] }), 'es');
+  assert.equal(copy.detectLanguage({ system: ['ar-EG'] }), 'ar');
   assert.equal(copy.detectLanguage(), 'en');
   assert.equal(copy.detectLanguage({ fallback: 'zh' }), 'zh');
   assert.equal(copy.detectLanguage({ fallback: 'unknown' }), 'en');
@@ -45,7 +53,20 @@ test('language follows the saved app language, then the Windows language, then E
   assert.deepEqual(copy.describeFailure({}, 'unknown'), copy.describeFailure({}, 'en'));
 });
 
-test('each failure kind gives a title, a cause and one concrete fix in all three languages', () => {
+test('every language the classroom offers has startup wording, and Arabic reads right to left', () => {
+  assert.deepEqual([...copy.LANGUAGES].sort(), ['ar', 'de', 'en', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'vi', 'zh', 'zh-TW'].sort());
+  for (const language of copy.LANGUAGES) {
+    assert.equal(copy.direction(language), language === 'ar' ? 'rtl' : 'ltr');
+    const text = JSON.stringify([copy.SPLASH[language], copy.FAILURES[language], copy.SHELL[language], copy.SERVICE_NAMES[language]]);
+    if (!['zh', 'zh-TW', 'ja'].includes(language)) assert.doesNotMatch(text, /[\u4e00-\u9fff]/, language);
+    if (language !== 'en') assert.notEqual(copy.SPLASH[language].starting, copy.SPLASH.en.starting, language);
+    // Buttons named in a fix are the buttons on the page.
+    assert.ok(copy.FAILURES[language].unknown.fix.includes(copy.SPLASH[language].retry), `${language} names the retry button`);
+    assert.equal(copy.SPLASH[language].tips.length, copy.SPLASH.en.tips.length, language);
+  }
+});
+
+test('each failure kind gives a title, a cause and one concrete fix in every language', () => {
   const reports = [
     { reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder: 'node.exe', holder_kind: 'other' }] },
     { reason: 'port_in_use', services: [{ service: 'portal', port: 3791, holder_kind: 'deepsteam' }] },
@@ -146,7 +167,7 @@ test('preferences survive damage and write atomically', () => {
 });
 
 // A minimal document built from starting.html: enough for the preload.
-function fakeStartupPage({ appPage = false } = {}) {
+function fakeStartupPage({ appPage = false, early } = {}) {
   const elements = new Map();
   const all = [];
   const listeners = new Map();
@@ -190,7 +211,7 @@ function fakeStartupPage({ appPage = false } = {}) {
   };
   vm.runInNewContext(preload, { window, document, require: () => ({
     contextBridge: { exposeInMainWorld() {} },
-    ipcRenderer: { on: (channel, handler) => handlers.set(channel, handler), invoke: async (channel) => { invoked.push(channel); return channel === 'deepsteam:copy-startup-details'; } },
+    ipcRenderer: { ...(early === undefined ? {} : { sendSync: channel => (channel === 'deepsteam:startup-copy-now' ? early : null) }), on: (channel, handler) => handlers.set(channel, handler), invoke: async (channel) => { invoked.push(channel); return channel === 'deepsteam:copy-startup-details'; } },
   }) });
   listeners.get('DOMContentLoaded')();
   return { element: id => elements.get(id), all, document, invoked, send: (channel, value) => handlers.get(channel)({}, value) };
@@ -251,6 +272,20 @@ test('application pages never receive startup wording or failure text', () => {
   page.send('deepsteam:startup-failure', { title: 'x', cause: 'y', fix: 'z' });
   assert.equal(page.document.documentElement.lang, 'zh-CN');
   assert.equal(page.element('startup-fix').hidden, true);
+});
+
+test('the startup page takes the learner\'s wording before its first paint and falls back to English', () => {
+  assert.match(html, /<html lang="en" dir="ltr"/);
+  assert.doesNotMatch(html.replace(/<svg[\s\S]*?<\/svg>/g, ''), /[\u4e00-\u9fff]/);
+  const early = fakeStartupPage({ early: { language: 'ar', dir: 'rtl', ...copy.splashCopy('ar') } });
+  assert.equal(early.document.documentElement.lang, 'ar');
+  assert.equal(early.document.documentElement.dir, 'rtl');
+  assert.equal(early.element('startup-status').textContent, copy.SPLASH.ar.starting);
+  assert.equal(early.element('startup-retry').textContent, copy.SPLASH.ar.retry);
+  const none = fakeStartupPage({ early: null });
+  assert.equal(none.element('startup-status').textContent, copy.SPLASH.en.starting);
+  const app = fakeStartupPage({ appPage: true, early: { language: 'ar', dir: 'rtl', ...copy.splashCopy('ar') } });
+  assert.equal(app.document.documentElement.lang, 'zh-CN');
 });
 
 test('every local module the main process loads is packaged, so a fresh install cannot fail to boot', () => {

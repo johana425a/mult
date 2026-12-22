@@ -191,10 +191,14 @@ public static class SmokeWin32 {
     }
 }
 "@
-            $uninstallTitle = ([string][char]0x5378) + [char]0x8F7D + ' DeepSteam'   # window title and button text
-            $closeText = ([string][char]0x5173) + [char]0x95ED                         # button text after removal
-            $retryText = ([string][char]0x91CD) + [char]0x8BD5 + [char]0x5378 + [char]0x8F7D
+            # The uninstaller follows the Windows display language; pin English so
+            # the texts below match on any runner (installer/locales/en.json).
+            $uninstallTitle = 'Uninstall DeepSteam'   # window title and button text
+            $closeText = 'Close'                      # button text after removal
+            $retryText = 'Retry uninstall'
+            $env:DEEPSTEAM_LANGUAGE = 'en'
             Start-Process -FilePath (Join-Path $InstallRoot 'Uninstall-DeepSteam.exe') | Out-Null
+            Remove-Item Env:\DEEPSTEAM_LANGUAGE
             $window = [IntPtr]::Zero
             $deadline = (Get-Date).AddSeconds(90)
             while ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
