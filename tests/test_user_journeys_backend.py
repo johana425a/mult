@@ -299,6 +299,17 @@ _RAW_PATTERNS = (
 _ENGLISH_SENTENCE = re.compile(r"[A-Za-z]{3,}[ ,.;:]+[A-Za-z]{3,}")
 
 
+def waits_in(task):
+    """The awaits a task stands in, from the outermost to the innermost."""
+    steps, step = [], task.get_coro()
+    while step is not None:
+        frame = getattr(step, "cr_frame", None) or getattr(step, "gi_frame", None)
+        if frame is not None:
+            steps.append(f"{Path(frame.f_code.co_filename).name}:{frame.f_lineno} {frame.f_code.co_name}")
+        step = getattr(step, "cr_await", None) or getattr(step, "gi_yieldfrom", None)
+    return " > ".join(steps)
+
+
 def learner_text_problems(text: str, language: str) -> list[str]:
     problems = [p.pattern for p in _RAW_PATTERNS if p.search(text or "")]
     if language.startswith("zh") and text and _ENGLISH_SENTENCE.search(text):
@@ -359,7 +370,11 @@ class Journey:
     async def settle(self, turn_id, timeout=10.0):
         execution = self.runtime._executions.get(turn_id)
         if execution is not None and execution.task is not None:
-            await asyncio.wait({execution.task}, timeout=timeout)
+            _done, waiting = await asyncio.wait({execution.task}, timeout=timeout)
+            if waiting:
+                steps = {waits_in(task) for task in asyncio.all_tasks() - {asyncio.current_task()}}
+                raise AssertionError(f"Turn {turn_id} did not finish within {timeout:g} s. It waits in:\n"
+                                     + "\n".join(sorted(filter(None, steps))))
         return await self.store.get_turn(turn_id)
 
     def expire_lease(self, turn_id):
@@ -493,6 +508,17 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
 # ---------------------------------------------------------------------------
 # Scenarios
 # ---------------------------------------------------------------------------
+
+
+class SettleTests(JourneyCase):
+    async def test_a_turn_that_hangs_fails_with_the_step_it_waits_in(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("一半", gate=gate))
+        turn = await self.app.send("你好")
+        with self.assertRaisesRegex(AssertionError, r"did not finish within 0\.2 s(.|\n)* _run_turn(.|\n)* > .* step"):
+            await self.app.settle(turn["id"], timeout=0.2)
+        gate.set()
+        self.assertEqual("completed", (await self.app.settle(turn["id"]))["status"])
 
 
 class SendingTests(JourneyCase):

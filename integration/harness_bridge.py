@@ -201,12 +201,15 @@ class HarnessTransport:
             failure = ('execution_workspace_unavailable', 'The task workspace could not be opened. Check its location and permissions.')
         elif path in {'surface-tools/invoke', 'harness-surface-binding'}:
             failure = ('surface_tool_failed', 'The teaching tool could not reach the learning service.')
+        elif path == 'web-search':
+            failure = ('web_search_failed', 'The web search did not work, so nothing was looked up.')
         else:
             failure = ('learning_defaults_unavailable', 'The default model selection did not synchronize. Check the learning service.')
         try:
             # The picture check waits for the model itself, which may reason first.
             timeout = (httpx.Timeout(20, read=None) if path == 'surface-tools/invoke'
-                       else httpx.Timeout(20, read=90) if path == 'model-verify-image' else 20)
+                       # A slow search service, then the next one in the learner's list.
+                       else httpx.Timeout(20, read=90) if path in {'model-verify-image', 'web-search'} else 20)
             async with _internal_http_client(timeout=timeout) as client:
                 response = await client.request(method, self.dt_url + '/api/contest/internal/' + path,
                     headers={'Authorization': 'Bearer ' + self.token()}, json=body)
@@ -225,7 +228,7 @@ class HarnessTransport:
                 }
                 if code in messages:
                     raise HarnessError(code, messages[code], response.status_code)
-                if path in {'surface-tools/invoke', 'harness-surface-binding', 'workspace-binding'} and isinstance(detail, dict):
+                if path in {'surface-tools/invoke', 'harness-surface-binding', 'workspace-binding', 'web-search'} and isinstance(detail, dict):
                     raise HarnessError(safe_code(code or failure[0]), detail.get('message') or failure[1], response.status_code)
                 raise HarnessError(*failure, response.status_code)
             return response.json()
@@ -1295,7 +1298,12 @@ class HarnessBridge:
                 if not state.get('authenticated', state.get('status') == 'credential-stored'):
                     return {'eligible': False, 'provider': 'deepseek-official', 'reason': 'search_sign_in_required', 'consumes_model_quota': True}
             return {'eligible': True, 'provider': 'deepseek-official', 'consumes_model_quota': True}
-        return {'eligible': False, 'provider': 'deepseek-official', 'reason': 'search_connection_required', 'consumes_model_quota': True}
+        search = catalog.get('services', {}).get('search', {})
+        active = next((row for row in search.get('profiles', []) if row.get('id') == search.get('active_profile_id')), {})
+        if str(active.get('provider') or '').lower() == 'none':
+            return {'eligible': False, 'provider': 'none', 'reason': 'search_off', 'consumes_model_quota': False}
+        # Without a choice DeepTutor searches with DuckDuckGo, which needs no key.
+        return {'eligible': False, 'provider': 'learner-settings', 'consumes_model_quota': False}
 
     async def capability_state(self, session_id, *, poll=False):
         session_id = _capability_identity(session_id)
