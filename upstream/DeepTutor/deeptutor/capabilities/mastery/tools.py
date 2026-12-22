@@ -2146,7 +2146,8 @@ def _profile_status(progress: LearningProgress | None) -> dict[str, Any]:
                 "mastery_profile. Ask only what neither the materials nor "
                 "the learner's own goal tells you. A goal that says they never "
                 "learned this, or what they want to be able to do, has already "
-                "answered that question: record it and do not ask it again."
+                "answered that question: record it and do not ask it again. "
+                "Give every question two to four short options to click."
             ),
         }
     return {

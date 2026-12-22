@@ -41,12 +41,13 @@ from deeptutor.services.llm.provider_core.base import (
 )
 from deeptutor.services.llm.provider_core.openai_responses import (
     ToolArgsDeltaHook,
-    adapt_chat_kwargs_to_responses,
+    add_chat_settings,
     consume_sdk_stream,
     convert_messages,
     convert_tool_choice,
     convert_tools,
     parse_response_output,
+    without_answer_format,
 )
 from deeptutor.services.llm.provider_core.tool_arguments import load_tool_arguments
 from deeptutor.services.llm.reasoning_params import (
@@ -702,6 +703,10 @@ class OpenAICompatProvider(LLMProvider):
         try:
             return await self._create_with_key_rotation(self._client.responses.create, request_body)
         except Exception as exc:
+            free_text = without_answer_format(request_body)
+            if free_text is not None and self._is_response_format_error(exc):
+                disable_response_format_at_runtime(self._binding_name(), model_name)
+                return await self._create_responses_with_status_retry(free_text)
             item_index = self._rejected_input_item_status_index(exc)
             if item_index is None:
                 raise
@@ -1064,7 +1069,7 @@ class OpenAICompatProvider(LLMProvider):
                         reasoning_effort,
                         tool_choice,
                     )
-                    body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+                    add_chat_settings(body, extra_kwargs)
                     result = parse_response_output(
                         await self._create_responses_with_status_retry(body)
                     )
@@ -1175,7 +1180,7 @@ class OpenAICompatProvider(LLMProvider):
                         reasoning_effort,
                         tool_choice,
                     )
-                    body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+                    add_chat_settings(body, extra_kwargs)
                     body["stream"] = True
                     stream = await self._create_responses_with_status_retry(body)
 

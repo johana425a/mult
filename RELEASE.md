@@ -10,7 +10,7 @@ r11.7 は 2026年12月22日に[プレリリース](https://github.com/johana425a
 
 2026年12月22日に統合した次の変更は、公開中の r11.7 のインストーラーには入っていません。`main` の版番号は、次の版を決めるまで `2026.12.21-r11.7` のままです。
 
-PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで [PR 32](https://github.com/johana425a/mult/pull/32) として統合しました。PR 28、29、33 のその後の修正は [PR 36](https://github.com/johana425a/mult/pull/36) に含まれ、PR 26 の残りの修正は [PR 26](https://github.com/johana425a/mult/pull/26) 自体の統合で入りました。PR 28 の残りの修正と PR 37 は、実際のモデルを使った確認で見つけた不具合の修正と一緒に [PR 39](https://github.com/johana425a/mult/pull/39) として統合しました。
+PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで [PR 32](https://github.com/johana425a/mult/pull/32) として統合しました。PR 28、29、33 のその後の修正は [PR 36](https://github.com/johana425a/mult/pull/36) に含まれ、PR 26 の残りの修正は [PR 26](https://github.com/johana425a/mult/pull/26) 自体の統合で入りました。PR 28 の残りの修正と PR 37 は、実際のモデルを使った確認で見つけた不具合の修正と一緒に [PR 39](https://github.com/johana425a/mult/pull/39) として統合しました。PR 41、42、44、45、46 は、実際のモデルで見つけた不具合の修正と一緒に [PR 47](https://github.com/johana425a/mult/pull/47) として統合しました。
 
 ### 学習者に見える変更
 
@@ -19,7 +19,7 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **復習の予定を一つに**　同じ誤答に二つの復習日が付いていた状態を解消しました。学習目標に結び付いた問題を練習ページで復習すると、その学習目標の証拠になります。練習ページの「習得済み」という表示は「覚えている」に変えました（[ADR 0019](docs/adr-0019-one-learning-record.md)、[PR 10](https://github.com/johana425a/mult/pull/10)）。
 - **授業の最後の小テスト**　新しく作る授業は 3～5 問の小テストで終わり、記述式を 1 問以上含みます。回答は学習記録に一度だけ入り、誤答と部分正解は復習カードになります。既存の授業には追加しません（[ADR 0021](docs/adr-0021-lesson-closing-quiz.md)、[PR 14](https://github.com/johana425a/mult/pull/14)）。
 - **12 言語の表示**　インストーラー、アンインストーラー、起動画面、デスクトップのダイアログを、授業の画面と同じ 12 言語で表示します。英語や日本語の Windows で停止用などのショートカットが作成されない問題も直しました（[ADR 0019（表示言語）](docs/adr-0019-launcher-languages.md)、[PR 17](https://github.com/johana425a/mult/pull/17)）。
-- **画面の読み込み**　翻訳と重い部品を必要なときに読み込み、すべての対象画面が容量の予算に収まりました。共通の外枠は 784 KB から 114 KB になりました。その後の変更で、チャットと個別学習の画面は予算を少し超えています（[ADR 0023](docs/adr-0023-web-route-loading.md)、[PR 16](https://github.com/johana425a/mult/pull/16)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
+- **画面の読み込み**　翻訳と重い部品を必要なときに読み込み、すべての対象画面が容量の予算に収まりました。共通の外枠は 784 KB から 114 KB になりました（[ADR 0023](docs/adr-0023-web-route-loading.md)、[PR 16](https://github.com/johana425a/mult/pull/16)）。
 - **授業の中止と資料の扱い**　授業を終えた後にマイクや文字起こしが続く問題と、前の授業の描画が次の授業に混ざる問題を修正しました。長い資料は切り詰めず、収まらない場合は範囲を狭めるよう求めます（[ADR 0022](docs/adr-0022-classroom-cancellation-and-capacity.md)、[PR 11](https://github.com/johana425a/mult/pull/11)）。
 - **根拠のない「確認済み」を防ぐ**　調べていないのに「確認した」「資料によると」と書いた回答は、一度だけやり直し、それでも根拠がなければ未確認の注記を付けます。チャット、読書、Partner、個別学習が対象です。授業では注記だけを付けます（[ADR 0024](docs/adr-0024-evidence-before-claims.md)、[PR 20](https://github.com/johana425a/mult/pull/20)）。
 - **学習状況は記録を読んでから答える**　学習状態、進度と習得度、間違えた問題を尋ねると、そのターンに対応する記録を読んでから答えます。記録が空の場合も、読んで確かめます。別のツールを使っただけでは、読んだことになりません。実際にツールを使った回答まで取り下げていた誤判定も直しました（[ADR 0024](docs/adr-0024-evidence-before-claims.md)、[PR 30](https://github.com/johana425a/mult/pull/30)、[PR 34](https://github.com/johana425a/mult/pull/34)）。
@@ -39,6 +39,17 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **問題と調査レポート**　問題や節の一部が作れなくても、できた部分を残し、足りない数や箇所を示します。必ず失敗していた簡易モードのレポートも動きます。失敗した検索や結果のない検索は、出典に並びません。まだ採点していない記述式の解答は、誤答として数えません（[ADR 0040](docs/adr-0040-quiz-and-research-replies.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **調査レポートのやり直し**　失敗したレポートや、書けなかった章のあるレポートは、調べ終えた内容を使って書き直せます（[ADR 0062](docs/adr-0062-research-report-retry.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
 - **GPT-6 への対応**　GPT-6 では、接続テストも会話もすべて失敗していました。モデルが受け付けない設定を、名前の版番号とサービスの返答から判断します（[ADR 0057](docs/adr-0057-what-openai-models-accept.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
+- **アプリの決まりをどのモデルにも届ける**　思考の強さを選んだ OpenAI のモデルには、「資料を開いてから答える」「ページを示す」「調べていないことを調べたと書かない」といったアプリの決まりが届いていませんでした。チャット、読書、個別学習のすべてで届くようにしました（[ADR 0084](docs/adr-0084-rules-reach-every-model.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **本と読書の道具を OpenAI のモデルでも**　OpenAI の API キーを使うと、本、読書中の小テスト、翻訳、単語、図の作成が必ず失敗していました。JSON での回答を頼む設定を、OpenAI が今使っている形式で送ります（[ADR 0057](docs/adr-0057-what-openai-models-accept.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **資料と照らし合わせた授業**　作った授業を資料と照らし合わせて直します。例題の計算とグラフはプログラムが受け持ち、図は途中で切れずに入ります。8 ページの講義資料から作った授業は、19 ページから 9 ページになりました（[ADR 0059](docs/adr-0059-lessons-made-to-be-learned-from.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **スキャンした資料**　表の数字をページ番号として消すことがなくなり、二段組のページと見開きのページを正しい順に読みます（[ADR 0083](docs/adr-0083-scanned-pages-by-place.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **数式、化学式、コード**　学習目標の名前、選択肢、結果の数式が、記号の並びのまま表示されなくなりました。化学式が赤いエラーになる問題と、回答のコードから行が消える問題も直しました（[ADR 0085](docs/adr-0085-plain-names.md)、[ADR 0078](docs/adr-0078-answers-as-written.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **初めて学ぶ人には説明から**　「まったく学んだことがない」と書いた学習者には、問題を出す前に説明します。資料にある内容を「資料にない」と答える問題と、選んだ会話を「読めない」と答える問題も直しました（[ADR 0029](docs/adr-0029-mastery-needs-real-evidence.md)、[ADR 0060](docs/adr-0060-lesson-sources.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **会話の約束と書きかけの文**　チャットで頼んだリマインダーは、アプリを閉じた後でも、その会話に届きます。書きかけの文は会話ごとに残り、モデルからの質問にも後から答えられます（[ADR 0041](docs/adr-0041-scheduled-tasks-in-conversations.md)、[ADR 0071](docs/adr-0071-unsent-messages.md)、[ADR 0049](docs/adr-0049-open-questions.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **途中で終わった文章を完成として扱わない**　Co-Writer は、最後まで書けた文章だけを原稿に入れます。回答の中のファイルへのリンクを押しても、会話から離れません（[ADR 0074](docs/adr-0074-unfinished-text.md)、[ADR 0077](docs/adr-0077-links-to-files-in-answers.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **モデルの接続を一つの画面で**　サービスの追加、接続の確認、モデルの選択を一つの画面で終えられます。サービスは「通义」「智谱」などの中国語の名前でも探せます（[ADR 0081](docs/adr-0081-settings-where-the-learner-is.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **問題集とノート**　問題ごとに、自分の答え、参考答案、講評を表示します。問題の表は、列の名前が中国語でも、シートが複数でも取り込みます。ノートに保存した授業と小テストには、問題と解説も残ります（[ADR 0065](docs/adr-0065-question-bank-answers-and-reviews.md)、[ADR 0068](docs/adr-0068-a-learners-walk.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **一部の不具合で画面全体を止めない**　表示できないカードは、そのカードだけが理由を示します。削除の確認はアプリの中で行います（[ADR 0066](docs/adr-0066-a-fault-stays-where-it-is.md)、[ADR 0067](docs/adr-0067-questions-inside-the-app.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **Web 検索、画像、音声**　チャットの Web 検索は、設定で選んだサービスを使います。検索に失敗したのに回答が触れていないときは、注記を付けます。生成した画像と動画はその場で表示し、読み上げと音声入力は失敗の理由を示します（[ADR 0056](docs/adr-0056-chat-web-search-with-the-learners-service.md)、[ADR 0055](docs/adr-0055-generated-media-is-shown.md)、[ADR 0024](docs/adr-0024-evidence-before-claims.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
 - **図のある資料からの授業**　自分のモデルで、図のある資料からも授業を作れます。作れないときは、残高不足やキーの誤りなどの理由を示します（[ADR 0052](docs/adr-0052-pictures-and-range-of-a-lesson.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
 - **モデルの記法をそのまま表示しない**　ツールの呼び出しや考えている途中の文を本文に書くモデルでも、呼び出しを実行し、思考を分けて表示します。`\frac` などの数式が崩れる問題も直しました（[ADR 0039](docs/adr-0039-model-output-forms.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。

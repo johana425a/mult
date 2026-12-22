@@ -1,12 +1,13 @@
 """Shared helpers for Responses API providers."""
 
 from .converters import (
-    adapt_chat_kwargs_to_responses,
+    add_chat_settings,
     convert_messages,
     convert_tool_choice,
     convert_tools,
     convert_user_message,
     split_tool_call_id,
+    without_answer_format,
 )
 from .parsing import (
     FINISH_REASON_MAP,
@@ -19,12 +20,13 @@ from .parsing import (
 )
 
 __all__ = [
-    "adapt_chat_kwargs_to_responses",
+    "add_chat_settings",
     "convert_messages",
     "convert_tool_choice",
     "convert_tools",
     "convert_user_message",
     "split_tool_call_id",
+    "without_answer_format",
     "iter_sse",
     "consume_sse",
     "consume_sdk_stream",

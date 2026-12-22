@@ -25,7 +25,7 @@ from deeptutor.services.llm.provider_core.base import (
 )
 from deeptutor.services.llm.request_limits import create_within_limits
 from deeptutor.services.llm.provider_core.openai_responses import (
-    adapt_chat_kwargs_to_responses,
+    add_chat_settings,
     consume_sdk_stream,
     convert_messages,
     convert_tool_choice,
@@ -185,7 +185,7 @@ class AzureOpenAIProvider(LLMProvider):
             reasoning_effort,
             tool_choice,
         )
-        body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+        add_chat_settings(body, extra_kwargs)
         try:
             return parse_response_output(await self._create(body))
         except Exception as exc:
@@ -213,7 +213,7 @@ class AzureOpenAIProvider(LLMProvider):
             reasoning_effort,
             tool_choice,
         )
-        body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
+        add_chat_settings(body, extra_kwargs)
         body["stream"] = True
 
         try:
