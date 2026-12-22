@@ -20,6 +20,7 @@ from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_MASTERY,
     WORKSPACE_MODES,
 )
+from deeptutor.utils.plain_math import plain_math
 
 if TYPE_CHECKING:
     from deeptutor.runtime.coordination import TurnLease
@@ -424,7 +425,7 @@ def _sanitize_session_title(raw: str) -> str:
         text = text.rstrip(_TITLE_TRAILING_PUNCT)
         if text == prev:
             break
-    return text[:80]
+    return plain_math(text)[:80]
 
 
 def _extract_memory_references(payload: dict[str, Any]) -> list[MemoryReference]:

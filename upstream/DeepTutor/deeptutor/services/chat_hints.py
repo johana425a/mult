@@ -38,6 +38,7 @@ from typing import Any
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.prompt.language import language_label
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
+from deeptutor.utils.plain_math import plain_math
 
 logger = logging.getLogger(__name__)
 
@@ -417,7 +418,7 @@ def _sanitize(raw: str, language: str, last_user_message: str = "", *,
         ("\u300c", "\u300d"),
     }:
         text = text[1:-1].strip()
-    text = " ".join(text.split())
+    text = " ".join(plain_math(text).split())
     if not text:
         return ""
 
