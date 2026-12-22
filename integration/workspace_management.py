@@ -274,7 +274,10 @@ class WorkspaceManager:
                 raise HarnessError('workspace_protected', 'The default workspace cannot be renamed or removed.', 403)
             if row.get('management_blocked'):
                 raise HarnessError('workspace_recovery_required', 'This workspace has an unfinished management operation. Refresh and retry.', 409)
-            native = next((item for item in await self.native_catalog() if item['workspace_id'] == row['native_workspace_id']), None)
+            # Re-read the learning service before reserving: a folder moved or
+            # renamed elsewhere after the catalog read must be rejected cleanly
+            # here, not discovered after the Host reservation is already held.
+            native = next((item for item in await self.native_catalog(refresh=True) if item['workspace_id'] == row['native_workspace_id']), None)
             if row['native_workspace_id'] and not metadata_equal(native, {
                     **row, 'workspace_id': row['native_workspace_id']}):
                 raise HarnessError('workspace_revision_changed', 'The workspace directory or metadata just changed. Refresh and retry.', 409)
