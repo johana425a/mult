@@ -5,7 +5,8 @@
 
 `mark` sets the access time of every payload file to a fixed day in the past and keeps its
 modification time. `report` counts the files read since then and fails when one of them is
-named by installer/unused_payload.py. A build made with those rules no longer contains such
+named by installer/unused_payload.py. Source maps are counted apart: loaders read one when it
+is there, only to name the original line in an error, and go on without it. A build made with those rules no longer contains such
 files, so the comparison says most when it runs on an installer made before a new rule
 (`reuse_run`). A file that was not opened is only a candidate: another feature may use it.
 """
@@ -56,9 +57,10 @@ def report(app, out):
     for name, count in total.most_common(25):
         print(f'  {used[name]:>6} of {count:>6}  {name}')
     named = rules.select(names)
-    wrong = sorted(opened & named.keys())
-    print(f'named by the removal rules: {len(named)} installed, {len(wrong)} opened')
-    for name in wrong[:60]:
+    maps = sum(name.endswith('.map') for name in opened & named.keys())
+    wrong = sorted(name for name in opened & named.keys() if not name.endswith('.map'))
+    print(f'named by the removal rules: {len(named)} installed, {len(wrong)} opened, and {maps} source maps')
+    for name in wrong[:40]:
         print(f'  OPENED {name}  ({named[name]})')
     Path(out).write_text('\n'.join(sorted(opened)) + '\n', 'utf-8')
     return 1 if wrong else 0

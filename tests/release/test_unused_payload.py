@@ -1,13 +1,18 @@
 """The packager drops only files nothing loads, and leaves no empty folders (ADR 0027)."""
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'installer'))
 import unused_payload
+sys.path.insert(0, str(ROOT / 'scripts'))
+import offline_tokenizer
 
 SITE = 'runtime/python/Lib/site-packages/'
 MEDIA = 'runtime/openmaic-standalone/.next/static/media/'
@@ -21,6 +26,7 @@ UNUSED = (
     SITE + 'PyWin32.chm',
     SITE + 'cv2/opencv_videoio_ffmpeg500_64.dll',
     SITE + 'botocore/data/ec2/2016-11-15/service-2.json.gz',
+    SITE + 'litellm/litellm_core_utils/tokenizers/9b5ad71b2ce5302211f9c61530b329a4922fc6a4',
     'runtime/render-service/node_modules/hyperframes-resource-producer/dist/index.js',
     'runtime/harness/node_modules/node-pty/prebuilds/win32-arm64/conpty.node',
     'runtime/harness/node_modules/node-pty/prebuilds/win32-x64/conpty.pdb',
@@ -36,6 +42,7 @@ USED = (
     SITE + 'deeptutor/__init__.py',
     SITE + 'litellm/proxy/_experimental/mcp_server/server.py',
     SITE + 'litellm/main.py',
+    SITE + 'litellm/litellm_core_utils/tokenizers/anthropic_tokenizer.json',
     SITE + 'cv2/cv2.pyd',
     SITE + 'win32/win32api.pyd',
     SITE + 'botocore/data/endpoints.json',
@@ -58,6 +65,19 @@ CHROMIUM_LOCALES = {'en': 'en-US', 'zh': 'zh-CN', 'pt': 'pt-BR'}
 
 
 class UnusedPayloadTests(unittest.TestCase):
+    def test_every_dropped_tokenizer_table_has_a_verified_copy_that_litellm_uses(self):
+        dropped = {name.rpartition('/')[2] for name in unused_payload.UNUSED_FILES if '/tokenizers/' in name}
+        self.assertEqual(len(dropped), 3)
+        self.assertLessEqual(dropped, {offline_tokenizer.cache_key(url) for _, url, _ in offline_tokenizer.TABLES})
+        import tiktoken.load
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+                patch.object(tiktoken.load, 'read_file_cached', tiktoken.load.read_file_cached):
+            cache = offline_tokenizer.configure_tokenizer_cache(Path(folder), repair=False)
+            code = ('import os, tiktoken; tiktoken.get_encoding = lambda name: None; '
+                    'import litellm.litellm_core_utils.default_encoding; print(os.environ["TIKTOKEN_CACHE_DIR"])')
+            used = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True, timeout=120)
+        self.assertEqual(used.stdout.strip(), str(cache), used.stderr[-800:])
+
     def stage(self, root, names):
         for name in names:
             path = root / name
