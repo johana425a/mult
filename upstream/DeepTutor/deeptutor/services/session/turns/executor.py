@@ -1287,6 +1287,7 @@ class TurnExecutor:
                         _mastery_path_id(payload.get("mastery_path_id")),
                         source_manifest_text,
                         mastery_topic_source_index,
+                        raw_user_content,
                     )
                 if workspace_context:
                     effective_user_message = (

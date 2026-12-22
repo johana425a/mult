@@ -256,6 +256,25 @@ def _searchable(chunk: Chunk) -> str:
     return " ".join([*chunk.heading_path, chunk.text]).casefold()
 
 
+def passages_for(
+    manifest: CorpusManifest, request: str, *, objective: str = "", limit: int
+) -> list[LessonExcerpt]:
+    """What a quiz, a report or a drawing asked for in a course should start from.
+
+    The words of the request count most; the objective decides when a request
+    such as "give me five questions" names no subject.
+    """
+    scores = _Ranking(manifest.chunks, [], request, objective).scores
+    paths = {doc.source_id: doc.path for doc in manifest.documents}
+    chosen: list[LessonExcerpt] = []
+    for chunk in sorted(manifest.chunks, key=lambda c: -scores[c.chunk_id]):
+        limit -= len(chunk.text)
+        if limit < 0 or scores[chunk.chunk_id] <= 0:
+            break
+        chosen.append(_excerpt(paths, chunk, scores[chunk.chunk_id]))
+    return chosen
+
+
 def expand_lesson_brief(
     manifest: CorpusManifest,
     brief: LessonBrief,
@@ -364,6 +383,7 @@ def place_label(place: Sequence[str], *, chinese: bool = False) -> str:
 def render_lesson_brief(
     brief: LessonBrief,
     *,
+    chosen_gaps: Iterable[str] = (),
     unread_documents: Iterable[str] = (),
     more_unread: int = 0,
     searchable: bool = False,
@@ -371,12 +391,14 @@ def render_lesson_brief(
 ) -> str:
     """Render the brief for the tutor prompt.
 
-    ``unread_documents`` are files the program did not open, ``searchable``
-    says that the course has a knowledge base. They matter only while the
-    excerpts leave something out.
+    ``chosen_gaps`` name what could not be searched in the materials of the
+    course, ``unread_documents`` are files the program did not open, and
+    ``searchable`` says that the course has a knowledge base. They matter only
+    while the excerpts leave something out.
     """
+    gaps = [] if brief.coverage == "full" else list(chosen_gaps)
     unread = [] if brief.coverage == "full" else list(unread_documents)
-    elsewhere = bool(unread) or (searchable and brief.coverage != "full")
+    elsewhere = bool(gaps or unread) or (searchable and brief.coverage != "full")
     lines = [
         "[Lesson brief — the program selected this material for the current objective]",
         f"objective: {brief.objective_name or brief.objective_id}",
@@ -399,6 +421,12 @@ def render_lesson_brief(
         )
     if searchable and brief.coverage != "full":
         lines.append("This course has a knowledge base: search it with rag before you teach.")
+    if gaps:
+        lines.append(
+            "The program could not search all of these materials of the course. Look in them "
+            "with workspace_document_read before you say that they do not cover something.\n"
+            + "\n".join(f"- {gap}" for gap in gaps)
+        )
     if unread:
         lines.append(
             "These workspace files were not opened. If one of them is the textbook or handout "

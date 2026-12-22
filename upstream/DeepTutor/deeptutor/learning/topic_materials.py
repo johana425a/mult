@@ -46,6 +46,12 @@ MAX_CHAPTER_CHARS = 24_000
 MAX_BOOK_CHARS = 240_000
 MAX_NOTEBOOK_CHARS = 120_000
 MAX_TOTAL_CHARS = 600_000
+# The fourth textbook of a course is still a textbook: it gets a small part, not
+# the message that it cannot be read.
+MIN_FILE_CHARS = 16_000
+# Textbooks read to their end behind an earlier turn. They are only searched;
+# past this, the next ones come in parts again.
+MAX_LIBRARY_TOTAL_CHARS = 12_000_000
 # A book with hundreds of chapters would otherwise bury the manifest.
 MAX_CHAPTERS_PER_BOOK = 40
 # Per-row hint length. Long enough to choose a chapter, short enough that a
@@ -421,6 +427,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
     """
     result = TopicMaterials()
     budget = MAX_TOTAL_CHARS
+    library = MAX_LIBRARY_TOTAL_CHARS
     for source in sorted(sources, key=lambda item: getattr(item, "position", 0)):
         kind = getattr(getattr(source, "kind", None), "value", None) or str(
             getattr(source, "kind", "")
@@ -438,7 +445,12 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             from deeptutor.learning.workspace_sources import ground_workspace_source
 
             grounded = _run_sync(
-                ground_workspace_source(source, max_chars=min(MAX_BOOK_CHARS, budget), whole=True)
+                ground_workspace_source(
+                    source,
+                    max_chars=max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, budget)),
+                    whole=True,
+                    library=library > 0,
+                )
             )
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
@@ -461,7 +473,8 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
                     else metadata.get("read_error", "document could not be read"),
                 )
             )
-            budget -= len(text)
+            budget -= min(len(text), MAX_BOOK_CHARS)
+            library -= len(text)
             if not text:
                 result.warnings.append(f"{kind}:{source_id}")
             continue

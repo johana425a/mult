@@ -1002,16 +1002,22 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         except (TypeError, ValueError):
             offset = 0
 
-        def shown(text: str) -> tuple[str, dict[str, Any]]:
+        # Always the text this turn began with: offsets from an earlier call
+        # must stay true when a long book has been read to its end meanwhile.
+        text = str(full_text)
+
+        def shown(_text: str = "") -> tuple[str, dict[str, Any]]:
             if query and not offset:
                 return source_passages(text, query)
             return source_page(text, offset)
 
         if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
+            from deeptutor.learning.corpus_index import material_path
+            from deeptutor.learning.workspace_sources import without_unseen_notes
             from integration.native_formula_review import mastery_source_evidence, present_mastery_source
             try:
                 grounded, visuals = await mastery_source_evidence(
-                    kwargs['_mastery_path_id'], source_id, shown=shown
+                    kwargs['_mastery_path_id'], source_id, shown=shown, path=material_path(text)
                 )
             except Exception:
                 return ToolResult(content='The selected source images could not be verified. The original document is retained; do not reconstruct its formulas from memory.',
@@ -1024,7 +1030,9 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 except Exception:
                     preview_note = ('\nOriginal source preview is unavailable. The original file is retained; '
                                     'do not present a raw relative path as a clickable link.')
-            content, details = shown(grounded.excerpt)
+            content, details = shown()
+            if visuals.manifest and not visuals.unseen:
+                content = without_unseen_notes(content)
             if visuals.unseen:
                 preview_note += '\n' + visuals.unseen_note()
             return ToolResult(content=content + preview_note,
@@ -1035,7 +1043,7 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 sources=[{'type': 'workspace_file', **entry} for entry in visuals.manifest]
                     + [{'type': 'workspace_item', **entry} for entry in workspace_items],
                 model_message={'role': 'user', 'content': visuals.content} if visuals.manifest else None)
-        content, details = shown(str(full_text))
+        content, details = shown()
         return ToolResult(content=content, metadata={"source_id": source_id, **details})
 
 

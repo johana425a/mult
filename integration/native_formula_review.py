@@ -228,28 +228,31 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
     return expected if source_index.get(expected) else None
 
 
-async def mastery_source_evidence(path_id, source_id, *, shown=None):
+async def mastery_source_evidence(path_id, source_id, *, shown=None, path=''):
     """Resolve a source id from this topic; callers cannot supply paths/bytes.
 
     ``shown`` turns the text of the document into the part that the tutor gets.
-    Only the pictures of that part are fetched.
+    Only the pictures of that part are fetched. ``path`` names the file that the
+    text of this turn came from: it is tried first, and it proves nothing.
     """
     from deeptutor.learning.storage import LearningStore
     from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
-    from deeptutor.learning.workspace_sources import ground_workspace_source, unit_header, validate_workspace_source
+    from deeptutor.learning.workspace_sources import (
+        ground_workspace_source, units_in, validate_workspace_source)
     from deeptutor.learning.workspace_visuals import collect_workspace_visuals
 
     topic = LearningStore().get_topic(path_id)
     if topic is None:
         raise ValueError('The selected learning topic is no longer available')
-    for source in topic.sources:
+    for source in sorted(topic.sources, key=lambda row: (row.metadata or {}).get('path') != path):
         if source.kind.value != 'workspace_file':
             continue
         # The picker stores a workspace path before it has read the document.
         # The manifest derives its wf-id from the grounded file hash, so use
         # that same validated snapshot here rather than hashing a missing hash.
         validate_workspace_source(source)
-        grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True)
+        grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True,
+                                                 library=True)
         if not grounded.available:
             continue
         identity = validate_workspace_source(grounded)
@@ -259,7 +262,6 @@ async def mastery_source_evidence(path_id, source_id, *, shown=None):
             continue
         part = shown(grounded.excerpt)[0] if shown else grounded.excerpt
         near = grounded.model_copy(deep=True)
-        near.metadata['units'] = [unit for unit in grounded.metadata.get('units') or []
-                                  if unit_header(unit) in part]
+        near.metadata['units'] = units_in(part, grounded.metadata.get('units') or [])
         return grounded, await collect_workspace_visuals([near])
     raise ValueError('This source is not attached to the active learning topic')

@@ -47,6 +47,7 @@ _MAX_FILE_BYTES = 20 * 1024 * 1024
 #: The line the document reader puts above each page, slide or range of lines.
 _UNIT_RE = re.compile(r"^\[locator=(\{.*?\}); extraction=[^\]]*\]$")
 _MATERIAL_PATH_RE = re.compile(r"^\[Workspace document: (.+?); sha256=")
+_MATERIAL_PART_RE = re.compile(r"^\[Workspace document: .+?; sha256=[^;\]]*; partial excerpt")
 
 
 @dataclass(frozen=True)
@@ -439,6 +440,23 @@ def material_path(text: str) -> str:
     """The workspace file a chosen material was read from, or ``""``."""
     match = _MATERIAL_PATH_RE.match(text)
     return match.group(1) if match else ""
+
+
+def material_gap(text: str) -> str:
+    """What the text of a chosen material leaves out, or ``""`` when it is whole."""
+    if not _MATERIAL_PATH_RE.match(text):
+        return ""
+    silent, said_something = 0, True
+    for line in text.splitlines():
+        if _UNIT_RE.match(line):
+            silent += not said_something
+            said_something = False
+        elif line.strip():
+            said_something = True
+    silent += not said_something
+    if silent:
+        return f"{silent} page(s) or picture(s) without text"
+    return "only parts of it have been read so far" if _MATERIAL_PART_RE.match(text) else ""
 
 
 def build_materials_manifest(

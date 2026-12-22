@@ -19,6 +19,7 @@ from deeptutor.learning.corpus_index import (
     CorpusManifest,
     build_corpus_manifest,
     build_materials_manifest,
+    material_gap,
     material_path,
     units_of,
     unread_first,
@@ -87,6 +88,9 @@ async def prepare_brief(
     # Reading and ranking a library takes long enough to stop other turns.
     brief, workspace = await asyncio.to_thread(_look_up, materials, names, root, objective)
     chosen = {material_path(text) for text in materials.values()}
+    gaps = [
+        f"{material_path(text)} ({gap})" for text in materials.values() if (gap := material_gap(text))
+    ]
     unread = [path for path in workspace.unread if path not in chosen] if workspace else []
     named = unread_first(
         unread, [*tokens_of(objective_name), *tokens_of(module_name)], limit=_MAX_UNREAD_NAMES
@@ -96,6 +100,7 @@ async def prepare_brief(
     )
     return brief, render_lesson_brief(
         brief,
+        chosen_gaps=gaps[:_MAX_UNREAD_NAMES],
         unread_documents=named,
         more_unread=len(unread) - len(named),
         searchable=bool(context.knowledge_bases),

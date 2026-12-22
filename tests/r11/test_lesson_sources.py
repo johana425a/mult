@@ -200,6 +200,21 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
         chosen = self.context({"wf-1": textbook({1: ENZYME}, "课本.pdf")})
         self.assertNotIn("- 课本.pdf", (await self.brief(chosen))[1])
 
+    async def test_a_chosen_book_that_was_not_all_searched_is_named(self):
+        whole = textbook({1: ENZYME})
+        for text, gap in (
+            (
+                whole.replace("read excerpt", "partial excerpt; not the entire document"),
+                "only parts of it have been read so far",
+            ),
+            (textbook({1: ENZYME, 2: "", 3: ""}), "2 page(s) or picture(s) without text"),
+        ):
+            _, shown = await self.brief(self.context({"wf-1": text}))
+            self.assertIn(f"- 生物化学.pdf ({gap})", shown)
+            self.assertNotIn("NO TEXTBOOK EVIDENCE", shown)
+        _, shown = await self.brief(self.context({"wf-1": whole}))
+        self.assertIn("NO TEXTBOOK EVIDENCE", shown)
+
     async def test_a_knowledge_base_is_to_be_searched_first(self):
         _, text = await self.brief(self.context(rag=["生化"]))
         self.assertIn("search it with rag", text)
@@ -298,6 +313,30 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIs(result, dispatch)
         self.assertEqual(seen, [(context, dispatch)])
+
+
+class OtherActionsInACourse(unittest.TestCase):
+    """A quiz, a report or a drawing started from the title page of the textbook."""
+
+    def excerpts(self, request, objective=""):
+        from deeptutor.services.session._turn_runtime_shared import _course_excerpts
+
+        pages = {n: f"目录第 {n} 页 绪论 前言 " + "……" * 300 for n in range(1, 20)}
+        index = {"wf-1": textbook({**pages, 212: CHOLESTEROL, 330: ENZYME})}
+        return _course_excerpts("", index, request, objective)
+
+    def test_the_request_decides_which_passages_are_given(self):
+        first = self.excerpts("帮我出 5 道关于米氏常数的选择题", "胆固醇对膜流动性的作用")[0]
+        self.assertIn("生物化学.pdf, page 330", first)
+
+    def test_a_request_without_a_subject_is_about_the_current_objective(self):
+        self.assertIn("page 212", self.excerpts("再来五题", "胆固醇对膜流动性的作用")[0])
+
+    def test_nothing_found_still_shows_how_the_material_begins(self):
+        self.assertIn("目录第 1 页", self.excerpts("hello")[0])
+
+    def test_the_excerpts_keep_their_limit(self):
+        self.assertLessEqual(sum(map(len, self.excerpts("绪论 前言"))), 12_600)
 
 
 class TheCard(MasteryCase):
