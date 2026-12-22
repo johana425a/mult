@@ -63,6 +63,7 @@ import {
   MASTERY_OPENING_SCOPE,
   type MasteryMode,
 } from "@/lib/mastery-mode";
+import { stepLabel } from "@/lib/mastery-step";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 
@@ -165,7 +166,10 @@ function currentWaypoint(topic: MasteryTopic, fallback: string, t: Translate) {
   if (topic.control?.objective_name) {
     return {
       id: topic.control.objective_id,
-      name: topic.control.objective_name,
+      // The entry check belongs to no objective; the server names it in Chinese.
+      name: topic.control.state_id === "diagnostic"
+        ? t("mastery.step.entry_check")
+        : topic.control.objective_name,
     };
   }
   for (const region of topic.map.modules) {
@@ -787,14 +791,16 @@ export function MasteryStudy({
           </span>
           {waypoint.name ? (
             <span className="hidden min-w-0 truncate text-[12.5px] text-[var(--muted-foreground)] sm:inline">
-              {topic.control?.intent ? `${topic.control.intent} · ` : ""}
-              {waypoint.name}
-              {topic.control?.estimated_minutes
-                ? ` · ${topic.control.estimated_minutes} 分钟`
-                : ""}
-              {topic.control?.summary?.due_count
-                ? ` · 剩余 ${topic.control.summary.due_count} 项`
-                : ""}
+              {[
+                stepLabel(topic.control?.state_id, t),
+                waypoint.name,
+                topic.control?.estimated_minutes
+                  ? t("mastery.step.minutes", { minutes: topic.control.estimated_minutes })
+                  : "",
+                topic.control?.summary?.due_count
+                  ? t("mastery.step.left", { left: topic.control.summary.due_count })
+                  : "",
+              ].filter(Boolean).join(" · ")}
             </span>
           ) : null}
         </div>
