@@ -1,10 +1,14 @@
 """A failed connection test names its cause, so the page can say what to check."""
 
+import asyncio
+import time
 import unittest
+from unittest.mock import patch
 
 import httpx
 import openai
 
+from deeptutor.services.config import test_runner
 from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, _failure_code
 
 
@@ -43,6 +47,22 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertEqual("failed", last["type"])
         self.assertEqual("account_sign_in_required", last["code"])
         self.assertIn("Incorrect API key", last["message"])
+
+    def test_a_provider_that_never_answers_ends_the_test(self):
+        """With the retries of background work this took many minutes."""
+        limits = {}
+
+        async def silent(_config, **kwargs):
+            limits.update(kwargs)
+            await asyncio.Event().wait()
+
+        started = time.monotonic()
+        with patch.object(test_runner, "_TEST_DEADLINE_SECONDS", 0.05):
+            with self.assertRaises(TimeoutError) as raised:
+                asyncio.run(test_runner._answer_soon(silent, object(), prompt="Reply with OK."))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertLessEqual(limits["max_retries"], 1)
+        self.assertEqual("model_connection_failed", _failure_code(raised.exception))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import json
 import threading
@@ -41,6 +42,20 @@ def _coerce_float(value: Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+#: Somebody waits for the result of a test. The defaults of a model call are
+#: made for work in the background: eight repeats, which take many minutes when
+#: the address is wrong. A local model may need its time to load, though.
+_TEST_RETRIES = 1
+_TEST_DEADLINE_SECONDS = 120.0
+
+
+async def _answer_soon(complete: Callable[..., Awaitable[str]], config: Any, **kwargs: Any) -> str:
+    return await asyncio.wait_for(
+        complete(config, max_retries=_TEST_RETRIES, retry_delay=1.0, **kwargs),
+        timeout=_TEST_DEADLINE_SECONDS,
+    )
 
 
 def _failure_code(exc: Exception) -> str:
@@ -279,7 +294,8 @@ class ConfigTestRunner:
         run.emit("info", f"Token options: {json.dumps(token_kwargs)}")
         if llm_config.reasoning_effort:
             run.emit("info", f"Reasoning effort: {llm_config.reasoning_effort}")
-        response = await complete_with_config(
+        response = await _answer_soon(
+            complete_with_config,
             llm_config,
             prompt="Reply with OK.",
             system_prompt="This is a connection test. Respond briefly.",
@@ -347,7 +363,8 @@ class ConfigTestRunner:
         # points): short prompt, tiny token budget, no context-window probe.
         run.emit("info", "Generating a title-style probe response (short, bounded).")
         token_kwargs: dict[str, Any] = get_token_limit_kwargs(llm_config.model, max_tokens=80)
-        response = await complete_with_config(
+        response = await _answer_soon(
+            complete_with_config,
             llm_config,
             prompt=(
                 "Write a title of at most four words for a conversation about: "
