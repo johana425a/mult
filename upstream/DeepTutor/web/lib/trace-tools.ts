@@ -185,6 +185,7 @@ export const TOOL_VERBS: Record<string, string> = {
   glob: "Finding files",
   grep: "Searching files",
   pwsh: "Running command",
+  calculate: "Calculating",
   present: "Handing over files",
   catalog_workspace: "Listing files",
   workspace_list: "Listing files",
@@ -259,6 +260,10 @@ export function describeKnownTool(
       ? t(TOOL_VERBS[toolName])
       : null;
   if (!verb) return null;
+  if (toolName === "calculate" && Array.isArray(args?.steps)) {
+    // The last step is what the tutor wanted to know.
+    return { verb, chip: clipLabel(String(args.steps.at(-1) ?? "").trim(), 48) || null, mono: true };
+  }
   // A pattern says more than the folder it was searched in, so order matters.
   for (const key of ["pattern", "command", "query", "file_path", "path"]) {
     const value = args?.[key];

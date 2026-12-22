@@ -542,6 +542,19 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             return DONE
         await self.run_fixture(execute)
 
+    async def test_attached_knowledge_bases_are_searched_and_not_looked_for_on_disk(self):
+        seen = []
+        async def execute(**kwargs):
+            seen.append(kwargs['interaction']['runtime_context'])
+            return DONE
+        await self.run_fixture(execute)
+        self.pipeline._kb_system_note.return_value = ''
+        await self.run_fixture(execute)
+        attached, none = seen
+        self.assertIn('KB note', attached)
+        self.assertRegex(attached, r'invoke_surface_tool with name rag.*exec, glob, grep and read do not find them')
+        self.assertNotIn('knowledge_base', none)
+
     async def test_full_oversized_context_available_in_pages(self):
         self.context.source_manifest = 'abc' * 12000
         async def execute(**kwargs):

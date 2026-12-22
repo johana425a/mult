@@ -26,6 +26,7 @@ flowchart TD
 | 公式 Harness の実行ループとツールの登録 | [`integration/harness/host.mjs`](../integration/harness/host.mjs)、[`workspaces.mjs`](../integration/harness/workspaces.mjs) |
 | タスクの状態遷移とエラー情報の構造化 | [`execution_tasks.mjs`](../integration/harness/execution_tasks.mjs)、[`execution_errors.mjs`](../integration/harness/execution_errors.mjs) |
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
+| 許可のいらない計算 | [`calculator.mjs`](../integration/harness/calculator.mjs) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
@@ -196,3 +197,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0085 | [名前とタイトルの数式は普通の文字で書く](adr-0085-plain-names.md) |
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
+| 0088 | [計算と知識ベースの検索に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |

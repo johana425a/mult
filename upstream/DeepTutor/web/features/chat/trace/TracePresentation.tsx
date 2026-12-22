@@ -707,9 +707,12 @@ function ToolExchangeDetail({
   rows.push(...entries);
   if (fallback) rows.push({ key: "args", value: fallback, mono: true });
   if (resultText) {
+    // The lines of a calculation are no Markdown: a*b*c would lose its signs.
+    const plain = toolName === "calculate";
     rows.push({
       key: "result",
-      value: <MarkdownRenderer content={resultText} variant="trace" />,
+      value: plain ? resultText : <MarkdownRenderer content={resultText} variant="trace" />,
+      mono: plain,
     });
   }
 

@@ -20,6 +20,8 @@ RUNTIME_SOURCE_FILES += ("permission_policy.mjs",)
 RUNTIME_SOURCE_FILES += ("step_retry.mjs", "compaction.mjs")
 # ADR-0025: the single owner of the Host's JSON state files.
 RUNTIME_SOURCE_FILES += ("state_files.mjs",)
+# ADR-0088: arithmetic without a permission, imported by surface_tools.mjs.
+RUNTIME_SOURCE_FILES += ("calculator.mjs",)
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)

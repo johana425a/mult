@@ -1861,6 +1861,7 @@
   "The turn was interrupted.": "本轮执行中断了。",
   "Running command": "运行命令",
   "Running code": "运行代码",
+  "Calculating": "计算",
   "Searching knowledge": "检索知识库",
   "Listing knowledge base files": "查看知识库文件清单",
   "Searching the web": "联网搜索",

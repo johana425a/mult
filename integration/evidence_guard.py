@@ -92,6 +92,8 @@ def evidence_of(tool_name, result='') -> frozenset:
         did |= {ANY, MATERIAL}
     elif name in _WEB_TOOLS:
         did |= {ANY, WEB}
+    elif name == 'calculate':
+        did.add(RAN)  # "I worked it out with a calculator": it opened no source
     else:
         did |= {ANY, MATERIAL, WEB, RAN, WROTE, MADE, SHOWN}
     return frozenset(did)

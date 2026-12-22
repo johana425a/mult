@@ -44,7 +44,7 @@ export function ActivityDetailGrid({
           <dd
             className={`min-w-0 break-words ${
               mono
-                ? "font-mono text-[11px] not-italic leading-[1.55] text-[var(--muted-foreground)]/85"
+                ? "whitespace-pre-wrap font-mono text-[11px] not-italic leading-[1.55] text-[var(--muted-foreground)]/85"
                 : "leading-[1.6]"
             }`}
           >
@@ -86,9 +86,11 @@ export function argumentRows(args: unknown): DetailRow[] {
           ? value
           : value == null
             ? String(value)
-            : typeof value === "object"
-              ? JSON.stringify(value)
-              : String(value),
+            : Array.isArray(value) && value.length && value.every((item) => typeof item === "string")
+              ? value.join("\n")
+              : typeof value === "object"
+                ? JSON.stringify(value)
+                : String(value),
       mono: true,
     }));
 }
