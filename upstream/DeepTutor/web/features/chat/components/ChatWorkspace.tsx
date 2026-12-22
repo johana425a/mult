@@ -317,7 +317,8 @@ export default function ChatWorkspace() {
     setCourseId,
   } = useChatStateAdapter();
 
-  const entrySessionId = useRef(state.sessionId);
+  // What was open before this page; its own conversation is another one.
+  const [entrySessionId] = useState(state.sessionId);
   const [replyLanguageSavingKey, setReplyLanguageSavingKey] = useState<string | null>(null);
   const replyLanguageSaveRef = useRef<{ key: string; pending: Promise<void> } | null>(null);
   const handleReplyLanguageChange = useCallback((value: string) => {
@@ -1217,13 +1218,13 @@ export default function ChatWorkspace() {
     if (
       state.sessionId &&
       !sessionIdParam &&
-      state.sessionId !== entrySessionId.current
+      state.sessionId !== entrySessionId
     ) {
       router.replace(scopedUrl(`/chat/${encodeURIComponent(state.sessionId)}`, state.workspaceId || ""), {
         scroll: false,
       });
     }
-  }, [state.sessionId, state.workspaceId, sessionIdParam, router]);
+  }, [entrySessionId, state.sessionId, state.workspaceId, sessionIdParam, router]);
 
   useEffect(() => {
     setActiveSessionId(state.sessionId || sessionIdParam || null);
@@ -2837,6 +2838,9 @@ export default function ChatWorkspace() {
                 onToggleKB={handleToggleKB}
                 onSelectLLM={setLLMSelection}
                 taskSessionId={state.sessionId}
+                conversationId={
+                  sessionIdParam || (state.sessionId !== entrySessionId ? state.sessionId : null)
+                }
                 draftTaskIds={draftTaskIds}
                 onDraftTaskIdsChange={ids => setDraftTaskSelections(value => ({ ...value, [state.sessionKey]: ids }))}
                 onTasksLinked={ensureActivityPanelOpen}

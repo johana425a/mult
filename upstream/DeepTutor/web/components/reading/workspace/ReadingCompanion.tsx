@@ -520,6 +520,7 @@ export function ReadingCompanion({
             setReadingViewport({ selection: "" });
           }}
           linkedSessionIds={linkedSessionIds}
+          conversationId={submissionBlocked ? null : state.sessionId}
           prefillInputRef={prefillInputRef}
         />
       </div>

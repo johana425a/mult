@@ -1,18 +1,20 @@
 import { useRef } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageSquare } from "lucide-react";
 
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
 import { sessionSubmissionBlocked } from "@/lib/session-load";
+import { heldDrafts } from "@/lib/workspace-drafts";
 
 const drafts = vi.hoisted(() => ({
-  read: vi.fn<() => Promise<unknown>>(),
-  save: vi.fn<() => Promise<void>>(),
+  read: vi.fn<(workspaceId?: string, pathname?: string) => Promise<unknown>>(),
+  save: vi.fn<(draft: unknown, workspaceId?: string, pathname?: string) => Promise<void>>(),
 }));
 
-vi.mock("@/lib/workspace-drafts", () => ({
+vi.mock("@/lib/workspace-drafts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/workspace-drafts")>()),
   readWorkspaceDraft: drafts.read,
   saveWorkspaceDraft: drafts.save,
 }));
@@ -35,6 +37,7 @@ const activeCap: CapabilityDef = {
 beforeEach(() => {
   drafts.read.mockReset();
   drafts.save.mockReset();
+  heldDrafts.clear();
 });
 
 type HarnessProps = {
@@ -44,11 +47,12 @@ type HarnessProps = {
   streaming?: boolean;
   waiting?: boolean;
   capabilities?: CapabilityDef[];
+  conversationId?: string | null;
 };
 
 function Harness({
   onSend = () => {}, onStop = () => {}, submissionBlocked = false, streaming = false, waiting = false,
-  capabilities,
+  capabilities, conversationId,
 }: HarnessProps) {
   const composerRef = useRef<HTMLDivElement>(null);
   const capMenuRef = useRef<HTMLDivElement>(null);
@@ -119,6 +123,7 @@ function Harness({
       onAddFiles={() => {}}
       onSelectCapability={() => {}}
       onCancelStreaming={onStop}
+      conversationId={conversationId}
     />
   );
 }
@@ -161,10 +166,11 @@ it("saves newly typed text merged with the stored draft when switching after a f
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
   expect(drafts.save).toHaveBeenCalledTimes(1);
-  expect(drafts.save).toHaveBeenCalledWith({
-    text: "stored draft\ntyped after failure",
-    attachments: [],
-  });
+  expect(drafts.save).toHaveBeenCalledWith(
+    { text: "stored draft\ntyped after failure", attachments: [] },
+    "",
+    "/",
+  );
 });
 
 it("keeps typed text on a retried switch after the first merge save failed", async () => {
@@ -186,10 +192,11 @@ it("keeps typed text on a retried switch after the first merge save failed", asy
   pending = switchWorkspace();
   await expect(Promise.all(pending)).resolves.toBeDefined();
   expect(drafts.save).toHaveBeenCalledTimes(2);
-  expect(drafts.save).toHaveBeenLastCalledWith({
-    text: "typed after failure",
-    attachments: [],
-  });
+  expect(drafts.save).toHaveBeenLastCalledWith(
+    { text: "typed after failure", attachments: [] },
+    "",
+    "/",
+  );
 });
 
 it("keeps typed text when the stored draft has attachments but no text", async () => {
@@ -210,10 +217,11 @@ it("keeps typed text when the stored draft has attachments but no text", async (
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
   expect(drafts.save).toHaveBeenCalledTimes(1);
-  expect(drafts.save).toHaveBeenCalledWith({
-    text: "typed after failure",
-    attachments: storedAttachments,
-  });
+  expect(drafts.save).toHaveBeenCalledWith(
+    { text: "typed after failure", attachments: storedAttachments },
+    "",
+    "/",
+  );
 });
 
 it("rejects the switch when a re-read of the stored draft still fails after new input", async () => {
@@ -286,10 +294,11 @@ it("still saves the composer content on workspace switch after a successful rest
   const pending = switchWorkspace();
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
-  expect(drafts.save).toHaveBeenCalledWith({
-    text: "saved on switch",
-    attachments: [],
-  });
+  expect(drafts.save).toHaveBeenCalledWith(
+    { text: "saved on switch", attachments: [] },
+    "",
+    "/",
+  );
 });
 
 it("lets a turn that waits for an answer be answered with Enter, or stopped", async () => {
@@ -322,4 +331,104 @@ it("keeps the further capabilities open for a learner who clicks to see them", (
   expect(more.getAttribute("aria-expanded")).toBe("true");
   fireEvent.mouseLeave(more.parentElement!);
   expect(more.getAttribute("aria-expanded")).toBe("false");
+});
+
+describe("the unsent message of a conversation", () => {
+  const stored = new Map<string, { text: string }>();
+  const box = () => screen.getByRole("textbox");
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  const opened = async (conversationId: string | null, onSend?: (content: string) => void) => {
+    const view = render(<Harness conversationId={conversationId} onSend={onSend} />);
+    await act(async () => {});
+    return view;
+  };
+  const written = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    stored.clear();
+    drafts.read.mockImplementation(async (workspaceId, pathname) =>
+      stored.get(`${workspaceId}${pathname}`),
+    );
+    drafts.save.mockImplementation(async (draft, workspaceId, pathname) => {
+      stored.set(`${workspaceId}${pathname}`, draft as { text: string });
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("survives the page that the first message replaces, cursor included", async () => {
+    // `/chat` becomes `/chat/<id>` while the learner types the next message.
+    const first = await opened(null);
+    act(() => box().focus());
+    type("next quest");
+    first.rerender(<Harness conversationId="c1" />);
+    await act(async () => {});
+    type("next questi");
+    first.unmount();
+    render(<Harness conversationId="c1" />);
+    // At once: the next key must find both the text and the cursor.
+    expect(box()).toHaveValue("next questi");
+    expect(box()).toHaveFocus();
+    await written();
+    expect(box()).toHaveValue("next questi");
+    expect(stored.get("/")?.text).toBe("");
+  });
+
+  it("keeps the cursor when nothing was typed yet", async () => {
+    const first = await opened("c1");
+    act(() => box().focus());
+    first.unmount();
+    render(<Harness conversationId="c1" />);
+    expect(box()).toHaveFocus();
+  });
+
+  it("is there again after a look at another conversation, and only there", async () => {
+    const one = await opened("c1");
+    type("half a sentence");
+    one.unmount();
+    const other = await opened("c2");
+    expect(box()).toHaveValue("");
+    other.unmount();
+    await opened("c1");
+    expect(box()).toHaveValue("half a sentence");
+  });
+
+  it("is there again after a reload", async () => {
+    const one = await opened("c1");
+    type("half a sentence");
+    await written();
+    one.unmount();
+    heldDrafts.clear();
+    await opened("c1");
+    expect(box()).toHaveValue("half a sentence");
+  });
+
+  it("does not come back once it was sent", async () => {
+    const onSend = vi.fn();
+    const one = await opened("c1", onSend);
+    type("a whole sentence");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("a whole sentence");
+    await written();
+    one.unmount();
+    const again = await opened("c1");
+    expect(box()).toHaveValue("");
+    again.unmount();
+    heldDrafts.clear();
+    await opened("c1");
+    expect(box()).toHaveValue("");
+  });
+
+  it("loses neither text when the learner leaves before the stored one arrived", async () => {
+    stored.set("/conversation/c1", { text: "older", attachments: [] } as never);
+    let answer!: (value: unknown) => void;
+    drafts.read.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const one = render(<Harness conversationId="c1" />);
+    type("newer");
+    one.unmount();
+    answer(stored.get("/conversation/c1"));
+    await written();
+    await opened("c1");
+    expect(box()).toHaveValue("older\nnewer");
+  });
 });

@@ -185,6 +185,7 @@ function FollowupChatComposerImpl({ context }: FollowupChatComposerProps) {
       onSubmit={handleSubmit}
       onCancelStreaming={handleCancelStreaming}
       prefillInputRef={prefillInputRef}
+      conversationId={`side:${context.questionKey}`}
       inputPlaceholder={t(followupHint(context))}
     />
   );

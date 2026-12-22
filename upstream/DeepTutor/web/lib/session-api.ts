@@ -451,6 +451,9 @@ export async function deleteSession(sessionId: string, workspaceId?: string): Pr
     method: "DELETE",
   });
   await expectJson<{ deleted: boolean }>(response);
+  void import("@/lib/workspace-drafts")
+    .then((drafts) => drafts.forgetConversationDraft(sessionId))
+    .catch(() => {});
   invalidateClientCache("sessions:");
   notifySessionsChanged();
 }

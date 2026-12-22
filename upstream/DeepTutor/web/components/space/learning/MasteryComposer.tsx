@@ -45,6 +45,7 @@ export function MasteryComposer({
   placeholder,
   askHint,
   disabled,
+  conversationId,
   prefillInputRef,
 }: {
   placeholder: string;
@@ -52,6 +53,8 @@ export function MasteryComposer({
   askHint?: string;
   /** The session is still opening — nothing can be sent yet. */
   disabled?: boolean;
+  /** The conversation this page shows, once it is known. */
+  conversationId?: string | null;
   /** Lets the screen drop a handed-off opening line into the textarea. */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
 }) {
@@ -175,6 +178,7 @@ export function MasteryComposer({
       inputPlaceholder={askHint || placeholder}
       inputPlaceholderCompletion={askHint}
       prefillInputRef={replyInputRef}
+      conversationId={conversationId}
       // A tutoring transcript fills a window faster than a chat one — a topic's
       // materials, the map, and the whole history of questions all ride along —
       // so the reading belongs here at least as much as on the chat page.

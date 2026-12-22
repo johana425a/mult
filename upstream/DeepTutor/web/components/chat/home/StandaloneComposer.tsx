@@ -217,6 +217,8 @@ interface StandaloneComposerProps {
   agentsAvailable?: boolean;
   /** Receives a function that drops text into the textarea (ask_user chips). */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
+  /** The conversation that keeps the unsent message; without one, the page does. */
+  conversationId?: string | null;
   /**
    * How full the model's context window was at the end of the last measured
    * turn. Omitted, the chip does not render — which is also what happens on a
@@ -251,6 +253,7 @@ function StandaloneComposerImpl({
   onResourceSelectionChange,
   agentsAvailable = false,
   prefillInputRef,
+  conversationId,
   contextBudget = null,
 }: StandaloneComposerProps) {
   const { t } = useTranslation();
@@ -935,6 +938,7 @@ function StandaloneComposerImpl({
         showCapabilityChip={showCapabilityChip}
         onCancelStreaming={onCancelStreaming}
         prefillInputRef={prefillInputRef}
+        conversationId={conversationId}
         inputPlaceholder={inputPlaceholder}
         inputPlaceholderCompletion={inputPlaceholderCompletion}
         inputHeader={<><WorkspaceSourceStatus workspaceId={workspaceId} compact />{inputHeader}</>}

@@ -41,6 +41,7 @@ export function ReadingComposer({
   onSent,
   onRemoveSelection,
   linkedSessionIds,
+  conversationId,
   prefillInputRef,
 }: {
   submissionBlocked: boolean;
@@ -54,6 +55,8 @@ export function ReadingComposer({
   onRemoveSelection: () => void;
   /** Reading-specific "reference these other reading conversations" links. */
   linkedSessionIds: string[];
+  /** The conversation this page shows, once it is known. */
+  conversationId?: string | null;
   /** Lets the reader pane drop a quoted selection's focus into the box. */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
 }) {
@@ -193,6 +196,7 @@ export function ReadingComposer({
         ) : null
       }
       prefillInputRef={replyInputRef}
+      conversationId={conversationId}
     />
   );
 }

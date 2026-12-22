@@ -11,11 +11,6 @@ import {
   type RefObject,
 } from "react";
 import {
-  saveWorkspaceDraft,
-  readWorkspaceDraft,
-  type WorkspaceDraft,
-} from "@/lib/workspace-drafts";
-import {
   ArrowUp,
   BookMarked,
   BookOpen,
@@ -70,6 +65,7 @@ import ComposerResources, {
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import { AccessLevelControl } from "@/components/education/AccessLevelControl";
+import { useComposerDraft } from "@/hooks/useComposerDraft";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -292,6 +288,7 @@ export default memo(function ChatComposer({
   onSelectCapability,
   onCancelStreaming,
   prefillInputRef,
+  conversationId,
   inputPlaceholder,
   inputPlaceholderCompletion,
   inputHeader,
@@ -439,6 +436,8 @@ export default memo(function ChatComposer({
    * without owning the composer's imperative handle directly.
    */
   prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
+  /** The conversation that keeps the unsent message; without one, the page does. */
+  conversationId?: string | null;
   /** Override the composer placeholder (e.g. quiz follow-up). */
   inputPlaceholder?: string;
   /** A line Tab accepts while the composer is empty. See ComposerInput. */
@@ -505,94 +504,13 @@ export default memo(function ChatComposer({
   const restoreFocusOnReturnRef = useRef(false);
   const inputHandleRef = useRef<ComposerInputHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const draftAttachmentsRef = useRef(attachments);
-  const addDraftFilesRef = useRef(onAddFiles);
-  useEffect(() => {
-    draftAttachmentsRef.current = attachments;
-  }, [attachments]);
-  useEffect(() => {
-    addDraftFilesRef.current = onAddFiles;
-  }, [onAddFiles]);
-  const restoredDraftRef = useRef(false);
-  const restoreFailedRef = useRef(false);
-  useEffect(() => {
-    let alive = true;
-    const restore = readWorkspaceDraft();
-    if (!restoredDraftRef.current) {
-      void restore
-        .then((draft) => {
-          if (!alive || restoredDraftRef.current) return;
-          restoredDraftRef.current = true;
-          if (!draft) return;
-          const current = inputHandleRef.current?.getValue() || "";
-          inputHandleRef.current?.setValue(
-            current ? `${draft.text}\n${current}` : draft.text,
-          );
-          const files = draft.attachments
-            .filter((item) => item.base64)
-            .map((item) => {
-              const bytes = Uint8Array.from(atob(item.base64!), (char) =>
-                char.charCodeAt(0),
-              );
-              return new File([bytes], item.filename, {
-                type: item.mimeType || "application/octet-stream",
-              });
-            });
-          if (files.length) addDraftFilesRef.current(files);
-        })
-        .catch((error) => {
-          if (!alive) return;
-          restoreFailedRef.current = true;
-          console.warn(
-            "[ChatComposer] workspace draft restore failed; keeping the stored draft untouched",
-            error,
-          );
-        });
-    }
-    const collectDraft = () => ({
-      text: inputHandleRef.current?.getValue() || "",
-      attachments: draftAttachmentsRef.current.map(
-        ({ filename, base64, mimeType }) => ({ filename, base64, mimeType }),
-      ),
-    });
-    // The stored draft never made it into the composer, so saving the composer
-    // as-is could clobber it. Skip when nothing new was typed; otherwise merge
-    // the new input on top of the stored draft. If even the re-read fails,
-    // reject the switch (as on main) instead of losing the new input.
-    let storedDraft: WorkspaceDraft | undefined | null = null;
-    const saveAfterFailedRestore = () => {
-      restoreFailedRef.current = true;
-      const draft = collectDraft();
-      if (!draft.text && !draft.attachments.length) return Promise.resolve();
-      const merge = (stored?: WorkspaceDraft) =>
-        saveWorkspaceDraft({
-          text: [stored?.text, draft.text].filter(Boolean).join("\n"),
-          attachments: [...(stored?.attachments ?? []), ...draft.attachments],
-        });
-      // Re-read only once per mount so a retried switch merges the original
-      // stored draft instead of re-appending the composer to itself.
-      if (storedDraft !== null) return merge(storedDraft);
-      return readWorkspaceDraft().then((stored) => {
-        storedDraft = stored ?? { text: "", attachments: [] };
-        return merge(stored);
-      });
-    };
-    const save = (event: Event) => {
-      (event as CustomEvent<Promise<void>[]>).detail.push(
-        restoreFailedRef.current
-          ? saveAfterFailedRestore()
-          : restore.then(
-              () => saveWorkspaceDraft(collectDraft()),
-              saveAfterFailedRestore,
-            ),
-      );
-    };
-    window.addEventListener("deeptutor:before-workspace-switch", save);
-    return () => {
-      alive = false;
-      window.removeEventListener("deeptutor:before-workspace-switch", save);
-    };
-  }, []);
+  const { draftChanged, draftSent } = useComposerDraft({
+    conversationId,
+    inputHandleRef,
+    textareaRef,
+    attachments,
+    onAddFiles,
+  });
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);
     if (!capMenuOpen) setMoreCapsOpen(false);
@@ -677,23 +595,22 @@ export default memo(function ChatComposer({
   const handleInputChange = useCallback((val: string) => {
     const next = !!val.trim();
     setHasContent((prev) => (prev === next ? prev : next));
-  }, []);
+    draftChanged();
+  }, [draftChanged]);
 
   const doSend = useCallback(
     (content: string) => {
       if (submissionBlocked) return;
       onSend(content);
-      if (!restoreFailedRef.current) {
-        void saveWorkspaceDraft({ text: "", attachments: [] }).catch(() => {});
-      }
       setHasContent(false);
       inputHandleRef.current?.clear();
+      draftSent();
       // Sending can move focus to the button or rerender the empty-state
       // composer into the conversation layout. Restore it after that update
       // so the user can keep typing, including after switching back to the tab.
       focusTextarea();
     },
-    [focusTextarea, onSend, submissionBlocked],
+    [draftSent, focusTextarea, onSend, submissionBlocked],
   );
 
   const { board: taskBoard } = useTaskBoard();
