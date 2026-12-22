@@ -24,9 +24,38 @@ namespace DeepSteamInstaller
 {
     internal static class Program
     {
-        internal const string Version = "2026.10.19-r11.6-settings";
+        internal const string Version = "2026.12.21-r11.7";
         internal const string InstallingMarker = ".deepsteam-installing";
         internal const string InstalledMarker = ".deepsteam-installed";
+
+        // Version recorded by the install markers in root ("DeepSteam <version>" on the
+        // first line), or null when root holds neither marker or cannot be read.
+        internal static string MarkerVersion(string root)
+        {
+            foreach (string name in new string[] { InstalledMarker, InstallingMarker })
+            {
+                try
+                {
+                    string path = Path.Combine(root, name);
+                    if (!File.Exists(path)) continue;
+                    string first = File.ReadAllText(path, Encoding.UTF8).Split(new char[] { '\r', '\n' })[0].Trim();
+                    return first.StartsWith("DeepSteam ", StringComparison.Ordinal) ? first.Substring(10).Trim() : "";
+                }
+                catch (IOException) { return ""; }
+                catch (UnauthorizedAccessException) { return ""; }
+                catch (ArgumentException) { return null; }
+                catch (NotSupportedException) { return null; }
+            }
+            return null;
+        }
+
+        // "2026.12.21-r11.7" -> "r11.7"; used to name a side-by-side folder.
+        internal static string ShortVersion(string version)
+        {
+            int dash = version.IndexOf('-');
+            string tail = dash >= 0 ? version.Substring(dash + 1) : version;
+            return Regex.Replace(tail, "[^A-Za-z0-9._-]", "");
+        }
 
         // The installed runtime can be updated independently of this launcher.
         // This is display-only; installer/uninstaller ownership stays pinned.
@@ -753,6 +782,24 @@ namespace DeepSteamInstaller
             return Path.Combine(localApplicationData, "Programs", "DeepSteam");
         }
 
+        // The default folder may already hold another DeepSteam version (or files left
+        // after an uninstall). Installing never overwrites it, so propose a sibling
+        // folder named after this version instead of offering to start the old one.
+        internal static string AvoidOtherInstall(string root, string version,
+            Func<string, string> markerVersion, Func<string, bool> occupied)
+        {
+            string marker = markerVersion(root);
+            if (marker == version || (marker == null && !occupied(root))) return root;
+            string baseName = root.TrimEnd('\\') + "-" + Program.ShortVersion(version);
+            for (int i = 1; i <= 9; i++)
+            {
+                string candidate = i == 1 ? baseName : baseName + "-" + i;
+                string found = markerVersion(candidate);
+                if (found == version || (found == null && !occupied(candidate))) return candidate;
+            }
+            return root;
+        }
+
         internal static bool IsInstalledLauncher(string executablePath)
         {
             return String.Equals(Path.GetFileName(executablePath), "DeepSteam.exe", StringComparison.OrdinalIgnoreCase);
@@ -1450,6 +1497,7 @@ namespace DeepSteamInstaller
         private readonly string startupAction;
         private volatile bool cancelled;
         private bool busy;
+        private string otherInstallNotice;
         private bool installing;
         private bool closeAfterCancel;
         private bool requestedLaunch;
@@ -1725,6 +1773,7 @@ namespace DeepSteamInstaller
                 ResumeAnimation();
                 UpdateButtons();
                 if (IsComplete(directory.Text)) { phaseLabel.Text = "已安装，可直接使用"; state.Text = "DeepSteam 已安装，打开软件即可继续学习。"; }
+                else if (otherInstallNotice != null) state.Text = otherInstallNotice;
                 if (startupAction == "--launch") BeginService(false);
                 else if (startupAction == "--stop") BeginService(true);
             };
@@ -1849,9 +1898,29 @@ namespace DeepSteamInstaller
             bool ownHasMarker = File.Exists(Path.Combine(ownDirectory, Program.InstalledMarker)) ||
                 File.Exists(Path.Combine(ownDirectory, Program.InstallingMarker));
             bool explicitOwnSelection = InstallLocation.UseOwnSelection(startupAction, ownHasMarker);
-            return InstallLocation.SelectDefault(ownDirectory, explicitOwnSelection,
+            string preferred = InstallLocation.SelectDefault(ownDirectory, explicitOwnSelection,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 !explicitOwnSelection && InstallLocation.PreferredDUsable());
+            if (explicitOwnSelection) return preferred;
+            string chosen = InstallLocation.AvoidOtherInstall(preferred, Program.Version, Program.MarkerVersion, Occupied);
+            if (!String.Equals(chosen, preferred, StringComparison.OrdinalIgnoreCase))
+            {
+                string other = Program.MarkerVersion(preferred);
+                otherInstallNotice = (String.IsNullOrEmpty(other)
+                    ? preferred + " 中已有其他文件，会保持不变。"
+                    : preferred + " 中已有 DeepSteam " + other + "，会保持不变，可以继续使用。") +
+                    "新版将安装到 " + chosen + "。";
+            }
+            return chosen;
+        }
+
+        private static bool Occupied(string root)
+        {
+            try { return Directory.Exists(root) && Directory.GetFileSystemEntries(root).Length > 0; }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
         }
 
         private void ChooseFolder()
@@ -1864,7 +1933,7 @@ namespace DeepSteamInstaller
                 if (picker.ShowDialog(this) == DialogResult.OK)
                 {
                     string selected = picker.SelectedPath;
-                    if (!String.Equals(Path.GetFileName(selected.TrimEnd('\\')), "DeepSteam", StringComparison.OrdinalIgnoreCase) &&
+                    if (!Path.GetFileName(selected.TrimEnd('\\')).StartsWith("DeepSteam", StringComparison.OrdinalIgnoreCase) &&
                         !File.Exists(Path.Combine(selected, Program.InstallingMarker)) && !File.Exists(Path.Combine(selected, Program.InstalledMarker)))
                         selected = Path.Combine(selected, "DeepSteam");
                     directory.Text = selected;
@@ -1883,7 +1952,8 @@ namespace DeepSteamInstaller
             ((SetupButton)install).Primary = !complete;
             ((SetupButton)start).Primary = complete;
             bool resumable = false;
-            try { resumable = !complete && File.Exists(Path.Combine(directory.Text, Program.InstallingMarker)); }
+            try { resumable = !complete && File.Exists(Path.Combine(directory.Text, Program.InstallingMarker)) &&
+                    !File.Exists(Path.Combine(directory.Text, Program.InstalledMarker)) && Program.MarkerVersion(directory.Text) == Program.Version; }
             catch (ArgumentException) { }
             catch (NotSupportedException) { }
             install.Text = resumable ? "继续安装" : "安装 DeepSteam";
@@ -1893,9 +1963,19 @@ namespace DeepSteamInstaller
 
         private static bool IsComplete(string root)
         {
-            try { return File.Exists(Path.Combine(root, Program.InstalledMarker)); }
+            // An installed launcher always owns its own folder, even after an in-place
+            // runtime update moved the marker to a newer version than the launcher.
+            // Any other folder counts as complete only for this installer's version.
+            try
+            {
+                if (!File.Exists(Path.Combine(root, Program.InstalledMarker))) return false;
+                string own = Path.GetDirectoryName(Application.ExecutablePath).TrimEnd('\\');
+                return String.Equals(Path.GetFullPath(root).TrimEnd('\\'), own, StringComparison.OrdinalIgnoreCase) ||
+                    Program.MarkerVersion(root) == Program.Version;
+            }
             catch (ArgumentException) { return false; }
             catch (NotSupportedException) { return false; }
+            catch (IOException) { return false; }
         }
 
         private string ValidatedRoot()
@@ -1914,8 +1994,11 @@ namespace DeepSteamInstaller
             try
             {
                 operationRoot = ValidatedRoot();
+                string existing = Program.MarkerVersion(operationRoot);
+                if (!String.IsNullOrEmpty(existing) && existing != Program.Version)
+                    throw new IOException("此文件夹中已有 DeepSteam " + existing + "，不会被覆盖。请为新版选择另一个文件夹。");
                 if (Directory.Exists(operationRoot) && Directory.GetFileSystemEntries(operationRoot).Length > 0 &&
-                    !File.Exists(Path.Combine(operationRoot, Program.InstallingMarker)))
+                    (!File.Exists(Path.Combine(operationRoot, Program.InstallingMarker)) || File.Exists(Path.Combine(operationRoot, Program.InstalledMarker))))
                     throw new IOException("此文件夹中已有文件，请选择新的 DeepSteam 专用文件夹；已有内容不会被覆盖。");
                 requestedLaunch = openAfter.Checked;
                 BeginOperation(true, "install");
@@ -2358,6 +2441,8 @@ namespace DeepSteamInstaller
                 context.Files.Add(new UninstallFile { Path = name, Hash = Sha(target), Bytes = new FileInfo(target).Length });
             }
             string linksPath = Path.Combine(root, "installer", "junctions.json");
+            if (File.Exists(linksPath) && !context.Files.Exists(delegate(UninstallFile item) { return String.Equals(item.Path, "installer/junctions.json", StringComparison.OrdinalIgnoreCase); }))
+                context.Files.Add(new UninstallFile { Path = "installer/junctions.json", Hash = Sha(linksPath), Bytes = new FileInfo(linksPath).Length });
             if (File.Exists(linksPath))
             {
                 object linksValue = Json(linksPath);
