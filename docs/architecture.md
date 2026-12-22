@@ -30,8 +30,12 @@ flowchart TD
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
 | 回答の根拠の検査と未確認の注記 | [`evidence_guard.py`](../integration/evidence_guard.py)、[`learner_record.py`](../integration/learner_record.py)（学習者の記録についての判定） |
+| 学習者の指示の抽出と照合 | [`learner_requirements.py`](../integration/learner_requirements.py) |
+| 会話をモデルの上限に収める要約 | [`compaction.mjs`](../integration/harness/compaction.mjs) |
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
+| サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
+| 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
 
 OpenMAIC は Pi 互換のイベントを受け渡します。この対話処理では Pi 独自のモデル実行ループを追加で起動しません。共通化の対象は対話中のエージェントの呼び出しです。講座の生成・編集・再生、資料の解析、音声処理、バックグラウンドサービスは各コンポーネントが担います。
@@ -75,6 +79,7 @@ flowchart LR
 | --- | --- |
 | 「今日」に表示する内容（読み取り専用） | [`today.py`](../upstream/DeepTutor/deeptutor/learning/today.py) |
 | 復習日の計算 | [`scheduler.py`](../upstream/DeepTutor/deeptutor/learning/scheduler.py) |
+| 習得済みかどうかの判定 | [`policy.py`](../upstream/DeepTutor/deeptutor/learning/policy.py) |
 | 問題ごとの復習状態 | [`storage.py`](../upstream/DeepTutor/deeptutor/services/practice/storage.py) |
 | 授業の最後の小テスト | [`lesson-check.ts`](../upstream/OpenMAIC/lib/deepsteam/lesson-check.ts) |
 | 授業の回答を学習記録に変える処理 | [`classroom_evidence.py`](../upstream/DeepTutor/deeptutor/learning/classroom_evidence.py) |
