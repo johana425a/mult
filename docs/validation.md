@@ -6,7 +6,7 @@
 
 ## r11.7 の公開後の `main`（2026 年 12 月 22 日）
 
-`main` の `e7c6b493` で実行した [`backend-tests`](https://github.com/johana425a/mult/actions/runs/50958685919) は、152 ファイル、1,397 件で失敗とエラーが 0、スキップが 7 件でした。インストーラーと同じ Python 実行環境を GitHub の Windows ランナーに用意し、模擬の提供元と一時データで実行しています。
+PR 17 までを含む `main` の `e7c6b493` で実行した [`backend-tests`](https://github.com/johana425a/mult/actions/runs/50958685919) は、152 ファイル、1,397 件で失敗とエラーが 0、スキップが 7 件でした。インストーラーと同じ Python 実行環境を GitHub の Windows ランナーに用意し、模擬の提供元と一時データで実行しています。
 
 次の結果は、各 PR に記録された統合前の確認です。`main` 全体をまとめて確認し直したものではありません。
 
@@ -18,6 +18,7 @@
 | 画面の読み込み量（[PR 16](https://github.com/johana425a/mult/pull/16)） | 予算を設けた全画面が合格。単体テスト 677 件と 902 件が合格 | 実際のブラウザー、Electron |
 | コード署名（[PR 13](https://github.com/johana425a/mult/pull/13)） | 使い捨ての証明書で署名したインストーラーの導入から削除まで合格 | 正式な証明書、SmartScreen の表示 |
 | 12 言語のインストーラー（[PR 17](https://github.com/johana425a/mult/pull/17)） | [`windows-installer`](https://github.com/johana425a/mult/actions/runs/50945426644) の全ジョブが合格 | 実機での目視確認 |
+| 旧版からの引き継ぎ（[PR 18](https://github.com/johana425a/mult/pull/18)） | [r11.6.8 からの移行ジョブ](https://github.com/johana425a/mult/actions/runs/50955846224)で 19 項目が合格し、旧版のファイルは変化なし。学習データは合成 | 実機の起動画面、Windows での自動再起動の経路、実際の学習者のデータ、r11.6.8 より古い版 |
 
 ## r11.7 のインストーラー（2026 年 12 月 21 日～22 日）
 
