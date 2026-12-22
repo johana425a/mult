@@ -1785,7 +1785,8 @@ interface ChatContextValue {
   /** Select an already-loaded session without fetching. Returns false when
    *  it isn't in memory, i.e. the caller must load it. */
   showCachedSession: (sessionId: string) => boolean;
-  /** Lazily fetch one persisted turn trace and retain its compact preview. */
+  /** Lazily fetch one persisted turn trace and retain its compact preview.
+   *  Rejects when the trace could not be read. */
   loadMessageTrace: (sessionId: string, messageId: number) => Promise<void>;
   /** Restore the compact preview when a full trace is collapsed. */
   releaseMessageTrace: (sessionId: string, messageId: number) => void;
@@ -3289,9 +3290,8 @@ export function ChatStateAdapterProvider({
           trace: metadata,
         });
       } catch (reason) {
-        if (!(reason instanceof DOMException && reason.name === "AbortError")) {
-          console.warn("Failed to load message trace", reason);
-        }
+        // The open record says so and offers to load it again.
+        if (!(reason instanceof DOMException && reason.name === "AbortError")) throw reason;
       } finally {
         if (traceRequestsRef.current.get(key) === controller) {
           traceRequestsRef.current.delete(key);

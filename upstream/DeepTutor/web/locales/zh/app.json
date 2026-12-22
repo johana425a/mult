@@ -208,6 +208,7 @@
   "Reset credentials": "重置凭据",
   "Loading learner details…": "正在加载学习者详情…",
   "Loading the full trace…": "正在载入完整推理轨迹…",
+  "The full trace could not be loaded.": "完整推理轨迹没能载入。",
   "Revoke access": "撤销访问",
   "Revoke guardian access": "撤销监护访问",
   "Guardian access revoked.": "监护访问已撤销。",

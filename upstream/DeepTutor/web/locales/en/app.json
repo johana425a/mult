@@ -213,6 +213,7 @@
   "Reset credentials": "Reset credentials",
   "Loading learner details…": "Loading learner details…",
   "Loading the full trace…": "Loading the full trace…",
+  "The full trace could not be loaded.": "The full trace could not be loaded.",
   "Revoke access": "Revoke access",
   "Revoke guardian access": "Revoke guardian access",
   "Guardian access revoked.": "Guardian access revoked.",

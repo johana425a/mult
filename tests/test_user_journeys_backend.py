@@ -324,7 +324,7 @@ class Journey:
             # full length: only expire_lease ends one, never a slow test machine.
             full_length = self.coordinator.lease_ttl_seconds
             self.coordinator.lease_ttl_seconds = 0.75
-            self.coordinator._expires_at = lambda: time.time() + full_length
+            self.coordinator._expires_at = lambda: self.coordinator._now() + full_length
         self.runtime = TurnRuntimeManager(
             store=self.store,
             coordinator=self.coordinator,
@@ -1461,6 +1461,65 @@ class RestartTests(JourneyCase):
         # however long that turn takes.
         self.app.coordinator.renew_turn = renew
         await self.assertNextSendWorks()
+
+    async def test_an_answer_goes_on_after_the_computer_slept(self):
+        """Nobody can renew a lease during sleep, so its length says nothing."""
+        from deeptutor.runtime.coordination import memory
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        clock = [1000.0]
+        self.enterContext(patch.object(memory, "time", NS(monotonic=lambda: clock[0])))
+        self.app = Journey(self.db, self.cap)
+        awake = asyncio.Event()
+
+        async def answer(context, bus):
+            await bus.content("睡前，", source="chat")
+            await awake.wait()
+            await bus.content("醒后。", source="chat")
+
+        self.cap.script(answer)
+        turn = await self.app.send("问题")
+        await self.streamed(turn["id"], "睡前，")
+        lease = self.app.runtime._executions[turn["id"]].lease
+        clock[0] += 8 * 3600
+        # The recovery pass may well run before the owner had time to renew.
+        self.assertEqual(0, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
+        self.assertIsNotNone(await self.app.coordinator.renew_turn(lease))
+        awake.set()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="睡前，醒后。")
+
+        # An owner that is gone while the app keeps running is still found.
+        gone = await self.app.coordinator.acquire_turn("gone", "other", "desktop")
+        for _ in range(4):
+            self.assertIsNotNone(gone)
+            clock[0] += 9
+            expired = await self.app.coordinator.list_expired_turn_ids()
+        self.assertIn("gone", expired)
+        await self.app.coordinator.acknowledge_expired_turn("gone")
+        await self.assertNextSendWorks()
+
+    async def test_the_page_accepts_the_end_of_a_lost_turn(self):
+        """An open page drops an incomplete event, and then waits for good."""
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        self.app = Journey(self.db, self.cap, quick_renewal=True)
+        self.cap.script(hang("写到一半"))
+        turn = await self.app.send("问题")
+        await self.streamed(turn["id"], "写到一半")
+        self.app.coordinator.renew_turn = AsyncMock(return_value=None)
+        await self.worker_stopped()
+        self.app.expire_lease(turn["id"])
+        self.assertEqual(1, await TurnRecoveryService(self.app.coordinator, self.app.store).recover_once())
+        await self.app.store.create_session(session_id="other")
+        await self.app.store.begin_turn("other", turn_id="orphan", owner_id="dead", fencing_token=1)
+        self.assertTrue(await self.app.service._reap_unowned_live_turn("orphan"))
+        for turn_id in (turn["id"], "orphan"):
+            ends = [event for event in await self.app.coordinator.read_events(turn_id)
+                    if event["source"] == "turn_recovery"]
+            self.assertEqual(["error", "done"], [event["type"] for event in ends])
+            for event in ends:
+                self.assertIsInstance(event["timestamp"], float)
+                self.assertEqual(turn_id, event["turn_id"])
 
     async def test_worker_lost_after_a_tool_ran_is_never_auto_regenerated(self):
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService

@@ -545,35 +545,15 @@ class TurnApplicationService:
             language = str(((session or {}).get("preferences") or {}).get("language") or "en")
         failure = worker_lost_failure(language)
         error = failure["content"]
-        metadata = failure["metadata"]
         retry_flags: dict[str, Any] = {}
         with contextlib.suppress(Exception):
             # Tools or cards that already ran must not rerun on a silent regenerate.
             from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
 
             retry_flags = auto_retry_flags_from_events(await store.get_turn_events(turn_id))
-        metadata.update(retry_flags)
-        reap_event: dict[str, Any] = {
-            "type": "error",
-            "source": "turn_recovery",
-            "stage": "recovery",
-            "content": error,
-            "metadata": metadata,
-            "session_id": turn.get("session_id", ""),
-        }
-        done_event: dict[str, Any] = {
-            "type": "done",
-            "source": "turn_recovery",
-            "stage": "recovery",
-            "content": "",
-            "metadata": {
-                "status": "failed",
-                "error_code": "worker_lost",
-                "retryable": True,
-                **retry_flags,
-            },
-            "session_id": turn.get("session_id", ""),
-        }
+        from deeptutor.runtime.coordination.recovery import worker_lost_events
+
+        events = worker_lost_events(turn, failure, retry_flags)
         try:
             transitioned = await store.transition_turn(
                 turn_id,
@@ -589,7 +569,7 @@ class TurnApplicationService:
                 return False
             await store.append_events(
                 turn_id,
-                [reap_event, done_event],
+                events,
                 fencing_token=int(turn.get("fencing_token") or 0),
             )
         except Exception:
@@ -597,7 +577,7 @@ class TurnApplicationService:
         from deeptutor.services.session.recovered_answer import save_recovered_answer
 
         await save_recovered_answer(store, turn_id)
-        for event in (reap_event, done_event):
+        for event in events:
             with contextlib.suppress(Exception):
                 await self.coordinator.publish_event(turn_id, event)
         return True
