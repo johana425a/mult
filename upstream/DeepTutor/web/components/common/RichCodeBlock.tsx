@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { Check, Copy, TriangleAlert } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 
 import {
@@ -7,6 +10,7 @@ import {
   getCodeBlockThemeBackground,
 } from "./code-block-themes";
 import { useAppShell } from "../../context/AppShellContext";
+import { copyText } from "@/lib/clipboard";
 
 const MONOSPACE =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
@@ -31,6 +35,40 @@ function getCodeBlockThemeForeground(
   return undefined;
 }
 
+/** Copies the source as written, without line numbers or added wrapping. */
+function CopyCodeButton({ raw }: { raw: string }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 1600);
+    return () => clearTimeout(timer);
+  }, [state]);
+  const label =
+    state === "copied"
+      ? t("Copied")
+      : state === "failed"
+        ? t("Could not copy")
+        : t("Copy code");
+  const Icon =
+    state === "copied" ? Check : state === "failed" ? TriangleAlert : Copy;
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        void copyText(raw).then(
+          () => setState("copied"),
+          () => setState("failed"),
+        )
+      }
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium normal-case tracking-normal opacity-80 transition-opacity hover:bg-[color-mix(in_srgb,currentColor_12%,transparent)] hover:opacity-100 focus-visible:opacity-100"
+    >
+      <Icon size={13} aria-hidden="true" />
+      <span aria-live="polite">{label}</span>
+    </button>
+  );
+}
+
 export default function RichCodeBlock({
   raw,
   lang,
@@ -53,19 +91,26 @@ export default function RichCodeBlock({
 
   return (
     <div
-      className={`md-code-block overflow-hidden rounded-xl border border-[var(--border)] ${
+      className={`md-code-block group/code relative overflow-hidden rounded-xl border border-[var(--border)] ${
         className || ""
       }`}
       style={{ backgroundColor, color: textColor }}
     >
-      {!isPlain ? (
+      {isPlain ? (
+        // No language to name, so no bar: the button lies over the corner and
+        // shows while the block is pointed at or the button has the focus.
         <div
-          className="border-b border-[var(--border)] px-3 py-2 text-[11px] font-medium uppercase tracking-wider"
-          style={{ color: textColor, opacity: 0.8 }}
+          className="absolute right-1.5 top-1.5 rounded-md opacity-0 transition-opacity focus-within:opacity-100 group-hover/code:opacity-100 [@media(hover:none)]:opacity-100"
+          style={{ backgroundColor }}
         >
-          {normalizedLang}
+          <CopyCodeButton raw={raw} />
         </div>
-      ) : null}
+      ) : (
+        <div className="flex items-center justify-between border-b border-[var(--border)] py-1 pl-3 pr-1.5 text-[11px] font-medium uppercase tracking-wider">
+          <span className="opacity-80">{normalizedLang}</span>
+          <CopyCodeButton raw={raw} />
+        </div>
+      )}
       <SyntaxHighlighter
         language={syntaxLanguage}
         style={syntaxTheme}

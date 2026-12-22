@@ -95,6 +95,7 @@ from deeptutor.learning.policy import (
     find_knowledge_point,
     gate_kind,
     gate_threshold,
+    is_back_in_learning,
     is_mastered,
     learning_stage,
     map_summary,
@@ -3895,6 +3896,7 @@ class MasteryReteachTool(BaseTool):
         structure_missing = teaching_structure_missing(text)
         structure_note = teaching_structure_note(structure_missing)
         path_id = _resolve_path_id(kwargs)
+        back_in_learning = False
         if path_id:
             progress = _load_path(_new_service(), path_id)
             if progress is not None:
@@ -3904,6 +3906,8 @@ class MasteryReteachTool(BaseTool):
                 )
                 if control.pending_action != "reteach":
                     return _not_this_step("A correction card", control)
+                kp, _, _ = find_knowledge_point(progress, kp_id)
+                back_in_learning = kp is not None and is_back_in_learning(progress, kp)
         payload = {
             "knowledge_point_id": kp_id,
             "prompt": text,
@@ -3913,6 +3917,7 @@ class MasteryReteachTool(BaseTool):
             "structure_missing": structure_missing,
             "feedback": {
                 "verdict": "wrong",
+                "backInLearning": back_in_learning,
                 "summary": "先看这份讲解，再选择只补这个错点或继续。",
                 "nextActions": ["micro_drill", "continue"],
             },
@@ -4587,6 +4592,7 @@ class MasteryAssessTool(BaseTool):
                 "kind": "reteach",
                 "feedback": {
                     "verdict": "wrong" if not passed else "partial",
+                    "backInLearning": is_back_in_learning(progress, kp),
                     "summary": feedback,
                     "correctAnswer": correct_answer,
                     "reasoningSteps": [line.strip() for line in reasoning_steps.splitlines() if line.strip()],

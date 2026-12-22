@@ -44,6 +44,23 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
   });
 
+  it("says a point went back to learning only when it had been mastered", () => {
+    const card = (backInLearning?: boolean) => (
+      <MasteryExplainCard
+        prompt="p"
+        focus={[]}
+        readOnly
+        feedback={{ verdict: "wrong", summary: "s", backInLearning }}
+        onSubmit={() => undefined}
+      />
+    );
+    const { rerender } = render(card());
+    expect(screen.getByText("Get this point right first, then move on.")).toBeTruthy();
+    expect(screen.queryByText(/back in learning/)).toBeNull();
+    rerender(card(true));
+    expect(screen.getByText(/back in learning/)).toBeTruthy();
+  });
+
   it("puts the lesson above the question it prepares", () => {
     render(
       <MasteryExplainCard prompt="什么是机会成本？" teachingText="放弃的最佳选择就是成本。" focus={[]} onSubmit={() => undefined} />,

@@ -5,6 +5,7 @@ import { initI18n } from "@/i18n/init";
 import * as start from "@/lib/mastery-review-start";
 import * as practice from "@/lib/practice-api";
 import * as today from "@/lib/today-api";
+import { deepsteamRequest } from "@/lib/deepsteam-api";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(""),
@@ -22,6 +23,10 @@ vi.mock("@/lib/mastery-review-start", () => ({
 vi.mock("@/lib/practice-api", async (original) => ({
   ...(await original<typeof practice>()),
   getPracticeQuestion: vi.fn(() => new Promise(() => undefined)),
+}));
+vi.mock("@/lib/deepsteam-api", async (original) => ({
+  ...(await original<object>()),
+  deepsteamRequest: vi.fn(),
 }));
 initI18n("en");
 
@@ -96,6 +101,7 @@ function plan(overrides: Partial<today.TodayPlan> = {}): today.TodayPlan {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(today.getToday).mockResolvedValue(plan());
+  vi.mocked(deepsteamRequest).mockResolvedValue({ model: "mock-large" });
 });
 
 it("shows due reviews first, then the next concept and recent mistakes", async () => {
@@ -196,4 +202,27 @@ it("keeps the last plan on screen when a refresh fails", async () => {
   fireEvent.focus(window);
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be refreshed");
   expect(screen.getByRole("region", { name: "Review first" })).toBeInTheDocument();
+});
+
+it("asks a newcomer to connect a model before anything else", async () => {
+  vi.mocked(deepsteamRequest).mockResolvedValue({ model: "", error_code: "model_selection_unavailable" });
+  vi.mocked(today.getToday).mockResolvedValue(
+    plan({ reviews: [], learn_next: [], recent_mistakes: [], answered_today: 0 }),
+  );
+  render(<TodayPage />);
+  const connect = await screen.findByRole("region", { name: "Connect a model first" });
+  expect(within(connect).getByRole("link", { name: "Connect model" })).toHaveAttribute("href", "/connect");
+  expect(within(connect).getByRole("link", { name: "Look around first" })).toBeInTheDocument();
+  expect(screen.queryByText("Nothing is due today")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["the learning service is still starting", { model: "", error_code: "native_service_unavailable" }],
+  ["a model answers", { model: "mock-large" }],
+])("does not ask for a model when %s", async (_, connection) => {
+  vi.mocked(deepsteamRequest).mockResolvedValue(connection);
+  render(<TodayPage />);
+  await screen.findByRole("region", { name: "Review first" });
+  await waitFor(() => expect(deepsteamRequest).toHaveBeenCalledWith("/models/connection"));
+  expect(screen.queryByText("Connect a model first")).not.toBeInTheDocument();
 });

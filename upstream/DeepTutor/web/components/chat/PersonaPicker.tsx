@@ -5,6 +5,7 @@ import { Check, Loader2, Search, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import PickerShell from "@/components/common/PickerShell";
 import PickerHeader from "@/components/common/PickerHeader";
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
 
 interface PersonaPickerProps {
@@ -58,10 +59,13 @@ export default function PersonaPicker({
     if (!keyword) return personas;
     return personas.filter((persona) => {
       const name = persona.name.toLowerCase();
-      const desc = (persona.description || "").toLowerCase();
+      const desc = shownDescription(
+        persona.description || "",
+        t,
+      ).toLowerCase();
       return name.includes(keyword) || desc.includes(keyword);
     });
-  }, [personas, query]);
+  }, [personas, query, t]);
 
   const handleApply = () => {
     onApply(selected);
@@ -170,7 +174,7 @@ export default function PersonaPicker({
                         </div>
                         {persona.description ? (
                           <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-[var(--muted-foreground)]">
-                            {persona.description}
+                            {shownDescription(persona.description, t)}
                           </p>
                         ) : null}
                       </div>

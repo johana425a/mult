@@ -403,3 +403,48 @@ export function stageRegistryAction(catalog: Catalog, edit: RegistryEdit): void 
     if (!active?.models.some((m) => m.id === bucket.active_model_id)) bucket.active_model_id = active?.models[0]?.id ?? null;
   }
 }
+
+/** Where a chosen model lives in the catalog; the IDs are made once, by the caller. */
+export type ProviderModelPlace = { profileId: string; modelId: string };
+
+/** The language model entry that already uses this account with this model ID. */
+export function findProviderModel(
+  catalog: Catalog,
+  source: ProviderSource,
+  model: string,
+): ProviderModelPlace | null {
+  const row = flattenModels(catalog, ["llm"]).find(
+    (item) =>
+      item.model?.model.trim() === model &&
+      providerIdentity(modelProviderRef("llm", item.profile, item.model)) === source.id,
+  );
+  return row?.model ? { profileId: row.profile.id, modelId: row.model.id } : null;
+}
+
+/** Make one of the account's own models the default language model. An entry
+ * that already exists keeps its name and parameters. */
+export function stageProviderModel(
+  catalog: Catalog,
+  source: ProviderSource,
+  model: string,
+  place: ProviderModelPlace,
+  targets: ConnectionTarget[],
+  providers: Record<ServiceName, ProviderOption[]>,
+): void {
+  const bucket = catalog.services.llm;
+  if (!bucket.profiles.some((profile) => profile.id === place.profileId)) {
+    const ref = providerAdapter(source, "llm", targets, providers);
+    bucket.profiles.push({
+      id: place.profileId,
+      name: source.name,
+      binding: ref.binding,
+      provider_ref: ref,
+      api_key: "",
+      base_url: "",
+      api_version: "",
+      models: [{ id: place.modelId, model, name: model, provider_ref: ref }],
+    });
+  }
+  bucket.active_profile_id = place.profileId;
+  bucket.active_model_id = place.modelId;
+}

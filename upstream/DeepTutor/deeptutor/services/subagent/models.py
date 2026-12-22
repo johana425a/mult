@@ -49,13 +49,14 @@ from deeptutor.services.subagent.registry import get_backend
 logger = logging.getLogger(__name__)
 
 # Claude Code: curated fallback used until a live ``/model`` sync populates the
-# cache (see ``claude_models``). The aliases + ``[1m]`` variants mirror the
-# ``/model`` picker; the UI also accepts a free-text model name.
+# cache (see ``claude_models``). An alias means the newest model of that family
+# the installed CLI knows, so no version is named here: it would be wrong after
+# the next release. The UI also accepts a free-text model name.
 _CLAUDE_MODELS = (
-    ("opus", "Opus 4.8 · 1M context"),
-    ("sonnet", "Sonnet 4.6"),
-    ("sonnet[1m]", "Sonnet 4.6 · 1M context"),
-    ("haiku", "Haiku 4.5"),
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+    ("fable", "Fable"),
 )
 _CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 

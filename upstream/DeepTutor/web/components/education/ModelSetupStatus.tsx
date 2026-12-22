@@ -1,19 +1,12 @@
 'use client'
 
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
-import { useEffect, useState } from 'react'
-import { deepsteamRequest } from '@/lib/deepsteam-api'
-import type { ModelConnection } from '@/lib/model-connection'
+import { useModelConnection } from '@/hooks/useModelConnection'
 import { ConnectionSummary } from './ConnectionSummary'
 
 export function ModelSetupStatus({ service }: { service: 'llm' | 'embedding' }) {
   useStandaloneCopy()
-  const [connection, setConnection] = useState<ModelConnection | null>(null)
-  useEffect(() => {
-    let alive = true
-    void deepsteamRequest<ModelConnection>('/models/connection').then(value => { if (alive) setConnection(value) }).catch(() => {})
-    return () => { alive = false }
-  }, [])
+  const connection = useModelConnection()
   if (service === 'llm') return <ConnectionSummary connection={connection} />
   if (!connection?.embedding) return null
   const embedding = connection.embedding

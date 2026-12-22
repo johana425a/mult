@@ -1,0 +1,15 @@
+/* The writing page shares the window with the sidebar, so its own width, not
+   the window's, decides what fits on the title bar. */
+.surface {
+  container: co-writer / inline-size;
+}
+
+.wideOnly {
+  display: none;
+}
+
+@container co-writer (min-width: 800px) {
+  .wideOnly {
+    display: inline-flex;
+  }
+}

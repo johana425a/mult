@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Database, NotebookPen } from "lucide-react";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
+import { shownDescription } from "@/lib/builtin-descriptions";
 import { listSkills } from "@/lib/skills-api";
 import { listNotebooks } from "@/lib/notebook-api";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -41,6 +42,7 @@ function ChipGroup({
   onToggle: (id: string) => void;
   emptyText: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div>
       <h4 className="mb-1.5 inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted-foreground)]">
@@ -61,7 +63,11 @@ function ChipGroup({
           {options.map((option) => {
             const active = selected.includes(option.id);
             return (
-              <Tooltip key={option.id} label={option.label} description={option.hint}>
+              <Tooltip
+                key={option.id}
+                label={option.label}
+                description={option.hint && shownDescription(option.hint, t)}
+              >
                 <button
                   type="button"
                   onClick={() => onToggle(option.id)}

@@ -12,6 +12,7 @@ import {
   SettingsPageHeader,
 } from "@/components/settings/shared";
 import { useSettings } from "@/features/settings/store/SettingsStore";
+import { isDeepSteamDesktopLocation } from "@/lib/deepsteam-transport";
 
 // ── Shape mirrors deeptutor/services/config/capabilities_settings.py ──────
 
@@ -111,9 +112,7 @@ export default function CapabilitiesSettingsPage() {
       const data: unknown = await res.json();
       if (!isValidCapabilitiesDTO(data)) {
         setLoadError(
-          t(
-            "The backend returned an unexpected payload for /api/capabilities/settings. Restart the backend to pick up the latest schema.",
-          ),
+          t("The backend returned an unexpected payload for /api/capabilities/settings. Restart the backend to pick up the latest schema."),
         );
         return;
       }
@@ -293,22 +292,23 @@ export default function CapabilitiesSettingsPage() {
     );
   }
 
+  const desktop = isDeepSteamDesktopLocation();
   return (
     <div data-tour="tour-capabilities">
       <SettingsPageHeader
         title={t("Capabilities")}
-        description={t("Per-capability LLM parameters and runtime knobs.")}
+        description={t("Technical values for each feature. They are already tuned; most people never need to change them.")}
       />
 
+      {/* On the desktop the shared engine runs chats and decides these itself. */}
+      {!desktop && (
       <SettingSection
         title={t("Chat")}
-        description={t(
-          "Exploring agent loop followed by a respond stage. Stage budgets cap max_tokens per LLM round.",
-        )}
+        description={t("It looks things up first and then answers.")}
       >
         <NumberRow
           label={t("Temperature")}
-          help={t("Sampling temperature shared across every chat stage.")}
+          help={t("Lower is steadier, higher is more varied.")}
           value={settings.chat.temperature}
           onChange={(n) => patchChat("temperature", n)}
           min={0}
@@ -317,18 +317,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max rounds")}
-          help={t(
-            "Hard cap on exploring-loop LLM rounds per turn. A round without tool calls ends the loop early.",
-          )}
-          value={settings.chat.max_rounds}
-          onChange={(n) => patchChat("max_rounds", n)}
-          min={1}
-          max={50}
-        />
-        <NumberRow
-          label={t("Exploring (max tokens)")}
-          help={t("Budget per exploring-loop round (notes + tool calls).")}
+          label={t("Length of one look-up step (tokens)")}
           value={settings.chat.stage_budgets.exploring}
           onChange={(n) => patchStageBudget("exploring", n)}
           min={256}
@@ -336,22 +325,30 @@ export default function CapabilitiesSettingsPage() {
           step={100}
         />
         <NumberRow
-          label={t("Responding (max tokens)")}
-          help={t("Budget for the final user-facing response.")}
+          label={t("Length of the answer (tokens)")}
           value={settings.chat.stage_budgets.responding}
           onChange={(n) => patchStageBudget("responding", n)}
           min={256}
           max={200000}
           step={100}
         />
+        <NumberRow
+          label={t("Steps for one reply")}
+          help={t("How often it may search or look something up before it has to answer. More can help with hard questions, but takes longer.")}
+          value={settings.chat.max_rounds}
+          onChange={(n) => patchChat("max_rounds", n)}
+          min={1}
+          max={50}
+        />
       </SettingSection>
+      )}
 
       <SettingSection
         title={t("Solve")}
-        description={t(
-          "Deep solve runs as one agent loop with a plan / finish-step / replan spine.",
-        )}
+        description={t("It makes a plan, works through it and changes the plan when needed.")}
       >
+        {!desktop && (
+          <>
         <NumberRow
           label={t("Temperature")}
           value={settings.solve.temperature}
@@ -362,7 +359,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
+          label={t("Length of one answer (tokens)")}
           value={settings.solve.max_tokens}
           onChange={(n) => patchSimple("solve", { max_tokens: n })}
           min={256}
@@ -370,20 +367,17 @@ export default function CapabilitiesSettingsPage() {
           step={100}
         />
         <NumberRow
-          label={t("Max rounds")}
-          help={t(
-            "Total LLM-round budget for one solve turn (plan, tool calls and finishing all count).",
-          )}
+          label={t("Steps for one problem")}
+          help={t("Planning, looking things up and checking all count.")}
           value={settings.solve.max_rounds}
           onChange={(n) => patchSolveExtras({ max_rounds: n })}
           min={1}
           max={50}
         />
+          </>
+        )}
         <NumberRow
-          label={t("Max replans")}
-          help={t(
-            "How many times the planner may revise the plan within one turn.",
-          )}
+          label={t("Plan changes at most")}
           value={settings.solve.max_replans}
           onChange={(n) => patchSolveExtras({ max_replans: n })}
           min={0}
@@ -393,7 +387,7 @@ export default function CapabilitiesSettingsPage() {
 
       <SettingSection
         title={t("Question")}
-        description={t("Deep question (quiz) generation pipeline.")}
+        description={t("It reads the material first and then writes the questions.")}
       >
         <NumberRow
           label={t("Temperature")}
@@ -405,7 +399,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
+          label={t("Length of one answer (tokens)")}
           value={settings.question.max_tokens}
           onChange={(n) => patchQuestion({ max_tokens: n })}
           min={256}
@@ -413,21 +407,20 @@ export default function CapabilitiesSettingsPage() {
           step={100}
         />
         <NumberRow
-          label={t("Explore max iterations")}
-          help={t("Cap on the explore loop before planning.")}
+          label={t("Steps for reading the material")}
           value={settings.question.exploring.max_iterations}
           onChange={(n) => patchExploring({ max_iterations: n })}
           min={1}
           max={50}
         />
         <ToggleRow
-          label={t("Tool summarizer enabled")}
-          help={t("Summarize long tool outputs to keep the prompt budget low.")}
+          label={t("Shorten long look-up results")}
+          help={t("Uses less of your model credit; some details may be left out.")}
           value={settings.question.exploring.tool_summarizer.enabled}
           onChange={(v) => patchExploringSummarizer({ enabled: v })}
         />
         <NumberRow
-          label={t("Tool summarizer (max tokens)")}
+          label={t("Length after shortening (tokens)")}
           value={settings.question.exploring.tool_summarizer.max_tokens}
           onChange={(n) => patchExploringSummarizer({ max_tokens: n })}
           min={128}
@@ -438,9 +431,7 @@ export default function CapabilitiesSettingsPage() {
 
       <SettingSection
         title={t("Research")}
-        description={t(
-          "Deep research pipeline. Iteration count is controlled per request via the depth selector (quick / standard / deep / manual) in the chat input, not here.",
-        )}
+        description={t("How deep it goes is chosen in the chat box: quick, standard, deep or manual.")}
       >
         <NumberRow
           label={t("Temperature")}
@@ -452,7 +443,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
+          label={t("Length of one answer (tokens)")}
           value={settings.research.max_tokens}
           onChange={(n) => patchResearch({ max_tokens: n })}
           min={256}
@@ -460,33 +451,24 @@ export default function CapabilitiesSettingsPage() {
           step={100}
         />
         <NumberRow
-          label={t("Tool timeout (s)")}
-          help={t("Per-tool wall-clock timeout for the researching phase.")}
+          label={t("Time limit for one search (seconds)")}
           value={settings.research.researching.tool_timeout}
           onChange={(n) => patchResearching({ tool_timeout: n })}
           min={1}
           max={600}
         />
         <NumberRow
-          label={t("Tool max retries")}
+          label={t("New tries after a failed search")}
           value={settings.research.researching.tool_max_retries}
           onChange={(n) => patchResearching({ tool_max_retries: n })}
           min={0}
           max={10}
         />
-        <NumberRow
-          label={t("Paper search years limit")}
-          help={t("How far back paper search will scan.")}
-          value={settings.research.researching.paper_search_years_limit}
-          onChange={(n) => patchResearching({ paper_search_years_limit: n })}
-          min={1}
-          max={50}
-        />
       </SettingSection>
 
       <SettingSection
         title={t("Math animator")}
-        description={t("Manim animation / image generation pipeline.")}
+        description={t("Animations and pictures drawn with Manim.")}
       >
         <NumberRow
           label={t("Temperature")}
@@ -498,7 +480,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
+          label={t("Length of one answer (tokens)")}
           value={settings.math_animator.max_tokens}
           onChange={(n) => patchSimple("math_animator", { max_tokens: n })}
           min={256}
@@ -509,7 +491,7 @@ export default function CapabilitiesSettingsPage() {
 
       <SettingSection
         title={t("Visualize")}
-        description={t("SVG / chart / diagram generation loop.")}
+        description={t("Charts, diagrams and drawings.")}
       >
         <NumberRow
           label={t("Temperature")}
@@ -521,10 +503,8 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
-          help={t(
-            "A reasoning model can spend most of this on internal reasoning; raise it if a canvas comes back empty.",
-          )}
+          label={t("Length of one answer (tokens)")}
+          help={t("A reasoning model can spend most of this on internal reasoning; raise it if a canvas comes back empty.")}
           value={settings.visualize.max_tokens}
           onChange={(n) => patchSimple("visualize", { max_tokens: n })}
           min={256}
@@ -535,7 +515,7 @@ export default function CapabilitiesSettingsPage() {
 
       <SettingSection
         title={t("Co-writer")}
-        description={t("Selection edit / inline rewrite agent.")}
+        description={t("Changing the selected text and rewriting drafts.")}
       >
         <NumberRow
           label={t("Temperature")}
@@ -547,7 +527,7 @@ export default function CapabilitiesSettingsPage() {
           isFloat
         />
         <NumberRow
-          label={t("Max tokens")}
+          label={t("Length of one answer (tokens)")}
           value={settings.co_writer.max_tokens}
           onChange={(n) => patchSimple("co_writer", { max_tokens: n })}
           min={256}

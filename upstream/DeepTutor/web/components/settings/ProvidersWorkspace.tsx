@@ -8,6 +8,7 @@ import Link from "next/link";
 import { ArrowRight, Cable, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatConfiguredProviderName, formatProviderLabel } from "@/lib/provider-branding";
+import { providerMatches } from "@/lib/provider-search";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import { randomUuid } from "@/lib/random-uuid";
 import { useViewFade } from "@/shared/ui/useViewFade";
@@ -34,6 +35,7 @@ import {
   registryDanger,
   registryPrimary,
 } from "./RegistryControls";
+import { StartWithModel } from "./StartWithModel";
 import { ProviderServices } from "./ProviderServices";
 import { AddProviderPanel, ProviderProtocol, type CustomProviderInput } from "./AddProviderPanel";
 import { CodexOAuthCard } from "./CodexOAuthCard";
@@ -74,6 +76,10 @@ export function ProvidersWorkspace() {
       );
   };
   const [adding, setAdding] = useState(false);
+  // "Add a provider" links on other pages open the list to choose from.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("add")) setAdding(true);
+  }, []);
   const leftAdding = useRef(false);
   useEffect(() => {
     // The form for adding a provider is longer than the page. Leaving it keeps
@@ -163,10 +169,14 @@ export function ProvidersWorkspace() {
   const savedIds = new Set(providerRegistry(catalog).map((p) => p.id));
   const saved = Boolean(source && savedIds.has(source.id));
   const filtered = sources.filter((p) =>
-    `${formatConfiguredProviderName(p.provider, p.name, uiLanguage)} ${optionLabel(p.provider)} ${p.provider}`.toLowerCase().includes(query.toLowerCase()),
+    providerMatches(query, p.provider, formatConfiguredProviderName(p.provider, p.name, uiLanguage), optionLabel(p.provider)),
   );
   const hints = source ? PROVIDER_SERVICES.filter(service => providerServiceSupport(source, service, connectionTargets, providers).enabled)
     .map(service => ["tts", "stt"].includes(service) ? "voice" : ["imagegen", "videogen"].includes(service) ? "generation" : service) : [];
+  // An account kept inside another service's settings is saved with that service.
+  const startable = Boolean(source && ["connected", "unavailable"].includes(connection?.discovery?.status ?? "") &&
+    (source.ref.connection_id || source.service === "llm") &&
+    providerServiceSupport(source, "llm", connectionTargets, providers).enabled);
   if (adding)
     return (
       <div key="add" data-anim="view" ref={editorRef} className="min-w-0 scroll-mt-4">
@@ -378,6 +388,7 @@ export function ProvidersWorkspace() {
                         showCapabilities={false}
                         onResult={(result) => change("discovery", result)}
                       />
+                      {startable && <StartWithModel key={`start:${source.id}`} source={source} />}
                     </>
                   )}
                   <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">
@@ -434,7 +445,7 @@ export function ProvidersWorkspace() {
                 icon={<Cable size={17} />}
                 title={t("Nothing selected")}
                 hint={t(
-                  "Select a provider to edit its connection. Models are managed on their own pages.",
+                  "Select a provider to change its address or key, or to test it and choose a chat model.",
                 )}
               />
             )}

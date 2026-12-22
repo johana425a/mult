@@ -85,6 +85,11 @@ export function masteryNextStepScope(sessionId: string): string {
   return `mastery_next_step.${sessionId}`;
 }
 
+/** Whether a goal has material to work from; the wording of the goal itself is stored as a source too. */
+export function hasChosenMaterials(topic: { sources?: { kind: string }[] } | null | undefined): boolean {
+  return (topic?.sources ?? []).some((source) => source.kind !== "goal");
+}
+
 /**
  * The message a hand-off sends on the learner's behalf when it opens a
  * conversation in this mode, or "" for a mode that opens with nothing.
@@ -101,12 +106,12 @@ export function masteryNextStepScope(sessionId: string): string {
 export function masteryOpeningMessage(
   mode: MasteryMode,
   translate: (key: string, vars?: Record<string, unknown>) => string,
-  options: { dueTitles?: string[] } = {},
+  options: { dueTitles?: string[]; hasMaterials?: boolean } = {},
 ): string {
   if (mode === "outline") {
-    return translate(
-      "Use the materials I chose and design the outline for this goal with me.",
-    );
+    return options.hasMaterials
+      ? translate("Use the materials I chose and design the outline for this goal with me.")
+      : translate("Design the outline for this goal with me.");
   }
   if (mode === "review") {
     const due = (options.dueTitles ?? []).filter(Boolean);

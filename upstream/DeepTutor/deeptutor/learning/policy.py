@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
-from deeptutor.learning.mastery import MASTERY_GATE
+from deeptutor.learning.mastery import MASTERY_GATE, compute_mastery
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -151,6 +151,32 @@ def is_mastered(progress: LearningProgress, kp: KnowledgePoint) -> bool:
     """
 
     return bool(mastery_source(progress, kp))
+
+
+def is_back_in_learning(progress: LearningProgress, kp: KnowledgePoint) -> bool:
+    """Whether ``kp`` had cleared its gate before and later answers took that back.
+
+    A first wrong answer to a point never mastered returns nothing to learning,
+    so the learner must not be told that it does.
+    """
+    if is_mastered(progress, kp):
+        return False
+    if kp.type in QUALITATIVE_TYPES:
+        return any(
+            event.knowledge_point_id == kp.id
+            and event.assessment_type == "qualitative"
+            and event.result == "correct"
+            for event in progress.learning_evidence
+        )
+    outcomes = [
+        attempt.is_correct
+        for attempt in progress.quiz_attempts
+        if attempt.knowledge_point_id == kp.id and not attempt.voided and attempt.independent
+    ]
+    return any(
+        compute_mastery(outcomes[:count]) >= gate_threshold(kp.type)
+        for count in range(1, len(outcomes) + 1)
+    )
 
 
 def display_mastery(progress: LearningProgress, kp: KnowledgePoint) -> float:

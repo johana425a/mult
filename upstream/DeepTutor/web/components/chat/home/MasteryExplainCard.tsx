@@ -321,9 +321,9 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             </div>
             {feedback.verdict === "wrong" ? (
               <div className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-                {t("This objective is back in learning; finish it before moving on.", {
-                  defaultValue: "该目标已退回学习中，先补这一项。",
-                })}
+                {feedback.backInLearning
+                  ? t("This objective is back in learning; finish it before moving on.")
+                  : t("Get this point right first, then move on.")}
               </div>
             ) : null}
             {feedback.missing?.length ? (
