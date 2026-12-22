@@ -75,7 +75,11 @@ class ReaderPaginationTests(unittest.TestCase):
         backend.__file__ = str(package / '__init__.py')
         backend.RapidOCR = SyntheticRapidOCR
         rows, cursors, cursor = [], set(), None
-        with mock.patch.dict(sys.modules, {'rapidocr': backend}):
+        # The shipped per-request budget is larger (EDUAGENT_DOCUMENT_OCR_PAGES);
+        # pin it to two pages so the budget boundary is crossed five times.
+        self.assertGreater(reader.MAX_OCR_PAGES, 2)
+        with mock.patch.dict(sys.modules, {'rapidocr': backend}), \
+                mock.patch.object(reader, 'MAX_OCR_PAGES', 2):
             for request_number in range(6):
                 options = {'ocr': 'auto', 'max_units': 10, 'max_chars': 12000}
                 if cursor:
