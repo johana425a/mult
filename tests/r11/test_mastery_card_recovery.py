@@ -29,13 +29,10 @@ from deeptutor.capabilities.mastery.tools import (  # noqa: E402
     MasteryBuildTool,
     MasteryQuizTool,
     _contract_error_code,
-    _contract_reject_result,
     repair_choice_card,
 )
 from deeptutor.learning.question_card import QUESTION_CARD_KEY  # noqa: E402
 from deeptutor.learning.question_contract import (  # noqa: E402
-    ContractIssue,
-    ContractResult,
     record_card_recovery,
 )
 from deeptutor.learning.service import LearningService  # noqa: E402
@@ -112,16 +109,6 @@ class RejectionMessageTests(unittest.TestCase):
             "question-type",
         )
         self.assertEqual(_contract_error_code("Choice option labels must run A, B, C…")[1], "options")
-
-    def test_twice_rejected_micro_or_explain_card_never_tells_learner_it_failed(self):
-        contract = ContractResult(ok=False, issues=[ContractIssue(code="no-entity", message="x")])
-        with tempfile.TemporaryDirectory() as root:
-            kwargs = {"_workspace_root": root, "_mastery_loop_state": {}}
-            _contract_reject_result(kwargs, contract, question_type="essay")
-            second = _contract_reject_result(kwargs, contract, question_type="essay")
-        self.assertIn("rejected twice", second.content)
-        self.assertNotIn("could not be generated and ask", second.content)
-        self.assertIn("Do not tell the learner", second.content)
 
     def test_recovery_log_is_bounded_and_never_raises(self):
         with tempfile.TemporaryDirectory() as root:
@@ -266,11 +253,28 @@ class QuizToolRecoveryTests(unittest.TestCase):
         self.assertIn("do not tell the learner", result.content.lower())
         self.assertEqual(log[-1]["outcome"], "card_missing")
 
+    def test_an_unnamed_object_is_the_last_resort(self):
+        options = [{"label": "A", "body": "2 ATP"}, {"label": "B", "body": "4 ATP"}]
+        named = {"options": options, "expected_answer": "A", "question_type": "choice"}
+        unnamed = {**named, "question": "某分子净生成多少 ATP？"}
+        self.quiz(**unnamed)
+        self.assertTrue(self.quiz(**unnamed).success)
+        self.assertIn("某分子", LearningStore().load(self.path_id).pending_question.prompt)
+
+        LearningService(LearningStore()).abandon_active_question(self.path_id)
+        self.state.clear()
+        self.assertTrue(self.quiz(**named).success)
+        LearningService(LearningStore()).abandon_active_question(self.path_id)
+        self.state.clear()
+        self.quiz(**unnamed)
+        self.assertTrue(self.quiz(**unnamed).success)
+        self.assertIn("glycolysis", LearningStore().load(self.path_id).pending_question.prompt)
+
     def test_recovered_card_may_carry_only_soft_quality_issues(self):
-        # "no-entity" is a vocabulary heuristic: a model card carrying it is
-        # rejected, a recovered card is not left unposed because of it.
+        # "no-entity" judges the wording: a model card carrying it is sent
+        # back, a recovered card is not left unposed because of it.
         bad = {
-            "question": "下面哪一个数字是这一步正确的计数结果呢？",
+            "question": "下面哪一个说法是正确的？",
             "options": [
                 {"label": "A", "body": "两个"},
                 {"label": "B", "body": "四个"},

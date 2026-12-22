@@ -67,6 +67,8 @@ function withLabel(option: string, letter: string): string {
 export interface MasteryExplainCardProps {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
+  /** The lesson, shown above the ask; on a reteach card it is the content. */
+  teachingText?: string;
   /** The points a good explanation should cover. */
   focus: string[];
   /** Provenance line, printed as written (it is multi-line). */
@@ -99,6 +101,7 @@ export interface MasteryExplainCardProps {
 
 export const MasteryExplainCard = memo(function MasteryExplainCard({
   prompt,
+  teachingText = "",
   focus,
   sourceFooter,
   submitted = false,
@@ -308,6 +311,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           {kind === "restate"
             ? t("Restate", { defaultValue: "复述题" })
             : t("Chapter test", { defaultValue: "小章问答" })}
+        </div>
+      ) : null}
+      {teachingText && !feedback ? (
+        <div className="mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
+          <MarkdownRenderer content={teachingText} />
         </div>
       ) : null}
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">

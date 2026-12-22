@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 OPTION_PREFIX_RE = re.compile(r"^\s*([A-Z])\s*[.:\uff1a\u3001)\uff09-]\s*(.+)$", re.IGNORECASE | re.DOTALL)
 
 
+_GENOTYPE_RE = re.compile(r"(?:([a-z])\1)+", re.IGNORECASE)
+
+
 def positional_label(index: int) -> str:
     """The label an option carries by its position: A, B, C, … then 27, 28, …"""
     return chr(ord("A") + index) if index < 26 else str(index + 1)
@@ -94,6 +97,26 @@ def has_option_bodies(options: dict[str, str]) -> bool:
     )
 
 
+def option_key(body: str) -> str:
+    """What two option bodies share when they are the same answer.
+
+    Spacing never tells answers apart, and neither does the case of a word. In
+    a symbol it does: AA, Aa and aa are three genotypes, mg and Mg a unit and
+    an element. A symbol is a body of at most three different letters, or a
+    genotype of any length.
+    """
+    text = "".join(str(body or "").split())
+    letters = {char.casefold() for char in text if char.isascii() and char.isalpha()}
+    return text if len(letters) <= 3 or _GENOTYPE_RE.fullmatch(text) else text.casefold()
+
+
+def _exact_option(answer: str, options: dict[str, str]) -> str:
+    """The label of the one option written exactly like *answer*."""
+    needle = "".join(str(answer or "").split())
+    same = [label for label, body in options.items() if "".join(str(body).split()) == needle]
+    return same[0] if needle and len(same) == 1 else ""
+
+
 def resolve_answer(answer: str, options: dict[str, str]) -> str:
     """Resolve a label, labelled option, or unique body to its stable label."""
     candidate = str(answer or "").strip()
@@ -103,6 +126,9 @@ def resolve_answer(answer: str, options: dict[str, str]) -> str:
     key = candidate.upper()
     if key in options:
         return key
+    exact_label = _exact_option(candidate, options)
+    if exact_label:
+        return exact_label
 
     prefix_match = OPTION_PREFIX_RE.match(candidate)
     if prefix_match and prefix_match.group(1).upper() in options:
@@ -187,6 +213,9 @@ def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     key = candidate.upper()
     if key in options:
         return key
+    exact_label = _exact_option(candidate, options)
+    if exact_label:
+        return exact_label
     prefix_match = OPTION_PREFIX_RE.match(candidate)
     if prefix_match and prefix_match.group(1).upper() in options:
         return prefix_match.group(1).upper()

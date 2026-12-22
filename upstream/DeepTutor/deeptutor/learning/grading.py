@@ -6,6 +6,13 @@ from difflib import SequenceMatcher
 import re
 from typing import TYPE_CHECKING
 
+from deeptutor.learning.requests import (
+    asks_for_micro_drill,
+    asks_for_practice,
+    asks_for_question,
+    just_goes_on,
+)
+
 if TYPE_CHECKING:
     from deeptutor.learning.models import ErrorType
 
@@ -55,6 +62,13 @@ _HELP_RE = re.compile(
     r"\b(?:hint|clue|help|answer(?! is|:)|explain|solve|walk me)\b",
     re.IGNORECASE,
 )
+_TEACH_ME_RE = re.compile(
+    r"\s*(?:请|再|先|能不能|能|可以|可否|麻烦|你|给我|帮我|详细|please|can you|could you|\s)*"
+    r"(?:讲讲|讲解|讲一|教我|教教我|(?:解释|说明)(?:一下|下|清楚)|explain|teach\s+me|walk\s+me\s+through)",
+    re.IGNORECASE,
+)
+#: A longer message says something of its own, whatever it also asks for.
+_LONGEST_REQUEST = 30
 _WORDS_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]|[^\W_]+(?:'[^\W_]+)?")
 
 
@@ -66,17 +80,49 @@ def _only_asks(message: str) -> bool:
     )
 
 
+def _requests_a_card(message: str) -> bool:
+    """Whether the learner asks for a lesson or a question, as card buttons do."""
+    return bool(
+        _TEACH_ME_RE.match(message)
+        or asks_for_question(message)
+        or asks_for_practice(message)
+        or asks_for_micro_drill(message)
+    )
+
+
 def is_explanation(message: str) -> bool:
     """Whether the learner's message explains something a tutor could judge.
 
-    Saying "I understand", asking a question or giving up is not an explanation.
+    Saying "I understand", asking for something or giving up is not an explanation.
     """
     words = _WORDS_RE.findall(message)
     return (
         len(words) >= 4
+        and not just_goes_on(message)
+        and not (len(words) <= _LONGEST_REQUEST and _requests_a_card(message))
         and not _NOT_AN_EXPLANATION_RE.fullmatch("".join(words))
         and not _only_asks(message)
     )
+
+
+def copies_lesson(message: str, lesson: str) -> bool:
+    """Whether most of an explanation is lifted from the lesson word for word.
+
+    For a lesson on the very card being answered. Sharing its terms is natural;
+    runs of eight words or characters for four fifths of the answer show that
+    the learner can copy. Without the lesson in view the same words are recall.
+    """
+    run = 8
+    words = [word.casefold() for word in _WORDS_RE.findall(message)]
+    taught = [word.casefold() for word in _WORDS_RE.findall(lesson)]
+    if len(words) < run:
+        return False
+    runs = {tuple(taught[i : i + run]) for i in range(len(taught) - run + 1)}
+    copied: set[int] = set()
+    for i in range(len(words) - run + 1):
+        if tuple(words[i : i + run]) in runs:
+            copied.update(range(i, i + run))
+    return len(copied) >= 0.8 * len(words)
 
 
 def gives_up(message: str) -> bool:

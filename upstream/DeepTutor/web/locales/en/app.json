@@ -5577,6 +5577,7 @@
   "Scoring points": "Scoring points",
   "Source notes ({{count}})": "Source notes ({{count}})",
   "Knowledge explanation": "Knowledge explanation",
+  "This one does not count towards mastery: the lesson, a hint or the same question came just before.": "This one does not count towards mastery: the lesson, a hint or the same question came just before.",
   "Book generation model": "Book generation model",
   "Current task model": "Current task model",
   "Pause generation before changing the model": "Pause generation before changing the model",

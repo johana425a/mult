@@ -339,6 +339,7 @@ export type MessageSegment =
       kind: "mastery_explain";
       data: {
         prompt: string;
+        teachingText?: string;
         focus: string[];
         sourceFooter?: string;
         knowledgePointId?: string;

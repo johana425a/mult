@@ -334,6 +334,11 @@ class ControlPlaneTests(unittest.TestCase):
             state.summary["projection"]["stop_at"],
         )
 
+    def test_a_correction_comes_before_the_reached_target(self):
+        p = progress("memory", mastered=True)
+        p.control_state = "wrong_reteach"
+        self.assertEqual(build_state(p, mode="review").pending_action, "reteach")
+
     def test_target_reached_keeps_high_risk_light_review(self):
         p = progress("memory", mastered=True)
         p.review_queue = [
@@ -364,7 +369,7 @@ class ControlPlaneTests(unittest.TestCase):
         class Tx:
             def __init__(self):
                 self.progress = SimpleNamespace(
-                    control_state="study_quiz", pending_question=object()
+                    control_state="study_quiz", pending_question=object(), extra_questions=2
                 )
                 self.touches = 0
                 self.emitted = []

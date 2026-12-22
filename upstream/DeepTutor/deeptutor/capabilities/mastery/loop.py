@@ -37,6 +37,7 @@ from deeptutor.learning.requests import (
     asks_for_micro_drill,
     asks_for_practice,
     asks_for_question,
+    just_goes_on,
 )
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
 from deeptutor.tools.mastery_nav import MASTERY_NAV_TOOL_NAMES
@@ -198,11 +199,18 @@ def _looks_like_plain_choice_quiz(text: str) -> bool:
     return len(labels) >= 3 and any(_PLAIN_QUIZ_PROMPT_RE.search(line) for line in prompt_lines)
 
 
-#: Unmet finish requirements that a question card satisfies, so
-#: ``settle_finish`` may pose one server-side.
-_CARD_REQUIREMENTS = frozenset(
-    {"review_quiz", "mastered_next_quiz", "quiz_request", "unposed_question", "prose_quiz"}
-)
+#: Unmet finish requirements that a card satisfies, with the tool whose card
+#: ``settle_finish`` may pose server-side.
+_SETTLED_WITH = {
+    "review_quiz": "mastery_quiz",
+    "mastered_next_quiz": "mastery_quiz",
+    "quiz_request": "mastery_quiz",
+    "practice_request": "mastery_quiz",
+    "unposed_question": "mastery_quiz",
+    "prose_quiz": "mastery_quiz",
+    "explain_request": "mastery_explain",
+    "explain_step": "mastery_explain",
+}
 
 
 def _strip_prose_quiz(text: str) -> str:
@@ -231,14 +239,14 @@ def _strip_prose_quiz(text: str) -> str:
 SETTLED_CARDS_KEY = "_settled_cards"
 
 
-def _queue_settled_card(context: Any, result: Any) -> None:
+def _queue_settled_card(context: Any, tool_name: str, result: Any) -> None:
     metadata = getattr(result, "metadata", None)
     target = getattr(context, "metadata", None)
     if not isinstance(metadata, dict) or not metadata or not isinstance(target, dict):
         return
     target.setdefault(SETTLED_CARDS_KEY, []).append(
         {
-            "tool_name": "mastery_quiz",
+            "tool_name": tool_name,
             "content": str(getattr(result, "content", "") or ""),
             "metadata": dict(metadata),
         }
@@ -472,6 +480,10 @@ class MasteryLoopCapability:
             updated = dict(kwargs)
             updated["_mastery_loop_state"] = state
             updated["_mastery_card_skip"] = context.metadata.get("mastery_card_skip")
+            # An explanation of theirs may well say "解释" too.
+            updated["_mastery_wants_teaching"] = asks_for_explanation(
+                _learner_message(context)
+            ) and not (_next_card(context) == "assess" and _can_be_assessed(context))
             if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
                 updated["_mastery_card_already"] = True
             if tool_name == "mastery_quiz":
@@ -666,13 +678,35 @@ class MasteryLoopCapability:
             (asks_for_explanation(message) or wants_question)
             and _explains_next(context)
             and not state.get("card_posted")
-            and state.get("assessed_turn") != turn_id
+            # An explanation that was judged may contain these words. A request
+            # the tutor tried to judge was refused and is still open.
+            and not (state.get("assessed_turn") == turn_id and _can_be_assessed(context))
         ):
             state["unmet_requirement"] = "explain_request"
+            state["lesson_text"] = final_text
             return (
                 "The learner asked for this step and has no card to answer yet. Call "
                 "mastery_explain with the ask and scoring points. This objective is "
                 "checked by their own explanation, so do not pose a quiz in its place."
+            )
+        carded = bool(state.get("card_posted"))
+        goes_on = just_goes_on(message) and not carded
+        if goes_on and _explains_next(context):
+            # A lesson that ends without its card leaves an explanation nobody
+            # may judge, and "I get it" sent from a card has closed that card.
+            # The lesson itself is good: ``settle_finish`` puts it on the card
+            # that was missing.
+            state["unmet_requirement"] = "explain_step"
+            state["lesson_text"] = final_text
+            return None
+        if (goes_on or (wants_question and not carded)) and any(
+            _next_card(context) == action and _offers(context, f"mastery_{action}")
+            for action in ("reteach", "micro_drill")
+        ):
+            state["unmet_requirement"] = "next_step"
+            return (
+                "The learner is waiting for the next step, and it is a card. "
+                + next_action(context.metadata.get("mastery_policy"))
             )
         if (
             state.get("explain_posted_turn")
@@ -701,7 +735,9 @@ class MasteryLoopCapability:
             and not state.get("practice_posted")
             and not state.get("card_posted")
         ):
-            state["unmet_requirement"] = "practice_request"
+            state["unmet_requirement"] = (
+                "practice_open" if _keeps_the_open_question(context) else "practice_request"
+            )
             return (
                 "This is a practice request. Call mastery_practice with one question "
                 "on the current objective; do not answer with a prose question."
@@ -761,7 +797,7 @@ class MasteryLoopCapability:
                 "question with mastery_quiz so the learner has a card to answer."
             )
         if (
-            (wants_question or asks_for_another_question(message))
+            (wants_question or goes_on or asks_for_another_question(message))
             and _poses_next(context)
             and not state.get("card_posted")
             and not state.get("quiz_requested")
@@ -838,7 +874,8 @@ class MasteryLoopCapability:
         Returns ``True`` when this capability accepts the finish. It never
         raises and never asks the learner to retry: a turn that needed a
         question card gets one posed by the server (see
-        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_quiz`), and
+        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_quiz` and
+        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_explain`), and
         any other unmet step is waived for this turn and logged for the audit
         scripts — the control plane still holds it, so the next turn picks it
         up. ``CAPABILITY_FINISH_REJECTED`` therefore never reaches the learner
@@ -862,16 +899,25 @@ class MasteryLoopCapability:
         )
         try:
             card_done = state.get("card_posted") or state.get("card_tool_used")
-            if requirement in _CARD_REQUIREMENTS and card_done:
+            tool_name = _SETTLED_WITH.get(requirement, "")
+            if tool_name and card_done:
                 return True
-            if requirement in _CARD_REQUIREMENTS:
-                from deeptutor.capabilities.mastery.tools import post_fallback_quiz
+            if tool_name:
+                from deeptutor.capabilities.mastery import tools
 
-                kwargs = self.augment_kwargs("mastery_quiz", {}, context)
-                posted = await post_fallback_quiz(kwargs, requirement=requirement)
+                post = {
+                    "mastery_quiz": tools.post_fallback_quiz,
+                    "mastery_explain": tools.post_fallback_explain,
+                }[tool_name]
+                kwargs = self.augment_kwargs(tool_name, {}, context)
+                if tool_name == "mastery_explain":
+                    kwargs["teaching_text"] = state.pop("lesson_text", "")
+                posted = await post(kwargs, requirement=requirement)
                 if posted is not None:
+                    card = (getattr(posted, "metadata", None) or {}).get("mastery_explain") or {}
+                    state["lesson_on_card"] = bool(card.get("teaching_text"))
                     state["fallback_card_posted"] = True
-                    _queue_settled_card(context, posted)
+                    _queue_settled_card(context, tool_name, posted)
                 return True
             from deeptutor.learning.question_contract import record_card_recovery
 
@@ -907,9 +953,20 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.pop("lesson_on_card", False):
+            # ``settle_finish`` moved this reply onto the card it posted.
+            state["card_posted"] = False
+            return ""
         cleaned = _strip_inline_citations(final_text)
         control_state = str(context.metadata.get("mastery_control_state") or "")
-        if control_state in {"study_explain", "wrong_reteach", "study_restate"} and cleaned.strip():
+        message = _learner_message(context)
+        if (
+            control_state in {"study_explain", "wrong_reteach", "study_restate"}
+            # The answer to a question of their own is not a lesson, and the
+            # parts of a lesson are looked for by their Chinese names.
+            and (just_goes_on(message) or asks_for_explanation(message))
+            and re.search(r"[\u4e00-\u9fff]", cleaned)
+        ):
             from deeptutor.learning.teaching_structure import (
                 teaching_structure_missing,
                 teaching_structure_note,
@@ -991,10 +1048,10 @@ class MasteryLoopCapability:
         ):
             return without_status
         payload = json.loads(result.content)
-        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
-        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         if payload.get("pending_interaction", {}).get("status") != "answered":
             await self._note_help_request(context, payload)
+        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
+        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
         if payload.get("pending_interaction") or control.get("has_pending_question"):

@@ -47,6 +47,8 @@ export interface MasteryQuestion {
   leadIn: string;
   leadInVersion: number;
   teachingText: string;
+  /** Shown before; the card holds it back until the question is answered. */
+  teachingAfter?: boolean;
   sourceFooter: string;
   glossaryWarnings: { term: string; canonical: string; reason: string }[];
   glossaryScope: string;
@@ -107,6 +109,7 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
     leadIn: text(raw.lead_in).trim().slice(0, 500),
     leadInVersion: Number(raw.lead_in_version) === 1 ? 1 : 0,
     teachingText: text(raw.teaching_text),
+    ...(raw.teaching_after === true ? { teachingAfter: true } : {}),
     sourceFooter: text(raw.source_footer),
     glossaryWarnings: Array.isArray(raw.glossary_warnings)
       ? raw.glossary_warnings

@@ -44,6 +44,8 @@ export interface LearningFeedback {
 export interface MasteryExplainData {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
+  /** The lesson to read before answering, in markdown. */
+  teachingText?: string;
   /** The points a good explanation should cover, in the order written. */
   focus: string[];
   /** Provenance line for the prompt, printed as written (it may be multi-line). */
@@ -112,6 +114,7 @@ export function readExplainCard(
   if (!raw) return null;
   const prompt = text(raw.prompt).trim();
   if (!prompt) return null;
+  const teachingText = text(raw.teaching_text).trim();
   const sourceFooter = text(raw.source_footer).trim();
   const knowledgePointId = text(raw.knowledge_point_id).trim();
   const kind = text(raw.kind).trim();
@@ -169,6 +172,7 @@ export function readExplainCard(
   return {
     prompt,
     focus: parseFocus(raw.focus),
+    ...(teachingText ? { teachingText } : {}),
     ...(sourceFooter ? { sourceFooter } : {}),
     ...(knowledgePointId ? { knowledgePointId } : {}),
     ...(rubric ? { rubric } : {}),
