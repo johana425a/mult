@@ -60,6 +60,54 @@ namespace DeepSteamInstaller {
     previous.Dispose();
    }
   }
+  static object Field(object instance,string name) {
+   return instance.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(instance);
+  }
+  static double RimBrightness(Bitmap image) {
+   double sum=0; int count=0;
+   for(int y=0;y<240;y++) for(int x=0;x<240;x++) {
+    double r=Math.Sqrt((x-120.0)*(x-120.0)+(y-120.0)*(y-120.0));
+    if(r<85||r>105) continue;
+    sum+=image.GetPixel(x,y).R-SetupTheme.Paper.R; count++;
+   }
+   return sum/count;
+  }
+  // The uninstall mark follows items really removed: whole during the checks,
+  // smaller with every removed share, dark at the end and whole again on a retry.
+  static void CheckUninstallMark() {
+   MethodInfo paint=typeof(SetupHero).GetMethod("OnPaint",BindingFlags.Instance|BindingFlags.NonPublic);
+   var context=new UninstallContext{Root=@"D:\DeepSteam",Version="fixture",Id="fixture"};
+   foreach(string language in SetupText.Languages) {
+    SetupText.Use(language);
+    using(var form=new UninstallForm(context,true)) {
+     form.PerformLayout();
+     Check((bool)Field(form,"markShown"),"The mark does not fit the default uninstall window in "+language);
+     Check(!form.Visible,"Tests must never show a native window");
+    }
+   }
+   SetupText.Use("en");
+   using(var form=new UninstallForm(context,true)) {
+    var hero=(SetupHero)Field(form,"hero");
+    form.ResetProgress(1);
+    form.ApplyProgress(new UninstallProgress{RunId=1,Phase="check",Message="fixture",Completed=80,Total=100});
+    Check(hero.Progress==1,"Checking files must not put dots out");
+    form.ApplyProgress(new UninstallProgress{RunId=1,Phase="remove",Message="fixture",Completed=30,Total=100});
+    Check(Math.Abs(hero.Progress-0.7)<1e-9,"Dots must follow the removed share");
+    form.ApplyProgress(new UninstallProgress{RunId=1,Phase="remove",Message="fixture",Completed=20,Total=100});
+    Check(Math.Abs(hero.Progress-0.7)<1e-9,"Dots must not light up again within one run");
+    form.FinishProgress(false,"fixture");
+    Check(Math.Abs(hero.Progress-0.7)<1e-9,"A failed run must not look complete");
+    form.ResetProgress(2); Check(hero.Progress==1,"A retry starts with the whole mark");
+    form.FinishProgress(true,"fixture"); Check(hero.Progress==0,"A finished uninstall leaves only the centre");
+   }
+   using(var hero=new SetupHero{Width=1240,Height=280,Draining=true,Progress=1}) {
+    double whole; using(Bitmap image=MarkFrame(hero,paint,90)) whole=RimBrightness(image);
+    hero.Progress=0.5; for(int frame=91;frame<240;frame++) MarkFrame(hero,paint,frame).Dispose();
+    double half; using(Bitmap image=MarkFrame(hero,paint,240)) half=RimBrightness(image);
+    Check(half<whole*0.6,"The rim must go dark first: "+half+" against "+whole);
+    Check(hero.Settled,"The uninstall mark must settle so that its timer can stop");
+   }
+  }
   [STAThread] static int Main(string[] args) {
    try {
     AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
@@ -67,7 +115,7 @@ namespace DeepSteamInstaller {
     string root=Path.GetFullPath(args[0]); Directory.CreateDirectory(root);
     Check(SetupTheme.Paper.ToArgb()==ColorTranslator.FromHtml("#1c1814").ToArgb(),"Background must match app dark palette");
     Check(SetupTheme.Accent.ToArgb()==ColorTranslator.FromHtml("#d97a48").ToArgb(),"Accent must match app dark palette");
-    CheckMarkTurnsRigidly();
+    CheckMarkTurnsRigidly(); CheckUninstallMark();
     string reason="The installation directory does not match the Windows registration. No files were deleted.";
     SetupText.Use("zh");
     Check(Uninstaller.FailureMessage(reason).Contains("\u767b\u8bb0\u4e0d\u4e00\u81f4"),"Chinese explanation lost");
