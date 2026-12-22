@@ -30,6 +30,7 @@ import { setModelReasoningEffort } from "@/lib/reasoning-effort";
 import { applyExtensionPayload } from "@/lib/settings-extensions";
 import { setTheme as applyThemePreference } from "@/lib/theme";
 import {
+  carryModelTests,
   detachProfileConnection,
   modelTestKey,
   reconcileProviderSave,
@@ -1610,30 +1611,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           payload.catalog,
           edit,
         );
-        setModelTests((current) => {
-          const next = { ...current };
-          for (const [key, result] of Object.entries(next)) {
-            const [service, profileId, modelId] = JSON.parse(key) as [
-              ServiceName,
-              string,
-              string | null,
-            ];
-            if (
-              result.fingerprint ===
-              modelTestFingerprint(draft, service, profileId, modelId)
-            )
-              next[key] = {
-                ...result,
-                fingerprint: modelTestFingerprint(
-                  normalized,
-                  service,
-                  profileId,
-                  modelId,
-                ),
-              };
-          }
-          return next;
-        });
+        setModelTests((current) => carryModelTests(current, draft, normalized));
         setStoredDraft(payload.draft ?? null);
         setSavedSignature(null);
         invalidateLLMOptionsCache();
@@ -1705,31 +1683,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           service,
           profileId,
         );
-        setModelTests((current) => {
-          const next = { ...current };
-          const modelIds =
-            service === "search"
-              ? [undefined]
-              : profile.models.map((model) => model.id);
-          for (const modelId of modelIds) {
-            const key = modelTestKey(service, profileId, modelId);
-            const result = next[key];
-            if (
-              result?.fingerprint ===
-              modelTestFingerprint(draft, service, profileId, modelId)
-            )
-              next[key] = {
-                ...result,
-                fingerprint: modelTestFingerprint(
-                  normalized,
-                  service,
-                  profileId,
-                  modelId,
-                ),
-              };
-          }
-          return next;
-        });
+        setModelTests((current) => carryModelTests(current, draft, normalized));
         setStoredDraft(payload.draft ?? null);
         setSavedSignature(null);
         invalidateLLMOptionsCache();
@@ -1804,6 +1758,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           throw new Error("Missing catalog in apply response");
         setCatalog(payload.catalog);
         setDraft(cloneCatalog(payload.catalog));
+        setModelTests((current) => carryModelTests(current, draft, payload.catalog));
         invalidateLLMOptionsCache();
         try {
           const statusResponse = await apiFetch(apiUrl("/api/system/status"));

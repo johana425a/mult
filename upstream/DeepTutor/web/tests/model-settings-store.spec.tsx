@@ -207,6 +207,34 @@ it("saving rebases a successful test onto masked credentials without promoting o
   );
 });
 
+it("applying all changes keeps the test of the applied model and drops an outdated one", async () => {
+  await mount();
+  for (const name of ["first", "second"]) {
+    await act(async () =>
+      settings.runDetailedTest("llm", { profileId: `llm-${name}`, modelId: `llm-${name}-model` }),
+    );
+    act(() => Stream.latest.emit({ type: "completed", message: "OK" }));
+  }
+  act(() =>
+    settings.mutateCatalog((next) => {
+      next.services.llm.profiles[1].base_url = "https://changed.invalid/v1";
+    }),
+  );
+  const masked = structuredClone(settings.draft);
+  for (const profile of masked.services.llm.profiles) profile.api_key = "***";
+  const answer = mocks.fetch.getMockImplementation()!;
+  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+    url === "/api/settings/apply" ? reply({ catalog: masked }) : answer(url, init),
+  );
+  await act(async () => settings.applyCatalog());
+  expect(settings.draft.services.llm.profiles[0].api_key).toBe("***");
+  const upToDate = (name: string) =>
+    settings.modelTests[modelTestKey("llm", `llm-${name}`, `llm-${name}-model`)].fingerprint ===
+    modelTestFingerprint(settings.draft, "llm", `llm-${name}`, `llm-${name}-model`);
+  expect(upToDate("first")).toBe(true);
+  expect(upToDate("second")).toBe(false);
+});
+
 it("a failed provider save leaves every draft field intact and reports failure", async () => {
   await mount();
   act(() =>
