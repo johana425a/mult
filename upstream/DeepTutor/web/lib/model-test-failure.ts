@@ -23,3 +23,16 @@ export function modelTestAdvice(code: unknown, detail: unknown): string {
   const { kind } = classifyTurnFailure({ code, content: detail });
   return ADVICE[kind] ?? "The test did not succeed. The reason is in the test details.";
 }
+
+const PREVIEW_REASONS: Record<string, string> = {
+  address_missing: "This provider has no address yet. Enter it on the provider page, then test again.",
+  address_wrong: "The address answers, but there is no search service behind it. Check the provider's address.",
+  key_missing: "This provider needs an API key. Enter it on the provider page, then test again.",
+};
+
+/** The locale key for a failed trial of a search, voice, picture or video service; empty when only the general line fits. */
+export function servicePreviewAdvice(reason: unknown): string {
+  if (typeof reason !== "string") return "";
+  if (Object.hasOwn(PREVIEW_REASONS, reason)) return PREVIEW_REASONS[reason];
+  return ADVICE[classifyTurnFailure({ code: reason, content: "" }).kind] ?? "";
+}

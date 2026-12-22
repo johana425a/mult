@@ -168,6 +168,16 @@ export function formatProviderLabel(provider: string, label: string, language: s
   return english;
 }
 
+/** The name of the provider in a usage record, which keeps only its technical id. */
+export function usageProviderName(provider: string, language: string): string {
+  // Calls recorded before a connection was chosen carry the name of a program class.
+  if (/^[A-Z]\w*Provider$/.test(provider)) return "";
+  const kinds: Record<string, string> = { custom: "Custom", custom_anthropic: "Custom (Anthropic API)" };
+  if (Object.hasOwn(kinds, provider)) return formatProviderLabel(provider, kinds[provider], language);
+  const key = canonicalProviderBrand(provider);
+  return Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key].name : provider;
+}
+
 /** Enrich default account names while preserving names the user chose themselves. */
 export function formatConfiguredProviderName(provider: string, name: string, language: string): string {
   const key = canonicalProviderBrand(provider);

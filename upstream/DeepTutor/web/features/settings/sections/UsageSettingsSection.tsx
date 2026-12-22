@@ -6,11 +6,12 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
 import { fetchUsageStatistics, usageYear, UsageStatisticsError, type UsageFailureCode, type UsageStatistics } from '@/lib/usage-statistics'
+import { usageProviderName } from '@/lib/provider-branding'
 import UsageActivity from '../components/UsageActivity'
 import { interfaceLocale } from '@/lib/datetime'
 
 export default function UsageSettingsSection() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const router = useRouter()
   const search = useSearchParams()
   const currentYear = new Date().getFullYear()
@@ -205,9 +206,9 @@ export default function UsageSettingsSection() {
                               {t('{{calls}} estimated calls', { calls: n(model.estimated_calls) })}
                             </span>
                           )}
-                          {model.provider && (
+                          {usageProviderName(model.provider, i18n?.language ?? 'en') && (
                             <span className="mt-1 block text-[10px] font-normal text-[var(--muted-foreground)]">
-                              {model.provider}
+                              {usageProviderName(model.provider, i18n?.language ?? 'en')}
                             </span>
                           )}
                         </th>

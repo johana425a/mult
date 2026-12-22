@@ -64,6 +64,19 @@ def media_result(raw: bytes, content_type: str, kind: str) -> dict:
     }
 
 
+def _failure_reason(service: str, exc: Exception) -> str:
+    from deeptutor.services.config.test_runner import connection_failure_code
+
+    text = str(exc)
+    if "requires base_url" in text:
+        return "address_missing"
+    if "requires api_key" in text:
+        return "key_missing"
+    if service == "search" and "HTTP 404" in text:
+        return "address_wrong"
+    return connection_failure_code(exc)
+
+
 async def preview_events(
     catalog: dict,
     service: str,
@@ -150,9 +163,10 @@ async def preview_events(
             yield await task
     except TimeoutError:
         yield {"type": "error", "code": "timeout"}
-    except Exception:
-        # Provider errors may include credentials, request bodies and signed URLs.
-        yield {"type": "error", "code": "failed"}
+    except Exception as exc:
+        # Provider errors may include credentials, request bodies and signed
+        # URLs, so only the kind of the failure leaves this function.
+        yield {"type": "error", "code": "failed", "reason": _failure_reason(service, exc)}
     finally:
         task.cancel()
         if pending:

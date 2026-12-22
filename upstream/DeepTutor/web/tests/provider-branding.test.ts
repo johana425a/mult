@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { formatConfiguredProviderName, formatProviderLabel } from "@/lib/provider-branding";
+import { formatConfiguredProviderName, formatProviderLabel, usageProviderName } from "@/lib/provider-branding";
 
 const backend = (file: string) => fs.readFileSync(path.join(process.cwd(), "..", "deeptutor", ...file.split("/")), "utf8");
 
@@ -21,4 +21,12 @@ test("a brand and a name the learner chose stay as they are", () => {
   assert.equal(formatConfiguredProviderName("custom", "My gateway", "zh"), "My gateway");
   assert.equal(formatConfiguredProviderName("custom", "OpenAI Compatible", "zh"), "自定义（兼容 OpenAI 的接口）");
   assert.equal(formatConfiguredProviderName("custom", "OpenAI Compatible", "en"), "OpenAI Compatible");
+});
+
+test("the usage table names providers, not program parts", () => {
+  assert.equal(usageProviderName("custom", "zh"), "自定义");
+  assert.equal(usageProviderName("custom", "en"), "Custom");
+  assert.equal(usageProviderName("siliconflow", "zh"), "SiliconFlow");
+  assert.equal(usageProviderName("OpenAICompatProvider", "zh"), "");
+  assert.equal(usageProviderName("some-gateway", "zh"), "some-gateway");
 });

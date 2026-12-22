@@ -58,7 +58,17 @@ async def _answer_soon(complete: Callable[..., Awaitable[str]], config: Any, **k
     )
 
 
-def _failure_code(exc: Exception) -> str:
+async def _vectors_soon(client: Any, texts: list[str]) -> list[list[float]]:
+    """The same for embeddings, whose waits are made for indexing a library."""
+    if hasattr(client.adapter, "_MAX_RETRIES"):
+        client.adapter._MAX_RETRIES = _TEST_RETRIES
+    # The role of a search question also shortens the waits of the client.
+    return await asyncio.wait_for(
+        client.embed(texts, input_type="search_query"), timeout=_TEST_DEADLINE_SECONDS
+    )
+
+
+def connection_failure_code(exc: Exception) -> str:
     """The code of a failed test, the same one a failed answer would carry."""
     from deeptutor.services.llm.turn_recovery import (
         classify_failure,
@@ -194,7 +204,7 @@ class ConfigTestRunner:
             run.status = "failed"
             # The page says what to do in plain words; the text of the provider
             # stays in the details of the test.
-            run.emit("failed", str(exc), code=_failure_code(exc))
+            run.emit("failed", str(exc), code=connection_failure_code(exc))
 
     def _persist_embedding_dimension(
         self,
@@ -439,7 +449,7 @@ class ConfigTestRunner:
             "DeepTutor embedding smoke test",
             "DeepTutor retrieval batch probe",
         ]
-        vectors = await client.embed(probe_texts)
+        vectors = await _vectors_soon(client, probe_texts)
         if len(vectors) != len(probe_texts):
             raise ValueError(
                 "Embedding service returned an unexpected number of vectors "

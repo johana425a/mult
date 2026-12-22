@@ -11,6 +11,9 @@
 - 提供元を追加した直後の画面が途中から表示され、アドレスとキーの欄が見えない。
 - 嵌入モデルのために追加した提供元では、画面の例どおりに `…/v1` を入力しても必ず失敗し、理由は英語の詳細にしかない。
 - 使ったツールの一覧が `web_search` のような内部の名前で表示される。
+- 嵌入と検索の確認は、アドレスを間違えると 30 秒以上待たせたうえ、一般的な失敗の文しか出さない。
+- 使用量の表に `custom` や `OpenAICompatProvider`、「TTFT」「TPS」が並ぶ。
+- 「学習進度」の画面は読書の補助機能だけを数えるのに、課程を何時間も学んだ学習者へ「近期学习操作 0」と表示する。
 - 一般設定の先頭が「卸载 DeepSteam」で、最初に目に入る操作がアンインストールだった。
 
 ## 決定
@@ -23,8 +26,11 @@
 - 提供元を追加したあとは、画面の幅に関係なく、新しい提供元の先頭を表示します。
 - 提供元のアドレスは、嵌入モデルでも他と同じ形で入力します。`…/v1` のような基底のアドレスだけを `/embeddings` まで補い、具体的な接続先はそのまま使います。
 - 使ったツールは、返信の経過と同じ言葉で表示します（`toolActionLabel`）。
+- 確認ボタンは一度だけ接続し、理由の番号（`connection_failure_code`、検索では `address_missing`、`key_missing`、`address_wrong` も）を返します。文は画面が作り、内部の例外は表示しません。
+- 使用量の表の提供元は `usageProviderName` が訳します。プログラムの部品名しか残っていない古い記録では、提供元を表示しません。
+- 読書だけを扱う画面は「阅读进度」と呼び、課程の習得は「个性化学习」への案内にします。記録がない項目を 0 と表示しません。
 - アンインストールは一般設定の最後に置きます。
 
 ## 確認
 
-`tests/test_provider_display_name.py`、`tests/test_unified_model_connection.py`、`tests/test_embedding_provider_address.py`、`web/tests/connection-summary.spec.tsx`、`web/tests/model-test-failure.test.ts`、`web/tests/server-step-names.spec.tsx`、`web/tests/resolved-model.spec.tsx`、`web/tests/provider-branding.test.ts`、`web/tests/provider-registry-workflow.spec.tsx`、`web/tests/reasoning-effort.test.ts`
+`tests/test_provider_display_name.py`、`tests/test_unified_model_connection.py`、`tests/test_embedding_provider_address.py`、`web/tests/connection-summary.spec.tsx`、`web/tests/model-test-failure.test.ts`、`web/tests/server-step-names.spec.tsx`、`web/tests/resolved-model.spec.tsx`、`web/tests/provider-branding.test.ts`、`web/tests/provider-registry-workflow.spec.tsx`、`web/tests/reasoning-effort.test.ts`、`tests/test_model_test_failure_code.py`、`tests/test_service_preview_reason.py`、`web/tests/settings-service-preview.spec.tsx`、`web/tests/reading-progress-page.spec.tsx`

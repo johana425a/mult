@@ -10,6 +10,7 @@ import {
 } from '@/features/settings/store/SettingsStore'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { modelTestFingerprint } from '@/lib/model-settings'
+import { servicePreviewAdvice } from '@/lib/model-test-failure'
 import { inputClass, subPanelClass } from './shared'
 import { registryButton, registryPrimary } from './RegistryControls'
 
@@ -57,6 +58,7 @@ function Preview({ service, profile, model }: Props) {
   const [audioUrl, setAudioUrl] = useState('')
   const [result, setResult] = useState<Result | null>(null)
   const [state, setState] = useState('idle')
+  const [advice, setAdvice] = useState('')
   const [phase, setPhase] = useState('requesting')
   const request = useRef<AbortController | null>(null)
   const mediaUrl = useRef('')
@@ -79,6 +81,7 @@ function Preview({ service, profile, model }: Props) {
   }, [file])
   function clearResult() {
     setResult(null)
+    setAdvice('')
     setState('idle')
     if (mediaUrl.current) URL.revokeObjectURL(mediaUrl.current)
     mediaUrl.current = ''
@@ -143,6 +146,7 @@ function Preview({ service, profile, model }: Props) {
               setPhase(event.phase === 'rendering' ? 'rendering' : 'requesting')
             if (event.type === 'error') {
               setState(event.code === 'timeout' ? 'timeout' : 'failed')
+              setAdvice(servicePreviewAdvice(event.reason))
               completed = true
             }
             if (event.type === 'result') {
@@ -287,7 +291,7 @@ function Preview({ service, profile, model }: Props) {
           aria-live="polite"
           className={`text-xs leading-relaxed ${['failed', 'timeout', 'invalidAudio'].includes(state) ? 'text-red-600 dark:text-red-400' : 'text-[var(--muted-foreground)]'}`}
         >
-          {t(`settings.servicePreview.status.${message}`)}
+          {t(state === 'failed' && advice ? advice : `settings.servicePreview.status.${message}`)}
         </p>
       )}
       {(running || state === 'cancelled' || state === 'timeout') && service === 'videogen' && (

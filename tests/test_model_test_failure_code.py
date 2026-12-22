@@ -9,7 +9,7 @@ import httpx
 import openai
 
 from deeptutor.services.config import test_runner
-from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, _failure_code
+from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun, connection_failure_code
 from deeptutor.services.llm.exceptions import LLMAPIError
 
 
@@ -42,7 +42,7 @@ class ModelTestFailureCodeTests(unittest.TestCase):
             ),
         ):
             with self.subTest(code=code, error=type(error).__name__):
-                self.assertEqual(code, _failure_code(error))
+                self.assertEqual(code, connection_failure_code(error))
 
     def test_the_failed_event_carries_the_code_and_the_original_text(self):
         run = TestRun(id="r", service="llm")
@@ -58,6 +58,37 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         self.assertEqual("account_sign_in_required", last["code"])
         self.assertIn("Incorrect API key", last["message"])
 
+    def test_the_refusal_of_an_embedding_service_has_its_code(self):
+        from deeptutor.services.embedding.adapters.base import EmbeddingProviderError
+
+        for status, body, code in (
+            (401, '{"error":"invalid api key"}', "account_sign_in_required"),
+            (402, '{"error":"Insufficient Balance"}', "model_rate_or_quota_limit"),
+            (404, '{"error":"model not found"}', "model_not_found"),
+            (503, "busy", "provider_unavailable"),
+        ):
+            with self.subTest(status=status):
+                error = EmbeddingProviderError(
+                    f"HTTP {status}", status=status, body=body, model="bge", url="https://p.example/v1/embeddings", provider="openai_compat"
+                )
+                self.assertEqual(code, connection_failure_code(error))
+
+    def test_an_embedding_address_nobody_answers_ends_the_test_soon(self):
+        # It repeated for minutes, as if a library were being indexed.
+        catalog = {
+            "connections": [{"id": "c", "name": "x", "provider": "custom", "binding": "custom", "api_key": "k",
+                             "base_url": "http://127.0.0.1:9/v1", "source_service": "embedding"}],
+            "services": {"embedding": {"active_profile_id": "p", "active_model_id": "m", "profiles": [
+                {"id": "p", "name": "x", "binding": "custom", "provider_ref": {"connection_id": "c"},
+                 "models": [{"id": "m", "name": "bge", "model": "bge"}]}]}},
+        }
+        run = TestRun(id="r", service="embedding")
+        started = time.monotonic()
+        ConfigTestRunner()._run_sync(run, catalog)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual("failed", run.events[-1]["type"])
+        self.assertEqual("model_connection_failed", run.events[-1]["code"])
+
     def test_a_provider_that_never_answers_ends_the_test(self):
         """With the retries of background work this took many minutes."""
         limits = {}
@@ -72,7 +103,7 @@ class ModelTestFailureCodeTests(unittest.TestCase):
                 asyncio.run(test_runner._answer_soon(silent, object(), prompt="Reply with OK."))
         self.assertLess(time.monotonic() - started, 5)
         self.assertLessEqual(limits["max_retries"], 1)
-        self.assertEqual("model_connection_failed", _failure_code(raised.exception))
+        self.assertEqual("model_connection_failed", connection_failure_code(raised.exception))
 
 
 if __name__ == "__main__":
