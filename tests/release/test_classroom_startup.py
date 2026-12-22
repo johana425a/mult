@@ -26,22 +26,28 @@ class ClassroomStartupTests(unittest.TestCase):
             stack.enter_context(patch.object(runtime.subprocess,'Popen',return_value=SimpleNamespace(pid=1234)))
             stack.enter_context(patch.object(runtime.psutil,'Process',return_value=SimpleNamespace(create_time=lambda:1)))
             stack.enter_context(patch.object(runtime.time,'sleep'))
+            # Nothing of ours is running before the launch; every status read
+            # below happens after the child was spawned and recorded.
+            stack.enter_context(patch.object(runtime,'owned_process',return_value=None))
             stack.enter_context(patch.object(runtime,'status',side_effect=statuses))
-            stopped=stack.enter_context(patch.object(runtime,'stop'))
+            # start() already holds the lifecycle lock, so it stops through the
+            # unlocked _stop(); the public stop() would wait on its own lock.
+            stopped=stack.enter_context(patch.object(runtime,'_stop'))
             try:return runtime.start(),None,stopped.call_count
             except RuntimeError as error:return None,str(error),stopped.call_count
 
     def test_child_exit_is_failure_not_success_with_running_false(self):
-        value,error,stops=self.invoke([{'running':False},{'running':False,'healthy':False}])
+        value,error,stops=self.invoke([{'running':False,'healthy':False}])
         self.assertIsNone(value);self.assertIn('exited before startup',error);self.assertEqual(stops,0)
 
     def test_unhealthy_startup_times_out_and_stops_owned_child(self):
-        value,error,stops=self.invoke([{'running':False}]+[{'running':True,'healthy':False}]*15)
+        value,error,stops=self.invoke([{'running':True,'healthy':False}]*15)
         self.assertIsNone(value);self.assertIn('timed out',error);self.assertEqual(stops,1)
 
     def test_only_healthy_running_child_succeeds(self):
-        value,error,stops=self.invoke([{'running':False},{'running':True,'healthy':True}])
+        value,error,stops=self.invoke([{'running':True,'healthy':False},{'running':True,'healthy':True}])
         self.assertIsNone(error);self.assertTrue(value['healthy']);self.assertEqual(stops,0)
+        self.assertEqual(value['mode'],'standalone')
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

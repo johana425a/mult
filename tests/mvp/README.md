@@ -8,6 +8,8 @@
 python tests\mvp\test_smoke.py
 ```
 
+起動中の DeepSteam が必要です。pytest で一括実行する場合、この確認は既定では省略されます。実行するには、接続先を `DEEPSTEAM_BASE_URL`（例：`http://127.0.0.1:8011`）に設定してください。
+
 ## review→study を確認する
 
 合成データを入れたテスト用の作業スペースとセッション ID を指定します。以下の三つの確認で同じ変数を使用します。

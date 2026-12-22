@@ -14,11 +14,18 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal_runtime as runtime
-from test_portal_startup import healthy_status, owned_processes
+from test_portal_startup import HARNESS_STARTED, healthy_status, owned_processes
 
 
 ORDER = ['harness_runtime.py', 'deeptutor_runtime.py',
          'openmaic_runtime.py', 'render_runtime.py']
+
+
+def launched(args, action='start'):
+    """Script name of ``[python, -I, -B, script, action, (--coordinated)]``."""
+    if args[4] != action:
+        raise AssertionError('Unexpected launcher action: %r' % (args[4],))
+    return Path(args[3]).name
 
 
 class ParallelLauncherTests(unittest.TestCase):
@@ -43,9 +50,11 @@ class ParallelLauncherTests(unittest.TestCase):
 
         def launch(args, **kwargs):
             nonlocal active, peak
-            name = Path(args[-2]).name
+            name = launched(args)
             index = ORDER.index(name)
-            self.assertEqual(args[-1], 'start')
+            # Launchers only record their PIDs; the portal then waits once.
+            # The Harness launcher keeps its own authenticated readiness check.
+            self.assertEqual(args[5:], [] if name == 'harness_runtime.py' else ['--coordinated'])
             self.assertEqual(kwargs['stdout'], subprocess.DEVNULL)
             self.assertEqual(kwargs['stderr'], subprocess.DEVNULL)
             with lock:
@@ -75,7 +84,7 @@ class ParallelLauncherTests(unittest.TestCase):
         lock = threading.Lock()
 
         def launch(args, **kwargs):
-            name = Path(args[-2]).name
+            name = launched(args)
             entered.wait()
             if first_error and name == ORDER[0]:
                 raise OSError('SECRET-fixture-command-key')
@@ -118,9 +127,10 @@ class ParallelLauncherTests(unittest.TestCase):
 
     def test_portal_starts_only_after_all_launchers_complete_then_checks_all_services(self):
         def invoke(completed):
-            def portal():
+            def portal(**kwargs):
+                self.assertEqual(kwargs, {'coordinated': True})
                 self.assertEqual(completed, set(ORDER))
-                return healthy_status()
+                return None
             with patch.object(runtime, 'start_portal', side_effect=portal) as start_portal, \
                  patch.object(runtime, 'status', return_value=healthy_status()), \
                  patch.object(runtime, 'recorded_processes', return_value=(owned_processes(), set())):
@@ -138,8 +148,8 @@ class ParallelLauncherTests(unittest.TestCase):
     def test_stop_is_still_serial_and_in_original_reverse_order(self):
         calls = []
         def stop(args, **kwargs):
-            calls.append(Path(args[-2]).name)
-            self.assertEqual(args[-1], 'stop')
+            calls.append(launched(args, 'stop'))
+            self.assertEqual(args[5:], [])
             self.assertNotIn('stdout', kwargs)
             return SimpleNamespace(returncode=len(calls))
         with patch.object(runtime.subprocess, 'run', side_effect=stop), \
@@ -172,7 +182,7 @@ class ParallelLauncherTests(unittest.TestCase):
 
     def test_wrapper_timeout_is_retained_as_safe_failure_and_does_not_drop_peers(self):
         def launch(args, **kwargs):
-            if Path(args[-2]).name == ORDER[0]:
+            if launched(args) == ORDER[0]:
                 raise subprocess.TimeoutExpired('SECRET-fixture-command', 180)
             return SimpleNamespace(returncode=0)
         with patch.object(runtime.subprocess, 'run', side_effect=launch):
@@ -183,12 +193,15 @@ class ParallelLauncherTests(unittest.TestCase):
 
 
 class StartupTimingTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(runtime, 'listeners', return_value=[]))
+
     def test_monotonic_service_and_total_durations(self):
         clock = [10.0]
         def upstream(*args, **kwargs):
             clock[0] += 8
-            return []
-        def portal():
+            return [HARNESS_STARTED]
+        def portal(**kwargs):
             clock[0] += 2
         def readiness(*args):
             clock[0] += 1
@@ -199,17 +212,27 @@ class StartupTimingTests(unittest.TestCase):
              patch.object(runtime, 'wait_for_startup', side_effect=readiness) as wait, \
              patch.object(runtime, '_write_startup_timings') as write:
             report = runtime.start_services(timeout=37)
-        wait.assert_called_once_with(37, None)
+        # One startup budget: readiness gets what the launchers (8s) and the
+        # portal launch (2s) left of it, not a fresh full timeout.
+        wait.assert_called_once_with(27, None)
         self.assertEqual([item['elapsed_seconds'] for item in report['timings']], [2, 1, 11])
         self.assertEqual([item['started_after_seconds'] for item in report['timings']], [8, 10, 0])
         write.assert_called_once_with(report['timings'])
 
     def test_timing_log_failure_does_not_change_startup(self):
-        with patch.object(runtime, 'upstream', return_value=[]), \
-             patch.object(runtime, 'start_portal', return_value={}), \
+        original = Path.mkdir
+        logs = runtime.STORAGE.logs
+        def mkdir(path, *args, **kwargs):
+            # Only the diagnostics folder fails; the service lock still works.
+            if path == logs:
+                raise OSError('fixture disk failure')
+            return original(path, *args, **kwargs)
+        with patch.object(runtime, 'upstream', return_value=[HARNESS_STARTED]), \
+             patch.object(runtime, 'start_portal', return_value=None), \
              patch.object(runtime, 'wait_for_startup', return_value={'ready': True, 'reason': 'ready'}), \
-             patch.object(Path, 'mkdir', side_effect=OSError('fixture disk failure')):
+             patch.object(Path, 'mkdir', autospec=True, side_effect=mkdir) as attempted:
             self.assertTrue(runtime.start_services()['startup']['ready'])
+        self.assertIn(logs, [call.args[0] for call in attempted.call_args_list])
 
     def test_timings_append_only_safe_metadata_and_keep_prior_entry(self):
         events = [{'service': 'portal', 'phase': 'launch', 'started_after_seconds': 1,

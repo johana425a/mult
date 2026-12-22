@@ -226,11 +226,19 @@ class LifecycleTests(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_slow_classroom_remains_registered(self):
+        # Use a synthetic installed classroom package; a source checkout has
+        # neither the standalone server nor OpenMAIC's node_modules.
+        standalone = Path(self.enterContext(TemporaryDirectory())) / "openmaic-standalone"
+        standalone.mkdir()
+        (standalone / "server.js").write_text("", encoding="utf-8")
+        self.replace(classroom, "STANDALONE", new=standalone)
+        self.replace(classroom, "NODE", new=Path(sys.executable))
         self.replace(classroom, "environment", return_value={})
         self.popen.side_effect = self.spawn
         self.replace(classroom, "_stop", side_effect=AssertionError("premature shutdown"))
         self.assertTrue(classroom.start(coordinated=True)["registered"])
         self.assertEqual(lifecycle.process_rows(classroom.STATE)[0]["pid"], 101)
+        self.assertEqual(self.popen.call_args.args[0], [sys.executable, str(standalone / "server.js")])
         classroom._stop.assert_not_called()
 
     def test_renderer_port_occupied(self):

@@ -23,6 +23,9 @@ class AdvancedBatchTests(unittest.TestCase):
             pdf.save(self.source)
         self.digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
         self.jobs = module.DocumentJobs(test_root=self.root)
+        # Local MinerU is opt-in (Settings); these batches exercise the opted-in path.
+        self.assertFalse(self.jobs.get_policy()['local_mineru_enabled'])
+        self.jobs.set_policy(True)
         job = self.jobs.submit(self.root, {'path': self.source.name, 'engine': 'builtin'})
         with self.jobs.connect() as db:
             self.row = db.execute('SELECT * FROM jobs WHERE id=?', (job['job_id'],)).fetchone()
@@ -87,6 +90,16 @@ class AdvancedBatchTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertTrue(reused['truncated'])
         self.assertEqual(reused['coverage']['structure_page_range'], [1, 8])
+
+    def test_disabled_local_parser_never_starts_the_engine_and_restarts_at_the_unit(self):
+        self.jobs.set_policy(False)
+        result = self.read()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error']['code'], 'document_local_parser_disabled')
+        self.assertEqual(result['restart_start_unit'], 1)
+        self.assertEqual(result['next_tool'], 'read_document_image')
+        self.assertFalse(result['reading_policy']['local_mineru_enabled'])
+        self.assertEqual(self.calls, [])
 
     def test_locator_remap_covers_nested_assets_and_rejects_outside_subset(self):
         parsed = {'source_sha256': 'subset', 'units': [{'locator': {'page': 2}, 'assets': [{'locator': {'page': 2}}]}],
