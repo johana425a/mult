@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { useHydratedState } from "@/hooks/useHydratedState";
 import { browserStorage } from "@/shared/storage";
 
 const WIDTH_KEY = "deeptutor.sidebar.width";
@@ -18,9 +19,26 @@ function clampWidth(width: number, max: number) {
   return Math.round(Math.max(MIN_WIDTH, Math.min(max, width)));
 }
 
+function readStoredWidth() {
+  const stored = Number(browserStorage.readRaw("local", WIDTH_KEY));
+  return Number.isFinite(stored) && stored > 0
+    ? clampWidth(stored, MAX_WIDTH)
+    : DEFAULT_WIDTH;
+}
+
+function readMaxWidth() {
+  return Math.max(
+    MIN_WIDTH,
+    Math.min(MAX_WIDTH, Math.floor(window.innerWidth * 0.45)),
+  );
+}
+
 export function useSidebarResize(disabled: boolean) {
-  const [preferredWidth, setPreferredWidth] = useState(DEFAULT_WIDTH);
-  const [max, setMax] = useState(MAX_WIDTH);
+  const [preferredWidth, setPreferredWidth] = useHydratedState(
+    readStoredWidth,
+    DEFAULT_WIDTH,
+  );
+  const [max, setMax] = useHydratedState(readMaxWidth, MAX_WIDTH);
   const [resizing, setResizing] = useState(false);
   const drag = useRef<{
     pointerId: number;
@@ -30,23 +48,10 @@ export function useSidebarResize(disabled: boolean) {
   const width = clampWidth(preferredWidth, max);
 
   useEffect(() => {
-    const stored = Number(browserStorage.readRaw("local", WIDTH_KEY));
-    if (Number.isFinite(stored) && stored > 0) {
-      // Hydrate after mount to keep the initial render consistent with SSR.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPreferredWidth(clampWidth(stored, MAX_WIDTH));
-    }
-    const updateBounds = () =>
-      setMax(
-        Math.max(
-          MIN_WIDTH,
-          Math.min(MAX_WIDTH, Math.floor(window.innerWidth * 0.45)),
-        ),
-      );
-    updateBounds();
+    const updateBounds = () => setMax(readMaxWidth());
     window.addEventListener("resize", updateBounds);
     return () => window.removeEventListener("resize", updateBounds);
-  }, []);
+  }, [setMax]);
 
   useEffect(() => {
     if (!resizing || disabled) return;
