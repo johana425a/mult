@@ -97,7 +97,7 @@ const TEACHING_RULES = `RULES FOR THIS LESSON (outlines, pages, questions and na
 5. Never invent data, measurements, quotations, page numbers, sources or exam facts. Numbers other than the material's appear only in a practice question or a try-it-yourself page that says so openly (in Chinese: "假设……").
 6. A figure is evidence for what it shows and nothing more. Say what can be seen on it and what that means for the goal; do not read values from it that it does not give. If a printed label disagrees with what is drawn, say so once and keep one wording throughout.
 7. Speak to the learner about the subject only. No remarks about how the material was read, recognised, checked or processed, no file names, versions, hashes or internal identifiers, and no disclaimer that changes nothing for the learner.
-8. A question holds its task and the conditions needed to answer it, never a hint of the answer. The page before a quiz and the opening words of a quiz do not name an answer either. The analysis, shown after submission, explains the answer completely.
+8. A question holds its task and the conditions needed to answer it, never a hint of the answer. A calculation in a question uses another case or other numbers than an example the material or the lesson works out, so that the learner has to calculate. The opening words of a quiz do not name an answer either. The analysis, shown after submission, explains the answer completely.
 9. Explain each point once, completely, where it first belongs. Later pages build on it.`;
 
 /** Conservative input estimate; the model server still enforces its real token

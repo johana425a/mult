@@ -75,6 +75,20 @@ describe('correcting a lesson where the fault stands', () => {
     expect(text(before)).toEqual(text(lesson()));
   });
 
+  it('leaves out the label and the id that a reader copies in front of its line', () => {
+    const { scenes } = corrected({ problems: [
+      { id: 'p1.2', kind: 'contradiction', why: '资料写的是增大。', fix: '[slide] 竞争性抑制：表观 Km 增大，Vmax 不变。' },
+      { id: 'p1.5', kind: 'contradiction', why: 'Vmax 不变。', fix: 'p1.5 [spoken] 它使表观 Km 增大。' },
+      { id: 'p3.5', kind: 'question', why: '说得不全。', fix: '[analysis, shown after submission] 竞争性抑制时 Vmax 不变，表观 Km 增大。' }],
+      missing: [{ page: 2, why: '没有讲单位。', say: '[spoken] 结果的单位和 [S] 相同。' }] });
+    const lines = text(scenes);
+    expect(lines).toContain('p1.2 [slide] 竞争性抑制：表观 Km 增大，Vmax 不变。');
+    expect(lines).toContain('p1.5 [spoken] 它使表观 Km 增大。');
+    expect(lines).toContain('p3.5 [analysis, shown after submission] 竞争性抑制时 Vmax 不变，表观 Km 增大。');
+    // Brackets that belong to the subject stay.
+    expect(lines).toContain('p2.7 [spoken] 结果的单位和 [S] 相同。');
+  });
+
   it('removes a line, and a spotlight on what is no longer there', () => {
     const scenes = [slide('one', '抑制类型', [box('one_a', 150, '<p style="font-size:24px">OCR 已核对。</p>'), box('one_b', 260, '<p style="font-size:24px">Km 不变。</p>')], ['本页经过识别。看 Km。'])];
     const { scenes: after } = corrected({ problems: [{ id: 'p1.2', kind: 'remark', why: '与内容无关。', fix: '' }, { id: 'p1.4', kind: 'remark', why: '与内容无关。', fix: '' }] }, scenes);
@@ -114,7 +128,7 @@ describe('the second reading of a lesson', () => {
   const run = (answers: string[], more: Partial<Parameters<typeof reviewLesson>[0]> = {}) => {
     const asked: string[] = [];
     const ask = vi.fn(async (_system: string, user: string) => { asked.push(user); return answers.shift() ?? answer({}); });
-    const remake = vi.fn(async (scene: Scene) => [{ ...scene, id: `${scene.id}_again` } as Scene]);
+    const remake = vi.fn(async (scene: Scene, _faults: string[]) => [{ ...scene, id: `${scene.id}_again` } as Scene]);
     const addPage = vi.fn(async (gap: { title: string }) => [slide('added', gap.title, [], ['补上这一步。'])]);
     return { asked, ask, remake, addPage, result: reviewLesson({ contract, scenes: lesson(), ask, remake, addPage, ...more }) };
   };
@@ -142,6 +156,22 @@ describe('the second reading of a lesson', () => {
     expect(scenes.map(scene => scene.id)).toEqual(['one_again', 'added', 'two', 'q']);
     expect(scenes.map(scene => scene.order)).toEqual([1, 2, 3, 4]);
     expect(review.openPoints).toEqual([]);
+  });
+
+  it('asks another question instead of cutting the example that a question repeats', async () => {
+    const leak = answer({ problems: [
+      { id: 'p1.2', kind: 'leak', why: '本页已给出第 1 题的结果。', fix: '' }, { id: 'p1.5', kind: 'leak', why: '讲解已说出结果。', fix: '看图。' }] });
+    const before = lesson(), taught = text(before).filter(line => line.startsWith('p1.'));
+    const { result, remake } = run([leak, leak, leak]);
+    const { scenes, review } = await result;
+    expect(text(scenes).filter(line => line.startsWith('p1.'))).toEqual(taught);
+    expect(remake).toHaveBeenCalledTimes(REVIEW_ROUNDS - 1);
+    const [scene, faults] = remake.mock.calls[0];
+    expect(scene.type).toBe('quiz');
+    expect(faults).toHaveLength(2);
+    expect(faults[0]).toMatch(/^The lesson already works out "竞争性抑制：表观 Km 减小，Vmax 不变。"\. The question that asks for it needs another case/);
+    // The learner is not warned of a repeated example.
+    expect(review.openPoints.map(point => point.note).join()).not.toContain('结果');
   });
 
   it('tells the learner what is still open after the last reading, and makes no page nobody reads', async () => {

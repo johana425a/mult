@@ -185,7 +185,7 @@ CHECK, in this order
 1. Numbers. Recalculate every calculation yourself. Compare every value, unit, condition and definition with the material.
 2. Subject. Statements that are false, that contradict the material, or that the lesson presents as the material's although it does not say them. What is calculated, plotted or concluded from the material's data belongs to the material. Correct standard knowledge that the material lacks is welcome when the lesson marks it as an addition; if it is marked nowhere, report the line where it first appears with kind "unmarked" and a fix that adds the mark. What a symbol stands for, usual units and plain arithmetic need no mark.
 3. Pictures. Statements about a picture that the picture does not show.
-4. Questions. Solve each one before you look at its key. The key must be right, be the only right choice and agree with the analysis. Neither the question nor the end of the page before it may give the answer away.
+4. Questions. Solve each one before you look at its key. The key must be right, be the only right choice and agree with the analysis. A question may not hint at its answer. A calculation may not ask for a case that a page works out with the same numbers: report that question, not the page, with kind "leak" and fix null.
 5. Remarks that are not about the subject: how the material was read or checked, file names, identifiers, disclaimers that change nothing.
 6. The goal. Go through everything it names. Is each thing taught so that the learner can do it alone afterwards?
 7. The material. Is a sentence that matters for the goal taught nowhere?
@@ -193,15 +193,16 @@ ${round > 1 ? '\nThis lesson was corrected after an earlier reading. Report only
 ANSWER
 {"problems":[{"id":"p3.2","kind":"number|subject|contradiction|unmarked|picture|question|leak|remark","why":"","fix":""}],"missing":[{"page":4,"why":"","say":""}],"gaps":[{"after_page":6,"why":"","title":"","teach":""}]}
 - why: one short sentence that the learner can understand, in the lesson's language, without ids.
-- fix: the whole corrected line, in the lesson's language and in the same form: LaTeX stays LaTeX, a table row keeps its " | ", an answer key is its letters. Use "" to remove the line, and null when no changed line can repair it and the page has to be made again.
+- fix: the whole corrected line without its id and label, in the lesson's language and in the same form: LaTeX stays LaTeX, a table row keeps its " | ", an answer key is its letters. Use "" to remove the line, and null when no changed line can repair it and the page has to be made again. Never remove an explanation or a step of a worked example that is right.
 - missing: something small that the narration of one page can add. say: the one to three sentences the teacher says there.
 - gaps: a part of the goal that no page teaches. teach: what a new page has to teach, with the numbers to use.
 - Leave a list empty when there is nothing to report.`;
 }
 
 const text = (value: unknown): string => typeof value === 'string' ? squeeze(value) : '';
-/** The reader's own marks never reach the learner. */
-const withoutMarks = (value: string): string => value.replace(/\s*[[(（【]?\b(?:src_\d+|p\d+\.\d+)\b(?:\s*[,，、]\s*(?:src_\d+|p\d+\.\d+))*[\])）】]?/g, '').trim();
+/** The reader's own marks never reach the learner: ids anywhere, and the label it may copy in front of a line. */
+const LABEL = /^\s*\[(?:slide|formula|table row|chart|plot|picture|shown|controls|program|spoken|discussion|question \d+|option [^\]\s]{1,3}|answer key|analysis[^\]]{0,30}|marking guide[^\]]{0,20})\]\s*/i;
+const withoutMarks = (value: string): string => value.replace(/\s*[[(（【]?\b(?:src_\d+|p\d+\.\d+)\b(?:\s*[,，、]\s*(?:src_\d+|p\d+\.\d+))*[\])）】]?/g, '').replace(LABEL, '').trim();
 
 export function parseFindings(raw: string, pages: LessonPage[]): LessonFindings | null {
   const parsed = parseJsonResponse<Record<string, unknown>>(raw);
@@ -219,8 +220,15 @@ export function parseFindings(raw: string, pages: LessonPage[]): LessonFindings 
     const fix = typeof row.fix === 'string' ? withoutMarks(row.fix) : null;
     // The same line again is not a correction: nothing in it was wrong.
     if (line && fix !== null && squeeze(fix) === squeeze(line.text)) continue;
+    const kind = text(row.kind) || 'subject';
+    if (kind === 'leak' && found.scene.content.type !== 'quiz') {
+      // A page that teaches how a question is answered does its work. The question asks for something else then.
+      const quiz = pages.find(later => later.page > found.page && later.scene.content.type === 'quiz');
+      if (quiz && line) findings.problems.push({ line: { ...line, label: 'taught', place: { in: 'page' } }, page: quiz.page, sceneId: quiz.scene.id, kind, why, fix: null });
+      continue;
+    }
     findings.problems.push({ line: line ?? { id, label: 'page', text: found.scene.title, place: { in: 'page' } },
-      page: found.page, sceneId: found.scene.id, kind: text(row.kind) || 'subject', why, fix: line ? fix : null });
+      page: found.page, sceneId: found.scene.id, kind, why, fix: line ? fix : null });
   }
   for (const row of rows('missing')) {
     const found = pageOf(row.page), say = withoutMarks(text(row.say));
@@ -362,6 +370,14 @@ export function applyFindings(scenes: Scene[], findings: LessonFindings): { scen
   return { scenes: corrected, remake };
 }
 
+/** What the writer is told when a page is made again. */
+function faultOfPage({ line, why, fix }: LessonProblem): string {
+  const quoted = `"${line.text.slice(0, 300)}"`;
+  if (line.label === 'taught') return `The lesson already works out ${quoted}. The question that asks for it needs another case or other numbers, with its conditions, key, analysis and marking guide changed to match.`;
+  if (line.place.in === 'page' && line.label !== 'picture') return why;
+  return `${quoted}: ${why}${fix ? ` It should say: "${fix}"` : ''}`;
+}
+
 const renumber = (scenes: Scene[]): Scene[] => scenes.map((scene, index) => scene.order === index + 1 ? scene : { ...scene, order: index + 1 });
 
 export async function reviewLesson(options: {
@@ -402,15 +418,15 @@ export async function reviewLesson(options: {
       scenes = applied.scenes;
       if (round === REVIEW_ROUNDS) {
         // Nothing reads the lesson again after this, so no page is made again either.
-        open = [...applied.remake.map(problem => ({ sceneId: problem.sceneId, note: problem.why })),
+        // A question that repeats an example is no mistake the learner has to be warned of.
+        open = [...applied.remake.filter(problem => problem.kind !== 'leak').map(problem => ({ sceneId: problem.sceneId, note: problem.why })),
           ...findings.gaps.map(gap => ({ sceneId: scenes[Math.min(gap.afterPage, scenes.length) - 1].id, note: gap.why }))];
         break;
       }
       for (const sceneId of new Set(applied.remake.map(problem => problem.sceneId))) {
         const faults = applied.remake.filter(problem => problem.sceneId === sceneId);
         const at = scenes.findIndex(scene => scene.id === sceneId);
-        const made = await options.remake(scenes[at], faults.map(problem => problem.line.place.in === 'page' && problem.line.label !== 'picture'
-          ? problem.why : `"${problem.line.text.slice(0, 300)}": ${problem.why}${problem.fix ? ` It should say: "${problem.fix}"` : ''}`), scenes);
+        const made = await options.remake(scenes[at], faults.map(faultOfPage), scenes);
         if (made.length) scenes = renumber([...scenes.slice(0, at), ...made, ...scenes.slice(at + 1)]);
       }
       // From the last place to the first, so that the page numbers of the reading stay valid.
