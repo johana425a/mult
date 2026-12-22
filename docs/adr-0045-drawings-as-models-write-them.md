@@ -27,7 +27,8 @@
 - 安全の検査は変えません。スクリプトや外部の読み込みを含む SVG は、これまでどおり断ります。
 - 図が得られないときは、モデルの説明を残し、描けなかったことと次にできることを一文で伝えて終わります。会話は失敗になりません。モデルが何も返さなかったときは、これまでどおり「もう一度」が出ます。
 - 本の図と操作できる図も、同じ手順で描き、一度だけ直します。
-- KaTeX、Chart.js 4、d3 7 は、アプリに入っているものを使います。モデルが CDN の住所を書いても、同じ大きな版ならアプリのものに置き換えます。ほかの版とほかのライブラリは、書かれた住所のままです。図は発信元のない枠で動くので、数式の字体は CSS の中に入れます。
+- KaTeX、Chart.js 4、d3 7 は、アプリに入っているものを使います。モデルが CDN の住所を書いても、同じ大きな版ならアプリのものに置き換えます。ほかの版とほかのライブラリは、書かれた住所のままです。図は発信元のない枠で動くので、数式の字体は CSS の中に入れます。デスクトップ版の外枠は、発信元のない枠からの読み込みを断ります。`/figure-kit/` のスクリプトと CSS だけを例外にしました（`desktop/transport.cjs`）。これがなかった間は、どの操作できる図にも「部品をダウンロードできない」という注意が出て、Chart.js と d3 の図は空でした。
+- 操作できる図の「新しいタブで開く」は、タブのないデスクトップ版では何も起きませんでした。その場で全画面にします。枠ごと広げるので、途中まで進めた練習は残ります。
 - ほかの部品を読み込めなかったときは、図の下にそう書き、「もう一度」を出します。
 - 道具を使えないモデルでも、図を本文に書く方法で「可視化」が使えます。
 
@@ -40,4 +41,4 @@
 
 ## 確認
 
-`tests/test_visualization_payloads.py`、`tests/test_harness_turn_journeys.py`、`upstream/DeepTutor/web/tests/mermaid-repair.spec.tsx`、`upstream/DeepTutor/web/tests/figure-kit.test.ts`、`upstream/DeepTutor/web/tests/figure-missing-library.spec.tsx`
+`tests/test_visualization_payloads.py`、`tests/test_harness_turn_journeys.py`、`upstream/DeepTutor/web/tests/mermaid-repair.spec.tsx`、`upstream/DeepTutor/web/tests/figure-kit.test.ts`、`upstream/DeepTutor/web/tests/figure-missing-library.spec.tsx`、`desktop/transport.test.cjs`

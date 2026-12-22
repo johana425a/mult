@@ -233,12 +233,23 @@ function socketUrl(value) {
   } catch { return null; }
 }
 
+// A figure or exercise that a model wrote runs in a sandboxed frame without an
+// origin. It may load the public libraries the app ships for it (Chart.js, d3,
+// KaTeX) and nothing else: no page, no interface, no other method.
+const FIGURE_LIBRARY = /^\/figure-kit\/[\w-][\w.-]*\.(?:js|css)$/;
+function isFigureLibrary(details) {
+  const target = applicationUrl(details.url);
+  return Boolean(target) && target.hostname === 'app' && FIGURE_LIBRARY.test(target.pathname)
+    && details.method === 'GET' && ['script', 'stylesheet'].includes(details.resourceType);
+}
+
 function allowApplicationRequest(details, ownedContents, migrationContents = new Set(), migrationPath = '/__deepsteam_storage_migration__') {
   try {
     const target = applicationUrl(details.url);
     if (!target) return false;
     if (migrationContents.has(details.webContentsId)) return details.method === 'GET' && details.resourceType === 'mainFrame' && target.pathname === migrationPath && !target.search;
     if (!ownedContents || ownedContents.isDestroyed() || details.webContentsId !== ownedContents.id) return false;
+    if (isFigureLibrary(details)) return true;
     const initiator = details.initiatorOrigin;
     if (initiator !== undefined && initiator !== '') return applicationOrigin(initiator) === initiator;
     // Shell-initiated navigation has no initiator. Fetches from an opaque or
@@ -250,6 +261,8 @@ function allowApplicationRequest(details, ownedContents, migrationContents = new
 function applicationHeaders(details, ownedContents, migrationContents = new Set(), migrationPath = '/__deepsteam_storage_migration__') {
   if (!allowApplicationRequest(details, ownedContents, migrationContents, migrationPath)) return { cancel: true };
   const headers = Object.fromEntries(Object.entries(details.requestHeaders).map(([name, value]) => [name.toLowerCase(), value]));
+  // The frame keeps its missing origin: the file is public, so it needs none.
+  if (isFigureLibrary(details)) return { requestHeaders: { accept: headers.accept || '*/*' } };
   // Chromium omits Origin from custom-scheme requests. Only the browser's
   // verified initiator may supply the missing origin; renderer headers cannot
   // choose a different application realm. Main-frame boot uses its fixed target.

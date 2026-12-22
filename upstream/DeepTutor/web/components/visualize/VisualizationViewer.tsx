@@ -4,7 +4,7 @@ import { calmActionError } from "@/lib/learner-copy";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Code2, Copy, Check, ExternalLink, Maximize2, X } from "lucide-react";
+import { Code2, Copy, Check, Maximize2, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
 import { prepareIframeHtml } from "@/lib/iframe-html";
@@ -163,41 +163,35 @@ function HtmlRenderer({ html }: { html: string }) {
     return () => window.removeEventListener("message", onMessage);
   }, [prepared]);
 
-  const handleOpenInNewTab = () => {
-    try {
-      const contentUrl = URL.createObjectURL(
-        new Blob([prepared], { type: "text/html" }),
-      );
-      const wrapper = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t("Visualization").replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)}</title><style>html,body,iframe{height:100%;width:100%;margin:0;border:0;}</style></head><body><iframe sandbox="allow-scripts" src="${contentUrl}"></iframe></body></html>`;
-      const url = URL.createObjectURL(
-        new Blob([wrapper], { type: "text/html" }),
-      );
-      window.open(url, "_blank", "noopener,noreferrer");
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-        URL.revokeObjectURL(contentUrl);
-      }, 60_000);
-    } catch {
-      /* no-op */
-    }
+  // The whole box goes full screen, not a copy of the page: an exercise keeps
+  // its state, and the button to leave stays in reach.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onChange = () => setFull(document.fullscreenElement === boxRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  const toggleFullscreen = () => {
+    void (full ? document.exitFullscreen() : boxRef.current?.requestFullscreen())?.catch(() => {});
   };
 
   return (
-    <div className="relative w-full">
+    <div ref={boxRef} className="relative w-full bg-[var(--background)]">
       <button
         type="button"
-        onClick={handleOpenInNewTab}
+        onClick={toggleFullscreen}
         className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)]/90 px-2 py-1 text-[10px] font-medium text-[var(--muted-foreground)] backdrop-blur transition-colors hover:text-[var(--foreground)]"
       >
-        <ExternalLink size={10} strokeWidth={1.8} />
-        {t("Open in new tab")}
+        {full ? <Minimize2 size={10} strokeWidth={1.8} /> : <Maximize2 size={10} strokeWidth={1.8} />}
+        {full ? t("Exit fullscreen") : t("Fullscreen")}
       </button>
       <iframe
         ref={iframeRef}
         title={t("HTML visualization")}
         sandbox="allow-scripts"
         className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)]"
-        style={{ minHeight: 320, height }}
+        style={{ minHeight: 320, height: full ? "100vh" : height }}
       />
       {incomplete === prepared && (
         <InlineAlert
@@ -566,8 +560,8 @@ export default function VisualizationViewer({
   }
 
   // TypeScript narrows ``result`` to the text-only variant from here on.
-  // HTML iframe already provides its own "Open in new tab" affordance; the
-  // sandboxed iframe also doesn't behave well inside a re-rendered modal.
+  // An HTML figure has its own full-screen button; the sandboxed iframe
+  // doesn't behave well inside a re-rendered modal.
   const supportsFullscreen =
     result.renderer.target !== "iframe" &&
     result.renderer.native_renderer !== "html";

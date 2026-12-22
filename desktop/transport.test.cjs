@@ -146,6 +146,26 @@ test('missing custom-scheme Origin is supplied from trusted initiator and spoofe
   assert.equal(applicationHeaders({...details,webContentsId:8},owner).cancel,true);
 });
 
+test('a figure in a sandboxed frame may load the libraries the app ships, and nothing else', async () => {
+  const owner = { id: 7, mainFrame: {}, isDestroyed: () => false };
+  const request = { url: 'deepsteam://app/figure-kit/chart.min.js', method: 'GET', webContentsId: 7, frame: {}, initiatorOrigin: 'null',
+    resourceType: 'script', requestHeaders: { Accept: '*/*', Cookie: 'injected=wrong', Referer: 'deepsteam://app/chat' } };
+  assert.equal(allowApplicationRequest(request, owner), true);
+  assert.equal(allowApplicationRequest({ ...request, url: 'deepsteam://app/figure-kit/katex.min.css', resourceType: 'stylesheet' }, owner), true);
+  const refused = [{ webContentsId: 8 }, { method: 'POST' }, { resourceType: 'xhr' }, { resourceType: 'subFrame' },
+    ...['deepsteam://portal/figure-kit/chart.min.js', 'deepsteam://app/figure-kit/../api/v1/settings.js', 'deepsteam://app/figure-kit/%2e%2e/api/v1/settings.js',
+      'deepsteam://app/figure-kit/a/b.js', 'deepsteam://app/figure-kit/index.html', 'deepsteam://app/api/v1/settings'].map(url => ({ url }))];
+  for (const patch of refused) {
+    assert.equal(allowApplicationRequest({ ...request, ...patch }, owner), false, JSON.stringify(patch));
+    assert.equal(applicationHeaders({ ...request, ...patch }, owner).cancel, true, JSON.stringify(patch));
+  }
+  // It gains no application authority on the way: no origin, address or cookie.
+  const { requestHeaders } = applicationHeaders(request, owner);
+  assert.deepEqual(requestHeaders, { accept: '*/*' });
+  const response = await forwardRequest(new Request(request.url, { headers: requestHeaders }), async target => new Response(target));
+  assert.equal(await response.text(), 'http://127.0.0.1:3792/figure-kit/chart.min.js');
+});
+
 test('only the main process adds the per-launch UI value, and only for the portal (ADR-0017)', async () => {
   const token = 'T'.repeat(43);
   const seen = [];

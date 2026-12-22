@@ -445,8 +445,19 @@ it("destroys the chartjs instance on unmount", async () => {
   expect(fixture.destroyedCharts).toBeGreaterThan(0);
 });
 
-it("renders html in a sandboxed iframe and opens it in a new tab", () => {
-  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+it("renders html in a sandboxed iframe and shows that same frame full screen", () => {
+  // jsdom has no full screen: keep which element the browser was asked to show.
+  let shown: Element | null = null;
+  const show = (element: Element | null) => {
+    shown = element;
+    act(() => void document.dispatchEvent(new Event("fullscreenchange")));
+    return Promise.resolve();
+  };
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => shown });
+  document.exitFullscreen = () => show(null);
+  HTMLElement.prototype.requestFullscreen = function (this: HTMLElement) {
+    return show(this);
+  };
   render(
     <VisualizationViewer
       result={canvasResult({
@@ -466,16 +477,15 @@ it("renders html in a sandboxed iframe and opens it in a new tab", () => {
   const iframe = screen.getByTitle("HTML visualization");
   expect(iframe).toBeInTheDocument();
   expect(iframe.getAttribute("srcdoc")).toContain("<p>hello figure</p>");
-  expect(
-    screen.queryByRole("button", { name: "Fullscreen" }),
-  ).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
-  expect(openSpy).toHaveBeenCalledWith(
-    expect.stringContaining("blob:"),
-    "_blank",
-    "noopener,noreferrer",
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+  expect(shown).toContainElement(iframe);
+  expect(iframe.style.height).toBe("100vh");
+
+  fireEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
+  expect(shown).toBeNull();
+  expect(screen.getByTitle("HTML visualization")).toBe(iframe);
+  expect(iframe.style.height).not.toBe("100vh");
 });
 
 it("grows the html iframe via bridge height reports and ignores foreign sources", () => {
