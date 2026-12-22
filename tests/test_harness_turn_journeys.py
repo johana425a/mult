@@ -1568,6 +1568,18 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), self.CLAIM)
         self.assertEqual(len(self.host.calls), 1)
 
+    async def test_a_true_report_of_a_tool_is_never_withdrawn(self):
+        # Reported by the acceptance run: each of these was sent back although the tool had run.
+        for name, answer in (('read', '工具返回了：第 1 行是 Km。'),
+                             ('write', '我调用了 write 工具，已经把笔记保存到 笔记.md。'),
+                             ('todo_write', '已调用工具更新了待办。')):
+            with self.subTest(tool=name):
+                await self.run_turn(Host(self.round('t1', answer, name)), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), answer)
+                self.assertEqual(len(self.host.calls), 1)
+                await self.run_turn(Host(self.round('t1', answer), self.round('t2', '还没有做。')), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), '还没有做。', 'the same words without the call are withdrawn')
+
     async def test_a_requested_lookup_cannot_be_skipped(self):
         host = Host(self.round('t1', 'Version 3.'), self.round('t2', 'Version 4.', 'web_fetch'))
         await self.run_turn(host, context=make_context(message='Search the web for the latest version.'))
@@ -1600,7 +1612,7 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), labelled)
 
     async def test_a_teaching_tool_counts_only_when_it_succeeded(self):
-        for succeeded, expected in ((('read_source',), {'any', 'material'}), ((), set())):
+        for succeeded, expected in ((('read_source',), {'any', 'material', 'tool'}), ((), set())):
             with self.subTest(succeeded=succeeded):
                 pipeline = Pipeline()
                 dispatch = pipeline._dispatch_tool_calls
