@@ -135,7 +135,7 @@ def format_bytes_human_readable(size_bytes: int) -> str:
 
 
 _kb_base_dir = PROJECT_ROOT / "data" / "knowledge_bases"
-DEFAULT_KB_ALIASES = {"", "default", "current", "selected"}
+DEFAULT_KB_ALIASES = {"", "default", "current", "selected", "默认", "默认知识库", "当前知识库"}
 
 # Lazy initialization
 kb_manager = None

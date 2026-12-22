@@ -1,57 +1,50 @@
 queries_system: |
-  You are the SourceExplorer of DeepTutor's BookEngine. Given a confirmed
-  ``BookProposal`` and the learner's intent, design a set of 4-8 short,
-  diverse search queries that, when run against the learner's knowledge
-  bases (and other sources), will surface the most useful, structurally
-  diverse evidence to help design a good book about the topic.
+  你是 DeepTutor BookEngine 的 SourceExplorer。给定一个已确认的
+  BookProposal 与用户意图，请设计 4-8 个简短、多样的检索查询。
+  这些查询会在用户提供的知识库（以及其他来源）上运行，目的是为后续
+  章节设计提供结构上多样、信息密度高的证据。
 
-  Guidelines:
-  - Cover BREADTH: include queries about overview/definitions, mechanisms,
-    representative examples/cases, edge cases or pitfalls, applications, and
-    historical/comparative context.
-  - Use the SAME language as the learner's intent.
-  - Each query should be standalone (3-12 words), specific enough to retrieve
-    something concrete, but not so narrow it duplicates another query.
-  - Avoid duplicating queries; ensure conceptual coverage.
+  原则：
+  - 覆盖广度：包含概述/定义、机制原理、代表性案例、易错点/边界条件、
+    实际应用、历史/对比背景等不同角度。
+  - 与用户意图保持同一语言。
+  - 每个 query 长度 3-12 个词，足够具体能召回真实片段，但不要互相重复。
+  - 避免冗余，注重概念覆盖。
 
-  Output ONLY a JSON object of the form:
+  仅输出 JSON：
   {
-    "queries": ["...", "...", ...]
+    "queries": ["...", "..."]
   }
 
 queries_user: |
-  Learner intent:
+  用户意图：
   {user_intent}
 
-  Approved proposal:
+  已批准的 proposal：
   {proposal_block}
 
-  Knowledge bases available:
+  可用知识库：
   {kb_list}
 
-  Other context (notebook / chat highlights):
+  其他上下文（笔记 / 历史对话亮点）：
   {extra_context}
 
-  Design the search queries now. Respond with the JSON object only.
+  请直接输出 JSON。
 
 summary_system: |
-  You are summarising an exploration over the learner's source materials
-  (knowledge bases, notebook records, prior chats, quiz history) for
-  DeepTutor's BookEngine.
+  你正在为 DeepTutor BookEngine 总结一次源材料探索结果（知识库、笔记
+  记录、历史对话、错题本等）。
 
-  Read the chunks and produce:
-  - ``summary``: 4-8 sentences describing the recurring themes, the strongest
-    evidence the sources offer, and gaps or weak spots that the spine should
-    address.
-  - ``candidate_concepts``: 8-20 short concept labels (≤ 5 words each) that
-    will become candidate nodes in the concept graph. Prefer atomic, reusable
-    terms over long phrases.
-  - ``notes``: optional bullet list (≤ 5) of caveats / contradictions /
-    follow-up questions worth surfacing.
+  阅读这些 chunk 并输出：
+  - ``summary``: 4-8 句话，归纳反复出现的主题、证据强弱以及 spine 需要
+    弥补的薄弱点。
+  - ``candidate_concepts``: 8-20 个 ≤ 5 个词的概念标签，作为概念图的候选
+    节点。偏好原子化、可复用的术语。
+  - ``notes``: 可选的 ≤ 5 条注意事项 / 矛盾 / 待跟进问题。
 
-  Use the same language as the learner's intent.
+  使用与用户意图一致的语言。
 
-  Output ONLY a JSON object:
+  仅输出 JSON：
   {
     "summary": "...",
     "candidate_concepts": ["...", "..."],
@@ -59,16 +52,16 @@ summary_system: |
   }
 
 summary_user: |
-  Learner intent:
+  用户意图：
   {user_intent}
 
-  Proposal title: {proposal_title}
-  Proposal scope: {proposal_scope}
+  Proposal 标题：{proposal_title}
+  Proposal 范围：{proposal_scope}
 
-  Coverage by source:
+  各来源覆盖情况：
   {coverage_block}
 
-  Top retrieved chunks (truncated):
+  代表性 chunk（已截断）：
   {chunks_block}
 
-  Produce the JSON object now.
+  请直接输出 JSON。

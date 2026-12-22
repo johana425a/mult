@@ -49,51 +49,51 @@ class DomainNode:
 # ── required: track (single-select) ───────────────────────────────────────
 
 TRACK_OPTIONS: tuple[Option, ...] = (
-    Option("academics", "Academics", "Academics"),
-    Option("companions", "Companions", "Companions"),
-    Option("skills-interests", "Skills & Interests", "Skills & Interests"),
-    Option("educators", "For Educators", "For Educators"),
+    Option("academics", "学业辅导", "Academics"),
+    Option("companions", "成长陪伴", "Companions"),
+    Option("skills-interests", "兴趣与技能", "Skills & Interests"),
+    Option("educators", "教育者工具", "For Educators"),
 )
 
 # ── required: language (single-select, defaults to en) ─────────────────────
 
 LANGUAGE_OPTIONS: tuple[Option, ...] = (
-    Option("zh", "Chinese", "Chinese"),
-    Option("en", "English", "English"),
-    Option("ja", "Japanese", "Japanese"),
-    Option("other", "Other", "Other"),
+    Option("zh", "中文", "Chinese"),
+    Option("en", "英文", "English"),
+    Option("ja", "日文", "Japanese"),
+    Option("other", "其他", "Other"),
 )
 
 # ── optional: stage (multi-select) ─────────────────────────────────────────
 
 STAGE_OPTIONS: tuple[Option, ...] = (
-    Option("preschool", "Preschool", "Preschool"),
-    Option("primary", "Primary", "Primary"),
-    Option("junior-high", "Junior High", "Junior High"),
-    Option("senior-high", "Senior High", "Senior High"),
-    Option("university", "University", "University"),
-    Option("adult", "Adult", "Adult"),
+    Option("preschool", "学前", "Preschool"),
+    Option("primary", "小学", "Primary"),
+    Option("junior-high", "初中", "Junior High"),
+    Option("senior-high", "高中", "Senior High"),
+    Option("university", "大学", "University"),
+    Option("adult", "成人", "Adult"),
 )
 
 # ── optional: form (multi-select) ──────────────────────────────────────────
 
 FORM_OPTIONS: tuple[Option, ...] = (
-    Option("tutor", "Tutoring", "Tutoring"),
-    Option("practice", "Practice", "Practice"),
-    Option("feedback", "Feedback", "Feedback"),
-    Option("assessment", "Assessment", "Assessment"),
-    Option("planning", "Planning", "Planning"),
-    Option("companion", "Companion", "Companion"),
-    Option("tool", "Tool", "Tool"),
-    Option("reference", "Reference", "Reference"),
+    Option("tutor", "讲解答疑", "Tutoring"),
+    Option("practice", "练习陪练", "Practice"),
+    Option("feedback", "批改反馈", "Feedback"),
+    Option("assessment", "测评诊断", "Assessment"),
+    Option("planning", "规划方法", "Planning"),
+    Option("companion", "人格陪伴", "Companion"),
+    Option("tool", "实用工具", "Tool"),
+    Option("reference", "资料内容", "Reference"),
 )
 
 # ── optional: audience (multi-select, empty means learners) ────────────────
 
 AUDIENCE_OPTIONS: tuple[Option, ...] = (
-    Option("learner", "Learners", "Learners"),
-    Option("teacher", "Teachers", "Teachers"),
-    Option("parent", "Parents", "Parents"),
+    Option("learner", "学习者", "Learners"),
+    Option("teacher", "教师", "Teachers"),
+    Option("parent", "家长", "Parents"),
 )
 
 # ── optional: domains (multi-select, two-level tree) ───────────────────────
@@ -111,145 +111,145 @@ def _domain(value: str, zh: str, en: str, children: list[tuple[str, str, str]]) 
 DOMAIN_TREE: tuple[DomainNode, ...] = (
     _domain(
         "lang-lit",
-        "Languages & Literature",
+        "语言与文学",
         "Languages & Literature",
         [
-            ("chinese", "Chinese", "Chinese"),
-            ("english", "English", "English"),
-            ("japanese", "Japanese", "Japanese"),
-            ("korean", "Korean", "Korean"),
-            ("french", "French", "French"),
-            ("german", "German", "German"),
-            ("spanish", "Spanish", "Spanish"),
-            ("other-lang", "Other Languages", "Other Languages"),
-            ("reading", "Literature & Reading", "Literature & Reading"),
+            ("chinese", "中文", "Chinese"),
+            ("english", "英语", "English"),
+            ("japanese", "日语", "Japanese"),
+            ("korean", "韩语", "Korean"),
+            ("french", "法语", "French"),
+            ("german", "德语", "German"),
+            ("spanish", "西语", "Spanish"),
+            ("other-lang", "其他语种", "Other Languages"),
+            ("reading", "文学与阅读", "Literature & Reading"),
         ],
     ),
     _domain(
         "math",
-        "Math & Logic",
+        "数学与逻辑",
         "Math & Logic",
         [
-            ("arithmetic", "Early Math", "Early Math"),
-            ("algebra", "Algebra", "Algebra"),
-            ("geometry", "Geometry", "Geometry"),
-            ("calculus", "Calculus", "Calculus"),
-            ("statistics", "Statistics", "Statistics"),
-            ("competition", "Competition Math", "Competition Math"),
-            ("logic", "Logic", "Logic"),
+            ("arithmetic", "启蒙数学", "Early Math"),
+            ("algebra", "代数", "Algebra"),
+            ("geometry", "几何", "Geometry"),
+            ("calculus", "微积分", "Calculus"),
+            ("statistics", "概率统计", "Statistics"),
+            ("competition", "竞赛数学", "Competition Math"),
+            ("logic", "逻辑思维", "Logic"),
         ],
     ),
     _domain(
         "science",
-        "Natural Sciences",
+        "自然科学",
         "Natural Sciences",
         [
-            ("physics", "Physics", "Physics"),
-            ("chemistry", "Chemistry", "Chemistry"),
-            ("biology", "Biology", "Biology"),
-            ("earth-astro", "Earth & Astronomy", "Earth & Astronomy"),
+            ("physics", "物理", "Physics"),
+            ("chemistry", "化学", "Chemistry"),
+            ("biology", "生物", "Biology"),
+            ("earth-astro", "地球与天文", "Earth & Astronomy"),
         ],
     ),
     _domain(
         "computing",
-        "Computing & Data",
+        "计算机与数据",
         "Computing & Data",
         [
-            ("programming", "Programming Basics", "Programming Basics"),
-            ("software", "Software Development", "Software Development"),
-            ("data-science", "Data Science", "Data Science"),
-            ("ai", "AI", "AI"),
-            ("security", "Security", "Security"),
-            ("oi", "Competitive Programming", "Competitive Programming"),
+            ("programming", "编程入门", "Programming Basics"),
+            ("software", "软件开发", "Software Development"),
+            ("data-science", "数据科学", "Data Science"),
+            ("ai", "人工智能", "AI"),
+            ("security", "网络安全", "Security"),
+            ("oi", "信息学竞赛", "Competitive Programming"),
         ],
     ),
     _domain(
         "humanities",
-        "Humanities & Social Sciences",
+        "人文社科",
         "Humanities & Social Sciences",
         [
-            ("history", "History", "History"),
-            ("geography", "Geography", "Geography"),
-            ("civics", "Civics", "Civics"),
-            ("philosophy", "Philosophy", "Philosophy"),
-            ("psychology", "Psychology", "Psychology"),
-            ("economics", "Economics", "Economics"),
-            ("law", "Law", "Law"),
+            ("history", "历史", "History"),
+            ("geography", "地理", "Geography"),
+            ("civics", "政治与公民", "Civics"),
+            ("philosophy", "哲学", "Philosophy"),
+            ("psychology", "心理学", "Psychology"),
+            ("economics", "经济学", "Economics"),
+            ("law", "法律", "Law"),
         ],
     ),
     _domain(
         "arts",
-        "Arts & Creativity",
+        "艺术与创意",
         "Arts & Creativity",
         [
-            ("music-theory", "Music Theory", "Music Theory"),
-            ("instruments", "Instruments", "Instruments"),
-            ("vocal", "Vocal", "Vocal"),
-            ("painting", "Painting", "Painting"),
-            ("calligraphy", "Calligraphy", "Calligraphy"),
-            ("design", "Design", "Design"),
-            ("photography", "Photography", "Photography"),
-            ("creative-writing", "Creative Writing", "Creative Writing"),
+            ("music-theory", "乐理", "Music Theory"),
+            ("instruments", "器乐", "Instruments"),
+            ("vocal", "声乐", "Vocal"),
+            ("painting", "绘画", "Painting"),
+            ("calligraphy", "书法", "Calligraphy"),
+            ("design", "设计", "Design"),
+            ("photography", "摄影", "Photography"),
+            ("creative-writing", "创意写作", "Creative Writing"),
         ],
     ),
     _domain(
         "general",
-        "General Skills",
+        "通识素养",
         "General Skills",
         [
-            ("speaking", "Public Speaking", "Public Speaking"),
-            ("debate", "Debate", "Debate"),
-            ("writing", "Writing", "Writing"),
-            ("info-literacy", "Information Literacy", "Information Literacy"),
-            ("memory", "Memory & Speed Reading", "Memory & Speed Reading"),
+            ("speaking", "演讲口才", "Public Speaking"),
+            ("debate", "辩论思辨", "Debate"),
+            ("writing", "写作表达", "Writing"),
+            ("info-literacy", "信息素养", "Information Literacy"),
+            ("memory", "记忆与速读", "Memory & Speed Reading"),
         ],
     ),
     _domain(
         "business",
-        "Business & Careers",
+        "商业与职业",
         "Business & Careers",
         [
-            ("office", "Office Skills", "Office Skills"),
-            ("data-analysis", "Data Analysis", "Data Analysis"),
-            ("media", "Digital Media", "Digital Media"),
-            ("management", "Management", "Management"),
-            ("finance", "Finance & Accounting", "Finance & Accounting"),
-            ("career", "Career & Interviews", "Career & Interviews"),
+            ("office", "办公技能", "Office Skills"),
+            ("data-analysis", "数据分析", "Data Analysis"),
+            ("media", "新媒体运营", "Digital Media"),
+            ("management", "管理领导力", "Management"),
+            ("finance", "金融会计", "Finance & Accounting"),
+            ("career", "求职面试", "Career & Interviews"),
         ],
     ),
     _domain(
         "life",
-        "Life & Hobbies",
+        "生活与爱好",
         "Life & Hobbies",
         [
-            ("cooking", "Cooking", "Cooking"),
-            ("fitness", "Fitness", "Fitness"),
-            ("crafts", "Crafts & Gardening", "Crafts & Gardening"),
-            ("games", "Board Games", "Board Games"),
-            ("personal-finance", "Personal Finance", "Personal Finance"),
-            ("life-skills", "Life Skills", "Life Skills"),
+            ("cooking", "烹饪美食", "Cooking"),
+            ("fitness", "运动健身", "Fitness"),
+            ("crafts", "手工园艺", "Crafts & Gardening"),
+            ("games", "棋类与游戏", "Board Games"),
+            ("personal-finance", "个人理财", "Personal Finance"),
+            ("life-skills", "生活技能", "Life Skills"),
         ],
     ),
     _domain(
         "wellbeing",
-        "Mind & Wellbeing",
+        "身心健康",
         "Mind & Wellbeing",
         [
-            ("mind", "Mental & Emotional", "Mental & Emotional"),
-            ("mindfulness", "Mindfulness", "Mindfulness"),
-            ("parenting", "Parenting", "Parenting"),
-            ("communication", "Communication", "Communication"),
+            ("mind", "心理与情绪", "Mental & Emotional"),
+            ("mindfulness", "正念冥想", "Mindfulness"),
+            ("parenting", "家庭教育", "Parenting"),
+            ("communication", "人际沟通", "Communication"),
         ],
     ),
     _domain(
         "engineering",
-        "Engineering & Making",
+        "工程与创客",
         "Engineering & Making",
         [
-            ("robotics", "Robotics", "Robotics"),
-            ("electronics", "Electronics", "Electronics"),
-            ("printing-3d", "3D Printing & Modeling", "3D Printing & Modeling"),
-            ("drones", "Drones & Models", "Drones & Models"),
+            ("robotics", "机器人", "Robotics"),
+            ("electronics", "电子电路", "Electronics"),
+            ("printing-3d", "3D打印与建模", "3D Printing & Modeling"),
+            ("drones", "无人机与航模", "Drones & Models"),
         ],
     ),
 )
@@ -281,7 +281,7 @@ def track_label(value: str, locale: str = "en") -> str:
 
 
 def domain_label(value: str, locale: str = "en") -> str:
-    """Leaf label: ``arts.instruments`` -> Instruments, ``arts`` -> Arts and Creativity."""
+    """Leaf label: ``arts.instruments`` -> 器乐, ``arts`` -> 艺术与创意."""
     root = value.split(".")[0]
     for node in DOMAIN_TREE:
         if node.value == root:

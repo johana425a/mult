@@ -21,8 +21,8 @@ from deeptutor.services.rag.visual_assets import (
     _sha256_file,
 )
 
-_FIGURE = re.compile(r"(?:fig(?:ure)?\.?|table)\s*([0-9]+(?:[.\-][0-9]+)*[a-z]?)", re.I)
-_PAGE = re.compile(r"(?:page|p\.)\s*(\d+)", re.I)
+_FIGURE = re.compile(r"(?:fig(?:ure)?\.?|图|圖|table|表)\s*([0-9]+(?:[.\-][0-9]+)*[a-z]?)", re.I)
+_PAGE = re.compile(r"(?:page|p\.|第)\s*(\d+)\s*(?:页|頁)?", re.I)
 
 
 def figure_labels(text: str) -> list[str]:
@@ -32,7 +32,7 @@ def figure_labels(text: str) -> list[str]:
 def figure_references(text: str) -> list[str]:
     return list(
         dict.fromkeys(
-            ("table:" if match.group(0).casefold().startswith("table") else "figure:")
+            ("table:" if match.group(0).casefold().startswith(("table", "表")) else "figure:")
             + match.group(1).casefold()
             for match in _FIGURE.finditer(text)
         )

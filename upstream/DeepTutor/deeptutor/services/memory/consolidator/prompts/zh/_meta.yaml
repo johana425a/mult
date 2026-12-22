@@ -1,36 +1,35 @@
-# Per-surface and per-slot focus + suggested sections (English).
-# Same data shape used by every mode's prompt template.
+# 每个 surface / slot 的焦点 + 推荐 section（中文）。
 
 surfaces:
   chat:
-    focus: "Stable misconceptions the user has surfaced, concepts they've demonstrated mastery of, and durable topics they keep returning to. Drop per-turn chatter."
-    sections: ["Misconceptions", "Mastery", "Topics"]
+    focus: "用户呈现出的稳定误解、已经显示出掌握的概念、以及反复回到的持久话题。剔除单轮闲聊。"
+    sections: ["误解", "掌握", "话题"]
   notebook:
-    focus: "Recurring note themes, formats the user prefers, and questions they keep coming back to in their notes."
-    sections: ["Themes", "Formats", "Open questions"]
+    focus: "笔记中反复出现的主题、用户偏好的格式、以及反复出现的问题。"
+    sections: ["主题", "格式", "悬而未决的问题"]
   quiz:
-    focus: "Error patterns across quiz attempts, topics with low/high success rate, and item types the user struggles with."
-    sections: ["Error patterns", "Strong topics", "Struggling topics"]
+    focus: "答题中的错误模式、正确率高/低的话题、用户在哪类题型上挣扎。"
+    sections: ["错误模式", "强项", "弱项"]
   kb:
-    focus: "Document interests, query patterns into the knowledge base, and gaps in user's library."
-    sections: ["Interests", "Frequent queries", "Library gaps"]
+    focus: "用户的文档兴趣、对知识库的查询模式、文献库中的空白。"
+    sections: ["兴趣", "高频查询", "文献库空白"]
   book:
-    focus: "Reading pacing, sticking points (pages reopened or paused), and topics the user annotates heavily."
-    sections: ["Pacing", "Sticking points", "Annotation themes"]
+    focus: "阅读节奏、卡点（页面重复打开或停留）、用户重点标注的主题。"
+    sections: ["节奏", "卡点", "标注主题"]
   partner:
-    focus: "Persistent themes across partner conversations and channel-specific behaviours."
-    sections: ["Themes", "Channels"]
+    focus: "伙伴对话中反复出现的主题、不同频道的行为差异。"
+    sections: ["主题", "频道"]
   cowriter:
-    focus: "Writing style preferences, recurring revisions, and topics the user drafts about."
-    sections: ["Style", "Recurring revisions", "Topics"]
+    focus: "写作风格偏好、反复修改的模式、用户起草的话题。"
+    sections: ["风格", "反复修改", "话题"]
 
 slots:
   recent:
-    focus: "A rolling timeline of what the user has been doing across all surfaces over the last 1–4 weeks. Time-anchored, surface-attributed."
-    sections: ["This week", "Earlier"]
+    focus: "最近 1-4 周用户跨 surface 的活动滚动时间线。时间锚定、surface 归属。"
+    sections: ["本周", "更早"]
   profile:
-    focus: "Durable identity, learning style, and knowledge level. ONLY claims supported by multiple L2 entries across surfaces. No speculation about traits not directly evidenced."
-    sections: ["Identity", "Learning style", "Knowledge level"]
+    focus: "持久的身份、学习风格、知识水平。只接受多个 surface 多个 L2 条目支撑的判断，禁止臆测。"
+    sections: ["身份", "学习风格", "知识水平"]
   scope:
-    focus: "Concepts and topics the user has demonstrably engaged with, with confidence labels (familiar / practicing / unsure) tied to L2 evidence."
-    sections: ["Familiar", "Practicing", "Unsure"]
+    focus: "用户有过实际接触的概念，含信心标签（熟悉 / 练习中 / 不确定），均绑定 L2 证据。"
+    sections: ["熟悉", "练习中", "不确定"]

@@ -203,10 +203,10 @@ class AutoMarkResponse(BaseModel):
 def _default_mode_instruction(mode: str, language: str) -> str:
     zh = language.startswith("zh")
     defaults = {
-        "rewrite": "Polish this Markdown while preserving its meaning, structure and natural tone.",
-        "shorten": "Shorten this Markdown while retaining its essential information.",
-        "expand": "Expand this Markdown with relevant details while preserving its style.",
-        "none": "Edit this Markdown according to the user request.",
+        "rewrite": "润色这段 markdown，保持原意、结构和语气自然。",
+        "shorten": "压缩这段 markdown，让表达更精炼，同时保留关键信息。",
+        "expand": "扩展这段 markdown，补充必要细节，同时保持原有风格。",
+        "none": "根据用户要求编辑这段 markdown。",
     }
     if zh:
         return defaults.get(mode, defaults["none"])
@@ -229,21 +229,21 @@ def _build_react_edit_prompt(
 ) -> str:
     user_instruction = instruction.strip() or _default_mode_instruction(mode, language)
     if language.startswith("zh"):
-        context_block = "" if context else ""
+        context_block = f"参考资料（按需取用，不必全部使用）:\n{context}\n\n" if context else ""
         return (
-            "You are editing text selected in a Markdown editor.\n\n"
-            f"Edit mode: {mode}\n"
-            f"User request: {user_instruction}\n\n"
+            "你正在编辑一段从 Markdown 编辑器里选中的文本。\n\n"
+            f"编辑模式: {mode}\n"
+            f"用户要求: {user_instruction}\n\n"
             f"{context_block}"
-            "Selected text to edit:\n"
+            "待编辑的选中文本:\n"
             "```markdown\n"
             f"{selected_text}\n"
             "```\n\n"
-            "Requirements:\n"
-            "1. Return only the edited Markdown so the editor can replace the selection.\n"
-            "2. Do not add explanations, headings, prefixes, suffixes or code fences.\n"
-            "3. Preserve valid Markdown syntax.\n"
-            "4. Integrate relevant reference facts naturally without discussing the tools or source collection process.\n"
+            "要求:\n"
+            "1. 只输出编辑后的那段 Markdown 文本，供编辑器直接替换。\n"
+            "2. 不要输出解释、标题、前后缀、代码围栏。\n"
+            "3. 保持 Markdown 语法合法。\n"
+            "4. 如果给了参考资料，把相关事实自然融入结果，不要提工具或资料来源。\n"
         )
     context_block = (
         f"Reference material (use what is relevant, ignore the rest):\n{context}\n\n"
@@ -300,7 +300,7 @@ def _prepare_react_edit_request(
     instruction = request.instruction.strip()
     if request.mode == "none" and not instruction:
         detail = (
-            "Provide an edit instruction, or choose shorten / expand / rewrite mode."
+            "请输入编辑要求，或选择 shorten / expand / rewrite 模式。"
             if language.startswith("zh")
             else "Provide an edit instruction, or choose shorten / expand / rewrite mode."
         )
@@ -309,7 +309,7 @@ def _prepare_react_edit_request(
     selected_text = request.selected_text.strip("\n")
     if not selected_text.strip():
         detail = (
-            "Please select a text passage first."
+            "请先选中一段文本。"
             if language.startswith("zh")
             else "Please select a text passage first."
         )
@@ -383,7 +383,7 @@ async def _run_react_edit(
         system_prompt = (
             "You are an expert markdown editor."
             if not language.startswith("zh")
-            else "You are an expert markdown editor."
+            else "你是一个严格的 Markdown 编辑助手。"
         )
         prompt = _build_react_edit_prompt(
             selected_text=selected_text,

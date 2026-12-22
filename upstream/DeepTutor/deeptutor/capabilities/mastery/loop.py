@@ -50,14 +50,27 @@ _PLAIN_CHOICE_OPTION_RE = re.compile(
     re.IGNORECASE,
 )
 _PLAIN_QUIZ_PROMPT_RE = re.compile(
-    r"\b(?:which|choose|select|answer)\b"
-    r"|(下列|以下|哪一|选择|选出|正确的是|最佳答案|回复所选|作答)",
+    r"\b(?:which|choose|select|answer)\b|选择|选哪个|请选择|请回答|答案"
+    r"|下列|以下|哪一|选出|正确的是|回复所选|作答",
     re.IGNORECASE,
 )
 # A reply that announces a question without posing one. Matched against the
 # tail of the reply only, where an announcement lands, so ordinary discussion
 # of "this question" while reviewing an attempt does not trip it.
-_QUESTION_PROMISE_RE = re.compile(r"\bhere(?:\u2019s| is|'s) (?:a|the|this) question\b|\btry (?:this|the following|a|another) (?:question|one)\b|\blet(?:\u2019s|'s) (?:see|test|check) (?:if|whether|how|what) you\b", re.IGNORECASE)
+_QUESTION_PROMISE_RE = re.compile(
+    # A bare "这道题" is how a *review* of the attempt just graded reads too,
+    # so the Chinese branch needs a forward-looking verb alongside it.
+    r"(?:来|下面|接下来|先|试试|做|回答)[^。！？\n]{0,12}(?:这道|一道|下一?道)题|"
+    r"出一?道题|考考你|试试这|看看你(?:对|的|是否|能不能)|检验一下你|"
+    # …and the same announcement with the noun left out: "再试一道，把这套
+    # 判别规则用起来" never says 题 at all, which is exactly how two real
+    # turns slipped past this guard and left the learner staring at a colon.
+    r"再(?:试|来|做)一(?:道|个)|来实战|练一?练|上手试|"
+    r"\bhere(?:\u2019s| is|'s) (?:a|the|this) question\b|"
+    r"\btry (?:this|the following|a|another) (?:question|one)\b|"
+    r"\blet(?:\u2019s|'s) (?:see|test|check) (?:if|whether|how|what) you\b",
+    re.IGNORECASE,
+)
 _PROMISE_TAIL_CHARS = 160
 # A reply that stops on a colon promised whatever was meant to follow it. The
 # lead-in for a question is supposed to share its round with the
@@ -67,20 +80,43 @@ _PROMISE_TAIL_CHARS = 160
 _DANGLING_LEAD_IN_CHARS = frozenset(":\uff1a")
 
 # A bare instruction to pick from unseen choices is also a promise of a card.
-# A prior turn ended with "Four options, choose one" after describing the objective, but
+# #1508 ended with "四个选项，选一个。" after describing the objective, but
 # never called mastery_quiz, so no choices were available to the learner.
-_UNPOSTED_CHOICE_LEAD_IN_RE = re.compile(r"\b(?:three|four|\d+) (?:choices|options)[,:;\s]+(?:choose|pick|select) one[.!?]?\s*$", re.IGNORECASE)
+_UNPOSTED_CHOICE_LEAD_IN_RE = re.compile(
+    r"(?:[两三四五六七八九十]|\d+)个选项[，,、:\s]*(?:请|你)?(?:选|挑)(?:一|1)个[。！？.!?]?\s*$|"
+    r"\b(?:three|four|\d+) (?:choices|options)[,:;\s]+(?:choose|pick|select) one[.!?]?\s*$",
+    re.IGNORECASE,
+)
 
 # Delivery claims can precede a long explanation, unlike the vague question
 # announcements above. Check clauses across the reply, but require both a
 # concrete card/question and a delivery verb rather than the word "card" alone.
-_CARD_DELIVERY_RE = re.compile(r"\bI(?:['’]ve| have)? (?:just |now )?(?:posted|reopened|displayed) (?:the|a|this) (?:(?:question|quiz|answer) )?card\b|\b(?:the|this) (?:(?:question|quiz|answer) )?card (?:is|has been) (?:ready|posted|displayed|reopened|below)\b", re.IGNORECASE)
-_NON_DELIVERY_CLAUSE_RE = re.compile(r"\b(?:not|never|if|earlier|previously|yesterday)\b", re.IGNORECASE)
+_CARD_DELIVERY_RE = re.compile(
+    r"(?:卡片|题卡|(?:这|那|一|下一)道题|题目)[^。！？\n，,；;]{0,24}"
+    r"(?:重开|开出来|(?:放|挂|贴|发)(?:上来|上去|出来|上了|好了)|"
+    r"(?:生成|展示)(?:了|好|出来)|(?:就)?在(?:下面|下方))|"
+    r"先探一题|"
+    r"\bI(?:['’]ve| have)? (?:just |now )?(?:posted|reopened|displayed) "
+    r"(?:the|a|this) (?:(?:question|quiz|answer) )?card\b|"
+    r"\b(?:the|this) (?:(?:question|quiz|answer) )?card "
+    r"(?:is|has been) (?:ready|posted|displayed|reopened|below)\b",
+    re.IGNORECASE,
+)
+_NON_DELIVERY_CLAUSE_RE = re.compile(
+    r"没有|没能|未能|尚未|还没|不会|不再|不要|不能|并未|无法|失败|"
+    r"上次|上一轮|刚才|之前|如果|假如|是否|你说|[吗？?]|^\s*等|"
+    r"\b(?:not|never|if|earlier|previously|yesterday)\b",
+    re.IGNORECASE,
+)
 _QUOTED_CARD_TEXT_RE = re.compile(
     r"```.*?```|~~~.*?~~~|`[^`\n]*`|“[^”]*”|\u300c[^\u300d]*\u300d|\"[^\"\n]*\"|^\s*>[^\n]*",
     re.DOTALL | re.MULTILINE,
 )
-_CONDITIONAL_DELIVERY_RE = re.compile(r"^\s*(?:if\b|when\b|after\b)", re.IGNORECASE)
+_CONDITIONAL_DELIVERY_RE = re.compile(
+    r"^\s*(?:等|如果|假如|(?:学|讲|看)完.{0,12}(?:以后|之后)|稍后|下一轮|"
+    r"if\b|when\b|after\b)",
+    re.IGNORECASE,
+)
 
 
 def _control_requires_assess(control_state: str) -> bool:

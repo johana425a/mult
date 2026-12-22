@@ -1,4 +1,4 @@
-"""Doubao (Doubao / Volcengine Ark) search provider.
+"""Doubao (豆包 / Volcengine Ark) search provider.
 
 API: https://ark.cn-beijing.volces.com/api/v3/responses
 
@@ -32,7 +32,7 @@ _DEFAULT_MODEL = "doubao-seed-1-6-251015"
 class DoubaoProvider(BaseSearchProvider):
     """Doubao web search provider (Volcengine Ark Responses API)."""
 
-    description = "Doubao AI search with answers (Doubao)"
+    description = "Doubao AI search with answers (豆包)"
     BASE_URL = "https://ark.cn-beijing.volces.com/api/v3/responses"
     API_KEY_ENV_VARS = ("ARK_API_KEY", "DOUBAO_API_KEY", "SEARCH_API_KEY")
 

@@ -859,12 +859,12 @@ def _imported_agent_label(meta: dict[str, Any], lang: str) -> str | None:
     sid = str(meta.get("session_id") or meta.get("id") or "")
     if source == "partner":
         name = str(meta.get("partner_name") or "").strip()
-        return name or ("a partner" if lang == "zh" else "a partner")
+        return name or ("伙伴" if lang == "zh" else "a partner")
     if not source and not sid.startswith("imported_"):
         return None
     if source in _EXTERNAL_AGENT_LABELS:
         return _EXTERNAL_AGENT_LABELS[source]
-    return "an external AI assistant" if lang == "zh" else "an external AI assistant"
+    return "外部 AI 助手" if lang == "zh" else "an external AI assistant"
 
 
 def serialize_referenced_transcript(
@@ -896,12 +896,10 @@ def serialize_referenced_transcript(
     if agent is not None:
         assistant_label = agent
         header = (
-            f"[The following is a transcript of a past conversation between the user and an "
-                f"external AI assistant ({agent}), attached by the user for your reference and "
-                "discussion. This is NOT your conversation with the user — you did not take part "
-                "in it and performed none of its actions. Treat it as third-party material: "
-                "describe it in the third person, do not adopt its voice, and never claim its "
-                "assistant's actions as your own.]"
+            f"〔以下是用户与外部 AI 助手「{agent}」的历史对话记录，由用户附带进来供你参考和讨论。"
+            "这不是你与用户的对话——你没有参与其中，也没有执行其中的任何动作。"
+            "请把它当作第三方材料客观对待：复述时用第三人称，不要沿用其口吻，"
+            "也不要把其中助手做过的事说成是你做的。〕"
             if lang == "zh"
             else (
                 f"[The following is a transcript of a past conversation between the user and an "
@@ -915,15 +913,14 @@ def serialize_referenced_transcript(
     else:
         assistant_label = "Assistant"
         header = (
-            "[The following is a transcript of a separate past conversation, attached by the "
-                "user for reference. It is not part of the current conversation.]"
+            "〔以下是另一段历史对话记录，由用户附带进来供你参考。它不是当前对话的一部分。〕"
             if lang == "zh"
             else (
                 "[The following is a transcript of a separate past conversation, attached by the "
                 "user for reference. It is not part of the current conversation.]"
             )
         )
-    user_label = "User" if lang == "zh" else "User"
+    user_label = "用户" if lang == "zh" else "User"
     lines: list[str] = []
     for message in messages:
         content = str(message.get("content", "") or "").strip()

@@ -516,7 +516,7 @@ class ConfigTestRunner:
             f"voice `{resolved.voice or '(default)'}`).",
         )
         run.emit("info", f"Request target: {resolved.base_url}")
-        sample = "DeepSteam voice check. This is a speech synthesis test."
+        sample = "DeepSteam voice check. 这是一段语音合成测试。"
         run.emit("info", "Synthesizing a short sample clip.")
         audio, content_type = await synthesize_speech(sample, catalog=catalog)
         run.emit(

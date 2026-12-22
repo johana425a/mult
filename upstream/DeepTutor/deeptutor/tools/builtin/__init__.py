@@ -134,7 +134,7 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                     name="figure",
                     type="string",
                     required=False,
-                    description="Exact figure/table label, e.g. Figure 3.2 or Figure 3.2. Ambiguous references require source/page selection.",
+                    description="Exact figure/table label, e.g. Figure 3.2 or 图3.2. Ambiguous references require source/page selection.",
                 ),
                 ToolParameter(
                     name="page",
@@ -1668,7 +1668,7 @@ class AskUserTool(_PromptHintsMixin, BaseTool):
                                 "type": "string",
                                 "description": (
                                     "Very short tab label (max 12 chars), "
-                                    "e.g. 'Scope', 'Depth', 'Audience'."
+                                    "e.g. 'Scope', 'Depth', '受众'."
                                 ),
                             },
                             "options": {
@@ -2015,7 +2015,7 @@ COMING_SOON_TOOL_NAMES: tuple[str, ...] = tuple(
     tool_type().name for tool_type in COMING_SOON_TOOL_TYPES
 )
 
-# Tools the user can switch on/off from /settings/tools ("Enhanced experience" /
+# Tools the user can switch on/off from /settings/tools ("体验增强" /
 # Experience Enhancement). Everything else in BUILTIN_TOOL_NAMES is mounted
 # automatically by the chat pipeline under per-tool context gates and is
 # locked-on from the user's perspective. Ordering here is the canonical

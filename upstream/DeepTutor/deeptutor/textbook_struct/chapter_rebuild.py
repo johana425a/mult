@@ -2,7 +2,7 @@
 
 Layers (all deterministic, no LLM):
   0. column blacklist   — feature-column names are never chapters (closed vocabulary)
-  1. regex              — ``Lesson/Chapter/Section/Unit N`` headings (works regardless of height)
+  1. regex              — ``第X课/章/节/单元`` headings (works regardless of height)
   2. position filter    — heading must sit in the page-top band (y0 < top)
   3. adjacent merge     — same-page title blocks split by line-wrap rejoin
 
@@ -19,7 +19,10 @@ import re
 
 from .column_blacklist import COLUMN_BLACKLIST
 
-CHAPTER_RE = re.compile(r"^(?:Lesson|Chapter|Section|Unit)\s+\d+", re.IGNORECASE)
+CHAPTER_RE = re.compile(
+    r"^第\s*[一二三四五六七八九十百\d]+\s*[课章节单元]|^(?:Lesson|Chapter|Section|Unit)\s+\d+",
+    re.IGNORECASE,
+)
 
 # Title blocks whose text is shorter than this are layout noise (figure
 # captions etc.) — never chapters even if they regex-match.
@@ -34,7 +37,7 @@ class Chapter:
     page_idx: int
     bbox: list[float]
     end_page_idx: int | None = None  # filled by assign_page_ranges
-    level: int = 1  # reserved: 1=lesson/chapter (lesson/chapter), 2=section (section)
+    level: int = 1  # reserved: 1=lesson/chapter (课/章), 2=section (框/节)
     meta: dict = field(default_factory=dict)
 
 
@@ -140,7 +143,9 @@ def assign_page_ranges(chapters: list[Chapter], *, page_count: int) -> list[Chap
 # lesson-title wrap residue ~28. Column names go to the blacklist; stray
 # publisher header lines go to PUBLISHER_NOISE.
 
-PUBLISHER_NOISE = frozenset({"Publisher", "Contents", "Afterword"})
+PUBLISHER_NOISE = frozenset(
+    {"人民教育出版社", "出版社", "思想政治", "目录", "后记", "Publisher", "Contents", "Afterword"}
+)
 
 
 def detect_frames(
@@ -151,7 +156,7 @@ def detect_frames(
     first_lesson_page_idx: int | None = None,
     lesson_titles: Sequence[str] = (),
 ) -> tuple[list[dict], list[dict]]:
-    """Detect section-frame headings (and chapter-level extras like integrated exploration).
+    """Detect section-frame headings (and chapter-level extras like 综合探究).
 
     Returns ``(frames, extras)`` — each item ``{title, page_idx, bbox, height}``.
     Frames are mid-page title blocks in the frame height band; extras
@@ -195,16 +200,26 @@ def detect_frames(
 
 # ── Level-aware boundaries + printed-offset consistency check ──────────────
 
-UNIT_RE_MAP = {"lesson": re.compile(r"^Lesson\s+\d+", re.I), "chapter": re.compile(r"^Chapter\s+\d+", re.I), "section": re.compile(r"^Section\s+\d+", re.I), "unit": re.compile(r"^Unit\s+\d+", re.I)}
+UNIT_RE_MAP = {
+    "课": re.compile(r"^第\s*[一二三四五六七八九十百\d]+\s*课|^Lesson\s+\d+", re.IGNORECASE),
+    "章": re.compile(r"^第\s*[一二三四五六七八九十百\d]+\s*章|^Chapter\s+\d+", re.IGNORECASE),
+    "节": re.compile(r"^第\s*[一二三四五六七八九十百\d]+\s*节|^Section\s+\d+", re.IGNORECASE),
+    "单元": re.compile(r"^第\s*[一二三四五六七八九十百\d]+\s*单元|^Unit\s+\d+", re.IGNORECASE),
+}
 
-PARENT_UNITS = {"lesson": ("unit", "chapter"), "chapter": ("unit",), "section": ("unit", "chapter"), "unit": ()}
+PARENT_UNITS = {
+    "课": ("单元", "章"),
+    "章": ("单元",),
+    "节": ("单元", "章"),
+    "单元": (),
+}
 
 
-def rebuild_from_headers_level(layout: dict, unit: str = "lesson") -> list[Chapter]:
+def rebuild_from_headers_level(layout: dict, unit: str = "课") -> list[Chapter]:
     """Level-aware rebuild: only ``unit``-level running-header changes mark boundaries.
 
     In textbooks with two-level running headers (e.g. rotating
-    "Chapter X/Section Y" pairs), a change at the other level must not start a
+    "第X章/第Y节" pairs), a change at the other level must not start a
     chapter — otherwise pseudo-chapters get split out.
     """
     # Imported here to avoid a circular import (page_headers imports this
@@ -224,8 +239,8 @@ def rebuild_from_headers_level(layout: dict, unit: str = "lesson") -> list[Chapt
             for parent_unit in PARENT_UNITS[unit]:
                 if UNIT_RE_MAP[parent_unit].match(title):
                     parent_titles[parent_unit] = title
-                    if parent_unit == "unit":
-                        parent_titles.pop("chapter", None)
+                    if parent_unit == "单元":
+                        parent_titles.pop("章", None)
         for title in footers:
             if not unit_re.match(title):
                 continue

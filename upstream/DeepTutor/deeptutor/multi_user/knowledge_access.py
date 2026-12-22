@@ -24,7 +24,7 @@ from .paths import get_account_path_service, get_admin_path_service, get_current
 
 ADMIN_PREFIX = "admin:kb:"
 USER_PREFIX = "user:kb:"
-DEFAULT_KB_ALIASES = {"", "default", "current", "selected"}
+DEFAULT_KB_ALIASES = {"", "default", "current", "selected", "默认", "默认知识库", "当前知识库"}
 
 
 @lru_cache(maxsize=128)

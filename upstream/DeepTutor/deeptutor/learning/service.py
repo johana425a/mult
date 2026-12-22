@@ -1365,7 +1365,7 @@ class LearningService:
         """Merge intake answers into this goal's learner profile.
 
         Merge, never replace: intake is not a single moment. The first session
-        asks four questions, and months later "I have less time now" has to be able to
+        asks four questions, and months later "我时间变少了" has to be able to
         change one of them without wiping the other three. Only fields the
         caller actually names are touched, so an omitted field keeps whatever
         the learner said about it before.
