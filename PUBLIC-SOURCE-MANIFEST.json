@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12283,
+  "file_count": 12284,
   "files": [
     {
       "path": ".gitattributes",
@@ -28,9 +28,9 @@
     },
     {
       "path": ".github/ci/feature_probe.py",
-      "bytes": 19493,
-      "sha256": "4e972512bc42a7b8895087ff46be7f85c56af753971639ef8d4bef725c190ae2",
-      "git_blob_sha": "baf374548221574a713fc3c4024f080492a45160"
+      "bytes": 21929,
+      "sha256": "0c50571ded5fc38acad2ba5d2b30569d896426b234da16cb203601c029520923",
+      "git_blob_sha": "6dd295478f9205fc65a76c4fee64745a7204d3ef"
     },
     {
       "path": ".github/ci/payload_trace.py",
@@ -166,9 +166,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 12316,
-      "sha256": "08d296de493aa6fa3ff543f39f6630635738679f98103447c4159ef4ca0ef573",
-      "git_blob_sha": "e956999e020626c8b69c1fd0a82d54cc3a2ae1a9"
+      "bytes": 12388,
+      "sha256": "b5b573fe5bcc1c6a0133cf4949f1d851f768f65fa140a61102a946cc5508b4ec",
+      "git_blob_sha": "a9b86f1e7d1b28da0d5750a3c70e6a438e87b59d"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -586,9 +586,9 @@
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
-      "bytes": 3344,
-      "sha256": "5c6eea515f8640d2b991076686fd3bfa86382ea43b131854fa8fb1300a2207fa",
-      "git_blob_sha": "db9b219e46c55d750d8827b3aee13f0e9819d8f0"
+      "bytes": 4306,
+      "sha256": "d9f5450c9427b8915c3fd31cb144d90c7e35abe6ce6788526c047cf2b3f0e1e7",
+      "git_blob_sha": "d75819e0ad44d646f2fc046ec3cef2289a4526a2"
     },
     {
       "path": "docs/architecture.md",
@@ -66985,9 +66985,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/asset-collector-schedule.ts",
-      "bytes": 14105,
-      "sha256": "0d3b3dcc6be7e9b6eaf54851e8df10e13a6681c65ee25c328d9ed25f9709fc84",
-      "git_blob_sha": "13872cd4843d4e7de3bf5cff4e49268a38037e2d"
+      "bytes": 14484,
+      "sha256": "4832985694d6980909feec610d473e54360fd0cfbd863890ad458a47bee0d3e8",
+      "git_blob_sha": "d313cf7e3658f629e45cf5c35b84e270840e08b4"
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/asset-pending-ttl.ts",
@@ -67009,9 +67009,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts",
-      "bytes": 2460,
-      "sha256": "fca4dddc9643be40722a6cc34a8a4b954bcddeab59fc672f8d198b48b478bd8e",
-      "git_blob_sha": "fb11e24f44fc2f5f6c1b7352ce69dd0eb8bfadab"
+      "bytes": 2779,
+      "sha256": "33f35b4230787c774ad1bad2ca39515153b7b5a18abc5478e6adbde0c90641f2",
+      "git_blob_sha": "96ed29082d0bcfc454e012baa86c27b1ed55307a"
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/document-access.ts",
@@ -67063,9 +67063,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/server-provider.ts",
-      "bytes": 6524,
-      "sha256": "a9c20528715684dd6fbf3106dfaec0719c602248d24865b5e33ea6c2c7cd3d96",
-      "git_blob_sha": "10657c8a225041d21ef7e3a126fb6af9d2c412bb"
+      "bytes": 6554,
+      "sha256": "5ad68dc1a0e04c0232c6a879a6cabc9e3b1972540c4d9678732effce88d1c3a3",
+      "git_blob_sha": "08b5533cdf9fa00c1a4a14e9f856036c0912db6a"
     },
     {
       "path": "upstream/OpenMAIC/lib/persistence/stage-meta.ts",
@@ -67573,9 +67573,9 @@
     },
     {
       "path": "upstream/OpenMAIC/lib/server/agent-runtime/event-notify-bus.ts",
-      "bytes": 17246,
-      "sha256": "0dd0c65130ac400a7a708e8667dca4f6cbfe07400e14343f9279e36642a5e6cb",
-      "git_blob_sha": "b6b01ea5d3c64b7ca3a96feee3adfac2a0266c94"
+      "bytes": 17338,
+      "sha256": "c35b3de72ae07abd99c9c93928996c7875b846c173b41d052f0e1763a1d2639d",
+      "git_blob_sha": "3b727cc10fb6a8b272e6dfd19fdff7d23ebee73a"
     },
     {
       "path": "upstream/OpenMAIC/lib/server/agent-runtime/fetch-url.ts",
@@ -73552,6 +73552,12 @@
       "bytes": 1298,
       "sha256": "1e3576ca52099bacb3be0918d6600e65d55970a1556ddb735c21d841e0098236",
       "git_blob_sha": "66851bb5ff1b89a41895d8743872b83fce691ae2"
+    },
+    {
+      "path": "upstream/OpenMAIC/tests/deepsteam-embedded-asset-cleanup.test.ts",
+      "bytes": 2790,
+      "sha256": "8d368b6f545a7aa4e264d2d1abde2afbe5025db921d1baa2b0896a96762a60a0",
+      "git_blob_sha": "20397f4b47e36c7bde766a55e1e67d8f063cf85c"
     },
     {
       "path": "upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts",

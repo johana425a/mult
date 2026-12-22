@@ -177,6 +177,24 @@ deck = Presentation()
 deck.slides.add_slide(deck.slide_layouts[0]).shapes.title.text = 'Probe slide'
 deck.save(sys.argv[1])
 '''
+# An asset no lesson uses, in the first shape of the table that ensureAssetSchema brings up to date.
+UNUSED_ASSET = '''
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+const { PGlite } = createRequire(join(process.cwd(), 'package.json'))('@electric-sql/pglite');
+const database = new PGlite(process.env.PROBE_DATABASE);
+await database.exec(`CREATE TABLE asset_blobs (content_hash TEXT PRIMARY KEY, byte_size BIGINT NOT NULL,
+  bytes BYTEA, unreferenced_at TIMESTAMPTZ);
+  INSERT INTO asset_blobs VALUES ('probe', 1, 'x', now() - interval '2 days')`);
+await database.close();
+console.log('{}');
+'''
+ENVIRONMENT = '''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import openmaic_runtime
+print(json.dumps(openmaic_runtime.environment()))
+'''
 MISSING_MODULE = re.compile(r'Cannot find (?:module|package) .{0,120}|ModuleNotFoundError: .{0,120}')
 
 # Every font a screen declares is loaded, not only those its first view happens to use.
@@ -311,6 +329,35 @@ def checks(app, work):
         run([*python, '-c', DECK, deck], 60)
         return script(POWERPOINT, app / 'runtime/openmaic-standalone', PROBE_DECK=str(deck))
 
+    def classroom_cleanup():
+        # The installed classroom cleans every 15 minutes; this second one, on its own database, every second.
+        data = work / 'classroom'
+        data.mkdir()
+        database = data / 'embedded-postgres'
+        script(UNUSED_ASSET, app / 'runtime/pglite', PROBE_DATABASE=str(database))
+        environment = json.loads(run([*python, '-c', ENVIRONMENT, app / 'scripts'], 60).splitlines()[-1])
+        environment |= {'DATABASE_URL': f'pglite:{database}', 'OPENMAIC_DATA_DIR': str(data),
+                        'OPENMAIC_CLASSROOMS_DIR': str(data / 'classrooms'), 'PORT': '3799',
+                        'ASSET_COLLECTION_INTERVAL_MS': '1000'}
+        log = data / 'classroom.log'
+        with log.open('wb') as output:
+            server = subprocess.Popen([str(node), 'server.js'], cwd=app / 'runtime/openmaic-standalone', env=environment,
+                                      stdout=output, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        try:
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                text = log.read_text('utf-8', errors='replace')
+                if 'Asset collection pass failed' in text or server.poll() is not None:
+                    raise RuntimeError(text[-1500:])
+                done = re.search(r'Asset collector reclaimed .*', text)
+                if done:
+                    return {'log': done[0]}
+                time.sleep(1)
+            raise RuntimeError('No cleanup within 90 s: ' + text[-1500:])
+        finally:
+            server.kill()
+            server.wait(30)
+
     def service_logs():
         found = {}
         for log in (app / 'logs').rglob('*.log'):
@@ -371,6 +418,7 @@ def checks(app, work):
             'terminal': lambda: script(TERMINAL), 'desktop control': lambda: script(DESKTOP),
             'AI browser and fonts': browser, 'video export': video,
             'classroom database': classroom_database, 'PowerPoint import': powerpoint,
+            'classroom cleanup': classroom_cleanup,
             'service logs': service_logs}
 
 
