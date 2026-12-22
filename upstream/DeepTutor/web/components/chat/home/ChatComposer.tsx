@@ -166,7 +166,7 @@ function CapMenuItem({
  * turn — send, working, stop — rather than two buttons that swap places at
  * the moment of the click. These are its four states; only the skin changes.
  */
-type SendState = "idle" | "blocked" | "ready" | "streaming";
+type SendState = "idle" | "ready" | "streaming";
 
 /**
  * `idle` keeps a legible glyph on a hairline ring instead of fading the whole
@@ -183,13 +183,6 @@ type SendState = "idle" | "blocked" | "ready" | "streaming";
  */
 const SEND_STATE_CLASS: Record<SendState, string> = {
   idle: "cursor-default text-[var(--muted-foreground)] ring-1 ring-inset ring-[var(--border)]",
-  // The glyph goes to `--foreground`, not `--primary-foreground`: this fill is
-  // a wash of `--muted-foreground` and therefore sits near the background, so
-  // only the foreground colour is guaranteed to read against it on all four
-  // themes. (Inherited as `--primary-foreground`, which was white on pale grey
-  // — invisible — but never showed because the old `/30` compiled to nothing.)
-  blocked:
-    "bg-[color-mix(in_srgb,var(--muted-foreground)_30%,transparent)] text-[var(--foreground)] hover:bg-[color-mix(in_srgb,var(--muted-foreground)_45%,transparent)]",
   ready:
     "bg-[var(--primary)] text-[var(--primary-foreground)] ring-[3px] ring-[color-mix(in_srgb,var(--primary)_18%,transparent)] hover:-translate-y-px hover:ring-[5px]",
   streaming: "bg-[var(--primary)] text-[var(--primary-foreground)]",
@@ -253,9 +246,6 @@ export default memo(function ChatComposer({
   submissionBlocked = false,
   awaitingUserReply = false,
   isVisualizeMode,
-  capabilityNeedsConfig,
-  capabilityConfigConfirmed,
-  onRequestConfigConfirm,
   capabilities,
   onSetCapMenuOpen,
   onSetSpaceMenuOpen,
@@ -382,19 +372,6 @@ export default memo(function ChatComposer({
   /** The live turn is paused on an ask_user card and needs an answer. */
   awaitingUserReply?: boolean;
   isVisualizeMode: boolean;
-  /**
-   * True when the active capability (e.g. Quiz / Visualize / Research)
-   * requires explicit configuration before sending. When true, `canSend`
-   * is gated on `capabilityConfigConfirmed`.
-   */
-  capabilityNeedsConfig: boolean;
-  capabilityConfigConfirmed: boolean;
-  /**
-   * Called when the user clicks the send button while config is required
-   * but not yet confirmed. The page uses this to surface the config card
-   * (open the Activity panel, scroll to it, etc.).
-   */
-  onRequestConfigConfirm: () => void;
   capabilities: CapabilityDef[];
   onSetCapMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   onSetSpaceMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
@@ -744,11 +721,6 @@ export default memo(function ChatComposer({
     !!selectedPersona ||
     !!selectedMemoryFiles.length;
 
-  // `capabilityNeedsConfig && !capabilityConfigConfirmed` blocks send so the
-  // user has to click *Confirm* in the right-side Activity panel first.
-  // Clicking the send button while in this state surfaces the config card
-  // (via `onRequestConfigConfirm`) instead of silently doing nothing.
-  const isConfigBlocked = capabilityNeedsConfig && !capabilityConfigConfirmed;
   const hasIntent = hasContent || hasReferences;
   // A turn paused on a question is technically still streaming, but the only
   // thing that can move it forward is the user's answer. Locking the composer
@@ -756,19 +728,13 @@ export default memo(function ChatComposer({
   // learner with no way out at all if the card failed to render. With nothing
   // typed, the button stops the turn: a question must not be a dead end either.
   const streamingBlocksSend = awaitingUserReply ? !hasIntent : isStreaming;
-  const canSend = hasIntent && !streamingBlocksSend && !isConfigBlocked && !submissionBlocked;
+  const canSend = hasIntent && !streamingBlocksSend && !submissionBlocked;
 
-  // `blocked` only exists once there is intent: without it the button stays
-  // `idle` so an empty composer doesn't present a live send affordance. That
-  // makes intent — not `canSend` — the thing that decides interactivity, so
-  // the `blocked` state can stay clickable and surface the config card.
   const sendState: SendState = streamingBlocksSend
     ? "streaming"
     : !hasIntent || submissionBlocked
       ? "idle"
-      : isConfigBlocked
-        ? "blocked"
-        : "ready";
+      : "ready";
 
   const spaceSelectionCounts: SpaceSelectionCounts = {
     attachments: attachments.length,
@@ -864,16 +830,10 @@ export default memo(function ChatComposer({
   ];
 
   const handleManualSend = useCallback(() => {
-    if (isConfigBlocked) {
-      // Don't silently fail — surface the config card so the user knows
-      // they need to confirm settings first.
-      onRequestConfigConfirm();
-      return;
-    }
     if (!canSend) return;
     const content = inputHandleRef.current?.getValue() || "";
     doSend(content);
-  }, [canSend, doSend, isConfigBlocked, onRequestConfigConfirm]);
+  }, [canSend, doSend]);
 
   // One button, so one handler: mid-turn the same control cancels — except
   // while the turn is waiting on the user and an answer is typed: sending it
@@ -892,10 +852,6 @@ export default memo(function ChatComposer({
       : awaitingUserReply
         ? t("Send answer")
         : t("Send");
-  const sendTitle =
-    sendState === "blocked"
-      ? t("Confirm settings on the right to send.")
-      : sendLabel;
 
   const toggleResource = useCallback(
     (kind: "skills" | "mcp", id: string) => {
@@ -1439,7 +1395,7 @@ export default memo(function ChatComposer({
                     place (both stacked in the same grid cell) and the progress
                     ring moves to the perimeter, where it can spin without
                     fighting the square for the same space. */}
-                <Tooltip label={sendTitle} side="top">
+                <Tooltip label={sendLabel} side="top">
                   <button
                     type="button"
                     onClick={handleSendButtonClick}

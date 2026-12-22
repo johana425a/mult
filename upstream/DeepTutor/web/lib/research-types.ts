@@ -1,10 +1,9 @@
 export type ResearchMode =
-  | ""
   | "notes"
   | "report"
   | "comparison"
   | "learning_path";
-export type ResearchDepth = "" | "quick" | "standard" | "deep" | "manual";
+export type ResearchDepth = "quick" | "standard" | "deep" | "manual";
 
 export interface OutlineItem {
   title: string;
@@ -19,22 +18,16 @@ export interface DeepResearchFormConfig {
   confirmed_outline?: OutlineItem[];
 }
 
-export interface ResearchConfigValidationResult {
-  valid: boolean;
-  errors: Record<string, string>;
-}
-
-export function createEmptyResearchConfig(): DeepResearchFormConfig {
-  return {
-    mode: "",
-    depth: "",
-  };
+/** What a request uses until the learner chooses something else. Every value is
+ *  set, so a request can always be sent. */
+export function defaultResearchConfig(): DeepResearchFormConfig {
+  return { mode: "report", depth: "standard" };
 }
 
 export function normalizeResearchConfig(
   raw: Record<string, unknown> | undefined,
 ): DeepResearchFormConfig {
-  const empty = createEmptyResearchConfig();
+  const defaults = defaultResearchConfig();
   return {
     mode:
       raw?.mode === "notes" ||
@@ -42,41 +35,21 @@ export function normalizeResearchConfig(
       raw?.mode === "comparison" ||
       raw?.mode === "learning_path"
         ? raw.mode
-        : empty.mode,
+        : defaults.mode,
     depth:
       raw?.depth === "quick" ||
       raw?.depth === "standard" ||
       raw?.depth === "deep" ||
       raw?.depth === "manual"
         ? raw.depth
-        : empty.depth,
+        : defaults.depth,
   };
-}
-
-export function validateResearchConfig(
-  cfg: DeepResearchFormConfig,
-): ResearchConfigValidationResult {
-  const errors: Record<string, string> = {};
-
-  if (!cfg.mode) {
-    errors.mode = "Required";
-  }
-  if (!cfg.depth) {
-    errors.depth = "Required";
-  }
-
-  return { valid: Object.keys(errors).length === 0, errors };
 }
 
 export function buildResearchWSConfig(
   cfg: DeepResearchFormConfig,
   confirmedOutline?: OutlineItem[],
 ): Record<string, unknown> {
-  const validation = validateResearchConfig(cfg);
-  if (!validation.valid) {
-    throw new Error("Deep research settings are incomplete.");
-  }
-
   const result: Record<string, unknown> = {
     mode: cfg.mode,
     depth: cfg.depth,
@@ -115,9 +88,7 @@ export function summarizeResearchConfig(
   cfg: DeepResearchFormConfig,
   translate?: (key: string) => string,
 ): string {
-  const validation = validateResearchConfig(cfg);
   const tr = translate ?? ((s: string) => s);
-  if (!validation.valid) return tr("Incomplete settings");
   const modeLabel =
     RESEARCH_MODE_LABELS[cfg.mode] ?? cfg.mode.replace("_", " ");
   const depthLabel = RESEARCH_DEPTH_LABELS[cfg.depth] ?? cfg.depth;

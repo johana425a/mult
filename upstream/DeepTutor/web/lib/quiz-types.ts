@@ -3,6 +3,7 @@
  */
 
 import { decodeEscapedUnicodeForDisplay } from "./markdown-display";
+import { requestedQuestionCount } from "./quiz-count";
 import {
   type NormalizedQuizQuestionType,
   normalizeQuizQuestionType,
@@ -295,10 +296,12 @@ export function summarizeQuizConfig(
 
 /**
  * Build the `config` payload to send over WebSocket for a quiz generation
- * request.
+ * request. `message` is the learner's request: a number of questions in it
+ * wins over the panel's, unless the learner divided the panel's among types.
  */
 export function buildQuizWSConfig(
   cfg: DeepQuestionFormConfig,
+  message = "",
 ): Record<string, unknown> {
   if (cfg.mode === "mimic") {
     return {
@@ -317,7 +320,9 @@ export function buildQuizWSConfig(
       cfg.num_questions;
   return {
     mode: "custom",
-    num_questions: cfg.num_questions,
+    num_questions: countsValid
+      ? cfg.num_questions
+      : requestedQuestionCount(message) ?? cfg.num_questions,
     difficulty: cfg.difficulty === "auto" ? "" : cfg.difficulty,
     question_types: cfg.question_types,
     per_type_counts: countsValid ? cfg.per_type_counts : {},

@@ -41,7 +41,7 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
-import { type QuizQuestion } from "@/lib/quiz-types";
+import { QUIZ_TYPE_LABEL_KEYS, type QuizQuestion } from "@/lib/quiz-types";
 import CategoryMenu from "@/components/space/question-bank/CategoryMenu";
 import {
   addEntryToCategory,
@@ -59,6 +59,14 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { randomUuid } from "@/lib/random-uuid";
 import { openWorkspaceDraft } from "@/lib/workspace-drafts";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
+
+/** The server writes these in lower-case English; the learner reads the
+ *  words of the settings panel. */
+const DIFFICULTY_LABEL_KEYS: Record<string, string> = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+};
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one so
  *  ``<img src>`` works regardless of the API/frontend port pairing. */
@@ -985,11 +993,11 @@ export default function QuizViewer({
                       : "bg-green-50 text-green-600 dark:bg-green-950/30 dark:text-green-400"
                 }`}
               >
-                {q.difficulty}
+                {t(DIFFICULTY_LABEL_KEYS[q.difficulty] ?? q.difficulty)}
               </span>
             )}
             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
-              {q.question_type}
+              {t(QUIZ_TYPE_LABEL_KEYS[q.question_type] ?? q.question_type)}
             </span>
           </div>
 

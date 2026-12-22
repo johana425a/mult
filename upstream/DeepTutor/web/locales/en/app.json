@@ -922,7 +922,6 @@
   "{{count}}s remaining": "{{count}}s remaining",
   "Complete": "Complete",
   "no paper": "no paper",
-  "Incomplete settings": "Incomplete settings",
   "llm-only": "llm-only",
   "Copy": "Copy",
   "Regenerate": "Regenerate",
@@ -1454,9 +1453,6 @@
   "Research settings": "Research settings",
   "Confirm": "Confirm",
   "Confirmed": "Confirmed",
-  "Edit any field to update settings.": "Edit any field to update settings.",
-  "Confirm settings to enable sending.": "Confirm settings to enable sending.",
-  "Confirm settings on the right to send.": "Confirm settings on the right to send.",
   "guidedLearning.title": "Mastery Path",
   "guidedLearning.reviewComplete.title": "Enough for today's target",
   "guidedLearning.reviewComplete.body": "Projected {{predicted}} / target {{target}} (max {{max}})",
@@ -5873,5 +5869,7 @@
   "mastery.step.left": "{{left}} left",
   "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.",
   "Cancelled.": "Cancelled.",
-  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline."
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.",
+  "Used for your next message.": "Used for your next message.",
+  "Audio Overview": "Audio Overview"
 }

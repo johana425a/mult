@@ -88,9 +88,6 @@ function Harness({
       awaitingUserReply={waiting}
       submissionBlocked={submissionBlocked}
       isVisualizeMode={false}
-      capabilityNeedsConfig={false}
-      capabilityConfigConfirmed={false}
-      onRequestConfigConfirm={() => {}}
       capabilities={[activeCap]}
       onSetCapMenuOpen={() => {}}
       onSetSpaceMenuOpen={() => {}}

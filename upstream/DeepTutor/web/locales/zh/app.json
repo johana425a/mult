@@ -946,7 +946,6 @@
   "{{count}}s remaining": "剩余 {{count}} 秒",
   "Complete": "完成",
   "no paper": "未上传试卷",
-  "Incomplete settings": "设置不完整",
   "llm-only": "仅 LLM",
   "Copy": "复制",
   "Regenerate": "重新生成",
@@ -1594,9 +1593,6 @@
   "Research settings": "研究设置",
   "Confirm": "确定",
   "Confirmed": "已确认",
-  "Edit any field to update settings.": "修改任意字段即可更新设置。",
-  "Confirm settings to enable sending.": "确认设置后即可发送。",
-  "Confirm settings on the right to send.": "请先在右侧确认设置后再发送。",
   "guidedLearning.title": "精通之路",
   "guidedLearning.reviewComplete.title": "按你的目标，今天够了",
   "guidedLearning.reviewComplete.body": "预测 {{predicted}} 分 / 目标 {{target}} 分（满分 {{max}} 分）",
@@ -5873,5 +5869,7 @@
   "mastery.step.left": "剩余 {{left}} 项",
   "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "这个引擎需要的组件版本与 DeepSteam 自身使用的不一致，因此没有安装。原有内容没有变化。",
   "Cancelled.": "已取消。",
-  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。"
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。",
+  "Used for your next message.": "发送下一条消息时按这里的设置执行。",
+  "Audio Overview": "音频概览"
 }
