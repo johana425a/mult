@@ -372,6 +372,7 @@ class QuizHistoryEntry:
     user_answer: str
     is_correct: bool | None
     turn_id: str = ""
+    partly: bool = False
 
 
 @dataclass
@@ -1959,7 +1960,7 @@ class QuestionPipeline:
             return self._t("empty.no_quiz_history")
         lines = [
             (
-                f"- ({entry.turn_id or '?'}) [{self._correctness_label(entry.is_correct)}] "
+                f"- ({entry.turn_id or '?'}) [{self._correctness_label(entry.is_correct, entry.partly)}] "
                 f"{entry.question[:160]}"
                 + (
                     f" — learner answer: {entry.user_answer[:80]}; "
@@ -1972,7 +1973,9 @@ class QuestionPipeline:
         ]
         return "\n".join(lines)
 
-    def _correctness_label(self, is_correct: bool | None) -> str:
+    def _correctness_label(self, is_correct: bool | None, partly: bool = False) -> str:
+        if partly:
+            return "partly correct" if self.language != "zh" else "部分做对"
         if is_correct is True:
             return "correct" if self.language != "zh" else "做对"
         if is_correct is False:

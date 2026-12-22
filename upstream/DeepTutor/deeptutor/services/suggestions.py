@@ -244,8 +244,9 @@ def _trace_count() -> int:
 # ── Material ─────────────────────────────────────────────────────────────
 
 # What each surface is called when it is described to the model. Deliberately
-# the learner's vocabulary, not the codebase's: "错题" is a thing a learner
-# recognises, "quiz surface" is not.
+# the learner's vocabulary, not the codebase's: "练习题" is a thing a
+# learner recognises, "quiz surface" is not. Not "错题" either: right answers and
+# answers that nobody has judged yet are on the same surface.
 _SURFACE_LABELS_EN: dict[str, str] = {
     "chat": "conversation",
     "quiz": "practice question",
@@ -257,7 +258,7 @@ _SURFACE_LABELS_EN: dict[str, str] = {
 }
 _SURFACE_LABELS_ZH: dict[str, str] = {
     "chat": "对话",
-    "quiz": "错题",
+    "quiz": "练习题",
     "notebook": "笔记",
     "kb": "知识库",
     "book": "书",
@@ -437,7 +438,7 @@ Rules:
 
 _SYSTEM_ZH = """你要提出三个"接下来值得探索什么"。每一个都是一行字，学习者点一下就开始。
 
-给你的是这个学习者最近留下的痕迹——对话、错题、检索、文档。你要做的是：看出这些痕迹背后是什么**学科内容**，然后点出关于它的、一个具体的、值得搞懂的东西。
+给你的是这个学习者最近留下的痕迹——对话、练习题、检索、文档。你要做的是：看出这些痕迹背后是什么**学科内容**，然后点出关于它的、一个具体的、值得搞懂的东西。
 
 每一个是一个对象，含两个字段：
 - "label"：学习者读到的那行字。8 到 20 个字，结尾不加标点。它点出的是一个具体的概念、区别、机制或问题，绝不是一类活动。
