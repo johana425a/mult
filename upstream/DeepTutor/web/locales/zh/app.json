@@ -5898,5 +5898,18 @@
   "indexingDocument.unknown": "未完成",
   "indexingReason.invalid_output": "没有可读的文字",
   "indexingReason.unsupported_input": "不支持这种文件",
-  "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "这个知识库的向量模型不存在或没有设置好。请在设置里选择一个，再重建这个知识库的索引。"
+  "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "这个知识库的向量模型不存在或没有设置好。请在设置里选择一个，再重建这个知识库的索引。",
+  "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.": "这是旧版 Office 格式。请用 Word、Excel 或 PowerPoint 另存为 .docx、.xlsx 或 .pptx，再添加一次。",
+  "This kind of file cannot be read here.": "这里读不了这种文件。",
+  "This file is protected with a password. Save a copy without it and add that.": "这个文件设了密码。请另存一份不带密码的，再添加。",
+  "This file is damaged, or it is not the kind its name says. Open it in its own app, save a new copy and add that.": "这个文件已损坏，或者内容和扩展名对不上。请用原来的软件打开，另存一份新的再添加。",
+  "This file has no text to read.": "这个文件里没有可以阅读的文字。",
+  "This file is too large to read here.": "这个文件太大，这里读不了。",
+  "Slides are shown as text, tables and pictures, not in their original layout.": "幻灯片以文字、表格和图片显示，不是原来的版面。",
+  "Cells show their values and formulas as text. Nothing is recalculated.": "单元格显示的是数值和公式文字，不会重新计算。",
+  "Some formulas, charts or embedded objects may be incomplete here.": "部分公式、图表或嵌入的对象在这里可能显示不全。",
+  "Some pictures of this file are not shown here.": "这个文件里有些图片没有显示在这里。",
+  "None of these files can be added.": "这些文件都无法添加。",
+  "Press the button again to go on without the files that cannot be read.": "再按一次按钮，就会跳过读不了的文件，添加其余的。",
+  "Press the button again to retry.": "再按一次按钮重试。"
 }

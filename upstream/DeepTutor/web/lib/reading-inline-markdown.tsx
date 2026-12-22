@@ -39,11 +39,11 @@ const INLINE_PATTERN =
 
 /**
  * An embedded-picture ingest marker line — ``[图片 3: image-03.png]``, the
- * exact fixed format the extractor emits. Matching the whole line keeps the
+ * exact fixed format the extractor emits (earlier versions wrote ``Image``). Matching the whole line keeps the
  * figure at the picture's original position between paragraphs; anything
  * else falls back to literal text.
  */
-const IMAGE_MARKER_PATTERN = /^\s{0,3}\[图片 \d+: ([^\]\s]+)\]\s*$/;
+const IMAGE_MARKER_PATTERN = /^\s{0,3}\[(?:图片|Image) \d+: ([^\]\s]+)\]\s*$/;
 
 /**
  * Names of embedded pictures whose marker lines appear in *text*, so a caller
@@ -127,6 +127,39 @@ export function InlineMarkdown({ text }: { text: string }): ReactNode {
   }
   if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
   return <>{nodes}</>;
+}
+
+/**
+ * Lines whose cells are separated by tabs — a worksheet, or a table out of a
+ * Word file or a slide — drawn as rows and columns. Tabs and line breaks stay
+ * in the DOM like every other collapsed marker.
+ */
+export function TableLines({ lines }: { lines: string[] }): ReactNode {
+  return (
+    <span className="my-2 block max-w-full overflow-x-auto">
+      <span className="table border-collapse text-[0.92em]">
+        {lines.map((line, row) => {
+          const cells = line.split("\t");
+          const lineEnd = row < lines.length - 1 ? "\n" : "";
+          return (
+            <span key={row} className="table-row">
+              {cells.map((cell, column) => (
+                <span
+                  key={column}
+                  className="table-cell border border-[var(--border)] px-2.5 py-1 align-top"
+                >
+                  <InlineMarkdown text={cell} />
+                  <HiddenMark
+                    text={column < cells.length - 1 ? "\t" : lineEnd}
+                  />
+                </span>
+              ))}
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
 }
 
 const RULE_PATTERN = /^\s{0,3}(?:(-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/;

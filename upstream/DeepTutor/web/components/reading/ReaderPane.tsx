@@ -1266,6 +1266,7 @@ export function ReaderPane({
               unit={material.unit}
               unitCount={material.unit_count}
               contentFormat={material.content_format}
+              notes={material.notes}
               annotations={annotations}
               jump={materialJump}
               highlightedAnnotationId={activeAnnotationId}

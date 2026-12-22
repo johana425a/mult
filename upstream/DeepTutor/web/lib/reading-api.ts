@@ -1,4 +1,5 @@
 import { apiFetch, apiUrl } from "@/lib/api";
+import { readingImportError } from "@/lib/reading-notes";
 
 // ── Immersive reading (materials under data/user/workspace/reading) ──
 //
@@ -58,6 +59,8 @@ export interface MaterialInfo {
   source_url?: string;
   revision?: number;
   annotation_count: number;
+  /** What the text view leaves out; sentences in lib/reading-notes.ts. */
+  notes?: string[];
 }
 
 export interface OutlineRow {
@@ -214,8 +217,10 @@ const BASE = "/api/reading";
 async function unwrap<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
   let detail = `Request failed: ${response.status}`;
+  let refused: Error | null = null;
   try {
     const body = (await response.json()) as { detail?: unknown };
+    refused = readingImportError(body?.detail);
     if (typeof body?.detail === "string" && body.detail) detail = body.detail;
     else if (
       typeof body?.detail === "object" &&
@@ -227,7 +232,7 @@ async function unwrap<T>(response: Response): Promise<T> {
   } catch {
     // Non-JSON error body (a proxy page, say) — keep the status line.
   }
-  throw new Error(detail);
+  throw refused ?? new Error(detail);
 }
 
 export async function getSupportedFormats(): Promise<SupportedFormats> {

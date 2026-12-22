@@ -119,16 +119,17 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
         try:
             with pymupdf.open(source) as document:
                 if document.is_encrypted and not document.authenticate(''):
-                    raise ReadingError('This PDF is encrypted and cannot be opened.')
+                    raise ReadingError('This PDF is encrypted and cannot be opened.', reason='locked')
                 count = document.page_count
                 if not count:
-                    raise ReadingError('The PDF has no pages.')
+                    raise ReadingError('The PDF has no pages.', reason='damaged')
                 outline = _pdf_outline(document, page_count=count)
                 title = str((document.metadata or {}).get('title') or '').strip()
         except ReadingError:
             raise
         except Exception as exc:
-            raise ReadingError('The PDF could not be indexed; the original has been retained.') from exc
+            raise ReadingError(
+                'The PDF could not be indexed; the original has been retained.', reason='damaged') from exc
         stage = store.root / f'.{material_id}.{uuid.uuid4().hex}.staging'
         raw = stage / RAW_DIR / _safe_filename(display_name, fallback=source.name)
         raw.parent.mkdir(parents=True)
@@ -154,6 +155,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
 
 def read_page(store, material_id: str, locator: int) -> str:
     import pymupdf
+    from deeptutor.utils.document_images import marker_text
     from integration.shared_document_extraction import extract_document
     from .models import ReadingError
     from .store import MEDIA_DIR, MEDIA_INDEX_NAME, _atomic_write
@@ -193,9 +195,9 @@ def read_page(store, material_id: str, locator: int) -> str:
         for index, image in enumerate(result['images'], 1):
             name = f'page-{locator}-' + Path(image['name']).name
             (media_dir / name).write_bytes(image['data'])
-            text += f'\n[Image {index}: {name}]'
+            text += '\n' + marker_text(index, name)
             media.append({'name':name,'locator':locator,'mime':image['mime_type'],'bytes':len(image['data'])})
-        text += f'\n[Image {len(result["images"])+1}: {picture_name}]'
+        text += '\n' + marker_text(len(result['images']) + 1, picture_name)
         media.append({'name':picture_name,'locator':locator,'mime':'image/png',
             'bytes':(media_dir / picture_name).stat().st_size})
         _atomic_write(directory / MEDIA_INDEX_NAME, json.dumps(media, ensure_ascii=False))

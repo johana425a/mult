@@ -162,7 +162,7 @@ export default function FilePreviewDrawer({
   }, [downloadUrl]);
 
   const canOpenInReading = renderedSource
-    ? /\.(pdf|epub|ppt|pptx|doc|docx|txt|md|markdown|html?|mp3|wav|m4a|aac|ogg|mp4|mov|m4v|webm|mkv)$/i.test(
+    ? /\.(pdf|epub|pptx|docx|xlsx|txt|md|markdown|html?|mp3|wav|m4a|aac|ogg|mp4|mov|m4v|webm|mkv)$/i.test(
         renderedSource.filename,
       )
     : false;

@@ -21,6 +21,7 @@ import re
 from typing import Sequence
 
 from deeptutor.reading.models import MaterialManifest, OutlineEntry, ReadingError
+from deeptutor.reading.office_layout import READING_NOTES
 from deeptutor.reading.search import SearchResult, locate_quote, search_units
 from deeptutor.reading.store import MAX_READ_CHARS, ReadingStore
 
@@ -242,6 +243,7 @@ def render_outline(store: ReadingStore, material_id: str) -> str:
         f"{manifest.filename} — {manifest.unit_count} {label}s"
         f"{f', titled “{manifest.title}”' if manifest.title else ''}"
     )
+    header = "\n".join([header, *(READING_NOTES[code] for code in manifest.notes if code in READING_NOTES)])
     if not entries:
         return f"{header}\n(no outline available; read {label}s directly)"
 

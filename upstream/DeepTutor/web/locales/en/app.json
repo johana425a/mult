@@ -5898,5 +5898,18 @@
   "indexingDocument.unknown": "not finished",
   "indexingReason.invalid_output": "no readable text",
   "indexingReason.unsupported_input": "this file type cannot be read",
-  "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base."
+  "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.": "The embedding model of this knowledge base is missing or not set up. Choose one in Settings, then re-index this knowledge base.",
+  "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.": "This is an old Office format. Save it as .docx, .xlsx or .pptx and add it again.",
+  "This kind of file cannot be read here.": "This kind of file cannot be read here.",
+  "This file is protected with a password. Save a copy without it and add that.": "This file is protected with a password. Save a copy without it and add that.",
+  "This file is damaged, or it is not the kind its name says. Open it in its own app, save a new copy and add that.": "This file is damaged, or it is not the kind its name says. Open it in its own app, save a new copy and add that.",
+  "This file has no text to read.": "This file has no text to read.",
+  "This file is too large to read here.": "This file is too large to read here.",
+  "Slides are shown as text, tables and pictures, not in their original layout.": "Slides are shown as text, tables and pictures, not in their original layout.",
+  "Cells show their values and formulas as text. Nothing is recalculated.": "Cells show their values and formulas as text. Nothing is recalculated.",
+  "Some formulas, charts or embedded objects may be incomplete here.": "Some formulas, charts or embedded objects may be incomplete here.",
+  "Some pictures of this file are not shown here.": "Some pictures of this file are not shown here.",
+  "None of these files can be added.": "None of these files can be added.",
+  "Press the button again to go on without the files that cannot be read.": "Press the button again to go on without the files that cannot be read.",
+  "Press the button again to retry.": "Press the button again to retry."
 }

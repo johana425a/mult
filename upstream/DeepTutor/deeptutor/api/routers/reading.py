@@ -63,6 +63,7 @@ from deeptutor.reading.knowledge_capture import (
     send_workspace_to_notebook,
 )
 from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS
+from deeptutor.reading.layout_upgrade import upgrade_layout
 from deeptutor.reading.store import _safe_filename
 from deeptutor.services.session.workspace_preferences import WORKSPACE_MODE_READING
 from deeptutor.utils.document_validator import DocumentValidator
@@ -171,6 +172,10 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ReadingUpgradeConflict):
         return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, ReadingError):
+        if exc.reason:
+            return HTTPException(status_code=400, detail={
+                "code": "reading_import_failed", "reason": exc.reason, "message": str(exc),
+            })
         return HTTPException(status_code=400, detail=str(exc))
     logger.warning("unexpected reading error", exc_info=True)
     return HTTPException(status_code=500, detail="The reader could not complete that request.")
@@ -236,6 +241,8 @@ class MaterialInfo(BaseModel):
     source_url: str = ""
     revision: int = 1
     annotation_count: int = 0
+    # What this view of the file cannot show; see ``office_layout.READING_NOTES``.
+    notes: list[str] = Field(default_factory=list)
 
 
 class MaterialDetail(MaterialInfo):
@@ -1082,16 +1089,14 @@ async def upload_material(
             while chunk := await file.read(_UPLOAD_CHUNK):
                 written += len(chunk)
                 if material_limit is not None and written > material_limit:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=(
-                            f"{filename} exceeds the "
-                            f"{MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit."
-                        ),
-                    )
+                    raise HTTPException(status_code=413, detail={
+                        "code": "reading_import_failed", "reason": "too_large",
+                        "message": f"{filename} exceeds the "
+                        f"{MAX_MATERIAL_BYTES // (1024 * 1024)} MB limit.",
+                    })
                 sink.write(chunk)
         if written == 0:
-            raise HTTPException(status_code=400, detail=f"{filename} is empty.")
+            raise ReadingError(f"{filename} is empty.", reason="no_text")
 
         store = _store()
         if Path(filename).suffix.lower() in _MEDIA_EXTENSIONS:
@@ -1121,6 +1126,7 @@ def _read_material(material_id: str) -> MaterialDetail:
     store = _store()
     try:
         assert_learning_material(material_id)
+        upgrade_layout(store, material_id)
         return _stable_read(store, material_id, _detail)
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -1613,6 +1619,8 @@ async def _ingest_uploaded_document(
             finally:
                 temporary.unlink(missing_ok=True)
         manifest = store.ingest(retained, filename=filename)
+        if upgrade_layout(store, manifest.material_id):
+            manifest = store.manifest(manifest.material_id)
         catalog = _catalog()
         if reuse or catalog.get_material(manifest.material_id) is None:
             catalog.register_manifest(manifest)

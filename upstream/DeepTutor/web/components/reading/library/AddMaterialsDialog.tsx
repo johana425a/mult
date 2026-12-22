@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import { WatchingBrowser } from "@/components/watching/WatchingBrowser";
 import { uploadMaterial } from "@/lib/reading-api";
+import { ReadingImportError } from "@/lib/reading-notes";
 import { isDeepSteamDesktopLocation } from "@/lib/deepsteam-transport";
 import {
   addReadingWorkspaceMaterial,
@@ -44,7 +45,7 @@ import {
 } from "./shared";
 
 const ACCEPT =
-  ".pdf,.epub,.ppt,.pptx,.doc,.docx,.txt,.md,.html,.htm,.mp3,.wav,.m4a,.aac,.ogg,.mp4,.mov,.m4v,.webm,.mkv";
+  ".pdf,.epub,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.html,.htm,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.aac,.ogg,.mp4,.mov,.m4v,.webm,.mkv";
 
 export type PendingItem = {
   key: string;
@@ -56,6 +57,12 @@ export type PendingItem = {
   sizeBytes?: number;
   contentId?: string;
   match?: ReadingDuplicateMatch;
+  /** Set once the file is in the library, so a second press does not send it again. */
+  materialId?: string;
+  /** Why the file is not in the library yet. */
+  failure?: string;
+  /** The file itself was refused; the learner goes on without it. */
+  refused?: boolean;
   /** Only meaningful once `match` is set. */
   decision: "reuse" | "separate";
 };
@@ -269,15 +276,18 @@ export function AddMaterialsDialog({
     );
   };
 
+  const usable = items.filter((item) => !item.refused);
+
   const submit = async () => {
-    if (working || !items.length) return;
+    if (working || !usable.length) return;
     setWorking(true);
     setError("");
+    const outcomes = new Map<string, Partial<PendingItem>>();
     try {
       const materialIds: string[] = [];
       const urlsToImport: string[] = [];
 
-      for (const item of items) {
+      for (const item of usable) {
         if (item.kind === "library" && item.material) {
           materialIds.push(item.material.material_id);
           continue;
@@ -291,18 +301,30 @@ export function AddMaterialsDialog({
           urlsToImport.push(item.url);
           continue;
         }
-        if (item.file) {
-          const uploaded = await uploadMaterial(item.file, {
-            reuse: item.decision === "reuse",
-          });
-          materialIds.push(uploaded.material_id);
+        if (item.materialId) {
+          materialIds.push(item.materialId);
+        } else if (item.file) {
+          // One file that cannot be read must not cost the learner the others.
+          try {
+            const uploaded = await uploadMaterial(item.file, {
+              reuse: item.decision === "reuse",
+            });
+            materialIds.push(uploaded.material_id);
+            outcomes.set(item.key, { materialId: uploaded.material_id, failure: undefined });
+          } catch (caught) {
+            outcomes.set(item.key, {
+              failure: calmActionError(caught, "import"),
+              refused: caught instanceof ReadingImportError,
+            });
+          }
         }
       }
+      if ([...outcomes.values()].some((outcome) => outcome.failure)) return;
 
       let workspace: ReadingWorkspace | undefined;
       if (mode === "create") {
         const name =
-          title.trim() || items[0].label.replace(/\.[^.]+$/, "").slice(0, 80);
+          title.trim() || usable[0].label.replace(/\.[^.]+$/, "").slice(0, 80);
         if (urlsToImport.length) {
           const imported = await importReadingUrls({
             urls: urlsToImport,
@@ -341,7 +363,7 @@ export function AddMaterialsDialog({
         // so a plain upload of links makes one named after the first link.
         await importReadingUrls({
           urls: urlsToImport,
-          workspace_title: items[0].label.slice(0, 80),
+          workspace_title: usable[0].label.slice(0, 80),
         });
       }
 
@@ -349,9 +371,20 @@ export function AddMaterialsDialog({
     } catch (caught) {
       setError(calmActionError(caught, "import"));
     } finally {
+      if (outcomes.size) {
+        setItems((current) =>
+          current.map((item) => ({ ...item, ...outcomes.get(item.key) })),
+        );
+      }
       setWorking(false);
     }
   };
+
+  // Files that did arrive are in the library even if the learner stops here.
+  const close = () =>
+    mode === "upload" && items.some((item) => item.materialId)
+      ? onDone({})
+      : onClose();
 
   return (
     <div data-anim="overlay" className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay)] p-4">
@@ -373,7 +406,7 @@ export function AddMaterialsDialog({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label={t("Close")}
             className="flex size-7 items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
           >
@@ -504,6 +537,16 @@ export function AddMaterialsDialog({
           </button>
           {showPicker && <LibraryPicker onPick={pickLibrary} />}
 
+          {items.some((item) => item.failure) && (
+            <p role="status" className="mt-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+              {!usable.length
+                ? t("None of these files can be added.")
+                : usable.length < items.length
+                  ? t("Press the button again to go on without the files that cannot be read.")
+                  : t("Press the button again to retry.")}
+            </p>
+          )}
+
           {error && (
             <p className="mt-3 text-[11px] text-[var(--destructive)]">
               {error}
@@ -514,7 +557,7 @@ export function AddMaterialsDialog({
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3.5">
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             className="h-8 rounded-lg px-3 text-[11.5px] text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
           >
             {t("Cancel")}
@@ -522,7 +565,7 @@ export function AddMaterialsDialog({
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={working || !items.length}
+            disabled={working || !usable.length}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[11.5px] font-semibold text-[var(--primary-foreground)] disabled:opacity-50"
           >
             {working && <Loader2 size={12} className="animate-spin" />}
@@ -597,6 +640,12 @@ function PendingRow({
           <X size={12} />
         </button>
       </div>
+
+      {item.failure && (
+        <p role="alert" className="mt-1.5 pl-5 text-[10.5px] leading-relaxed text-[var(--destructive)]">
+          {item.failure}
+        </p>
+      )}
 
       {matched && item.match?.kind === "same_content" && (
         <p className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] leading-relaxed text-[var(--muted-foreground)]">
