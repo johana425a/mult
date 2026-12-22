@@ -634,8 +634,8 @@ async def _dispatch_surface_tool(entry, name, args, call_id):
     dispatch = await pipeline._dispatch_tool_calls(tool_calls=[{'id': call_id, 'name': name,
         'arguments': json.dumps(args, ensure_ascii=False)}], context=context, stream=stream,
         iteration_index=len(entry['calls']), stage='executing')
-    if call_id not in (getattr(dispatch, 'failed_tool_ids', None) or ()):
-        entry.setdefault('evidence', set()).update(evidence_guard.evidence_of(name))
+    for used in getattr(dispatch, 'succeeded_tools', ()):
+        entry.setdefault('evidence', set()).update(evidence_guard.evidence_of(used))
     # Keep the structured grade result so an empty final model response can
     # still produce a short visible sentence instead of a blank turn.
     for value in (dispatch.tool_metadata_by_id or {}).values():
@@ -945,32 +945,6 @@ def _answer_text(text, summary, *, live=False):
     if live and ('<compacted-summary>'.startswith(left) or _CHECKPOINT_LEAD.startswith(left)):
         return ''
     return '' if _is_compaction_summary(value) else value
-
-
-async def _earlier_evidence(context):
-    """What earlier turns of this conversation read, from their stored tool results."""
-    kinds = set()
-    try:
-        from deeptutor.services.session import get_session_store
-        for row in await get_session_store().get_messages(context.session_id):
-            for event in row.get('events') or []:
-                metadata = event.get('metadata') or {}
-                if event.get('type') == 'tool_result' and metadata.get('call_state') != 'error':
-                    kinds |= evidence_guard.evidence_of(
-                        metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
-    except Exception as exc:
-        # Without a readable history the answer has to stand on this turn alone.
-        logger.debug('Earlier tool results unavailable (%s)', type(exc).__name__)
-    return kinds
-
-
-async def _missing_evidence(entry, final, supplied_images):
-    context = entry['context']
-    question, supplied = evidence_guard.split_question(context.user_message)
-    check = lambda earlier: evidence_guard.missing_evidence(
-        question, final, entry['evidence'], supplied=supplied or supplied_images, earlier=earlier)
-    # Read the stored history only for an answer that would be sent back.
-    return check(frozenset()) and check(await _earlier_evidence(context))
 
 
 def _usage_key(event, call_id, task_id=None):
@@ -1666,7 +1640,8 @@ async def run_pipeline(pipeline, context, stream):
             # Judge every answer against the tools that had run when it was
             # written. Private protocol output and cards are not prose answers.
             entry['evidence_missing'] = ('' if buffer_answer or 'terminal_override' in entry
-                or _structured_card_posted(entry) else await _missing_evidence(entry, final, bool(images)))
+                or _structured_card_posted(entry) else await evidence_guard.missing_for_turn(
+                    context, final, entry['evidence'], supplied=bool(images)))
             if not text and 'terminal_override' not in entry and not correction:
                 # One quiet continuation when a read-only tool or an empty
                 # final message ended the round without a visible answer.

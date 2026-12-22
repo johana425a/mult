@@ -1,4 +1,4 @@
-"""DispatchOutcome names the calls that failed, so they never count as a lookup (ADR-0024)."""
+"""DispatchOutcome names only the tools that worked, so a failure is no lookup (ADR-0024)."""
 from pathlib import Path
 import sys
 import unittest
@@ -10,12 +10,12 @@ from deeptutor.runtime.agentic.tool_dispatch import _collect_outcome  # noqa: E4
 
 
 class FailedCalls(unittest.IsolatedAsyncioTestCase):
-    async def test_only_failed_calls_are_listed(self):
+    async def test_only_successful_calls_are_listed(self):
         outcome = await _collect_outcome(
             prepared=[('ok', 'read_source', {}), ('bad', 'web_fetch', {})],
             results=[{'result_text': 'text', 'success': True}, {'result_text': 'failed', 'success': False}],
             per_tool_trace_meta=[{}, {}], stream=AsyncMock(), source='chat', stage='executing')
-        self.assertEqual(outcome.failed_tool_ids, frozenset({'bad'}))
+        self.assertEqual(outcome.succeeded_tools, ('read_source',))
 
 
 if __name__ == '__main__':

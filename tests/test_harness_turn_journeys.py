@@ -1585,14 +1585,14 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), labelled)
 
     async def test_a_teaching_tool_counts_only_when_it_succeeded(self):
-        for failed, expected in ((frozenset(), {'any', 'material'}), (frozenset({'c1'}), set())):
-            with self.subTest(failed=failed):
+        for succeeded, expected in ((('read_source',), {'any', 'material'}), ((), set())):
+            with self.subTest(succeeded=succeeded):
                 pipeline = Pipeline()
                 dispatch = pipeline._dispatch_tool_calls
 
                 async def reported(**kw):
                     result = await dispatch(**kw)
-                    result.failed_tool_ids = failed
+                    result.succeeded_tools = succeeded
                     return result
 
                 pipeline._dispatch_tool_calls = reported

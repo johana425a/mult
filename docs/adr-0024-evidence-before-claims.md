@@ -2,7 +2,7 @@
 
 - 状態：提案（PR のマージをもって承認）
 - 日付：2026-12-22
-- 対象：`integration/evidence_guard.py`（判定の担当）、`integration/harness_turn.py`（やり直しと注記の担当）、`deeptutor/runtime/agentic/tool_dispatch.py`（失敗したツールの報告）
+- 対象：`integration/evidence_guard.py`（判定の唯一の担当）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
 
 ## 背景
 
@@ -32,15 +32,25 @@ request  the learner asked for a lookup or for what a file says, and the answer
 
 不合格の回答は取り下げ、実際に調べるよう一度だけ求めます（既存のやり直しの仕組みを使います）。二度目も根拠がない場合は会話を止めず、未確認であることを回答の末尾にサーバーが書きます。注記の文面をモデルには書かせません（ADR 0006 と同じ考え方です）。
 
+個別学習では、問題カードの不足によるやり直しと、根拠の不足によるやり直しを別々に数えます。授業の資料の抜粋がプロンプトに入っている場合は、資料の根拠として認めます。
+
+### 4. 授業では注記だけを付ける
+
+授業（OpenMAIC）の文章は、表示や読み上げの後に取り下げられません。そのためやり直しは行わず、根拠のない主張に注記だけを付けます。進行役が書いた指示は学習者の質問ではないので、「頼まれたのに調べていない」の判定もしません。
+
+判定は Python 側に一つだけ置きます。授業は `POST /api/harness/internal/evidence-note` に回答と成功したツール名を送り、返された注記を付けます。ポータルが応答しない場合は、注記なしで授業を続け、警告を記録します。
+
 ## 影響
 
-- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/test_tool_dispatch_failures.py`。
-- 不合格の場合だけ、モデルの呼び出しが一回分増えます。
-- 対象は Harness が実行するチャット、読書、Partner です。個別学習（mastery）は独自のループと ADR 0006 の注記を使い、授業（OpenMAIC）は別の経路のため、どちらも対象外です。
+- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
+- 不合格の場合だけ、モデルの呼び出しが一回分増えます。授業では増えません。
+- 対象は、チャット、読書、Partner、個別学習、授業、授業の作業台です。
 
 ## 制約
 
 - 主張の判定は中国語と英語の言い回しに基づきます。ほかの言語にはプロンプトの規則だけが効きます。言い回しによっては見逃しがあります。
+- 授業では、根拠のない主張も一度は表示されます。注記はその後に付きます。
+- 個別学習でカードを出してターンが終わる場合、カードの前に書かれた文章は判定しません。
 - 確認を主張していない一般知識の回答には注記を付けません。内容の誤りそのものは検出しません。
 - ツールを呼んだことは確かめますが、結果と回答の内容が一致するかは確かめません。
 

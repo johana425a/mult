@@ -139,5 +139,35 @@ class ContextEvidence(unittest.TestCase):
         self.assertTrue(guard.split_question('长' * 500)[1])
 
 
+    def test_the_learners_own_work_is_not_a_source(self):
+        self.assertEqual(missing('我核对了你的答案，第二步的符号写反了。'), '')
+        self.assertEqual(missing('I checked your answer: the sign is wrong.'), '')
+        self.assertEqual(missing('经核对，你的答案正确。'), '')
+        self.assertEqual(missing('我核对了教材，你的答案是对的。'), ANY)
+        self.assertEqual(missing('以上内容已核实，你的答案正确。'), ANY)
+        self.assertEqual(missing('联网搜索结果显示你的答案是对的。'), WEB)
+
+
+class Classroom(unittest.TestCase):
+    CLAIM = '根据教材，Km 等于 5。以上内容已核实。'
+
+    def test_tools(self):
+        self.assertIn(MATERIAL, guard.evidence_of('extract_material'))
+        self.assertIn(WEB, guard.evidence_of('fetch_url'))
+        self.assertEqual(guard.evidence_of('wb_read'), {ANY})
+        for tool in ('call_agent', 'wb_draw_text', 'generate_scene', 'create_stage', 'patch_scene', 'read_skill'):
+            self.assertEqual(guard.evidence_of(tool), frozenset(), tool)
+
+    def test_note(self):
+        self.assertIn('未经查证', guard.classroom_note(self.CLAIM, []))
+        self.assertEqual(guard.classroom_note(self.CLAIM, ['read_scene']), '')
+        self.assertTrue(guard.classroom_note(self.CLAIM, ['call_agent']))
+        self.assertEqual(guard.classroom_note('根据教材，Km 等于 5。', [], supplied=True), '')
+        self.assertEqual(guard.classroom_note('根据教材，Km 等于 5。', [], earlier_tools=['read_scene']), '')
+        self.assertNotIn('未经查证', guard.classroom_note('I have verified this.', []))
+        self.assertTrue(guard.classroom_note('I have verified this.', []))
+        self.assertEqual(guard.classroom_note('同学们好，今天学习酶动力学。', []), '')
+
+
 if __name__ == '__main__':
     unittest.main()

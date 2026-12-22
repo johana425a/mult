@@ -172,6 +172,92 @@ class FinishSettlementLoopTests(unittest.TestCase):
         self.assertEqual(len(settle_calls), 1)
 
 
+class EvidenceLoopTests(unittest.TestCase):
+    """ADR 0024 in mastery's native loop: a claimed lookup needs a tool that made it."""
+
+    CLAIM = "I have verified this against the textbook. Km is 5."
+
+    def _loop(self, *replies, finish_instructions=(), question="What is Km?", override=None):
+        loop, _ = _make_loop(finish_instructions=list(finish_instructions), settle_result=True)
+        loop.context = SimpleNamespace(
+            user_message=question, metadata={}, attachments=[], language="en", session_id=""
+        )
+        queue = iter(replies)
+        self.sent: list[list[dict]] = []
+        self.shown: list[str] = []
+
+        async def call_llm(**kwargs):
+            self.sent.append([dict(row) for row in kwargs.get("messages") or []])
+            reply = next(queue)
+            if isinstance(reply, str):
+                return agent_loop.LLMCallResult(text=reply, visible_text=reply)
+            return reply
+
+        async def show(stream, text):
+            self.shown.append(text)
+
+        loop._call_llm = call_llm
+        loop.pipeline._emit_protocol_fallback_final_response = show
+        loop.pipeline._capability_final_text_override = lambda context, text: override
+        loop.context.capability_output = SimpleNamespace(answer_published=False)
+        return loop
+
+    def _run(self, loop, **state):
+        return asyncio.run(
+            loop._run_loop(
+                messages=[{"role": "user", "content": "What is Km?"}],
+                state=agent_loop.AgentLoopState(**state),
+                checkpoint_boundary=1,
+            )
+        )
+
+    def test_an_unsupported_claim_is_withdrawn_once(self):
+        outcome = self._run(self._loop(self.CLAIM, "From general knowledge, Km is about 5."))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(outcome.final_text, "From general knowledge, Km is about 5.")
+        self.assertEqual(self.shown, [])
+        self.assertIn("no lookup or file read succeeded", str(self.sent[1][-1]))
+
+    def test_a_repeated_claim_is_labelled(self):
+        outcome = self._run(self._loop(self.CLAIM, self.CLAIM))
+        self.assertTrue(outcome.completed)
+        self.assertEqual(len(self.sent), 2, "only one correction round")
+        self.assertTrue(outcome.final_text.startswith(self.CLAIM))
+        self.assertGreater(len(outcome.final_text), len(self.CLAIM))
+        self.assertEqual(outcome.final_text, self.CLAIM + self.shown[0])
+
+    def test_evidence_and_supplied_source_support_the_claim(self):
+        for state in ({"evidence": {"any", "material"}}, {"source_supplied": True}):
+            with self.subTest(state=state):
+                outcome = self._run(self._loop("According to the textbook, Km is 5."), **state)
+                self.assertEqual(outcome.final_text, "According to the textbook, Km is 5.")
+                self.assertEqual(len(self.sent), 1)
+
+    def test_the_capability_keeps_its_own_redirect(self):
+        # The evidence round comes first; the missing card is still asked for after it.
+        outcome = self._run(
+            self._loop(self.CLAIM, "Km is 5.", "Km is 5. Card posed.",
+                       finish_instructions=["", "Pose the card.", ""])
+        )
+        self.assertEqual(outcome.final_text, "Km is 5. Card posed.")
+        self.assertIn("Pose the card.", str(self.sent[2][-1]))
+
+    def test_an_override_keeps_the_note(self):
+        outcome = self._run(self._loop(self.CLAIM, self.CLAIM, override="Km is 5, verified."))
+        self.assertTrue(outcome.final_text.startswith("Km is 5, verified.\n\n"))
+        self.assertEqual(self.shown, [outcome.final_text])
+
+    def test_a_lesson_brief_with_excerpts_counts_as_supplied(self):
+        def supplied(brief="", attachments=()):
+            return agent_loop._source_in_prompt(
+                SimpleNamespace(metadata={"mastery_lesson_brief": brief}, attachments=list(attachments))
+            )
+
+        self.assertTrue(supplied("[excerpt 1] Km = 5"))
+        self.assertTrue(supplied(attachments=[SimpleNamespace(type="image")]))
+        self.assertFalse(supplied("Objective: Km"))
+
+
 class SettledCardDeliveryTests(unittest.TestCase):
     def test_native_loop_publishes_the_settled_card_once(self):
         deliver = getattr(getattr(pipeline_module, "AgenticLoopPipeline", None), "_deliver_settled_cards", None)

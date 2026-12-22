@@ -2,12 +2,17 @@
 
 The ledger is written from successful tool results, never from model prose. The
 rules below read the finished answer and the learner's question and name the
-evidence that is missing; ``harness_turn`` owns the correction round and the
-server-written note. Claim wording is recognised in Chinese and English.
+evidence that is missing. The loop that ran the turn asks for one correction
+and adds the server-written note: ``harness_turn`` for chat and reading,
+``agent_loop`` for mastery. The classroom gets its note through the portal.
+Claim wording is recognised in Chinese and English.
 """
 from __future__ import annotations
 
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 MATERIAL, WEB, ANY = 'material', 'web', 'any'
 
@@ -18,13 +23,18 @@ _MATERIAL_TOOLS = frozenset({
     'read_material', 'search_material', 'view_figure', 'rag', 'kb_files', 'obsidian_read',
     'obsidian_search', 'marginnote_read', 'marginnote_search', 'ima_read', 'ima_note_search',
     'workspace_read', 'workspace_search', 'workspace_document_read', 'workspace_document_image',
+    # classroom (OpenMAIC)
+    'extract_material', 'read_scene', 'read_stage', 'read_stage_outline', 'grep_stage', 'read_classroom',
+    'read_chat', 'search_chats',
 })
-_WEB_TOOLS = frozenset({'web_search', 'web_fetch', 'paper_search', 'github'})
+_WEB_TOOLS = frozenset({'web_search', 'web_fetch', 'fetch_url', 'paper_search', 'github'})
 # These look something up, but do not show what a document or page says.
 _LOOKUP_ONLY = frozenset({
     'glob', 'list_dir', 'catalog_workspace', 'workspace_list', 'list_notebook', 'obsidian_list',
     'marginnote_list', 'ima_list', 'reading_list_tabs', 'material_outline', 'read_memory',
     'learning_status', 'read_task_progress', 'job_list', 'document_queue', 'present',
+    'list_materials', 'list_scenes', 'list_folder_stages', 'list_voices', 'search_classrooms', 'wb_read',
+    'render_scene_preview',
 })
 # Planning, writing, asking and loading tools prove nothing about a source.
 _NO_EVIDENCE = frozenset({
@@ -35,7 +45,12 @@ _NO_EVIDENCE = frozenset({
     'document_engine_status', 'prepare_documents', 'workspace_document_prepare', 'workspace_present',
     'workspace_export', 'reader_goto', 'reader_annotate', 'reading_switch_tab', 'send_message',
     'brainstorm', 'reason', 'cron',
+    # classroom (OpenMAIC); a child teacher reports its own lookups separately
+    'call_agent', 'teacher', 'cue_user', 'close_session', 'request_parent_input', 'spotlight', 'set_roster',
+    'wait_for_materials', 'use_material_media', 'edit_deck', 'duplicate_scene', 'rename_stage',
+    'move_to_folder', 'register_voice', 'clip_audio',
 })
+_NO_EVIDENCE_PREFIXES = ('mastery_', 'wb_', 'create_', 'generate_', 'patch_')
 
 
 def evidence_of(tool_name, result='') -> frozenset:
@@ -43,10 +58,10 @@ def evidence_of(tool_name, result='') -> frozenset:
     name = str(tool_name or '')
     if name == 'exec' and str(result or '').lstrip().startswith(('{"status":"failed"', '{"status":"cancelled"')):
         return frozenset()  # exec reports a failed run in its result, not as a tool error
-    if not name or name in _NO_EVIDENCE or name.startswith('mastery_'):
-        return frozenset()
     if name in _LOOKUP_ONLY:
         return frozenset({ANY})
+    if not name or name in _NO_EVIDENCE or name.startswith(_NO_EVIDENCE_PREFIXES):
+        return frozenset()
     if name in _MATERIAL_TOOLS:
         return frozenset({ANY, MATERIAL})
     if name in _WEB_TOOLS:
@@ -107,6 +122,10 @@ _NOT_DONE = re.compile(
     r'建议|建議|请|請|可以|可先|能否|是否|将|將|会先|會先|等我|待我|让我|讓我|接下来|接下來|你可|您可|'
     r'\b(?:not|never|no|cannot|can\'t|couldn\'t|haven\'t|hasn\'t|didn\'t|unable|without|if|unless|once|'
     r'should|please|would|could|will|let me|until|before|after|when)\b', re.IGNORECASE)
+# "I checked your answer" speaks of what the learner just sent, not of a source.
+_ABOUT_LEARNER = re.compile(
+    r'(?:你|您)(?:的|刚才|剛才|上次|这|這|写|寫)[^，,。]{0,8}(?:答案|作答|回答|解答|解法|计算|計算|推导|推導|代码|代碼|进度|進度|选择|選擇)|'
+    r'\byour (?:[\w-]+ )?(?:answers?|progress|solution|work|calculation|code|reasoning)\b', re.IGNORECASE)
 _SENTENCE = re.compile(r'[^。！？!?；;\n]+[。！？!?；;]*')
 _FENCE = re.compile(r'```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)', re.DOTALL)
 _INLINE = re.compile(r'`([^`\n]*)`')
@@ -162,6 +181,16 @@ def _prose(answer) -> str:
     return _QUOTE.sub('', _INLINE.sub(r'\1', text))
 
 
+def _checks_learner(sentence, hit) -> bool:
+    """Whether the thing this claim checked is the learner's own work."""
+    before = re.split(r'[，,]', sentence[:hit.start()])[-1]
+    rest = re.split(r'[，,]', sentence[hit.end():])
+    clause = before + hit.group() + rest[0]
+    if not (before + rest[0]).strip() and len(rest) > 1:
+        clause += rest[1]  # "经核对，你的答案正确": the object follows the comma
+    return bool(_ABOUT_LEARNER.search(clause))
+
+
 def _claimed(answer, *, writing=False):
     needs = set()
     for match in _SENTENCE.finditer(_prose(answer)):
@@ -174,7 +203,7 @@ def _claimed(answer, *, writing=False):
             for hit in pattern.finditer(sentence):
                 # Only wording in or just before the claim can turn it around.
                 clause = re.split(r'[，,]', sentence[:hit.start()])[-1][-24:] + hit.group()
-                if not _NOT_DONE.search(clause):
+                if not _NOT_DONE.search(clause) and not (kind == ANY and _checks_learner(sentence, hit)):
                     needs.add(kind)
                     break
     return needs
@@ -217,6 +246,46 @@ def missing_evidence(question, answer, evidence, *, supplied=False, earlier=froz
         needs |= _requested(question)
     missing = needs - have
     return next((kind for kind in (MATERIAL, WEB, ANY) if kind in missing), '')
+
+
+async def _earlier_evidence(session_id):
+    """What earlier turns of this conversation read, from their stored tool results."""
+    kinds = set()
+    try:
+        from deeptutor.services.session import get_session_store
+        for row in await get_session_store().get_messages(session_id):
+            for event in row.get('events') or []:
+                metadata = event.get('metadata') or {}
+                if event.get('type') == 'tool_result' and metadata.get('call_state') != 'error':
+                    kinds |= evidence_of(metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
+    except Exception as exc:
+        # Without a readable history the answer has to stand on this turn alone.
+        logger.debug('Earlier tool results unavailable (%s)', type(exc).__name__)
+    return kinds
+
+
+async def missing_for_turn(context, answer, evidence, *, supplied=False) -> str:
+    """:func:`missing_evidence` for a DeepTutor turn, with its question and history."""
+    question, in_message = split_question(getattr(context, 'user_message', ''))
+    supplied = supplied or in_message
+    if not missing_evidence(question, answer, evidence, supplied=supplied):
+        return ''
+    # Read the stored history only for an answer that would be sent back.
+    earlier = await _earlier_evidence(getattr(context, 'session_id', ''))
+    return missing_evidence(question, answer, evidence, supplied=supplied, earlier=earlier)
+
+
+def classroom_note(answer, tools, *, supplied=False, earlier_tools=()) -> str:
+    """The note one classroom message needs, or ''.
+
+    The classroom has no way to take back text that it already showed or spoke,
+    so there is no correction round. Its prompts are written by the director,
+    not by the learner, so only claims are judged and not skipped requests.
+    """
+    evidence = frozenset().union(*map(evidence_of, tools))
+    earlier = frozenset().union(*map(evidence_of, earlier_tools))
+    kind = missing_evidence('', answer, evidence, supplied=supplied, earlier=earlier)
+    return unverified_note(kind, 'zh' if re.search('[\u4e00-\u9fff]', str(answer)) else 'en') if kind else ''
 
 
 def _zh(language):
