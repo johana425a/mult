@@ -562,9 +562,9 @@
     },
     {
       "path": "docs/adr-0031-learner-requirements.md",
-      "bytes": 11792,
-      "sha256": "ffeeb19558ab233a9811fd8bb6ed65a1cbd17108ea11f5fb8723af71c94bb716",
-      "git_blob_sha": "2a2fa764abe2beb3833c2af9ba09fe92fd6e8673"
+      "bytes": 12822,
+      "sha256": "6419117e5279129c5668bb8a7ce2b012a4df09781fdd71eca0a089f47335c95e",
+      "git_blob_sha": "a61f521534a0b284db3d60012bb5a3f7ec5e3b9d"
     },
     {
       "path": "docs/architecture.md",
@@ -1672,9 +1672,9 @@
     },
     {
       "path": "integration/harness_turn.py",
-      "bytes": 106462,
-      "sha256": "a548258bf6a4c2ffa4ecde12e03211e2ac5116e123b359c3a0d6ead8c1629ae3",
-      "git_blob_sha": "786cf55f5ed07b6f7e838c1e302e44e3838f76c9"
+      "bytes": 107628,
+      "sha256": "b12e244f77ab23017ff68f2cbbc39f47c77054b56c0d7ea5e333286dfc272355",
+      "git_blob_sha": "fa460c14fafd17b70013659150b1e56a6c960d97"
     },
     {
       "path": "integration/learner_record.py",
@@ -1684,9 +1684,9 @@
     },
     {
       "path": "integration/learner_requirements.py",
-      "bytes": 57199,
-      "sha256": "51597b9b12e099cc4b1a8556003e55f51c1144b3b8a74f2ecc08467dc3e3e77e",
-      "git_blob_sha": "45690670d399c4672e4c3bc024be94fe6eb95bd9"
+      "bytes": 67569,
+      "sha256": "116c3dd3ad28ec190fdf9c708c3102b66dfc2b0cedae277169c4dddb2106e0c2",
+      "git_blob_sha": "5e6716bc30db2f2132e4a709416ae244958844c2"
     },
     {
       "path": "integration/learning_defaults.py",
@@ -7366,9 +7366,9 @@
     },
     {
       "path": "tests/test_harness_turn_journeys.py",
-      "bytes": 90486,
-      "sha256": "ef88d92024588187dc29961a2a59f253c805c82ef673e0a662841a07cba234d4",
-      "git_blob_sha": "5ffd6837fe74e72db006703d54bf58e2db20c45d"
+      "bytes": 91411,
+      "sha256": "156ad76e49eeff9d9d27204d6a8f283570ee0a243303673c508f2e4ac5a2d820",
+      "git_blob_sha": "d65b9aee893745be97f3806b598544370478a641"
     },
     {
       "path": "tests/test_host_recovery.py",
@@ -7390,9 +7390,9 @@
     },
     {
       "path": "tests/test_learner_requirements.py",
-      "bytes": 32170,
-      "sha256": "38bdeff7dd218bf5dfd818c3ac468b45302c38e7f43b56cc8310b7e8ba01c7ea",
-      "git_blob_sha": "53ebd5eda1ea968c8de9da8f8791c789ff96396e"
+      "bytes": 35634,
+      "sha256": "6937f5ea00f050d5f0dc6286312154acfb26e23566ab4137967be82501c9dca9",
+      "git_blob_sha": "0c6e8a686969c46d6fbd1c4a047edeb2a730379b"
     },
     {
       "path": "tests/test_learner_requirements_history.py",
