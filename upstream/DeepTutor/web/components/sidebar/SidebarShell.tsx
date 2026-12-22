@@ -2,7 +2,6 @@
 "use client";
 
 import { navigateTask, scopedUrl } from "@/lib/workspace-scope";
-import Image from "next/image";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -196,11 +195,14 @@ export function SidebarShell({
             aria-label="DeepSteam"
             className="flex items-center justify-center transition-opacity duration-150 group-hover/sb:opacity-0"
           >
-            <Image
+            {/* Static brand SVG: next/image passes SVGs through unoptimized, so its runtime adds nothing here. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
               src="/deepsteam-mark.svg"
               alt="DeepSteam"
               width={22}
               height={22}
+              decoding="async"
               className="h-[22px] w-[22px] rounded-md"
             />
           </Link>
@@ -261,20 +263,24 @@ export function SidebarShell({
       {/* Header: logo + collapse toggle */}
       <div className="flex h-[52px] shrink-0 items-center justify-between px-4">
         <Link href={scopedUrl("/")} prefetch={false} className="group flex items-center gap-1.5">
-          <Image
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
             src="/deepsteam-wordmark.svg"
             alt="DeepSteam"
             width={320}
             height={64}
-            priority
+            decoding="async"
+            fetchPriority="high"
             className="h-[30px] w-[150px] object-contain transition-transform duration-200 group-hover:scale-105 dark:hidden"
           />
-          <Image
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
             src="/deepsteam-wordmark-light.svg"
             alt="DeepSteam"
             width={320}
             height={64}
-            priority
+            decoding="async"
+            fetchPriority="high"
             className="hidden h-[30px] w-[150px] object-contain transition-transform duration-200 group-hover:scale-105 dark:block"
           />
         </Link>
