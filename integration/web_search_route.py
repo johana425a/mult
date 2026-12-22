@@ -15,6 +15,8 @@ from fastapi import HTTPException, Request
 # Longer passages belong to web_fetch, where the model asks for the page.
 SNIPPET_CHARS = 1200
 WHERE = 'The learner can check or change the search service in Settings > Search.'
+# A small model otherwise answers from memory as if the search had worked.
+SAY_SO = 'Say in your answer that the search failed and that you answer from memory.'
 
 
 def _sources(result):
@@ -49,10 +51,10 @@ def search_the_web(query):
     except Exception as exc:
         reason = _without_secrets(logged_error_text(exc), resolve_search_runtime_config())[:600]
         raise HTTPException(502, {'code': 'web_search_failed',
-            'message': f'The web search did not work, so nothing was looked up. {reason} {WHERE}'}) from None
+            'message': f'The web search did not work, so nothing was looked up. {reason} {WHERE} {SAY_SO}'}) from None
     if result.get('error_code'):
         raise HTTPException(409, {'code': 'web_search_off',
-            'message': f'Web search is switched off, so nothing was looked up. {WHERE}'})
+            'message': f'Web search is switched off, so nothing was looked up. {WHERE} {SAY_SO}'})
     spec = search_provider_spec(result.get('provider'))
     # Other services return hits only. Their "answer" is the hits written out
     # once more, which the model gets as sources already.

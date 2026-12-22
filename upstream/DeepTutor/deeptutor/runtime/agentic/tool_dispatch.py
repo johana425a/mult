@@ -139,6 +139,9 @@ class DispatchOutcome:
     # Names of the tools that ran and reported success. DeepSteam's evidence
     # guard counts only these: a failed, skipped or blocked call is no lookup.
     succeeded_tools: tuple[str, ...] = ()
+    # The others. An answer that keeps quiet about a search that failed reads as
+    # if it had been looked up.
+    failed_tools: tuple[str, ...] = ()
     # Ids of the calls whose result is no evidence: they failed, or searched and
     # returned no source.
     empty_call_ids: frozenset[str] = frozenset()
@@ -971,7 +974,13 @@ async def _collect_outcome(
                     tool_extra_meta = {**(tool_extra_meta if isinstance(tool_extra_meta, dict) else {}),
                         "visual_status": "pending", "model_image_delivery": "pending",
                         "image_error_code": "image_delivery_limit"}
-        result_event_meta = merge_trace_metadata(tool_meta, {"trace_kind": "tool_result"})
+        result_event_meta = merge_trace_metadata(
+            tool_meta,
+            {
+                "trace_kind": "tool_result",
+                "call_state": "complete" if result.get("success") else "error",
+            },
+        )
         if isinstance(tool_extra_meta, dict) and tool_extra_meta:
             result_event_meta = merge_trace_metadata(
                 result_event_meta,
@@ -1022,6 +1031,11 @@ async def _collect_outcome(
             str((result.get("metadata") or {}).get("evidence_tool") or name)
             for (_id, name, _args), result in zip(prepared, results, strict=False)
             if result.get("success")
+        ),
+        failed_tools=tuple(
+            name
+            for (_id, name, _args), result in zip(prepared, results, strict=False)
+            if not result.get("success")
         ),
         sources_by_id={
             call_id: list(result["sources"])

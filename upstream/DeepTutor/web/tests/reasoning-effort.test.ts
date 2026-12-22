@@ -46,7 +46,7 @@ test("provider aliases resolve to the canonical adapter", () => {
   ]);
   assert.deepEqual(values("azure", "gpt-5.2"), [
     "",
-    "minimal",
+    "none",
     "low",
     "medium",
     "high",
@@ -80,7 +80,7 @@ test("Gemini 2.5 Flash can explicitly disable reasoning", () => {
 test("known reasoning families get conservative provider-specific choices", () => {
   assert.deepEqual(values("openai", "gpt-5.2"), [
     "",
-    "minimal",
+    "none",
     "low",
     "medium",
     "high",
@@ -96,21 +96,33 @@ test("known reasoning families get conservative provider-specific choices", () =
   assert.deepEqual(values("dashscope", "qwen3-max"), ["", "minimal", "high"]);
 });
 
-test("gpt-5.6-sol swaps minimal for none and adds max", () => {
-  // Its enum is not the gpt-5 one: `minimal` is a 400 and `max` sits above
-  // `xhigh`. The generic gpt-5 branch must not swallow it.
-  assert.deepEqual(values("openai", "gpt-5.6-sol"), [
-    "",
-    "none",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-  ]);
-  // Sibling gpt-5.6 variants are unconfirmed, so they stay on the gpt-5 list
-  // rather than being offered a level they may reject.
-  assert.equal(values("openai", "gpt-5.6-luna").includes("max"), false);
+test("each OpenAI model offers the levels OpenAI accepts for it", () => {
+  // OpenAI's own answers of 2026-12-22; tests/test_openai_model_limits.py
+  // checks the same table on the server.
+  const all = ["none", "low", "medium", "high", "xhigh", "max"];
+  const table: Record<string, string[]> = {
+    "gpt-5": ["minimal", "low", "medium", "high"],
+    "gpt-5.1": all.slice(0, 4),
+    "gpt-5.4-mini": all.slice(0, 5),
+    "gpt-5.5": all.slice(0, 5),
+    "gpt-5.5-pro": ["medium", "high", "xhigh"],
+    "gpt-5.6-luna": all,
+    "gpt-5.6-sol": all,
+    "gpt-6-luna": all,
+    "gpt-6.1-terra": all,
+    "gpt-6.1-sol": all.slice(1),
+    "gpt-6.2-sol": all.slice(1),
+    "chat-latest": ["medium"],
+    "o3-mini": ["low", "medium", "high"],
+    "gpt-4o": [],
+  };
+  for (const [model, levels] of Object.entries(table)) {
+    assert.deepEqual(
+      values("openai", model),
+      levels.length ? ["", ...levels] : [],
+      model,
+    );
+  }
 });
 
 test("OpenAI-compatible gateways expose explicit effort levels", () => {

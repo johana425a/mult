@@ -684,15 +684,18 @@ class AgentLoop:
                 if finish_redirect and not finish_redirect_used:
                     finish_redirect_used = True
                     redirects.append(finish_redirect)
-                if evidence_missing and not evidence_redirect_used and not continued_answer_parts:
+                look_first = (
+                    _evidence_guard().correction_prompt(
+                        evidence_missing, getattr(self.context, "language", "en")
+                    )
+                    if evidence_missing
+                    else ""
+                )
+                if look_first and not evidence_redirect_used and not continued_answer_parts:
                     # The answer claims, or was asked for, a lookup that no tool
                     # made. Withdraw it once so the model can really look.
                     evidence_redirect_used = True
-                    redirects.append(
-                        _evidence_guard().correction_prompt(
-                            evidence_missing, getattr(self.context, "language", "en")
-                        )
-                    )
+                    redirects.append(look_first)
                 if redirects:
                     await self._discard_deferred_output(result)
                     if result.text:
@@ -805,6 +808,8 @@ class AgentLoop:
             state.sources.extend(dispatch.sources)
             for used in getattr(dispatch, "succeeded_tools", ()):
                 state.evidence |= _evidence_guard().evidence_of(used)
+            for failed in getattr(dispatch, "failed_tools", ()):
+                state.evidence |= _evidence_guard().tried_in_vain(failed)
             messages.extend(dispatch.tool_messages)
             extend_transient_model_messages(self._transient_model_messages, dispatch.model_messages)
 

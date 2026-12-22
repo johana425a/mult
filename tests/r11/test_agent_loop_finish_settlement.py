@@ -226,6 +226,13 @@ class EvidenceLoopTests(unittest.TestCase):
         self.assertGreater(len(outcome.final_text), len(self.CLAIM))
         self.assertEqual(outcome.final_text, self.CLAIM + self.shown[0])
 
+    def test_a_failed_search_that_the_answer_hides_is_named_without_another_round(self):
+        from integration import evidence_guard
+
+        outcome = self._run(self._loop("Km is 5."), evidence=set(evidence_guard.tried_in_vain("web_search")))
+        self.assertEqual(len(self.sent), 1, "looking again would fail again")
+        self.assertTrue(outcome.final_text.startswith("Km is 5.\n\n(Not verified: the web lookup failed"))
+
     def test_evidence_and_supplied_source_support_the_claim(self):
         for state in ({"evidence": {"any", "material"}}, {"source_supplied": True}):
             with self.subTest(state=state):

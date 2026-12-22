@@ -1,0 +1,161 @@
+"""OpenAI's newer models refuse settings that the older ones took (ADR 0057).
+
+The expected levels and refusals are OpenAI's own answers of 2026-12-22.
+"""
+import asyncio
+from types import SimpleNamespace as NS
+
+import httpx
+import pytest
+from openai import BadRequestError
+
+from deeptutor.runtime.agentic.client import LLMClientConfig, _build_openai_client, _ProviderOpenAIAdapter
+from deeptutor.services.llm import request_limits
+from deeptutor.services.llm.context_window import known_context_window
+from deeptutor.services.llm.openai_models import (
+    accepted_openai_effort, is_openai_reasoning_model, openai_reasoning_body, openai_reasoning_efforts)
+from deeptutor.services.llm.provider_core import OpenAICompatProvider
+from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
+from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
+from deeptutor.services.model_selection.reasoning import supported_reasoning_efforts
+from deeptutor.services.provider_registry import find_by_name, model_overrides_for
+
+NONE_TO_MAX = ('none', 'low', 'medium', 'high', 'xhigh', 'max')
+LEVELS = {
+    'gpt-5.1': NONE_TO_MAX[:4], 'gpt-5.2': NONE_TO_MAX[:5], 'gpt-5.4': NONE_TO_MAX[:5],
+    'gpt-5.4-mini': NONE_TO_MAX[:5], 'gpt-5.4-nano-2026-03-17': NONE_TO_MAX[:5], 'gpt-5.5': NONE_TO_MAX[:5],
+    'gpt-5.3-codex': NONE_TO_MAX[:5], 'gpt-5.6-luna': NONE_TO_MAX, 'gpt-5.6-terra': NONE_TO_MAX,
+    'gpt-5.6-sol': NONE_TO_MAX, 'gpt-6-luna': NONE_TO_MAX, 'openai/gpt-6-sol': NONE_TO_MAX,
+    'gpt-6.1-terra': NONE_TO_MAX, 'gpt-6.1-sol': NONE_TO_MAX[1:], 'gpt-6.2-sol': NONE_TO_MAX[1:],
+    'gpt-5.2-pro': ('medium', 'high', 'xhigh'), 'gpt-5.5-pro': ('medium', 'high', 'xhigh'), 'chat-latest': ('medium',),
+}
+OLD = ('gpt-4o', 'gpt-4.1', 'gpt-4o-mini', 'gpt-3.5-turbo', 'deepseek-chat', 'qwen3-max', 'glm-5.3')
+
+
+def refusal(message, status=400):
+    request = httpx.Request('POST', 'https://relay.example/v1/chat/completions')
+    return BadRequestError(message, response=httpx.Response(status, request=request), body={'message': message})
+
+
+TEMPERATURE = "Unsupported value: 'temperature' does not support 0.7 with this model. Only the default (1) value is supported."
+TOOLS = ("On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. "
+         "To disable reasoning in Chat, set 'reasoning_effort' to 'none'.")
+TOKENS = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+
+
+@pytest.mark.parametrize('model', LEVELS)
+def test_each_model_is_offered_the_levels_it_accepts(model):
+    assert openai_reasoning_efforts(model) == LEVELS[model]
+    assert tuple(supported_reasoning_efforts('openai', model)) == LEVELS[model]
+    assert is_openai_reasoning_model(model)
+    # The registry drops the temperature by name; it must know the same models.
+    assert model_overrides_for(model, find_by_name('openai')) == {'temperature': None}
+    assert model_overrides_for(model, find_by_name('custom')) == {'temperature': None}
+
+
+@pytest.mark.parametrize('model', OLD)
+def test_other_models_keep_their_temperature(model):
+    assert not is_openai_reasoning_model(model) and openai_reasoning_efforts(model) == ()
+    assert 'temperature' not in model_overrides_for(model, find_by_name('custom'))
+
+
+@pytest.mark.parametrize('model,wanted,sent', [
+    ('gpt-6-luna', 'none', 'none'), ('gpt-6-luna', 'minimal', 'none'), ('gpt-6.2-sol', 'none', 'low'),
+    ('gpt-6.2-sol', 'max', 'max'), ('gpt-5.4', 'max', 'xhigh'), ('gpt-5', 'none', 'minimal'),
+    ('chat-latest', 'high', 'medium'), ('gpt-4o', 'high', 'high'), ('gpt-6-luna', 'vendor-level', 'vendor-level')])
+def test_a_level_the_model_does_not_know_becomes_the_nearest_one(model, wanted, sent):
+    assert accepted_openai_effort(model, wanted) == sent
+    assert build_openai_compatible_reasoning_kwargs(spec=find_by_name('openai'), binding='openai', model=model,
+                                                    reasoning_effort=wanted) == {'reasoning_effort': sent}
+
+
+def provider(model='gpt-6-luna', base='https://api.openai.com/v1', name='openai'):
+    return OpenAICompatProvider(api_key='sk-test', api_base=base, default_model=model, spec=find_by_name(name),
+                                provider_name=name)
+
+
+def test_gpt_6_goes_to_the_responses_api_without_a_temperature():
+    served = provider()
+    tools = [{'type': 'function', 'function': {'name': 'now', 'parameters': {'type': 'object', 'properties': {}}}}]
+    assert served._should_use_responses_api('gpt-6-luna', None, tools)
+    body = served._build_responses_body([{'role': 'user', 'content': 'x'}], tools, None, 400, 0.7, 'none', None)
+    assert 'temperature' not in body and body['reasoning'] == {'effort': 'none'} and 'include' not in body
+    assert not provider('gpt-4o')._should_use_responses_api('gpt-4o', None, tools)
+
+
+def test_the_study_agents_reach_the_same_api():
+    client = _build_openai_client(LLMClientConfig(binding='openai', model='gpt-6-luna', api_key='sk-test',
+        base_url='https://api.openai.com/v1', api_version=None, extra_headers=None), disable_ssl_verify=False)
+    assert isinstance(client, _ProviderOpenAIAdapter)
+
+
+def test_azure_deployments_follow_the_same_rule():
+    body = AzureOpenAIProvider(api_key='k', api_base='https://x.openai.azure.com', default_model='gpt-6-luna')._build_body(
+        [{'role': 'user', 'content': 'x'}], None, None, 400, 0.7, 'none', None)
+    assert 'temperature' not in body and body['reasoning'] == {'effort': 'none'}
+
+
+def test_a_level_is_left_out_when_the_model_is_unknown():
+    assert openai_reasoning_body('gpt-4o', 'none') == {} == openai_reasoning_body('gpt-6-luna', None)
+
+
+def test_context_sizes_from_openais_model_pages():
+    assert {known_context_window(name) for name in ('gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-sol')} == {1050000}
+
+
+@pytest.fixture(autouse=True)
+def forget(monkeypatch):
+    monkeypatch.setattr(request_limits, '_REFUSED', {})
+
+
+def relay(*answers):
+    sent = []
+
+    async def create(**request):
+        sent.append(request)
+        answer = answers[len(sent) - 1] if len(sent) <= len(answers) else 'ok'
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return create, sent
+
+
+def send(create, **request):
+    return asyncio.run(request_limits.create_within_limits(create, {'model': 'My-Model', 'messages': [], **request},
+                                                           route='https://relay.example/v1'))
+
+
+def test_a_refused_setting_is_left_out_and_remembered():
+    create, sent = relay(refusal(TOKENS), refusal(TEMPERATURE), refusal(TOOLS))
+    request = {'max_tokens': 400, 'temperature': 0.7, 'tools': [{'type': 'function'}]}
+    assert send(create, **request) == 'ok'
+    final = {'model': 'My-Model', 'messages': [], 'max_completion_tokens': 400, 'tools': request['tools'], 'reasoning_effort': 'none'}
+    assert len(sent) == 4 and sent[-1] == final
+    assert send(create, **request) == 'ok' and len(sent) == 5 and sent[-1] == final
+    # Without tools the learner's own reasoning level stays.
+    send(create, reasoning_effort='high')
+    assert sent[-1]['reasoning_effort'] == 'high'
+
+
+@pytest.mark.parametrize('error', [refusal('Incorrect API key provided', 401), refusal(TEMPERATURE, 500),
+                                   refusal('The temperature of the lake'), refusal('Unsupported file type')])
+def test_other_refusals_reach_the_learner_at_once(error):
+    create, sent = relay(error)
+    with pytest.raises(BadRequestError):
+        send(create, temperature=0.7)
+    assert len(sent) == 1
+
+
+def test_a_refusal_that_returns_is_not_repeated_for_ever():
+    create, sent = relay(*[refusal(TEMPERATURE)] * 9)
+    with pytest.raises(BadRequestError):
+        send(create, temperature=0.7)
+    assert len(sent) == 2
+
+
+def test_the_provider_and_the_agents_use_it():
+    served = provider('house-model', 'https://relay.example/v1', 'custom')
+    create, sent = relay(refusal(TEMPERATURE))
+    served._client = NS(chat=NS(completions=NS(create=create)), responses=NS(create=create))
+    asyncio.run(served._create_with_key_rotation(create, {'model': 'house-model', 'temperature': 0.7}))
+    assert [row.get('temperature') for row in sent] == [0.7, None]

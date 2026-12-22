@@ -4291,6 +4291,7 @@
   "Your DeepTutor login expired during authorization. Sign in, then start a new Invidious connection.": "Your DeepSteam login expired during authorization. Sign in, then start a new Invidious connection.",
   "The account could not be connected. Please start a new connection.": "The account could not be connected. Please start a new connection.",
   "Sign in with your Invidious account, then approve read-only access to return here. Your DeepTutor login is separate.": "Sign in with your Invidious account, then approve read-only access to return here. Your DeepSteam login is separate.",
+  "{{action}} · failed": "{{action}} · failed",
   "{{count}} tool calls": "{{count}} tool calls",
   "Working notes": "Working notes",
   "Personalized Learning": "Personalized Learning",
