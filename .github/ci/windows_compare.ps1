@@ -9,7 +9,7 @@ param(
     [int]$Rounds = 3,
     [int]$ScannedRounds = 1,
     [int]$InstallMinutes = 25,
-    [int]$RecordSeconds = 900
+    [int]$RecordSeconds = 600
 )
 $ErrorActionPreference = 'Stop'
 $rows = @()
@@ -45,11 +45,11 @@ function Measure-Process([string]$File, [string[]]$Arguments, [int]$TimeoutMinut
 }
 
 # Defender's own account of the files it spent its time on, from the first minutes of a scanned
-# installation. It lists finished scans only; one that never ends shows as a file being closed.
-function Start-ScanRecording([string]$Path) {
+# installation and from the first start after it. It lists finished scans only; one that never ends shows as a file being closed.
+function Start-ScanRecording([string]$Path, [int]$Seconds) {
     if (-not (Get-Command New-MpPerformanceRecording).Parameters.ContainsKey('Seconds')) { Write-Host '  This Defender cannot record its scans'; return $null }
     Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    return Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "New-MpPerformanceRecording -RecordTo '$Path' -Seconds $RecordSeconds"
+    return Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "New-MpPerformanceRecording -RecordTo '$Path' -Seconds $Seconds"
 }
 
 function Show-ScanRecording($Recorder, [string]$Path) {
@@ -91,7 +91,7 @@ foreach ($step in $plan) {
         $setup = if ($name -eq 'before') { $Before } else { $After }
         $row = [ordered]@{ Scan = $step.Scan; Round = $round; Installer = $name }
         Write-Host "  $name, scanning $($step.Scan), round $round"
-        $recorder = if ($step.Scan) { Start-ScanRecording 'D:\ci\scans.etl' }
+        $recorder = if ($step.Scan) { Start-ScanRecording 'D:\ci\scans.etl' $RecordSeconds }
         $row.Install = Measure-Process $setup @('--install-to', $InstallRoot, '--no-launch') $InstallMinutes
         Show-ScanRecording $recorder 'D:\ci\scans.etl'
         if ($null -eq $row.Install) {
@@ -105,7 +105,10 @@ foreach ($step in $plan) {
         $files = Get-ChildItem -LiteralPath $InstallRoot -Recurse -File -Force | Measure-Object -Property Length -Sum
         $row.Files = $files.Count
         $row.MB = [math]::Round($files.Sum / 1MB)
+        $recorder = if ($step.Scan) { Start-ScanRecording 'D:\ci\scans.etl' 90 }
         $row.FirstStart = Measure-Service 'Start-DeepSteam.ps1' @('-NoBrowser')
+        if ($step.Scan) { Get-Content -LiteralPath 'D:\ci\compare.out.txt' -Encoding UTF8 | Select-Object -Last 40 | ForEach-Object { Write-Host "    | $_" } }
+        Show-ScanRecording $recorder 'D:\ci\scans.etl'
         $row.Stop = Measure-Service 'Stop-DeepSteam.ps1'
         $row.SecondStart = Measure-Service 'Start-DeepSteam.ps1' @('-NoBrowser')
         $null = Measure-Service 'Stop-DeepSteam.ps1'

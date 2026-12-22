@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "La instalación automática solo usa una carpeta vacía. Nunca se sobrescribe el contenido existente.",
   "err.scriptExitCode": "{0} terminó con el código {1}.",
   "err.packageIncomplete": "El instalador está incompleto. Vuelve a descargar el instalador completo.",
-  "err.payloadMissingCompanion": "Faltan los datos integrados del instalador. Coloca el EXE y su archivo payload.dat en la misma carpeta.",
+  "err.payloadMissingCompanion": "El instalador está incompleto. Vuelve a descargarlo. Si incluía un archivo payload.dat, coloca ambos archivos en la misma carpeta.",
   "err.payloadFileIncomplete": "El archivo de datos del instalador está incompleto.",
   "err.payloadMissing": "Faltan los datos integrados del instalador. Vuelve a descargar el instalador completo.",
   "err.payloadLocation": "Los datos del instalador están en un lugar incorrecto o tienen un tamaño incorrecto. Vuelve a descargar el instalador completo.",

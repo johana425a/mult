@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "자동 설치는 빈 폴더만 사용합니다. 기존 내용은 절대 덮어쓰지 않습니다.",
   "err.scriptExitCode": "{0} 실행이 종료되었습니다(종료 코드 {1}).",
   "err.packageIncomplete": "설치 프로그램이 완전하지 않습니다. 전체 설치 프로그램을 다시 다운로드하세요.",
-  "err.payloadMissingCompanion": "설치 프로그램에 포함된 데이터가 없습니다. EXE와 payload.dat 파일을 같은 폴더에 두세요.",
+  "err.payloadMissingCompanion": "설치 프로그램이 완전하지 않습니다. 다시 다운로드하세요. payload.dat 파일이 함께 제공된 경우 두 파일을 같은 폴더에 두세요.",
   "err.payloadFileIncomplete": "payload 파일이 완전하지 않습니다.",
   "err.payloadMissing": "설치 프로그램에 포함된 데이터가 없습니다. 전체 설치 프로그램을 다시 다운로드하세요.",
   "err.payloadLocation": "설치 프로그램 데이터의 위치나 길이가 올바르지 않습니다. 전체 설치 프로그램을 다시 다운로드하세요.",
