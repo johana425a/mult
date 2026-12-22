@@ -56,3 +56,13 @@ test("the summary and review buttons ask the tutor for what they promise", () =>
   assert.match(study, /submit\(t\("Give me 3 more practice questions\."\)\)/);
   assert.doesNotMatch(study, /setPendingPrompt\(t\(/);
 });
+
+test("skipping from the bar settles the card that shows the question", () => {
+  // The server call alone left the card open; an answer picked on it then was
+  // replaced by the next question and counted for nothing.
+  const study = source("components/space/learning/MasteryStudy.tsx");
+  const skip = /const skipPendingFromApi = useCallback\(async \(\) => \{([\s\S]+?)\n  \}, \[/.exec(study)![1];
+
+  assert.match(skip, /if \(openMasteryQuestion && openQuestionElement\(\)\) \{\s+skipMasteryQuestion\(openMasteryQuestion\.questionId\);\s+return;/);
+  assert.ok(skip.indexOf("skipMasteryQuestion(") < skip.indexOf("skipPendingQuestion("));
+});

@@ -382,13 +382,21 @@ export function MasteryStudy({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only whether the map is loaded matters here.
     [Boolean(topic), pendingQuestion],
   );
+  /** The open question's card, when this conversation is the one that shows it. */
+  const openQuestionElement = useCallback(
+    () =>
+      openMasteryQuestion
+        ? document.querySelector(
+            `[data-mastery-question-id="${openMasteryQuestion.questionId}"]`,
+          )
+        : null,
+    [openMasteryQuestion],
+  );
   const showOpenQuestion = useCallback(() => {
-    const card = document.querySelector(
-      `[data-mastery-question-id="${openMasteryQuestion?.questionId ?? ""}"]`,
-    );
+    const card = openQuestionElement();
     releaseScroll();
     card?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [openMasteryQuestion, releaseScroll]);
+  }, [openQuestionElement, releaseScroll]);
   // Reading a conversation and consulting the map are different moments, so
   // the rail is dismissible — and the choice sticks, since a learner who
   // wants the width wants it on every session, not just this one.
@@ -588,6 +596,12 @@ export function MasteryStudy({
 
   const skipPendingFromApi = useCallback(async () => {
     if (skippingPending) return;
+    // Skipping behind the back of a card on screen would leave it open to
+    // answer, and that answer would count for nothing.
+    if (openMasteryQuestion && openQuestionElement()) {
+      skipMasteryQuestion(openMasteryQuestion.questionId);
+      return;
+    }
     setSkippingPending(true);
     try {
       await skipPendingQuestion(pathId);
@@ -595,7 +609,7 @@ export function MasteryStudy({
     } finally {
       setSkippingPending(false);
     }
-  }, [pathId, skippingPending]);
+  }, [openMasteryQuestion, openQuestionElement, pathId, skipMasteryQuestion, skippingPending]);
 
   const startFromPrompt = useCallback(
     async (prompt: string) => {
@@ -1102,7 +1116,7 @@ export function MasteryStudy({
                 type="button"
                 data-testid="mastery-skip-pending"
                 onClick={() => void skipPendingFromApi()}
-                disabled={skippingPending}
+                disabled={skippingPending || state.isStreaming}
                 className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
               >
                 {t("Skip this question")}
