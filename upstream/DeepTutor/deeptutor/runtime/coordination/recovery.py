@@ -3,13 +3,44 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.session.protocol import TurnRepository
 
 from .protocol import RuntimeCoordinator
 from .types import TurnFailureCode, TurnStatus
 
 logger = logging.getLogger(__name__)
+
+
+def worker_lost_events(
+    turn: dict[str, Any], failure: dict[str, Any], retry_flags: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The error and the DONE that end a turn whose owner is gone."""
+    session_id = str(turn.get("session_id") or "")
+    done = {
+        "status": TurnStatus.FAILED.value,
+        "error_code": TurnFailureCode.WORKER_LOST.value,
+        "retryable": True,
+    }
+    # Complete envelopes: the page refuses an event without a timestamp, and
+    # would then wait for the end of this turn for good.
+    return [
+        StreamEvent(
+            type=kind,
+            source="turn_recovery",
+            stage="recovery",
+            content=content,
+            metadata={**metadata, **retry_flags},
+            session_id=session_id,
+            turn_id=str(turn["id"]),
+        ).to_dict()
+        for kind, content, metadata in (
+            (StreamEventType.ERROR, failure["content"], failure["metadata"]),
+            (StreamEventType.DONE, "", done),
+        )
+    ]
 
 
 class TurnRecoveryService:
@@ -74,35 +105,9 @@ class TurnRecoveryService:
             retry_flags = auto_retry_flags_from_events(seen)
         except Exception:
             retry_flags = {}
-        failure["metadata"].update(retry_flags)
         logger.warning("Recovering turn %s: its worker lease expired", turn_id)
-        await self.coordinator.publish_event(
-            turn_id,
-            {
-                "type": "error",
-                "source": "turn_recovery",
-                "stage": "recovery",
-                "content": failure["content"],
-                "metadata": failure["metadata"],
-                "session_id": turn.get("session_id", ""),
-            },
-        )
-        await self.coordinator.publish_event(
-            turn_id,
-            {
-                "type": "done",
-                "source": "turn_recovery",
-                "stage": "recovery",
-                "content": "",
-                "metadata": {
-                    "status": TurnStatus.FAILED.value,
-                    "error_code": TurnFailureCode.WORKER_LOST.value,
-                    "retryable": True,
-                    **retry_flags,
-                },
-                "session_id": turn.get("session_id", ""),
-            },
-        )
+        for event in worker_lost_events(turn, failure, retry_flags):
+            await self.coordinator.publish_event(turn_id, event)
         events = await self.coordinator.read_events(turn_id)
         if events:
             await self.repository.append_events(
@@ -127,4 +132,4 @@ class TurnRecoveryService:
         return transitioned
 
 
-__all__ = ["TurnRecoveryService"]
+__all__ = ["TurnRecoveryService", "worker_lost_events"]
