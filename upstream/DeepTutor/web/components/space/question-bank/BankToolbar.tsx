@@ -100,7 +100,7 @@ export default function BankToolbar({
           })
         }
         aria-label={t("Source")}
-        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none"
+        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] pl-2 text-[12px] text-[var(--foreground)] outline-none dt-select appearance-none"
       >
         <option value="">{t("All Sources")}</option>
         <option value="deep_question">{t("Deep Question")}</option>
@@ -118,7 +118,7 @@ export default function BankToolbar({
         }
         aria-label={t("Material")}
         disabled={materials.length === 0}
-        className="h-[34px] max-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none disabled:opacity-50"
+        className="h-[34px] max-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--card)] pl-2 text-[12px] text-[var(--foreground)] outline-none dt-select appearance-none disabled:opacity-50"
       >
         <option value="">{t("All Materials")}</option>
         {materials
@@ -142,7 +142,7 @@ export default function BankToolbar({
           })
         }
         aria-label={t("Score Trend")}
-        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none"
+        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] pl-2 text-[12px] text-[var(--foreground)] outline-none dt-select appearance-none"
       >
         <option value="">{t("All Trends")}</option>
         <option value="new">{t("First Attempt")}</option>

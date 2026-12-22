@@ -71,6 +71,11 @@ function translated(text: string): string | null {
   return null
 }
 
+/** Whether a whole sentence has a translation of its own. */
+export function isKnownServiceMessage(message: string): boolean {
+  return translated(safeServiceError(message)) !== null
+}
+
 /** One service sentence, or several joined by "; ", in the interface language. */
 export function serviceMessage(message: string): string {
   const text = safeServiceError(message)

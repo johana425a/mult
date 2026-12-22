@@ -8,8 +8,23 @@ import {
   commitPracticeImport,
   downloadPracticeTemplate,
   previewPracticeImport,
+  PracticeRequestError,
   type ImportPreview,
 } from "@/lib/practice-api";
+import { isKnownServiceMessage, serviceMessage } from "@/lib/service-message";
+
+/** Why a file was turned down, in words that say what to change in the file. */
+function importError(error: unknown): string {
+  if (!(error instanceof PracticeRequestError) || error.status !== 422) {
+    return calmActionError(error, "action");
+  }
+  // Anything else is a parser's own text about a damaged or unrelated file.
+  return serviceMessage(
+    isKnownServiceMessage(error.message)
+      ? error.message
+      : "This file could not be read. Check that it opens in a spreadsheet program, or start from the template.",
+  );
+}
 
 export function PracticeImport({
   onClose,
@@ -39,7 +54,7 @@ export function PracticeImport({
     try {
       setPreview(await previewPracticeImport(file, target, courseId));
     } catch (err) {
-      setError(calmActionError(err, "action"));
+      setError(importError(err));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -108,7 +123,7 @@ export function PracticeImport({
             key={format}
             type="button"
             onClick={() => {
-              void downloadPracticeTemplate(format).catch(err => setError(String(err)));
+              void downloadPracticeTemplate(format).catch(err => setError(calmActionError(err, "action")));
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs hover:bg-muted"
           >
@@ -166,7 +181,7 @@ export function PracticeImport({
               </p>
               {preview.errors.map(error => (
                 <p key={error.row}>
-                  {t("Row {{row}}", { row: error.row })}: {error.message}
+                  {t("Row {{row}}", { row: error.row })}: {serviceMessage(error.message)}
                 </p>
               ))}
             </div>
@@ -176,7 +191,10 @@ export function PracticeImport({
               <li key={index} className="py-3 text-sm">
                 <p className="line-clamp-2">{question.question}</p>
                 <p className="mt-1 truncate text-xs text-muted-foreground">
-                  {t("Correct answer")}: {question.correct_answer}
+                  {t("Correct answer")}:{" "}
+                  {question.question_type === "true_false"
+                    ? t(question.correct_answer === "T" ? "True" : "False")
+                    : question.correct_answer}
                   {question.tags.length ? ` · ${question.tags.join(" / ")}` : ""}
                 </p>
               </li>
