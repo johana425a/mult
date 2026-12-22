@@ -574,8 +574,10 @@ def test_a_failed_search_never_becomes_source_material(monkeypatch):
 
     explorer = object.__new__(SourceExplorer)
     explorer.chunks_per_query, explorer.skipped_knowledge_bases = 4, []
+    explorer.failed_knowledge_bases = {}
     monkeypatch.setattr(explorer, "partition_knowledge_bases", lambda names: (names, []))
     assert asyncio.run(explorer._retrieve_kb_chunks(["糖酵解"], ["生化"])) == []
+    assert "生化" in explorer.failed_knowledge_bases
 
     async def inventory(name):
         return (["糖.md"], 1, False)

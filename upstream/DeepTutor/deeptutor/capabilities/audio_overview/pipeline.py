@@ -388,7 +388,7 @@ class AudioOverviewPipeline:
         query = topic.strip()[:_MAX_QUERY_CHARS]
         rag_search = self._rag_search_func
         if rag_search is None:
-            from deeptutor.tools.rag_tool import retrieve_material as rag_search_impl
+            from deeptutor.tools.rag_tool import rag_search as rag_search_impl
 
             rag_search = rag_search_impl
         result = await rag_search(
