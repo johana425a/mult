@@ -53,6 +53,7 @@ from deeptutor.learning.mastery_policy import (  # noqa: E402
     tools_for_actions,
 )
 from deeptutor.learning.models import KnowledgePoint, LearningModule  # noqa: E402
+from deeptutor.learning.policy import due_reviews  # noqa: E402
 from deeptutor.learning.requests import (  # noqa: E402
     answers_micro_drill,
     asks_for_another_question,
@@ -68,6 +69,7 @@ from deeptutor.learning.requests import (  # noqa: E402
     just_goes_on,
     just_leaves,
     just_passes,
+    just_skips,
     just_stops,
 )
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler  # noqa: E402
@@ -561,11 +563,11 @@ class ReviewSittings(TurnCase):
         self.due("k1", last_review_at=time.time() - 3 * 86400)
         state = build_state(self.progress, mode="review")
         self.assertEqual((state.objective_id, state.summary["due_count"]), ("k1", 1))
-        self.assertNotIn("No review is due", next_action(state))
+        self.assertNotIn("No other review is due", next_action(state))
         await self.answer(kp_id="k1", mode="review")
         state = build_state(self.progress, mode="review")
         self.assertEqual((state.objective_id, state.summary["due_count"]), ("k0", 0))
-        self.assertIn("No review is due", next_action(self.policy("review")))
+        self.assertIn("No other review is due", next_action(self.policy("review")))
 
     async def test_an_answer_in_the_same_session_does_not_leave_it_due(self):
         # Practised minutes before it fell due: the scheduler keeps the date.
@@ -578,6 +580,52 @@ class ReviewSittings(TurnCase):
 
         self.due("k0", last_review_at=time.time() - 3 * 86400)
         self.assertEqual(self.policy().objective_id, "k0", "it comes back once it counts")
+
+    async def test_a_skipped_review_lets_the_lessons_go_on(self):
+        self.due("k0", "k1", last_review_at=time.time() - 3 * 86400)
+        self.service.open_next_module(PATH)
+        context = await self.turn()
+        first = context.metadata["mastery_policy"].objective_id
+        await self.pose(context, first)
+        context = await self.turn("换一道题")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, first, "not a skip")
+        await self.pose(context, first)
+        context = await self.turn("跳过这道题")
+        second = context.metadata["mastery_policy"].objective_id
+        self.assertEqual({first, second}, {"k0", "k1"}, "the other one that is due")
+        self.assertIsNone(self.progress.pending_question, "in words as with the button")
+        await self.pose(context, second)
+        self.service.abandon_active_question(PATH)
+        context = await self.turn()
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+        self.assertTrue((await self.pose(context, "later")).success)
+        # What is being learned stays the next one, however often it is skipped.
+        self.service.abandon_active_question(PATH)
+        self.assertEqual(self.policy().objective_id, "later")
+
+        self.assertEqual(len(due_reviews(self.progress)), 2, "both are still due")
+        self.service.set_review_focus(PATH, first)
+        self.assertEqual(self.policy("review").objective_id, first, "the learner picked it")
+        self.service.clear_focus(PATH)
+        self.change(
+            skipped_reviews={key: at - 7 * 3600 for key, at in self.progress.skipped_reviews.items()}
+        )
+        self.assertEqual(self.policy().objective_id, first, "the next sitting asks again")
+
+    async def test_a_skipped_review_comes_last_in_review_mode(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        await self.pose(await self.turn("出题吧", mode="review"), "k1")
+        self.service.abandon_active_question(PATH, review_reset=True)
+        state = build_state(self.progress, mode="review")
+        self.assertEqual((state.objective_id, state.summary["due_count"]), ("k0", 0))
+
+    async def test_leaving_the_review_skips_nothing(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        await self.pose(await self.turn("出题吧", mode="review"), "k1")
+        self.sessions.preferences["mastery_session_mode"] = "review"
+        await change_mode("session", PATH, "study", self.service.store)
+        self.assertIsNone(self.progress.pending_question)
+        self.assertEqual(self.progress.skipped_reviews, {})
 
     async def test_a_reopened_objective_that_is_due_can_be_asked(self):
         await self.answer(right=False, kp_id="k0", mode="review")
@@ -1606,13 +1654,21 @@ class WhatTheLearnerAsks(unittest.TestCase):
                 "I don't know why the membrane moves", "",
             ),
         )
+        self.check(
+            just_skips,
+            ("跳过", "跳过这道题", "这题跳过吧", "真的不会，跳过吧", "我想跳过这题", "Skip this question", "skip it please"),
+            (
+                "不会", "下一题", "跳过诊断", "跳过 G1 期直接进入 S 期", "细胞跳过这个检查点", "不要跳过这道题", "够了",
+                "A，跳过", "skip the quiz", "exon skipping", "",
+            ),
+        )
 
     def test_the_same_words_again_and_again_take_no_time(self):
         words = "这题 不会 没学过 别 考 懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 ok i the stop enough".split()
         asks = (
             is_explanation, just_goes_on, just_leaves, asks_to_stop, asks_for_more_questions, asks_for_question,
             asks_for_explanation, asks_for_practice, asks_for_micro_drill, asks_to_go_on, asks_to_start_studying,
-            asks_for_lessons_first, just_passes,
+            asks_for_lessons_first, just_passes, just_skips,
         )
         for first in words:
             for second in words:

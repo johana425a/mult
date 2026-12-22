@@ -55,6 +55,12 @@ _PASS_RE = re.compile(
     r"(?:\s+(?:this|that|it|one|question|yet))*\s*",
     re.IGNORECASE,
 )
+# "跳过" alone, as on the card's own button. "跳过诊断" is about something else.
+_SKIP_RE = re.compile(
+    r"\s*(?:(?:我|这个?|这道?题|就|先|想|要|直接)\s*)*跳过(?:这[道个]?题?)?(?:吧|呢|啊|呀|诶|哦|了|\s)*"
+    r"|\s*(?:please\s+)?skip(?:\s+(?:this|that|it|one|question|please))*\s*",
+    re.IGNORECASE,
+)
 _QUESTION_RE = re.compile(
     r"出题|考我|考考我|测我|测测我|考一[遍次下]|(?:下|换)一?[道个]?题|换一道"
     r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做|练(?![了过完]))[^这那该错第]{0,12}?"
@@ -191,6 +197,15 @@ def just_passes(message: str | None) -> bool:
     """Whether the message only says "I don't know" or "skip this one"."""
     clauses = _clauses(message)
     return bool(clauses) and all(_PASS_RE.fullmatch(clause) for clause in clauses)
+
+
+def just_skips(message: str | None) -> bool:
+    """Whether the message only says "skip this one", perhaps with "I don't know"."""
+    clauses = _clauses(message)
+    skips = [bool(_SKIP_RE.fullmatch(clause)) for clause in clauses]
+    return any(skips) and all(
+        skip or _PASS_RE.fullmatch(clause) for skip, clause in zip(skips, clauses, strict=True)
+    )
 
 
 def asks_for_question(message: str | None) -> bool:

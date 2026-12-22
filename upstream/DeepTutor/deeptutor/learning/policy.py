@@ -175,6 +175,18 @@ def objective_status(progress: LearningProgress, kp: KnowledgePoint) -> str:
     return "learning" if seen else "new"
 
 
+#: Questions within this time belong to one sitting.
+SAME_SITTING_SECONDS = 6 * 3600
+
+
+def skipped_this_sitting(
+    progress: LearningProgress, knowledge_point_id: str, *, now: float | None = None
+) -> bool:
+    """Whether the learner passed over the due review of this objective just now."""
+    skipped_at = progress.skipped_reviews.get(knowledge_point_id, 0.0)
+    return (time.time() if now is None else now) - skipped_at < SAME_SITTING_SECONDS
+
+
 def due_reviews(progress: LearningProgress, *, now: float | None = None) -> list[ReviewTask]:
     """Spaced-repetition tasks that are due (``SpacedRepetitionScheduler.is_due``),
     highest forgetting risk first. Pure read over ``progress.review_queue``."""
@@ -275,7 +287,8 @@ def next_objective(
     """Decide the next thing to work on. Order of precedence:
 
     1. an outstanding posed question (grade it before moving on);
-    2. a due spaced-repetition review (don't let mastered ground decay);
+    2. a due spaced-repetition review (don't let mastered ground decay),
+       except one the learner skipped in this sitting;
     3. the first not-yet-mastered objective in module/KP order (the gate IS
        the cursor — mastered objectives are skipped);
     4. otherwise the path is complete.
@@ -333,6 +346,7 @@ def next_objective(
         task
         for task in (due_reviews(progress, now=now) if include_reviews else [])
         if task.knowledge_point_id not in deferred_ids
+        and not skipped_this_sitting(progress, task.knowledge_point_id, now=now)
     ]
     if due:
         kp, module_id, module_name = find_knowledge_point(progress, due[0].knowledge_point_id)

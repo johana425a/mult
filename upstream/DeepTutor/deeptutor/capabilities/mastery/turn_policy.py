@@ -58,23 +58,27 @@ def _request(context: UnifiedContext) -> str:
 def declined_question(progress: LearningProgress | None, message: str) -> str:
     """The open question the learner drops in words, or ``""``.
 
-    An extra one goes when they say "enough", because they asked for it on top
-    of what the path needs. One of the opening diagnosis goes when they do not
-    know, which is all it wanted to find out, or want the lesson first. Any
-    other question of the path stays open, so that they find it again when they
-    come back.
+    "Skip this one" drops any question, as the button on its card does. An
+    extra one also goes when they say "enough", because they asked for it on
+    top of what the path needs. One of the opening diagnosis goes when they do
+    not know, which is all it wanted to find out, or want the lesson first.
+    Any other question of the path stays open, so that they find it again when
+    they come back.
     """
     from deeptutor.learning.control_plane import in_diagnostic
     from deeptutor.learning.requests import (
         asks_for_lessons_first,
         just_leaves,
         just_passes,
+        just_skips,
     )
 
     question = progress.pending_question if progress is not None else None
     if question is None:
         return ""
-    if progress.extra_questions:
+    if just_skips(message):
+        declined = True
+    elif progress.extra_questions:
         declined = just_leaves(message)
     else:
         declined = (

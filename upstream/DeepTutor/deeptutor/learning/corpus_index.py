@@ -27,6 +27,8 @@ from typing import Any
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 #: What ``workspace_document_read`` opens and this index does not.
 DOCUMENT_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
+#: Folders the app writes to itself. They hold what was sent in other chats.
+APP_DIRS = {"chat/attachments"}
 SKIP_DIRS = {"outputs", "node_modules", "__pycache__", "venv", "site-packages"}
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 CJK_CHAPTER_RE = re.compile(
@@ -137,7 +139,14 @@ def _list_files(root: Path) -> _Listing:
     entries = 0
     complete = True
     for folder, names, files in os.walk(root, onerror=lambda _error: None):
-        names[:] = sorted(n for n in names if n not in SKIP_DIRS and not n.startswith("."))
+        inside = Path(folder).relative_to(root)
+        names[:] = sorted(
+            n
+            for n in names
+            if n not in SKIP_DIRS
+            and not n.startswith(".")
+            and (inside / n).as_posix() not in APP_DIRS
+        )
         entries += len(names) + len(files)
         for name in sorted(files):
             suffix = os.path.splitext(name)[1].lower()
