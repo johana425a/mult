@@ -598,9 +598,9 @@
     },
     {
       "path": "docs/adr-0029-mastery-needs-real-evidence.md",
-      "bytes": 14577,
-      "sha256": "c00858c3426a39ca37903a0c474dfb34a926f8e514c36b24ecfdc16b94367c09",
-      "git_blob_sha": "a87211356b267b80511cc3a59b9a7aa3ee1a2fd0"
+      "bytes": 14898,
+      "sha256": "bc5aab8260fe9faab910effa9edc438b2f3d2b8df28108fb63e52b1750fae079",
+      "git_blob_sha": "4d9964d5e47e29998198b50970faaece1bd5e1bc"
     },
     {
       "path": "docs/adr-0030-deeptutor-chinese-language.md",
@@ -6778,9 +6778,9 @@
     },
     {
       "path": "tests/r11/test_mastery_turn_steps.py",
-      "bytes": 64301,
-      "sha256": "1b2646b48ab4251ae3b8520a6164dc4b1383f112c869ea41fe6350fea4617349",
-      "git_blob_sha": "748e0ea3faa07410921cb1e8eb90f4685b3c6425"
+      "bytes": 66348,
+      "sha256": "6759a53b4fffe1443268e930043fe8273d4dbaa72e85eff5a6ba990068ff9bca",
+      "git_blob_sha": "422465cdd640a18eefae12aa25198f58bfebda72"
     },
     {
       "path": "tests/r11/test_mastery_workspace_discovery_prompt.py",
@@ -45259,9 +45259,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/pipeline.py",
-      "bytes": 97566,
-      "sha256": "f608cee698e03a3a561bc7241c7437c891e85f6944098bfb532e9974606a700f",
-      "git_blob_sha": "49a7996a1b1a6b94e40c7e51eca2f8b1f7469fa5"
+      "bytes": 97905,
+      "sha256": "19bcca4e8779aaf4f683e2825f98bf10205f553415b441d043ad31c7a5037934",
+      "git_blob_sha": "94351645b6cd6ffa64120473814437ce06f611a2"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/prompt_blocks.py",
@@ -46885,9 +46885,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/mastery/turn_policy.py",
-      "bytes": 6899,
-      "sha256": "9b339a34e32001dafbfc5e459a8f076e73f08e63be9311979510d47c49cd7760",
-      "git_blob_sha": "d831aaf23f18fb9833ac959e9fd9a20995fd487f"
+      "bytes": 6902,
+      "sha256": "00f784220694f9f22cdc9e5c1511a56ae74ba54dedc43d4e629c1b49e5acc73c",
+      "git_blob_sha": "9f3be630e240e9ee8af29d1527e9684e24d5ea0c"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/capabilities/obsidian/__init__.py",

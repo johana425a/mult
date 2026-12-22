@@ -1,7 +1,7 @@
 """Resolve what a mastery turn may do, once, before its first model round.
 
-The capability, the native loop and the Harness bridge can each be the first to
-need it, so all three call :func:`prepare_turn_policy`; the first call wins.
+The capability, the native loops and the Harness bridge can each be the first to
+need it, so all of them call :func:`prepare_turn_policy`; the first call wins.
 """
 
 from __future__ import annotations

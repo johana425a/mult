@@ -1149,6 +1149,56 @@ class ThroughTheHarness(TurnCase):
         self.assertTrue(entry.get("mastery_quiz_posted"))
 
 
+class ThroughPlainChat(TurnCase):
+    """A course conversation can run the chat action, which has the tutor's tools too."""
+
+    async def offered(self, message):
+        """What the chat pipeline shows the model for *message*, without calling one."""
+        from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
+
+        seen = {}
+
+        class Loop:
+            def __init__(self, *, context, enabled_tools, **_kwargs):
+                seen.update(policy=context.metadata.get("mastery_policy"), tools=set(enabled_tools))
+
+            async def run(self):
+                return {}
+
+        with patch("deeptutor.agents.loop.pipeline.get_llm_config", lambda: SimpleNamespace(model="test")):
+            pipeline = AgenticChatPipeline(language="zh")
+        context = UnifiedContext(
+            session_id="session",
+            user_message=message,
+            metadata={
+                "mastery_mode": True,
+                "mastery_path_id": PATH,
+                "mastery_session_mode": "study",
+                "learner_message": message,
+            },
+        )
+        context.runtime.workspace = object()
+        with (
+            patch("deeptutor.agents.loop.pipeline.AgentLoop", Loop),
+            patch.object(pipeline, "_build_openai_client", lambda: None),
+            patch.object(pipeline, "_can_use_native_tool_calling", lambda: True),
+        ):
+            await pipeline.run(context, None)
+        return seen
+
+    async def test_the_step_rules_hold_there(self):
+        self.build(MEMORY)
+        seen = await self.offered("继续")
+        self.assertIn("mastery_quiz", seen["tools"])
+        self.assertLessEqual(seen["tools"], set(seen["policy"].offered_tools))
+        await self.finish_module()
+        await self.pose(await self.turn("再练 3 题"), "k0")
+        seen = await self.offered("够了，不练了")
+        self.assertIsNone(self.progress.pending_question)
+        self.assertEqual(seen["policy"].state_id, "module_summary")
+        self.assertNotIn("mastery_quiz", seen["tools"])
+
+
 class QuestionsOutsideTheMaterials(TurnCase):
     def excerpts(self, body, expected="A"):
         kwargs = {"_mastery_loop_state": {}, "_mastery_lesson_excerpts": "磷脂分子侧向扩散很快。"}
