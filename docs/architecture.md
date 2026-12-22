@@ -161,3 +161,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
 | 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
+| 0072 | [差し戻された問題カードを、必ず出題まで進める](adr-0072-owed-question-cards.md) |

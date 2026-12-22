@@ -269,7 +269,9 @@ class Pipeline:
 
 
 def make_context(language='en', *, mastery=False, waiter=None, message='Explain Km.', metadata=None):
+    extensions = {}
     return NS(
+        extension=lambda name: extensions.setdefault(name, {}),
         session_id='session-1', user_message=message, language=language,
         active_capability='mastery' if mastery else 'chat',
         metadata={'_resolved_llm_selection': {'profile_id': 'p', 'model_id': 'deepseek-chat'},
@@ -1414,6 +1416,7 @@ class MasteryJourneys(JourneyCase):
 
         outcome = await self.run_turn(Host(round_one), pipeline, context)
         self.assertEqual(pipeline.dispatched, [])
+        self.assertEqual(context.extension('mastery')['refused_calls'], [('mastery_quiz', {})])
         self.assertEqual(self.stream.shown(), 'Let us check your status first.')
         self.assertTrue(outcome.completed)
 

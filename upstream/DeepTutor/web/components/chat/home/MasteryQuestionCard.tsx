@@ -226,8 +226,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   };
 
   const fallbackLeadIn = i18n.language?.toLowerCase().startsWith("zh")
-    ? "先复习这一项。"
-    : "Let's review this one.";
+    ? "来做这道题。"
+    : "Here is a question for you.";
   const leadInText = question.leadIn || (question.leadInVersion === 1 ? fallbackLeadIn : "");
 
   if (brokenChoice) {

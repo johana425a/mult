@@ -31,7 +31,7 @@ from deeptutor.capabilities.mastery.lesson_sources import (
     source_note,
 )
 from deeptutor.capabilities.mastery.mode import OUTLINE
-from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
+from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES, lesson_in
 from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
@@ -44,6 +44,7 @@ from deeptutor.learning.requests import (
     asks_for_micro_drill,
     asks_for_practice,
     asks_for_question,
+    asks_to_start_studying,
     just_goes_on,
 )
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
@@ -220,8 +221,10 @@ _SETTLED_WITH = {
     "practice_request": "mastery_quiz",
     "unposed_question": "mastery_quiz",
     "prose_quiz": "mastery_quiz",
+    "quiz_sent_back": "mastery_quiz",
     "explain_request": "mastery_explain",
     "explain_step": "mastery_explain",
+    "explain_sent_back": "mastery_explain",
 }
 
 
@@ -517,23 +520,19 @@ class MasteryLoopCapability:
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_reteach":
-                state["quiz_requested"] = False
                 state["quiz_awaiting_grade"] = False
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name in {"mastery_explain", "mastery_practice", "mastery_micro_drill"}:
-                if tool_name in {"mastery_practice", "mastery_micro_drill"}:
-                    state["practice_posted"] = True
                 if tool_name == "mastery_micro_drill":
-                    state["micro_drill_posted"] = True
-                    state["micro_drill_posted_turn"] = getattr(context.runtime, "turn_id", "")
+                    # Called, not posted: every error point may be covered by now.
+                    state["micro_drill_called_turn"] = getattr(context.runtime, "turn_id", "")
                 # An explanation card ends the turn like a quiz card, but it
                 # registers nothing: there is no answer key to grade and no
                 # question to keep open. Saying so in the state stops the quiz
                 # guards in ``finish_instruction`` from waiting for a card that
                 # was never going to be a quiz, and from mistaking this card's
                 # ask for an unposed question.
-                state["quiz_requested"] = False
                 state["quiz_awaiting_grade"] = False
                 # Do not mark the explanation as requested here: this hook runs
                 # before the tool, so a review-mode refusal would still poison
@@ -646,6 +645,10 @@ class MasteryLoopCapability:
         # Each evaluation describes only the answer in front of it, so a
         # requirement the model has since met never reaches ``settle_finish``.
         state.pop("unmet_requirement", None)
+        # ``settle_finish`` puts the lesson on a card the server has to post. A
+        # rewrite that only says "please answer" does not replace it.
+        _keep_refused_cards(context)
+        state["lesson_text"] = lesson_in(final_text) or state.get("lesson_text", "")
         if state.get("quiz_blocked"):
             # The quality contract refused the card twice. There is nothing
             # left to deliver; end with the model's explanation instead of
@@ -696,7 +699,6 @@ class MasteryLoopCapability:
             and not (state.get("assessed_turn") == turn_id and _can_be_assessed(context))
         ):
             state["unmet_requirement"] = "explain_request"
-            state["lesson_text"] = final_text
             return (
                 "The learner asked for this step and has no card to answer yet. Call "
                 "mastery_explain with the ask and scoring points. This objective is "
@@ -710,7 +712,6 @@ class MasteryLoopCapability:
             # The lesson itself is good: ``settle_finish`` puts it on the card
             # that was missing.
             state["unmet_requirement"] = "explain_step"
-            state["lesson_text"] = final_text
             return None
         if (goes_on or (wants_question and not carded)) and any(
             _next_card(context) == action and _offers(context, f"mastery_{action}")
@@ -735,7 +736,10 @@ class MasteryLoopCapability:
         if (
             asks_for_micro_drill(message)
             and _offers(context, "mastery_micro_drill")
-            and state.get("micro_drill_posted_turn") != turn_id
+            and (
+                state.get("micro_drill_called_turn") != turn_id
+                or state.get("card_sent_back") == "mastery_micro_drill"
+            )
         ):
             state["unmet_requirement"] = "micro_request"
             return (
@@ -745,8 +749,7 @@ class MasteryLoopCapability:
         if (
             asks_for_practice(message)
             and _offers(context, "mastery_practice")
-            and not state.get("practice_posted")
-            and not state.get("card_posted")
+            and not carded
         ):
             state["unmet_requirement"] = (
                 "practice_open" if _keeps_the_open_question(context) else "practice_request"
@@ -813,7 +816,6 @@ class MasteryLoopCapability:
             (wants_question or goes_on)
             and _poses_next(context)
             and not state.get("card_posted")
-            and not state.get("quiz_requested")
             and not state.get("quiz_awaiting_grade")
             and not keeps_open_question
         ):
@@ -823,14 +825,32 @@ class MasteryLoopCapability:
                 "Pose it with mastery_quiz; that call ends the turn. Keep your "
                 "teaching in 'teaching_text' or in the text before the call."
             )
-        if state.get("quiz_requested") and not state.get("card_posted"):
-            state["unmet_requirement"] = "quiz_not_posted"
+        teach_me = asks_for_explanation(message) or asks_for_lessons_first(message)
+        if (
+            state.get("card_sent_back")
+            and not carded
+            and not keeps_open_question
+            # A question of their own is answered in words; those words stay.
+            and (
+                teach_me
+                or wants_question
+                or goes_on
+                or asks_to_start_studying(message)
+                or _turn_has_graded(context)
+            )
+            and (_poses_next(context) or _explains_next(context))
+        ):
+            owed = "mastery_quiz" if _poses_next(context) else "mastery_explain"
+            state["unmet_requirement"] = (
+                "quiz_sent_back" if owed == "mastery_quiz" else "explain_sent_back"
+            )
+            if teach_me and lesson_in(final_text):
+                # The lesson is good: ``settle_finish`` puts it on the card.
+                return None
             return (
-                "This turn selected mastery_quiz, but no question card was successfully "
-                "posted. Inspect the tool error and retry mastery_quiz with corrected "
-                "arguments. A prose reply or a grading call cannot complete the selected "
-                "question delivery. If delivery remains unsuccessful, this turn must "
-                "fail rather than report successful completion."
+                f"The card you called was sent back, so the learner has nothing to answer. Call {owed} "
+                "now as the refusal says. Only the card is shown to them: a lesson goes in "
+                "'teaching_text'. That call ends the turn."
             )
         if keeps_open_question or not _offers(context, "mastery_quiz"):
             # Their question is on its card already; an outline sitting and a
@@ -925,10 +945,16 @@ class MasteryLoopCapability:
                 kwargs = self.augment_kwargs(tool_name, {}, context)
                 if tool_name == "mastery_explain":
                     kwargs["teaching_text"] = state.pop("lesson_text", "")
+                elif kwargs["_mastery_wants_teaching"]:
+                    kwargs["teaching_text"] = _strip_prose_quiz(state.pop("lesson_text", ""))
                 posted = await post(kwargs, requirement=requirement)
                 if posted is not None:
-                    card = (getattr(posted, "metadata", None) or {}).get("mastery_explain") or {}
-                    state["lesson_on_card"] = bool(card.get("teaching_text"))
+                    shown = getattr(posted, "metadata", None) or {}
+                    card = shown.get("mastery_explain") or shown.get("mastery_question") or {}
+                    # A question may bring an older lesson; the reply is not on it then.
+                    state["lesson_on_card"] = bool(card.get("teaching_text")) and (
+                        tool_name == "mastery_explain" or bool(kwargs.get("teaching_text"))
+                    )
                     state["fallback_card_posted"] = True
                     _queue_settled_card(context, tool_name, posted)
                 return True
@@ -1228,12 +1254,37 @@ class MasteryLoopCapability:
         return "\n".join(lines)
 
 
+def _keep_refused_cards(context: UnifiedContext) -> None:
+    """Note a card of another step: it did not run, but its lesson is not lost.
+
+    Both dispatchers list the calls the step does not have in ``refused_calls``.
+    The tutor may have written a whole lesson on such a card and then only say
+    "please answer".
+    """
+    state = context.extension("mastery")
+    objective = str(getattr(context.metadata.get("mastery_policy"), "objective_id", "") or "")
+    for name, arguments in state.pop("refused_calls", ()):
+        if name not in CARD_TOOL_NAMES or name == "mastery_assess" or state.get("card_posted"):
+            continue
+        state["card_sent_back"] = name
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                continue
+        # A lesson on another objective does not belong on this step's card.
+        if isinstance(arguments, dict) and arguments.get("knowledge_point_id") in {None, "", objective}:
+            state["lesson_text"] = lesson_in(arguments.get("teaching_text")) or state.get("lesson_text", "")
+
+
 def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:
     """Return the callback a card-posing tool calls once its card is posted."""
 
     def mark() -> None:
-        context.extension("mastery")["card_posted"] = True
-        context.extension("mastery")["card_tool_used"] = True
+        state = context.extension("mastery")
+        state["card_posted"] = True
+        state["card_tool_used"] = True
+        state.pop("card_sent_back", None)
 
     return mark
 

@@ -643,6 +643,8 @@ async def _dispatch_surface_tool(entry, name, args, call_id, *, verified_deliver
         policy = dataclasses.replace(policy, allowed_tools=('workspace_present',))
         context = dataclasses.replace(context, metadata={**context.metadata, 'mastery_policy': policy})
     if policy is not None and not policy.allows_tool(name):
+        # What it was called with may hold a lesson the next card still needs.
+        context.extension('mastery').setdefault('refused_calls', []).append((name, args))
         return {
             'content': policy.refusal(name),
             'sources': [],
