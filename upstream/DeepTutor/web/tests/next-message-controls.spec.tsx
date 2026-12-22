@@ -2,6 +2,7 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
+import { unsentControls } from "@/features/chat/model/chat-controls";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");
@@ -57,4 +58,25 @@ it("leaves the controls of a study workspace to the server", async () => {
   act(() => { chat.configureSession({ workspaceMode: "mastery_path", capability: "mastery_path" }, "s1"); });
   await load("s1");
   expect(controls()).toEqual([null, ["biology"], ""]);
+});
+
+it("puts the kept choices back after a restart, before or after the conversation is read", async () => {
+  // Back to plain chat for the next message, although the last one was a quiz.
+  server.preferences = { capability: "deep_question", knowledge_bases: ["biology"], persona: "" };
+  const kept = [{ name: "activeCapability" as const, value: null }];
+  act(() => chat.restoreUnsentControls("s3", kept));
+  expect(controls()).toEqual([null, ["biology"], ""]);
+  await load("s3");
+  expect(controls()).toEqual([null, ["biology"], ""]);
+  expect(unsentControls(chat.state)).toEqual(kept);
+
+  await load("s4");
+  expect(controls()[0]).toBe("deep_question");
+  act(() => chat.restoreUnsentControls("s4", kept));
+  expect(controls()[0]).toBeNull();
+  // Once only: a later choice of the learner stands.
+  act(() => chat.setCapability("visualize"));
+  await load("s3");
+  await load("s4");
+  expect(controls()[0]).toBe("visualize");
 });

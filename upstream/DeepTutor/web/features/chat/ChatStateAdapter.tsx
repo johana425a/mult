@@ -150,6 +150,8 @@ import {
   controlsKnownToServer,
   mergeChangedControls,
   messageControls,
+  type MessageControls,
+  type UnsentControl,
   needsSingleDelivery,
   regenerateReceiptMatches,
   regenerateTarget,
@@ -276,6 +278,8 @@ export interface ChatState {
    *  inherit 鈥?everything the workspace allows 鈥?which is what a conversation
    *  that never opened the pickers keeps sending. */
   resourceSelection: ResourceSelection;
+  /** The message controls the server has; see unsentControls. */
+  serverControls?: MessageControls;
   messages: MessageItem[];
   isStreaming: boolean;
   currentStage: string;
@@ -436,8 +440,6 @@ interface SessionEntry extends Omit<ChatState, "sessionKey"> {
   /** Edit-branching: maps a parent_message_id (stringified, or "null" for
    *  the session root) to the chosen child id at that branch point. */
   selectedBranches: Record<string, number>;
-  /** The message controls the server has; see controlsKnownToServer. */
-  serverControls?: ReturnType<typeof messageControls>;
 }
 
 interface ProviderState {
@@ -470,7 +472,7 @@ interface SessionSnapshot {
   language?: string;
   replyLanguageOverride?: string | null;
   selectedBranches?: Record<string, number>;
-  serverControls?: SessionEntry["serverControls"];
+  serverControls?: MessageControls;
 }
 
 type Action =
@@ -486,6 +488,7 @@ type Action =
   | { type: "SET_COURSE_ID"; courseId: string }
   | { type: "SET_PERSONA_SELECTION"; persona: string }
   | { type: "SET_RESOURCE_SELECTION"; selection: ResourceSelection }
+  | { type: "SET_UNSENT_CONTROLS"; key: string; controls: UnsentControl[] }
   | { type: "SET_LANGUAGE"; lang: string }
   | { type: "SET_REPLY_LANGUAGE_OVERRIDE"; key: string; language: string | null }
   | {
@@ -868,6 +871,15 @@ function reducer(state: ProviderState, action: Action): ProviderState {
         ...session,
         resourceSelection: action.selection,
       }));
+    case "SET_UNSENT_CONTROLS": {
+      const session = state.sessions[action.key];
+      if (!session) return state;
+      const changed = Object.fromEntries(action.controls.map(({ name, value }) => [name, value]));
+      return {
+        ...state,
+        sessions: { ...state.sessions, [action.key]: { ...session, ...changed } },
+      };
+    }
     case "SET_LANGUAGE":
       return updateSelectedSession(state, (session) => ({
         ...session,
@@ -1730,6 +1742,8 @@ interface ChatContextValue {
   setCourseId: (courseId: string) => void;
   setPersonaSelection: (persona: string) => void;
   setResourceSelection: (selection: ResourceSelection) => void;
+  /** Put back what was chosen for the next message, once the server's controls are known. */
+  restoreUnsentControls: (sessionId: string, controls: UnsentControl[]) => void;
   setLanguage: (lang: string) => void;
   setReplyLanguageOverride: (language: string | null) => Promise<void>;
   sendMessage: (
@@ -3397,6 +3411,7 @@ export function ChatStateAdapterProvider({
     return Boolean(session?.isStreaming || session?.activeTurnId);
   }, []);
 
+  const unsentOnLoadRef = useRef(new Map<string, UnsentControl[]>());
   const loadSession = useCallback(
     async (
       sessionId: string,
@@ -3619,6 +3634,11 @@ export function ChatStateAdapterProvider({
       // Subscribed first, then mirrored: an immediate send targets this
       // conversation without the new socket also resuming the turn above.
       stateRef.current = reducer(stateRef.current, merged);
+      const unsent = unsentOnLoadRef.current.get(key);
+      if (unsent) {
+        unsentOnLoadRef.current.delete(key);
+        dispatch({ type: "SET_UNSENT_CONTROLS", key, controls: unsent });
+      }
       return messages;
     },
     [ensureRunner, hydrateMessages, sendThroughRunner, ownsStream, dispatch],
@@ -4720,6 +4740,7 @@ export function ChatStateAdapterProvider({
       courseId: current.courseId,
       personaSelection: current.personaSelection,
       resourceSelection: current.resourceSelection,
+      serverControls: current.serverControls,
       messages: current.messages,
       isStreaming: current.isStreaming,
       currentStage: current.currentStage,
@@ -4831,6 +4852,12 @@ export function ChatStateAdapterProvider({
 
   const setResourceSelection = useCallback((selection: ResourceSelection) => {
     dispatch({ type: "SET_RESOURCE_SELECTION", selection });
+  }, []);
+
+  const restoreUnsentControls = useCallback((key: string, controls: UnsentControl[]) => {
+    if (stateRef.current.sessions[key]?.serverControls) {
+      dispatch({ type: "SET_UNSENT_CONTROLS", key, controls });
+    } else unsentOnLoadRef.current.set(key, controls);
   }, []);
 
   const setLanguage = useCallback((lang: string) => {
@@ -5054,6 +5081,7 @@ export function ChatStateAdapterProvider({
       setCourseId,
       setPersonaSelection,
       setResourceSelection,
+      restoreUnsentControls,
       setLanguage,
       setReplyLanguageOverride,
       sendMessage,
@@ -5088,6 +5116,7 @@ export function ChatStateAdapterProvider({
       setCourseId,
       setPersonaSelection,
       setResourceSelection,
+      restoreUnsentControls,
       setLanguage,
       setReplyLanguageOverride,
       sendMessage,

@@ -32,6 +32,7 @@ export const MIRRORED_CONTROL_ACTIONS: ReadonlySet<string> = new Set([
   "SET_LLM_SELECTION",
   "SET_PERSONA_SELECTION",
   "SET_RESOURCE_SELECTION",
+  "SET_UNSENT_CONTROLS",
   "SET_MASTERY_PATH_ID",
   "SET_MASTERY_SESSION_MODE",
   "SET_COURSE_ID",
@@ -91,7 +92,12 @@ const MESSAGE_CONTROLS = [
   "resourceSelection",
 ] as const;
 type MessageControl = (typeof MESSAGE_CONTROLS)[number];
-type MessageControls = Readonly<Record<MessageControl, unknown>>;
+export type MessageControls = Readonly<Record<MessageControl, unknown>>;
+export type UnsentControl = { name: MessageControl; value: unknown };
+type ControlledSession = MessageControls & {
+  workspaceMode: unknown;
+  serverControls?: MessageControls;
+};
 
 /** What the server knows of them, from a message or from its own answer. */
 export function messageControls(from: MessageControls): MessageControls {
@@ -101,21 +107,33 @@ export function messageControls(from: MessageControls): MessageControls {
 }
 
 /**
- * The controls a transcript read may replace. A mode or a knowledge base that
- * was chosen for the next message is newer than the server's last message,
- * also when it was chosen before the read, so it counts as changed. A study
- * or reading workspace sets its own controls; the server's hold there.
+ * What a learner chose for the next message of a conversation: every control
+ * that differs from what the server has. A study or reading workspace sets
+ * its own controls, so nothing there is a choice.
  */
-export function controlsKnownToServer<
-  S extends MessageControls & { workspaceMode: unknown; serverControls?: MessageControls },
->(session: S | undefined): S | undefined {
-  const known = session?.serverControls;
-  if (!session || !known || session.workspaceMode) return session;
-  const changed = MESSAGE_CONTROLS.filter(
+export function unsentControls(session: ControlledSession): UnsentControl[] {
+  const known = session.serverControls;
+  if (!known || session.workspaceMode) return [];
+  return MESSAGE_CONTROLS.filter(
     (name) => JSON.stringify(known[name]) !== JSON.stringify(session[name]),
-  );
+  ).map((name) => ({ name, value: session[name] }));
+}
+
+/**
+ * The controls a transcript read may replace. An unsent choice is newer than
+ * the server's last message, also when it was made before the read, so it
+ * counts as changed.
+ */
+export function controlsKnownToServer<S extends ControlledSession>(
+  session: S | undefined,
+): S | undefined {
+  if (!session) return session;
+  const changed = unsentControls(session);
   return changed.length
-    ? { ...session, ...Object.fromEntries(changed.map((name) => [name, known[name]])) }
+    ? {
+        ...session,
+        ...Object.fromEntries(changed.map(({ name }) => [name, session.serverControls?.[name]])),
+      }
     : session;
 }
 

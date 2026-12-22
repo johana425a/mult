@@ -24,6 +24,7 @@ import {
 } from "react";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
 import { useDraftChoices } from "@/features/chat/controllers/useDraftChoices";
+import { unsentControls } from "@/features/chat/model/chat-controls";
 import { draftFromUnsent } from "@/features/chat/model/unsent-draft";
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
@@ -300,6 +301,7 @@ export default function ChatWorkspace() {
     setLLMSelection,
     setPersonaSelection,
     setResourceSelection,
+    restoreUnsentControls,
     setReplyLanguageOverride,
     sendMessage: sendMessageFromAdapter,
     cancelStreamingTurn,
@@ -1861,6 +1863,21 @@ export default function ChatWorkspace() {
   const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
   const [selectedPartner, setSelectedPartner] = useState<string | null>(null);
   const [selectedPartnerGroup, setSelectedPartnerGroup] = useState<string | null>(null);
+  const nextMessageControls = useMemo(
+    () => (state.sessionId === conversationId ? unsentControls(state) : []),
+    // The six fields it reads, not every delta of an answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      conversationId,
+      state.sessionId,
+      state.serverControls,
+      state.workspaceMode,
+      state.activeCapability,
+      state.knowledgeBases,
+      state.personaSelection,
+      state.resourceSelection,
+    ],
+  );
   const { draftChoices, restoreDraftChoices } = useDraftChoices(
     {
       books: [selectedBookReferences, setSelectedBookReferences],
@@ -1873,6 +1890,12 @@ export default function ChatWorkspace() {
       partner: [selectedPartner, setSelectedPartner],
       partnerGroup: [selectedPartnerGroup, setSelectedPartnerGroup],
       everyTurn: [resourceReuse.chosen, resourceReuse.restore],
+      ...(conversationId && {
+        controls: [
+          nextMessageControls,
+          (controls) => restoreUnsentControls(conversationId, controls),
+        ],
+      }),
     },
     conversationId
       ? null
