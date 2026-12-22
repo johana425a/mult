@@ -1,5 +1,9 @@
 import type { AttachmentLimits } from "@/lib/attachment-limits";
-import { classifyFile, isSvgFilename } from "@/lib/doc-attachments";
+import {
+  classifyFile,
+  isSvgFilename,
+  unsupportedFileText,
+} from "@/lib/doc-attachments";
 import {
   extractBase64FromDataUrl,
   readFileAsDataUrl,
@@ -21,7 +25,18 @@ export type AttachmentRejectionReason =
 
 export interface AttachmentRejection {
   name: string;
+  type: string;
   reason: AttachmentRejectionReason;
+}
+
+/** What the learner reads about a file that a composer did not take. */
+export function attachmentRejectionText(
+  { name, type, reason }: AttachmentRejection,
+  t: (key: string, values?: Record<string, string>) => string,
+): string {
+  if (reason === "too_large") return t("File too large: {{name}}", { name });
+  if (reason === "quota") return t("Too many files, skipped some");
+  return t(unsupportedFileText({ name, type }), { name });
 }
 
 export function selectAttachmentFiles(
@@ -32,18 +47,20 @@ export function selectAttachmentFiles(
   let runningTotal = existingBytes;
   const accepted: File[] = [];
   const rejected: AttachmentRejection[] = [];
+  const reject = (file: File, reason: AttachmentRejectionReason) =>
+    rejected.push({ name: file.name, type: file.type, reason });
 
   for (const file of files) {
     if (!classifyFile(file)) {
-      rejected.push({ name: file.name, reason: "unsupported" });
+      reject(file, "unsupported");
       continue;
     }
     if (file.size > limits.maxFileBytes) {
-      rejected.push({ name: file.name, reason: "too_large" });
+      reject(file, "too_large");
       continue;
     }
     if (runningTotal + file.size > limits.maxTotalBytes) {
-      rejected.push({ name: file.name, reason: "quota" });
+      reject(file, "quota");
       break;
     }
     runningTotal += file.size;

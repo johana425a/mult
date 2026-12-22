@@ -43,6 +43,7 @@ import {
   readFileAsDataUrl,
 } from "@/lib/file-attachments";
 import {
+  attachmentRejectionText,
   fileToPendingAttachment,
   overlongPasteAsFile,
   selectAttachmentFiles,
@@ -441,16 +442,7 @@ function StandaloneComposerImpl({
         attachmentLimits,
       );
       if (rejected.length) {
-        const first = rejected[0];
-        let msg: string;
-        if (first.reason === "too_large") {
-          msg = t("File too large: {{name}}", { name: first.name });
-        } else if (first.reason === "quota") {
-          msg = t("Too many files, skipped some");
-        } else {
-          msg = t("Unsupported file type: {{name}}", { name: first.name });
-        }
-        showAttachmentError(msg);
+        showAttachmentError(attachmentRejectionText(rejected[0], t));
       }
       return accepted;
     },

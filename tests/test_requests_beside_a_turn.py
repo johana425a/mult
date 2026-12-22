@@ -8,7 +8,6 @@ the pictures of an answer, and judged them unseen.
 """
 
 import asyncio
-import base64
 import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -16,7 +15,10 @@ from unittest import mock
 from deeptutor.services.llm.config import LLMConfig, get_scoped_llm_config
 
 CHOSEN = {'profile_id': 'own', 'model_id': 'chosen'}
-PICTURE = {'base64': base64.b64encode(b'png').decode(), 'filename': 'a.png', 'mime_type': 'image/png'}
+# One white pixel.
+PICTURE = {'base64': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4'
+                     'DwABAQEAsTj2FAAAAABJRU5ErkJggg==',
+           'filename': 'a.png', 'mime_type': 'image/png'}
 SESSION = {
     'id': 's1', 'preferences': {'llm_selection': CHOSEN},
     'messages': [
@@ -170,7 +172,7 @@ class BesideATurn(unittest.TestCase):
         self.pictures = True
         gone = {'url': '/files/attachments/s/a1/gone.png', 'filename': 'gone.png'}
         sent = self.judged(user_answer='', user_answer_images=[gone])
-        self.assertEqual(self.judge.PICTURE_GONE, sent[-1]['content'])
+        self.assertIn('is gone', sent[-1]['content'])
         self.assertEqual([], self.asked)
         self.judged(user_answer_images=[gone, PICTURE])
         text, picture = self.asked[0][1]['messages'][1]['content']

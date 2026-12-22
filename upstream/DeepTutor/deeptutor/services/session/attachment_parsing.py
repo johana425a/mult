@@ -11,12 +11,16 @@ from typing import Any
 from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
 from deeptutor.services.parsing import get_parse_service
 from deeptutor.services.storage import AttachmentStore
+from deeptutor.utils.document_extractor import SCAN_NOTICE, within_quota
 from deeptutor.utils.document_images import find_markers
 
 logger = logging.getLogger(__name__)
 _PDF_PAGE_HEADER = re.compile(r"--- Page (\d+) ---")
 # The parse cache holds these pictures; nothing in a chat turn can open them.
 _PARSER_IMAGE_LINE = re.compile(r"^!\[[^\]]*\]\(images/[^)\s]+\)[ \t]*\n?", re.MULTILINE)
+
+
+_NO_CONTENT = "configured parser produced no content"
 
 
 async def parse_chat_pdf_attachments(
@@ -74,29 +78,25 @@ async def parse_chat_pdf_attachments(
                     on_progress(attachment_id, "retrieving", "Retrieving parsed document result")
                 text = _PARSER_IMAGE_LINE.sub("", str(parsed.markdown or "")).strip()
                 if not text:
-                    error = "configured parser produced no content"
+                    error = _NO_CONTENT
             except Exception as exc:
                 logger.info("Configured parser failed for chat PDF %s: %s", filename, exc)
                 error = str(exc)
         if text:
             cap = min(limits.max_chars_per_doc, limits.max_chars_total - total_chars)
             image_locations = _pdf_image_locations(fallback_text, text)
-            if image_locations:
-                # Reserve room for the original page-to-image mapping even if
-                # the configured parser's Markdown fills the text quota.
-                note = "\n\n[Embedded image locations in original PDF]"
-                for location in image_locations:
-                    if len(note) + 1 + len(location) > cap:
-                        break
-                    note += "\n" + location
-                if note != "\n\n[Embedded image locations in original PDF]":
-                    text = text[: cap - len(note)] + note
-                else:
-                    text = text[:cap]
-            elif len(text) > cap:
-                text = text[:cap] + f"... (truncated, {len(text)} chars total; chat quota hit)"
+            # Reserve room for the original page-to-image mapping even if the
+            # configured parser's Markdown fills the text quota.
+            heading = "\n\n[Embedded image locations in original PDF]"
+            note = heading if image_locations else ""
+            for location in image_locations:
+                if len(note) + 1 + len(location) > cap:
+                    break
+                note += "\n" + location
+            text, notice = within_quota(text, cap, "" if note == heading else note)
             record["extracted_text"] = text
             record["extracted_chars"] = len(text)
+            record["reading_notice"] = notice
             record.pop("extraction_error", None)
             record.pop("parser_error", None)
             total_chars += len(text)
@@ -120,9 +120,12 @@ async def parse_chat_pdf_attachments(
             record["extracted_chars"] = 0
             record["extraction_error"] = error
             _replace_context(contexts, filename, text, error)
-            phase = "failed"
-            detail = f"Document parsing failed: {error}"
-        if text and phase == "completed":
+            # Only the configured reader can recognize a scan, so its reason counts.
+            if record.get("reading_notice") == SCAN_NOTICE and error != _NO_CONTENT:
+                record["reading_notice"] = error
+            # ``reading_state`` tells the learner, as for every other file.
+            continue
+        if phase == "completed":
             _replace_context(contexts, filename, text, "")
         if on_progress:
             on_progress(
@@ -131,6 +134,19 @@ async def parse_chat_pdf_attachments(
                 detail,
             )
     return updated, contexts
+
+
+def reading_state(record: dict[str, Any]) -> tuple[str, str] | None:
+    """What the learner is told about a file that was not read, or not to its end.
+
+    Returns the phase and a sentence that the page translates. Without it only
+    the model knew, and an answer without the file looked like any other answer.
+    """
+    if record.get("extraction_error"):
+        return "failed", str(record.get("reading_notice") or record["extraction_error"])
+    if record.get("reading_notice"):
+        return "partial", str(record["reading_notice"])
+    return None
 
 
 def _pdf_image_locations(native_text: str, parsed_text: str) -> list[str]:

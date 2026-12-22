@@ -49,7 +49,9 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { classifyFile, unsupportedFileText } from "@/lib/doc-attachments";
 import { calmActionError } from "@/lib/learner-copy";
+import { notify } from "@/lib/notifications";
 import {
   DIFFICULTY_LABEL_KEYS,
   QUIZ_TYPE_LABEL_KEYS,
@@ -667,7 +669,10 @@ export default function QuizViewer({
 
       const newImages: AnswerImage[] = [];
       for (const file of files) {
-        if (!file.type.startsWith("image/")) continue;
+        if (classifyFile(file) !== "image") {
+          notify(t(unsupportedFileText(file), { name: file.name }), { tone: "error" });
+          continue;
+        }
         try {
           const { base64, mime, name } = await readFileAsBase64(file);
           newImages.push({

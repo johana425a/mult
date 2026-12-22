@@ -90,6 +90,21 @@ test('review: an invalid source image produces a durable failure before any mode
   }finally{await f.close();}
 });
 
+test('a damaged picture is replaced by a note and the question goes on', {skip:!python,timeout:30000},async()=>{
+  const f=await fixture('authorized-task');
+  try {
+    const whole=(await readFile(join(f.folder,'fixture.png'))).toString('base64');
+    const damaged=Buffer.from(whole,'base64').subarray(0,60).toString('base64');
+    const url=data=>'data:image/png;base64,'+data;
+    const text='FIXTURE_TOOL:'+JSON.stringify({name:'read',arguments:{file_path:'notes.txt'}});
+    const {task}=await f.host.tasks.create({owner:'fixture',source:'chat',surface:'chat',task_key:'damaged-image',workspace_id:f.workspace.id,text,
+      interaction:{surface:'chat',context_ref:'fixture',tools:[],output_dir:join(f.folder,'outputs'),system_prompt:'Teach.',images:[url(damaged),url(whole)]}});
+    await until(async()=>(await f.host.tasks.get(task.id,'fixture')).task.status==='completed');
+    assert.match(f.prompts[0],/One attached picture is damaged/);
+    assert.equal(f.prompts[0].match(/"image_url":/g)?.length,1);
+  }finally{await f.close();}
+});
+
 test('the assistant page lists its own sessions, not the chats and lessons of the workspace', {skip:!python,timeout:30000},async()=>{
   const f=await fixture('authorized-task');
   try {

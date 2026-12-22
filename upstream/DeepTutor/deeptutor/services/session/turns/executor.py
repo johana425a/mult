@@ -829,11 +829,11 @@ class TurnExecutor:
                 for record in attachment_records
                 if str(record.get("filename") or "").lower().endswith(".pdf")
             ]
-            pdf_names = {
-                str(record.get("id") or ""): str(record.get("filename") or "PDF attachment")
-                for record in pdf_records
-            }
-            from deeptutor.services.session.attachment_parsing import parse_chat_pdf_attachments
+            file_names = {record["id"]: record["filename"] for record in attachment_records}
+            from deeptutor.services.session.attachment_parsing import (
+                parse_chat_pdf_attachments,
+                reading_state,
+            )
 
             loop = asyncio.get_running_loop()
 
@@ -849,7 +849,7 @@ class TurnExecutor:
                                 content=message,
                                 metadata={
                                     "attachment_id": attachment_id,
-                                    "filename": pdf_names.get(attachment_id, "PDF attachment"),
+                                    "filename": file_names.get(attachment_id, ""),
                                     "phase": phase,
                                 },
                             ),
@@ -871,6 +871,9 @@ class TurnExecutor:
                 document_texts=document_texts,
                 on_progress=_attachment_progress,
             )
+            for record in attachment_records:
+                if state := reading_state(record):
+                    _attachment_progress(record["id"], *state)
 
             # Immersive reading: the page the user is currently looking at
             # rides along as image attachments, so a vision model sees what
@@ -1000,6 +1003,17 @@ class TurnExecutor:
             # solely because an earlier message had an image. Preserve the
             # original records, and always validate newly selected images.
             skipped_images = _restore_prior_images(attachments, prior_images, resolved_model)
+            # A picture that the engine does not take would end the turn, and every
+            # later one of the conversation. The bytes in the store stay as sent.
+            from integration.turn_images import readable_pictures
+
+            attachments, unread_pictures, picture_notes = await asyncio.to_thread(
+                readable_pictures, attachments
+            )
+            sent_ids = {item["id"] for item in attachment_records if not item.get("embedded")}
+            for item, reason in unread_pictures:
+                if item.id in sent_ids:
+                    _attachment_progress(item.id, "failed", reason)
             # Only pictures the learner sent themselves are worth a notice.
             if skipped_images and any(not record.get("embedded") for record in prior_images):
                 notice = (
@@ -1406,6 +1420,8 @@ class TurnExecutor:
                     "[Earlier images are unavailable to this model. Do not infer their visual content.]\n\n"
                     + effective_user_message
                 )
+            if picture_notes:
+                effective_user_message = "\n".join(picture_notes) + "\n\n" + effective_user_message
             if withheld_document_images:
                 effective_user_message = (
                     f"[This model reads text only: {withheld_document_images} picture(s) from the "

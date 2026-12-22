@@ -50,13 +50,15 @@ class StoredAttachmentTests(unittest.TestCase):
         self.assertEqual((encoded, "image/png"), _resolve_local_attachment_url(self.url))
         self.assertEqual(b"png", _image_bytes(NS(base64="", url=self.url)))
         # A stored picture that is gone is left out; an external one is the provider's to fetch.
-        content = _picture_parts([
-            {"url": self.url, "filename": "我的 图.png"},
-            {"url": self.url.replace("a1", "a2")},
-            {"url": "https://example.com/a.png"},
-        ])
+        with patch("integration.turn_images.host_pictures", lambda data: [("image/png", data)]):
+            content, unread = _picture_parts([
+                {"url": self.url, "filename": "我的 图.png"},
+                {"url": self.url.replace("a1", "a2")},
+                {"url": "https://example.com/a.png"},
+            ])
         self.assertEqual([f"data:image/png;base64,{encoded}", "https://example.com/a.png"],
                          [part["image_url"]["url"] for part in content])
+        self.assertEqual(1, len(unread))
 
 
 if __name__ == "__main__":
