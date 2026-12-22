@@ -260,6 +260,17 @@ export function PdfDocumentView({
     [doc],
   );
 
+  /**
+   * To be called after every jump. One that falls between a change of the page
+   * width and the render that applies it would be undone by that render, which
+   * puts back the place from before. So the place to return to jumps as well.
+   */
+  const keepNewPlace = useCallback(() => {
+    if (!resizeAnchorRef.current) return;
+    resizeAnchorRef.current = null;
+    keepPlace();
+  }, [keepPlace]);
+
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -432,8 +443,9 @@ export function PdfDocumentView({
     // this assignment inherit that failure — a citation jump that does nothing
     // is far worse than one that does not glide.
     root.scrollTop = Math.max(0, top);
+    keepNewPlace();
     return true;
-  }, []);
+  }, [keepNewPlace]);
 
   /** A page is often taller than the view, so its top is not yet the quote. */
   const showRange = useCallback((range: Range) => {
@@ -447,7 +459,8 @@ export function PdfDocumentView({
     if (quote.left < view.left || quote.right > view.right) {
       root.scrollLeft += quote.left - view.left - PAGE_GAP;
     }
-  }, []);
+    keepNewPlace();
+  }, [keepNewPlace]);
 
   useEffect(() => {
     if (!jump || !doc) return;

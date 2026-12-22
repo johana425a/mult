@@ -264,6 +264,43 @@ describe("PDF reading position during layout changes", () => {
     );
   });
 
+  it("does not undo a jump that falls between a new width and its render", async () => {
+    // As when a document opens: its pages bring the scrollbar, so the width
+    // changes at the very moment the stored page is asked for.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const view = render(
+        <PdfDocumentView
+          materialId="opens-at-a-page"
+          unitCount={160}
+          annotations={[]}
+          jump={{ locator: 120, nonce: 1 }}
+          onSelection={vi.fn()}
+        />,
+      );
+      const root = view.container.querySelector<HTMLElement>(".dt-reader-scroll")!;
+      let scrollTop = 0;
+      Object.defineProperty(root, "scrollTop", {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => { scrollTop = Math.max(0, value); },
+      });
+      for (let i = 0; i < 20 && !root.querySelector("[data-reader-unit]"); i++) {
+        await act(async () => {});
+      }
+      expect(pageAt(root, 1).style.width).toBe("600px");
+      await act(async () => {
+        containerWidth = 638;
+        for (const notify of resizeCallbacks) notify();
+        vi.advanceTimersByTime(1);
+      });
+      expect(pageAt(root, 1).style.width).toBe("590px");
+      expect(pageAt(root, 120).getBoundingClientRect().top).toBeCloseTo(ROOT_TOP + GAP, 5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clamps restoration at the document end", async () => {
     const { root } = await openReader();
     await scrollTo(root, 160, 0.6);
