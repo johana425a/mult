@@ -1837,6 +1837,38 @@ aside .group\/nav > a.bg-\[var\(--accent\)\]::before {
   animation: ds-indicator-in var(--ds-dur-3) var(--ds-ease-out) both;
 }
 
+/* Sidebar column: one motion for collapsing and expanding, and none while the
+   edge is being dragged. Width is the single layout property animated here;
+   the pane inside keeps a fixed width, so its text never re-wraps. Mounting
+   never moves: the pane only fades after a toggle marks it. */
+.ds-sidebar {
+  transition:
+    width var(--motion-base) var(--motion-ease),
+    background-color var(--ds-dur-3) var(--ds-ease-standard);
+}
+.ds-sidebar[data-resizing] {
+  transition: none;
+}
+.ds-sidebar-pane[data-toggled] {
+  animation: ds-fade-in var(--motion-base) var(--motion-ease) backwards;
+}
+
+/* Foldable groups (shared/ui/Disclosure). */
+.ds-disclosure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+}
+.ds-disclosure[data-motion] > * {
+  overflow: hidden;
+}
+.ds-disclosure[data-motion="open"] {
+  animation: ds-unfold var(--motion-base) var(--motion-ease) both;
+}
+.ds-disclosure[data-motion="close"] {
+  animation: ds-fold var(--ds-dur-3) var(--motion-ease) both;
+}
+
 /* Empty skeleton blocks get a light sweep on top of their pulse. */
 :where(div.animate-pulse:empty:not(.rounded-full)) {
   position: relative;
@@ -1860,6 +1892,14 @@ div.animate-pulse:empty:not(.rounded-full)::after {
 @keyframes ds-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes ds-unfold {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@keyframes ds-fold {
+  from { grid-template-rows: 1fr; opacity: 1; }
+  to { grid-template-rows: 0fr; opacity: 0; }
 }
 @keyframes ds-fade-scale-in {
   from { opacity: 0; scale: 0.98; }
