@@ -228,7 +228,13 @@ namespace DeepSteamInstaller
         // Exactly 64 bytes: magic[16], offset[8], length[8], SHA256[32].
         // Zip offsets are relative to the payload segment, never to the PE file.
         private static readonly byte[] TrailerMagic = Encoding.ASCII.GetBytes("DeepSteamZip64v1");
+        // 64 bytes just before the payload: magic[16], offset[8], length[8], SHA256[32] of a
+        // separate copy of this program. A code-signed build signs that copy on its own, so
+        // the DeepSteam.exe and Uninstall-DeepSteam.exe written from it keep a signature.
+        private static readonly byte[] BootMagic = Encoding.ASCII.GetBytes("DeepSteamBoot001");
         private static bool payloadHashVerified;
+        // Tests point this at a built package; the installer always reads itself.
+        internal static string PackagePath;
         private static PayloadSummary validatedSummary;
         private static readonly string[] Required = {
             "installer/Install-DeepSteam.ps1", "installer/Start-DeepSteam.ps1", "installer/Stop-DeepSteam.ps1"
@@ -236,15 +242,14 @@ namespace DeepSteamInstaller
 
         internal static Stream Open(Action<int> progress = null)
         {
-            FileStream file = new FileStream(Application.ExecutablePath, FileMode.Open, FileAccess.Read,
+            FileStream file = new FileStream(PackagePath ?? Application.ExecutablePath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
             try
             {
                 if (file.Length < 64) throw new InvalidDataException("安装包不完整，请重新获取完整安装文件。");
-                file.Seek(-64, SeekOrigin.End);
                 byte[] trailer = new byte[64];
-                ReadExactly(file, trailer, 0, trailer.Length);
-                bool embedded = HasTrailerMagic(trailer);
+                long trailerAt = FindTrailer(file, trailer);
+                bool embedded = trailerAt >= 0;
                 if (!embedded)
                 {
                     // Windows refuses PE files larger than 4 GiB. Such releases
@@ -255,14 +260,15 @@ namespace DeepSteamInstaller
                     file = new FileStream(companion, FileMode.Open, FileAccess.Read,
                         FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
                     if (file.Length < 64) throw new InvalidDataException("配套载荷文件不完整。");
-                    file.Seek(-64, SeekOrigin.End);
+                    trailerAt = file.Length - 64;
+                    file.Seek(trailerAt, SeekOrigin.Begin);
                     ReadExactly(file, trailer, 0, trailer.Length);
                 }
                 for (int i = 0; i < TrailerMagic.Length; i++)
                     if (trailer[i] != TrailerMagic[i]) throw new InvalidDataException("安装包缺少内置资料，请重新获取完整安装文件。");
                 long offset = BitConverter.ToInt64(trailer, 16);
                 long length = BitConverter.ToInt64(trailer, 24);
-                if (offset < (embedded ? 1 : 0) || length < 22 || offset > file.Length - 64 || length != file.Length - 64 - offset)
+                if (offset < (embedded ? 1 : 0) || length < 22 || offset > trailerAt || length != trailerAt - offset)
                     throw new InvalidDataException("安装包载荷位置或长度不正确，请重新获取完整安装文件。");
                 PayloadSegmentStream stream = new PayloadSegmentStream(file, offset, length);
                 if (!payloadHashVerified)
@@ -333,23 +339,95 @@ namespace DeepSteamInstaller
             // appended distribution makes the installed entry fail its size gate.
             using (FileStream file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                long length = file.Length;
+                long length = file.Length, start = 0;
+                byte[] expected = null;
                 if (length > 4 * 1024 * 1024)
                 {
-                    file.Seek(-64, SeekOrigin.End);
-                    byte[] trailer = new byte[64]; ReadExactly(file, trailer, 0, 64);
+                    byte[] trailer = new byte[64];
+                    long trailerAt = FindTrailer(file, trailer);
                     long offset = BitConverter.ToInt64(trailer, 16), payloadLength = BitConverter.ToInt64(trailer, 24);
-                    if (!HasTrailerMagic(trailer) || offset < 64 || offset > 4 * 1024 * 1024 ||
-                        payloadLength < 22 || payloadLength != file.Length - offset - 64)
+                    if (trailerAt < 0 || offset < 64 || offset > 4 * 1024 * 1024 ||
+                        payloadLength < 22 || payloadLength != trailerAt - offset)
                         throw new InvalidDataException("无法确定卸载组件的有效程序边界。");
-                    length = offset;
+                    // Older layouts carry no separate copy: the program is the PE prefix.
+                    if (!ReadBootRecord(file, offset, out start, out length, out expected)) { start = 0; length = offset; }
                 }
                 if (length < 64) throw new InvalidDataException("卸载组件不完整。");
-                file.Position = 0;
+                file.Position = start;
                 byte[] bootstrap = new byte[(int)length]; ReadExactly(file, bootstrap, 0, bootstrap.Length);
+                if (expected != null)
+                {
+                    byte[] actual;
+                    using (SHA256 sha = CreateSha256()) actual = sha.ComputeHash(bootstrap);
+                    int difference = 0;
+                    for (int i = 0; i < actual.Length; i++) difference |= actual[i] ^ expected[i];
+                    if (difference != 0) throw new InvalidDataException("卸载组件校验失败，请重新获取完整安装文件。");
+                }
                 if (bootstrap[0] != 'M' || bootstrap[1] != 'Z') throw new InvalidDataException("卸载组件不是有效程序。");
                 File.WriteAllBytes(destination, bootstrap);
             }
+        }
+
+        // Where the package's own bytes end. Authenticode signing appends a certificate
+        // table (after up to 7 zero bytes of alignment) and records it in the PE header's
+        // security directory; everything before it is the unsigned layout.
+        internal static long ContentEnd(FileStream file)
+        {
+            long length = file.Length;
+            if (length < 0x40) return length;
+            byte[] header = new byte[8];
+            file.Seek(0, SeekOrigin.Begin); ReadExactly(file, header, 0, 2);
+            if (header[0] != 'M' || header[1] != 'Z') return length;
+            file.Seek(0x3C, SeekOrigin.Begin); ReadExactly(file, header, 0, 4);
+            long pe = BitConverter.ToUInt32(header, 0);
+            if (pe < 0x40 || pe > length - 24 - 2) return length;
+            file.Seek(pe, SeekOrigin.Begin); ReadExactly(file, header, 0, 4);
+            if (header[0] != 'P' || header[1] != 'E' || header[2] != 0 || header[3] != 0) return length;
+            file.Seek(pe + 4 + 16, SeekOrigin.Begin); ReadExactly(file, header, 0, 2);
+            int optionalSize = BitConverter.ToUInt16(header, 0);
+            file.Seek(pe + 24, SeekOrigin.Begin); ReadExactly(file, header, 0, 2);
+            int magic = BitConverter.ToUInt16(header, 0);
+            int directories = magic == 0x20b ? 112 : magic == 0x10b ? 96 : -1;
+            if (directories < 0 || directories + 5 * 8 > optionalSize || pe + 24 + directories + 5 * 8 > length) return length;
+            file.Seek(pe + 24 + directories - 4, SeekOrigin.Begin); ReadExactly(file, header, 0, 4);
+            if (BitConverter.ToUInt32(header, 0) < 5) return length;
+            file.Seek(pe + 24 + directories + 4 * 8, SeekOrigin.Begin); ReadExactly(file, header, 0, 8);
+            long table = BitConverter.ToUInt32(header, 0), size = BitConverter.ToUInt32(header, 4);
+            if (size == 0) return length;
+            if (table < pe || table + size != length) throw new InvalidDataException("安装包签名结构异常，请重新获取完整安装文件。");
+            return table;
+        }
+
+        // Position of the 64-byte payload trailer, or -1 when this file has none.
+        internal static long FindTrailer(FileStream file, byte[] trailer)
+        {
+            long end = ContentEnd(file);
+            for (int padding = 0; padding < 8; padding++)
+            {
+                long at = end - 64 - padding;
+                if (at < 0) break;
+                file.Seek(at, SeekOrigin.Begin);
+                ReadExactly(file, trailer, 0, 64);
+                if (!HasTrailerMagic(trailer)) continue;
+                bool zeros = true;
+                for (int i = 0; i < padding; i++) if (file.ReadByte() != 0) zeros = false;
+                if (zeros) return at;
+            }
+            return -1;
+        }
+
+        private static bool ReadBootRecord(FileStream file, long payloadOffset, out long start, out long length, out byte[] sha)
+        {
+            start = 0; length = 0; sha = null;
+            byte[] record = new byte[64];
+            file.Seek(payloadOffset - 64, SeekOrigin.Begin);
+            ReadExactly(file, record, 0, 64);
+            for (int i = 0; i < BootMagic.Length; i++) if (record[i] != BootMagic[i]) return false;
+            start = BitConverter.ToInt64(record, 16); length = BitConverter.ToInt64(record, 24);
+            if (start < 64 || length < 64 || start + length != payloadOffset - 64)
+                throw new InvalidDataException("无法确定卸载组件的有效程序边界。");
+            sha = new byte[32]; Array.Copy(record, 32, sha, 0, 32);
+            return true;
         }
 
         private static bool HasTrailerMagic(byte[] trailer)
