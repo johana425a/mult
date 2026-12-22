@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
+import re
 
 DEFAULT_MAX_REPLANS = 2
 _MAX_STEPS = 12
@@ -47,7 +48,10 @@ class SolveSession:
 
     def set_plan(self, analysis: str, steps: list[tuple[str, str]]) -> None:
         self.analysis = analysis
-        self.steps = [SolveStep(id=sid, goal=goal) for sid, goal in steps][:_MAX_STEPS]
+        self.steps = [SolveStep(id=sid, goal=goal) for sid, goal in steps[:_MAX_STEPS]]
+        if len(steps) > _MAX_STEPS:
+            # The last step takes the rest over; dropping it lost part of the problem.
+            self.steps[-1].goal = "; ".join(goal for _, goal in steps[_MAX_STEPS - 1 :])
 
     def replan(self, analysis: str, steps: list[tuple[str, str]]) -> bool:
         """Replace the plan, bumping the replan counter. Returns ``False`` (and
@@ -59,12 +63,18 @@ class SolveSession:
         return True
 
     def mark_done(self, step_id: str, summary: str) -> SolveStep | None:
-        for step in self.steps:
-            if step.id == step_id:
-                step.done = True
-                step.summary = summary.strip()
-                return step
-        return None
+        """Close the step *step_id* names, or the one being worked on without an id."""
+        number = re.search(r"\d+", step_id)
+        wanted = f"S{int(number.group())}" if number else step_id.strip()
+        step = (
+            next((step for step in self.steps if step.id == wanted), None)
+            if wanted
+            else self.next_step()
+        )
+        if step is not None:
+            step.done = True
+            step.summary = summary.strip()
+        return step
 
     def next_step(self) -> SolveStep | None:
         return next((step for step in self.steps if not step.done), None)
