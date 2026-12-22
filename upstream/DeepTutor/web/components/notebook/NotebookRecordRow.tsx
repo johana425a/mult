@@ -23,6 +23,7 @@ import NotebookRecordActions from "@/components/notebook/NotebookRecordActions";
 import { notify } from "@/lib/notifications";
 import type { NotebookRecordItem, NotebookSummary } from "@/lib/notebook-api";
 import { interfaceLocale } from "@/lib/datetime";
+import { withLocalRoles } from "@/lib/transcript-roles";
 
 const MarkdownRenderer = dynamic(
   () => import("@/components/common/MarkdownRenderer"),
@@ -356,7 +357,7 @@ export default function NotebookRecordRow({
               )}
               <div className="max-h-[420px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-2.5">
                 <MarkdownRenderer
-                  content={record.output || ""}
+                  content={withLocalRoles(record.output || "", t)}
                   variant="prose"
                   className="text-[12.5px] leading-relaxed text-[var(--foreground)]"
                 />

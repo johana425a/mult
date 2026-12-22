@@ -246,9 +246,11 @@ export default function NotebookConsole({
 
   const openSession = useCallback(
     (sessionId: string) => {
-      router.push(`/chat/${encodeURIComponent(sessionId)}`);
+      router.push(
+        scopedUrl(`/chat/${encodeURIComponent(sessionId)}`, workspaceId),
+      );
     },
-    [router],
+    [router, workspaceId],
   );
 
   if (library.loading) {
@@ -691,12 +693,13 @@ export default function NotebookConsole({
         onCancel={() => setConfirmingDelete(false)}
       >
         <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-          {(selected?.record_count ?? 0) > 0
+          {/* An open notebook has its records; only the list has a count. */}
+          {selected?.records.length
             ? t(
                 '"{{name}}" and its {{count}} records will be deleted. This cannot be undone.',
                 {
-                  name: selected?.name ?? "",
-                  count: selected?.record_count ?? 0,
+                  name: selected.name,
+                  count: selected.records.length,
                 },
               )
             : t('"{{name}}" will be deleted.', { name: selected?.name ?? "" })}

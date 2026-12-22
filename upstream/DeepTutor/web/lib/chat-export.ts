@@ -1,3 +1,8 @@
+import i18n from "i18next";
+
+import { interfaceLocale } from "@/lib/datetime";
+import { roleName } from "@/lib/transcript-roles";
+
 /**
  * Minimal message/attachment shape the markdown exporter needs. Product chat's
  * `MessageItem` satisfies it structurally, and partner conversations map into
@@ -18,28 +23,27 @@ export interface ExportableMessage {
   attachments?: ExportableAttachment[];
 }
 
-function roleHeading(role: string): string {
-  if (role === "user") return "User";
-  if (role === "assistant") return "Assistant";
-  return "System";
+/** Without a loaded interface (tests, the server) the key is the English text. */
+function words(key: string): string {
+  return i18n.t(key) || key;
 }
 
 function messageHeading(message: ExportableMessage): string {
   // Keep an untrusted display name on one Markdown heading line. Markdown
   // punctuation is harmless here, but line breaks could forge extra blocks.
   const speaker = message.speaker?.trim().replace(/\s+/g, " ");
-  return speaker || roleHeading(message.role);
+  return speaker || words(roleName(message.role));
 }
 
 function formatAttachments(attachments?: ExportableAttachment[]): string {
   if (!attachments?.length) return "";
   const items = attachments
     .map((a) => {
-      const name = a.filename || a.type || "attachment";
+      const name = a.filename || a.type || words("Attachment");
       return a.mime_type ? `\`${name}\` (${a.mime_type})` : `\`${name}\``;
     })
     .join(", ");
-  return `_Attachments:_ ${items}\n\n`;
+  return `_${words("Attachments")}_ ${items}\n\n`;
 }
 
 export interface BuildChatMarkdownOptions {
@@ -51,9 +55,11 @@ export function buildChatMarkdown(
   messages: ExportableMessage[],
   options: BuildChatMarkdownOptions = {},
 ): string {
-  const title = options.title?.trim() || "Chat Session";
-  const exportedAt = (options.exportedAt ?? new Date()).toISOString();
-  const header = `# ${title}\n\n_Exported: ${exportedAt}_\n\n---\n\n`;
+  const title = options.title?.trim() || words("Chat Session");
+  const exportedAt = (options.exportedAt ?? new Date()).toLocaleString(
+    interfaceLocale(),
+  );
+  const header = `# ${title}\n\n_${words("Exported")} ${exportedAt}_\n\n---\n\n`;
   const body = messages
     .map((msg) => {
       const role = messageHeading(msg);
@@ -84,7 +90,11 @@ export function downloadChatMarkdown(
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  const date = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  // The learner's own date: the one in UTC is another day for some hours.
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
   anchor.download = `${sanitizeFilename(options.title || "chat")}-${date}.md`;
   anchor.click();
   URL.revokeObjectURL(url);

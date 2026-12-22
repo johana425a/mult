@@ -114,6 +114,11 @@ class SavingFromAPage(WithNotebooks):
         self.assertEqual(events[-1]['record']['summary'], 'Km 的定义。')
         self.assertEqual(self.records(self.notebook)[0]['summary'], 'Km 的定义。')
 
+    def test_a_summary_written_as_markdown_is_shown_without_its_marks(self) -> None:
+        with self.agent('## 摘要\n\n', '- **Km** 是半最大速率时的底物浓度。\n- 温度', '会影响它。'):
+            events = asyncio.run(self.events(self.request()))
+        self.assertEqual(events[-1]['summary'], '摘要 Km 是半最大速率时的底物浓度。 温度会影响它。')
+
     def test_a_closed_window_stops_neither_the_save_nor_the_summary(self) -> None:
         async def close_after_the_first_event() -> None:
             wait = asyncio.Event()
@@ -249,6 +254,37 @@ class WhatRecordsGiveToAPrompt(unittest.TestCase):
         self.assertEqual(plain_summary('# 标题\n\n- 第一点\n- [链接](http://x)'), '标题 第一点 链接')
         self.assertEqual(plain_summary(''), '')
         self.assertEqual(len(plain_summary('字' * 900)), 200)
+
+
+class ANotebookTakenOut(WithNotebooks):
+    def export(self, language: str = 'zh', **record) -> str:
+        notebook = self.manager.create_notebook('生化', '第一行\n第二行')['id']
+        self.manager.add_record([notebook], **{'record_type': 'chat', 'title': 'Km', 'user_query': '', 'output': '', **record})
+        with mock.patch('deeptutor.services.notebook.export.current_language', return_value=language):
+            return self.manager.export_markdown(notebook)
+
+    def test_it_speaks_the_learners_language(self) -> None:
+        text = self.export(output=f'## User\n什么是 Km？\n\n## Assistant\n{KM}')
+        self.assertIn('*聊天 · ', text)
+        self.assertIn(f'### 提问\n什么是 Km？\n\n### 回答\n{KM}', text)
+        self.assertNotIn('User', text)
+        self.assertIn('### Question\n', self.export('en', output=f'## 提问\n什么是 Km？\n\n## 回答\n{KM}'))
+
+    def test_the_headings_of_a_record_stay_below_its_title(self) -> None:
+        text = self.export(output='# 推导\n\n## 第一步\n\n```python\n# 注释\n```\n\n#不是标题')
+        self.assertIn('## Km\n', text)
+        self.assertIn('### 推导\n\n#### 第一步\n\n```python\n# 注释\n```\n\n#不是标题', text)
+
+    def test_quotes_hold_every_line_and_say_nothing_twice(self) -> None:
+        text = self.export(output=KM, summary='要点一\n要点二')
+        self.assertIn('> 第一行\n> 第二行', text)
+        self.assertIn('> 要点一\n> 要点二', text)
+        self.assertEqual(self.export(output=KM, summary=plain_summary(KM)).count(KM), 1)
+
+    def test_the_question_of_a_research_report_is_kept(self) -> None:
+        text = self.export(record_type='research', user_query='比较两种抑制', output='报告正文')
+        self.assertIn('**提问**\n\n比较两种抑制\n\n报告正文', text)
+        self.assertIn('*研究 · ', text)
 
 
 class SavingFromTheChat(WithNotebooks):

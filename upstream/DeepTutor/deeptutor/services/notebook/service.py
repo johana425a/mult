@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.llm import clean_thinking_tags
+from deeptutor.services.notebook.export import render_notebook_markdown
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -669,39 +670,7 @@ class NotebookManager:
         notebook = self._load_notebook(notebook_id)
         if not notebook:
             return None
-
-        lines: list[str] = [f"# {notebook.get('name', notebook_id)}"]
-        description = str(notebook.get("description") or "").strip()
-        if description:
-            lines.append("")
-            lines.append(f"> {description}")
-
-        for record in notebook.get("records", []):
-            lines.append("")
-            lines.append("---")
-            lines.append("")
-            lines.append(f"## {record.get('title') or '(untitled)'}")
-
-            created_at = record.get("created_at")
-            stamp = (
-                time.strftime("%Y-%m-%d %H:%M", time.localtime(created_at)) if created_at else ""
-            )
-            meta_bits = [bit for bit in (str(record.get("type") or ""), stamp) if bit]
-            if meta_bits:
-                lines.append("")
-                lines.append(f"*{' · '.join(meta_bits)}*")
-
-            summary = str(record.get("summary") or "").strip()
-            if summary:
-                lines.append("")
-                lines.append(f"> {summary}")
-
-            output = str(record.get("output") or "").strip()
-            if output:
-                lines.append("")
-                lines.append(output)
-
-        return "\n".join(lines) + "\n"
+        return render_notebook_markdown(notebook)
 
     def get_statistics(self) -> dict:
         notebooks = self.list_notebooks()

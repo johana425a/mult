@@ -10,6 +10,7 @@ import "./interaction-motion.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
 import DiagnosticReporter from "@/components/common/DiagnosticReporter";
+import ImeKeyGuard from "@/components/common/ImeKeyGuard";
 import InteractionMotion from "@/components/common/InteractionMotion";
 import PasteLimitNotice from "@/components/common/PasteLimitNotice";
 import MotionProvider from "@/components/common/MotionProvider";
@@ -76,6 +77,7 @@ export default function RootLayout({
               <PasteLimitNotice />
             </I18nClientBridge>
           </MotionProvider>
+          <ImeKeyGuard />
           <InteractionMotion />
           <ToastViewport />
           <DiagnosticReporter />

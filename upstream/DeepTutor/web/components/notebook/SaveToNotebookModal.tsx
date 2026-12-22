@@ -20,6 +20,7 @@ import {
   listNotebooks,
   type NotebookSummary as RealNotebookSummary,
 } from "@/lib/notebook-api";
+import { roleName } from "@/lib/transcript-roles";
 
 type RecordType =
   | "solve"
@@ -85,23 +86,12 @@ function parseSseEvents(
   return events;
 }
 
-function roleLabelKey(role: NotebookSaveMessage["role"]): string {
-  if (role === "user") return "User";
-  if (role === "assistant") return "Assistant";
-  return "System";
-}
-
-function buildTranscript(messages: NotebookSaveMessage[]): string {
+function buildTranscript(
+  messages: NotebookSaveMessage[],
+  t: (key: string) => string,
+): string {
   return messages
-    .map((msg) => {
-      const role =
-        msg.role === "user"
-          ? "User"
-          : msg.role === "assistant"
-            ? "Assistant"
-            : "System";
-      return `## ${role}\n${msg.content}`;
-    })
+    .map((msg) => `## ${t(roleName(msg.role))}\n\n${msg.content}`)
     .join("\n\n");
 }
 
@@ -260,10 +250,10 @@ export default function SaveToNotebookModal({
 
   const effectiveOutput = useMemo(() => {
     if (hasMessageSelection) {
-      return buildTranscript(orderedSelectedMessages);
+      return buildTranscript(orderedSelectedMessages, t);
     }
     return payload?.output || "";
-  }, [hasMessageSelection, orderedSelectedMessages, payload?.output]);
+  }, [hasMessageSelection, orderedSelectedMessages, payload?.output, t]);
 
   const effectiveUserQuery = useMemo(() => {
     if (hasMessageSelection) {
@@ -580,7 +570,7 @@ export default function SaveToNotebookModal({
                       <div className="min-w-0 flex-1">
                         <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
                           <Icon className="h-3 w-3" />
-                          <span>{t(roleLabelKey(msg.role))}</span>
+                          <span>{t(roleName(msg.role))}</span>
                           <span className="text-[var(--muted-foreground)]/60">
                             ·
                           </span>
