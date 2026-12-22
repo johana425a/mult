@@ -115,7 +115,10 @@ import {
   TraceFlow,
 } from "@/features/chat/trace/TracePresentation";
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
-import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
+import {
+  hasStoredTrace,
+  type MessageTraceMetadata,
+} from "@/features/chat/trace/memory";
 import type { OrphanedFailedTurn } from "@/lib/session-api";
 import {
   classifyTurnFailure,
@@ -1135,14 +1138,10 @@ export const AssistantMessage = memo(function AssistantMessage({
         // The settled preview drops ``thinking``, which for a round that
         // called no tools is the whole trace. Say that the server still holds
         // it, so the header stays openable and the click can fetch it.
-        hasStoredTrace={Boolean(
-          msg.trace?.turn_id &&
-            (msg.trace?.truncated ||
-              (msg.trace?.total ?? 0) > (msg.events?.length ?? 0)),
-        )}
+        hasStoredTrace={hasStoredTrace(msg)}
         className="mb-3"
         onTraceToggle={
-          msg.id != null && msg.trace?.turn_id
+          msg.id != null && msg.trace
             ? (open) => onTraceToggle?.(msg.id as number, open)
             : undefined
         }

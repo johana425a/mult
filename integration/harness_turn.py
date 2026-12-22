@@ -1195,6 +1195,13 @@ async def run_pipeline(pipeline, context, stream):
     committed_streams = set()
     retracted_streams = set()
     last_live = {}
+    live_texts = {}
+    # Older Hosts do not say which run a live response belongs to, so a newer
+    # stream alone does not prove that the earlier one failed. Its text decides.
+    unproven_streams = set()
+    # Known failed attempts. Their text stays on screen until the next attempt
+    # has something to show: if none has, it is all the learner gets.
+    failed_attempts = set()
 
     # An answer sent back only for its form. It stays on screen until its rewrite
     # has text of its own, so that Stop or a failure never leaves the learner
@@ -1221,6 +1228,7 @@ async def run_pipeline(pipeline, context, stream):
             await retract(visible)
 
     async def retract_attempt(key):
+        failed_attempts.discard(key)
         if key in committed_streams or key in retracted_streams:
             return
         retracted_streams.add(key)
@@ -1233,6 +1241,10 @@ async def run_pipeline(pipeline, context, stream):
                 entry['last_stream_id'] = next(reversed(visible))
             else:
                 entry.pop('last_stream_id', None)
+
+    async def retract_failed_attempts(replacement=None):
+        for key in list(failed_attempts - {replacement}):
+            await retract_attempt(key)
     # A finish guard is not a request to hide normal teaching. Mastery streams
     # its explanation before posting a question; only private protocol surfaces
     # explicitly declare buffers_visible_output.
@@ -1274,6 +1286,29 @@ async def run_pipeline(pipeline, context, stream):
                     'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
             visible[stream_id] = text
             entry['last_stream_id'] = stream_id
+
+    async def settle_unproven(key, text):
+        """Retract an earlier stream that this one writes again from the start.
+
+        Returns False while `text` could still be either a repeat or a new
+        message; showing it then would put the same words on screen twice.
+        """
+        for earlier in list(unproven_streams - {key}):
+            before = live_texts.get(earlier, '').strip()
+            if text.strip().startswith(before):
+                unproven_streams.discard(earlier)
+                await retract_attempt(earlier)
+            elif before.startswith(text.strip()):
+                return False
+        return True
+
+    async def settle_unproven_with_result(result):
+        """The finished answer decides the streams that their text could not."""
+        for earlier in list(unproven_streams):
+            # The Host joins every message it committed into the result.
+            if result.strip() and live_texts.get(earlier, '').strip() not in result:
+                await retract_attempt(earlier)
+        unproven_streams.clear()
 
     async def flush_planning():
         nonlocal planning_seen
@@ -1331,14 +1366,21 @@ async def run_pipeline(pipeline, context, stream):
                 entry['last_assistant_empty'] = False
             key = stream_key(response['id'])
             previous = last_live.get('key')
-            if (previous and previous != key and last_live.get('run_id') == response.get('run_id')
-                    and response.get('purpose', 'assistant') == 'assistant'
+            if (previous and previous != key and response.get('purpose', 'assistant') == 'assistant'
                     and previous not in committed_streams):
-                # A newer model call began before the earlier one committed a
-                # message: the earlier one was a failed, retried attempt.
-                await retract_attempt(previous)
+                runs = (last_live.get('run_id'), response.get('run_id'))
+                if all(runs) and runs[0] == runs[1]:
+                    # A newer model call began before the earlier one committed a
+                    # message: the earlier one was a failed, retried attempt.
+                    failed_attempts.add(previous)
+                elif not all(runs) and live_texts.get(previous, '').strip():
+                    unproven_streams.add(previous)
             last_live.update(key=key, run_id=response.get('run_id'))
-            await emit_text(key, answer)
+            live_texts[key] = answer
+            if answer.strip():
+                await retract_failed_attempts(key)
+            if await settle_unproven(key, answer):
+                await emit_text(key, answer)
 
     async def on_question(record):
         from deeptutor.agents.loop.pipeline import _normalise_user_reply
@@ -1453,6 +1495,7 @@ async def run_pipeline(pipeline, context, stream):
             # A tool call proves the latest model call committed its step; it
             # was not a failed attempt, so its text stays.
             committed_streams.add(last_live['key'])
+            unproven_streams.discard(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
@@ -1492,12 +1535,24 @@ async def run_pipeline(pipeline, context, stream):
                 await stream.progress('', source=pipeline.event_source, stage='executing',
                     metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
         elif typ == 'assistant/attempt':
-            # The Host's own record of a failed attempt that it retried.
+            # The Host's own record of a failed attempt. It may retry it.
             if event.get('stream_id'):
-                await retract_attempt(stream_key(event['stream_id']))
+                failed_attempts.add(stream_key(event['stream_id']))
         elif typ == 'assistant/message':
-            stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
+            raw = event.get('text') or ''
+            answer = _answer_text(raw, compaction_summary)
+            streamed = last_live.get('key')
+            if (not event.get('stream_id') and streamed and streamed not in committed_streams
+                    and live_texts.get(streamed, '').strip()
+                    and answer.strip().startswith(live_texts[streamed].strip())):
+                # The message does not name its live stream, but it is the text
+                # already on screen. Under a second key it would be shown twice.
+                stream_id = streamed
+            else:
+                stream_id = stream_key(event.get('stream_id') or str(event.get('seq')))
             committed_streams.add(stream_id)
+            unproven_streams.discard(stream_id)
+            await retract_failed_attempts(stream_id)
             _record_usage(pipeline, event, expected_model, stream_id, usage_totals, seen=usage_seen,
                 key=_usage_key(event, stream_id, (entry.get('harness_task') or {}).get('id')))
             # Stop can arrive while the next tool or model request is running.
@@ -1505,17 +1560,17 @@ async def run_pipeline(pipeline, context, stream):
             # to the same counters when the Host reports both.
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
-            raw = event.get('text') or ''
             if entry.get('tool_result_pending'):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
-            answer = _answer_text(raw, compaction_summary)
             if raw.strip() and not answer.strip():
                 # The whole message was checkpoint material (an untagged
                 # summary or its echo). It is bookkeeping, not an answer.
                 entry['compaction_seen'] = True
             if raw:
                 messages_in_task.append((raw, answer))
+            live_texts[stream_id] = answer
+            await settle_unproven(stream_id, answer)
             await emit_text(stream_id, answer)
         elif typ == 'deliverables/presented':
             try:
@@ -1609,6 +1664,8 @@ async def run_pipeline(pipeline, context, stream):
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
+            live_texts.clear()
+            unproven_streams.clear()
             entry.pop('harness_task', None)
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
@@ -1668,6 +1725,7 @@ async def run_pipeline(pipeline, context, stream):
                     logger.warning('Harness follow-up round ended %s; keeping the completed answer '
                                    '(session=%s turn=%s task=%s)', task['status'], context.session_id,
                                    turn_id, task.get('id'))
+                    await retract_failed_attempts()
                     task, final = previous[0], previous[1]
                     entry['followup_failed'] = previous[2]
                     if previous[2] == 'finish':
@@ -1676,6 +1734,7 @@ async def run_pipeline(pipeline, context, stream):
                 error = task.get('error') or {'code': task.get('error_code') or task['status'], 'message': task.get('recovery') or 'Execution stopped.'}
                 if not isinstance(error, dict):
                     error = {'code': task.get('error_code') or task['status'], 'message': str(error)}
+                unfinished = [key for key in visible if key not in committed_streams]
                 await stream.emit(StreamEvent(type=StreamEventType.ERROR, source=pipeline.event_source,
                     content=error.get('message', 'Execution failed'), metadata={'execution_error': error, 'task_id': task['id'],
                         'turn_terminal': True, 'status': 'cancelled' if task['status'] == 'cancelled' else 'failed',
@@ -1683,9 +1742,15 @@ async def run_pipeline(pipeline, context, stream):
                         'harness_round': round_no,
                         # A resume reruns the turn from round 0. Only round 0's
                         # own task can be resumed without replaying a round.
-                        **({'follow_up_round': True} if round_no else {})}))
+                        **({'follow_up_round': True} if round_no else {}),
+                        # A resumed task writes its unfinished message again.
+                        # The turn's recovery replaces these with the new text.
+                        **({'uncommitted_call_ids': unfinished,
+                            'same_run_possible': bool(task.get('bridge_failure'))} if unfinished else {})}))
                 return LoopOutcome(final_text='', completed=False)
             result = task.get('result') or ''
+            await retract_failed_attempts()
+            await settle_unproven_with_result(result)
             final = result
             # Host results join nonempty assistant messages. Strip each echo at
             # its original boundary and retain an unseen final message or tail.

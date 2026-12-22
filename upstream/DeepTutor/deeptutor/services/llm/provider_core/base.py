@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import json
 import re
+import time
 from typing import Any
 
 from loguru import logger
@@ -68,6 +69,37 @@ class GenerationSettings:
     temperature: float = 0.7
     max_tokens: int = 4096
     reasoning_effort: str | None = None
+
+
+#: How long a stream may stay silent before its first output. A model may think
+#: for minutes without sending anything, and DeepSeek keeps a queued request
+#: open for up to ten minutes. The Harness Host gives up after 300 seconds, so
+#: this ends earlier and the provider's own reason survives.
+FIRST_OUTPUT_TIMEOUT_S = 240
+#: Once output flows, a silence this long means that the connection is dead.
+STREAM_IDLE_TIMEOUT_S = 90
+#: A failure that took longer than this is not repeated here: the learner has
+#: already waited, and the turn decides what happens next.
+RETRY_WINDOW_S = 120
+
+
+async def until_silent(stream: Any, is_output: Callable[[Any], bool]) -> AsyncIterator[Any]:
+    """Yield the items of a provider stream; raise ``TimeoutError`` when it stalls."""
+    iterator = stream.__aiter__()
+    limit = FIRST_OUTPUT_TIMEOUT_S
+    while True:
+        try:
+            item = await asyncio.wait_for(iterator.__anext__(), timeout=limit)
+        except StopAsyncIteration:
+            return
+        if is_output(item):
+            limit = STREAM_IDLE_TIMEOUT_S
+        yield item
+
+
+def is_delta_event(event: Any) -> bool:
+    """Whether a Responses or Messages stream event carries model output."""
+    return "delta" in str(getattr(event, "type", "") or "")
 
 
 def _delivery_tracker(
@@ -355,6 +387,7 @@ class LLMProvider(ABC):
         tool_choice: str | dict[str, Any] | None,
         retry_delays: Sequence[float] | None,
         allow_image_fallback: bool = True,
+        allow_history_trim: bool = True,
         **kwargs: Any,
     ) -> LLMResponse:
         from deeptutor.services.llm.metrics import measure_provider_call
@@ -375,6 +408,7 @@ class LLMProvider(ABC):
             )
 
         delays = self._normalize_retry_delays(retry_delays)
+        started = time.monotonic()
         attempt = 0
         # Once a delta reached the caller, resending the request would show
         # the learner the same text twice. Track delivery per call.
@@ -424,7 +458,9 @@ class LLMProvider(ABC):
                 )
                 if recovery.classify_failure(
                     caught_exception, text=error_text, status=status_code
-                ) == recovery.REJECTED:
+                ) == recovery.REJECTED and (
+                    allow_history_trim or not recovery.is_oversized_request(error_text)
+                ):
                     extras = {k: v for k, v in kwargs.items() if k not in callback_keys}
                     fixed, changes = recovery.repair_request(
                         {**extras, "messages": messages, "reasoning_effort": reasoning_effort},
@@ -478,7 +514,7 @@ class LLMProvider(ABC):
                     return retry_response
                 return response
 
-            if attempt > len(delays):
+            if attempt > len(delays) or time.monotonic() - started > RETRY_WINDOW_S:
                 return response
 
             delay = delays[attempt - 1]
@@ -502,6 +538,7 @@ class LLMProvider(ABC):
         tool_choice: str | dict[str, Any] | None = None,
         retry_delays: Sequence[float] | None = None,
         allow_image_fallback: bool = True,
+        allow_history_trim: bool = True,
         **kwargs: Any,
     ) -> LLMResponse:
         """Call chat() with retry on transient provider failures.
@@ -537,6 +574,7 @@ class LLMProvider(ABC):
             tool_choice=tool_choice,
             retry_delays=retry_delays,
             allow_image_fallback=allow_image_fallback,
+            allow_history_trim=allow_history_trim,
             **kwargs,
         )
 
@@ -553,6 +591,7 @@ class LLMProvider(ABC):
         on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
         retry_delays: Sequence[float] | None = None,
         allow_image_fallback: bool = True,
+        allow_history_trim: bool = True,
         **kwargs: Any,
     ) -> LLMResponse:
         """Call chat_stream() with the same transient + Stage-2 image retry
@@ -583,6 +622,7 @@ class LLMProvider(ABC):
             tool_choice=tool_choice,
             retry_delays=retry_delays,
             allow_image_fallback=allow_image_fallback,
+            allow_history_trim=allow_history_trim,
             on_content_delta=on_content_delta,
             on_reasoning_delta=on_reasoning_delta,
             **kwargs,

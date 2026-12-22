@@ -19,7 +19,6 @@ import * as JobsTools from '@deepseek-ai/dsh-tool-jobs';
 import { createWorkspaceJobs } from './workspace_jobs.mjs';
 import { backgroundGuidance } from './background_windows.mjs';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
-import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import ResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { joinContextSections } from '@deepseek-ai/dsh-system-prompt';
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection';
@@ -44,6 +43,7 @@ import { createOperationReceipts } from './operation_receipts.mjs';
 import { createImmutableDeliveries, deliveryKey } from './immutable_deliveries.mjs';
 import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permission_policy.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
+import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
@@ -133,7 +133,8 @@ function answeredSettlement(messages, session, start) {
 }
 // Keep the checkpoint in official history. Only the user-facing projection
 // suppresses an exact replay, including a prefix still arriving over SSE.
-function checkpointPrefixes(summary) {
+function checkpointPrefixes(stored) {
+  const summary = writtenSummary(stored);
   const parts = Array.isArray(summary) ? summary.filter(block => block?.type === 'text').map(block => block.text) : [summary];
   const prefixes = new Set();
   for (const separator of ['', '\n']) {
@@ -384,7 +385,6 @@ export async function createWorkspaceAdapter(ctx, options) {
     signal?.throwIfAborted();
     return offloadOlderDesktopImages(session, sourceEventSeqs) || next();
   });
-  await ctx.plugin(BasicCompaction, { headroomTokens: 1024, maxTokens: 4096, compactionRetries: 0, maxOverflowRetries: 1 });
   const handles = new Map(); const loading = new Map(); const pending = new Map(); const runRoutes = new Map(); const calls = new Map(); const operations = new Map();
   const mutationIds = new WeakMap();
   const surfaces = await installSurfaceTools(ctx, { python: options.python,
@@ -457,16 +457,37 @@ export async function createWorkspaceAdapter(ctx, options) {
     const live = payload.purpose !== 'compaction' && payload.sessionId && runRoutes.has(payload.sessionId)
       ? { id: randomUUID(), run_id: execution?.runs?.at(-1)?.run_id, purpose: payload.purpose ?? 'assistant', text: '', finished: false,
           start_seq: ctx.agents.get(payload.sessionId)?.session.seq ?? 0, started_at: new Date().toISOString() } : null;
+    let delivered = false;
     if (live) liveResponses.set(payload.sessionId, [...(liveResponses.get(payload.sessionId) ?? []).slice(-49), live]);
     try {
       while (true) {
         const item = await run(() => iterator.next());
         if (item.done) break;
+        if (item.value.type === 'text-delta') delivered = true;
         if (live && item.value.type === 'text-delta') live.text += item.value.text;
-        yield item.value;
+        yield keepFinishedAnswer(item.value, delivered);
       }
     } finally { if (live) live.finished = true; if (iterator.return) await run(() => iterator.return()); }
   })());
+  // The route of the turn that is running, or of the saved selection when the
+  // scheduler wakes an agent without a turn.
+  async function activeRoute(sessionId, signal) {
+    let route = runRoutes.get(sessionId);
+    if (!route) {
+      const state = modelStates[sessionId] ?? {};
+      const selection = state.execution_selection ?? state.llm_selection ?? null;
+      const raw = await options.resolveWorkspaceRoute?.(selection, signal);
+      verifyRoute(raw, selection, state.execution_snapshot);
+      route = await configureRoute(raw); runRoutes.set(sessionId, route);
+    }
+    return route;
+  }
+  const outputTokens = route => Math.min(route.maxTokens ?? route.max_output_tokens ?? 8192, route.max_output_tokens ?? 8192);
+  await ctx.plugin(sessionCompaction({
+    routeFor: (agent, signal) => runRoutes.has(agent.id) || modelStates[agent.id]?.execution_snapshot
+      ? activeRoute(agent.id, signal) : null,
+    outputTokens, userText: (agent, event) => userText(agent.id, event),
+  }), { headroomTokens: 1024, maxTokens: 4096, compactionRetries: 0, maxOverflowRetries: 2 });
   const registry = () => ctx.workspaceRegistry;
   const management = await createWorkspaceManagement(options.profile);
   const managementLocks = new Set(); const starting = new Map();
@@ -1064,19 +1085,12 @@ export async function createWorkspaceAdapter(ctx, options) {
     scope.systemPrompt.section({ name: 'deployment:persona-prefix', order: scope.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: PERSONA });
     // Resolve route per accepted request rather than trusting a persisted older model selection.
     scope.on('agent/request', async (payload, next) => {
-      let route = runRoutes.get(agent.id);
-      if (!route) {
-        const state = modelStates[agent.id] ?? {};
-        const selection = state.execution_selection ?? state.llm_selection ?? null;
-        const raw = await options.resolveWorkspaceRoute?.(selection, payload.signal);
-        verifyRoute(raw, selection, state.execution_snapshot);
-        route = await configureRoute(raw); runRoutes.set(agent.id, route);
-      }
+      const route = await activeRoute(agent.id, payload.signal);
       const original = await next();
       const { reasoningEffort: _previousReasoning, ...request } = original;
       return { ...request, provider: route.provider, model: route.model,
         ...(harnessReasoning(route) != null ? { reasoningEffort: harnessReasoning(route) } : {}),
-        maxTokens: Math.min(route.maxTokens ?? route.max_output_tokens ?? 8192, route.max_output_tokens ?? 8192) };
+        maxTokens: outputTokens(route) };
     });
     // Everything in a context is appended to the conversation again whenever
     // one word of it changes, behind the user's message. Rules that stay the
@@ -1222,6 +1236,12 @@ export async function createWorkspaceAdapter(ctx, options) {
     }
     return { ...route, provider };
   }
+  // What was asked, without the runtime data that a turn puts in front of it.
+  function userText(sessionId, event) {
+    const { content } = event.data;
+    const run = modelStates[sessionId]?.runs?.findLast(item => item.start_seq <= event.seq);
+    return textContent(run?.has_runtime_context && content?.length > 1 ? content.slice(1) : content);
+  }
   function normalizeEvent(event, session, sessionId, summary) {
     const run = modelStates[sessionId]?.runs?.findLast(run => run.start_seq <= event.seq);
     const snapshot = run?.resolved_model;
@@ -1231,7 +1251,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     // DeepSteam 2026-10-16 transcript: internal context the harness adds as user
     // messages (runtime-context, working-directory, ...) is not something the user said.
     if (event.type === 'user/message' && data.source?.kind && data.source.kind !== 'user') return null;
-    if (event.type === 'user/message') return { ...base, text: textContent(run?.has_runtime_context && data.content?.length > 1 ? data.content.slice(1) : data.content),
+    if (event.type === 'user/message') return { ...base, text: userText(sessionId, event),
       ...(data.source?.kind ? { source_kind: data.source.kind } : {}) };
     if (event.type === 'assistant/message') {
       const raw = textContent(data.message.content);

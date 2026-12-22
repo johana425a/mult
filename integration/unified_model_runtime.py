@@ -112,20 +112,26 @@ class UnifiedModelRuntime:
     def execution(self, key):
         lease = self.lease(key)
         value = deepcopy(lease.snapshot)
+        limits = {field: value[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in value}
+        host_limits = {}
+        if lease.surface == 'workspace':
+            # The Host compacts the history that DeepTutor planned, so both use
+            # the same size. The snapshot still says when nobody declared one.
+            from deeptutor.services.llm.context_window import resolve_effective_context_window
+            host_limits = {'context_window': resolve_effective_context_window(
+                context_window=value.get('context_window'), model=str(value['model']))}
         return {'execution_id': key, 'selection': dict(lease.selection), 'resolved_model': dict(value),
             'model_snapshot': {'selection': dict(lease.selection), 'resolved_model': dict(value)},
             'provider': {'base_url': 'http://127.0.0.1:8011/api/contest/internal/model/v1',
                 'model': key, 'display_model': value['model'], 'api_key': lease.guard,
-                'provider_type': 'openai', 'binding': 'openai',
-                **{field: value[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in value}},
+                'provider_type': 'openai', 'binding': 'openai', **limits, **host_limits},
             'connection': {'selection': 'native', 'managed': False, 'provider': value['provider'],
                 'provider_label': value['provider_label'], 'model': value['model'], 'route': 'native',
                 'available': True, 'text': {'verified': False},
                 'vision': {'verified': value.get('capabilities', {}).get('vision_verified') is True,
                            'configured': value.get('capabilities', {}).get('vision') is True},
                 'targets': {'learning': 'selected', 'classroom': 'selected'},
-                'resolved_model': dict(value),
-                **{field: value[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in value}}}
+                'resolved_model': dict(value), **limits}}
 
     def authorize(self, body, authorization):
         key = body.get('model')
@@ -222,6 +228,9 @@ class UnifiedModelRuntime:
                     reasoning_effort=config.reasoning_effort, tool_choice=body.get('tool_choice'),
                     on_content_delta=content, on_reasoning_delta=reasoning,
                     allow_image_fallback=False, retry_delays=(),
+                    # The Host summarizes a conversation that is too long. Cutting
+                    # its oldest messages here would lose them without a trace.
+                    allow_history_trim=lease.surface != 'workspace',
                     **{field: body[field] for field in ('response_format', 'stop', 'parallel_tool_calls') if field in body})
             with provider_scope as provider:
                 return await invoke_with_recovery(request,on_content=on_content,on_reasoning=on_reasoning)
