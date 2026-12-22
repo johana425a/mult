@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12350,
+  "file_count": 12352,
   "files": [
     {
       "path": ".gitattributes",
@@ -31,6 +31,12 @@
       "bytes": 21929,
       "sha256": "0c50571ded5fc38acad2ba5d2b30569d896426b234da16cb203601c029520923",
       "git_blob_sha": "6dd295478f9205fc65a76c4fee64745a7204d3ef"
+    },
+    {
+      "path": ".github/ci/installer_artifact.py",
+      "bytes": 3339,
+      "sha256": "0b8ceaaf12ca19a0df1f67dfd80d367712ff133656da42d94fd8f019b4b69a42",
+      "git_blob_sha": "84fa2fa0764e0a485921d4cacb063df795e7feeb"
     },
     {
       "path": ".github/ci/payload_trace.py",
@@ -100,9 +106,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 18926,
-      "sha256": "7da01c5826276a749744eb332b9b82fb918e24708294bb4d91aeb5aa61c53747",
-      "git_blob_sha": "5bc3ffbd19e6ea8a1652b429ae4040c53fddae48"
+      "bytes": 18941,
+      "sha256": "d8b819e3ca3f2f6e916008966185518d2b93d203be12ab41b781b5d6c04fb4db",
+      "git_blob_sha": "965912af51f6d7d6b8554b0440624edfdf74f676"
     },
     {
       "path": ".gitignore",
@@ -784,9 +790,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 7930,
-      "sha256": "28b8ce9ac6ec12a88269c4c5e69fb9437c562fe73e6281ea3c9b32266654e98d",
-      "git_blob_sha": "51e79c8c49e3a6dfac067be2b6d1e970784a037f"
+      "bytes": 8335,
+      "sha256": "e3e8be24deddc6eb6db7bea326c59ace28433afc4062d1b191e92a9311e6babd",
+      "git_blob_sha": "4dc7c0c84ab70a62401e4e5ea3848cd94b791389"
     },
     {
       "path": "docs/review-guide.md",
@@ -844,15 +850,15 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 300510,
-      "sha256": "17472621931d1f29b41249873cdda5cbc3eecd9e29b109b2bb5a16d1d3852941",
-      "git_blob_sha": "b2d813fa9583861677d0f8a42ead79cf2bdd55d8"
+      "bytes": 300867,
+      "sha256": "aa0a6fc65fc051219cafa8f19db5e1062dd7034eebe8faaa961675d3607bf0cb",
+      "git_blob_sha": "6d4ad3303624943c0986f09fd40d68246391530e"
     },
     {
       "path": "installer/INSTALLATION.txt",
-      "bytes": 3387,
-      "sha256": "2f68de32009aef584d9b61b54e2ac7047a80b250009f2c232a5f2790d8d58b86",
-      "git_blob_sha": "a4f97e8b60baf8025b10f938c75dfc31e875cdb5"
+      "bytes": 3373,
+      "sha256": "620dbe88f6711e5d0776c83da255792afb56e896daa367b5330aff6bba8b2279",
+      "git_blob_sha": "c55eab759763352fa532eb654637f1272396a6e9"
     },
     {
       "path": "installer/Install-DeepSteam.ps1",
@@ -874,9 +880,9 @@
     },
     {
       "path": "installer/SetupText.cs",
-      "bytes": 248964,
-      "sha256": "3d439cc82af6e73cf6ca8ed4b965ff413946ebba96655c36831efdc7be5ea884",
-      "git_blob_sha": "ad94f393112258d232bd705647e77ad50820896e"
+      "bytes": 249355,
+      "sha256": "131979784346c7dbc0b13d355a2f2c72874d89e986b947f86e62be57d44084ab",
+      "git_blob_sha": "42fe22ee3dac61047bb0ed7a55499be71ef553bd"
     },
     {
       "path": "installer/Start-DeepSteam.ps1",
@@ -1048,75 +1054,75 @@
     },
     {
       "path": "installer/locales/ar.json",
-      "bytes": 25140,
-      "sha256": "0823c13a51f2e9d4bd955bddb4f8d2c6623e5ea6bc52b2508ea545349411da80",
-      "git_blob_sha": "326457586f5559971880d135e9288db5a2fcbd90"
+      "bytes": 25145,
+      "sha256": "75fc4a5b8c7b5607a14166395382473f2b25fdd78839169be9485a3758b56d20",
+      "git_blob_sha": "deeef867cb1f7b976196f25102fe5ebd91dc4d32"
     },
     {
       "path": "installer/locales/de.json",
-      "bytes": 20857,
-      "sha256": "55b9827f582836da4bf40c9be46edf1c69999ef4e70581f85f9c47f3bf28e301",
-      "git_blob_sha": "8d493a030b7753a02b38d5944b296de6dc3e2095"
+      "bytes": 20891,
+      "sha256": "c9fac15c48ff1dcdd1e6990705d40b2c089c240cb9161a707de509f12da6936c",
+      "git_blob_sha": "d847c53c88ecf8b143612ebc04ef88ec9bb5558a"
     },
     {
       "path": "installer/locales/en.json",
-      "bytes": 17228,
-      "sha256": "1ae334388fb9e05dc8409b7731e2f00ba349403083071a3e316e20df991048f5",
-      "git_blob_sha": "aa8f59127f652833984ea7a418138d56719bd6df"
+      "bytes": 17248,
+      "sha256": "05126a794bab986c64b650813767ff8bc53ea9b9268807f7dc310a84a193ac5f",
+      "git_blob_sha": "d8c1174af6b032f65f58c336a988dd6948d37ef6"
     },
     {
       "path": "installer/locales/es.json",
-      "bytes": 20369,
-      "sha256": "266f29fa41bf4809c7bb7c10b41fa23947f1e15fb26ffc7d1af28ec481db0263",
-      "git_blob_sha": "d0b8ad4dcfcca20457fe4ae4f7a63517e895af39"
+      "bytes": 20398,
+      "sha256": "10a631dbf40c313a1c5aa41e9d6da8ffb24297cb2ea0fda98fa1e8c4c4404c98",
+      "git_blob_sha": "aff5363c0cffb84557b18594da73264da79b6328"
     },
     {
       "path": "installer/locales/fr.json",
-      "bytes": 22020,
-      "sha256": "497a251bfb926d5465e9f0c491e0bf2dc91502524c8b6ea83025c203d35a7960",
-      "git_blob_sha": "deacc2bb349840ddd66a01ec56ebb9c86f39e67f"
+      "bytes": 22054,
+      "sha256": "602adbc332832d274b027618384eeb72312840fc28e11160e0afb2f9fb641167",
+      "git_blob_sha": "a039672818b7c0ec78a09a2a37949ad7f27e60ad"
     },
     {
       "path": "installer/locales/ja.json",
-      "bytes": 24624,
-      "sha256": "677c523c1ce1b1ec44a4ecd72f56b42d5f72920b52f5851c6a0901015244d336",
-      "git_blob_sha": "773aea8ebc55421e7389e5e4616716e6681f7cac"
+      "bytes": 24679,
+      "sha256": "99a1e9e2068e915f65248b5f2ebf2293612f8e2561c5e6b0495a78845ad7cadf",
+      "git_blob_sha": "afa43895ac801b77f2860052b5aebb06475ac638"
     },
     {
       "path": "installer/locales/ko.json",
-      "bytes": 21068,
-      "sha256": "773a403af4f6a91a64c99cdbc594aa6c3059e869e7b8838bb61976796e07f707",
-      "git_blob_sha": "d7bfbdf7f385c82f6141c11f546697423996ab84"
+      "bytes": 21119,
+      "sha256": "11d55ff795fc0eb42b72bb8a908ecdb6783a1802eef1355a627481f98ce5e9ad",
+      "git_blob_sha": "87618bde9dbbd32bce1547a8e3ab83ca5343b29d"
     },
     {
       "path": "installer/locales/pt.json",
-      "bytes": 20026,
-      "sha256": "d56bc21fa9ad8f37b994b8ace4e40215eedb653df87306bd42c8dd11dbda8f54",
-      "git_blob_sha": "d846d6fcc8a12c7b0d6bbac0219ca09d49692fb1"
+      "bytes": 20057,
+      "sha256": "d172f2681381ea67ed24598ea0d045760165fb58a7bb5ad534faf2aebf29a1e6",
+      "git_blob_sha": "0920c3e97309db693c7cb49190ca3d093d46486d"
     },
     {
       "path": "installer/locales/ru.json",
-      "bytes": 28553,
-      "sha256": "207779160ea15636067e6811c83ce2c19cf1075acb123f3b012f0ab6d82921f3",
-      "git_blob_sha": "652e2749f5e8f9f98b4ccb270ea4775fb93bdbf4"
+      "bytes": 28605,
+      "sha256": "c620f779204ae70035e9c2e2b8396a203b4fce7ee5f95a72d31717f262afb74f",
+      "git_blob_sha": "5c44ad4883b90df50f59ec6bf3469216268227ac"
     },
     {
       "path": "installer/locales/vi.json",
-      "bytes": 22572,
-      "sha256": "d07f2e8530615d8991078c58d22dffaf3bee968681c08dc4250edc2bed1c3005",
-      "git_blob_sha": "e756796e458ad182f97fe7ffc2719b70a06e9f01"
+      "bytes": 22596,
+      "sha256": "13ef129088083f76cd8c666d549a6e57c17fd587a63a5aa51b360360f3df9c4d",
+      "git_blob_sha": "8e0369f2ee74752a893a69fe06ce20b54ac4d6a4"
     },
     {
       "path": "installer/locales/zh-TW.json",
-      "bytes": 17018,
-      "sha256": "939bd6dac3b4974ba102e54b7a08fc8ddb4d927618b9484e1a85f1ce758a00dc",
-      "git_blob_sha": "bdd07ccfa196bc78f61febba6daf68ff1ffdf4da"
+      "bytes": 17037,
+      "sha256": "d633d18ba0f44a8ca925650f76d29546ed012f858284d3639031af50b7be024c",
+      "git_blob_sha": "57349c072a609d2a6bce063eb860641e4044180d"
     },
     {
       "path": "installer/locales/zh.json",
-      "bytes": 15835,
-      "sha256": "d94b37dd4093eaa4b4dfa6783da236ebeefeb18b4f821dc62a4d3fd3e34439f5",
-      "git_blob_sha": "aef6af3dcae9f469bb49bf3dfe432d34b77b65a5"
+      "bytes": 15872,
+      "sha256": "6bfdf4e026dd4ba0febc800d506c29a162e3c00b6959fbdb41a47b2ee8b1cfe7",
+      "git_blob_sha": "03c105b2b40ace136388a432ca64eaa88c25e606"
     },
     {
       "path": "installer/mineru-runtime-lock.txt",
@@ -6898,9 +6904,9 @@
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
-      "bytes": 5546,
-      "sha256": "c02ba255de4f0a8c68b4643ef8f3cdfd50afe699e5f70fc1ac052fa06c0ab255",
-      "git_blob_sha": "6a41fa72065242238c5e679bd7092f2bd94a3a41"
+      "bytes": 5942,
+      "sha256": "80cb5b5a1cb63ac6083cea378a9ec489ad4f87ef1cba95d526228b06d72dc558",
+      "git_blob_sha": "d962bb283f86fb467fd7ab989c76c59bd9283bef"
     },
     {
       "path": "tests/release/InstallerFinalizationTests.cs",
@@ -7059,10 +7065,16 @@
       "git_blob_sha": "7979476f5b735af56422732577d68f6a78fcbc52"
     },
     {
+      "path": "tests/release/test_installer_artifact.py",
+      "bytes": 3105,
+      "sha256": "bcd559d52006263ff359be922dc402f07e08916a22d6d945401a43b5b353e860",
+      "git_blob_sha": "76b113f462969513aa4d9a5f7c010b7352d312a3"
+    },
+    {
       "path": "tests/release/test_installer_extract.py",
-      "bytes": 4601,
-      "sha256": "782d4701594820c4df6f15f0859475da52e5f5be6a8d9183df64922d51440611",
-      "git_blob_sha": "3c00f0c7b326356c98dffce7c3894deff342e497"
+      "bytes": 5047,
+      "sha256": "1b4bf1311d844267153caa77986f288dfe5e8482bd0506a8d71d3b4f2c493534",
+      "git_blob_sha": "1a23dd1ed006e6e26139f2fd9af5e74c4e038ce9"
     },
     {
       "path": "tests/release/test_installer_finalization.py",

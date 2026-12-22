@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "L’installation automatique n’utilise qu’un dossier vide. Le contenu existant n’est jamais écrasé.",
   "err.scriptExitCode": "{0} s’est terminé avec le code {1}.",
   "err.packageIncomplete": "Le programme d’installation est incomplet. Téléchargez à nouveau le programme d’installation complet.",
-  "err.payloadMissingCompanion": "Les données intégrées du programme d’installation sont introuvables. Placez l’EXE et son fichier payload.dat dans le même dossier.",
+  "err.payloadMissingCompanion": "Le programme d’installation est incomplet. Téléchargez-le à nouveau. S’il est accompagné d’un fichier payload.dat, placez les deux fichiers dans le même dossier.",
   "err.payloadFileIncomplete": "Le fichier de données (payload.dat) est incomplet.",
   "err.payloadMissing": "Les données intégrées du programme d’installation sont introuvables. Téléchargez à nouveau le programme d’installation complet.",
   "err.payloadLocation": "Les données du programme d’installation sont mal placées ou n’ont pas la bonne taille. Téléchargez à nouveau le programme d’installation complet.",

@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "自动安装只接受空目录，不会覆盖已有内容。",
   "err.scriptExitCode": "{0} 退出码 {1}",
   "err.packageIncomplete": "安装包不完整，请重新获取完整安装文件。",
-  "err.payloadMissingCompanion": "安装包缺少内置资料，请将 EXE 与配套 payload.dat 放在同一文件夹。",
+  "err.payloadMissingCompanion": "安装包不完整，请重新下载。如果它另带一个 payload.dat 文件，请把两个文件放在同一文件夹。",
   "err.payloadFileIncomplete": "配套载荷文件不完整。",
   "err.payloadMissing": "安装包缺少内置资料，请重新获取完整安装文件。",
   "err.payloadLocation": "安装包载荷位置或长度不正确，请重新获取完整安装文件。",

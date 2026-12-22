@@ -61,11 +61,13 @@ class InstallerExtractTests(unittest.TestCase):
             raise AssertionError(compiled.stdout.decode('utf-8', 'replace'))
         return output
 
-    def unpack(self, mode: str, **options) -> None:
+    def unpack(self, mode: str, *, keep: int | None = None, expected: str = '', **options) -> None:
         work = self.work / mode
         work.mkdir()
         package, source = build_package(work, **options)
-        result = subprocess.run([str(self.harness), mode, str(package), str(work / 'app'), str(source)],
+        if keep is not None:
+            package.write_bytes(package.read_bytes()[:keep])
+        result = subprocess.run([str(self.harness), mode, str(package), str(work / 'app'), expected or str(source)],
                                 capture_output=True, timeout=120)
         output = (result.stdout + result.stderr).decode('utf-8', 'replace')
         self.assertEqual(result.returncode, 0, output)
@@ -82,6 +84,12 @@ class InstallerExtractTests(unittest.TestCase):
 
     def test_cancelling_leaves_no_unfinished_file(self):
         self.unpack('cancel')
+
+    def test_a_download_that_broke_off_is_called_incomplete(self):
+        self.unpack('cut', keep=5 * 1024 * 1024, expected='err.packageIncomplete')
+
+    def test_a_program_without_its_payload_says_so(self):
+        self.unpack('cut-program', keep=4096, expected='err.payloadMissingCompanion')
 
     def test_the_small_copy_in_the_package_unpacks(self):
         self.unpack('copy', bootstrap=self.program)
