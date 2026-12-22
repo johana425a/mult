@@ -73,6 +73,48 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("learning", "A"), await dispatch(mastery_path_id="A"))
         self.assertEqual(("chat", None), await dispatch(mastery_mode=False))
 
+    async def test_left_course_chat_never_loads_the_remembered_course(self):
+        """After the learner leaves a course, the session still names it; the
+        chat turn must stay a chat turn (no lesson policy, no held prose)."""
+        from deeptutor.core.context import UnifiedContext, WorkspaceRuntimeContext
+        from deeptutor.learning import storage
+        from deeptutor.runtime.stream_bus import StreamBus
+        from integration import harness_turn as turn
+
+        pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None)
+        pipeline._prepare_deferred_tools = pipeline._prepare_kb_manifests = AsyncMock()
+        pipeline._active_loop_capabilities.return_value = ()
+        pipeline._build_loop_messages.return_value = [{"role": "system", "content": "Tutor"},
+                                                      {"role": "user", "content": "Explain"}]
+        pipeline._capability_finish_instruction.return_value = ""
+        pipeline._capability_final_text_override.return_value = None
+        pipeline._capability_settle_finish = AsyncMock(return_value=False)
+        stream = StreamBus()
+        self.addAsyncCleanup(stream.close)
+        self.enterContext(patch.object(turn, "execution_available", return_value=True))
+        self.enterContext(patch.object(turn, "_surface_catalog", return_value=({}, {}, [])))
+        self.enterContext(patch("integration.execution_workspace_binding.owner_workspace_binding", return_value={}))
+        self.enterContext(patch("deeptutor.services.model_selection.runtime.resolved_model_snapshot", return_value={}))
+        self.enterContext(patch.object(storage, "LearningStore",
+                                       side_effect=AssertionError("the left course was loaded")))
+
+        async def execute(**kwargs):
+            await kwargs["on_live"]({"id": "a", "text": "Plain answer."})
+            return {"id": "fixture", "status": "completed", "result": "Plain answer."}
+
+        execute = self.enterContext(patch("integration.harness_execution.ExecutionClient.execute",
+                                          side_effect=execute))
+        ctx = UnifiedContext(session_id="s", user_message="Explain", active_capability="chat",
+            metadata={"mastery_mode": False, "mastery_path_id": "A",
+                      "_resolved_llm_selection": {"profile_id": "p", "model_id": "m"}})
+        ctx.runtime.workspace = WorkspaceRuntimeContext(workspace_id="ws", output_dir=str(Path.cwd()))
+        outcome = await turn.run_pipeline(pipeline, ctx, stream)
+        self.assertIs(False, ctx.metadata["mastery_mode"])
+        self.assertIsNone(ctx.metadata.get("mastery_policy"))
+        self.assertEqual("chat", execute.await_args.kwargs["surface"])
+        self.assertEqual("Plain answer.", outcome.final_text)
+        self.assertEqual("Plain answer.", "".join(e.content for e in stream._history if e.type == "content"))
+
     async def test_regeneration_cuts_old_topic_and_sibling_but_keeps_current_answers(self):
         from deeptutor.services.session.model_history import replay_history
         from deeptutor.services.session.source_inventory import collect_prior_image_attachments
