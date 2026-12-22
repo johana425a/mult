@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import {
   memo,
   useCallback,
@@ -43,6 +44,7 @@ import {
 } from "@/lib/doc-attachments";
 import { useTranslation } from "react-i18next";
 import { releaseFeatureAvailable } from "@/lib/competition-profile";
+import { optionalPart } from "@/lib/optional-part";
 
 import { CoursePill } from "@/components/chat/home/CoursePill";
 import { WorkspacePill } from "@/components/workspaces/WorkspacePill";
@@ -69,7 +71,6 @@ import ComposerResources, {
 } from "./ComposerResources";
 import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
-import { AccessLevelControl } from "@/components/education/AccessLevelControl";
 import styles from "./ChatComposer.module.css";
 import PersonaSelector from "./PersonaSelector";
 import ResourceSelector from "./ResourceSelector";
@@ -114,6 +115,18 @@ interface PendingAttachment {
 interface KnowledgeBase {
   name: string;
 }
+
+// Shows nothing until the Host has confirmed the saved level, so it may arrive
+// after the box. With it come the job monitor and the dialogs (ADR 0023).
+const AccessLevelControl = dynamic(
+  () =>
+    optionalPart(() =>
+      import("@/components/education/AccessLevelControl").then(
+        (module) => module.AccessLevelControl,
+      ),
+    ),
+  { ssr: false, loading: () => null },
+);
 
 /** One row in the capability picker — shared by the built-in list and the
  *  "More" flyout so both render identically. */

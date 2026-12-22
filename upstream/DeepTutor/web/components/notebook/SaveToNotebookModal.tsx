@@ -18,27 +18,12 @@ import { apiFetch, apiUrl } from "@/lib/api";
 import {
   createNotebook,
   listNotebooks,
+  type NotebookSavePayload,
   type NotebookSummary as RealNotebookSummary,
 } from "@/lib/notebook-api";
 import { roleName } from "@/lib/transcript-roles";
 
-type RecordType =
-  | "solve"
-  | "question"
-  | "research"
-  | "chat"
-  | "co_writer"
-  | "tutorbot"
-  | "reading";
-
-export interface NotebookSavePayload {
-  recordType: RecordType;
-  title: string;
-  userQuery: string;
-  output: string;
-  metadata?: Record<string, unknown>;
-  kbName?: string | null;
-}
+export type { NotebookSavePayload };
 
 export interface NotebookSaveMessage {
   role: "user" | "assistant" | "system";

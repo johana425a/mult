@@ -1,5 +1,5 @@
-import type { NotebookSavePayload } from "@/components/notebook/SaveToNotebookModal";
 import type { LearningCapture } from "@/lib/book-types";
+import type { NotebookSavePayload } from "@/lib/notebook-api";
 
 /** A highlight of a book chapter as a notebook record that says where it is from. */
 export function learningCaptureNote(

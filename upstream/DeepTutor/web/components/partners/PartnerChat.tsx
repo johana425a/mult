@@ -38,8 +38,8 @@ import {
   InlineFileCard,
   InlineFileCardProvider,
   mergeGeneratedFiles,
-  unlinkedGeneratedFiles,
 } from "@/components/common/InlineFileCard";
+import { unlinkedGeneratedFiles } from "@/components/common/unlinked-files";
 import {
   isRetractionMarker,
   recomputeAnswerContent,

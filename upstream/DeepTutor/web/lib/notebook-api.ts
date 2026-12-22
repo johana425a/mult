@@ -20,6 +20,16 @@ export type NotebookRecordType =
   | "tutorbot"
   | "video_learning";
 
+/** What the save dialog is asked to keep. */
+export interface NotebookSavePayload {
+  recordType: Exclude<NotebookRecordType, "video_learning">;
+  title: string;
+  userQuery: string;
+  output: string;
+  metadata?: Record<string, unknown>;
+  kbName?: string | null;
+}
+
 export interface NotebookSummary {
   id: string;
   name: string;
