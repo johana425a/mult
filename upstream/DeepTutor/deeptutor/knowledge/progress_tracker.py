@@ -78,6 +78,7 @@ class ProgressTracker:
         self.progress_file = self.kb_dir / ".progress.json"
         self._callbacks: list = []  # Support multiple callbacks
         self.task_id: str | None = None  # Task ID (for log identification)
+        self._last: dict[str, int] = {"current": 0, "total": 0}
 
     def set_callback(self, callback: Callable[[dict], None]):
         """Set progress callback function (can be called multiple times to add multiple callbacks)"""
@@ -111,6 +112,37 @@ class ProgressTracker:
             except Exception as e:
                 _logger_instance().debug("Progress callback error: %s", e)
 
+    def notice(self, message_key: str, **params: object) -> None:
+        """Say what a running task waits for, without moving its progress bar."""
+        self.update(
+            ProgressStage.PROCESSING_DOCUMENTS,
+            message_key=message_key,
+            message_params=params,
+            **self._last,
+        )
+
+    def fail(self, exc: BaseException, **fields) -> BaseException:
+        """Report a failed task in the learner's words; returns that version."""
+        from deeptutor.knowledge.failures import explain
+
+        failure = explain(exc)
+        retryable = getattr(failure, "retryable", None)
+        try:
+            self.update(
+                ProgressStage.ERROR,
+                message_key=str(failure),
+                error=str(failure),
+                error_code=getattr(failure, "code", None),
+                retryable=retryable if isinstance(retryable, bool) else None,
+                **fields,
+            )
+        except Exception:
+            # A full disk stops this record too; the task itself still fails.
+            _logger.warning(
+                "Could not write the error progress of %s", self.kb_name, exc_info=True
+            )
+        return failure
+
     def _save_progress(self, progress: dict):
         """Save progress to kb_config.json and local .progress.json file"""
         # Save to kb_config.json (centralized config)
@@ -126,7 +158,7 @@ class ProgressTracker:
             if stage == "completed":
                 status = "ready"
             elif stage == "error":
-                status = "error"
+                status = "ready" if progress.get("kb_usable") else "error"
             elif stage in [
                 "initializing",
                 "processing_documents",
@@ -189,8 +221,13 @@ class ProgressTracker:
         message_key: str | None = None,
         message_params: dict[str, object] | None = None,
         publication_version: str | None = None,
+        kb_usable: bool = False,
     ):
         """Update progress.
+
+        ``kb_usable`` marks a failed task that left the knowledge base as it
+        was, such as an upload of one damaged file. Its status then stays
+        "ready"; as "error" the knowledge base would refuse the next upload.
 
         Pass ``message_key`` (an English ``{{name}}`` template) plus
         ``message_params`` instead of a pre-formatted ``message`` so the web log
@@ -198,6 +235,7 @@ class ProgressTracker:
         template for every consumer that has no i18n of its own.
         """
         params = message_params or {}
+        self._last = {"current": current, "total": total}
         if message_key and not message:
             message = render_message_template(message_key, params)
         progress: dict[str, object] = {
@@ -229,6 +267,8 @@ class ProgressTracker:
         if retryable is not None:
             progress["retryable"] = retryable
 
+        if kb_usable:
+            progress["kb_usable"] = True
         if publication_version is not None:
             progress["publication_version"] = publication_version
         persisted_progress = progress

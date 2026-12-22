@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
+
+from deeptutor.services.embedding.failures import explain_embedding_failure
+
+
+class IndexingStallError(RuntimeError):
+    """Raised when an indexing operation makes no progress for too long."""
 
 
 def _invalid_index_reason(message: str) -> str:
@@ -67,10 +74,46 @@ def search_error_result(query: str, exc: Exception) -> Dict[str, Any]:
             ),
         }
 
+    # Without a type this read as a finished search, and an answer could then
+    # claim to rest on the knowledge base although nothing had been searched.
+    failure = explain_embedding_failure(exc)
     return {
         "query": query,
-        "answer": f"Search failed: {message}",
+        "answer": "The knowledge base could not be searched. "
+        + (failure.message if failure else "Its index could not be read.")
+        + " Tell the learner that nothing was looked up.",
         "content": "",
         "provider": "llamaindex",
         "error": message,
+        "error_type": failure.code if failure else "retrieval_failed",
+        "log_message": message,
+    }
+
+
+def no_index_result(query: str, kb_dir: Path, status: str) -> Dict[str, Any]:
+    """Say why a knowledge base has nothing to search yet."""
+    raw = Path(kb_dir) / "raw"
+    if status in {"initializing", "processing"}:
+        reason, error_type = (
+            "This knowledge base is still being prepared. It can be searched once that has finished.",
+            "knowledge_base_not_ready",
+        )
+    elif not raw.is_dir() or not any(path.is_file() for path in raw.rglob("*")):
+        reason, error_type = (
+            "This knowledge base has no files yet. Files are added on its own page.",
+            "knowledge_base_empty",
+        )
+    else:
+        reason, error_type = (
+            "The files of this knowledge base are not prepared for searching with its selected "
+            "embedding model. Its page offers to try again or to re-index it.",
+            "knowledge_base_not_indexed",
+        )
+    return {
+        "query": query,
+        "answer": f"{reason} Tell the learner that nothing was looked up.",
+        "content": "",
+        "provider": "llamaindex",
+        "error_type": error_type,
+        "needs_reindex": error_type == "knowledge_base_not_indexed",
     }

@@ -231,9 +231,14 @@ async def _ground_knowledge_base_source(
         return grounded
     inventory = await _knowledge_base_inventory(grounded.source_id)
     try:
-        from deeptutor.tools.rag_tool import rag_search
+        from deeptutor.tools.rag_tool import KnowledgeBaseUnavailable, retrieve_material
 
-        result = await rag_search(query, grounded.source_id, top_k=4)
+        try:
+            result = await retrieve_material(query, grounded.source_id, top_k=4)
+        except KnowledgeBaseUnavailable:
+            if not inventory[0]:
+                raise
+            result = {}  # The names of its files still say what the route can cover.
         context = _retrieved_context(result if isinstance(result, dict) else {})
         if not context and not inventory[0]:
             raise ValueError("knowledge base returned no retrievable context")

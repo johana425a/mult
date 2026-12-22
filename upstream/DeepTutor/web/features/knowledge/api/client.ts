@@ -226,6 +226,8 @@ export interface KnowledgeBaseFile {
   size?: number;
   modified?: number;
   mime_type?: string | null;
+  /** Why no search can reach this file; absent for a file in the index. */
+  unread?: "no_text" | "unsupported" | "unreadable" | "not_added";
 }
 
 const IMAGE_UPLOAD_EXTENSIONS = [

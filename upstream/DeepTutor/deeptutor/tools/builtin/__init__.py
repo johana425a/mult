@@ -176,14 +176,12 @@ class RAGTool(_PromptHintsMixin, BaseTool):
         if any(
             kwargs.get(key) is not None and kwargs.get(key) != "" for key in exact_keys
         ) or figure_labels(query):
-            from deeptutor.multi_user.knowledge_access import resolve_for_rag
             from deeptutor.services.rag.kb_paths import resolve_kb_dir
+            from deeptutor.tools.rag_tool import missing_knowledge_base, selected_knowledge_base
 
-            resource = resolve_for_rag(kb_name)
+            resource = selected_knowledge_base(kb_name)
             if resource is None:
-                return ToolResult(
-                    content=f"Knowledge base '{kb_name}' is not accessible.", success=False
-                )
+                return ToolResult(content=missing_knowledge_base(kb_name), success=False)
             try:
                 evidence = await asyncio.to_thread(
                     retrieve_visual,
@@ -230,6 +228,8 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                 f"No matching content was found in knowledge base '{kb_name}'. "
                 "The search completed successfully."
             )
+        if result.get("note"):
+            content = f"{content}\n\n[{result['note']}]"
         visual_sources = [
             source
             for source in (result.get("sources") or [])

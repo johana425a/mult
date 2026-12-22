@@ -439,16 +439,16 @@ class SourceExplorer(BaseAgent):
             return pageindex_chunks
 
         try:
-            from deeptutor.tools.rag_tool import rag_search
+            from deeptutor.tools.rag_tool import retrieve_material
         except Exception as exc:  # pragma: no cover - import guard
             logger.warning(f"rag_tool unavailable: {exc}")
             return pageindex_chunks
 
         async def _one_query(kb: str, query: str) -> list[SourceChunk]:
             try:
-                result = await rag_search(query=query, kb_name=kb)
+                result = await retrieve_material(query=query, kb_name=kb)
             except Exception as exc:
-                logger.debug(f"rag_search({kb}, {query!r}) failed: {exc}")
+                logger.warning(f"rag_search({kb}, {query!r}) failed: {exc}")
                 return []
             if not isinstance(result, dict):
                 return []

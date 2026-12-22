@@ -425,6 +425,12 @@ export const resolveKnowledgeIndexFailure = (
     "graphrag_embedding_endpoint_failed",
     "graphrag_embedding_incompatible",
     "graphrag_embedding_provider_unsupported",
+    "embedding_not_set",
+    "embedding_key_rejected",
+    "embedding_quota",
+    "embedding_model_unavailable",
+    "embedding_unusable",
+    "embedding_input_too_long",
   ]);
   const completionConfigurationCodes = new Set([
     "graphrag_model_incompatible",
@@ -449,6 +455,14 @@ export const resolveKnowledgeIndexFailure = (
         : undefined,
   };
 };
+
+/** Why a file of the list is not in the index, as an interface sentence. */
+export const UNREAD_REASONS = {
+  no_text: "No readable text, so it cannot be searched",
+  unsupported: "This file type cannot be read, so it cannot be searched",
+  unreadable: "Could not be read, so it cannot be searched. It may be damaged or protected.",
+  not_added: "Not searchable yet, because the last run did not finish",
+} as const;
 
 export const taskFailureMessage = (payload: {
   detail?: string;
