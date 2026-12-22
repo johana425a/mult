@@ -7408,9 +7408,9 @@
     },
     {
       "path": "tests/test_management_mastery.py",
-      "bytes": 16448,
-      "sha256": "fa835a3b7437b331d1b74e521f298ac2c9550b2fa19846ab245c7ea8461ac1c3",
-      "git_blob_sha": "847ce0a4ea6c1eadbe2b93a9454ea5d5fad3d76a"
+      "bytes": 16625,
+      "sha256": "c111e09d0c42a16841250048a6ef156019fe39dd55386637d744c5e4613aefe8",
+      "git_blob_sha": "118a41f91bfde9eb27aed77b64b122e12718fa9d"
     },
     {
       "path": "tests/test_management_turn_access.py",
