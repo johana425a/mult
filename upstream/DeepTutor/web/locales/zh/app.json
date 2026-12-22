@@ -5911,5 +5911,11 @@
   "Some pictures of this file are not shown here.": "这个文件里有些图片没有显示在这里。",
   "None of these files can be added.": "这些文件都无法添加。",
   "Press the button again to go on without the files that cannot be read.": "再按一次按钮，就会跳过读不了的文件，添加其余的。",
-  "Press the button again to retry.": "再按一次按钮重试。"
+  "Press the button again to retry.": "再按一次按钮重试。",
+  "This passage comes from an earlier version of the material and is no longer in it.": "这段内容来自材料的旧版本，现在的材料里已经找不到了。",
+  "This page has no text to work with. It may be a picture or a scan.": "这一页没有可用的文字，可能是图片或扫描件。",
+  "This is still working on your last request. Wait for it to finish.": "上一次的操作还没有完成，请等它结束。",
+  "The model took too long to answer. Please try again.": "模型太久没有回答，请再试一次。",
+  "The model did not answer. Check it in Settings, or try again in a moment.": "模型没有回答。请在设置里检查模型，或稍后再试。",
+  "The model's reply could not be used here. Please try again.": "模型这次的回复用不了，请再试一次。"
 }

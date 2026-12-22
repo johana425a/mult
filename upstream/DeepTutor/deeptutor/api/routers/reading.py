@@ -1332,6 +1332,22 @@ async def get_revision_unit(material_id: str, revision: int, locator: int) -> Un
         raise _http_error(exc) from exc
 
 
+@router.get("/materials/{material_id}/revisions/{revision}/units/{locator}/current")
+async def find_revision_unit(material_id: str, revision: int, locator: int) -> dict[str, int]:
+    """Where the unit an old citation names is in the material as it is now."""
+    from deeptutor.reading.moved_units import current_locator
+
+    store = _store()
+    try:
+        assert_learning_material(material_id)
+        found = await asyncio.to_thread(current_locator, store, material_id, revision, locator)
+        if found is None:
+            raise MaterialNotFound(f"unit {locator} of revision {revision} has no counterpart")
+        return {"locator": found}
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
 @router.get("/materials/{material_id}/raw")
 async def get_raw(material_id: str) -> FileResponse:
     """The original bytes, for the faithful viewer. Serves Range requests."""

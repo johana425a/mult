@@ -5911,5 +5911,11 @@
   "Some pictures of this file are not shown here.": "Some pictures of this file are not shown here.",
   "None of these files can be added.": "None of these files can be added.",
   "Press the button again to go on without the files that cannot be read.": "Press the button again to go on without the files that cannot be read.",
-  "Press the button again to retry.": "Press the button again to retry."
+  "Press the button again to retry.": "Press the button again to retry.",
+  "This passage comes from an earlier version of the material and is no longer in it.": "This passage comes from an earlier version of the material and is no longer in it.",
+  "This page has no text to work with. It may be a picture or a scan.": "This page has no text to work with. It may be a picture or a scan.",
+  "This is still working on your last request. Wait for it to finish.": "This is still working on your last request. Wait for it to finish.",
+  "The model took too long to answer. Please try again.": "The model took too long to answer. Please try again.",
+  "The model did not answer. Check it in Settings, or try again in a moment.": "The model did not answer. Check it in Settings, or try again in a moment.",
+  "The model's reply could not be used here. Please try again.": "The model's reply could not be used here. Please try again."
 }

@@ -26,8 +26,10 @@ from deeptutor.reading.models import (
     TextPositionSelector,
     TextQuoteSelector,
 )
+from deeptutor.reading.moved_units import current_locator
 from deeptutor.reading.office_layout import READING_NOTES
 from deeptutor.reading.service import render_outline
+from deeptutor.reading.source_revision import resolve_media_revision
 from deeptutor.reading.store import ReadingStore
 from integration import shared_document_extraction as shared
 
@@ -333,6 +335,19 @@ class MaterialImportedByAnEarlierVersion(ReadingFiles):
         self.assertEqual(len(self.store.annotations("c0c0c0c0c0c0c0c0")), 1)
         self.assertEqual(self.store.manifest(self.material).filename, self.source.name)
 
+    def test_an_old_citation_and_an_old_question_find_the_passage(self):
+        old = next(locator for locator in range(1, 20)
+                   if "第2节第3段" in self.store.unit_text(self.material, locator))
+        self.assertTrue(upgrade_layout(self.store, self.material))
+        found = current_locator(self.store, self.material, 1, old)
+        self.assertIn("第2节第3段", self.store.unit_text(self.material, found))
+        # Regenerating an answer about the document as it was must not be refused.
+        revision, viewport, record = resolve_media_revision(
+            self.store, self.material, 1, {"locator": old, "selection": "底物浓度"}, replay=True)
+        self.assertEqual((revision, viewport["locator"]), (2, found))
+        self.assertEqual(viewport["selection"], "底物浓度")
+        self.assertEqual(record["reason"], "new_layout")
+
     def test_it_happens_once_and_only_with_the_original_at_hand(self):
         kept = self.original.read_bytes()
         self.original.unlink()
@@ -342,6 +357,21 @@ class MaterialImportedByAnEarlierVersion(ReadingFiles):
         self.assertTrue(upgrade_layout(self.store, self.material))
         self.assertFalse(upgrade_layout(self.store, self.material))
         self.assertEqual([row.revision for row in self.store.revisions(self.material)], [1])
+
+
+class ACitationIntoAPageThatWasFetchedAgain(ReadingFiles):
+    def test_it_follows_the_words_or_says_they_are_gone(self):
+        store = ReadingStore(self.root / "store")
+        page = dict(
+            material_id="ab" * 8, filename="page.md", title="页", source_url="https://example.org/a",
+            unit="section", extractor="web", content_format="web_markdown",
+        )
+        gone, kept = "这一段后来被作者整段删掉了。", "米氏方程描述速度与底物浓度的关系。"
+        material = store.ingest_units(units=("# 旧\n\n" + gone, kept), **page).material_id
+        store.ingest_units(units=("新的导言，比以前长一些。", "过渡。", kept), **page)
+        self.assertEqual(store.manifest(material).revision, 2)
+        self.assertEqual(current_locator(store, material, 1, 2), 3)
+        self.assertIsNone(current_locator(store, material, 1, 1))
 
 
 if __name__ == "__main__":

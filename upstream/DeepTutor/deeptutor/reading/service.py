@@ -33,6 +33,11 @@ MAX_LOCATORS_PER_READ = 24
 MAX_OUTLINE_ROWS = 120
 
 _RANGE = re.compile(r"^\s*(\d+)\s*(?:[-–—:]\s*(\d+))?\s*$")
+# "第2节", "p. 12" and "[p.3]" name a unit as plainly as the bare number does.
+_UNIT_WORDS = re.compile(
+    r"第|[页頁节節章张張段]|\b(?:pages?|sections?|slides?|chapters?|segments?|pp?)\b\.?|[\[\]]",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +89,7 @@ def parse_locators(spec: str | int | Sequence[int], unit_count: int) -> list[int
     if isinstance(spec, int):
         raw = [spec]
     elif isinstance(spec, str):
-        for chunk in spec.replace("\uff0c", ",").split(","):
+        for chunk in re.sub(r"[\uff0c\u3001]", ",", _UNIT_WORDS.sub("", spec)).split(","):
             if not chunk.strip():
                 continue
             match = _RANGE.match(chunk)

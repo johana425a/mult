@@ -1,5 +1,5 @@
 import { apiFetch, apiUrl } from "@/lib/api";
-import { readingImportError } from "@/lib/reading-notes";
+import { readingActionError, readingImportError } from "@/lib/reading-notes";
 
 // ── Immersive reading (materials under data/user/workspace/reading) ──
 //
@@ -220,7 +220,7 @@ async function unwrap<T>(response: Response): Promise<T> {
   let refused: Error | null = null;
   try {
     const body = (await response.json()) as { detail?: unknown };
-    refused = readingImportError(body?.detail);
+    refused = readingImportError(body?.detail) ?? readingActionError(body?.detail);
     if (typeof body?.detail === "string" && body.detail) detail = body.detail;
     else if (
       typeof body?.detail === "object" &&
@@ -266,6 +266,22 @@ export async function uploadMaterial(
 /** A background read the caller can cancel (see ReadingProvider refresh). */
 export interface ReadingReadOptions {
   signal?: AbortSignal;
+}
+
+/** Where the unit an old citation names is in the material as it is now. */
+export async function findCurrentLocator(
+  materialId: string,
+  revision: number,
+  locator: number,
+): Promise<number> {
+  const found = await unwrap<{ locator: number }>(
+    await apiFetch(
+      apiUrl(
+        `${BASE}/materials/${materialId}/revisions/${revision}/units/${locator}/current`,
+      ),
+    ),
+  );
+  return found.locator;
 }
 
 export async function getMaterial(

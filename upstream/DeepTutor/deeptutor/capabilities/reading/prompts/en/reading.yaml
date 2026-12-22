@@ -66,6 +66,13 @@ material_missing: |
   removed. Tell them, and ask them to open it again rather than guessing at its
   contents.
 
+page_header: |
+  ### Text of what the user is looking at ({unit} {locator})
+  (This is the real source text: answer from it and cite [p.{locator}] directly; there is no need to read this one again with `read_material`.)
+
+page_cut: |
+  (The text has {total} characters and only a part is above; read {locator} with `read_material` for the rest.)
+
 locate_header: |
   ### Where the user's question appears in the document
   (Automatic search of the open document — verify by reading before you cite.)

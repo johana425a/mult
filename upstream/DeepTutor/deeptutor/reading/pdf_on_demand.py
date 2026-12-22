@@ -45,6 +45,16 @@ def search_text_rows(store, material_id: str):
             yield locator, text
 
 
+def page_text_layer(store, material_id: str, locator: int) -> str:
+    """The words of one page at once: extracted before, or as typed in the PDF."""
+    cached = store._unit_file(store._dir(material_id), locator)
+    if cached.is_file():
+        return cached.read_text('utf-8')
+    import pymupdf
+    with pymupdf.open(store.raw_path(material_id)) as document:
+        return document[locator - 1].get_text('text') if 1 <= locator <= document.page_count else ''
+
+
 def browser_pdf(store, material_id: str) -> Path:
     """Build a structurally normalized view without changing original bytes.
 

@@ -2,7 +2,12 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddMaterialsDialog } from "@/components/reading/library/AddMaterialsDialog";
-import { ReadingImportError, readingImportError, readingViewNotes } from "@/lib/reading-notes";
+import {
+  ReadingImportError,
+  readingActionError,
+  readingImportError,
+  readingViewNotes,
+} from "@/lib/reading-notes";
 
 const mock = vi.hoisted(() => ({ upload: vi.fn(), create: vi.fn() }));
 
@@ -97,6 +102,13 @@ describe("codes from the server", () => {
     expect(readingImportError({ code: "reading_import_failed", reason: "toString" })).toBeNull();
     expect(readingImportError({ code: "reading_storage_busy", message: "x" })).toBeNull();
     expect(readingImportError("text")).toBeNull();
+  });
+
+  it("says why an action on a page stopped", () => {
+    expect(readingActionError({ code: "reading_page_without_text" })?.message).toMatch(/no text/);
+    expect(readingActionError({ code: "reading_action_model", reason: "401" })?.message).not.toMatch(/401/);
+    expect(readingActionError({ code: "valueOf" })).toBeNull();
+    expect(readingActionError("text")).toBeNull();
   });
 
   it("skips notes it does not know", () => {

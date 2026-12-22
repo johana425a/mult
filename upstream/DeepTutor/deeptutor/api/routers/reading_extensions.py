@@ -18,11 +18,15 @@ from deeptutor.multi_user.learning_access import (
     assert_learning_material,
 )
 from deeptutor.reading import ReadingStore
+from deeptutor.reading._grounding import grounding_context
 from deeptutor.reading.extensions import (
+    MAX_VISIBLE_TEXT_CHARS,
     ReadingContext,
     ReadingExtensionResult,
     get_reading_extension_registry,
 )
+from deeptutor.reading.model_replies import letters
+from deeptutor.reading.page_words import spoken_text, without_pictures
 from deeptutor.services.llm.exceptions import LLMError
 from deeptutor.services.voice import VoiceProviderError, synthesize_speech
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
@@ -38,17 +42,31 @@ ACTION_TIMEOUT_S = 120
 
 
 def _unavailable_detail(
+    code: str,
     *,
     reason: str = "",
     message: str = "This reading action is temporarily unavailable.",
 ) -> dict[str, Any]:
+    """What went wrong; ``code`` is one the page has a sentence for
+    (web/lib/reading-notes.ts)."""
     detail: dict[str, Any] = {
+        "code": code,
         "message": message,
         "recoverable": True,
     }
     if reason:
         detail["reason"] = reason[:500]
     return detail
+
+
+def _without_text() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "reading_page_without_text",
+            "message": "This page has no text to work with.",
+        },
+    )
 
 
 class ActionPayload(BaseModel):
@@ -94,19 +112,22 @@ def _verified_selection(candidate: str, unit_text: str) -> str:
     # A PDF's text layer and its extracted text disagree about where the
     # breaks go: margin line numbers the extractor put on their own lines
     # ("Language\n1\nModels") reach the browser glued to the word before them
-    # ("Language1 Models"). Whitespace carries no content, so match without
-    # it, and hand the extension the material's own spelling of the span.
-    compact: list[str] = []
-    positions: list[int] = []
-    for index, character in enumerate(unit):
-        if not character.isspace():
-            compact.append(character)
-            positions.append(index)
-    needle = re.sub(r"\s+", "", value)
-    found = "".join(compact).find(needle)
-    if found < 0:
-        return ""
-    return unit[positions[found] : positions[found + len(needle) - 1] + 1]
+    # ("Language1 Models"). A page out of a Word file or a web page is shown
+    # without the marks its text carries ("**Km**"), and a PDF may join letters
+    # ("ﬁ") that the reader's copy keeps apart. None of that is content, so
+    # match without it, and hand the extension the material's own spelling.
+    for spelled in (_without_spaces, letters):
+        compact, positions = spelled(unit)
+        needle, _ = spelled(value)
+        found = compact.find(needle) if needle else -1
+        if found >= 0:
+            return unit[positions[found] : positions[found + len(needle) - 1] + 1]
+    return ""
+
+
+def _without_spaces(value: str) -> tuple[str, list[int]]:
+    places = [index for index, character in enumerate(value) if not character.isspace()]
+    return "".join(value[index] for index in places), places
 
 
 def _discard_late_worker_result(worker: asyncio.Future) -> None:
@@ -173,9 +194,11 @@ async def read_material_aloud(material_id: str, payload: ReadAloudAudioPayload) 
         )
 
     try:
-        text = ReadingStore().unit_text(material_id, payload.locator)
+        text = spoken_text(ReadingStore().unit_text(material_id, payload.locator))
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not text:
+        raise _without_text()
 
     try:
         audio, content_type = await synthesize_speech(text)
@@ -225,6 +248,11 @@ async def run_extension_action(
         position = store.position(material_id)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # A scan keeps the names of its pictures; a model asked about those would
+    # make up the page they stand for.
+    unit_text = without_pictures(unit_text)
+    if not unit_text:
+        raise _without_text()
     selection = _verified_selection(payload.selection, unit_text)
     if "selection" in declared_action.requires and not selection:
         raise HTTPException(status_code=400, detail="Select text from the visible unit first.")
@@ -235,7 +263,8 @@ async def run_extension_action(
             source_anchor=(position.source_anchor if position.locator == payload.locator else ""),
             locale=payload.locale,
             selection=selection,
-            visible_text=unit_text,
+            # A longer unit gives the part around the selection, or its beginning.
+            visible_text=grounding_context(unit_text, selection, max_chars=MAX_VISIBLE_TEXT_CHARS),
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -251,7 +280,7 @@ async def run_extension_action(
     if not registry.begin_action(extension_id, circuit_break=sync_plugin):
         raise HTTPException(
             status_code=503,
-            detail=_unavailable_detail(reason="busy_or_circuit_open"),
+            detail=_unavailable_detail("reading_action_busy", reason="busy_or_circuit_open"),
         )
     # Only a still-running worker needs the circuit kept open (#1448).
     # Async cancellation finishes before the reservation is released, including
@@ -287,7 +316,7 @@ async def run_extension_action(
         logger.warning("Reading extension %s action %s timed out", extension_id, action)
         raise HTTPException(
             status_code=503,
-            detail=_unavailable_detail(reason="timed_out"),
+            detail=_unavailable_detail("reading_action_timed_out", reason="timed_out"),
         ) from exc
     except LLMError as exc:
         logger.warning(
@@ -299,6 +328,7 @@ async def run_extension_action(
         raise HTTPException(
             status_code=503,
             detail=_unavailable_detail(
+                "reading_action_model",
                 reason=str(exc),
                 message="This reading action needs a working language model.",
             ),
@@ -307,7 +337,7 @@ async def run_extension_action(
         logger.exception("Reading extension %s action %s failed", extension_id, action)
         raise HTTPException(
             status_code=503,
-            detail=_unavailable_detail(reason=str(exc)),
+            detail=_unavailable_detail("reading_action_failed", reason=str(exc)),
         ) from exc
     finally:
         if worker is not None and not worker.done():

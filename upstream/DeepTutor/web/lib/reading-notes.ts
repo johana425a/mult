@@ -1,8 +1,9 @@
 /**
- * What the reader says about a file: why it could not be added, and what its
- * text view leaves out. The codes come from the backend
+ * What the reader says about a file: why it could not be added, what its text
+ * view leaves out, and why an action on a page stopped. The codes come from the backend
  * (deeptutor/reading/models.py `ReadingError.reason` and
- * deeptutor/reading/office_layout.py `READING_NOTES`); every sentence is a
+ * deeptutor/reading/office_layout.py `READING_NOTES`, and
+ * deeptutor/api/routers/reading_extensions.py for actions); every sentence is a
  * translation key.
  */
 import i18n from "i18next";
@@ -34,6 +35,25 @@ export class ReadingImportError extends LearnerFacingError {
     super(String(i18n.t(IMPORT_REASONS[reason])));
     this.reason = reason;
   }
+}
+
+const ACTION_PROBLEMS: Readonly<Record<string, string>> = {
+  reading_page_without_text:
+    "This page has no text to work with. It may be a picture or a scan.",
+  reading_action_busy: "This is still working on your last request. Wait for it to finish.",
+  reading_action_timed_out: "The model took too long to answer. Please try again.",
+  reading_action_model:
+    "The model did not answer. Check it in Settings, or try again in a moment.",
+  reading_action_failed: "The model's reply could not be used here. Please try again.",
+};
+
+/** The error for a reading action that stopped, or null for anything else. */
+export function readingActionError(detail: unknown): LearnerFacingError | null {
+  if (typeof detail !== "object" || detail === null) return null;
+  const { code } = detail as { code?: unknown };
+  return typeof code === "string" && Object.hasOwn(ACTION_PROBLEMS, code)
+    ? new LearnerFacingError(String(i18n.t(ACTION_PROBLEMS[code])))
+    : null;
 }
 
 /** The error for a refused file, or null when *detail* is about something else. */

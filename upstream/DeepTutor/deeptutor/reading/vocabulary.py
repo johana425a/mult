@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-
 from deeptutor.reading._grounding import grounded_prompt as _prompt
 from deeptutor.reading.extensions import (
     ReadingAction,
@@ -14,8 +12,15 @@ from deeptutor.reading.extensions import (
     ReadingExtensionManifest,
     ReadingExtensionResult,
 )
+from deeptutor.reading.model_replies import (
+    ask_until_enough,
+    first_value,
+    letters,
+    reply_object,
+    rows_of,
+    words,
+)
 from deeptutor.services.llm import complete
-from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 
 _SYSTEM_EN = """You explain vocabulary from one verified reading selection.
@@ -35,52 +40,47 @@ _SYSTEM_ZH = """你解释一段已验证阅读选文中的词汇。
 """
 
 
-class _VocabularyTerm(BaseModel):
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
-
-    term: str = Field(min_length=2, max_length=80)
-    meaning: str = Field(min_length=8, max_length=600)
-    usage: str = Field(min_length=8, max_length=600)
-
-
-class _Vocabulary(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    terms: list[_VocabularyTerm] = Field(min_length=1, max_length=5)
-
-    @field_validator("terms")
-    @classmethod
-    def validate_terms(cls, value: list[_VocabularyTerm]) -> list[_VocabularyTerm]:
-        normalized = [_normalise(term.term) for term in value]
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("Vocabulary terms must be unique.")
-        return value
-
-
-def _normalise(value: str) -> str:
-    return " ".join(value.casefold().split())
+_MAX_TERMS = 5
 
 
 def _term_comes_from_selection(term: str, selection: str) -> bool:
-    normalized_term = _normalise(term)
-    normalized_selection = _normalise(selection)
-    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9' -]*", normalized_term):
-        pattern = rf"(?<!\w){re.escape(normalized_term)}(?!\w)"
-        return re.search(pattern, normalized_selection) is not None
-    return normalized_term in normalized_selection
+    """Whether the selection contains *term*: as whole words where words are spaced."""
+    before = r"(?<![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", term[0]) else ""
+    after = r"(?![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", term[-1]) else ""
+    if before or after:
+        spaced = r"\s+".join(re.escape(part) for part in term.split())
+        return re.search(before + spaced + after, selection, re.IGNORECASE) is not None
+    said = letters(term)[0]
+    return bool(said) and said in letters(selection)[0]
 
 
-def _vocabulary(data: Any, selection: str) -> _Vocabulary:
-    if not isinstance(data, dict) or not data:
-        raise ValueError("Vocabulary model returned invalid JSON.")
-    try:
-        vocabulary = _Vocabulary.model_validate({"terms": data.get("terms")})
-    except ValidationError as exc:
-        raise ValueError("Vocabulary model returned an invalid shape.") from exc
+def _terms(raw: str, selection: str) -> list[dict[str, str]]:
+    """The explained terms of one reply that the reader selected."""
+    rows: dict[str, dict[str, str]] = {}
+    for row in rows_of(_as_rows(reply_object(raw)), "terms", "vocabulary", "words"):
+        if not isinstance(row, dict):
+            continue
+        term = words(first_value(row, ("term", "word", "phrase")), 80).strip("\"'“”‘’「」《》*`")
+        meaning = words(first_value(row, ("meaning", "definition", "explanation")), 600)
+        if term and meaning and _term_comes_from_selection(term, selection):
+            rows.setdefault(
+                " ".join(term.casefold().split()),
+                {
+                    "term": term,
+                    "meaning": meaning,
+                    "usage": words(first_value(row, ("usage", "use", "example")), 600),
+                },
+            )
+    return list(rows.values())[:_MAX_TERMS]
 
-    if any(not _term_comes_from_selection(term.term, selection) for term in vocabulary.terms):
-        raise ValueError("Vocabulary terms must come from the selection.")
-    return vocabulary
+
+def _as_rows(data: dict[str, Any]) -> dict[str, Any]:
+    """{"terms": {"酶": "meaning"}} says the same as a list of rows."""
+    for name in ("terms", "vocabulary", "words"):
+        value = data.get(name)
+        if isinstance(value, dict) and all(isinstance(row, str) for row in value.values()):
+            return {name: [{"term": term, "meaning": row} for term, row in value.items()]}
+    return data
 
 
 class VocabularyExtension:
@@ -109,22 +109,25 @@ class VocabularyExtension:
                 prompt=_prompt(context),
                 system_prompt=_SYSTEM_ZH if _is_zh(context.locale) else _SYSTEM_EN,
                 temperature=0.2,
-                max_tokens=2_000,
-                max_retries=0,
+                max_tokens=3_000,
+                max_retries=1,
                 response_format={"type": "json_object"},
                 reasoning_effort=reasoning_effort,
             )
 
         with task_llm_scope(TaskKind.READING_VOCABULARY):
-            data = await json_with_reasoning_retry(_run, expected_key="terms")
-        vocabulary = _vocabulary(data, context.selection)
+            terms = await ask_until_enough(
+                _run, lambda raw: _terms(raw, context.selection), size=len
+            )
+        if not terms:
+            raise ValueError("Vocabulary model explained no term of the selection.")
         return ReadingExtensionResult(
             type="card",
             title="词汇帮助" if _is_zh(context.locale) else "Vocabulary help",
             message="Explanations use the selected passage."
             if not _is_zh(context.locale)
             else "释义基于所选段落。",
-            payload={"terms": [term.model_dump() for term in vocabulary.terms]},
+            payload={"terms": terms},
         )
 
 

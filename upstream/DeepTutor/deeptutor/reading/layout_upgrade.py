@@ -19,6 +19,7 @@ import uuid
 
 from deeptutor.reading.extract import extract_material, synthesise_outline
 from deeptutor.reading.models import MaterialManifest, ReadingError
+from deeptutor.reading.moved_units import PLACEMENT_NAME
 from deeptutor.reading.office_layout import LEGACY_OFFICE_EXTRACTOR
 from deeptutor.reading.store import (
     ANNOTATIONS_DIR,
@@ -109,7 +110,9 @@ def _upgrade(
         shutil.copytree(directory, stage, ignore=lambda folder, names: (
             (_REPLACED | _STATE) & set(names) if Path(folder) == directory else set()
         ))
-        _archive(directory, stage / REVISIONS_DIR / f"{before.revision:06d}")
+        archive = stage / REVISIONS_DIR / f"{before.revision:06d}"
+        _archive(directory, archive)
+        _write(archive / PLACEMENT_NAME, list(placement))
         (stage / UNITS_DIR).mkdir()
         for locator, unit in enumerate(extraction.units, start=1):
             store._unit_file(stage, locator).write_text(unit, encoding="utf-8")
