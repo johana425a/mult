@@ -17,7 +17,7 @@ class InstallerPresentationTests(unittest.TestCase):
                 '/main:DeepSteamInstaller.InstallerPresentationTests','/out:'+str(exe),
                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',
                 '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',
-                '/reference:System.Runtime.Serialization.dll',str(ROOT/'installer/DeepSteamSetup.cs'),
+                '/reference:System.Runtime.Serialization.dll',str(ROOT/'installer/DeepSteamSetup.cs'), str(ROOT/'installer/SetupText.cs'),
                 str(ROOT/'tests/release/InstallerPresentationTests.cs')]
             build=subprocess.run(args,capture_output=True,timeout=60,creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(build.returncode,0,build.stdout.decode('utf-8','replace'))

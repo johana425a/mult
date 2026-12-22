@@ -61,7 +61,7 @@ def compile_exe(dest):
                '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
                '/win32manifest:' + str(BASE / 'DeepSteam.manifest'),
                '/resource:' + str(BASE / 'DeepSteamSetup.cs') + ',DeepSteamSetup.cs', '/out:' + str(dest)]
-    command.append(str(BASE / 'DeepSteamSetup.cs'))
+    command += [str(BASE / 'DeepSteamSetup.cs'), str(BASE / 'SetupText.cs')]
     subprocess.run(command, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
@@ -174,6 +174,7 @@ def main():
         shutil.copy2(BASE / name, PAYLOAD / 'installer' / name)
     shutil.copy2(BASE / 'INSTALLATION.txt', PAYLOAD / 'INSTALLATION.txt')
     shutil.copy2(BASE / 'DeepSteamSetup.cs', PAYLOAD / 'installer/DeepSteamSetup.cs')
+    shutil.copy2(BASE / 'SetupText.cs', PAYLOAD / 'installer/SetupText.cs')
     shutil.copy2(BASE / 'DeepSteam.manifest', PAYLOAD / 'installer/DeepSteam.manifest')
     for name in ('python-runtime-manifest.json', 'vendor-runtime-manifest.json', 'frontend-payload-manifest.json'):
         shutil.copy2(BASE / name, PAYLOAD / 'installer' / name)

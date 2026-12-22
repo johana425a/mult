@@ -21,20 +21,28 @@ namespace DeepSteamInstaller {
     Check(SetupTheme.Paper.ToArgb()==ColorTranslator.FromHtml("#1c1814").ToArgb(),"Background must match app dark palette");
     Check(SetupTheme.Accent.ToArgb()==ColorTranslator.FromHtml("#d97a48").ToArgb(),"Accent must match app dark palette");
     string reason="The installation directory does not match the Windows registration. No files were deleted.";
-    string text=Uninstaller.FailureMessage(reason);
-    Check(text.Contains("登记不一致") && text.Contains("没有删除任何文件"),"Localized explanation lost");
+    SetupText.Use("zh");
+    Check(Uninstaller.FailureMessage(reason).Contains("\u767b\u8bb0\u4e0d\u4e00\u81f4"),"Chinese explanation lost");
+    SetupText.Use("en");
+    Check(Uninstaller.FailureMessage(reason).Contains("No files were deleted."),"English explanation lost");
+    foreach(string language in SetupText.Languages)
     foreach(float scale in new[]{1F,1.5F,2F}) {
-     using(var dialog=new SetupDialog(text,"DeepSteam 卸载尚未完成",false)) {
+     SetupText.Use(language);
+     string text=Uninstaller.FailureMessage(reason);
+     Check(text!=reason && text.Length>0,"Explanation missing in "+language);
+     using(var dialog=new SetupDialog(text,SetupText.T("uninstall.notFinishedTitle"),false)) {
       dialog.Scale(new SizeF(scale,scale)); dialog.PerformLayout();
       foreach(Control control in dialog.Controls) control.PerformLayout();
       dialog.BodyViewport.PerformLayout();
       Check(!dialog.Visible,"Tests must never show a native window");
-      Check(dialog.Body.Width<=dialog.BodyViewport.ClientSize.Width,"Message exceeds available width at "+scale);
-      Check(dialog.Body.Height<=dialog.BodyViewport.ClientSize.Height,"Short error clipped at "+scale);
+      Check(dialog.Body.Width<=dialog.BodyViewport.ClientSize.Width,"Message exceeds available width at "+scale+" in "+language);
+      Check(dialog.Body.Height<=dialog.BodyViewport.ClientSize.Height,"Short error clipped at "+scale+" in "+language);
+      Check((dialog.RightToLeft==RightToLeft.Yes)==(language=="ar"),"Text direction wrong in "+language);
       Check(dialog.Heading.MaximumSize.Width>0,"Heading must wrap");
       Check(dialog.MaximizeBox,"Long diagnostics must allow maximize");
      }
     }
+    SetupText.Use("zh");
     string journalFixture=Path.Combine(root,"journal-size-fixture.json");
     byte[] snapshot=new byte[]{1,2,3}; string snapshotName=UninstallRegistration.ManifestName;
     string savedName=UninstallUpgrade.WriteJournalSnapshot(journalFixture,snapshotName,snapshot);
@@ -50,7 +58,7 @@ namespace DeepSteamInstaller {
     snapshotRow.Remove("before_file"); snapshotRow["before"]="AQID";
     Check(Convert.ToBase64String(UninstallUpgrade.ReadJournalSnapshot(journalFixture,snapshotRow))=="AQID","Legacy ownership journal cannot be recovered");
     string phase; int percent;
-    Check(InstallProgress.TryParse("Integrity: 50/200",out phase,out percent)&&percent==25&&phase=="正在校验文件","Measured verification progress");
+    Check(InstallProgress.TryParse("Integrity: 50/200",out phase,out percent)&&percent==25&&phase==SetupText.T("phase.verifyingFiles"),"Measured verification progress");
     Check(InstallProgress.TryParse("Runtime: 6/12",out phase,out percent)&&percent==50,"Measured runtime progress");
     foreach(string invalid in new[]{"Integrity: 0/0","Runtime: 13/12","Runtime: -1/12","arbitrary 3/10"})
      Check(!InstallProgress.TryParse(invalid,out phase,out percent),"Invalid progress accepted");

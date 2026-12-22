@@ -19,7 +19,7 @@ class InstallerUpgradeFolderTests(unittest.TestCase):
                 '/main:DeepSteamInstaller.InstallerUpgradeFolderTests', '/out:' + str(exe),
                 '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
                 '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
-                '/reference:System.Runtime.Serialization.dll', str(ROOT / 'installer/DeepSteamSetup.cs'),
+                '/reference:System.Runtime.Serialization.dll', str(ROOT / 'installer/DeepSteamSetup.cs'), str(ROOT / 'installer/SetupText.cs'),
                 str(ROOT / 'tests/release/InstallerUpgradeFolderTests.cs')], capture_output=True, timeout=120)
             self.assertEqual(compiled.returncode, 0, compiled.stdout.decode('utf-8', 'replace'))
             result = subprocess.run([str(exe), str(root / 'fixture')], capture_output=True, timeout=60)

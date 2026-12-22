@@ -146,7 +146,7 @@ def compile_exe(dest: Path):
                     '/win32manifest:' + str(ROOT / 'installer' / 'DeepSteam.manifest'),
                     '/win32icon:' + str(ROOT / 'DeepSteam.ico'),
                     '/resource:' + str(ROOT / 'installer' / 'DeepSteamSetup.cs') + ',DeepSteamSetup.cs',
-                    '/out:' + str(dest), str(ROOT / 'installer' / 'DeepSteamSetup.cs')],
+                    '/out:' + str(dest), str(ROOT / 'installer' / 'DeepSteamSetup.cs'), str(ROOT / 'installer' / 'SetupText.cs')],
                    check=True, creationflags=0x08000000)
 
 

@@ -1,0 +1,2114 @@
+{
+ "en": {
+  "serviceNames": {
+   "portal": "service portal",
+   "deeptutor_api": "learning engine",
+   "deeptutor_ui": "learning interface",
+   "openmaic": "interactive classroom",
+   "renderer": "document renderer",
+   "harness": "workspace agent"
+  },
+  "splash": {
+   "edition": "Room for curiosity",
+   "eyebrow": "Keep learning going",
+   "tagline": "Let curiosity keep growing.",
+   "intro1": "From reading to understanding, from questions to exploration.",
+   "intro2": "Your next session is about to begin.",
+   "artCaption": "Read · Ask · Explore",
+   "cardLabel": "Startup status",
+   "progressLabel": "DeepSteam startup progress",
+   "checklistLabel": "Parts being prepared",
+   "footerMark": "Here for your next idea",
+   "retry": "Try again",
+   "logs": "Open startup logs",
+   "copy": "Copy details",
+   "copied": "Copied",
+   "copyFailed": "Could not copy. Use \"Open startup logs\" instead.",
+   "logsFailed": "Could not open the log folder. Reopen the app and try again.",
+   "starting": "Preparing your learning services…",
+   "opening": "Services are ready. Opening your learning space…",
+   "error-services": "The learning services did not finish starting.",
+   "error-page": "The services are running, but the learning page did not open.",
+   "error-cleanup": "The previous start is still being cleaned up.",
+   "noteStarting": "DeepSteam opens automatically when everything is ready. Your workspaces, courses and records are kept.",
+   "noteFailed": "Your learning records and model settings are kept. You can try again or open the startup logs.",
+   "slow": "This start is taking longer than usual. The first start after installing or updating can take a few minutes.",
+   "phaseStarting": "Preparing",
+   "phaseOpening": "Almost there",
+   "phaseFailed": "Needs a retry",
+   "ready": "Ready",
+   "svc_engine": "Learning engine",
+   "svc_harness": "Workspace agent",
+   "svc_classroom": "Classroom",
+   "svc_renderer": "Document renderer",
+   "svc_interface": "Learning interface",
+   "svc_portal": "Service portal",
+   "svc_page": "Open your learning space",
+   "svc_page_detail": "Opens when everything is ready",
+   "tips": [
+    "Start from one document and connect reading, questions and understanding.",
+    "Every practice is kept, so next time you continue where you left off.",
+    "Model and API settings can be changed inside the app at any time."
+   ],
+   "details": {
+    "engine": [
+     "Restoring chats and records",
+     "Checking knowledge bases",
+     "Loading model and tool settings"
+    ],
+    "harness": [
+     "Loading workspaces and tools",
+     "Checking folder access"
+    ],
+    "classroom": [
+     "Preparing classroom scenes"
+    ],
+    "renderer": [
+     "Preparing PDF, slides and formulas"
+    ],
+    "interface": [
+     "Starting the interface"
+    ],
+    "portal": [
+     "Connecting the services"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Your learning records, workspaces and model settings are kept.",
+   "port_in_use": {
+    "title": "A port is being used by another program",
+    "cause": "The {services} cannot use port {ports} because {holder} is using it.",
+    "fix_deepsteam": "Quit the earlier DeepSteam from the tray icon (or restart your PC), then choose Try again.",
+    "fix_other": "Close {holder} or restart your PC, then choose Try again."
+   },
+   "holder_deepsteam": "an earlier DeepSteam that is still running",
+   "holder_named": "\"{name}\"",
+   "holder_unknown": "another program",
+   "service_exited": {
+    "title": "The {services} stopped while starting",
+    "cause": "This is usually a one-time problem.",
+    "fix": "Choose Try again. If it happens again, choose Copy details and send them to support."
+   },
+   "service_start_failed": {
+    "title": "The learning services could not start",
+    "cause": "The {services} did not start.",
+    "fix": "Choose Try again. If it happens again, choose Copy details and send them to support."
+   },
+   "timeout": {
+    "title": "Starting took longer than expected",
+    "cause": "The {services} did not become ready in time.",
+    "fix": "Choose Try again. The first start after installing or updating can take a few minutes; restarting your PC also helps."
+   },
+   "missing_runtime": {
+    "title": "A program file is missing",
+    "cause": "{file} could not be found. Security software sometimes moves it to quarantine.",
+    "fix": "Restore the file in your security software, or run the DeepSteam installer again to repair it."
+   },
+   "permission_denied": {
+    "title": "DeepSteam cannot write to its data folder",
+    "cause": "The data folder is read-only or your account cannot write to it.",
+    "fix": "Make sure the data folder is writable (not a protected or syncing folder), then choose Try again."
+   },
+   "file_locked": {
+    "title": "A file is in use by another program",
+    "cause": "Security software or another program is locking a DeepSteam file.",
+    "fix": "Wait a moment and choose Try again. If it keeps happening, add the DeepSteam folder to your security software's exclusions."
+   },
+   "disk_full": {
+    "title": "The disk is full",
+    "cause": "DeepSteam cannot write new files.",
+    "fix": "Free some disk space, then choose Try again."
+   },
+   "lifecycle_busy": {
+    "title": "The previous session is still closing",
+    "cause": "DeepSteam is stopping the services from the last start.",
+    "fix": "Wait a few seconds, then choose Try again."
+   },
+   "unknown": {
+    "title": "The learning services could not start",
+    "cause": "Startup did not finish.",
+    "fix": "Choose Try again. If it happens again, choose Copy details and send them to support."
+   },
+   "page": {
+    "title": "The learning page did not open",
+    "cause": "The services are running, but the page did not finish loading.",
+    "fix": "Choose Try again."
+   },
+   "cleanup": {
+    "title": "The previous start is not cleaned up yet",
+    "cause": "DeepSteam paused here so that no service is started twice.",
+    "fix": "Wait a moment, then choose Try again."
+   },
+   "boot_install": {
+    "title": "DeepSteam's program files were not found",
+    "cause": "The install folder is incomplete or the program was moved.",
+    "fix": "Run the DeepSteam installer again to repair it."
+   },
+   "boot_storage": {
+    "title": "DeepSteam cannot use its data folder",
+    "cause": "The data folder could not be created or written.",
+    "fix": "Make sure the drive with the data folder is connected and writable, then choose Try again."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · running in the background",
+   "trayOpen": "Open DeepSteam",
+   "trayQuit": "Quit and stop services",
+   "trayKeep": "Keep running in the background when the window closes",
+   "closeTitle": "Close DeepSteam",
+   "closeMessage": "What should DeepSteam do when you close the window?",
+   "closeDetail": "In the background, running tasks continue and DeepSteam opens faster next time. Quitting stops the local learning services; an unfinished chat can be continued next time. You can change this later from the tray icon menu.",
+   "closeKeep": "Keep running in background",
+   "closeQuit": "Quit DeepSteam",
+   "closeCancel": "Cancel",
+   "workspaceTitle": "Choose a DeepSteam workspace folder",
+   "workspaceButton": "Choose this folder",
+   "browserErrorTitle": "Could not open your browser",
+   "browserErrorBody": "Check your default browser in Windows settings, then select the link again.",
+   "micTitle": "DeepSteam microphone access",
+   "micMessage": "Allow this lesson to use your microphone?",
+   "micDetail": "Only for the local learning page you opened.",
+   "micDeny": "Don't allow",
+   "micAllow": "Allow",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "The local page could not open. Your records and model settings are kept. Please reopen the app."
+  }
+ },
+ "zh": {
+  "serviceNames": {
+   "portal": "服务门户",
+   "deeptutor_api": "学习引擎",
+   "deeptutor_ui": "学习界面",
+   "openmaic": "互动课堂",
+   "renderer": "文档渲染",
+   "harness": "工作区智能体"
+  },
+  "splash": {
+   "edition": "为好奇心留一片空间",
+   "eyebrow": "让学习，持续发生",
+   "tagline": "让好奇，继续生长。",
+   "intro1": "从阅读到理解，从提问到探索。",
+   "intro2": "你的下一段学习，即将开始。",
+   "artCaption": "阅读 · 提问 · 探索",
+   "cardLabel": "启动状态",
+   "progressLabel": "DeepSteam 启动进度",
+   "checklistLabel": "正在准备的部分",
+   "footerMark": "为你的下一个想法而来",
+   "retry": "重试启动",
+   "logs": "查看启动日志",
+   "copy": "复制详情",
+   "copied": "已复制",
+   "copyFailed": "未能复制，请改用“查看启动日志”。",
+   "logsFailed": "未能打开日志文件夹。请重新打开应用后再试。",
+   "starting": "正在准备学习服务……",
+   "opening": "学习服务已就绪，正在打开学习界面……",
+   "error-services": "本机学习服务未能完成启动。",
+   "error-page": "本机服务已启动，学习页面未能打开。",
+   "error-cleanup": "上次启动尚未完成清理，请重试。",
+   "noteStarting": "准备完成后会自动进入。你的工作区、课程与学习记录会保留。",
+   "noteFailed": "已有学习记录和模型设置已保留。可以重试，或查看启动日志。",
+   "slow": "这次启动比平时久一些。安装或更新后的第一次启动可能需要几分钟，请稍候。",
+   "phaseStarting": "准备中",
+   "phaseOpening": "即将进入",
+   "phaseFailed": "需要重试",
+   "ready": "已就绪",
+   "svc_engine": "学习引擎",
+   "svc_harness": "工作区智能体",
+   "svc_classroom": "互动课堂",
+   "svc_renderer": "文档渲染",
+   "svc_interface": "学习界面",
+   "svc_portal": "服务门户",
+   "svc_page": "打开学习空间",
+   "svc_page_detail": "全部就绪后进入",
+   "tips": [
+    "从一份资料开始，连起阅读、提问与理解。",
+    "保留每一次练习，下一次从上次的地方继续。",
+    "模型与接口设置，仍可在应用内自由调整。"
+   ],
+   "details": {
+    "engine": [
+     "恢复对话与学习记录",
+     "检查知识库与精通路径",
+     "载入模型与工具设置"
+    ],
+    "harness": [
+     "载入工作区与本地工具",
+     "核对文件访问范围"
+    ],
+    "classroom": [
+     "准备课堂场景与讲稿生成"
+    ],
+    "renderer": [
+     "准备 PDF、幻灯片与公式渲染"
+    ],
+    "interface": [
+     "启动学习界面"
+    ],
+    "portal": [
+     "连通各项服务"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "学习记录、工作区与模型设置都已保留。",
+   "port_in_use": {
+    "title": "有端口被其他程序占用",
+    "cause": "{services} 需要的端口 {ports} 正在被{holder}使用。",
+    "fix_deepsteam": "先在任务栏托盘中退出之前的 DeepSteam（或重启电脑），然后点“重试启动”。",
+    "fix_other": "关闭{holder}，或重启电脑，然后点“重试启动”。"
+   },
+   "holder_deepsteam": "之前未退出的 DeepSteam",
+   "holder_named": "“{name}”",
+   "holder_unknown": "另一个程序",
+   "service_exited": {
+    "title": "{services}在启动时停止了",
+    "cause": "这通常是一次性的问题。",
+    "fix": "点“重试启动”。如果再次出现，请点“复制详情”发给支持人员。"
+   },
+   "service_start_failed": {
+    "title": "学习服务未能启动",
+    "cause": "{services}没有启动。",
+    "fix": "点“重试启动”。如果再次出现，请点“复制详情”发给支持人员。"
+   },
+   "timeout": {
+    "title": "启动用时超过预期",
+    "cause": "{services}没有在预定时间内就绪。",
+    "fix": "点“重试启动”。安装或更新后的第一次启动可能需要几分钟；重启电脑通常也有帮助。"
+   },
+   "missing_runtime": {
+    "title": "缺少程序文件",
+    "cause": "找不到 {file}。安全软件有时会把它隔离。",
+    "fix": "在安全软件中恢复该文件，或重新运行 DeepSteam 安装程序进行修复。"
+   },
+   "permission_denied": {
+    "title": "DeepSteam 无法写入数据文件夹",
+    "cause": "数据文件夹被设为只读，或当前用户没有写入权限。",
+    "fix": "确认数据文件夹可写（不要放在受保护或正在同步的文件夹中），然后点“重试启动”。"
+   },
+   "file_locked": {
+    "title": "有文件正被其他程序占用",
+    "cause": "安全软件或其他程序锁定了 DeepSteam 的文件。",
+    "fix": "稍等片刻后点“重试启动”。如果反复出现，请在安全软件中把 DeepSteam 文件夹加入例外。"
+   },
+   "disk_full": {
+    "title": "磁盘空间不足",
+    "cause": "DeepSteam 无法写入新的文件。",
+    "fix": "清理一些磁盘空间后点“重试启动”。"
+   },
+   "lifecycle_busy": {
+    "title": "上一次会话仍在收尾",
+    "cause": "DeepSteam 正在停止上次启动的服务。",
+    "fix": "等几秒后点“重试启动”。"
+   },
+   "unknown": {
+    "title": "学习服务未能启动",
+    "cause": "启动没有完成。",
+    "fix": "点“重试启动”。如果再次出现，请点“复制详情”发给支持人员。"
+   },
+   "page": {
+    "title": "学习页面未能打开",
+    "cause": "本机服务已在运行，但页面没有加载完成。",
+    "fix": "点“重试启动”。"
+   },
+   "cleanup": {
+    "title": "上次启动尚未清理完成",
+    "cause": "为避免重复启动服务，DeepSteam 先停在这里。",
+    "fix": "稍等片刻后点“重试启动”。"
+   },
+   "boot_install": {
+    "title": "找不到 DeepSteam 的安装文件",
+    "cause": "安装文件夹不完整，或程序被移动了位置。",
+    "fix": "重新运行 DeepSteam 安装程序进行修复。"
+   },
+   "boot_storage": {
+    "title": "DeepSteam 无法使用数据文件夹",
+    "cause": "数据文件夹无法创建或写入。",
+    "fix": "确认数据文件夹所在的磁盘已连接且可写，然后点“重试启动”。"
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · 后台任务继续运行",
+   "trayOpen": "打开 DeepSteam",
+   "trayQuit": "退出并停止服务",
+   "trayKeep": "关闭窗口时在后台继续运行",
+   "closeTitle": "关闭 DeepSteam",
+   "closeMessage": "关闭窗口后，DeepSteam 要做什么？",
+   "closeDetail": "在后台运行时，正在进行的任务会继续，下次打开会更快。退出会停止本机学习服务；未完成的对话下次打开时可以继续。之后可以在任务栏托盘菜单中更改。",
+   "closeKeep": "在后台继续运行",
+   "closeQuit": "退出 DeepSteam",
+   "closeCancel": "取消",
+   "workspaceTitle": "选择 DeepSteam 工作区文件夹",
+   "workspaceButton": "选择此文件夹",
+   "browserErrorTitle": "未能打开浏览器",
+   "browserErrorBody": "请检查系统默认浏览器，然后重新点击链接。",
+   "micTitle": "DeepSteam 麦克风访问",
+   "micMessage": "是否允许这次学习使用麦克风？",
+   "micDetail": "仅用于你打开的本机学习页面。",
+   "micDeny": "不允许",
+   "micAllow": "允许",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "本机页面未能打开。学习记录和模型设置都已保留，请重新打开应用。"
+  }
+ },
+ "zh-TW": {
+  "serviceNames": {
+   "portal": "服務入口",
+   "deeptutor_api": "學習引擎",
+   "deeptutor_ui": "學習介面",
+   "openmaic": "互動課堂",
+   "renderer": "文件渲染",
+   "harness": "工作區智能體"
+  },
+  "splash": {
+   "edition": "為好奇心留一片空間",
+   "eyebrow": "讓學習，持續發生",
+   "tagline": "讓好奇心，繼續成長。",
+   "intro1": "從閱讀到理解，從提問到探索。",
+   "intro2": "你的下一段學習即將開始。",
+   "artCaption": "閱讀 · 提問 · 探索",
+   "cardLabel": "啟動狀態",
+   "progressLabel": "DeepSteam 啟動進度",
+   "checklistLabel": "正在準備的項目",
+   "footerMark": "為你的下一個想法而來",
+   "retry": "再試一次",
+   "logs": "開啟啟動記錄檔",
+   "copy": "複製詳細資訊",
+   "copied": "已複製",
+   "copyFailed": "無法複製，請改用「開啟啟動記錄檔」。",
+   "logsFailed": "無法開啟記錄檔資料夾。請重新開啟應用程式後再試一次。",
+   "starting": "正在準備學習服務…",
+   "opening": "服務已就緒，正在開啟你的學習空間…",
+   "error-services": "學習服務未能完成啟動。",
+   "error-page": "服務正在執行，但學習頁面未能開啟。",
+   "error-cleanup": "上一次的啟動仍在清理中。",
+   "noteStarting": "一切就緒後，DeepSteam 會自動開啟。你的工作區、課程與學習紀錄都會保留。",
+   "noteFailed": "你的學習紀錄與模型設定都已保留。可以再試一次，或開啟啟動記錄檔。",
+   "slow": "這次啟動比平常久一些。安裝或更新後的第一次啟動可能需要幾分鐘。",
+   "phaseStarting": "準備中",
+   "phaseOpening": "即將開啟",
+   "phaseFailed": "需要重試",
+   "ready": "已就緒",
+   "svc_engine": "學習引擎",
+   "svc_harness": "工作區智能體",
+   "svc_classroom": "互動課堂",
+   "svc_renderer": "文件渲染",
+   "svc_interface": "學習介面",
+   "svc_portal": "服務入口",
+   "svc_page": "開啟你的學習空間",
+   "svc_page_detail": "全部就緒後開啟",
+   "tips": [
+    "從一份文件開始，把閱讀、提問與理解串連起來。",
+    "每一次練習都會保留，下次可以從上次的地方繼續。",
+    "模型與 API 設定隨時都能在應用程式中變更。"
+   ],
+   "details": {
+    "engine": [
+     "正在還原對話與學習紀錄",
+     "正在檢查知識庫",
+     "正在載入模型與工具設定"
+    ],
+    "harness": [
+     "正在載入工作區與工具",
+     "正在確認資料夾存取權限"
+    ],
+    "classroom": [
+     "正在準備課堂場景"
+    ],
+    "renderer": [
+     "正在準備 PDF、投影片與公式"
+    ],
+    "interface": [
+     "正在啟動介面"
+    ],
+    "portal": [
+     "正在連接各項服務"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "你的學習紀錄、工作區與模型設定都已保留。",
+   "port_in_use": {
+    "title": "有連接埠正被其他程式使用",
+    "cause": "{services}無法使用連接埠 {ports}，因為{holder}正在使用。",
+    "fix_deepsteam": "請從系統匣圖示結束先前的 DeepSteam（或重新啟動電腦），然後選擇「再試一次」。",
+    "fix_other": "請關閉{holder}或重新啟動電腦，然後選擇「再試一次」。"
+   },
+   "holder_deepsteam": "仍在執行的先前 DeepSteam",
+   "holder_named": "「{name}」",
+   "holder_unknown": "另一個程式",
+   "service_exited": {
+    "title": "{services}在啟動過程中停止了",
+    "cause": "這通常只是一次性的問題。",
+    "fix": "請選擇「再試一次」。如果再次發生，請選擇「複製詳細資訊」並傳送給支援人員。"
+   },
+   "service_start_failed": {
+    "title": "學習服務無法啟動",
+    "cause": "{services}沒有啟動。",
+    "fix": "請選擇「再試一次」。如果再次發生，請選擇「複製詳細資訊」並傳送給支援人員。"
+   },
+   "timeout": {
+    "title": "啟動時間比預期久",
+    "cause": "{services}未能在時限內就緒。",
+    "fix": "請選擇「再試一次」。安裝或更新後的第一次啟動可能需要幾分鐘；重新啟動電腦通常也有幫助。"
+   },
+   "missing_runtime": {
+    "title": "缺少程式檔案",
+    "cause": "找不到 {file}。防毒軟體有時會將它隔離。",
+    "fix": "請在防毒軟體中還原該檔案，或重新執行 DeepSteam 安裝程式進行修復。"
+   },
+   "permission_denied": {
+    "title": "DeepSteam 無法寫入資料資料夾",
+    "cause": "資料資料夾為唯讀，或你的帳戶沒有寫入權限。",
+    "fix": "請確認資料資料夾可以寫入（不是受保護或正在同步的資料夾），然後選擇「再試一次」。"
+   },
+   "file_locked": {
+    "title": "有檔案正被其他程式使用",
+    "cause": "防毒軟體或其他程式鎖定了 DeepSteam 的檔案。",
+    "fix": "請稍候片刻再選擇「再試一次」。如果持續發生，請將 DeepSteam 資料夾加入防毒軟體的排除清單。"
+   },
+   "disk_full": {
+    "title": "磁碟空間已滿",
+    "cause": "DeepSteam 無法寫入新的檔案。",
+    "fix": "請釋出一些磁碟空間，然後選擇「再試一次」。"
+   },
+   "lifecycle_busy": {
+    "title": "上一次的工作階段仍在關閉中",
+    "cause": "DeepSteam 正在停止上次啟動的服務。",
+    "fix": "請等候幾秒，然後選擇「再試一次」。"
+   },
+   "unknown": {
+    "title": "學習服務無法啟動",
+    "cause": "啟動未能完成。",
+    "fix": "請選擇「再試一次」。如果再次發生，請選擇「複製詳細資訊」並傳送給支援人員。"
+   },
+   "page": {
+    "title": "學習頁面未能開啟",
+    "cause": "服務正在執行，但頁面未能載入完成。",
+    "fix": "請選擇「再試一次」。"
+   },
+   "cleanup": {
+    "title": "上一次的啟動尚未清理完成",
+    "cause": "為避免重複啟動服務，DeepSteam 先在這裡暫停。",
+    "fix": "請稍候片刻，然後選擇「再試一次」。"
+   },
+   "boot_install": {
+    "title": "找不到 DeepSteam 的程式檔案",
+    "cause": "安裝資料夾不完整，或程式已被移動。",
+    "fix": "請重新執行 DeepSteam 安裝程式進行修復。"
+   },
+   "boot_storage": {
+    "title": "DeepSteam 無法使用資料資料夾",
+    "cause": "無法建立或寫入資料資料夾。",
+    "fix": "請確認資料資料夾所在的磁碟已連接且可以寫入，然後選擇「再試一次」。"
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · 正在背景執行",
+   "trayOpen": "開啟 DeepSteam",
+   "trayQuit": "結束並停止服務",
+   "trayKeep": "關閉視窗後繼續在背景執行",
+   "closeTitle": "關閉 DeepSteam",
+   "closeMessage": "關閉視窗時，要讓 DeepSteam 怎麼做？",
+   "closeDetail": "在背景執行時，進行中的工作會繼續，下次開啟也會更快。結束後會停止本機學習服務；未完成的對話下次可以繼續。之後可以從系統匣圖示的選單變更這個設定。",
+   "closeKeep": "在背景繼續執行",
+   "closeQuit": "結束 DeepSteam",
+   "closeCancel": "取消",
+   "workspaceTitle": "選擇 DeepSteam 工作區資料夾",
+   "workspaceButton": "選擇此資料夾",
+   "browserErrorTitle": "無法開啟瀏覽器",
+   "browserErrorBody": "請在 Windows 設定中確認預設瀏覽器，然後再點選一次連結。",
+   "micTitle": "DeepSteam 麥克風存取權",
+   "micMessage": "要允許這堂課使用你的麥克風嗎？",
+   "micDetail": "僅限你開啟的本機學習頁面使用。",
+   "micDeny": "不允許",
+   "micAllow": "允許",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "無法開啟本機頁面。你的學習紀錄與模型設定都已保留。請重新開啟應用程式。"
+  }
+ },
+ "ja": {
+  "serviceNames": {
+   "portal": "サービス窓口",
+   "deeptutor_api": "学習エンジン",
+   "deeptutor_ui": "学習画面",
+   "openmaic": "対話型教室",
+   "renderer": "文書の描画",
+   "harness": "ワークスペースのエージェント"
+  },
+  "splash": {
+   "edition": "好奇心のための場所",
+   "eyebrow": "学びを、続けよう",
+   "tagline": "好奇心を、育て続ける。",
+   "intro1": "読むことから理解へ、問いから探究へ。",
+   "intro2": "次の学習がまもなく始まります。",
+   "artCaption": "読む · 問う · 探る",
+   "cardLabel": "起動の状態",
+   "progressLabel": "DeepSteam の起動の進み具合",
+   "checklistLabel": "準備中の項目",
+   "footerMark": "次のアイデアのために",
+   "retry": "もう一度試す",
+   "logs": "起動ログを開く",
+   "copy": "詳細をコピー",
+   "copied": "コピーしました",
+   "copyFailed": "コピーできませんでした。「起動ログを開く」をご利用ください。",
+   "logsFailed": "ログのフォルダーを開けませんでした。アプリを開き直してからお試しください。",
+   "starting": "学習サービスを準備しています…",
+   "opening": "準備ができました。学習画面を開いています…",
+   "error-services": "学習サービスの起動が完了しませんでした。",
+   "error-page": "サービスは動いていますが、学習画面を開けませんでした。",
+   "error-cleanup": "前回の起動の後片付けがまだ終わっていません。",
+   "noteStarting": "準備が整うと自動で開きます。ワークスペース、コース、学習記録はそのまま残ります。",
+   "noteFailed": "学習記録とモデルの設定は残っています。もう一度試すか、起動ログを開いてください。",
+   "slow": "いつもより起動に時間がかかっています。インストールや更新の直後は数分かかることがあります。",
+   "phaseStarting": "準備中",
+   "phaseOpening": "まもなく開きます",
+   "phaseFailed": "再試行が必要です",
+   "ready": "準備完了",
+   "svc_engine": "学習エンジン",
+   "svc_harness": "ワークスペースのエージェント",
+   "svc_classroom": "対話型教室",
+   "svc_renderer": "文書の描画",
+   "svc_interface": "学習画面",
+   "svc_portal": "サービス窓口",
+   "svc_page": "学習スペースを開く",
+   "svc_page_detail": "すべて整ったら開きます",
+   "tips": [
+    "一つの資料から、読む・問う・理解するをつなげましょう。",
+    "練習はすべて残るので、次回は続きから始められます。",
+    "モデルと API の設定は、アプリ内でいつでも変更できます。"
+   ],
+   "details": {
+    "engine": [
+     "会話と学習記録を復元中",
+     "ナレッジベースを確認中",
+     "モデルとツールの設定を読み込み中"
+    ],
+    "harness": [
+     "ワークスペースとツールを読み込み中",
+     "フォルダーのアクセス範囲を確認中"
+    ],
+    "classroom": [
+     "教室の場面を準備中"
+    ],
+    "renderer": [
+     "PDF・スライド・数式の描画を準備中"
+    ],
+    "interface": [
+     "学習画面を起動中"
+    ],
+    "portal": [
+     "各サービスを接続中"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "学習記録、ワークスペース、モデルの設定は残っています。",
+   "port_in_use": {
+    "title": "ポートが別のプログラムに使われています",
+    "cause": "{services}に必要なポート {ports} を{holder}が使っています。",
+    "fix_deepsteam": "タスクトレイから以前の DeepSteam を終了する（または PC を再起動する）と、「もう一度試す」で起動できます。",
+    "fix_other": "{holder}を閉じるか PC を再起動してから、「もう一度試す」を選んでください。"
+   },
+   "holder_deepsteam": "終了していない以前の DeepSteam",
+   "holder_named": "「{name}」",
+   "holder_unknown": "別のプログラム",
+   "service_exited": {
+    "title": "{services}が起動中に止まりました",
+    "cause": "たいていは一度きりの問題です。",
+    "fix": "「もう一度試す」を選んでください。繰り返す場合は「詳細をコピー」でサポートに送ってください。"
+   },
+   "service_start_failed": {
+    "title": "学習サービスを起動できませんでした",
+    "cause": "{services}が起動しませんでした。",
+    "fix": "「もう一度試す」を選んでください。繰り返す場合は「詳細をコピー」でサポートに送ってください。"
+   },
+   "timeout": {
+    "title": "起動に予想より時間がかかりました",
+    "cause": "{services}が時間内に準備できませんでした。",
+    "fix": "「もう一度試す」を選んでください。インストールや更新の直後は数分かかることがあります。PC の再起動も有効です。"
+   },
+   "missing_runtime": {
+    "title": "プログラムのファイルが見つかりません",
+    "cause": "{file} が見つかりません。セキュリティソフトが隔離していることがあります。",
+    "fix": "セキュリティソフトでファイルを復元するか、DeepSteam のインストーラーをもう一度実行して修復してください。"
+   },
+   "permission_denied": {
+    "title": "データフォルダーに書き込めません",
+    "cause": "データフォルダーが読み取り専用か、書き込む権限がありません。",
+    "fix": "データフォルダーに書き込めること（保護・同期中のフォルダーでないこと）を確認し、「もう一度試す」を選んでください。"
+   },
+   "file_locked": {
+    "title": "ファイルが別のプログラムに使われています",
+    "cause": "セキュリティソフトなどが DeepSteam のファイルをロックしています。",
+    "fix": "少し待ってから「もう一度試す」を選んでください。繰り返す場合は、DeepSteam のフォルダーをセキュリティソフトの除外に加えてください。"
+   },
+   "disk_full": {
+    "title": "ディスクの空きが足りません",
+    "cause": "DeepSteam が新しいファイルを書き込めません。",
+    "fix": "空き容量を増やしてから「もう一度試す」を選んでください。"
+   },
+   "lifecycle_busy": {
+    "title": "前回のセッションを終了しています",
+    "cause": "DeepSteam が前回起動したサービスを止めています。",
+    "fix": "数秒待ってから「もう一度試す」を選んでください。"
+   },
+   "unknown": {
+    "title": "学習サービスを起動できませんでした",
+    "cause": "起動が完了しませんでした。",
+    "fix": "「もう一度試す」を選んでください。繰り返す場合は「詳細をコピー」でサポートに送ってください。"
+   },
+   "page": {
+    "title": "学習画面を開けませんでした",
+    "cause": "サービスは動いていますが、画面の読み込みが終わりませんでした。",
+    "fix": "「もう一度試す」を選んでください。"
+   },
+   "cleanup": {
+    "title": "前回の起動の後片付けが終わっていません",
+    "cause": "サービスを二重に起動しないよう、ここで止めています。",
+    "fix": "少し待ってから「もう一度試す」を選んでください。"
+   },
+   "boot_install": {
+    "title": "DeepSteam のプログラムが見つかりません",
+    "cause": "インストール先が不完全か、プログラムが移動されました。",
+    "fix": "DeepSteam のインストーラーをもう一度実行して修復してください。"
+   },
+   "boot_storage": {
+    "title": "データフォルダーを使えません",
+    "cause": "データフォルダーを作成または書き込みできませんでした。",
+    "fix": "データフォルダーのあるドライブが接続され、書き込めることを確認してから、「もう一度試す」を選んでください。"
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · バックグラウンドで実行中",
+   "trayOpen": "DeepSteam を開く",
+   "trayQuit": "終了してサービスを停止",
+   "trayKeep": "ウィンドウを閉じてもバックグラウンドで実行する",
+   "closeTitle": "DeepSteam を閉じる",
+   "closeMessage": "ウィンドウを閉じたとき、DeepSteam をどうしますか？",
+   "closeDetail": "バックグラウンドでは実行中のタスクが続き、次回はすぐに開きます。終了すると学習サービスを停止します。途中の会話は次回続けられます。この設定はあとでタスクトレイのメニューから変更できます。",
+   "closeKeep": "バックグラウンドで実行",
+   "closeQuit": "DeepSteam を終了",
+   "closeCancel": "キャンセル",
+   "workspaceTitle": "DeepSteam のワークスペースのフォルダーを選択",
+   "workspaceButton": "このフォルダーを選択",
+   "browserErrorTitle": "ブラウザーを開けませんでした",
+   "browserErrorBody": "既定のブラウザーの設定を確認してから、もう一度リンクを選んでください。",
+   "micTitle": "DeepSteam のマイクへのアクセス",
+   "micMessage": "この学習でマイクを使うことを許可しますか？",
+   "micDetail": "開いているこのパソコン上の学習画面でのみ使います。",
+   "micDeny": "許可しない",
+   "micAllow": "許可する",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "画面を開けませんでした。学習記録とモデルの設定は残っています。アプリを開き直してください。"
+  }
+ },
+ "ko": {
+  "serviceNames": {
+   "portal": "서비스 포털",
+   "deeptutor_api": "학습 엔진",
+   "deeptutor_ui": "학습 화면",
+   "openmaic": "인터랙티브 교실",
+   "renderer": "문서 렌더러",
+   "harness": "작업 공간 에이전트"
+  },
+  "splash": {
+   "edition": "호기심을 위한 공간",
+   "eyebrow": "배움을 계속 이어 가세요",
+   "tagline": "호기심이 계속 자라나도록.",
+   "intro1": "읽기에서 이해로, 질문에서 탐구로.",
+   "intro2": "곧 다음 학습이 시작됩니다.",
+   "artCaption": "읽기 · 묻기 · 탐구하기",
+   "cardLabel": "시작 상태",
+   "progressLabel": "DeepSteam 시작 진행률",
+   "checklistLabel": "준비 중인 구성 요소",
+   "footerMark": "다음 아이디어를 위해",
+   "retry": "다시 시도",
+   "logs": "시작 로그 열기",
+   "copy": "세부 정보 복사",
+   "copied": "복사됨",
+   "copyFailed": "복사하지 못했습니다. 대신 ‘시작 로그 열기’를 사용하세요.",
+   "logsFailed": "로그 폴더를 열지 못했습니다. 앱을 다시 연 후 다시 시도하세요.",
+   "starting": "학습 서비스를 준비하는 중…",
+   "opening": "서비스가 준비되었습니다. 학습 공간을 여는 중…",
+   "error-services": "학습 서비스 시작이 완료되지 않았습니다.",
+   "error-page": "서비스는 실행 중이지만 학습 페이지가 열리지 않았습니다.",
+   "error-cleanup": "이전 시작을 아직 정리하는 중입니다.",
+   "noteStarting": "모든 준비가 끝나면 DeepSteam이 자동으로 열립니다. 작업 공간, 강좌, 기록은 그대로 유지됩니다.",
+   "noteFailed": "학습 기록과 모델 설정은 그대로 유지됩니다. 다시 시도하거나 시작 로그를 열어 보세요.",
+   "slow": "평소보다 시작이 오래 걸리고 있습니다. 설치나 업데이트 후 처음 시작할 때는 몇 분 걸릴 수 있습니다.",
+   "phaseStarting": "준비 중",
+   "phaseOpening": "거의 다 됐습니다",
+   "phaseFailed": "다시 시도 필요",
+   "ready": "준비 완료",
+   "svc_engine": "학습 엔진",
+   "svc_harness": "작업 공간 에이전트",
+   "svc_classroom": "교실",
+   "svc_renderer": "문서 렌더러",
+   "svc_interface": "학습 화면",
+   "svc_portal": "서비스 포털",
+   "svc_page": "학습 공간 열기",
+   "svc_page_detail": "모든 준비가 끝나면 열립니다",
+   "tips": [
+    "문서 하나에서 시작해 읽기, 질문, 이해를 하나로 이어 보세요.",
+    "모든 연습이 저장되므로 다음에는 멈춘 곳에서 이어 갈 수 있습니다.",
+    "모델과 API 설정은 앱 안에서 언제든지 바꿀 수 있습니다."
+   ],
+   "details": {
+    "engine": [
+     "대화와 기록 복원 중",
+     "지식 베이스 확인 중",
+     "모델 및 도구 설정 불러오는 중"
+    ],
+    "harness": [
+     "작업 공간과 도구 불러오는 중",
+     "폴더 접근 권한 확인 중"
+    ],
+    "classroom": [
+     "교실 장면 준비 중"
+    ],
+    "renderer": [
+     "PDF, 슬라이드, 수식 준비 중"
+    ],
+    "interface": [
+     "화면 시작 중"
+    ],
+    "portal": [
+     "서비스 연결 중"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "학습 기록, 작업 공간, 모델 설정은 그대로 유지됩니다.",
+   "port_in_use": {
+    "title": "다른 프로그램이 포트를 사용하고 있습니다",
+    "cause": "포트 {ports}번을 {holder}에서 사용하고 있어 {services}에서 쓸 수 없습니다.",
+    "fix_deepsteam": "트레이 아이콘에서 이전 DeepSteam을 종료(또는 PC를 다시 시작)한 후 ‘다시 시도’를 선택하세요.",
+    "fix_other": "{holder}을 닫거나 PC를 다시 시작한 후 ‘다시 시도’를 선택하세요."
+   },
+   "holder_deepsteam": "아직 실행 중인 이전 DeepSteam",
+   "holder_named": "“{name}” 프로그램",
+   "holder_unknown": "다른 프로그램",
+   "service_exited": {
+    "title": "시작하는 중에 {services} 작동이 멈췄습니다",
+    "cause": "대개 일시적인 문제입니다.",
+    "fix": "‘다시 시도’를 선택하세요. 다시 발생하면 ‘세부 정보 복사’를 선택해 지원팀에 보내 주세요."
+   },
+   "service_start_failed": {
+    "title": "학습 서비스를 시작할 수 없습니다",
+    "cause": "{services} 시작에 실패했습니다.",
+    "fix": "‘다시 시도’를 선택하세요. 다시 발생하면 ‘세부 정보 복사’를 선택해 지원팀에 보내 주세요."
+   },
+   "timeout": {
+    "title": "시작이 예상보다 오래 걸렸습니다",
+    "cause": "{services} 준비가 제시간에 끝나지 않았습니다.",
+    "fix": "‘다시 시도’를 선택하세요. 설치나 업데이트 후 처음 시작할 때는 몇 분 걸릴 수 있으며, PC를 다시 시작하는 것도 도움이 됩니다."
+   },
+   "missing_runtime": {
+    "title": "프로그램 파일이 없습니다",
+    "cause": "{file} 파일을 찾을 수 없습니다. 보안 소프트웨어가 격리했을 수 있습니다.",
+    "fix": "보안 소프트웨어에서 파일을 복원하거나, DeepSteam 설치 프로그램을 다시 실행해 복구하세요."
+   },
+   "permission_denied": {
+    "title": "DeepSteam이 데이터 폴더에 쓸 수 없습니다",
+    "cause": "데이터 폴더가 읽기 전용이거나 현재 계정에 쓰기 권한이 없습니다.",
+    "fix": "데이터 폴더에 쓸 수 있는지(보호된 폴더나 동기화 중인 폴더가 아닌지) 확인한 후 ‘다시 시도’를 선택하세요."
+   },
+   "file_locked": {
+    "title": "다른 프로그램이 파일을 사용하고 있습니다",
+    "cause": "보안 소프트웨어나 다른 프로그램이 DeepSteam 파일을 잠그고 있습니다.",
+    "fix": "잠시 기다린 후 ‘다시 시도’를 선택하세요. 계속 발생하면 DeepSteam 폴더를 보안 소프트웨어의 예외 목록에 추가하세요."
+   },
+   "disk_full": {
+    "title": "디스크 공간이 가득 찼습니다",
+    "cause": "DeepSteam이 새 파일을 쓸 수 없습니다.",
+    "fix": "디스크 공간을 확보한 후 ‘다시 시도’를 선택하세요."
+   },
+   "lifecycle_busy": {
+    "title": "이전 세션을 아직 종료하는 중입니다",
+    "cause": "DeepSteam이 지난번에 시작한 서비스를 중지하고 있습니다.",
+    "fix": "몇 초 기다린 후 ‘다시 시도’를 선택하세요."
+   },
+   "unknown": {
+    "title": "학습 서비스를 시작할 수 없습니다",
+    "cause": "시작이 완료되지 않았습니다.",
+    "fix": "‘다시 시도’를 선택하세요. 다시 발생하면 ‘세부 정보 복사’를 선택해 지원팀에 보내 주세요."
+   },
+   "page": {
+    "title": "학습 페이지가 열리지 않았습니다",
+    "cause": "서비스는 실행 중이지만 페이지 로딩이 끝나지 않았습니다.",
+    "fix": "‘다시 시도’를 선택하세요."
+   },
+   "cleanup": {
+    "title": "이전 시작이 아직 정리되지 않았습니다",
+    "cause": "서비스가 두 번 시작되지 않도록 DeepSteam이 여기서 잠시 멈췄습니다.",
+    "fix": "잠시 기다린 후 ‘다시 시도’를 선택하세요."
+   },
+   "boot_install": {
+    "title": "DeepSteam 프로그램 파일을 찾을 수 없습니다",
+    "cause": "설치 폴더가 완전하지 않거나 프로그램이 이동되었습니다.",
+    "fix": "DeepSteam 설치 프로그램을 다시 실행해 복구하세요."
+   },
+   "boot_storage": {
+    "title": "DeepSteam이 데이터 폴더를 사용할 수 없습니다",
+    "cause": "데이터 폴더를 만들거나 쓸 수 없었습니다.",
+    "fix": "데이터 폴더가 있는 드라이브가 연결되어 있고 쓸 수 있는지 확인한 후 ‘다시 시도’를 선택하세요."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · 백그라운드에서 실행 중",
+   "trayOpen": "DeepSteam 열기",
+   "trayQuit": "종료하고 서비스 중지",
+   "trayKeep": "창을 닫아도 백그라운드에서 계속 실행",
+   "closeTitle": "DeepSteam 닫기",
+   "closeMessage": "창을 닫을 때 DeepSteam을 어떻게 할까요?",
+   "closeDetail": "백그라운드에서 실행하면 진행 중인 작업이 계속되고 다음에 더 빨리 열립니다. 종료하면 로컬 학습 서비스가 중지되며, 끝나지 않은 대화는 다음에 이어서 할 수 있습니다. 이 설정은 나중에 트레이 아이콘 메뉴에서 바꿀 수 있습니다.",
+   "closeKeep": "백그라운드에서 계속 실행",
+   "closeQuit": "DeepSteam 종료",
+   "closeCancel": "취소",
+   "workspaceTitle": "DeepSteam 작업 공간 폴더 선택",
+   "workspaceButton": "이 폴더 선택",
+   "browserErrorTitle": "브라우저를 열 수 없습니다",
+   "browserErrorBody": "Windows 설정에서 기본 브라우저를 확인한 후 링크를 다시 선택하세요.",
+   "micTitle": "DeepSteam 마이크 접근",
+   "micMessage": "이 수업에서 마이크를 사용하도록 허용할까요?",
+   "micDetail": "직접 연 로컬 학습 페이지에서만 사용합니다.",
+   "micDeny": "허용 안 함",
+   "micAllow": "허용",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "로컬 페이지를 열 수 없습니다. 기록과 모델 설정은 그대로 유지됩니다. 앱을 다시 열어 주세요."
+  }
+ },
+ "de": {
+  "serviceNames": {
+   "portal": "Dienstportal",
+   "deeptutor_api": "Lern-Engine",
+   "deeptutor_ui": "Lernoberfläche",
+   "openmaic": "Interaktives Klassenzimmer",
+   "renderer": "Dokument-Renderer",
+   "harness": "Arbeitsbereichs-Agent"
+  },
+  "splash": {
+   "edition": "Raum für Neugier",
+   "eyebrow": "Weiter lernen",
+   "tagline": "Damit Neugier weiter wächst.",
+   "intro1": "Vom Lesen zum Verstehen, von Fragen zum Entdecken.",
+   "intro2": "Deine nächste Lerneinheit beginnt gleich.",
+   "artCaption": "Lesen · Fragen · Entdecken",
+   "cardLabel": "Startstatus",
+   "progressLabel": "Startfortschritt von DeepSteam",
+   "checklistLabel": "Komponenten in Vorbereitung",
+   "footerMark": "Bereit für deine nächste Idee",
+   "retry": "Erneut versuchen",
+   "logs": "Startprotokolle öffnen",
+   "copy": "Details kopieren",
+   "copied": "Kopiert",
+   "copyFailed": "Kopieren nicht möglich. Verwende stattdessen „Startprotokolle öffnen“.",
+   "logsFailed": "Der Protokollordner konnte nicht geöffnet werden. Öffne die App erneut und versuche es noch einmal.",
+   "starting": "Deine Lerndienste werden vorbereitet …",
+   "opening": "Die Dienste sind bereit. Dein Lernbereich wird geöffnet …",
+   "error-services": "Die Lerndienste wurden nicht vollständig gestartet.",
+   "error-page": "Die Dienste laufen, aber die Lernseite wurde nicht geöffnet.",
+   "error-cleanup": "Der vorherige Start wird noch bereinigt.",
+   "noteStarting": "DeepSteam öffnet sich automatisch, sobald alles bereit ist. Deine Arbeitsbereiche, Kurse und Lerndaten bleiben erhalten.",
+   "noteFailed": "Deine Lerndaten und Modelleinstellungen bleiben erhalten. Du kannst es erneut versuchen oder die Startprotokolle öffnen.",
+   "slow": "Dieser Start dauert länger als üblich. Der erste Start nach einer Installation oder einem Update kann einige Minuten dauern.",
+   "phaseStarting": "Vorbereitung",
+   "phaseOpening": "Gleich geschafft",
+   "phaseFailed": "Neuer Versuch nötig",
+   "ready": "Bereit",
+   "svc_engine": "Lern-Engine",
+   "svc_harness": "Arbeitsbereichs-Agent",
+   "svc_classroom": "Klassenzimmer",
+   "svc_renderer": "Dokument-Renderer",
+   "svc_interface": "Lernoberfläche",
+   "svc_portal": "Dienstportal",
+   "svc_page": "Lernbereich öffnen",
+   "svc_page_detail": "Öffnet sich, sobald alles bereit ist",
+   "tips": [
+    "Beginne mit einem Dokument und verbinde Lesen, Fragen und Verstehen.",
+    "Jede Übung wird gespeichert, sodass du beim nächsten Mal dort weitermachst, wo du aufgehört hast.",
+    "Modell- und API-Einstellungen lassen sich jederzeit in der App ändern."
+   ],
+   "details": {
+    "engine": [
+     "Chats und Lerndaten werden wiederhergestellt",
+     "Wissensdatenbanken werden geprüft",
+     "Modell- und Werkzeugeinstellungen werden geladen"
+    ],
+    "harness": [
+     "Arbeitsbereiche und Werkzeuge werden geladen",
+     "Ordnerzugriff wird geprüft"
+    ],
+    "classroom": [
+     "Szenen im Klassenzimmer werden vorbereitet"
+    ],
+    "renderer": [
+     "PDF, Folien und Formeln werden vorbereitet"
+    ],
+    "interface": [
+     "Oberfläche wird gestartet"
+    ],
+    "portal": [
+     "Dienste werden verbunden"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Deine Lerndaten, Arbeitsbereiche und Modelleinstellungen bleiben erhalten.",
+   "port_in_use": {
+    "title": "Ein Port wird von einem anderen Programm verwendet",
+    "cause": "Port {ports} ist durch {holder} belegt. Betroffen: {services}.",
+    "fix_deepsteam": "Beende das frühere DeepSteam über das Symbol im Infobereich (oder starte den PC neu) und wähle dann „Erneut versuchen“.",
+    "fix_other": "Schließe {holder} oder starte den PC neu und wähle dann „Erneut versuchen“."
+   },
+   "holder_deepsteam": "ein früheres DeepSteam, das noch läuft",
+   "holder_named": "„{name}“",
+   "holder_unknown": "ein anderes Programm",
+   "service_exited": {
+    "title": "Beim Start unerwartet beendet: {services}",
+    "cause": "Das ist meist ein einmaliges Problem.",
+    "fix": "Wähle „Erneut versuchen“. Wenn es wieder passiert, wähle „Details kopieren“ und sende die Details an den Support."
+   },
+   "service_start_failed": {
+    "title": "Die Lerndienste konnten nicht starten",
+    "cause": "Nicht gestartet: {services}.",
+    "fix": "Wähle „Erneut versuchen“. Wenn es wieder passiert, wähle „Details kopieren“ und sende die Details an den Support."
+   },
+   "timeout": {
+    "title": "Der Start dauerte länger als erwartet",
+    "cause": "Nicht rechtzeitig bereit: {services}.",
+    "fix": "Wähle „Erneut versuchen“. Der erste Start nach einer Installation oder einem Update kann einige Minuten dauern; auch ein Neustart des PCs hilft."
+   },
+   "missing_runtime": {
+    "title": "Eine Programmdatei fehlt",
+    "cause": "{file} wurde nicht gefunden. Sicherheitssoftware verschiebt solche Dateien manchmal in die Quarantäne.",
+    "fix": "Stelle die Datei in deiner Sicherheitssoftware wieder her oder führe das DeepSteam-Installationsprogramm erneut aus, um die Installation zu reparieren."
+   },
+   "permission_denied": {
+    "title": "DeepSteam kann nicht in seinen Datenordner schreiben",
+    "cause": "Der Datenordner ist schreibgeschützt oder dein Konto hat keine Schreibrechte dafür.",
+    "fix": "Stelle sicher, dass der Datenordner beschreibbar ist (kein geschützter oder synchronisierter Ordner), und wähle dann „Erneut versuchen“."
+   },
+   "file_locked": {
+    "title": "Eine Datei wird von einem anderen Programm verwendet",
+    "cause": "Sicherheitssoftware oder ein anderes Programm sperrt eine DeepSteam-Datei.",
+    "fix": "Warte einen Moment und wähle „Erneut versuchen“. Wenn das wiederholt passiert, füge den DeepSteam-Ordner zu den Ausnahmen deiner Sicherheitssoftware hinzu."
+   },
+   "disk_full": {
+    "title": "Der Datenträger ist voll",
+    "cause": "DeepSteam kann keine neuen Dateien schreiben.",
+    "fix": "Gib Speicherplatz frei und wähle dann „Erneut versuchen“."
+   },
+   "lifecycle_busy": {
+    "title": "Die vorherige Sitzung wird noch beendet",
+    "cause": "DeepSteam beendet die Dienste des letzten Starts.",
+    "fix": "Warte einige Sekunden und wähle dann „Erneut versuchen“."
+   },
+   "unknown": {
+    "title": "Die Lerndienste konnten nicht starten",
+    "cause": "Der Start wurde nicht abgeschlossen.",
+    "fix": "Wähle „Erneut versuchen“. Wenn es wieder passiert, wähle „Details kopieren“ und sende die Details an den Support."
+   },
+   "page": {
+    "title": "Die Lernseite wurde nicht geöffnet",
+    "cause": "Die Dienste laufen, aber die Seite wurde nicht vollständig geladen.",
+    "fix": "Wähle „Erneut versuchen“."
+   },
+   "cleanup": {
+    "title": "Der vorherige Start ist noch nicht bereinigt",
+    "cause": "DeepSteam hat hier angehalten, damit kein Dienst doppelt gestartet wird.",
+    "fix": "Warte einen Moment und wähle dann „Erneut versuchen“."
+   },
+   "boot_install": {
+    "title": "Die Programmdateien von DeepSteam wurden nicht gefunden",
+    "cause": "Der Installationsordner ist unvollständig oder das Programm wurde verschoben.",
+    "fix": "Führe das DeepSteam-Installationsprogramm erneut aus, um die Installation zu reparieren."
+   },
+   "boot_storage": {
+    "title": "DeepSteam kann seinen Datenordner nicht verwenden",
+    "cause": "Der Datenordner konnte nicht erstellt oder beschrieben werden.",
+    "fix": "Stelle sicher, dass das Laufwerk mit dem Datenordner verbunden und beschreibbar ist, und wähle dann „Erneut versuchen“."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · läuft im Hintergrund",
+   "trayOpen": "DeepSteam öffnen",
+   "trayQuit": "Beenden und Dienste stoppen",
+   "trayKeep": "Beim Schließen des Fensters im Hintergrund weiterlaufen",
+   "closeTitle": "DeepSteam schließen",
+   "closeMessage": "Was soll DeepSteam tun, wenn du das Fenster schließt?",
+   "closeDetail": "Im Hintergrund laufen begonnene Aufgaben weiter, und DeepSteam öffnet sich beim nächsten Mal schneller. Beim Beenden werden die lokalen Lerndienste gestoppt; ein unvollendeter Chat kann beim nächsten Mal fortgesetzt werden. Du kannst das später im Menü des Symbols im Infobereich ändern.",
+   "closeKeep": "Im Hintergrund weiterlaufen",
+   "closeQuit": "DeepSteam beenden",
+   "closeCancel": "Abbrechen",
+   "workspaceTitle": "Arbeitsbereichsordner für DeepSteam wählen",
+   "workspaceButton": "Diesen Ordner wählen",
+   "browserErrorTitle": "Browser konnte nicht geöffnet werden",
+   "browserErrorBody": "Prüfe deinen Standardbrowser in den Windows-Einstellungen und wähle den Link dann erneut aus.",
+   "micTitle": "Mikrofonzugriff für DeepSteam",
+   "micMessage": "Darf diese Lektion dein Mikrofon verwenden?",
+   "micDetail": "Nur für die lokale Lernseite, die du geöffnet hast.",
+   "micDeny": "Nicht zulassen",
+   "micAllow": "Zulassen",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "Die lokale Seite konnte nicht geöffnet werden. Deine Lerndaten und Modelleinstellungen bleiben erhalten. Bitte öffne die App erneut."
+  }
+ },
+ "fr": {
+  "serviceNames": {
+   "portal": "portail des services",
+   "deeptutor_api": "moteur d’apprentissage",
+   "deeptutor_ui": "interface d’apprentissage",
+   "openmaic": "classe interactive",
+   "renderer": "moteur de rendu des documents",
+   "harness": "agent de l’espace de travail"
+  },
+  "splash": {
+   "edition": "Place à la curiosité",
+   "eyebrow": "Continuer à apprendre",
+   "tagline": "Laissez grandir votre curiosité.",
+   "intro1": "De la lecture à la compréhension, des questions à l’exploration.",
+   "intro2": "Votre prochaine séance va commencer.",
+   "artCaption": "Lire · Questionner · Explorer",
+   "cardLabel": "État du démarrage",
+   "progressLabel": "Progression du démarrage de DeepSteam",
+   "checklistLabel": "Composants en préparation",
+   "footerMark": "Prêt pour votre prochaine idée",
+   "retry": "Réessayer",
+   "logs": "Ouvrir les journaux de démarrage",
+   "copy": "Copier les détails",
+   "copied": "Copié",
+   "copyFailed": "Impossible de copier. Utilisez plutôt « Ouvrir les journaux de démarrage ».",
+   "logsFailed": "Impossible d’ouvrir le dossier des journaux. Rouvrez l’application et réessayez.",
+   "starting": "Préparation de vos services d’apprentissage…",
+   "opening": "Les services sont prêts. Ouverture de votre espace d’apprentissage…",
+   "error-services": "Les services d’apprentissage n’ont pas fini de démarrer.",
+   "error-page": "Les services fonctionnent, mais la page d’apprentissage ne s’est pas ouverte.",
+   "error-cleanup": "Le démarrage précédent est encore en cours de nettoyage.",
+   "noteStarting": "DeepSteam s’ouvrira automatiquement dès que tout sera prêt. Vos espaces de travail, vos cours et votre historique sont conservés.",
+   "noteFailed": "Votre historique d’apprentissage et vos paramètres de modèle sont conservés. Vous pouvez réessayer ou ouvrir les journaux de démarrage.",
+   "slow": "Ce démarrage prend plus de temps que d’habitude. Le premier démarrage après une installation ou une mise à jour peut prendre quelques minutes.",
+   "phaseStarting": "Préparation",
+   "phaseOpening": "Presque prêt",
+   "phaseFailed": "Nouvel essai nécessaire",
+   "ready": "Prêt",
+   "svc_engine": "Moteur d’apprentissage",
+   "svc_harness": "Agent de l’espace de travail",
+   "svc_classroom": "Classe",
+   "svc_renderer": "Rendu des documents",
+   "svc_interface": "Interface d’apprentissage",
+   "svc_portal": "Portail des services",
+   "svc_page": "Ouvrir votre espace d’apprentissage",
+   "svc_page_detail": "S’ouvre dès que tout est prêt",
+   "tips": [
+    "Partez d’un seul document et reliez lecture, questions et compréhension.",
+    "Chaque exercice est conservé : la prochaine fois, vous reprendrez là où vous en étiez.",
+    "Les paramètres du modèle et de l’API peuvent être modifiés à tout moment dans l’application."
+   ],
+   "details": {
+    "engine": [
+     "Restauration des discussions et de l’historique",
+     "Vérification des bases de connaissances",
+     "Chargement des paramètres de modèle et d’outils"
+    ],
+    "harness": [
+     "Chargement des espaces de travail et des outils",
+     "Vérification de l’accès aux dossiers"
+    ],
+    "classroom": [
+     "Préparation des scènes de la classe"
+    ],
+    "renderer": [
+     "Préparation des PDF, diapositives et formules"
+    ],
+    "interface": [
+     "Démarrage de l’interface"
+    ],
+    "portal": [
+     "Connexion des services"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Votre historique d’apprentissage, vos espaces de travail et vos paramètres de modèle sont conservés.",
+   "port_in_use": {
+    "title": "Un port est utilisé par un autre programme",
+    "cause": "Le port {ports} est occupé par {holder}. Services concernés : {services}.",
+    "fix_deepsteam": "Quittez l’ancienne instance de DeepSteam depuis l’icône de la zone de notification (ou redémarrez votre PC), puis choisissez « Réessayer ».",
+    "fix_other": "Fermez {holder} ou redémarrez votre PC, puis choisissez « Réessayer »."
+   },
+   "holder_deepsteam": "une ancienne instance de DeepSteam encore en cours d’exécution",
+   "holder_named": "« {name} »",
+   "holder_unknown": "un autre programme",
+   "service_exited": {
+    "title": "Arrêt inattendu au démarrage : {services}",
+    "cause": "Il s’agit généralement d’un problème ponctuel.",
+    "fix": "Choisissez « Réessayer ». Si le problème se reproduit, choisissez « Copier les détails » et envoyez-les à l’assistance."
+   },
+   "service_start_failed": {
+    "title": "Les services d’apprentissage n’ont pas pu démarrer",
+    "cause": "Échec du démarrage : {services}.",
+    "fix": "Choisissez « Réessayer ». Si le problème se reproduit, choisissez « Copier les détails » et envoyez-les à l’assistance."
+   },
+   "timeout": {
+    "title": "Le démarrage a pris plus de temps que prévu",
+    "cause": "Pas prêt à temps : {services}.",
+    "fix": "Choisissez « Réessayer ». Le premier démarrage après une installation ou une mise à jour peut prendre quelques minutes ; redémarrer votre PC peut aussi aider."
+   },
+   "missing_runtime": {
+    "title": "Un fichier du programme est manquant",
+    "cause": "{file} est introuvable. Les logiciels de sécurité mettent parfois ce type de fichier en quarantaine.",
+    "fix": "Restaurez le fichier dans votre logiciel de sécurité, ou relancez le programme d’installation de DeepSteam pour réparer l’installation."
+   },
+   "permission_denied": {
+    "title": "DeepSteam ne peut pas écrire dans son dossier de données",
+    "cause": "Le dossier de données est en lecture seule ou votre compte n’a pas le droit d’y écrire.",
+    "fix": "Vérifiez que le dossier de données est accessible en écriture (pas un dossier protégé ou synchronisé), puis choisissez « Réessayer »."
+   },
+   "file_locked": {
+    "title": "Un fichier est utilisé par un autre programme",
+    "cause": "Un logiciel de sécurité ou un autre programme verrouille un fichier de DeepSteam.",
+    "fix": "Patientez un instant, puis choisissez « Réessayer ». Si cela se reproduit, ajoutez le dossier DeepSteam aux exclusions de votre logiciel de sécurité."
+   },
+   "disk_full": {
+    "title": "Le disque est plein",
+    "cause": "DeepSteam ne peut pas écrire de nouveaux fichiers.",
+    "fix": "Libérez de l’espace disque, puis choisissez « Réessayer »."
+   },
+   "lifecycle_busy": {
+    "title": "La session précédente est encore en cours de fermeture",
+    "cause": "DeepSteam arrête les services du dernier démarrage.",
+    "fix": "Patientez quelques secondes, puis choisissez « Réessayer »."
+   },
+   "unknown": {
+    "title": "Les services d’apprentissage n’ont pas pu démarrer",
+    "cause": "Le démarrage n’a pas abouti.",
+    "fix": "Choisissez « Réessayer ». Si le problème se reproduit, choisissez « Copier les détails » et envoyez-les à l’assistance."
+   },
+   "page": {
+    "title": "La page d’apprentissage ne s’est pas ouverte",
+    "cause": "Les services fonctionnent, mais la page n’a pas fini de se charger.",
+    "fix": "Choisissez « Réessayer »."
+   },
+   "cleanup": {
+    "title": "Le démarrage précédent n’est pas encore nettoyé",
+    "cause": "DeepSteam s’est arrêté ici pour qu’aucun service ne soit démarré deux fois.",
+    "fix": "Patientez un instant, puis choisissez « Réessayer »."
+   },
+   "boot_install": {
+    "title": "Les fichiers du programme DeepSteam sont introuvables",
+    "cause": "Le dossier d’installation est incomplet ou le programme a été déplacé.",
+    "fix": "Relancez le programme d’installation de DeepSteam pour réparer l’installation."
+   },
+   "boot_storage": {
+    "title": "DeepSteam ne peut pas utiliser son dossier de données",
+    "cause": "Le dossier de données n’a pas pu être créé ou n’est pas accessible en écriture.",
+    "fix": "Vérifiez que le lecteur contenant le dossier de données est connecté et accessible en écriture, puis choisissez « Réessayer »."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · en arrière-plan",
+   "trayOpen": "Ouvrir DeepSteam",
+   "trayQuit": "Quitter et arrêter les services",
+   "trayKeep": "Continuer en arrière-plan à la fermeture de la fenêtre",
+   "closeTitle": "Fermer DeepSteam",
+   "closeMessage": "Que doit faire DeepSteam quand vous fermez la fenêtre ?",
+   "closeDetail": "En arrière-plan, les tâches en cours continuent et DeepSteam s’ouvre plus vite la prochaine fois. Quitter arrête les services d’apprentissage locaux ; une discussion inachevée pourra être reprise la prochaine fois. Vous pourrez modifier ce choix plus tard depuis le menu de l’icône de la zone de notification.",
+   "closeKeep": "Continuer en arrière-plan",
+   "closeQuit": "Quitter DeepSteam",
+   "closeCancel": "Annuler",
+   "workspaceTitle": "Choisir un dossier d’espace de travail DeepSteam",
+   "workspaceButton": "Choisir ce dossier",
+   "browserErrorTitle": "Impossible d’ouvrir votre navigateur",
+   "browserErrorBody": "Vérifiez votre navigateur par défaut dans les paramètres Windows, puis sélectionnez à nouveau le lien.",
+   "micTitle": "Accès au microphone pour DeepSteam",
+   "micMessage": "Autoriser cette leçon à utiliser votre microphone ?",
+   "micDetail": "Uniquement pour la page d’apprentissage locale que vous avez ouverte.",
+   "micDeny": "Ne pas autoriser",
+   "micAllow": "Autoriser",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "La page locale n’a pas pu s’ouvrir. Votre historique et vos paramètres de modèle sont conservés. Veuillez rouvrir l’application."
+  }
+ },
+ "es": {
+  "serviceNames": {
+   "portal": "el portal de servicios",
+   "deeptutor_api": "el motor de aprendizaje",
+   "deeptutor_ui": "la interfaz de aprendizaje",
+   "openmaic": "el aula interactiva",
+   "renderer": "el renderizador de documentos",
+   "harness": "el agente del espacio de trabajo"
+  },
+  "splash": {
+   "edition": "Espacio para la curiosidad",
+   "eyebrow": "Que el aprendizaje continúe",
+   "tagline": "Que la curiosidad siga creciendo.",
+   "intro1": "De leer a comprender, de preguntar a explorar.",
+   "intro2": "Tu próxima sesión está por comenzar.",
+   "artCaption": "Leer · Preguntar · Explorar",
+   "cardLabel": "Estado del inicio",
+   "progressLabel": "Progreso del inicio de DeepSteam",
+   "checklistLabel": "Componentes en preparación",
+   "footerMark": "Listo para tu próxima idea",
+   "retry": "Reintentar",
+   "logs": "Abrir registros de inicio",
+   "copy": "Copiar detalles",
+   "copied": "Copiado",
+   "copyFailed": "No se pudo copiar. Usa \"Abrir registros de inicio\" en su lugar.",
+   "logsFailed": "No se pudo abrir la carpeta de registros. Vuelve a abrir la aplicación e inténtalo de nuevo.",
+   "starting": "Preparando tus servicios de aprendizaje…",
+   "opening": "Los servicios están listos. Abriendo tu espacio de aprendizaje…",
+   "error-services": "Los servicios de aprendizaje no terminaron de iniciarse.",
+   "error-page": "Los servicios están en ejecución, pero la página de aprendizaje no se abrió.",
+   "error-cleanup": "Todavía se está limpiando el inicio anterior.",
+   "noteStarting": "DeepSteam se abrirá automáticamente cuando todo esté listo. Tus espacios de trabajo, cursos y registros se conservan.",
+   "noteFailed": "Tus registros de aprendizaje y la configuración del modelo se conservan. Puedes reintentar o abrir los registros de inicio.",
+   "slow": "Este inicio está tardando más de lo normal. El primer inicio después de instalar o actualizar puede tardar unos minutos.",
+   "phaseStarting": "Preparando",
+   "phaseOpening": "Casi listo",
+   "phaseFailed": "Hay que reintentar",
+   "ready": "Listo",
+   "svc_engine": "Motor de aprendizaje",
+   "svc_harness": "Agente del espacio de trabajo",
+   "svc_classroom": "Aula",
+   "svc_renderer": "Renderizador de documentos",
+   "svc_interface": "Interfaz de aprendizaje",
+   "svc_portal": "Portal de servicios",
+   "svc_page": "Abrir tu espacio de aprendizaje",
+   "svc_page_detail": "Se abre cuando todo esté listo",
+   "tips": [
+    "Empieza con un documento y conecta la lectura, las preguntas y la comprensión.",
+    "Cada práctica se guarda, así que la próxima vez continuarás donde lo dejaste.",
+    "La configuración del modelo y de la API se puede cambiar en la aplicación en cualquier momento."
+   ],
+   "details": {
+    "engine": [
+     "Restaurando conversaciones y registros",
+     "Comprobando las bases de conocimientos",
+     "Cargando la configuración de modelos y herramientas"
+    ],
+    "harness": [
+     "Cargando espacios de trabajo y herramientas",
+     "Comprobando el acceso a carpetas"
+    ],
+    "classroom": [
+     "Preparando las escenas del aula"
+    ],
+    "renderer": [
+     "Preparando PDF, diapositivas y fórmulas"
+    ],
+    "interface": [
+     "Iniciando la interfaz"
+    ],
+    "portal": [
+     "Conectando los servicios"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Tus registros de aprendizaje, espacios de trabajo y configuración del modelo se conservan.",
+   "port_in_use": {
+    "title": "Otro programa está usando un puerto",
+    "cause": "No se puede usar el puerto {ports} para {services} porque lo está usando {holder}.",
+    "fix_deepsteam": "Cierra el DeepSteam anterior desde el ícono del área de notificación (o reinicia tu PC) y luego elige \"Reintentar\".",
+    "fix_other": "Cierra {holder} o reinicia tu PC y luego elige \"Reintentar\"."
+   },
+   "holder_deepsteam": "un DeepSteam anterior que sigue en ejecución",
+   "holder_named": "\"{name}\"",
+   "holder_unknown": "otro programa",
+   "service_exited": {
+    "title": "Se detuvo {services} durante el inicio",
+    "cause": "Esto suele ser un problema puntual.",
+    "fix": "Elige \"Reintentar\". Si vuelve a ocurrir, elige \"Copiar detalles\" y envíalos al soporte técnico."
+   },
+   "service_start_failed": {
+    "title": "No se pudieron iniciar los servicios de aprendizaje",
+    "cause": "No se pudo iniciar {services}.",
+    "fix": "Elige \"Reintentar\". Si vuelve a ocurrir, elige \"Copiar detalles\" y envíalos al soporte técnico."
+   },
+   "timeout": {
+    "title": "El inicio tardó más de lo esperado",
+    "cause": "No se pudo preparar {services} a tiempo.",
+    "fix": "Elige \"Reintentar\". El primer inicio después de instalar o actualizar puede tardar unos minutos; reiniciar tu PC también ayuda."
+   },
+   "missing_runtime": {
+    "title": "Falta un archivo del programa",
+    "cause": "No se encontró {file}. A veces el software de seguridad lo pone en cuarentena.",
+    "fix": "Restaura el archivo en tu software de seguridad o vuelve a ejecutar el instalador de DeepSteam para repararlo."
+   },
+   "permission_denied": {
+    "title": "DeepSteam no puede escribir en tu carpeta de datos",
+    "cause": "La carpeta de datos es de solo lectura o tu cuenta no tiene permiso para escribir en ella.",
+    "fix": "Asegúrate de que se pueda escribir en la carpeta de datos (que no sea una carpeta protegida o en sincronización) y luego elige \"Reintentar\"."
+   },
+   "file_locked": {
+    "title": "Otro programa está usando un archivo",
+    "cause": "El software de seguridad u otro programa está bloqueando un archivo de DeepSteam.",
+    "fix": "Espera un momento y elige \"Reintentar\". Si sigue ocurriendo, agrega la carpeta de DeepSteam a las exclusiones de tu software de seguridad."
+   },
+   "disk_full": {
+    "title": "El disco está lleno",
+    "cause": "DeepSteam no puede escribir archivos nuevos.",
+    "fix": "Libera espacio en el disco y luego elige \"Reintentar\"."
+   },
+   "lifecycle_busy": {
+    "title": "La sesión anterior todavía se está cerrando",
+    "cause": "DeepSteam está deteniendo los servicios del último inicio.",
+    "fix": "Espera unos segundos y luego elige \"Reintentar\"."
+   },
+   "unknown": {
+    "title": "No se pudieron iniciar los servicios de aprendizaje",
+    "cause": "El inicio no terminó.",
+    "fix": "Elige \"Reintentar\". Si vuelve a ocurrir, elige \"Copiar detalles\" y envíalos al soporte técnico."
+   },
+   "page": {
+    "title": "La página de aprendizaje no se abrió",
+    "cause": "Los servicios están en ejecución, pero la página no terminó de cargarse.",
+    "fix": "Elige \"Reintentar\"."
+   },
+   "cleanup": {
+    "title": "Todavía no se ha limpiado el inicio anterior",
+    "cause": "DeepSteam se detuvo aquí para que ningún servicio se inicie dos veces.",
+    "fix": "Espera un momento y luego elige \"Reintentar\"."
+   },
+   "boot_install": {
+    "title": "No se encontraron los archivos del programa de DeepSteam",
+    "cause": "La carpeta de instalación está incompleta o el programa se movió.",
+    "fix": "Vuelve a ejecutar el instalador de DeepSteam para repararlo."
+   },
+   "boot_storage": {
+    "title": "DeepSteam no puede usar tu carpeta de datos",
+    "cause": "No se pudo crear la carpeta de datos o escribir en ella.",
+    "fix": "Asegúrate de que la unidad de la carpeta de datos esté conectada y permita escribir, y luego elige \"Reintentar\"."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · en ejecución en segundo plano",
+   "trayOpen": "Abrir DeepSteam",
+   "trayQuit": "Salir y detener servicios",
+   "trayKeep": "Seguir en segundo plano al cerrar la ventana",
+   "closeTitle": "Cerrar DeepSteam",
+   "closeMessage": "¿Qué debe hacer DeepSteam al cerrar la ventana?",
+   "closeDetail": "En segundo plano, las tareas en curso continúan y DeepSteam se abre más rápido la próxima vez. Al salir se detienen los servicios locales de aprendizaje; una conversación sin terminar se puede continuar la próxima vez. Puedes cambiar esto más tarde desde el menú del ícono del área de notificación.",
+   "closeKeep": "Seguir en segundo plano",
+   "closeQuit": "Salir de DeepSteam",
+   "closeCancel": "Cancelar",
+   "workspaceTitle": "Elige una carpeta de espacio de trabajo de DeepSteam",
+   "workspaceButton": "Elegir esta carpeta",
+   "browserErrorTitle": "No se pudo abrir el navegador",
+   "browserErrorBody": "Revisa el navegador predeterminado en la configuración de Windows y vuelve a seleccionar el vínculo.",
+   "micTitle": "Acceso al micrófono de DeepSteam",
+   "micMessage": "¿Permitir que esta lección use tu micrófono?",
+   "micDetail": "Solo para la página de aprendizaje local que abriste.",
+   "micDeny": "No permitir",
+   "micAllow": "Permitir",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "No se pudo abrir la página local. Tus registros y la configuración del modelo se conservan. Vuelve a abrir la aplicación."
+  }
+ },
+ "pt": {
+  "serviceNames": {
+   "portal": "o portal de serviços",
+   "deeptutor_api": "o mecanismo de aprendizagem",
+   "deeptutor_ui": "a interface de aprendizagem",
+   "openmaic": "a sala de aula interativa",
+   "renderer": "o renderizador de documentos",
+   "harness": "o agente do espaço de trabalho"
+  },
+  "splash": {
+   "edition": "Espaço para a curiosidade",
+   "eyebrow": "Continue aprendendo",
+   "tagline": "Deixe a curiosidade continuar crescendo.",
+   "intro1": "Da leitura à compreensão, das perguntas à exploração.",
+   "intro2": "Sua próxima sessão está para começar.",
+   "artCaption": "Ler · Perguntar · Explorar",
+   "cardLabel": "Status da inicialização",
+   "progressLabel": "Progresso da inicialização do DeepSteam",
+   "checklistLabel": "Partes em preparação",
+   "footerMark": "Pronto para sua próxima ideia",
+   "retry": "Tentar novamente",
+   "logs": "Abrir logs de inicialização",
+   "copy": "Copiar detalhes",
+   "copied": "Copiado",
+   "copyFailed": "Não foi possível copiar. Use \"Abrir logs de inicialização\".",
+   "logsFailed": "Não foi possível abrir a pasta de logs. Abra o aplicativo de novo e tente novamente.",
+   "starting": "Preparando seus serviços de aprendizagem…",
+   "opening": "Os serviços estão prontos. Abrindo seu espaço de aprendizagem…",
+   "error-services": "Os serviços de aprendizagem não terminaram de iniciar.",
+   "error-page": "Os serviços estão em execução, mas a página de aprendizagem não abriu.",
+   "error-cleanup": "A inicialização anterior ainda está sendo limpa.",
+   "noteStarting": "O DeepSteam abre automaticamente quando tudo estiver pronto. Seus espaços de trabalho, cursos e registros são mantidos.",
+   "noteFailed": "Seus registros de aprendizagem e as configurações do modelo são mantidos. Você pode tentar novamente ou abrir os logs de inicialização.",
+   "slow": "Esta inicialização está demorando mais que o normal. A primeira inicialização depois de instalar ou atualizar pode levar alguns minutos.",
+   "phaseStarting": "Preparando",
+   "phaseOpening": "Quase lá",
+   "phaseFailed": "Precisa tentar de novo",
+   "ready": "Pronto",
+   "svc_engine": "Mecanismo de aprendizagem",
+   "svc_harness": "Agente do espaço de trabalho",
+   "svc_classroom": "Sala de aula",
+   "svc_renderer": "Renderizador de documentos",
+   "svc_interface": "Interface de aprendizagem",
+   "svc_portal": "Portal de serviços",
+   "svc_page": "Abrir seu espaço de aprendizagem",
+   "svc_page_detail": "Abre quando tudo estiver pronto",
+   "tips": [
+    "Comece por um documento e conecte leitura, perguntas e compreensão.",
+    "Cada prática fica salva, então na próxima vez você continua de onde parou.",
+    "As configurações de modelo e de API podem ser alteradas no aplicativo a qualquer momento."
+   ],
+   "details": {
+    "engine": [
+     "Restaurando conversas e registros",
+     "Verificando as bases de conhecimento",
+     "Carregando as configurações de modelos e ferramentas"
+    ],
+    "harness": [
+     "Carregando espaços de trabalho e ferramentas",
+     "Verificando o acesso às pastas"
+    ],
+    "classroom": [
+     "Preparando as cenas da sala de aula"
+    ],
+    "renderer": [
+     "Preparando PDF, slides e fórmulas"
+    ],
+    "interface": [
+     "Iniciando a interface"
+    ],
+    "portal": [
+     "Conectando os serviços"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Seus registros de aprendizagem, espaços de trabalho e configurações do modelo são mantidos.",
+   "port_in_use": {
+    "title": "Uma porta está sendo usada por outro programa",
+    "cause": "Não é possível usar a porta {ports} para {services} porque {holder} está usando essa porta.",
+    "fix_deepsteam": "Feche o DeepSteam anterior pelo ícone na área de notificação (ou reinicie o computador) e escolha \"Tentar novamente\".",
+    "fix_other": "Feche {holder} ou reinicie o computador e escolha \"Tentar novamente\"."
+   },
+   "holder_deepsteam": "um DeepSteam anterior que ainda está em execução",
+   "holder_named": "\"{name}\"",
+   "holder_unknown": "outro programa",
+   "service_exited": {
+    "title": "Parada inesperada durante a inicialização: {services}",
+    "cause": "Isso costuma ser um problema pontual.",
+    "fix": "Escolha \"Tentar novamente\". Se acontecer de novo, escolha \"Copiar detalhes\" e envie as informações ao suporte."
+   },
+   "service_start_failed": {
+    "title": "Não foi possível iniciar os serviços de aprendizagem",
+    "cause": "Não foi possível iniciar {services}.",
+    "fix": "Escolha \"Tentar novamente\". Se acontecer de novo, escolha \"Copiar detalhes\" e envie as informações ao suporte."
+   },
+   "timeout": {
+    "title": "A inicialização demorou mais que o esperado",
+    "cause": "Não foi possível preparar {services} a tempo.",
+    "fix": "Escolha \"Tentar novamente\". A primeira inicialização depois de instalar ou atualizar pode levar alguns minutos; reiniciar o computador também ajuda."
+   },
+   "missing_runtime": {
+    "title": "Está faltando um arquivo do programa",
+    "cause": "Não foi possível encontrar {file}. Às vezes, o software de segurança coloca esse arquivo em quarentena.",
+    "fix": "Restaure o arquivo no seu software de segurança ou execute o instalador do DeepSteam novamente para repará-lo."
+   },
+   "permission_denied": {
+    "title": "O DeepSteam não consegue gravar na pasta de dados",
+    "cause": "A pasta de dados é somente leitura ou sua conta não tem permissão para gravar nela.",
+    "fix": "Verifique se é possível gravar na pasta de dados (ela não deve ser uma pasta protegida ou em sincronização) e escolha \"Tentar novamente\"."
+   },
+   "file_locked": {
+    "title": "Um arquivo está sendo usado por outro programa",
+    "cause": "O software de segurança ou outro programa está bloqueando um arquivo do DeepSteam.",
+    "fix": "Aguarde um momento e escolha \"Tentar novamente\". Se continuar acontecendo, adicione a pasta do DeepSteam às exclusões do seu software de segurança."
+   },
+   "disk_full": {
+    "title": "O disco está cheio",
+    "cause": "O DeepSteam não consegue gravar novos arquivos.",
+    "fix": "Libere espaço em disco e escolha \"Tentar novamente\"."
+   },
+   "lifecycle_busy": {
+    "title": "A sessão anterior ainda está sendo encerrada",
+    "cause": "O DeepSteam está parando os serviços da última inicialização.",
+    "fix": "Aguarde alguns segundos e escolha \"Tentar novamente\"."
+   },
+   "unknown": {
+    "title": "Não foi possível iniciar os serviços de aprendizagem",
+    "cause": "A inicialização não foi concluída.",
+    "fix": "Escolha \"Tentar novamente\". Se acontecer de novo, escolha \"Copiar detalhes\" e envie as informações ao suporte."
+   },
+   "page": {
+    "title": "A página de aprendizagem não abriu",
+    "cause": "Os serviços estão em execução, mas a página não terminou de carregar.",
+    "fix": "Escolha \"Tentar novamente\"."
+   },
+   "cleanup": {
+    "title": "A inicialização anterior ainda não foi limpa",
+    "cause": "O DeepSteam pausou aqui para que nenhum serviço seja iniciado duas vezes.",
+    "fix": "Aguarde um momento e escolha \"Tentar novamente\"."
+   },
+   "boot_install": {
+    "title": "Os arquivos do programa DeepSteam não foram encontrados",
+    "cause": "A pasta de instalação está incompleta ou o programa foi movido.",
+    "fix": "Execute o instalador do DeepSteam novamente para repará-lo."
+   },
+   "boot_storage": {
+    "title": "O DeepSteam não consegue usar a pasta de dados",
+    "cause": "Não foi possível criar a pasta de dados ou gravar nela.",
+    "fix": "Verifique se a unidade da pasta de dados está conectada e permite gravação e escolha \"Tentar novamente\"."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · em execução em segundo plano",
+   "trayOpen": "Abrir DeepSteam",
+   "trayQuit": "Sair e parar serviços",
+   "trayKeep": "Continuar em segundo plano ao fechar a janela",
+   "closeTitle": "Fechar DeepSteam",
+   "closeMessage": "O que o DeepSteam deve fazer quando você fechar a janela?",
+   "closeDetail": "Em segundo plano, as tarefas em andamento continuam e o DeepSteam abre mais rápido na próxima vez. Ao sair, os serviços locais de aprendizagem são parados; uma conversa não concluída pode ser continuada na próxima vez. Você pode mudar isso depois no menu do ícone na área de notificação.",
+   "closeKeep": "Continuar em segundo plano",
+   "closeQuit": "Sair do DeepSteam",
+   "closeCancel": "Cancelar",
+   "workspaceTitle": "Escolha uma pasta de espaço de trabalho do DeepSteam",
+   "workspaceButton": "Escolher esta pasta",
+   "browserErrorTitle": "Não foi possível abrir o navegador",
+   "browserErrorBody": "Verifique o navegador padrão nas configurações do Windows e selecione o link novamente.",
+   "micTitle": "Acesso ao microfone do DeepSteam",
+   "micMessage": "Permitir que esta aula use seu microfone?",
+   "micDetail": "Somente para a página de aprendizagem local que você abriu.",
+   "micDeny": "Não permitir",
+   "micAllow": "Permitir",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "Não foi possível abrir a página local. Seus registros e as configurações do modelo são mantidos. Abra o aplicativo novamente."
+  }
+ },
+ "ru": {
+  "serviceNames": {
+   "portal": "портал служб",
+   "deeptutor_api": "учебный движок",
+   "deeptutor_ui": "учебный интерфейс",
+   "openmaic": "интерактивный класс",
+   "renderer": "модуль отображения документов",
+   "harness": "агент рабочей области"
+  },
+  "splash": {
+   "edition": "Место для любознательности",
+   "eyebrow": "Продолжайте учиться",
+   "tagline": "Пусть любознательность растёт.",
+   "intro1": "От чтения к пониманию, от вопросов к открытиям.",
+   "intro2": "Следующее занятие вот-вот начнётся.",
+   "artCaption": "Читайте · Спрашивайте · Исследуйте",
+   "cardLabel": "Состояние запуска",
+   "progressLabel": "Ход запуска DeepSteam",
+   "checklistLabel": "Подготавливаемые компоненты",
+   "footerMark": "Ждём вашей следующей идеи",
+   "retry": "Повторить",
+   "logs": "Открыть журналы запуска",
+   "copy": "Копировать подробности",
+   "copied": "Скопировано",
+   "copyFailed": "Не удалось скопировать. Нажмите «Открыть журналы запуска».",
+   "logsFailed": "Не удалось открыть папку журналов. Перезапустите приложение и повторите попытку.",
+   "starting": "Подготовка учебных служб…",
+   "opening": "Службы готовы. Открываем ваше учебное пространство…",
+   "error-services": "Учебные службы не завершили запуск.",
+   "error-page": "Службы работают, но учебная страница не открылась.",
+   "error-cleanup": "Ещё идёт очистка после предыдущего запуска.",
+   "noteStarting": "DeepSteam откроется автоматически, когда всё будет готово. Ваши рабочие области, курсы и записи сохраняются.",
+   "noteFailed": "Ваши учебные записи и настройки моделей сохранены. Можно повторить попытку или открыть журналы запуска.",
+   "slow": "Запуск занимает больше времени, чем обычно. Первый запуск после установки или обновления может длиться несколько минут.",
+   "phaseStarting": "Подготовка",
+   "phaseOpening": "Почти готово",
+   "phaseFailed": "Нужна повторная попытка",
+   "ready": "Готово",
+   "svc_engine": "Учебный движок",
+   "svc_harness": "Агент рабочей области",
+   "svc_classroom": "Класс",
+   "svc_renderer": "Отображение документов",
+   "svc_interface": "Учебный интерфейс",
+   "svc_portal": "Портал служб",
+   "svc_page": "Открыть учебное пространство",
+   "svc_page_detail": "Откроется, когда всё будет готово",
+   "tips": [
+    "Начните с одного документа и свяжите чтение, вопросы и понимание.",
+    "Каждое упражнение сохраняется, так что в следующий раз вы продолжите с того же места.",
+    "Настройки модели и API можно изменить в приложении в любое время."
+   ],
+   "details": {
+    "engine": [
+     "Восстановление чатов и записей",
+     "Проверка баз знаний",
+     "Загрузка настроек моделей и инструментов"
+    ],
+    "harness": [
+     "Загрузка рабочих областей и инструментов",
+     "Проверка доступа к папкам"
+    ],
+    "classroom": [
+     "Подготовка сцен класса"
+    ],
+    "renderer": [
+     "Подготовка PDF, слайдов и формул"
+    ],
+    "interface": [
+     "Запуск интерфейса"
+    ],
+    "portal": [
+     "Подключение служб"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Ваши учебные записи, рабочие области и настройки моделей сохранены.",
+   "port_in_use": {
+    "title": "Порт занят другой программой",
+    "cause": "Не удаётся запустить: {services}. Порт {ports} занят — его использует {holder}.",
+    "fix_deepsteam": "Закройте ранее запущенный DeepSteam через значок в области уведомлений (или перезагрузите компьютер), затем нажмите «Повторить».",
+    "fix_other": "Закройте {holder} или перезагрузите компьютер, затем нажмите «Повторить»."
+   },
+   "holder_deepsteam": "ранее запущенный экземпляр DeepSteam, который всё ещё работает",
+   "holder_named": "«{name}»",
+   "holder_unknown": "другое приложение",
+   "service_exited": {
+    "title": "Сбой во время запуска: {services}",
+    "cause": "Обычно это разовая проблема.",
+    "fix": "Нажмите «Повторить». Если это повторится, нажмите «Копировать подробности» и отправьте сведения в службу поддержки."
+   },
+   "service_start_failed": {
+    "title": "Не удалось запустить учебные службы",
+    "cause": "Не удалось запустить: {services}.",
+    "fix": "Нажмите «Повторить». Если это повторится, нажмите «Копировать подробности» и отправьте сведения в службу поддержки."
+   },
+   "timeout": {
+    "title": "Запуск занял больше времени, чем ожидалось",
+    "cause": "Не удалось вовремя подготовить: {services}.",
+    "fix": "Нажмите «Повторить». Первый запуск после установки или обновления может длиться несколько минут; также помогает перезагрузка компьютера."
+   },
+   "missing_runtime": {
+    "title": "Отсутствует файл программы",
+    "cause": "Не удалось найти {file}. Антивирус иногда помещает такие файлы в карантин.",
+    "fix": "Восстановите файл в антивирусе или снова запустите установщик DeepSteam, чтобы исправить установку."
+   },
+   "permission_denied": {
+    "title": "DeepSteam не может записывать в папку данных",
+    "cause": "Папка данных доступна только для чтения, или у вашей учётной записи нет прав на запись в неё.",
+    "fix": "Убедитесь, что в папку данных можно записывать (она не должна быть защищённой или синхронизируемой), затем нажмите «Повторить»."
+   },
+   "file_locked": {
+    "title": "Файл используется другой программой",
+    "cause": "Антивирус или другая программа блокирует файл DeepSteam.",
+    "fix": "Подождите немного и нажмите «Повторить». Если это повторяется, добавьте папку DeepSteam в исключения антивируса."
+   },
+   "disk_full": {
+    "title": "Диск заполнен",
+    "cause": "DeepSteam не может записывать новые файлы.",
+    "fix": "Освободите место на диске, затем нажмите «Повторить»."
+   },
+   "lifecycle_busy": {
+    "title": "Предыдущий сеанс ещё закрывается",
+    "cause": "DeepSteam останавливает службы, оставшиеся от прошлого запуска.",
+    "fix": "Подождите несколько секунд, затем нажмите «Повторить»."
+   },
+   "unknown": {
+    "title": "Не удалось запустить учебные службы",
+    "cause": "Запуск не завершился.",
+    "fix": "Нажмите «Повторить». Если это повторится, нажмите «Копировать подробности» и отправьте сведения в службу поддержки."
+   },
+   "page": {
+    "title": "Учебная страница не открылась",
+    "cause": "Службы работают, но страница не загрузилась до конца.",
+    "fix": "Нажмите «Повторить»."
+   },
+   "cleanup": {
+    "title": "Предыдущий запуск ещё не очищен",
+    "cause": "DeepSteam остановился на этом шаге, чтобы ни одна служба не запустилась дважды.",
+    "fix": "Подождите немного, затем нажмите «Повторить»."
+   },
+   "boot_install": {
+    "title": "Не найдены файлы программы DeepSteam",
+    "cause": "Папка установки неполная, или программа была перемещена.",
+    "fix": "Снова запустите установщик DeepSteam, чтобы исправить установку."
+   },
+   "boot_storage": {
+    "title": "DeepSteam не может использовать папку данных",
+    "cause": "Не удалось создать папку данных или записать в неё.",
+    "fix": "Убедитесь, что диск с папкой данных подключён и доступен для записи, затем нажмите «Повторить»."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · работает в фоновом режиме",
+   "trayOpen": "Открыть DeepSteam",
+   "trayQuit": "Выйти и остановить службы",
+   "trayKeep": "Работать в фоне после закрытия окна",
+   "closeTitle": "Закрытие DeepSteam",
+   "closeMessage": "Что делать DeepSteam при закрытии окна?",
+   "closeDetail": "В фоновом режиме начатые задачи продолжаются, а DeepSteam в следующий раз открывается быстрее. При выходе локальные учебные службы останавливаются; незавершённый чат можно будет продолжить в следующий раз. Это можно изменить позже в меню значка в области уведомлений.",
+   "closeKeep": "Работать в фоне",
+   "closeQuit": "Выйти из DeepSteam",
+   "closeCancel": "Отмена",
+   "workspaceTitle": "Выберите папку рабочей области DeepSteam",
+   "workspaceButton": "Выбрать эту папку",
+   "browserErrorTitle": "Не удалось открыть браузер",
+   "browserErrorBody": "Проверьте браузер по умолчанию в параметрах Windows, затем снова выберите ссылку.",
+   "micTitle": "Доступ DeepSteam к микрофону",
+   "micMessage": "Разрешить этому уроку использовать микрофон?",
+   "micDetail": "Только для открытой вами локальной учебной страницы.",
+   "micDeny": "Не разрешать",
+   "micAllow": "Разрешить",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "Не удалось открыть локальную страницу. Ваши записи и настройки моделей сохранены. Откройте приложение заново."
+  }
+ },
+ "vi": {
+  "serviceNames": {
+   "portal": "trung tâm dịch vụ",
+   "deeptutor_api": "bộ máy học tập",
+   "deeptutor_ui": "giao diện học tập",
+   "openmaic": "lớp học tương tác",
+   "renderer": "trình hiển thị tài liệu",
+   "harness": "tác nhân không gian làm việc"
+  },
+  "splash": {
+   "edition": "Không gian cho trí tò mò",
+   "eyebrow": "Tiếp tục hành trình học tập",
+   "tagline": "Để trí tò mò không ngừng lớn lên.",
+   "intro1": "Từ đọc đến hiểu, từ câu hỏi đến khám phá.",
+   "intro2": "Buổi học tiếp theo sắp bắt đầu.",
+   "artCaption": "Đọc · Hỏi · Khám phá",
+   "cardLabel": "Trạng thái khởi động",
+   "progressLabel": "Tiến độ khởi động DeepSteam",
+   "checklistLabel": "Các thành phần đang được chuẩn bị",
+   "footerMark": "Sẵn sàng cho ý tưởng tiếp theo của bạn",
+   "retry": "Thử lại",
+   "logs": "Mở nhật ký khởi động",
+   "copy": "Sao chép chi tiết",
+   "copied": "Đã sao chép",
+   "copyFailed": "Không sao chép được. Hãy dùng “Mở nhật ký khởi động” thay thế.",
+   "logsFailed": "Không mở được thư mục nhật ký. Hãy mở lại ứng dụng rồi thử lại.",
+   "starting": "Đang chuẩn bị các dịch vụ học tập…",
+   "opening": "Dịch vụ đã sẵn sàng. Đang mở không gian học tập của bạn…",
+   "error-services": "Các dịch vụ học tập chưa khởi động xong.",
+   "error-page": "Các dịch vụ đang chạy nhưng trang học tập chưa mở được.",
+   "error-cleanup": "Lần khởi động trước vẫn đang được dọn dẹp.",
+   "noteStarting": "DeepSteam sẽ tự động mở khi mọi thứ sẵn sàng. Không gian làm việc, khóa học và hồ sơ của bạn vẫn được giữ nguyên.",
+   "noteFailed": "Hồ sơ học tập và cài đặt model của bạn vẫn được giữ nguyên. Bạn có thể thử lại hoặc mở nhật ký khởi động.",
+   "slow": "Lần khởi động này lâu hơn bình thường. Lần khởi động đầu tiên sau khi cài đặt hoặc cập nhật có thể mất vài phút.",
+   "phaseStarting": "Đang chuẩn bị",
+   "phaseOpening": "Sắp xong rồi",
+   "phaseFailed": "Cần thử lại",
+   "ready": "Sẵn sàng",
+   "svc_engine": "Bộ máy học tập",
+   "svc_harness": "Tác nhân không gian làm việc",
+   "svc_classroom": "Lớp học",
+   "svc_renderer": "Trình hiển thị tài liệu",
+   "svc_interface": "Giao diện học tập",
+   "svc_portal": "Trung tâm dịch vụ",
+   "svc_page": "Mở không gian học tập",
+   "svc_page_detail": "Sẽ mở khi mọi thứ sẵn sàng",
+   "tips": [
+    "Bắt đầu từ một tài liệu và kết nối việc đọc, đặt câu hỏi và hiểu bài.",
+    "Mọi bài luyện tập đều được lưu, lần sau bạn có thể tiếp tục từ chỗ đã dừng.",
+    "Bạn có thể thay đổi cài đặt model và API ngay trong ứng dụng bất cứ lúc nào."
+   ],
+   "details": {
+    "engine": [
+     "Đang khôi phục hội thoại và hồ sơ",
+     "Đang kiểm tra cơ sở tri thức",
+     "Đang tải cài đặt model và công cụ"
+    ],
+    "harness": [
+     "Đang tải không gian làm việc và công cụ",
+     "Đang kiểm tra quyền truy cập thư mục"
+    ],
+    "classroom": [
+     "Đang chuẩn bị các cảnh lớp học"
+    ],
+    "renderer": [
+     "Đang chuẩn bị PDF, trang chiếu và công thức"
+    ],
+    "interface": [
+     "Đang khởi động giao diện"
+    ],
+    "portal": [
+     "Đang kết nối các dịch vụ"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "Hồ sơ học tập, không gian làm việc và cài đặt model của bạn vẫn được giữ nguyên.",
+   "port_in_use": {
+    "title": "Một cổng đang bị chương trình khác sử dụng",
+    "cause": "Không thể dùng cổng {ports} cho {services} vì {holder} đang sử dụng cổng này.",
+    "fix_deepsteam": "Hãy thoát DeepSteam đã mở trước đó từ biểu tượng ở khay hệ thống (hoặc khởi động lại máy tính), rồi chọn “Thử lại”.",
+    "fix_other": "Hãy đóng {holder} hoặc khởi động lại máy tính, rồi chọn “Thử lại”."
+   },
+   "holder_deepsteam": "một DeepSteam đã mở trước đó và vẫn đang chạy",
+   "holder_named": "“{name}”",
+   "holder_unknown": "một chương trình khác",
+   "service_exited": {
+    "title": "Thành phần {services} đã dừng khi đang khởi động",
+    "cause": "Đây thường chỉ là sự cố tạm thời.",
+    "fix": "Hãy chọn “Thử lại”. Nếu vẫn xảy ra, hãy chọn “Sao chép chi tiết” và gửi cho bộ phận hỗ trợ."
+   },
+   "service_start_failed": {
+    "title": "Không thể khởi động các dịch vụ học tập",
+    "cause": "Không khởi động được {services}.",
+    "fix": "Hãy chọn “Thử lại”. Nếu vẫn xảy ra, hãy chọn “Sao chép chi tiết” và gửi cho bộ phận hỗ trợ."
+   },
+   "timeout": {
+    "title": "Khởi động lâu hơn dự kiến",
+    "cause": "Đã hết thời gian chờ nhưng {services} vẫn chưa sẵn sàng.",
+    "fix": "Hãy chọn “Thử lại”. Lần khởi động đầu tiên sau khi cài đặt hoặc cập nhật có thể mất vài phút; khởi động lại máy tính cũng có thể giúp ích."
+   },
+   "missing_runtime": {
+    "title": "Thiếu một tệp chương trình",
+    "cause": "Không tìm thấy {file}. Đôi khi phần mềm bảo mật chuyển tệp này vào khu vực cách ly.",
+    "fix": "Hãy khôi phục tệp trong phần mềm bảo mật, hoặc chạy lại trình cài đặt DeepSteam để sửa chữa."
+   },
+   "permission_denied": {
+    "title": "DeepSteam không thể ghi vào thư mục dữ liệu",
+    "cause": "Thư mục dữ liệu ở chế độ chỉ đọc hoặc tài khoản của bạn không có quyền ghi.",
+    "fix": "Hãy đảm bảo thư mục dữ liệu cho phép ghi (không phải thư mục được bảo vệ hay đang đồng bộ), rồi chọn “Thử lại”."
+   },
+   "file_locked": {
+    "title": "Một tệp đang bị chương trình khác sử dụng",
+    "cause": "Phần mềm bảo mật hoặc một chương trình khác đang khóa một tệp của DeepSteam.",
+    "fix": "Hãy chờ một chút rồi chọn “Thử lại”. Nếu vẫn tiếp diễn, hãy thêm thư mục DeepSteam vào danh sách loại trừ của phần mềm bảo mật."
+   },
+   "disk_full": {
+    "title": "Ổ đĩa đã đầy",
+    "cause": "DeepSteam không thể ghi tệp mới.",
+    "fix": "Hãy giải phóng bớt dung lượng ổ đĩa, rồi chọn “Thử lại”."
+   },
+   "lifecycle_busy": {
+    "title": "Phiên trước vẫn đang đóng",
+    "cause": "DeepSteam đang dừng các dịch vụ từ lần khởi động trước.",
+    "fix": "Hãy chờ vài giây, rồi chọn “Thử lại”."
+   },
+   "unknown": {
+    "title": "Không thể khởi động các dịch vụ học tập",
+    "cause": "Quá trình khởi động chưa hoàn tất.",
+    "fix": "Hãy chọn “Thử lại”. Nếu vẫn xảy ra, hãy chọn “Sao chép chi tiết” và gửi cho bộ phận hỗ trợ."
+   },
+   "page": {
+    "title": "Trang học tập chưa mở được",
+    "cause": "Các dịch vụ đang chạy nhưng trang chưa tải xong.",
+    "fix": "Hãy chọn “Thử lại”."
+   },
+   "cleanup": {
+    "title": "Lần khởi động trước chưa được dọn dẹp xong",
+    "cause": "DeepSteam tạm dừng ở đây để không có dịch vụ nào bị khởi động hai lần.",
+    "fix": "Hãy chờ một chút, rồi chọn “Thử lại”."
+   },
+   "boot_install": {
+    "title": "Không tìm thấy các tệp chương trình của DeepSteam",
+    "cause": "Thư mục cài đặt không đầy đủ hoặc chương trình đã bị di chuyển.",
+    "fix": "Hãy chạy lại trình cài đặt DeepSteam để sửa chữa."
+   },
+   "boot_storage": {
+    "title": "DeepSteam không thể dùng thư mục dữ liệu",
+    "cause": "Không thể tạo hoặc ghi vào thư mục dữ liệu.",
+    "fix": "Hãy đảm bảo ổ đĩa chứa thư mục dữ liệu đã được kết nối và cho phép ghi, rồi chọn “Thử lại”."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · đang chạy nền",
+   "trayOpen": "Mở DeepSteam",
+   "trayQuit": "Thoát và dừng dịch vụ",
+   "trayKeep": "Vẫn chạy nền khi đóng cửa sổ",
+   "closeTitle": "Đóng DeepSteam",
+   "closeMessage": "Khi bạn đóng cửa sổ, DeepSteam nên làm gì?",
+   "closeDetail": "Khi chạy nền, các tác vụ đang chạy sẽ tiếp tục và lần sau DeepSteam mở nhanh hơn. Khi thoát, các dịch vụ học tập cục bộ sẽ dừng; cuộc trò chuyện chưa xong có thể tiếp tục vào lần sau. Bạn có thể đổi lựa chọn này sau trong menu của biểu tượng ở khay hệ thống.",
+   "closeKeep": "Chạy nền",
+   "closeQuit": "Thoát DeepSteam",
+   "closeCancel": "Hủy",
+   "workspaceTitle": "Chọn thư mục không gian làm việc cho DeepSteam",
+   "workspaceButton": "Chọn thư mục này",
+   "browserErrorTitle": "Không mở được trình duyệt",
+   "browserErrorBody": "Hãy kiểm tra trình duyệt mặc định trong cài đặt Windows, rồi chọn lại liên kết.",
+   "micTitle": "Quyền truy cập micrô của DeepSteam",
+   "micMessage": "Cho phép bài học này sử dụng micrô của bạn?",
+   "micDetail": "Chỉ dùng cho trang học tập cục bộ mà bạn đã mở.",
+   "micDeny": "Không cho phép",
+   "micAllow": "Cho phép",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "Không mở được trang cục bộ. Hồ sơ và cài đặt model của bạn vẫn được giữ nguyên. Vui lòng mở lại ứng dụng."
+  }
+ },
+ "ar": {
+  "serviceNames": {
+   "portal": "بوابة الخدمات",
+   "deeptutor_api": "محرك التعلّم",
+   "deeptutor_ui": "واجهة التعلّم",
+   "openmaic": "الفصل التفاعلي",
+   "renderer": "عارض المستندات",
+   "harness": "وكيل مساحة العمل"
+  },
+  "splash": {
+   "edition": "مساحة للفضول",
+   "eyebrow": "واصل التعلّم",
+   "tagline": "دع فضولك ينمو باستمرار.",
+   "intro1": "من القراءة إلى الفهم، ومن الأسئلة إلى الاستكشاف.",
+   "intro2": "جلستك التالية على وشك أن تبدأ.",
+   "artCaption": "اقرأ · اسأل · استكشف",
+   "cardLabel": "حالة بدء التشغيل",
+   "progressLabel": "تقدّم بدء تشغيل DeepSteam",
+   "checklistLabel": "الأجزاء قيد التحضير",
+   "footerMark": "في انتظار فكرتك التالية",
+   "retry": "إعادة المحاولة",
+   "logs": "فتح سجلات بدء التشغيل",
+   "copy": "نسخ التفاصيل",
+   "copied": "تم النسخ",
+   "copyFailed": "تعذّر النسخ. استخدم «فتح سجلات بدء التشغيل» بدلًا من ذلك.",
+   "logsFailed": "تعذّر فتح مجلد السجلات. أعد فتح التطبيق ثم حاول مرة أخرى.",
+   "starting": "جارٍ تحضير خدمات التعلّم…",
+   "opening": "الخدمات جاهزة. جارٍ فتح مساحة التعلّم…",
+   "error-services": "لم يكتمل بدء تشغيل خدمات التعلّم.",
+   "error-page": "الخدمات قيد التشغيل، لكن صفحة التعلّم لم تُفتح.",
+   "error-cleanup": "لا يزال تنظيف التشغيل السابق جاريًا.",
+   "noteStarting": "سيُفتح DeepSteam تلقائيًا عندما يصبح كل شيء جاهزًا. يتم الاحتفاظ بمساحات العمل والدورات والسجلات.",
+   "noteFailed": "تم الاحتفاظ بسجلات تعلّمك وإعدادات النماذج. يمكنك إعادة المحاولة أو فتح سجلات بدء التشغيل.",
+   "slow": "يستغرق بدء التشغيل هذه المرة وقتًا أطول من المعتاد. قد يستغرق أول تشغيل بعد التثبيت أو التحديث بضع دقائق.",
+   "phaseStarting": "جارٍ التحضير",
+   "phaseOpening": "أوشكنا على الانتهاء",
+   "phaseFailed": "يحتاج إلى إعادة المحاولة",
+   "ready": "جاهز",
+   "svc_engine": "محرك التعلّم",
+   "svc_harness": "وكيل مساحة العمل",
+   "svc_classroom": "الفصل",
+   "svc_renderer": "عارض المستندات",
+   "svc_interface": "واجهة التعلّم",
+   "svc_portal": "بوابة الخدمات",
+   "svc_page": "فتح مساحة التعلّم",
+   "svc_page_detail": "تُفتح عندما يصبح كل شيء جاهزًا",
+   "tips": [
+    "ابدأ من مستند واحد، واربط بين القراءة والأسئلة والفهم.",
+    "يُحفظ كل تمرين، لتكمل في المرة القادمة من حيث توقفت.",
+    "يمكنك تغيير إعدادات النموذج و API داخل التطبيق في أي وقت."
+   ],
+   "details": {
+    "engine": [
+     "استعادة المحادثات والسجلات",
+     "التحقق من قواعد المعرفة",
+     "تحميل إعدادات النماذج والأدوات"
+    ],
+    "harness": [
+     "تحميل مساحات العمل والأدوات",
+     "التحقق من صلاحيات الوصول إلى المجلدات"
+    ],
+    "classroom": [
+     "تحضير مشاهد الفصل"
+    ],
+    "renderer": [
+     "تحضير ملفات PDF والشرائح والمعادلات"
+    ],
+    "interface": [
+     "تشغيل الواجهة"
+    ],
+    "portal": [
+     "ربط الخدمات"
+    ]
+   }
+  },
+  "failures": {
+   "kept": "تم الاحتفاظ بسجلات تعلّمك ومساحات العمل وإعدادات النماذج.",
+   "port_in_use": {
+    "title": "أحد المنافذ يستخدمه برنامج آخر",
+    "cause": "لا يمكن تشغيل {services} على المنفذ {ports}، لأنه مشغول من قِبل {holder}.",
+    "fix_deepsteam": "أغلق نسخة DeepSteam السابقة من أيقونتها في منطقة الإعلامات (أو أعد تشغيل الكمبيوتر)، ثم اختر «إعادة المحاولة».",
+    "fix_other": "أوقف تشغيل {holder} أو أعد تشغيل الكمبيوتر، ثم اختر «إعادة المحاولة»."
+   },
+   "holder_deepsteam": "نسخة DeepSteam السابقة التي لا تزال قيد التشغيل",
+   "holder_named": "«{name}»",
+   "holder_unknown": "برنامج آخر",
+   "service_exited": {
+    "title": "انقطع بدء تشغيل {services}",
+    "cause": "عادةً ما تكون هذه مشكلة عابرة.",
+    "fix": "اختر «إعادة المحاولة». إذا تكرر ذلك، فاختر «نسخ التفاصيل» وأرسلها إلى فريق الدعم."
+   },
+   "service_start_failed": {
+    "title": "تعذّر بدء تشغيل خدمات التعلّم",
+    "cause": "لم يبدأ تشغيل {services}.",
+    "fix": "اختر «إعادة المحاولة». إذا تكرر ذلك، فاختر «نسخ التفاصيل» وأرسلها إلى فريق الدعم."
+   },
+   "timeout": {
+    "title": "استغرق بدء التشغيل وقتًا أطول من المتوقع",
+    "cause": "لم يكتمل تجهيز {services} في الوقت المحدد.",
+    "fix": "اختر «إعادة المحاولة». قد يستغرق أول تشغيل بعد التثبيت أو التحديث بضع دقائق، كما قد تساعد إعادة تشغيل الكمبيوتر."
+   },
+   "missing_runtime": {
+    "title": "أحد ملفات البرنامج مفقود",
+    "cause": "تعذّر العثور على {file}. قد تنقله برامج الحماية أحيانًا إلى العزل.",
+    "fix": "استعد الملف من برنامج الحماية، أو شغّل برنامج تثبيت DeepSteam مرة أخرى لإصلاحه."
+   },
+   "permission_denied": {
+    "title": "لا يستطيع DeepSteam الكتابة في مجلد بياناته",
+    "cause": "مجلد البيانات للقراءة فقط، أو لا يملك حسابك صلاحية الكتابة فيه.",
+    "fix": "تأكد من أن مجلد البيانات قابل للكتابة (وليس مجلدًا محميًا أو قيد المزامنة)، ثم اختر «إعادة المحاولة»."
+   },
+   "file_locked": {
+    "title": "أحد الملفات يستخدمه برنامج آخر",
+    "cause": "يقفل برنامج حماية أو برنامج آخر أحد ملفات DeepSteam.",
+    "fix": "انتظر قليلًا ثم اختر «إعادة المحاولة». إذا استمر ذلك، فأضف مجلد DeepSteam إلى استثناءات برنامج الحماية."
+   },
+   "disk_full": {
+    "title": "القرص ممتلئ",
+    "cause": "لا يستطيع DeepSteam كتابة ملفات جديدة.",
+    "fix": "حرّر بعض المساحة على القرص، ثم اختر «إعادة المحاولة»."
+   },
+   "lifecycle_busy": {
+    "title": "لا تزال الجلسة السابقة قيد الإغلاق",
+    "cause": "يوقف DeepSteam الخدمات التي بدأت في التشغيل السابق.",
+    "fix": "انتظر بضع ثوانٍ، ثم اختر «إعادة المحاولة»."
+   },
+   "unknown": {
+    "title": "تعذّر بدء تشغيل خدمات التعلّم",
+    "cause": "لم يكتمل بدء التشغيل.",
+    "fix": "اختر «إعادة المحاولة». إذا تكرر ذلك، فاختر «نسخ التفاصيل» وأرسلها إلى فريق الدعم."
+   },
+   "page": {
+    "title": "لم تُفتح صفحة التعلّم",
+    "cause": "الخدمات قيد التشغيل، لكن الصفحة لم يكتمل تحميلها.",
+    "fix": "اختر «إعادة المحاولة»."
+   },
+   "cleanup": {
+    "title": "لم يكتمل تنظيف التشغيل السابق بعد",
+    "cause": "توقّف DeepSteam هنا حتى لا تُشغَّل أي خدمة مرتين.",
+    "fix": "انتظر قليلًا، ثم اختر «إعادة المحاولة»."
+   },
+   "boot_install": {
+    "title": "لم يتم العثور على ملفات برنامج DeepSteam",
+    "cause": "مجلد التثبيت غير مكتمل، أو تم نقل البرنامج.",
+    "fix": "شغّل برنامج تثبيت DeepSteam مرة أخرى لإصلاحه."
+   },
+   "boot_storage": {
+    "title": "لا يستطيع DeepSteam استخدام مجلد بياناته",
+    "cause": "تعذّر إنشاء مجلد البيانات أو الكتابة فيه.",
+    "fix": "تأكد من أن محرك الأقراص الذي يحتوي على مجلد البيانات متصل وقابل للكتابة، ثم اختر «إعادة المحاولة»."
+   }
+  },
+  "shell": {
+   "trayTooltip": "DeepSteam · يعمل في الخلفية",
+   "trayOpen": "فتح DeepSteam",
+   "trayQuit": "الخروج وإيقاف الخدمات",
+   "trayKeep": "متابعة العمل في الخلفية عند إغلاق النافذة",
+   "closeTitle": "إغلاق DeepSteam",
+   "closeMessage": "ماذا يفعل DeepSteam عند إغلاق النافذة؟",
+   "closeDetail": "في الخلفية، تستمر المهام الجارية ويُفتح DeepSteam بشكل أسرع في المرة القادمة. أما الخروج فيوقف خدمات التعلّم المحلية، ويمكن متابعة أي محادثة غير مكتملة في المرة القادمة. يمكنك تغيير ذلك لاحقًا من قائمة أيقونة DeepSteam في منطقة الإعلامات.",
+   "closeKeep": "التشغيل في الخلفية",
+   "closeQuit": "الخروج من DeepSteam",
+   "closeCancel": "إلغاء",
+   "workspaceTitle": "اختر مجلد مساحة عمل لـ DeepSteam",
+   "workspaceButton": "اختيار هذا المجلد",
+   "browserErrorTitle": "تعذّر فتح المتصفح",
+   "browserErrorBody": "تحقق من المتصفح الافتراضي في إعدادات Windows، ثم اختر الرابط مرة أخرى.",
+   "micTitle": "وصول DeepSteam إلى الميكروفون",
+   "micMessage": "هل تسمح لهذا الدرس باستخدام الميكروفون؟",
+   "micDetail": "لصفحة التعلّم المحلية التي فتحتها فقط.",
+   "micDeny": "عدم السماح",
+   "micAllow": "سماح",
+   "pageErrorTitle": "DeepSteam",
+   "pageErrorBody": "تعذّر فتح الصفحة المحلية. تم الاحتفاظ بسجلاتك وإعدادات النماذج. يُرجى إعادة فتح التطبيق."
+  }
+ }
+}

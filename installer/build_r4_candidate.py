@@ -236,7 +236,7 @@ def compile_installer(source, manifest, destination):
                '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
                '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
                '/win32manifest:' + str(manifest), '/resource:' + str(source) + ',DeepSteamSetup.cs',
-               '/out:' + str(destination), str(source)]
+               '/out:' + str(destination), str(source), str(Path(__file__).resolve().parent / 'SetupText.cs')]
     subprocess.run(command, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 

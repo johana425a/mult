@@ -21,7 +21,7 @@ r11.2 では、Windows の保守画面に DeepTutor のダークテーマを採�
 
 ## プレビューの生成
 
-`installer/RenderSetupPreview.cs` と `installer/DeepSteamSetup.cs` を一緒にコンパイルし、`/main:DeepSteamInstaller.SetupPreview` を指定します。実行時の引数は出力先ディレクトリのみです。`Show` や `ShowDialog` は呼び出さず、インストールやアンインストールも実行しません。
+`installer/RenderSetupPreview.cs`、`installer/DeepSteamSetup.cs`、`installer/SetupText.cs` を一緒にコンパイルし、`/main:DeepSteamInstaller.SetupPreview` を指定します。最初の引数は出力先ディレクトリです。続けて言語コードを指定すると、その言語だけを描画します。指定しない場合は全言語を描画し、言語ごとのフォルダーに保存します。`Show` や `ShowDialog` は呼び出さず、インストールやアンインストールも実行しません。
 
 ## 2026-12-21 インストール演出と速度の改善
 

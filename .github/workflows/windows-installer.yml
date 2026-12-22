@@ -230,8 +230,7 @@ jobs:
           retention-days: 7
 
   installer-tests:
-    name: Installer folder choice (compiled)
-    if: ${{ !inputs.reuse_run }}
+    name: Installer folder choice and languages (compiled)
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -243,6 +242,31 @@ jobs:
         run: python -I tests/release/test_installer_upgrade_folder.py
       - name: Signed installer layout (throwaway certificate)
         run: python -I tests/release/test_installer_signature_layout.py
+      - name: Installer wording in every display language
+        run: |
+          python -I installer/build_setup_text.py --check; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tests/test_setup_text.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tests/release/test_installer_language.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tests/release/test_installer_presentation.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tests/release/test_installer_shortcuts.py; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Render installer and uninstaller previews (hidden windows, no install)
+        run: |
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          New-Item -ItemType Directory -Force D:\ci\previews | Out-Null
+          & $csc /nologo /target:exe /platform:x64 /codepage:65001 /main:DeepSteamInstaller.SetupPreview /out:D:\ci\previews\preview.exe `
+            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Runtime.Serialization.dll `
+            /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
+            installer\DeepSteamSetup.cs installer\SetupText.cs installer\RenderSetupPreview.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & D:\ci\previews\preview.exe D:\ci\previews\png
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-previews
+          path: D:\ci\previews\png
+          retention-days: 7
+          if-no-files-found: ignore
 
   draft-release:
     name: Draft pre-release (not published)
