@@ -48,6 +48,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import PreviewLoading from "@/components/chat/preview/PreviewLoading";
 import {
   previewKindFor,
   resolveSourceUrl,
@@ -74,36 +75,47 @@ import {
 
 const PdfPreview = dynamic(
   () => import("@/components/chat/preview/previewers/PdfPreview"),
+  { loading: PreviewLoading },
 );
 const ImagePreview = dynamic(
   () => import("@/components/chat/preview/previewers/ImagePreview"),
+  { loading: PreviewLoading },
 );
 const VideoPreview = dynamic(
   () => import("@/components/chat/preview/previewers/VideoPreview"),
+  { loading: PreviewLoading },
 );
 const SvgPreview = dynamic(
   () => import("@/components/chat/preview/previewers/SvgPreview"),
+  { loading: PreviewLoading },
 );
 const MarkdownPreview = dynamic(
   () => import("@/components/chat/preview/previewers/MarkdownPreview"),
+  { loading: PreviewLoading },
 );
 const TextPreview = dynamic(
   () => import("@/components/chat/preview/previewers/TextPreview"),
+  { loading: PreviewLoading },
 );
 const DocxPreview = dynamic(
   () => import("@/components/chat/preview/previewers/DocxPreview"),
+  { loading: PreviewLoading },
 );
 const XlsxPreview = dynamic(
   () => import("@/components/chat/preview/previewers/XlsxPreview"),
+  { loading: PreviewLoading },
 );
 const OfficePdfPreview = dynamic(
   () => import("@/components/chat/preview/previewers/OfficePdfPreview"),
+  { loading: PreviewLoading },
 );
 const OfficeTextPreview = dynamic(
   () => import("@/components/chat/preview/previewers/OfficeTextPreview"),
+  { loading: PreviewLoading },
 );
 const FallbackPreview = dynamic(
   () => import("@/components/chat/preview/previewers/FallbackPreview"),
+  { loading: PreviewLoading },
 );
 const ChatMarkdownNoteTabBody = dynamic(
   () => import("@/components/chat/home/ChatMarkdownNoteTab"),
@@ -116,9 +128,11 @@ const Geogebra = dynamic(() => import("@/components/Geogebra"), {
 // partner chat and quiz follow-up are large and most sessions never open them.
 const QuizFollowupTabBody = dynamic(
   () => import("@/components/quiz/QuizFollowupTabBody"),
+  { loading: PreviewLoading },
 );
 const ConsultationTabBody = dynamic(
   () => import("@/components/chat/home/ConsultationTabBody"),
+  { loading: PreviewLoading },
 );
 
 /* Resizable width — the panel overlays from the right and the chat shell

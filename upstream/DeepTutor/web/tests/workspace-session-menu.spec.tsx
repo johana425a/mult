@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import OrganizedSessionList from '@/components/courses/OrganizedSessionList'
 import type { SessionSummary } from '@/lib/session-api'
@@ -38,4 +38,15 @@ it('stays open while the conversation scrolls by itself, and closes when its own
   fireEvent.scroll(screen.getByRole('button', { name: 'Conversation actions' }).parentElement!)
   expect(screen.queryByRole('menuitem', { name: 'Rename chat' })).not.toBeInTheDocument()
   chat.remove()
+})
+it('keeps the title hint out of the way while a conversation menu is open', async () => {
+  // The hint sits above every menu and covered the lower actions, Delete included.
+  const hint = () => document.body.querySelector('[role="tooltip"].fixed')
+  render(<OrganizedSessionList sessions={[session]} courses={[]} workspaces={[]} activeSessionId={null} onSelect={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onOrganize={vi.fn()} />)
+  const title = screen.getByText('Learning algebra')
+  fireEvent.pointerEnter(title.parentElement!, { pointerType: 'mouse' })
+  await waitFor(() => expect(hint()).toHaveTextContent('Learning algebra'))
+  fireEvent.contextMenu(title)
+  expect(screen.getByRole('menu')).toBeInTheDocument()
+  expect(hint()).toBeNull()
 })
