@@ -598,9 +598,9 @@
     },
     {
       "path": "docs/installer-theme.md",
-      "bytes": 6681,
-      "sha256": "a8cc028fdce435da6befbc4d2aaf2b66c69db3079cd32b7e88ed590b615840a7",
-      "git_blob_sha": "a024d0eb6adefc1f7918ef322d7889931b926dfb"
+      "bytes": 7962,
+      "sha256": "f74d70558787befebdaf40c0eda0ff1b4f81719089c64f9065e8e048afea5ccc",
+      "git_blob_sha": "6563fa3637c05cedb8fcde43c0dd3c584a50608a"
     },
     {
       "path": "docs/mastery-control-plane-acceptance.md",
@@ -730,9 +730,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 286583,
-      "sha256": "5d87328bcba6e15d392f0fc59ec5f28f8b720100a17935b5c61704d771f78289",
-      "git_blob_sha": "5a21857a6829dc03b3d03556f2b0c6d012f7318e"
+      "bytes": 289527,
+      "sha256": "5ce47afbc14d412ae5f896597be1bf4224a92f7df4f3d86997521fc5ca57484a",
+      "git_blob_sha": "170e0f550db98a6f09479b0a5ac00df6748565b0"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -754,9 +754,9 @@
     },
     {
       "path": "installer/RenderSetupPreview.cs",
-      "bytes": 7466,
-      "sha256": "ab961058edf172c0c447bb880db47b7513940949aa30beaada5320fdbb5feb82",
-      "git_blob_sha": "79d5ed0bff85dcdca9ca3a0ef6754ceb665a0980"
+      "bytes": 8542,
+      "sha256": "047c3bde28eff4e75fe28b9b39ffee39cfbdbd5e97b122086508b341a7ef5e59",
+      "git_blob_sha": "0adda733455f32051b1aa769c806dd109554c9b6"
     },
     {
       "path": "installer/SetupText.cs",
@@ -6706,9 +6706,9 @@
     },
     {
       "path": "tests/release/InstallerPresentationTests.cs",
-      "bytes": 9754,
-      "sha256": "02c067e0b3ab457aa21382d186fd20fa55870e1575f8afd8d877bf625d292ad5",
-      "git_blob_sha": "078d3e08bca816237b934534230235397a038344"
+      "bytes": 12590,
+      "sha256": "b53d622ccbcb04ff611b1664d799347bb53daa4d901b06959fb0c0336f6176c3",
+      "git_blob_sha": "84387c1d690034089b1fd04f1eda158c3eee731a"
     },
     {
       "path": "tests/release/InstallerShortcutTests.cs",
