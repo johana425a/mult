@@ -6,9 +6,12 @@ import { Geist, Lora } from "next/font/google";
 import "./globals.css";
 // Keep the installed DeepSteam theme in source so rebuilding cannot drop it.
 import "./deepsteam-theme.css";
+import "./interaction-motion.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
 import DiagnosticReporter from "@/components/common/DiagnosticReporter";
+import InteractionMotion from "@/components/common/InteractionMotion";
+import PasteLimitNotice from "@/components/common/PasteLimitNotice";
 import MotionProvider from "@/components/common/MotionProvider";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
 import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
@@ -70,8 +73,10 @@ export default function RootLayout({
                   one created by the navigation shows its empty fallback, which
                   made the whole shell blink out. */}
               <Suspense>{children}</Suspense>
+              <PasteLimitNotice />
             </I18nClientBridge>
           </MotionProvider>
+          <InteractionMotion />
           <ToastViewport />
           <DiagnosticReporter />
         </AppShellProvider>

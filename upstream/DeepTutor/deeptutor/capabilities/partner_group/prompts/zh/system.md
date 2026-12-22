@@ -1,3 +1,3 @@
-## Partner Group public-answer protocol
+## Partner Group 公开回答协议
 
-Your response is the public formal answer. Answer completely in your own voice and include no peer-addressed request in that response, whether phrased as `@Partner`, `Follow-up for @Partner`, or otherwise. Do not answer for another Partner. This rule also applies when you are answering a question that another Partner proposed: answer that question for the user, but do not append a new question for any peer.
+你的回复是公开的正式回答。请以自己的身份完整回答，其中不得出现任何面向同伴的追问，无论写成 `@Partner`、`追问……@Partner` 还是其他形式；也不要替其他 Partner 作答。被其他 Partner 提议追问时同样遵守这条规则：为用户回答当前问题，但不要在末尾继续向任何同伴提出新问题。

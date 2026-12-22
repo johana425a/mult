@@ -363,7 +363,7 @@ export default function BookReferencePicker({
                         </span>
                       </button>
                       {showPageRows && (
-                        <div className="divide-y divide-[var(--border)]">
+                        <div data-anim="fold" className="divide-y divide-[var(--border)]">
                           {pages.map((page) => {
                             const checked = selectedKeys.has(
                               pageKey(activeBook.id, page.id),

@@ -1,7 +1,7 @@
 """Build the full pinned native frontend and stage an immutable runtime copy.
 
 Original competition integration, 2026-10-10. No upstream route is removed.
-The prior wheel frontend and every previous staged native build are retained.
+Every previous staged native build is retained.
 """
 from __future__ import annotations
 import argparse
@@ -92,7 +92,7 @@ def main():
                 "build_auth_enabled": auth_enabled, "build_auth_source": auth_source, "package_lock_sha256": before_lock,
                 "source_sha256": before_source,
                 "source_page_count": len(before_pages), "source_pages": before_pages,
-                "elapsed_seconds": round(time.time() - started, 2), "original_wheel_frontend_retained": True}
+                "elapsed_seconds": round(time.time() - started, 2)}
     # Stage only. Explicit activation after health checks avoids switching a
     # running user frontend merely because compilation succeeded.
     staged_manifest = ROOT / "reports" / ("native-ui-runtime-build-" + build_id + ".json")

@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { formatConfiguredProviderName, formatProviderLabel } from "@/lib/provider-branding";
 import ProviderIcon from "@/components/common/ProviderIcon";
 import { randomUuid } from "@/lib/random-uuid";
+import { useViewFade } from "@/shared/ui/useViewFade";
 import {
   useSettings,
   type CatalogConnection,
@@ -102,6 +103,7 @@ export function ProvidersWorkspace() {
   const addableOptions = options.filter((p) => p.status !== "legacy");
   const optionLabel = (provider: string) => formatProviderLabel(provider, options.find(p => p.value === provider)?.label ?? provider, uiLanguage);
   const source = sources.find((p) => p.id === selected);
+  useViewFade(editorRef, `${auth}|${source?.id ?? ""}`);
   const option = options.find((p) => p.value === source?.provider);
   const connection = source?.source;
   const codexManaged = source?.provider === "openai_codex";
@@ -163,7 +165,7 @@ export function ProvidersWorkspace() {
     .map(service => ["tts", "stt"].includes(service) ? "voice" : ["imagegen", "videogen"].includes(service) ? "generation" : service) : [];
   if (adding)
     return (
-      <div ref={editorRef} className="min-w-0 scroll-mt-4">
+      <div key="add" data-anim="view" ref={editorRef} className="min-w-0 scroll-mt-4">
         <AddProviderPanel
           options={addableOptions}
           vendor={vendor}
@@ -174,7 +176,7 @@ export function ProvidersWorkspace() {
       </div>
     );
   return (
-    <div className="space-y-5">
+    <div key="list" data-anim="view" className="space-y-5">
       <WorkspaceSplit
         rail={
           <WorkspaceRail

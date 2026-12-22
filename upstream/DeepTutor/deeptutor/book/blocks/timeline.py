@@ -27,7 +27,7 @@ class TimelineGenerator(BlockGenerator):
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
 
         prompts = load_book_prompts("timeline", ctx.language)
-        none_label = "(none)" if ctx.language == "zh" else "(none)"
+        none_label = "(无)" if ctx.language == "zh" else "(none)"
         user_prompt = get_book_prompt(prompts, "user_template").format(
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,

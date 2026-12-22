@@ -5,27 +5,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-DEFAULT_CONTEXT_WINDOW_FALLBACK = 16_384
+# For a model whose size nobody declared. The instructions and tools of one
+# DeepSteam turn alone need about 17k tokens, so a smaller guess would treat
+# every conversation as full. A model that is in fact smaller refuses the
+# request, and the history is then compacted (ADR 0036).
+DEFAULT_CONTEXT_WINDOW_FALLBACK = 65_536
 MAX_EFFECTIVE_CONTEXT_WINDOW = 1_000_000
-LARGE_CONTEXT_MODEL_DEFAULT = 65_536
-KNOWN_LARGE_CONTEXT_MARKERS = (
-    "gpt-4.1",
-    "gpt-4o",
-    "gpt-5",
-    "o1",
-    "o3",
-    "o4",
-    "claude",
-    "gemini",
-    "qwen",
-    "deepseek",
-    "moonshot",
-    "kimi",
-    # xAI: grok-3/4+ all ship >=128k windows; without this, an un-annotated
-    # model entry falls back to 16_384 and the agentic loop snips every tool
-    # result (see context_window_guard in agents/loop/pipeline.py).
-    "grok",
-)
 
 
 # Context capacities only; never output/input token limits. Snapshot of
@@ -162,27 +147,14 @@ def coerce_positive_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def looks_like_large_context_model(model: str) -> bool:
-    """Return True when a model family is typically backed by a large window."""
-    normalized = (model or "").strip().lower()
-    return any(marker in normalized for marker in KNOWN_LARGE_CONTEXT_MARKERS)
-
-
 def default_context_window_for_model(
     *,
     model: str,
     max_tokens: Any = None,
 ) -> int:
     """Return the fallback window used when no explicit model metadata exists."""
-    known = known_context_window(model)
-    if known is not None:
-        return known
     # Output limits cannot tell us the input + output context capacity.
-    return (
-        LARGE_CONTEXT_MODEL_DEFAULT
-        if looks_like_large_context_model(model)
-        else DEFAULT_CONTEXT_WINDOW_FALLBACK
-    )
+    return known_context_window(model) or DEFAULT_CONTEXT_WINDOW_FALLBACK
 
 
 def resolve_effective_context_window(
@@ -204,17 +176,7 @@ def resolve_effective_context_window(
 __all__ = [
     "DEFAULT_CONTEXT_WINDOW_FALLBACK",
     "MAX_EFFECTIVE_CONTEXT_WINDOW",
-    "LARGE_CONTEXT_MODEL_DEFAULT",
-    "KNOWN_LARGE_CONTEXT_MARKERS",
     "coerce_positive_int",
     "default_context_window_for_model",
-    "looks_like_large_context_model",
     "resolve_effective_context_window",
 ]
-
-
-# --- DeepSteam 2026-10-15 providers: families that all ship >=128k windows, so
-# an un-annotated entry is not squeezed into the 16k fallback.
-KNOWN_LARGE_CONTEXT_MARKERS = KNOWN_LARGE_CONTEXT_MARKERS + (
-    "glm-4", "glm-5", "minimax-m", "command-a", "sonar", "mistral-large", "mistral-medium",
-)

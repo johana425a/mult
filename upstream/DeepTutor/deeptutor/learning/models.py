@@ -7,17 +7,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
-    "memory-based": "memory",
-    "concept-based": "concept",
-    "procedural": "procedure",
-    "design-based": "design",
+    "记忆型": "memory",
+    "概念型": "concept",
+    "程序型": "procedure",
+    "设计型": "design",
 }
 
 _ERROR_TYPE_LEGACY: dict[str, str] = {
-    "knowledge structure": "structural",
-    "misconception": "deviation",
-    "application error": "application",
-    "metacognitive error": "metacognitive",
+    "知识结构性": "structural",
+    "理解偏差型": "deviation",
+    "应用错误": "application",
+    "元认知型": "metacognitive",
 }
 
 
@@ -135,7 +135,11 @@ class QuizAttempt(BaseModel):
     # attempts are excluded from mastery, errors, and spaced repetition.
     voided: bool = False
     void_reason: str = ""
+    # False when the answer was helped along: a hint, a visible cue, or the same
+    # question answered again right after its key was shown.
     independent: bool = True
+    # Identifies the question's content across cards; empty on older attempts.
+    question_key: str = ""
     visual_context: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -279,6 +283,9 @@ class PendingQuestion(BaseModel):
     created_at: float = Field(default_factory=time.time)
     visual_context: dict[str, Any] = Field(default_factory=dict)
     accepted_answers: list[str] = Field(default_factory=list)
+    # Times the learner asked for help while this question was open. A correct
+    # answer after that is practice, not proof of the objective.
+    hints_used: int = 0
 
     @field_validator("options", mode="before")
     @classmethod
@@ -460,7 +467,7 @@ class LearnerProfile(BaseModel):
     material's own difficulty for itself.
 
     Intake answers are free text on purpose. The useful answer to "how much time do
-    you have" is "two weeks, one hour each evening", not an enum the learner has to be
+    you have" is "两周，每天晚上一小时", not an enum the learner has to be
     translated into. Empty means never asked, which is why nothing here is
     required: a goal created before intake existed reads as a profile with
     nothing in it, and the tutor simply asks.

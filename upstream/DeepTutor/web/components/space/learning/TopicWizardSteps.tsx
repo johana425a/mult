@@ -191,6 +191,7 @@ export function SourcesStep({
       </div>
       <div
         role="tablist"
+        data-slide="line"
         aria-label={t('Knowledge sources')}
         className="flex gap-1 overflow-x-auto border-b border-border"
       >
@@ -502,7 +503,7 @@ function SourceSection({
                   </button>}
                 </div>
                 {isOpen && (
-                  <div className="border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--muted)_75%,transparent)]">
+                  <div data-anim="fold" className="border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--muted)_75%,transparent)]">
                     <ChildSourceList
                       parent={item}
                       state={state}

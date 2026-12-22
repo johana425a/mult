@@ -1,0 +1,68 @@
+import i18n from "i18next";
+import { beforeEach, describe, expect, it } from "vitest";
+import en from "@/locales/en/standalone.json";
+import zh from "@/locales/zh/standalone.json";
+import { SERVICE_MESSAGE_TEMPLATES, serviceMessage } from "@/lib/service-message";
+import { sourceRangeLabel } from "@/lib/source-range";
+
+beforeEach(async () => {
+  await i18n.init({
+    lng: "zh", fallbackLng: "en", ns: ["deepsteam"], keySeparator: false,
+    interpolation: { escapeValue: false },
+    resources: { en: { deepsteam: en }, zh: { deepsteam: zh } },
+  });
+});
+
+describe("messages from the desktop's own services", () => {
+  it("has both languages for every sentence with a changing part", () => {
+    for (const key of SERVICE_MESSAGE_TEMPLATES) {
+      expect(en).toHaveProperty([key], key);
+      expect((zh as Record<string, string>)[key], key).toMatch(/[\u3400-\u9fff]/);
+    }
+  });
+
+  it.each([
+    ["The classroom is ready to study. Create a video through its export menu.", "课堂已经可以学习。需要视频时，请使用课堂里的导出菜单。"],
+    ["Generating scene 2/7: 糖酵解: 三步", "正在编写第 2 页，共 7 页：糖酵解: 三步"],
+    ["Retrying scene 1/4 content (4/6): ATP", "第 1 页的内容没有写好，正在重试（第 4/6 次）：ATP"],
+    ["Completed 2/7 outlines; 3 pages generated", "已完成 2/7 部分，共 3 页"],
+    ["TTS generation INCOMPLETE: 3 written, 8 speech actions left silent", "配音没有全部完成：已生成 3 段，还有 8 段没有声音，可以先看文字学习"],
+    ["Materials cannot exceed 100 MB.", "资料不能超过 100 MB。"],
+  ])("translates %s", (message, expected) => {
+    expect(serviceMessage(message)).toBe(expected);
+  });
+
+  it("translates a known reason inside another message", () => {
+    expect(serviceMessage("Material parsing failed: The file content is not a valid PDF."))
+      .toBe("资料解析失败：文件内容不是有效的 PDF。");
+  });
+
+  it("translates warnings that were joined, even when one holds a semicolon", () => {
+    expect(serviceMessage("Some formulas remain unverified. Their original images are retained; missing expressions are not reconstructed.; TTS generation phase failed"))
+      .toBe("部分公式还没有核对，原图已保留，缺少的式子没有补写。配音没有生成，可以先看文字学习");
+    expect(serviceMessage("notes.md; TTS generation phase failed")).toBe("notes.md; 配音没有生成，可以先看文字学习");
+  });
+
+  it("keeps a message it does not know and hides local service addresses", () => {
+    expect(serviceMessage("insufficient_quota: top up; then retry")).toBe("insufficient_quota: top up; then retry");
+    expect(serviceMessage("connect failed http://127.0.0.1:3793/api")).toBe("connect failed DeepSteam classroom service/api");
+  });
+
+  it("leaves the English interface in English", async () => {
+    await i18n.changeLanguage("en");
+    expect(serviceMessage("Generating scene 2/7: Glycolysis")).toBe("Generating scene 2/7: Glycolysis");
+  });
+});
+
+describe("the selected source range", () => {
+  it("joins neighbouring lines and pages", () => {
+    expect(sourceRangeLabel([1, 2, 3, 7].map(line_start => ({ line_start })))).toBe("第 1–3, 7 行");
+    expect(sourceRangeLabel([{ line_start: 1, line_end: 4 }, { line_start: 5, line_end: 9 }])).toBe("第 1–9 行");
+    expect(sourceRangeLabel([{ page: 12 }])).toBe("PDF 第 12 页");
+  });
+
+  it("names sheets, unknown positions and a missing range", () => {
+    expect(sourceRangeLabel([{ sheet: "成绩" }, { sheet: "成绩" }, {}])).toBe("工作表 成绩, 文字节选");
+    expect(sourceRangeLabel([])).toBe("当前文字节选");
+  });
+});

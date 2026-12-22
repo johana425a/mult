@@ -354,7 +354,7 @@ export function AddMaterialsDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay)] p-4">
+    <div data-anim="overlay" className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg dark:bg-[var(--popover)]">
         <div className="flex items-start justify-between border-b border-[var(--border)] px-5 py-4">
           <div>

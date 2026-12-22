@@ -445,13 +445,12 @@ class WorkspaceExportTool(BaseTool):
 
         language = str(kwargs.get("_language") or "en").lower()
         chinese = language.startswith("zh")
-        allow_label = "Allow once" if chinese else "Allow once"
-        deny_label = "Deny" if chinese else "Deny"
-        action = "overwrite" if request["overwrite"] else "copy"
+        allow_label = "仅此次允许" if chinese else "Allow once"
+        deny_label = "拒绝" if chinese else "Deny"
+        action = "覆盖" if request["overwrite"] else "复制"
         prompt = (
-            f"{PRODUCT_NAME} requests one {'overwrite' if request['overwrite'] else 'copy'} from "
-                f"`{request['source_path']}` to `{request['destination_path']}`. Allow this "
-                "single write?"
+            f"{PRODUCT_NAME} 请求将 `{request['source_path']}` {action}到 "
+            f"`{request['destination_path']}`。是否仅允许这一次写入？"
             if chinese
             else (
                 f"{PRODUCT_NAME} requests one {'overwrite' if request['overwrite'] else 'copy'} from "
@@ -465,13 +464,13 @@ class WorkspaceExportTool(BaseTool):
             questions=[
                 {
                     "id": "workspace_export_authorization",
-                    "header": "Write access" if chinese else "Write access",
+                    "header": "写入授权" if chinese else "Write access",
                     "prompt": prompt,
                     "options": [
                         {
                             "label": allow_label,
                             "description": (
-                                "Perform only the exact operation shown above."
+                                "只执行卡片中列出的这一次操作。"
                                 if chinese
                                 else "Perform only the exact operation shown above."
                             ),
@@ -479,7 +478,7 @@ class WorkspaceExportTool(BaseTool):
                         {
                             "label": deny_label,
                             "description": (
-                                "Do not write to the destination."
+                                "不写入目标路径。"
                                 if chinese
                                 else "Do not write to the destination."
                             ),

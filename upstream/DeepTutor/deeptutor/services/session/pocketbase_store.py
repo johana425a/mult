@@ -30,7 +30,7 @@ from deeptutor.services.session.protocol import ActiveTurnConflict
 from deeptutor.services.workspace.context import current_workspace_id
 
 from .ask_user_trace import filter_ask_user_events
-from .event_preview import MAX_TRACE_PREVIEW_EVENTS, compact_trace_preview
+from .event_preview import MAX_TRACE_PREVIEW_EVENTS, compact_trace_preview, stored_trace_page
 from .provider_response_state import redact_private_message_metadata
 from .scope import StoreScope
 from .search import bounded_search_excerpt, normalize_search_query
@@ -1574,7 +1574,13 @@ class PocketBaseSessionStore:
             )
             turns = self._page_items(turn_page)
             if not turns:
-                return None
+                # Older messages carry their own events and have no turn.
+                stored = self._message_record_to_dict(messages[0])["events"]
+                return {
+                    "session_id": sid,
+                    "message_id": message_id,
+                    **stored_trace_page(stored, after_seq, row_limit),
+                }
             turn = turns[0]
             turn_id = str(getattr(turn, "turn_id", getattr(turn, "id", "")) or "")
             stats_page = pb.collection("turn_events").get_list(

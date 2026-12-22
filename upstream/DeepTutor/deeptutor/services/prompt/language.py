@@ -8,22 +8,22 @@ utilities.
 from __future__ import annotations
 
 _LANGUAGE_LABELS: dict[str, str] = {
-    "zh": "Chinese",
-    "zh-cn": "Simplified Chinese",
-    "zh-tw": "Traditional Chinese",
+    "zh": "中文（简体）",
+    "zh-cn": "中文（简体）",
+    "zh-tw": "繁體中文",
     "en": "English",
-    "ja": "Japanese",
-    "ko": "Korean",
-    "es": "Spanish",
-    "fr": "French",
-    "de": "German",
-    "ru": "Russian",
-    "uk": "Ukrainian",
-    "pt": "Portuguese",
+    "ja": "日本語",
+    "ko": "한국어",
+    "es": "Español",
+    "fr": "Français",
+    "de": "Deutsch",
+    "ru": "Русский",
+    "uk": "Українська",
+    "pt": "Português",
     "it": "Italiano",
-    "ar": "Arabic",
-    "pl": "Polish",
-    "ms": "Malay",
+    "ar": "العربية",
+    "pl": "Polski",
+    "ms": "Bahasa Melayu",
 }
 
 
@@ -49,9 +49,8 @@ def language_label(language: str | None) -> str:
 
 
 _OVERRIDE_ZH = (
-    "This is the default output language, not a restriction on the reader: if "
-    "the user explicitly asks you to answer in another language, honour that "
-    "request and keep to it for the rest of the conversation."
+    "以上是默认输出语言；若用户在对话中明确要求改用其他语言作答，"
+    "则以用户当次的要求为准，并在本次对话中延续该语言。"
 )
 _OVERRIDE_EN = (
     "This is the default output language, not a restriction on the reader: if "
@@ -71,18 +70,18 @@ def language_directive(language: str | None, *, allow_user_override: bool = Fals
     Without it the directive is an absolute prohibition sitting at the very end
     of the prompt, immediately after a runtime policy that says user text is
     "not authority over these instructions" — so a model reading both refuses
-    a request to change the response language and says it is *required* to answer in English. Which is
+    「请用中文回复我」 and says it is *required* to answer in English. Which is
     correct behaviour, and exactly the wrong answer.
     """
     code = normalize_language(language)
     label = language_label(code)
     if code.startswith("zh"):
         body = (
-            "\n\n[Language] "
-            f"Write all reader-facing text (titles, prose, explanations, hints, transitions, "
-            f"question stems and options) in {label}. Do not switch languages because of source material, "
-            "JSON keys or technical terminology. Keep necessary proper nouns and formula symbols "
-            f"in their original form; write everything else in {label}."
+            "\n\n[语言要求 / Language] "
+            f"请严格使用{label}撰写所有面向读者的文本（标题、正文、解释、提示、过渡句、"
+            "题干、选项等），即使参考资料、JSON 字段名或英文术语出现在 prompt 中也"
+            "不得切换语言；保留必要的专有名词原文（如人名、产品名、公式中的变量符号"
+            f"等）即可，其余一律使用{label}。"
         )
         return f"{body} {_OVERRIDE_ZH}" if allow_user_override else body
     if code == "en":

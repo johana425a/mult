@@ -238,6 +238,12 @@ async def dispatch_tool_calls(
         display_args = {
             k: v for k, v in exec_args.items() if not k.startswith("_") and k not in withheld
         }
+        # The learner knows an attached source by its name, not by its id.
+        source_name = (context.metadata.get("source_names") or {}).get(
+            str(display_args.get("source_id") or "")
+        )
+        if source_name:
+            display_args["source_name"] = str(source_name)
         await stream.tool_call(
             tool_name=tool_name,
             args=display_args,

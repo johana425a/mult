@@ -204,39 +204,39 @@ const DISPLAY_NAMES: Record<string, string> = {
 // the agent (a real flag, a native prompt field, or a first-message prefix).
 const SYSTEM_PROMPT_HINT: Record<string, Lang> = {
   grok: {
-    zh: "Additional teaching or delegation instructions are passed through Grok CLI's rules option.",
+    zh: "通过 Grok CLI 的 rules 参数传入额外教学或委派指令。",
     en: "Additional teaching or delegation instructions are passed through Grok CLI's rules option.",
   },
   claude_code: {
-    zh: "Appended to the agent's system prompt (--append-system-prompt).",
+    zh: "追加到该智能体的系统提示（--append-system-prompt）。",
     en: "Appended to the agent's system prompt (--append-system-prompt).",
   },
   kimi: {
-    zh: "Kimi CLI has no system-prompt flag — the instruction is prefixed to each new session's first message.",
+    zh: "Kimi CLI 没有系统提示 flag——该指令会前缀在每个新会话的第一条消息上。",
     en: "Kimi CLI has no system-prompt flag — the instruction is prefixed to each new session's first message.",
   },
   opencode: {
-    zh: "Injected into each new session via the server API's system field.",
+    zh: "通过服务器 API 的 system 字段注入到每个新会话。",
     en: "Injected into each new session via the server API's system field.",
   },
   mimo: {
-    zh: "Injected into each new session via the server API's system field.",
+    zh: "通过服务器 API 的 system 字段注入到每个新会话。",
     en: "Injected into each new session via the server API's system field.",
   },
   hermes: {
-    zh: "Hermes has no system-prompt flag — the instruction is prefixed to each new session's first message.",
+    zh: "Hermes 没有系统提示 flag——该指令会前缀在每个新会话的第一条消息上。",
     en: "Hermes has no system-prompt flag — the instruction is prefixed to each new session's first message.",
   },
   hermes_remote: {
-    zh: "Sent through the Hermes gateway API's instructions field for a fresh or expired session.",
+    zh: "新会话（或远端会话已失效）时，通过 Hermes 网关 API 的 instructions 字段注入。",
     en: "Sent through the Hermes gateway API's instructions field for a fresh or expired session.",
   },
   openclaw: {
-    zh: "The instruction is prefixed to the first message for each new OpenClaw session key.",
+    zh: "该指令会前缀在每个新 OpenClaw session key 的第一条消息上。",
     en: "The instruction is prefixed to the first message for each new OpenClaw session key.",
   },
   deepseek_harness: {
-    zh: "The instruction is prefixed to the first message in each new DeepSeek Harness session.",
+    zh: "该指令会前缀在每个新 DeepSeek Harness 会话的第一条消息上。",
     en: "The instruction is prefixed to the first message in each new DeepSeek Harness session.",
   },
 };
@@ -245,21 +245,21 @@ const PERMISSION_MODES: { value: string; label: Lang }[] = [
   {
     value: "bypassPermissions",
     label: {
-      zh: "Bypass permissions · autonomous (recommended)",
+      zh: "绕过权限 · 全自主（推荐）",
       en: "Bypass permissions · autonomous (recommended)",
     },
   },
   {
     value: "acceptEdits",
-    label: { zh: "Accept edits automatically", en: "Accept edits automatically" },
+    label: { zh: "自动接受编辑", en: "Accept edits automatically" },
   },
   {
     value: "default",
-    label: { zh: "Default · may wait for prompts", en: "Default · may wait for prompts" },
+    label: { zh: "默认 · 可能等待确认", en: "Default · may wait for prompts" },
   },
   {
     value: "plan",
-    label: { zh: "Plan mode · read-only", en: "Plan mode · read-only" },
+    label: { zh: "计划模式 · 只读", en: "Plan mode · read-only" },
   },
 ];
 
@@ -267,29 +267,29 @@ const GROK_PERMISSION_MODES: { value: string; label: Lang }[] = [
   {
     value: "dontAsk",
     label: {
-      zh: "Don't ask · deny approval requests (default)",
+      zh: "不询问 · 拒绝需审批操作（默认）",
       en: "Don't ask · deny approval requests (default)",
     },
   },
   {
     value: "plan",
-    label: { zh: "Plan (compatibility mode)", en: "Plan (compatibility mode)" },
+    label: { zh: "Plan（兼容模式）", en: "Plan (compatibility mode)" },
   },
   {
     value: "default",
-    label: { zh: "Default permissions", en: "Default permissions" },
+    label: { zh: "默认权限", en: "Default permissions" },
   },
   {
     value: "acceptEdits",
-    label: { zh: "Accept edits automatically", en: "Accept edits automatically" },
+    label: { zh: "自动接受编辑", en: "Accept edits automatically" },
   },
   {
     value: "auto",
-    label: { zh: "Automatically evaluate permissions", en: "Automatically evaluate permissions" },
+    label: { zh: "自动评估权限", en: "Automatically evaluate permissions" },
   },
   {
     value: "bypassPermissions",
-    label: { zh: "Bypass permissions", en: "Bypass permissions" },
+    label: { zh: "绕过权限", en: "Bypass permissions" },
   },
 ];
 
@@ -300,28 +300,28 @@ function defaultsForKind(kind: string): typeof DEFAULTS {
 }
 
 const SANDBOXES: { value: string; label: Lang }[] = [
-  { value: "read-only", label: { zh: "Read-only", en: "Read-only" } },
+  { value: "read-only", label: { zh: "只读", en: "Read-only" } },
   {
     value: "workspace-write",
-    label: { zh: "Workspace write (recommended)", en: "Workspace write (recommended)" },
+    label: { zh: "工作目录可写（推荐）", en: "Workspace write (recommended)" },
   },
-  { value: "danger-full-access", label: { zh: "Full access", en: "Full access" } },
+  { value: "danger-full-access", label: { zh: "完全访问", en: "Full access" } },
   {
     value: "bypass",
-    label: { zh: "Bypass sandbox & approvals", en: "Bypass sandbox & approvals" },
+    label: { zh: "绕过沙箱与审批", en: "Bypass sandbox & approvals" },
   },
 ];
 
 const APPROVALS: { value: string; label: Lang }[] = [
   {
     value: "never",
-    label: { zh: "Never ask (recommended)", en: "Never ask (recommended)" },
+    label: { zh: "从不询问（推荐）", en: "Never ask (recommended)" },
   },
-  { value: "on-failure", label: { zh: "On failure", en: "On failure" } },
-  { value: "on-request", label: { zh: "On request", en: "On request" } },
+  { value: "on-failure", label: { zh: "失败时询问", en: "On failure" } },
+  { value: "on-request", label: { zh: "按需询问", en: "On request" } },
   {
     value: "untrusted",
-    label: { zh: "Untrusted commands", en: "Untrusted commands" },
+    label: { zh: "不可信命令时询问", en: "Untrusted commands" },
   },
 ];
 
@@ -446,11 +446,11 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               })
             : isRemote
             ? tr({
-                zh: `Configure the remote Hermes gateway, model, and run parameters ${PRODUCT_NAME} uses over HTTP.`,
+                zh: `配置 ${PRODUCT_NAME} 通过 HTTP 调用的远程 Hermes 网关、模型与运行参数。`,
                 en: `Configure the remote Hermes gateway, model, and run parameters ${PRODUCT_NAME} uses over HTTP.`,
               })
             : tr({
-                zh: `Model, reasoning effort, and run parameters ${PRODUCT_NAME} drives the local ${displayName} with when consulting it. These override the CLI defaults; leave blank to keep the CLI's own default.`,
+                zh: `${PRODUCT_NAME} 通过 consult_subagent 调用本机 ${displayName} 时使用的模型、推理强度与运行参数。设置后即覆盖 CLI 的默认值；留空表示沿用 CLI 默认。`,
                 en: `Model, reasoning effort, and run parameters ${PRODUCT_NAME} drives the local ${displayName} with when consulting it. These override the CLI defaults; leave blank to keep the CLI's own default.`,
               })
         }
@@ -459,7 +459,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       {loading && (
         <div className="flex items-center gap-2 text-[13px] text-[var(--muted-foreground)]">
           <Loader2 className="h-4 w-4 animate-spin" />
-          {tr({ zh: "Loading…", en: "Loading…" })}
+          {tr({ zh: "加载中…", en: "Loading…" })}
         </div>
       )}
 
@@ -474,7 +474,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           {/* Availability + sync. The model/effort lists change over time, so
               the user can re-pull them on demand. */}
           <SettingSection
-            title={tr({ zh: "Connection & sync", en: "Connection & sync" })}
+            title={tr({ zh: "连接与同步", en: "Connection & sync" })}
             description={
               isHarness
                 ? tr({
@@ -483,16 +483,16 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   })
                 : isRemote
                 ? tr({
-                    zh: "Check connectivity and authentication for the configured gateway.",
+                    zh: "检查已配置网关的连通性与认证状态。",
                     en: "Check connectivity and authentication for the configured gateway.",
                   })
                 : isGrok
                   ? tr({
-                      zh: "Detect Grok CLI in the backend environment. Leave model and reasoning effort blank for CLI defaults, or enter them manually.",
+                      zh: "检测后端环境中的 Grok CLI。模型和推理强度可留空使用 CLI 默认值，或手动填写。",
                       en: "Detect Grok CLI in the backend environment. Leave model and reasoning effort blank for CLI defaults, or enter them manually.",
                     })
                   : tr({
-                      zh: "Vendors add and retire models and effort levels over time — sync any time to re-pull the latest lists.",
+                      zh: "供应商会不定期增删模型与推理档位——随时点同步即可重新拉取最新列表。",
                       en: "Vendors add and retire models and effort levels over time — sync any time to re-pull the latest lists.",
                     })
             }
@@ -502,17 +502,17 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 isHarness
                   ? tr({ zh: "内置服务", en: "Built-in service" })
                   : isRemote
-                  ? tr({ zh: "Gateway status", en: "Gateway status" })
-                  : tr({ zh: "On this machine", en: "On this machine" })
+                  ? tr({ zh: "网关状态", en: "Gateway status" })
+                  : tr({ zh: "本机状态", en: "On this machine" })
               }
               description={
                 isHarness
                   ? options.detail || options.version
                   : options.available
                   ? options.version
-                  : options.detail ||
+                  : (options.detail !== "not installed" && options.detail) ||
                     tr({
-                      zh: "CLI not found on PATH.",
+                      zh: "未在 PATH 上找到该 CLI。",
                       en: "CLI not found on PATH.",
                     })
               }
@@ -536,45 +536,45 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                       : tr({ zh: "服务未就绪", en: "Unavailable" })
                     : options.available
                     ? isRemote
-                      ? tr({ zh: "Reachable", en: "Reachable" })
-                      : tr({ zh: "Installed", en: "Installed" })
+                      ? tr({ zh: "可连接", en: "Reachable" })
+                      : tr({ zh: "已安装", en: "Installed" })
                     : isRemote
-                      ? tr({ zh: "Unavailable", en: "Unavailable" })
-                      : tr({ zh: "Not detected", en: "Not detected" })}
+                      ? tr({ zh: "不可用", en: "Unavailable" })
+                      : tr({ zh: "未检测到", en: "Not detected" })}
                 </span>
               }
             />
             <SettingRow
               title={isHarness
                 ? tr({ zh: "重新检测", en: "Check again" })
-                : tr({ zh: "Model list", en: "Model list" })}
+                : tr({ zh: "模型列表", en: "Model list" })}
               description={
                 isHarness
                   ? tr({ zh: "检查服务不会发起模型请求。", en: "This check makes no inference request." })
                   : isGrok
                   ? tr({
-                      zh: "No model catalog is assumed. Enter a model supported by your Grok CLI; sync only detects the CLI again.",
+                      zh: "不预设模型列表；请填写当前 Grok CLI 支持的模型名。同步仅重新检测 CLI。",
                       en: "No model catalog is assumed. Enter a model supported by your Grok CLI; sync only detects the CLI again.",
                     })
                   : options.synced_at
                     ? tr({
-                        zh: `Last synced: ${formatTs(options.synced_at, zh)}`,
+                        zh: `上次同步：${formatTs(options.synced_at, zh)}`,
                         en: `Last synced: ${formatTs(options.synced_at, zh)}`,
                       })
                     : isRemote
                       ? tr({
-                          zh: "The remote gateway does not currently enumerate models here; use its default or enter a model name manually.",
+                          zh: "远程网关当前不提供模型枚举；可以留空使用网关默认值，或手动填写模型名。",
                           en: "The remote gateway does not currently enumerate models here; use its default or enter a model name manually.",
                         })
                       : tr({
-                          zh: "This CLI has no model-list API; below are the common aliases, and any model name is accepted.",
+                          zh: "该 CLI 无可枚举的模型接口，下方为常用别名，可自定义任意模型名。",
                           en: "This CLI has no model-list API; below are the common aliases, and any model name is accepted.",
                         })
               }
               control={
                 isRemote ? (
                   <span className="text-[12px] text-[var(--muted-foreground)]">
-                    {tr({ zh: "Gateway models are server-managed", en: "Gateway models are server-managed" })}
+                    {tr({ zh: "网关模型由服务端提供", en: "Gateway models are server-managed" })}
                   </span>
                 ) : (
                   <button
@@ -586,7 +586,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
                     />
-                    {tr({ zh: "Sync", en: "Sync" })}
+                    {tr({ zh: "同步", en: "Sync" })}
                   </button>
                 )
               }
@@ -595,21 +595,21 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
           {isRemote && (
             <SettingSection
-              title={tr({ zh: "Remote gateway", en: "Remote gateway" })}
+              title={tr({ zh: "远程网关", en: "Remote gateway" })}
               description={tr({
-                zh: "The bearer is read only from the environment; this stores the variable name, never the secret.",
+                zh: "密钥只从环境变量读取；这里仅保存变量名，不保存密钥值。",
                 en: "The bearer is read only from the environment; this stores the variable name, never the secret.",
               })}
             >
               <SettingRow
-                title={tr({ zh: "Gateway URL", en: "Gateway URL" })}
+                title={tr({ zh: "网关 URL", en: "Gateway URL" })}
                 control={
                   <input
                     className={`${inputClass} w-[260px]`}
                     disabled={busy}
                     value={config.base_url ?? ""}
                     placeholder={tr({
-                      zh: "e.g. http://hermes-uni:8642",
+                      zh: "例如：http://hermes-uni:8642",
                       en: "e.g. http://hermes-uni:8642",
                     })}
                     onChange={(e) => setConfig((p) => ({ ...p, base_url: e.target.value }))}
@@ -618,7 +618,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 }
               />
               <SettingRow
-                title={tr({ zh: "API key environment variable", en: "API key environment variable" })}
+                title={tr({ zh: "密钥环境变量", en: "API key environment variable" })}
                 control={
                   <input
                     className={`${inputClass} w-[260px]`}
@@ -630,9 +630,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 }
               />
               <SettingRow
-                title={tr({ zh: "Profile label", en: "Profile label" })}
+                title={tr({ zh: "配置 profile", en: "Profile label" })}
                 description={tr({
-                  zh: "Informational deployment label; it never stores a key.",
+                  zh: "仅作部署标识，不会把密钥写入设置。",
                   en: "Informational deployment label; it never stores a key.",
                 })}
                 control={
@@ -646,7 +646,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 }
               />
               <SettingRow
-                title={tr({ zh: "Idle timeout (seconds)", en: "Idle timeout (seconds)" })}
+                title={tr({ zh: "空闲超时（秒）", en: "Idle timeout (seconds)" })}
                 control={
                   <input
                     className={`${inputClass} w-[260px]`}
@@ -673,21 +673,21 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           <SettingSection
             title={isHarness
               ? tr({ zh: "委托任务", en: "Delegation" })
-              : tr({ zh: "Model", en: "Model" })}
+              : tr({ zh: "模型", en: "Model" })}
             description={isHarness
               ? tr({
                   zh: "此开关只控制额外委托，不会停用主对话的 Harness 引擎。",
                   en: "This switch controls additional delegation. The main chat keeps using Harness.",
                 })
               : tr({
-                  zh: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
+                  zh: `${PRODUCT_NAME} 调用该智能体时使用的模型与推理强度。`,
                   en: `The model and reasoning effort ${PRODUCT_NAME} consults this agent with.`,
                 })}
           >
             <SettingRow
-              title={tr({ zh: "Enabled", en: "Enabled" })}
+              title={tr({ zh: "启用", en: "Enabled" })}
               description={tr({
-                zh: `When off, ${PRODUCT_NAME} won't consult this agent in chat.`,
+                zh: `关闭后，${PRODUCT_NAME} 不会在对话中调用该智能体。`,
                 en: `When off, ${PRODUCT_NAME} won't consult this agent in chat.`,
               })}
               control={
@@ -699,11 +699,11 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               }
             />
             {!isHarness && <SettingRow
-              title={tr({ zh: "Model", en: "Model" })}
+              title={tr({ zh: "模型", en: "Model" })}
               control={
                 <div className="flex w-[260px] flex-col items-end gap-2">
                   <select
-                    aria-label={tr({ zh: "Model", en: "Model" })}
+                    aria-label={tr({ zh: "模型", en: "Model" })}
                     className={selectClass}
                     disabled={busy}
                     value={showCustomModel ? CUSTOM : (config.model ?? "")}
@@ -711,8 +711,8 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   >
                     <option value="">
                       {isRemote
-                        ? tr({ zh: "Gateway default", en: "Gateway default" })
-                        : tr({ zh: "CLI default", en: "CLI default" })}
+                        ? tr({ zh: "网关默认", en: "Gateway default" })
+                        : tr({ zh: "CLI 默认", en: "CLI default" })}
                     </option>
                     {options.models.map((m) => (
                       <option key={m.slug} value={m.slug}>
@@ -721,17 +721,18 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     ))}
                     {options.allow_custom_model && (
                       <option value={CUSTOM}>
-                        {tr({ zh: "Custom…", en: "Custom…" })}
+                        {tr({ zh: "自定义…", en: "Custom…" })}
                       </option>
                     )}
                   </select>
                   {showCustomModel && (
                     <input
-                      aria-label={tr({ zh: "Custom model", en: "Custom model" })}
+                      data-anim="fold"
+                      aria-label={tr({ zh: "自定义模型", en: "Custom model" })}
                       className={inputClass}
                       disabled={busy}
                       placeholder={tr({
-                        zh: "Enter a model name",
+                        zh: "输入模型名",
                         en: "Enter a model name",
                       })}
                       value={config.model ?? ""}
@@ -748,18 +749,18 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
             />}
             {features.effort && (
               <SettingRow
-                title={tr({ zh: "Reasoning effort", en: "Reasoning effort" })}
+                title={tr({ zh: "推理强度", en: "Reasoning effort" })}
                 control={
                   isGrok ? (
                     <input
                       aria-label={tr({
-                        zh: "Reasoning effort",
+                        zh: "推理强度",
                         en: "Reasoning effort",
                       })}
                       className={`${inputClass} w-[260px]`}
                       disabled={busy}
                       placeholder={tr({
-                        zh: "Blank uses CLI default",
+                        zh: "留空使用 CLI 默认值",
                         en: "Blank uses CLI default",
                       })}
                       value={config.effort ?? ""}
@@ -779,8 +780,8 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     >
                       <option value="">
                         {isRemote
-                          ? tr({ zh: "Gateway default", en: "Gateway default" })
-                          : tr({ zh: "CLI default", en: "CLI default" })}
+                          ? tr({ zh: "网关默认", en: "Gateway default" })
+                          : tr({ zh: "CLI 默认", en: "CLI default" })}
                       </option>
                       {effortChoices.map((eff) => (
                         <option key={eff} value={eff}>
@@ -796,21 +797,21 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
           {features.systemPrompt && (
             <SettingSection
-              title={tr({ zh: "System prompt", en: "System prompt" })}
+              title={tr({ zh: "系统提示", en: "System prompt" })}
               description={`${tr(
                 SYSTEM_PROMPT_HINT[kind] ?? SYSTEM_PROMPT_HINT.claude_code,
               )} ${tr({
-                zh: `Blank uses ${PRODUCT_NAME}'s default delegate instruction.`,
+                zh: `留空则使用 ${PRODUCT_NAME} 的默认委派提示。`,
                 en: `Blank uses ${PRODUCT_NAME}'s default delegate instruction.`,
               })}`}
             >
               <div className="py-4">
                 <textarea
-                  aria-label={tr({ zh: "System prompt", en: "System prompt" })}
+                  aria-label={tr({ zh: "系统提示", en: "System prompt" })}
                   className={`${inputClass} min-h-[96px] resize-y leading-relaxed`}
                   disabled={busy}
                   placeholder={tr({
-                    zh: "(blank uses the default delegate instruction)",
+                    zh: "（留空使用默认委派提示）",
                     en: "(blank uses the default delegate instruction)",
                   })}
                   value={config.system_prompt ?? ""}
@@ -824,29 +825,29 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           )}
 
           <SettingSection
-            title={tr({ zh: "Run parameters", en: "Run parameters" })}
+            title={tr({ zh: "运行参数", en: "Run parameters" })}
             description={tr({
-              zh: `${PRODUCT_NAME} drives the agent unattended — the defaults ensure it never stalls waiting for an approval prompt.`,
+              zh: `${PRODUCT_NAME} 无人值守地驱动该智能体——默认值确保它不会卡在等待确认上。`,
               en: `${PRODUCT_NAME} drives the agent unattended — the defaults ensure it never stalls waiting for an approval prompt.`,
             })}
           >
             {features.permissionMode && (
               <SettingRow
-                title={tr({ zh: "Permission mode", en: "Permission mode" })}
+                title={tr({ zh: "权限模式", en: "Permission mode" })}
                 description={
                   isGrok
                     ? tr({
-                        zh: "The default dontAsk mode denies operations that need approval. Other modes follow Grok CLI permissions; unattended runs cannot answer interactive prompts.",
+                        zh: "默认 dontAsk 会拒绝需审批的操作。其它模式遵循 Grok CLI 权限规则；无人值守运行无法回答交互审批。",
                         en: "The default dontAsk mode denies operations that need approval. Other modes follow Grok CLI permissions; unattended runs cannot answer interactive prompts.",
                       })
                     : tr({
-                        zh: "Modes other than bypass may stall an unattended run waiting for a prompt.",
+                        zh: "非「绕过权限」的模式可能让无人值守的运行卡住等待确认。",
                         en: "Modes other than bypass may stall an unattended run waiting for a prompt.",
                       })
                 }
                 control={
                   <select
-                    aria-label={tr({ zh: "Permission mode", en: "Permission mode" })}
+                    aria-label={tr({ zh: "权限模式", en: "Permission mode" })}
                     className={`${selectClass} w-[260px]`}
                     disabled={busy}
                     value={
@@ -869,9 +870,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
             {features.autoApprove && (
               <SettingRow
-                title={tr({ zh: "Auto-approve", en: "Auto-approve" })}
+                title={tr({ zh: "自动批准", en: "Auto-approve" })}
                 description={tr({
-                  zh: "Approve the agent's permission asks automatically. When off they are rejected — an unattended run can't confirm interactively.",
+                  zh: "自动批准该智能体的权限请求。关闭后请求将被拒绝——无人值守运行无法交互确认。",
                   en: "Approve the agent's permission asks automatically. When off they are rejected — an unattended run can't confirm interactively.",
                 })}
                 control={
@@ -886,9 +887,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
             {features.thinking && (
               <SettingRow
-                title={tr({ zh: "Thinking", en: "Thinking" })}
+                title={tr({ zh: "思考过程", en: "Thinking" })}
                 description={tr({
-                  zh: "Stream the model's thinking (--thinking).",
+                  zh: "流式展示模型的思考过程（--thinking）。",
                   en: "Stream the model's thinking (--thinking).",
                 })}
                 control={
@@ -904,7 +905,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
             {features.codexSandbox && (
               <>
                 <SettingRow
-                  title={tr({ zh: "Sandbox", en: "Sandbox" })}
+                  title={tr({ zh: "沙箱", en: "Sandbox" })}
                   control={
                     <select
                       className={`${selectClass} w-[260px]`}
@@ -921,9 +922,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   }
                 />
                 <SettingRow
-                  title={tr({ zh: "Approval policy", en: "Approval policy" })}
+                  title={tr({ zh: "审批策略", en: "Approval policy" })}
                   description={tr({
-                    zh: "Anything but never may stall an unattended run.",
+                    zh: "非「从不询问」可能让无人值守的运行卡住。",
                     en: "Anything but never may stall an unattended run.",
                   })}
                   control={
@@ -942,9 +943,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   }
                 />
                 <SettingRow
-                  title={tr({ zh: "Command network access", en: "Command network access" })}
+                  title={tr({ zh: "命令联网", en: "Command network access" })}
                   description={tr({
-                    zh: "Let the model's shell commands reach the network (workspace-write is offline by default). The built-in web search is unaffected.",
+                    zh: "允许模型运行的 shell 命令访问网络（工作目录可写模式默认离线）。内置 web search 不受影响。",
                     en: "Let the model's shell commands reach the network (workspace-write is offline by default). The built-in web search is unaffected.",
                   })}
                   control={
@@ -956,9 +957,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   }
                 />
                 <SettingRow
-                  title={tr({ zh: "Ephemeral session", en: "Ephemeral session" })}
+                  title={tr({ zh: "临时会话", en: "Ephemeral session" })}
                   description={tr({
-                    zh: "Don't persist the session under ~/.codex/sessions.",
+                    zh: "不在 ~/.codex/sessions 下持久化本次会话。",
                     en: "Don't persist the session under ~/.codex/sessions.",
                   })}
                   control={
@@ -974,9 +975,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
             {features.forwardImages && (
               <SettingRow
-                title={tr({ zh: "Forward images", en: "Forward images" })}
+                title={tr({ zh: "转发图片", en: "Forward images" })}
                 description={tr({
-                  zh: `Let ${PRODUCT_NAME} forward image attachments from the chat turn to this agent.`,
+                  zh: `允许 ${PRODUCT_NAME} 把本轮对话中的图片附件转发给该智能体。`,
                   en: `Let ${PRODUCT_NAME} forward image attachments from the chat turn to this agent.`,
                 })}
                 control={

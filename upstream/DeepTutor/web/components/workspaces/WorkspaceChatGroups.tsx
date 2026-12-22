@@ -152,7 +152,7 @@ function WorkspaceGroup({
         </Tooltip>
       </div>
       {open && (
-        <div className="ml-1.5 border-l border-[color-mix(in_srgb,var(--border)_40%,transparent)] pl-1">
+        <div data-anim="fold" className="ml-1.5 border-l border-[color-mix(in_srgb,var(--border)_40%,transparent)] pl-1">
           {error ? (
             <p role="alert" className="px-2 py-1 text-[11px] text-[var(--destructive)]">
               {error}

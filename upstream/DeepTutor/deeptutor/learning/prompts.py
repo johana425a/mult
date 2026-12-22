@@ -62,8 +62,7 @@ def notebook_generation_prompts(language: str, records_json: str) -> tuple[str, 
 #: be included. Kept beside the templates rather than inside them because an
 #: ordinary first draft must not carry an empty header for it.
 _MUST_COVER_HEADERS = {
-    "zh": "The previous route left these documents out. This one must give every "
-        "single one of them a place:",
+    "zh": "上一版路线漏掉了下面这些文件，这一版必须为每一个都安排位置：",
     "en": (
         "The previous route left these documents out. This one must give every "
         "single one of them a place:"
@@ -114,7 +113,7 @@ def topic_generation_prompts(
 
 
 def default_module_name(language: str, index: int) -> str:
-    template = prompt_text(language, "notebook.default_module_name", "Module {index}")
+    template = prompt_text(language, "notebook.default_module_name", "模块 {index}")
     return template.format(index=index)
 
 

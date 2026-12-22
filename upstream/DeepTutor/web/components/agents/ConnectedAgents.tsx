@@ -258,6 +258,7 @@ function ConnectModal({
 
   return (
     <div
+      data-anim="overlay"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
       onClick={onClose}
     >

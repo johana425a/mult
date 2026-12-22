@@ -25,21 +25,24 @@ import { activeWorkspaceId } from '@/lib/workspace-scope'
  *
  * Mirrors `_LANGUAGE_LABELS` in `deeptutor/services/prompt/language.py`, which
  * has always handled all of these — the picker offered only English and
- * other languages, so everyone can explicitly choose the output language.
- * Labels use English names to keep the public interface consistent.
+ * Chinese, so everyone else got a book in a language they didn't ask for
+ * (issue #471). Labels are endonyms: someone looking for their own language
+ * scans for the word they'd write it in.
  */
 const BOOK_LANGUAGES: Array<{ code: string; label: string }> = [
   { code: 'auto', label: 'Auto' },
   { code: 'en', label: 'English' },
-  { code: 'ja', label: 'Japanese' },
-  { code: 'ko', label: 'Korean' },
-  { code: 'es', label: 'Spanish' },
-  { code: 'fr', label: 'French' },
-  { code: 'de', label: 'German' },
-  { code: 'uk', label: 'Ukrainian' },
-  { code: 'ru', label: 'Russian' },
-  { code: 'pt', label: 'Portuguese' },
-  { code: 'it', label: 'Italian' },
+  { code: 'zh', label: '简体中文' },
+  { code: 'zh-tw', label: '繁體中文' },
+  { code: 'ja', label: '日本語' },
+  { code: 'ko', label: '한국어' },
+  { code: 'es', label: 'Español' },
+  { code: 'fr', label: 'Français' },
+  { code: 'de', label: 'Deutsch' },
+  { code: 'uk', label: 'Українська' },
+  { code: 'ru', label: 'Русский' },
+  { code: 'pt', label: 'Português' },
+  { code: 'it', label: 'Italiano' },
 ]
 
 const DEPTH_OPTIONS: Array<{ value: BookDepth; label: string; hint: string }> = [
@@ -97,7 +100,7 @@ export default function BookCreator({
   const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
   const [intent, setIntent] = useState('')
-  const [language, setLanguage] = useState<string>('en')
+  const [language, setLanguage] = useState<string>('auto')
   const [depth, setDepth] = useState<BookDepth>('standard')
   const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(null)
   const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => (book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general')
@@ -296,7 +299,10 @@ export default function BookCreator({
 
                 <div className="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
                   {t('Depth')}
-                  <div className="inline-flex overflow-hidden rounded-md border border-[var(--border)] text-[11px]">
+                  <div
+                    data-slide="fill"
+                    className="inline-flex overflow-hidden rounded-md border border-[var(--border)] text-[11px] [--slide-bg:color-mix(in_srgb,var(--primary)_12%,transparent)] [--slide-radius:0px]"
+                  >
                     {DEPTH_OPTIONS.map(option => (
                       <Tooltip key={option.value} label={t(option.hint)}>
                         <button

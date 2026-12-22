@@ -211,9 +211,9 @@ export function SidebarNav({
    * features through one overflow button so nothing becomes unreachable. */
   if (collapsed) {
     return (
-      <nav className="mt-1 flex w-full flex-col items-center gap-1 px-1.5">
+      <nav data-slide="fill" className="mt-1 flex w-full flex-col items-center gap-1 px-1.5 [--slide-radius:0.75rem]">
         <Tooltip label={t("Connect model")} side="right">
-          <Link href={scopedUrl("/connect")} prefetch={false} onClick={onNavigate} aria-label={t("Connect model")} className={`flex h-9 w-9 items-center justify-center rounded-xl ${pathname === '/connect' ? 'bg-[var(--accent)] text-[var(--foreground)]' : 'text-foreground/60 hover:bg-background/60'}`}><PlugZap size={18} strokeWidth={1.6} /></Link>
+          <Link href={scopedUrl("/connect")} prefetch={false} onClick={onNavigate} aria-label={t("Connect model")} aria-current={pathname === "/connect" ? "page" : undefined} className={`flex h-9 w-9 items-center justify-center rounded-xl ${pathname === '/connect' ? 'bg-[var(--accent)] text-[var(--foreground)]' : 'text-foreground/60 hover:bg-background/60'}`}><PlugZap size={18} strokeWidth={1.6} /></Link>
         </Tooltip>
         {resolved.visible.map((href) => (
           <RailRow
@@ -352,6 +352,7 @@ export function SidebarNav({
       <div
         {...handlers}
         key={href}
+        data-dragging={dragging || undefined}
         style={style as CSSProperties}
         className={`group/nav relative rounded-md ${
           dragging
@@ -381,6 +382,7 @@ export function SidebarNav({
             prefetch={false}
             draggable={false}
             onClick={href === "/chat" ? onHomeClick : onNavigate}
+            aria-current={active ? "page" : undefined}
             className={`${rowClass} ${
               active
                 ? "bg-[var(--accent)] font-medium text-[var(--foreground)]"
@@ -414,7 +416,7 @@ export function SidebarNav({
     <nav className="px-2 pt-1">
       <ModelConnectionChip />
       <Link href={scopedUrl("/connect")} prefetch={false} onClick={onNavigate} className={`mb-1 flex min-h-8 items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] ${pathname === '/connect' ? 'bg-[var(--accent)] text-[var(--foreground)]' : 'text-foreground/70 hover:bg-background/60 hover:text-[var(--foreground)]'}`}><PlugZap size={15} strokeWidth={1.6} /><span>{t("Connect model")}</span></Link>
-      <div className="space-y-px">
+      <div data-slide="fill" className="space-y-px">
         {resolved.visible.map((href) => (
           <Fragment key={href}>{renderRow(href, visibleDrag, false)}</Fragment>
         ))}
@@ -665,6 +667,7 @@ function RailRow({
         prefetch={false}
         onClick={href === "/chat" ? onHomeClick : undefined}
         aria-label={label}
+        aria-current={active ? "page" : undefined}
         className={`dt-interactive relative flex h-9 w-9 items-center justify-center rounded-xl ${
           active
             ? "bg-[var(--accent)] text-[var(--foreground)] shadow-sm"
@@ -690,6 +693,7 @@ function FloatingPanel({
 }) {
   return (
     <div
+      data-anim="pop"
       ref={ref}
       role="menu"
       aria-label={label}

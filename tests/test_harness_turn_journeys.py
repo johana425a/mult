@@ -449,6 +449,18 @@ class PlainAnswerJourneys(JourneyCase):
         self.assertEqual(self.stream.of('tool_call'), [])
         self.assertEqual(self.stream.shown(), 'Done.')
 
+    async def test_a_shortened_copy_of_an_old_result_is_no_new_step(self):
+        # The Host shortens old results to save space. The copy names no tool.
+        async def round_one(kw):
+            kw['on_task'](task('t1', status='running'))
+            await tool(kw, 'grep', 'c1', 4)
+            await kw['on_event']({'type': 'tool/result', 'call_id': 'c1', 'text': 'head [...] tail', 'seq': 9})
+            await say(kw, 's1', 'Done.')
+            return task('t1', 'Done.')
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual([r[2]['tool_name'] for r in self.stream.of('tool_result')], ['grep'])
+
 
 # ---------------------------------------------------------------------------
 # Compaction
@@ -551,6 +563,66 @@ class RecoveryJourneys(JourneyCase):
                     self.assertEqual(self.stream.of('error'), [])
                     retracted = [p[2]['call_id'] for p in self.stream.of('progress') if p[2].get('finish_rejected')]
                     self.assertEqual(retracted, ['try-1'])
+
+    async def test_a_host_that_names_no_run_shows_a_repeated_answer_once(self):
+        # Older Hosts leave run_id out. The text itself then tells a retry from
+        # a second message, and no repeated words appear on screen meanwhile.
+        text = '米氏常数 Km 是反应速率达到最大速率一半时的底物浓度。'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'text': text[:12]})
+            for size in (3, 12, 14, len(text)):
+                await kw['on_live']({'id': 'try-2', 'text': text[:size]})
+                self.assertEqual(self.stream.shown().count(text[:3]), 1)
+            await kw['on_event']({'type': 'assistant/message', 'seq': 6, 'stream_id': 'try-2', 'text': text})
+            return task('t1', text)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown().strip(), text)
+        self.assertEqual(outcome.final_text, text)
+
+    async def test_a_host_that_names_no_run_rewords_the_retried_answer(self):
+        async def round_one(kw):
+            await kw['on_live']({'id': 'try-1', 'text': 'Km is the conc'})
+            await kw['on_live']({'id': 'try-2', 'text': 'Km equals the substrate concentration.'})
+            return task('t1', 'Km equals the substrate concentration.')
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown().strip(), outcome.final_text)
+
+    async def test_a_host_that_names_no_run_keeps_two_real_messages(self):
+        first, second = 'Let me check the units.', 'Let me now give Km: 2 mM.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'a', 'text': first})
+            for size in (7, len(second)):
+                await kw['on_live']({'id': 'b', 'text': second[:size]})
+            return task('t1', first + '\n' + second)
+
+        outcome = await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), first + '\n' + second)
+        self.assertEqual(outcome.final_text, first + '\n' + second)
+
+    async def test_a_message_that_names_no_stream_is_not_shown_twice(self):
+        text = 'Vmax is reached when the enzyme is saturated.'
+
+        async def round_one(kw):
+            await kw['on_live']({'id': 'live-1', 'text': text[:20]})
+            await kw['on_event']({'type': 'assistant/message', 'seq': 4, 'text': text})
+            return task('t1', text)
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.shown(), text)
+
+    async def test_a_failed_task_names_only_its_unfinished_message(self):
+        async def round_one(kw):
+            await say(kw, 'step-1', 'Let me read your notes.')
+            await tool(kw, 'read', 'c1', 3)
+            await kw['on_live']({'id': 'step-2', 'run_id': 'run-1', 'text': 'Km is the'})
+            return task('t1', status='failed', error={'code': 'SERVER', 'message': 'HTTP 502'})
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual(self.stream.of('error')[-1][2]['uncommitted_call_ids'], ['step-2'])
 
     async def test_provider_retry_before_any_text_changes_nothing(self):
         answer = 'Vmax is reached when the enzyme is saturated.'
@@ -1568,6 +1640,18 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), self.CLAIM)
         self.assertEqual(len(self.host.calls), 1)
 
+    async def test_a_true_report_of_a_tool_is_never_withdrawn(self):
+        # Reported by the acceptance run: each of these was sent back although the tool had run.
+        for name, answer in (('read', '工具返回了：第 1 行是 Km。'),
+                             ('write', '我调用了 write 工具，已经把笔记保存到 笔记.md。'),
+                             ('todo_write', '已调用工具更新了待办。')):
+            with self.subTest(tool=name):
+                await self.run_turn(Host(self.round('t1', answer, name)), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), answer)
+                self.assertEqual(len(self.host.calls), 1)
+                await self.run_turn(Host(self.round('t1', answer), self.round('t2', '还没有做。')), context=make_context('zh'))
+                self.assertEqual(self.stream.shown(), '还没有做。', 'the same words without the call are withdrawn')
+
     async def test_a_requested_lookup_cannot_be_skipped(self):
         host = Host(self.round('t1', 'Version 3.'), self.round('t2', 'Version 4.', 'web_fetch'))
         await self.run_turn(host, context=make_context(message='Search the web for the latest version.'))
@@ -1600,7 +1684,7 @@ class EvidenceJourneys(JourneyCase):
         self.assertEqual(self.stream.shown(), labelled)
 
     async def test_a_teaching_tool_counts_only_when_it_succeeded(self):
-        for succeeded, expected in ((('read_source',), {'any', 'material'}), ((), set())):
+        for succeeded, expected in ((('read_source',), {'any', 'material', 'tool'}), ((), set())):
             with self.subTest(succeeded=succeeded):
                 pipeline = Pipeline()
                 dispatch = pipeline._dispatch_tool_calls

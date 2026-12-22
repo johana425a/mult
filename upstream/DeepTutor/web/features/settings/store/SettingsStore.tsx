@@ -30,6 +30,7 @@ import { setModelReasoningEffort } from "@/lib/reasoning-effort";
 import { applyExtensionPayload } from "@/lib/settings-extensions";
 import { setTheme as applyThemePreference } from "@/lib/theme";
 import {
+  carryModelTests,
   detachProfileConnection,
   modelTestKey,
   reconcileProviderSave,
@@ -104,18 +105,18 @@ export const RESPONSE_LANGUAGE_OPTIONS: readonly ResponseLanguageOption[] = [
   { value: "en", label: "English" },
   { value: "zh", label: "简体中文" },
   { value: "zh-tw", label: "繁體中文" },
-  { value: "ja", label: "Japanese" },
-  { value: "ko", label: "Korean" },
-  { value: "es", label: "Spanish" },
-  { value: "fr", label: "French" },
-  { value: "de", label: "German" },
-  { value: "ru", label: "Russian" },
-  { value: "pt", label: "Portuguese" },
-  { value: "it", label: "Italian" },
-  { value: "ar", label: "Arabic" },
-  { value: "pl", label: "Polish" },
-  { value: "uk", label: "Ukrainian" },
-  { value: "ms", label: "Malay" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+  { value: "es", label: "Español" },
+  { value: "fr", label: "Français" },
+  { value: "de", label: "Deutsch" },
+  { value: "ru", label: "Русский" },
+  { value: "pt", label: "Português" },
+  { value: "it", label: "Italiano" },
+  { value: "ar", label: "العربية" },
+  { value: "pl", label: "Polski" },
+  { value: "uk", label: "Українська" },
+  { value: "ms", label: "Bahasa Melayu" },
 ];
 
 type CodeBlockUiSettings = Pick<
@@ -413,7 +414,7 @@ function nextModelName(
   models: CatalogModel[],
   language: UiSettings["language"],
 ): string {
-  const prefix = language === "zh" ? "Model " : "Model ";
+  const prefix = language === "zh" ? "模型" : "Model ";
   const used = new Set(models.map((model) => model.name.trim()));
   let index = models.length + 1;
   while (used.has(`${prefix}${index}`)) {
@@ -780,7 +781,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       // inherit differently and drift permanently: the server derives
       // `response_language` from `language` on every read, while the browser
       // inherits only when its own key is absent. Flipping the interface
-      // language alone therefore left the server (and this page) showing the previous language
+      // language alone therefore left the server (and this page) showing 中文
       // while every turn still shipped the "en" the bootstrap had stamped —
       // the "I set Chinese and it answers in English" report.
       writeStoredLanguage(payload.ui.language);
@@ -1610,30 +1611,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           payload.catalog,
           edit,
         );
-        setModelTests((current) => {
-          const next = { ...current };
-          for (const [key, result] of Object.entries(next)) {
-            const [service, profileId, modelId] = JSON.parse(key) as [
-              ServiceName,
-              string,
-              string | null,
-            ];
-            if (
-              result.fingerprint ===
-              modelTestFingerprint(draft, service, profileId, modelId)
-            )
-              next[key] = {
-                ...result,
-                fingerprint: modelTestFingerprint(
-                  normalized,
-                  service,
-                  profileId,
-                  modelId,
-                ),
-              };
-          }
-          return next;
-        });
+        setModelTests((current) => carryModelTests(current, draft, normalized));
         setStoredDraft(payload.draft ?? null);
         setSavedSignature(null);
         invalidateLLMOptionsCache();
@@ -1705,31 +1683,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           service,
           profileId,
         );
-        setModelTests((current) => {
-          const next = { ...current };
-          const modelIds =
-            service === "search"
-              ? [undefined]
-              : profile.models.map((model) => model.id);
-          for (const modelId of modelIds) {
-            const key = modelTestKey(service, profileId, modelId);
-            const result = next[key];
-            if (
-              result?.fingerprint ===
-              modelTestFingerprint(draft, service, profileId, modelId)
-            )
-              next[key] = {
-                ...result,
-                fingerprint: modelTestFingerprint(
-                  normalized,
-                  service,
-                  profileId,
-                  modelId,
-                ),
-              };
-          }
-          return next;
-        });
+        setModelTests((current) => carryModelTests(current, draft, normalized));
         setStoredDraft(payload.draft ?? null);
         setSavedSignature(null);
         invalidateLLMOptionsCache();
@@ -1804,6 +1758,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           throw new Error("Missing catalog in apply response");
         setCatalog(payload.catalog);
         setDraft(cloneCatalog(payload.catalog));
+        setModelTests((current) => carryModelTests(current, draft, payload.catalog));
         invalidateLLMOptionsCache();
         try {
           const statusResponse = await apiFetch(apiUrl("/api/system/status"));

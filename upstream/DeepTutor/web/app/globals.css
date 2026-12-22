@@ -903,22 +903,6 @@
 
 /* iOS-style motion for leaf controls (tokens above; reduced motion is
    handled globally at the end of this file). */
-.ds-toast-in {
-  animation: ds-toast-in var(--motion-slow) var(--motion-spring) both;
-  transform-origin: bottom right;
-}
-
-@keyframes ds-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(16px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 .ds-tooltip {
   transform-origin: center bottom;
   transition: opacity var(--motion-fast) var(--motion-ease), transform var(--motion-base) var(--motion-spring);
@@ -930,27 +914,6 @@
 
 .ds-switch-track {
   transition: background-color var(--motion-base) var(--motion-ease);
-}
-
-.ds-switch-thumb {
-  transition: transform var(--motion-slow) var(--motion-spring), box-shadow var(--motion-base) var(--motion-ease);
-}
-
-/* Menus that open downward from their trigger. */
-.ds-menu-down {
-  animation: ds-menu-down var(--motion-base) var(--motion-spring) both;
-  transform-origin: top right;
-}
-
-@keyframes ds-menu-down {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 /* A selected tab's underline grows from its centre when it appears. */
@@ -1048,23 +1011,6 @@ input[type="checkbox"]:checked {
   to {
     opacity: 1;
   }
-}
-.animate-overlay-in {
-  animation: dt-overlay-in var(--motion-fast) var(--motion-ease);
-}
-/* iOS alert/sheet entry: grows in from 94% with a released-spring settle. */
-@keyframes dt-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-.animate-pop-in {
-  animation: dt-pop-in var(--motion-slow) var(--motion-spring);
 }
 
 /* Streaming "breathing" label — used above the trace panel to surface that
@@ -1170,26 +1116,6 @@ input[type="checkbox"]:checked {
 body[data-picker-open] .dt-dot-live,
 body[data-picker-open] .dt-breathing-text {
   animation-play-state: paused !important;
-}
-
-/* Capability menu pop-up — the dropdown blooms out of the chip itself
-   rather than fading in from above the composer. Origin at bottom-left so
-   the menu visually "unfurls" from the chevron corner of the chip. */
-@keyframes dt-popup-up {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.dt-popup-up {
-  animation: dt-popup-up var(--motion-base) var(--motion-ease);
-  transform-origin: bottom left;
-  will-change: opacity, transform;
 }
 
 /* Composer rail — the resource group's chips folding into and out of their
@@ -1759,18 +1685,6 @@ a[href^="#dt-locator-"]:hover {
   transition-timing-function: var(--ds-ease-standard);
 }
 
-/* Press feedback for compact controls (icon buttons, pills, tabs) that do
-   not already carry their own. `scale` composes with existing transforms. */
-:where(
-    button[class*="inline-flex"],
-    button[class*="inline-grid"],
-    [role="tab"]
-  ):where([class*="rounded"]):where(
-    :active:not(:disabled):not([aria-disabled="true"]):not(.dt-interactive):not(.dt-page-action):not(.ds-segmented-option):not([class*="active:scale"]):not([class*="w-full"])
-  ) {
-  scale: var(--ds-press-scale);
-}
-
 /* Keyboard focus stays visible on controls that strip the outline without
    providing a focus style of their own. */
 :is(button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"])[class*="outline-none"]:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus:bg"]):not([class*="focus-visible:bg"]):focus-visible {
@@ -1815,7 +1729,7 @@ a[href^="#dt-locator-"]:hover {
 }
 
 /* Menus and listboxes without an entry animation of their own. */
-:where([role="menu"], [role="listbox"]):not([class*="animate-"]):not([class*="ds-"]):not([class*="dt-"]) {
+:where([role="menu"], [role="listbox"]):not([data-anim]):not([class*="animate-"]):not([class*="ds-"]):not([class*="dt-"]) {
   animation: ds-fade-scale-in var(--ds-dur-1) var(--ds-ease-out) both;
 }
 

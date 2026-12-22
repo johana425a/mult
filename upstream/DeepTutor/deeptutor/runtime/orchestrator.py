@@ -69,7 +69,7 @@ _TERMINAL_KEYS = (
     "side_effects",
 )
 #: Host codes that only restate the task status; a specific code wins.
-_GENERIC_HOST_CODES = frozenset({"", "failed", "harness_failed", "error"})
+_GENERIC_HOST_CODES = frozenset({"", "failed", "harness_failed", "error", "pi_ai_error"})
 
 
 def _mastery_side_effects(context: Any) -> bool:
@@ -111,33 +111,32 @@ def _is_answer_content(event: StreamEvent) -> bool:
 class _ContinuationFilter:
     """Keep a retried attempt from repeating answer text the learner already saw.
 
-    A retry that reproduces the visible prefix is swallowed until it passes
-    that prefix; only the new tail is shown. A retry that diverges starts on a
-    new paragraph instead of being spliced into the middle of a sentence.
+    A retry starts either from the beginning of the answer or, when the Host
+    resumes a task, from the message that the failure cut off. Text that
+    reproduces one of these is swallowed until it passes what is shown; only
+    the new tail is shown. A retry that diverges starts on a new paragraph
+    instead of being spliced into the middle of a sentence.
     """
 
-    def __init__(self, shown: str) -> None:
-        self._shown = shown
-        self._matched = 0
-        self._pending = ""
-        self._state = "matching" if shown else "passthrough"
+    def __init__(self, *shown: str) -> None:
+        self._shown = [text for text in shown if text]
+        self.pending = ""
+        self.matching = bool(self._shown)
+        self.diverged = False
 
     def feed(self, text: str) -> str:
-        if self._state == "passthrough" or not text:
+        if not self.matching or not text:
             return text
-        remaining = self._shown[self._matched :]
-        if remaining.startswith(text):
-            self._matched += len(text)
-            self._pending += text
-            if self._matched >= len(self._shown):
-                self._state = "passthrough"
+        self.pending += text
+        if any(len(self.pending) < len(shown) and shown.startswith(self.pending)
+               for shown in self._shown):
             return ""
-        if text.startswith(remaining):
-            self._state = "passthrough"
-            return text[len(remaining) :]
-        self._state = "passthrough"
-        separator = "" if self._shown.endswith("\n\n") else "\n\n"
-        return separator + self._pending + text
+        self.matching = False
+        reached = [shown for shown in self._shown if self.pending.startswith(shown)]
+        if reached:
+            return self.pending[len(max(reached, key=len)) :]
+        self.diverged = True
+        return self.pending
 
 
 class _RecoveringBus(StreamBus):
@@ -154,7 +153,14 @@ class _RecoveringBus(StreamBus):
         self._guarded = False
         self.held_terminal: StreamEvent | None = None
         self.held_tail: list[StreamEvent] = []
-        self.answer_text = ""
+        #: Answer text on screen, by the call that wrote it.
+        self._answer: list[tuple[str, str]] = []
+        self._retracted: set[str] = set()
+        #: Messages a failure cut off, and those that a retry went on with.
+        self._unfinished: set[str] = set()
+        self._continues: dict[str, set[str]] = {}
+        self._new_run = False
+        self._swallowed: StreamEvent | None = None
         self.attempt_visible = False
         self.attempt_side_effects = False
         #: Any attempt of this turn produced a tool call/result or a question.
@@ -163,13 +169,111 @@ class _RecoveringBus(StreamBus):
         self.terminal_emitted = False
         self._filter: _ContinuationFilter | None = None
 
+    @property
+    def answer_text(self) -> str:
+        return "".join(text for call_id, text in self._answer if call_id not in self._retracted)
+
+    def expect_rewrite(self, call_ids: Any, *, new_run: bool) -> None:
+        """Name the messages a failure cut off; the next attempt writes them again.
+
+        ``new_run`` is False when the next attempt may reattach to the same
+        Host run, which goes on writing the same messages.
+        """
+        # A message that an earlier retry only continued is still the same one.
+        names = {str(call_id) for call_id in call_ids or ()}
+        for call_id in list(names):
+            names |= self._continues.get(call_id, set())
+        self._unfinished |= names
+        self._new_run = new_run
+
     def begin_attempt(self) -> None:
         self._guarded = True
         self.held_terminal = None
         self.held_tail = []
         self.attempt_visible = False
         self.attempt_side_effects = False
-        self._filter = _ContinuationFilter(self.answer_text) if self.answer_text else None
+        self._swallowed = None
+        self._compare_from_start()
+
+    def _compare_from_start(self) -> None:
+        shown = self.answer_text
+        self._unfinished = {
+            call_id for call_id, _ in self._answer if call_id in self._unfinished
+        } - self._retracted
+        unfinished = "".join(text for call_id, text in self._answer if call_id in self._unfinished)
+        self._filter = _ContinuationFilter(shown, unfinished.lstrip()) if shown else None
+
+    def _retract(self, call_id: str) -> None:
+        """The running attempt took one of its own messages back and writes it again."""
+        self._retracted.add(call_id)
+        self._unfinished |= self._continues.pop(call_id, set())
+        self._swallowed = None
+        if self._filter is not None:
+            self._compare_from_start()
+
+    async def _retract_unfinished(self) -> None:
+        """Take the cut-off message back out once the retry really writes its own.
+
+        Until then it stays on screen: a retry that fails too must leave the
+        learner with what they had already read.
+        """
+        unfinished, self._unfinished = self._unfinished, set()
+        for call_id in sorted(unfinished):
+            self._retracted.add(call_id)
+            await super().emit(
+                StreamEvent(
+                    type=StreamEventType.PROGRESS,
+                    source="chat",
+                    stage="responding",
+                    metadata={
+                        "call_id": call_id,
+                        "call_kind": "agent_loop_round",
+                        "trace_role": "response",
+                        "trace_kind": "call_status",
+                        "call_state": "complete",
+                        "call_role": "narration",
+                        "answer_visible": False,
+                    },
+                )
+            )
+
+    async def _emit_answer(self, event: StreamEvent, *, paragraph: bool = False) -> None:
+        text = event.content or ""
+        if paragraph and (shown := self.answer_text):
+            text = ("" if shown.endswith("\n\n") else "\n\n") + text.lstrip("\n")
+        if text:
+            event.content = text
+            self.attempt_visible = True
+            self._answer.append((str((event.metadata or {}).get("call_id") or ""), text))
+            await super().emit(event)
+
+    async def _feed_answer(self, event: StreamEvent) -> None:
+        """Show the part of an attempt's text that is new to the learner."""
+        text_filter = self._filter
+        if text_filter is None or not text_filter.matching:
+            await self._emit_answer(event)
+            return
+        event.content = text_filter.feed(event.content or "")
+        self._swallowed = event if text_filter.matching else None
+        if text_filter.matching:
+            return
+        call_id = str((event.metadata or {}).get("call_id") or "")
+        if not text_filter.diverged:
+            self._continues.setdefault(call_id, set()).update(self._unfinished)
+            self._unfinished = set()
+        elif call_id not in self._unfinished:
+            await self._retract_unfinished()
+        await self._emit_answer(event, paragraph=text_filter.diverged)
+
+    async def settle_rewrite(self) -> None:
+        """The new run moved on, so its shorter version of the message stands."""
+        text_filter, event = self._filter, self._swallowed
+        if not (self._new_run and self._unfinished and text_filter and event):
+            return
+        self._filter = self._swallowed = None
+        await self._retract_unfinished()
+        event.content = text_filter.pending
+        await self._emit_answer(event, paragraph=True)
 
     def end_attempt(self) -> tuple[StreamEvent | None, list[StreamEvent]]:
         self._guarded = False
@@ -193,11 +297,8 @@ class _RecoveringBus(StreamBus):
             return
         if event.type == StreamEventType.CONTENT:
             if _is_answer_content(event):
-                if self._filter is not None:
-                    event.content = self._filter.feed(event.content or "")
-                    if not event.content:
-                        return
-                self.answer_text += event.content or ""
+                await self._feed_answer(event)
+                return
             if event.content:
                 self.attempt_visible = True
         elif event.type in (
@@ -205,8 +306,14 @@ class _RecoveringBus(StreamBus):
             StreamEventType.TOOL_RESULT,
             StreamEventType.WAIT_FOR_INPUT,
         ):
+            await self.settle_rewrite()
             self.attempt_side_effects = True
             self.turn_side_effects = True
+        elif metadata.get("trace_kind") == "call_status" and metadata.get("answer_visible") is False:
+            # The attempt took one of its own messages back; a later retry must
+            # not be compared with words that are no longer on screen.
+            if metadata.get("call_id"):
+                self._retract(str(metadata["call_id"]))
         await super().emit(event)
 
 
@@ -466,6 +573,8 @@ class ChatOrchestrator:
                 raise
             except Exception as exc:  # noqa: BLE001 - every failure is recovered or reported
                 failure = exc
+            if failure is None and bus.held_terminal is None:
+                await bus.settle_rewrite()
             held, tail = bus.end_attempt()
             if failure is None and held is None:
                 for event in tail:
@@ -536,6 +645,7 @@ class ChatOrchestrator:
                     visible_output=visible,
                     side_effects=bus.attempt_side_effects or _mastery_side_effects(context),
                     resumable=resumable,
+                    rate_limited=recovery.is_rate_limited(text=diagnostic, code=failure_code),
                 )
             )
             logger.warning(
@@ -560,6 +670,10 @@ class ChatOrchestrator:
                 plan = None
             if plan is not None:
                 idle_retry_seconds += plan.delay
+                bus.expect_rewrite(
+                    held_meta.get("uncommitted_call_ids"),
+                    new_run=not held_meta.get("same_run_possible"),
+                )
                 if plan.repair:
                     changes = _repair_context_for_retry(context, diagnostic)
                     logger.info("Repaired request for %s retry: %s", cap_name, changes or "none")
@@ -567,6 +681,8 @@ class ChatOrchestrator:
                 await asyncio.sleep(plan.delay)
                 continue
 
+            if kind == recovery.REJECTED and not cause and recovery.is_oversized_request(diagnostic):
+                cause = recovery.CONTENT_TOO_LONG
             explicit_code = getattr(failure, "error_code", None) if failure is not None else None
             code = explicit_code if isinstance(explicit_code, str) and explicit_code else host_code
             shown = partial_seen or bool(bus.answer_text)

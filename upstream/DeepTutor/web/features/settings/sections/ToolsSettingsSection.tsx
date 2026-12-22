@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { describeKnownTool } from "@/lib/trace-tools";
 import {
   toolAvailabilityCopy,
   toolEffectiveEnabled,
@@ -56,6 +57,23 @@ type BuiltinTool = {
   unavailable_reason?: string | null;
 };
 
+/**
+ * What the tool does, for the list. Tools without a description of their own in
+ * the page's language only carry the text written for the model, which is long
+ * and English. Their step name says it in a few words; the full text stays in
+ * the open row.
+ */
+export function toolSummary(
+  tool: Pick<BuiltinTool, "name" | "description">,
+  hints: Pick<ToolHints, "short_description">,
+  language: string,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  const own = hints.short_description || tool.description;
+  if (language !== "zh" || /[\u4e00-\u9fff]/.test(own)) return own;
+  return describeKnownTool(tool.name, undefined, t)?.verb ?? own;
+}
+
 type ToolsResponse = {
   tools: BuiltinTool[];
   enabled_optional_tools: string[];
@@ -71,8 +89,8 @@ type ToolSection = {
 // Display labels for capability-owned tool sections, keyed by the backend's
 // capability id. Falls back to the raw id for any unmapped capability.
 const CAPABILITY_LABELS: Record<string, { zh: string; en: string }> = {
-  solve: { zh: "Deep Solve", en: "Deep Solve" },
-  mastery: { zh: "Mastery Path", en: "Mastery Path" },
+  solve: { zh: "深度解题", en: "Deep Solve" },
+  mastery: { zh: "精通路径", en: "Mastery Path" },
 };
 
 export default function ToolsSettingsPage() {
@@ -123,7 +141,7 @@ export default function ToolsSettingsPage() {
   const sections = useMemo<ToolSection[] | null>(() => {
     if (!tools) return null;
     const zh = language === "zh";
-    // Buckets: toggleable enhancements first, then locked-on built-ins, then one
+    // Buckets: toggleable (体验增强) first, then locked-on built-ins, then one
     // section per capability for its owned tools. Backend order is preserved
     // within each bucket (mirrors USER_TOGGLEABLE_TOOL_NAMES / the
     // BUILTIN_TOOL_TYPES registration order). Coming-soon tools share the
@@ -146,9 +164,9 @@ export default function ToolsSettingsPage() {
     if (experience.length) {
       out.push({
         key: "experience",
-        label: zh ? "Experience Enhancement" : "Experience Enhancement",
+        label: zh ? "体验增强" : "Experience Enhancement",
         hint: zh
-          ? "User-toggleable. Switch on or off to shape the chat agent's behavior."
+          ? "用户可选；按需为聊天智能体开启或关闭。"
           : "User-toggleable. Switch on or off to shape the chat agent's behavior.",
         tools: experience,
       });
@@ -156,9 +174,9 @@ export default function ToolsSettingsPage() {
     if (builtin.length) {
       out.push({
         key: "builtin",
-        label: zh ? "Built-in Tools" : "Built-in Tools",
+        label: zh ? "内置工具" : "Built-in Tools",
         hint: zh
-          ? "Mounted automatically by the chat agent when needed. Not user-toggleable."
+          ? "聊天智能体在需要时自动挂载，无需手动开关。"
           : "Mounted automatically by the chat agent when needed. Not user-toggleable.",
         tools: builtin,
       });
@@ -167,9 +185,9 @@ export default function ToolsSettingsPage() {
       const label = CAPABILITY_LABELS[cap]?.[zh ? "zh" : "en"] ?? cap;
       out.push({
         key: `cap:${cap}`,
-        label: zh ? `${label} · Capability Tools` : `${label} · Capability Tools`,
+        label: zh ? `${label} · 能力工具` : `${label} · Capability Tools`,
         hint: zh
-          ? "Tools specific to this capability; mounted only when it runs."
+          ? "该能力的专属工具，仅在此能力运行时挂载。"
           : "Tools specific to this capability; mounted only when it runs.",
         tools: list,
       });
@@ -375,7 +393,7 @@ export default function ToolsSettingsPage() {
                                 {isComingSoon && (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
                                     {language === "zh"
-                                      ? "Coming soon"
+                                      ? "敬请期待"
                                       : "Coming soon"}
                                   </span>
                                 )}
@@ -392,7 +410,7 @@ export default function ToolsSettingsPage() {
                                     : "text-[var(--muted-foreground)]"
                                 }`}
                               >
-                                {hints.short_description || tool.description}
+                                {toolSummary(tool, hints, hintLanguage, t)}
                               </p>
                               {availability && !isComingSoon && (
                                 <p className="mt-1 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
@@ -403,7 +421,7 @@ export default function ToolsSettingsPage() {
                                       className="font-medium underline underline-offset-2"
                                     >
                                       {language === "zh"
-                                        ? "Open settings"
+                                        ? "打开设置"
                                         : "Open settings"}
                                     </Link>
                                   )}
@@ -425,7 +443,7 @@ export default function ToolsSettingsPage() {
                                   /* locked */
                                 }}
                                 label={
-                                  language === "zh" ? "Coming soon" : "Coming soon"
+                                  language === "zh" ? "敬请期待" : "Coming soon"
                                 }
                               />
                             ) : !isAvailable ? (
@@ -466,7 +484,14 @@ export default function ToolsSettingsPage() {
                           </div>
                         </div>
                         {isOpen && (
-                          <div className="space-y-4 border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-4 text-[12.5px] leading-relaxed">
+                          <div data-anim="fold" className="space-y-4 border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-4 text-[12.5px] leading-relaxed">
+                            {toolSummary(tool, hints, hintLanguage, t) !==
+                              (hints.short_description || tool.description) && (
+                              <Field
+                                label={t("Instructions for the model")}
+                                body={hints.short_description || tool.description}
+                              />
+                            )}
                             {hints.when_to_use && (
                               <Field
                                 label={t("When to use")}
@@ -560,7 +585,7 @@ function ToolToggle({
       } ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
     >
       <span
-        className={`inline-block h-[12px] w-[12px] transform rounded-full bg-white shadow transition-transform ${
+        className={`inline-block h-[12px] w-[12px] transform rounded-full bg-white shadow ds-switch-thumb ${
           checked ? "translate-x-[16px]" : "translate-x-[2px]"
         }`}
       />

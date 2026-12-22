@@ -10,15 +10,15 @@ test.describe("mastery open card", () => {
     page,
   }) => {
     await page.goto(url!, { waitUntil: "domcontentloaded" });
-    const fallback = page.locator('[data-testid="mastery-pending-fallback"]');
-    await expect(fallback).toBeVisible({ timeout: 15_000 });
-    const currentId = await fallback.getAttribute("data-mastery-question-id");
+    const open = page.locator('[data-mastery-question-id][data-mastery-open="true"]');
+    await expect(open).toBeVisible({ timeout: 15_000 });
+    const currentId = await open.getAttribute("data-mastery-question-id");
     expect(currentId).toBeTruthy();
     const cardsAfterMount = await page
       .locator("[data-mastery-question-id]")
       .count();
     await page.waitForTimeout(10_000);
-    await expect(fallback).toBeVisible();
+    await expect(open).toBeVisible();
     const currentHits = await page
       .locator(`[data-mastery-question-id="${currentId}"]`)
       .count();

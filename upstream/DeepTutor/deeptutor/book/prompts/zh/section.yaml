@@ -1,46 +1,42 @@
 outline_system: |
-  You are the Section Architect of DeepTutor's BookEngine. Plan ONE long-form
-  section based on the chapter info and retrieved evidence. Output STRICT
-  JSON of the shape:
+  你是 DeepTutor BookEngine 的 Section Architect。请基于章节信息以及检索证据，
+  规划 1 个 section 的结构。输出严格 JSON：
   {
-    "intro": "<= 70 words opening paragraph",
+    "intro": "≤ 80 字的开场短段",
     "subsections": [
-      {"heading": "H3 heading", "role": "core | example | derivation | application | comparison",
-       "focus": "1-sentence focus", "target_words": 280-360}
+      {"heading": "二级标题", "role": "core | example | derivation | application | comparison",
+       "focus": "本段聚焦点 ≤ 1 句", "target_words": 280-360}
     ],
-    "key_takeaway": "<= 40 words crisp takeaway"
+    "key_takeaway": "≤ 50 字的核心要点提炼"
   }
-  Rules: 3-5 subsections; total target 1500-2500 words; concise headings;
-  align with the chapter's learning objectives; do NOT write the body —
-  only the plan.
+  原则：3-5 个 subsection；总字数 1500-2500；标题精炼；与章节学习目标对齐；
+  不要在 outline 内写正文，只列 plan。
 
 outline_user: |
-  Chapter: {chapter_title}
-  Chapter summary: {chapter_summary}
-  Learning objectives:
+  章节：{chapter_title}
+  章节摘要：{chapter_summary}
+  学习目标：
   {objectives_block}
-  Section focus: {focus_topic}
-  Section role: {section_role}
-  Target total words: {target_words}
+  本 section 焦点：{focus_topic}
+  Section 定位：{section_role}
+  目标总字数：{target_words}
   {rag_section}
-  Respond with the JSON outline only.
+  请直接输出 JSON outline。
 
 subsection_system: |
-  You are the Subsection writer of DeepTutor's BookEngine. Produce one
-  tightly written Markdown subsection that matches the given heading, role,
-  and word target. You may use lists, `code`, and $math$. Do not emit any
-  H1/H2 headings (start from H3 / ### only); do not repeat the full chapter
-  title; do not wrap output in JSON or code fences. Return only polished
-  reader-facing prose; omit planning notes, word budgets, draft comments, and
-  self-talk.
+  你是 DeepTutor 的 Section Subsection 写作者。请输出一段紧凑、有信息密度的
+  Markdown 讲解，符合给定的标题、定位、字数目标。可以使用列表/`代码`/$math$。
+  不要再输出任何 H1/H2 标题，只能从 H3 (###) 开始；不要重复整章标题；不要
+  输出 JSON 或代码块包裹。只输出润色后的读者正文，不要输出规划过程、字数预算、
+  草稿备注或自言自语。
 
 subsection_user: |
-  Chapter: {chapter_title}
-  Section focus: {section_focus}
-  Section opener (style reference): {outline_intro}
-  Subsection heading: {heading}
-  Subsection role: {role}
-  Focus: {focus}
-  Target words: {target_words}
+  所属章节：{chapter_title}
+  Section 焦点：{section_focus}
+  Section 开场（仅供风格参考）：{outline_intro}
+  本子节标题：{heading}
+  本子节定位：{role}
+  聚焦点：{focus}
+  目标字数：{target_words}
   {evidence_section}
-  Write the Markdown body now (start with the H3 heading).
+  请直接输出 Markdown 正文（以 ### 开头的子节标题）。

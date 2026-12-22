@@ -62,7 +62,7 @@ export default function McpAdminRegistry() {
       </button>
 
       {open && (
-        <div className="space-y-4 border-t border-[var(--border)]/70 px-4 pb-4 pt-3">
+        <div data-anim="fold" className="space-y-4 border-t border-[var(--border)]/70 px-4 pb-4 pt-3">
           <p className="text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
             {t(
               "Servers every account on this deployment can use. Local commands (stdio) are only configurable here.",
@@ -106,7 +106,7 @@ export default function McpAdminRegistry() {
               />
 
               {mcp.editingKey === "" ? (
-                <div className="rounded-xl border border-[var(--border)]/60 bg-[var(--background)]/40 px-5 py-5">
+                <div data-anim="fold" className="rounded-xl border border-[var(--border)]/60 bg-[var(--background)]/40 px-5 py-5">
                   <div className="mb-4 text-[13px] font-semibold text-[var(--foreground)]">
                     {t("Add MCP server")}
                   </div>
