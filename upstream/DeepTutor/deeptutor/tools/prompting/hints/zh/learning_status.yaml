@@ -1,6 +1,6 @@
 short_description: "读取软学习日志（使命、上次会话、近期洞见）。"
-when_to_use: "用户问自己的学习状态、学习记录或上次学到哪，或需要日志背后的完整洞见记录时。Guided Learning 的课程进度请用 mastery_status。"
+when_to_use: "用户问自己的学习状态、学习经历或上次学到哪，或需要日志背后的完整洞见记录时。Guided Learning 的课程进度请用 mastery_status。"
 input_format: "{}"
-guideline: "描述用户的学习状态之前必须先调用，即使使命或上次会话的交接已经在你的上下文里：那份副本不包含记录。若为空，用 learning_update 帮用户立使命，不要捏造进度。不要和 Memory 偏好混淆。"
+guideline: "描述用户的学习状态之前必须先调用，即使使命或上次会话的交接已经在你的上下文里：上下文里的那份不含完整记录。若为空，用 learning_update 帮用户立使命，不要捏造进度。不要和 Memory 偏好混淆。"
 note: "与 Mastery Path、Memory 互补。只有软状态，没有打分门闩。"
 phase: "exploration"
