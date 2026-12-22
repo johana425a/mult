@@ -476,6 +476,24 @@ class Wording(unittest.TestCase):
         for message in ("C为什么错", "不选C", "我不会选C", "应该别选 C", "I wouldn't pick C", "A和C", "讲讲C"):
             self.assertFalse(is_typed_choice(message, options), message)
 
+    def test_a_choice_inside_a_sentence_is_read_and_a_ruled_out_one_is_not(self):
+        from deeptutor.learning.pending import is_readable_choice_answer, resolve_choice_submission
+
+        options = {"A": "细胞核", "B": "核糖体", "C": "高尔基体"}
+        for message in (
+            "B，因为它合成蛋白质", "B because that is how protein is made", "没学过，选B吧",
+            "我不确定，选B", "排除A，选B", "选B，不选C", "not sure but I pick B", "I'd go with B",
+        ):
+            with self.subTest(picks=message):
+                self.assertTrue(is_readable_choice_answer(message, options))
+                self.assertEqual(resolve_choice_submission(message, options), "B")
+        for message in (
+            "不选B", "我不选 B", "肯定不是选B", "应该不是B", "B 是错的", "排除B", "not B",
+            "I don't pick B", "I wouldn't pick B", "选A还是选B", "B，因为它合成蛋白质吗？", "A和B",
+        ):
+            with self.subTest(picks_nothing=message):
+                self.assertFalse(is_readable_choice_answer(message, options))
+
 
 if __name__ == "__main__":
     unittest.main()
