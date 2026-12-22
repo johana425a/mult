@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12276,
+  "file_count": 12277,
   "files": [
     {
       "path": ".gitattributes",
@@ -63,6 +63,12 @@
       "git_blob_sha": "ab8b6c51682690fd0cb973928bd38aefcdbf8392"
     },
     {
+      "path": ".github/ci/windows_compare.ps1",
+      "bytes": 3871,
+      "sha256": "28a7d6a9953cccefda73265fb03aa7ad83aaa06890a887d3b684ad2a98da2fd2",
+      "git_blob_sha": "a732d3547c3655328405b14ac1393e647930f656"
+    },
+    {
       "path": ".github/ci/windows_sign.ps1",
       "bytes": 2718,
       "sha256": "8182be9870b1124f1522a5d98a7e46929cbb528fd440333cd551c58316694672",
@@ -94,9 +100,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 17546,
-      "sha256": "7c22ee8cfbd5d2b3ee1bc9ed83e21276a6c9f845b6ee22ec8dccd79f20300818",
-      "git_blob_sha": "2268ff64fcad11927086d875644f677fb9867be1"
+      "bytes": 18828,
+      "sha256": "00f8aa3b788fac04f9f09a90255311686e1edd9415d735c2554d576e36536d60",
+      "git_blob_sha": "31c846f6f7be423c505a62dfb115110af68fb802"
     },
     {
       "path": ".gitignore",
@@ -706,9 +712,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 6963,
-      "sha256": "040ec9397b5bbb62e84e343247b36b5ef1105cdc53cd63a5b15a31d25121cd40",
-      "git_blob_sha": "b1aa43e392aada6731d807a434e8450657a2699b"
+      "bytes": 7401,
+      "sha256": "41657bb81aae376af0a5099f597078f63cdd25506acd366baa145e7ec9ff8bce",
+      "git_blob_sha": "12dd514c7e77946143a57e93fa33f2af005ac31f"
     },
     {
       "path": "docs/review-guide.md",

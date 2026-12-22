@@ -67,6 +67,7 @@ build frontend
 | Installer folder choice (compiled) | インストーラーをコンパイルし、フォルダーの選択、12 言語の文言、ショートカット、署名後の構造を確認します。画面の描画結果は `installer-previews` に保存します。 |
 | Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止と再起動、機能の確認（`.github/ci/feature_probe.py`）、停止、アンインストール画面の操作を順に行います。`.github/ci/payload_trace.py` は、その間に開かれたファイルを記録します。 |
 | Upgrade from r11.6.8 keeps learner data | 公開中の r11.6.8 をインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。合格しないと下書きのリリースは作成されません。 |
+| Time two installers on one runner | `reuse_run` と `compare_run` の両方に実行 ID を指定したときだけ、このジョブを動かします。2 つのインストーラーを同じランナーに交互に入れ、導入、起動、停止の時間を `.github/ci/windows_compare.ps1` で測ります。ランナーの速さは実行ごとに 2 倍ほど違うため、別々の実行の時間どうしは比べません。 |
 
 取得する依存物はすべて固定した公式の配布元から入手し、ハッシュを照合します。
 
