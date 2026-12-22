@@ -532,6 +532,9 @@ export function ReaderPane({
       pendingNavigationRef.current = null;
       landedMaterialRef.current = material.material_id;
       setCurrentLocator(pending.locator);
+      // Claimed before the effect below: it would go back to the page where
+      // this material was last left.
+      resumedMaterialRef.current = material.material_id;
       if (pending.mode === "push") {
         setLocationHistory((current) =>
           pushReadingLocation(
@@ -643,8 +646,10 @@ export function ReaderPane({
           setError(
             calmActionError(caught, "open"),
           );
-          return true;
         }
+        // The other document is at its passage now. What follows belongs to
+        // the one this callback was made for.
+        return true;
       } else if (!(await follow(material))) {
         return true;
       }

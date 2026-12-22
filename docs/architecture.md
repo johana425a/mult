@@ -184,6 +184,8 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
 | 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
 | 0074 | [途中で終わった文章を、完成した文章として扱わない](adr-0074-unfinished-text.md) |
+| 0075 | [接続したエージェントの発言を失わない](adr-0075-connected-agents.md) |
+| 0076 | [資料の状態で会話を止めない](adr-0076-documents-beside-a-conversation.md) |
 | 0080 | [エラーにならない使いにくさの担当](adr-0080-small-annoyances.md) |
 | 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
 | 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |

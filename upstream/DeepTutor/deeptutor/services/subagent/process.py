@@ -21,6 +21,8 @@ import contextlib
 import json
 import logging
 import os
+from pathlib import Path, PureWindowsPath
+import re
 import shutil
 from typing import Any
 
@@ -48,8 +50,57 @@ def resolve_cli_command(cmd: Sequence[str], *, path: str | None = None) -> list[
         return list(cmd)
     resolved = shutil.which(cmd[0], path=path)
     if resolved:
-        return [resolved, *list(cmd[1:])]
+        return [*(_behind_shim(resolved, path=path) or [resolved]), *cmd[1:]]
     return list(cmd)
+
+
+#: The last line of an npm shim: ``"%_prog%"  "%dp0%\node_modules\…\cli.js" %*``.
+_SHIM_TARGET = re.compile(r'"%(?:dp0%|~dp0)[\\/]*([^"%]+\.(?:[cm]?js|exe))"\s*%\*', re.IGNORECASE)
+
+
+def _behind_shim(command: str, *, path: str | None = None) -> list[str] | None:
+    """The program an npm ``.cmd`` shim starts, so that it can be started without it.
+
+    A shim runs in ``cmd.exe``, which ends the command line at the first line
+    break and reads quotes, ``&`` and ``%`` as its own. A question of two lines
+    lost its second line and every option after it, and "Stop" ended the shim
+    but not the agent.
+    """
+    if PureWindowsPath(command).suffix.lower() not in (".cmd", ".bat"):
+        return None
+    shim = Path(command)
+    try:
+        found = _SHIM_TARGET.search(shim.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    if found is None:
+        return None
+    target = shim.parent.joinpath(*re.split(r"[\\/]+", found[1]))
+    if not target.is_file():
+        return None
+    if target.suffix.lower() == ".exe":
+        return [str(target)]
+    beside = shim.parent / "node.exe"
+    node = str(beside) if beside.is_file() else shutil.which("node", path=path)
+    return [node, str(target)] if node else None
+
+
+async def _lines(stream: asyncio.StreamReader) -> AsyncIterator[str]:
+    """Every line of *stream*, however long.
+
+    ``readline`` raises above 64 KB. An agent reports a whole tool result on one
+    line, so reading one large file ended the stream and lost the answer.
+    """
+    begun: list[bytes] = []
+    while chunk := await stream.read(1 << 16):
+        *ended, rest = chunk.split(b"\n")
+        for piece in ended:
+            yield b"".join((*begun, piece)).decode("utf-8", "replace").rstrip("\r")
+            begun.clear()
+        if rest:
+            begun.append(rest)
+    if begun:
+        yield b"".join(begun).decode("utf-8", "replace").rstrip("\r")
 
 
 # (channel, text) where channel is "stdout", "stderr", or "exit" (the final
@@ -89,11 +140,8 @@ async def stream_process_lines(
             await queue.put(None)
             return
         try:
-            while True:
-                raw = await stream.readline()
-                if not raw:
-                    break
-                await queue.put((channel, raw.decode("utf-8", "replace").rstrip("\r\n")))
+            async for line in _lines(stream):
+                await queue.put((channel, line))
         except Exception:  # pragma: no cover - defensive: a broken pipe must not hang the queue
             logger.debug("subagent %s pump failed", channel, exc_info=True)
         finally:

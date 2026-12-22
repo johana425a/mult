@@ -834,6 +834,7 @@
   "The selected model account needs authorization. Reconnect it in model settings.": "模型服务拒绝了当前的密钥或登录。请在模型设置里重新填写密钥，或者重新登录。",
   "The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.": "和模型服务的安全连接没有通过验证。请检查电脑的时间，以及网络或代理。",
   "The model stopped before the whole text was written. Your draft is unchanged. Edit a smaller part at a time.": "模型没有把全文写完，你的草稿没有改动。可以每次只改一小部分。",
+  "The earlier session no longer exists. Starting a new one.": "之前的会话已经不在了，正在开始新会话。",
   "AI judge timed out. Please try again.": "AI 评判等得太久，已经停下。可以再试一次。",
   "AI judgment stopped.": "已停止 AI 评判。",
   "The model returned no text. Your draft is unchanged. Try again, or choose another model.": "模型没有返回内容，你的草稿没有改动。可以再试一次，或换一个模型。",

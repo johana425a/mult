@@ -69,6 +69,8 @@ class ConsultResult:
     success: bool = True
     error: str = ""
     event_count: int = 0
+    #: The session to resume was gone, so the agent knows nothing said before.
+    new_session: bool = False
 
 
 @dataclass(slots=True)

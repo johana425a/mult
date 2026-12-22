@@ -198,6 +198,13 @@ export function ReadingWorkspacePage() {
     quote: string;
     locator: number;
   } | null>(null);
+  // A quoted passage belongs to the document it was marked in.
+  const activeMaterialId = activeTab?.material.material_id ?? "";
+  const [quotedMaterialId, setQuotedMaterialId] = useState(activeMaterialId);
+  if (quotedMaterialId !== activeMaterialId) {
+    setQuotedMaterialId(activeMaterialId);
+    setSelection(null);
+  }
   const prefillInputRef = useRef<((text: string) => void) | null>(null);
   const [isDesktopWide, setIsDesktopWide] = useState(false);
 
@@ -513,7 +520,7 @@ export function ReadingWorkspacePage() {
           )}
           <ReadAloudButton disabled={!materialReady} />
           <PageToolButtons
-            disabled={!materialReady || state.isStreaming || submissionBlocked}
+            disabled={!materialReady || state.isStreaming || Boolean(submissionBlocked)}
             onQuiz={quizThisPage}
           />
           {/* An icon, like every other control on this bar: as the only
