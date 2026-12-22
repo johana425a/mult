@@ -106,6 +106,29 @@ function ModelOptionRow({
   );
 }
 
+/** The width that the list asks for; its class says the same. */
+const LIST_WIDTH = 380;
+
+/**
+ * Whether the list has to begin at the left edge of its button. It usually ends
+ * at the right edge, but a page that cuts off what leaves it (a book, the
+ * workspace assistant) then hid the names of the models.
+ */
+export function opensFromTheLeft(button: HTMLElement): boolean {
+  const box = button.getBoundingClientRect();
+  const width = Math.min(LIST_WIDTH, window.innerWidth - 32);
+  let left = 0;
+  let right = window.innerWidth;
+  for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).overflowX === "visible") continue;
+    const edge = parent.getBoundingClientRect();
+    left = Math.max(left, edge.left);
+    right = Math.min(right, edge.right);
+  }
+  const hiddenLeft = left - (box.right - width);
+  return hiddenLeft > 0 && hiddenLeft > box.left + width - right;
+}
+
 export default function ModelSelector({
   options,
   activeDefault,
@@ -140,6 +163,7 @@ export default function ModelSelector({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [fromLeft, setFromLeft] = useState(false);
   const [savingDefault, setSavingDefault] = useState(false);
   const [saveError, setSaveError] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -210,6 +234,7 @@ export default function ModelSelector({
               onRefresh?.();
               return;
             }
+            if (!open && triggerRef.current) setFromLeft(opensFromTheLeft(triggerRef.current));
             setOpen((current) => !current);
           }}
           aria-label={canRefresh ? t("Refresh models") : t("Select model")}
@@ -249,7 +274,7 @@ export default function ModelSelector({
           id={popupId}
           role="dialog"
           aria-label={t("Select model")}
-          className={`absolute right-0 z-50 ${menuPlacementClass} w-[min(380px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`}
+          className={`absolute ${fromLeft ? "left-0" : "right-0"} z-50 ${menuPlacementClass} w-[min(380px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md`}
         >
           {helperText ? (
             <div className="border-b border-[var(--border)]/50 px-3 py-1.5 text-[11px] text-[var(--muted-foreground)]">
