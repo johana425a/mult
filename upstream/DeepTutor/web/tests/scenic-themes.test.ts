@@ -66,6 +66,7 @@ test("text in the two scenic themes is readable on every surface", () => {
       readable(`${name} label on ${tone}`, hex(t[`${tone}-foreground`]), hex(t[tone]));
       readable(`${name} ${tone} as text`, hex(t[tone]), hex(t["--background"]));
     }
+    readable(`${name} link on a tinted surface`, hex(t["--primary"]), hex(t["--muted"]));
     for (const tone of ["--success", "--warning", "--info"]) {
       readable(`${name} ${tone}`, hex(t[tone]), hex(t[`${tone}-surface`]));
       readable(`${name} ${tone}-foreground`, hex(t[`${tone}-foreground`]), hex(t[`${tone}-surface`]));
@@ -112,6 +113,26 @@ test("the pictures ship with the app and stay out of the dark themes", () => {
     assert.doesNotMatch(svg, /<script|<foreignObject|https?:\/\/(?!www\.w3\.org)/);
   }
   assert.equal(tokensOf(globals, "  .dark")["--ds-scene"], "none");
+});
+
+test("white labels are readable on every stop of the red gradients", () => {
+  const stops = [...scenic.matchAll(/linear-gradient\(100deg,(#[0-9a-f]{6}),(#[0-9a-f]{6})\)/gi)]
+    .flatMap((m) => [m[1], m[2]]);
+  assert.ok(stops.length >= 6);
+  for (const stop of new Set(stops)) readable(`white on ${stop}`, hex("#ffffff"), hex(stop));
+});
+
+test("a toast is opaque, so a picture never shows through its text", () => {
+  const toast = read("components/common/ToastViewport.tsx").split("function toneClass")[1];
+  assert.equal(toast.match(/var\(--popover\)/g)?.length, 3);
+  assert.doesNotMatch(toast, /\]\/\d|-500\/\d/);
+});
+
+test("rules for one preview tile cannot match through the window's own theme class", () => {
+  const rules = scenic.match(/^.*\.ds-theme-preview.*\{.*$/gm) ?? [];
+  const themed = rules.filter((rule) => /\.(dark|theme-)/.test(rule));
+  assert.ok(themed.length >= 5);
+  for (const rule of themed) assert.match(rule, /^\.ds-theme-tile\.(dark|theme-\w+) /);
 });
 
 test("every theme gives card edges, glow and second colour a value of its own", () => {

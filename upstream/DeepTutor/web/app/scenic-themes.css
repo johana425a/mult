@@ -28,7 +28,7 @@
    instead of behind the text, and the padding is the room it takes. A reserved
    scrollbar gutter would leave a blank strip beside the picture. */
 :root:not(.dark) :is([data-feature-page],[data-settings-scroll]){background-image:var(--ds-scene);background-repeat:no-repeat;background-position:72% 100%;background-size:max(100%,1040px) auto;background-attachment:local;scrollbar-gutter:auto}
-:root:not(.dark) :is([data-feature-page],[data-settings-scroll])>[data-page-container]{padding-bottom:max(22vw,240px)}
+:root:not(.dark) :is([data-feature-page],[data-settings-scroll])>[data-page-container]{padding-bottom:max(22vw,290px)}
 /* A new conversation has it below the composer; the space closes when the
    first message is sent, and the river goes with it. */
 :root:not(.dark) [data-chat-horizon]{background:var(--ds-scene) 72% 100%/max(100%,1040px) auto no-repeat;
@@ -49,11 +49,15 @@
 :root:not(.dark) .bg-fuchsia-500\/10{--ds-tint:var(--ds-tint-fuchsia)}
 :root:not(.dark) :is(.bg-sky-500\/10,.bg-cyan-500\/10,.bg-blue-500\/10,.bg-indigo-500\/10,.bg-violet-500\/10,.bg-purple-500\/10,.bg-emerald-500\/10,.bg-teal-500\/10,.bg-green-500\/10,.bg-lime-500\/10,.bg-amber-500\/10,.bg-orange-500\/10,.bg-yellow-500\/10,.bg-red-500\/10,.bg-rose-500\/10,.bg-pink-500\/10,.bg-fuchsia-500\/10){background-color:color-mix(in srgb,var(--ds-tint) var(--ds-tint-mix),transparent)!important;color:var(--ds-tint)!important}
 
+/* Hint text in a field: the palette's own secondary colour, not Tailwind's
+   grey or a faded copy, both too faint on these pages. */
+:root:not(.dark) :is(input,textarea)::placeholder{color:var(--muted-foreground)!important}
+
 /* ---- Sunrise River: many colours, and red where you act ---- */
 :root:not(.dark):not(.theme-snow) [data-app-sidebar]{--foreground:#43241f;--muted-foreground:#7b4d42;--background:rgba(255,255,255,.72);--muted:rgba(255,255,255,.55)}
 /* The selected row is the red blossom: solid, with white on it. */
-:root:not(.dark):not(.theme-snow) [data-app-sidebar] :is(nav[data-slide="fill"],nav [data-slide="fill"]){--slide-bg:linear-gradient(100deg,#e8392f,#cf1b3a);--slide-shadow:0 6px 16px -8px rgba(207,27,58,.65)}
-:root:not(.dark):not(.theme-snow) [data-app-sidebar] a[class~="bg-[var(--accent)]"]{background:linear-gradient(100deg,#e8392f,#cf1b3a)!important;color:#fff}
+:root:not(.dark):not(.theme-snow) [data-app-sidebar] :is(nav[data-slide="fill"],nav [data-slide="fill"]){--slide-bg:linear-gradient(100deg,#dd2f2a,#cf1b3a);--slide-shadow:0 6px 16px -8px rgba(207,27,58,.65)}
+:root:not(.dark):not(.theme-snow) [data-app-sidebar] a[class~="bg-[var(--accent)]"]{background:linear-gradient(100deg,#dd2f2a,#cf1b3a)!important;color:#fff}
 :root:not(.dark):not(.theme-snow) [data-app-sidebar] a[class~="bg-[var(--accent)]"] svg{color:#fff}
 :root:not(.dark):not(.theme-snow) [data-app-sidebar] a[class~="bg-[var(--accent)]"]::before{display:none}
 /* The other rows take the colours around it, in turn. */
@@ -67,7 +71,9 @@
 :root:not(.dark):not(.theme-snow) :is(a,button):is([class~="bg-primary"],[class~="bg-[var(--primary)]"]):not(:disabled){background-image:linear-gradient(100deg,#dd2f2a,#c81639)}
 
 /* ---- theme picker tiles (components/settings/ThemePreviewCard.tsx) ----
-   Sized in the tile's own width, so a tile is the same picture at any size. */
+   Sized in the tile's own width, so a tile is the same picture at any size.
+   A rule for one theme names the tile itself: the window wears the same class
+   on <html>, and a bare `.dark …` would repaint every tile. */
 .ds-theme-tile{container-type:size;height:100%}
 .ds-theme-preview{display:flex;height:100%;padding:2.2cqw 2.2cqw 2.2cqw 0;background:var(--ds-frame,var(--secondary));color:var(--foreground)}
 .ds-theme-preview i,.ds-theme-preview b{display:block;border-radius:9px;background:currentColor}
@@ -79,8 +85,10 @@
 .ds-theme-preview-card i{height:1.8cqw;opacity:.35}
 .ds-theme-preview-card i:first-child{height:2.4cqw;opacity:.85}
 .ds-theme-preview-card b{width:16cqw;height:5.6cqw;margin-top:1cqw;border-radius:1.6cqw;background:var(--primary)}
-.theme-snow .ds-theme-preview-rail{color:#eaf2f4}
-.theme-snow .ds-theme-preview-rail i[data-active]{background:rgba(243,223,169,.34)}
-.dark .ds-theme-preview-rail i[data-active]{background:color-mix(in srgb,var(--primary) 34%,transparent)}
-.theme-glass .ds-theme-preview{background:radial-gradient(90% 120% at 20% 0%,rgba(168,85,247,.38),transparent),var(--background)}
-.theme-glass .ds-theme-preview-page{background:none}
+.ds-theme-tile.theme-snow .ds-theme-preview-rail{color:#eaf2f4}
+.ds-theme-tile.theme-snow .ds-theme-preview-rail i[data-active]{background:rgba(243,223,169,.34)}
+.ds-theme-tile.dark .ds-theme-preview-rail i[data-active]{background:color-mix(in srgb,var(--primary) 34%,transparent)}
+.ds-theme-tile.theme-glass .ds-theme-preview{background:radial-gradient(90% 120% at 20% 0%,rgba(168,85,247,.38),transparent),var(--background)}
+.ds-theme-tile.theme-glass .ds-theme-preview-page{background:none}
+/* Glass has no second colour or glow to show, so its dots are two of its tones. */
+.theme-glass[data-theme-preview]{--ds-accent2:var(--info);--ds-glow:var(--success)}

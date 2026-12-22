@@ -100,7 +100,7 @@
     --card-foreground: #3a211d;
     --popover: #fffefc;
     --popover-foreground: #3a211d;
-    --primary: #d3222f;
+    --primary: #cb1f2d;
     --primary-foreground: #ffffff;
     --secondary: #fff1e3;
     --secondary-foreground: #3a211d;
@@ -113,7 +113,7 @@
     --destructive-foreground: #ffffff;
     --border: #f1d4c2;
     --input: #f1d4c2;
-    --ring: #d3222f;
+    --ring: #cb1f2d;
     --overlay: rgba(64, 24, 20, 0.42);
     --success: #0b7a5e;
     --success-foreground: #0a5341;
