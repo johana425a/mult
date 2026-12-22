@@ -65,6 +65,8 @@ export interface RagProviderSummary {
   description: string;
   /** Whether the engine is ready to use (e.g. its API key is set). */
   configured?: boolean;
+  /** False when this build lacks the engine's package. */
+  installed?: boolean;
   /** Actionable reason when configured is false. */
   readiness_reason?: string;
   /** Whether the engine needs an API key configured before use. */

@@ -91,6 +91,16 @@ def classify_label(
             # label so the body / reasoning text doesn't start with stray
             # blank lines or a locale-specific colon.
             return label, after.lstrip(_LABEL_SEPARATOR_CHARS)
+        # DeepSteam: models that never learned the backtick form decorate the
+        # label as a heading, in bold or in brackets instead.
+        decorated = re.match(
+            rf"^(?:[*_]{{1,3}}|#{{1,6}}[ \t]+|[\[【<])[ \t]*`*{re.escape(label)}`*[ \t]*"
+            rf"(?:[*_]{{1,3}}|[\]】>])?(?P<after>(?:[{re.escape(_LABEL_SEPARATOR_CHARS)}].*)?)$",
+            stripped,
+            flags=re.DOTALL,
+        )
+        if decorated is not None and (final or decorated.group("after")):
+            return label, decorated.group("after").lstrip(_LABEL_SEPARATOR_CHARS)
         # Bare-label fallback: only when the label is followed by a clear
         # separator so we don't false-positive on a body that happens to
         # start with a token like ``FINISHED``. An empty tail (label

@@ -27,15 +27,22 @@ class TextOnlyParser:
     def resolve_config(self) -> dict[str, Any]:
         return {}
 
+    def text_config(self, config: dict[str, Any]) -> dict[str, Any]:
+        """The same parse without rendered page images, for callers that read text only."""
+        return {**config, "pictures": False}
+
     def supported_formats(self) -> frozenset[str]:
         from integration.shared_document_extraction import SUPPORTED_FORMATS
 
         return SUPPORTED_DOC_EXTENSIONS | SUPPORTED_FORMATS
 
-    def signature(self, _config: dict[str, Any]) -> ParserSignature:
+    def signature(self, config: dict[str, Any]) -> ParserSignature:
         from integration.shared_document_extraction import reader_signature
 
-        return ParserSignature.build("text_only", "deepsteam-shared-local-v2", {"reader": reader_signature()})
+        params = {"reader": reader_signature()}
+        if config.get("pictures") is False:
+            params["pictures"] = "none"
+        return ParserSignature.build("text_only", "deepsteam-shared-local-v2", params)
 
     def is_ready(self, _config: dict[str, Any]) -> ReadinessReport:
         from integration.shared_document_extraction import runtime_ready
@@ -55,7 +62,6 @@ class TextOnlyParser:
         config: dict[str, Any],
         on_output: Optional[Callable[[str], None]] = None,
     ) -> None:
-        del config
         # DeepSteam integration: the bundled local reader supplies OCR, located
         # Office text, formulas/tables and source images to every native ingest.
         from integration.shared_document_extraction import (
@@ -64,7 +70,9 @@ class TextOnlyParser:
 
         if Path(source_path).suffix.lower() in SUPPORTED_FORMATS:
             try:
-                result = extract_document(source_path, on_output=on_output)
+                result = extract_document(
+                    source_path, on_output=on_output, include_assets=config.get("pictures") is not False
+                )
                 write_parser_artifacts(result, workdir, Path(source_path).stem)
             except (SharedDocumentError, OSError) as exc:
                 raise ParserError(str(exc)) from exc

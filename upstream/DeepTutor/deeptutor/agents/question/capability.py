@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
@@ -24,6 +26,17 @@ from deeptutor.i18n import StatusI18n
 from deeptutor.runtime.agentic.usage import UsageTracker
 from deeptutor.runtime.request_contracts import get_capability_request_schema
 from deeptutor.runtime.stream_bus import StreamBus
+
+logger = logging.getLogger(__name__)
+
+_UNREADABLE_DOCUMENT = re.compile(r"^\[File: .* [—-] could not be read: .*\]$", re.MULTILINE)
+
+
+def _only_unreadable_documents(message: str) -> bool:
+    """Whether the documents attached to ``message`` hold a reason and no text."""
+    documents = message.split("[Attached Documents]", 1)[1].split("[User Question]", 1)[0]
+    rest, unreadable = _UNREADABLE_DOCUMENT.subn("", documents)
+    return unreadable > 0 and not rest.strip()
 
 
 class DeepQuestionCapability(TurnCapability):
@@ -52,13 +65,14 @@ class DeepQuestionCapability(TurnCapability):
         # surfacing a low-level filesystem error such as ``Operation not
         # permitted``.
         if mode == "custom" and not topic:
-            await stream.error(
+            await self._decline(
+                stream,
                 i18n.t(
                     "topic_required",
                     "Please provide a topic before generating questions.",
                 ),
-                source=self.name,
-                metadata={"code": "topic_required", "retryable": True},
+                code="topic_required",
+                retryable=True,
             )
             return
         runtime_workspace = context.runtime.workspace
@@ -133,12 +147,12 @@ class DeepQuestionCapability(TurnCapability):
             from deeptutor.services.config import load_config_with_main
 
             if not topic:
-                await stream.error(
+                await self._decline(
+                    stream,
                     i18n.t(
                         "topic_required",
                         "Topic is required for custom question generation.",
                     ),
-                    source=self.name,
                 )
                 return
 
@@ -217,6 +231,11 @@ class DeepQuestionCapability(TurnCapability):
 
         if i18n is None:
             i18n = StatusI18n(self.name, context.language, module="question")
+        unreadable_paper = i18n.t(
+            "mimic_paper_unreadable",
+            "This exam paper could not be read, so no questions were generated. Check that the "
+            "file opens and has no password, or paste the questions into the chat.",
+        )
         paper_path = str(overrides.get("paper_path", "") or "").strip()
         max_questions = int(overrides.get("max_questions", 10) or 10)
         pdf_attachment = next(
@@ -268,18 +287,22 @@ class DeepQuestionCapability(TurnCapability):
                         source=self.name,
                         stage="exploring",
                     )
-                    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=True) as temp_pdf:
-                        temp_pdf.write(base64.b64decode(pdf_attachment.base64))
-                        temp_pdf.flush()
+                    # The parser reopens the paper by path. Windows refuses that
+                    # while a delete-on-close NamedTemporaryFile still holds it,
+                    # so write the file and close it before parsing.
+                    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+                        temp_pdf = Path(temp_dir) / "paper.pdf"
+                        temp_pdf.write_bytes(base64.b64decode(pdf_attachment.base64))
                         templates, _ = await parse_exam_paper_to_templates(
-                            temp_pdf.name,
+                            temp_pdf,
                             max_questions=max_questions,
                             paper_mode="upload",
                             output_dir=output_dir,
                             progress_callback=_parse_progress,
                         )
             except MinerUError as exc:
-                await stream.error(str(exc), source=self.name)
+                logger.warning("Exam paper could not be parsed: %s", exc)
+                await self._decline(stream, unreadable_paper)
                 return
             await pipeline.run(
                 context=context,
@@ -309,7 +332,8 @@ class DeepQuestionCapability(TurnCapability):
                     output_dir=output_dir,
                 )
             except MinerUError as exc:
-                await stream.error(str(exc), source=self.name)
+                logger.warning("Exam paper could not be parsed: %s", exc)
+                await self._decline(stream, unreadable_paper)
                 return
             await pipeline.run(
                 context=context,
@@ -325,6 +349,11 @@ class DeepQuestionCapability(TurnCapability):
             return
 
         if "[Attached Documents]" in context.user_message:
+            if _only_unreadable_documents(context.user_message):
+                # DeepSteam: imitating a paper that nobody could read produced
+                # questions about something else, without a word about it.
+                await self._decline(stream, unreadable_paper)
+                return
             # No paper available — degrade to custom-mode generation but
             # bias the pipeline toward shadowing the attached source by
             # prefixing the user message with an explicit instruction.
@@ -344,13 +373,22 @@ class DeepQuestionCapability(TurnCapability):
             )
             return
 
-        await stream.error(
+        await self._decline(
+            stream,
             i18n.t(
                 "mimic_needs_paper",
                 "Mimic mode requires either an uploaded PDF or a parsed exam directory.",
             ),
-            source=self.name,
         )
+
+    async def _decline(self, stream: StreamBus, message: str, **metadata: Any) -> None:
+        """End a request that the learner has to change first.
+
+        DeepSteam: the error event alone is a line in the activity panel, so the
+        learner saw an empty answer.
+        """
+        await stream.error(message, source=self.name, metadata=metadata or None)
+        await stream.content(message, source=self.name)
 
     def _build_trace_bridge(self, stream: StreamBus, i18n: StatusI18n | None = None):
         async def _trace_bridge(update: dict[str, Any]) -> None:

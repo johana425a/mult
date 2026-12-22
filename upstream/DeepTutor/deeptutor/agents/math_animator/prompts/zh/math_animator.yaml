@@ -5,3 +5,4 @@ status:
   artifacts_one: "已准备 {count} 个产物。"
   artifacts_many: "已准备 {count} 个产物。"
   llm_call_failed: "LLM 调用失败。"
+  unavailable: "这个版本没有动画渲染组件，做不了数学动画。可以改用「可视化」，把同样的内容做成图示或可以操作的页面。"

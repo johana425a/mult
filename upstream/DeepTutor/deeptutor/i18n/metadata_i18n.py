@@ -35,6 +35,18 @@ _CAPABILITY_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "en": "Read a document with the assistant, cited page by page.",
         "zh": "与助手一起阅读文档，逐页标明出处。",
     },
+    "ask_questions": {
+        "en": "Asks for the missing details first, then completes your request.",
+        "zh": "先问清缺少的信息，再完成你的要求。",
+    },
+    "course_study": {
+        "en": "Looks at how a course is going and recommends what to study next.",
+        "zh": "了解一门课学到了哪里，建议下一步学什么。",
+    },
+    "audio_overview": {
+        "en": "Create a two-voice audio overview and transcript from a knowledge base.",
+        "zh": "根据知识库生成双人音频讲解和文字稿。",
+    },
 }
 
 _TOOL_DESCRIPTIONS: dict[str, dict[str, str]] = {

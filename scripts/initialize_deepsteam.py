@@ -114,10 +114,33 @@ def rebind_workspace(catalog, marker: dict) -> bool:
     return True
 
 
+def release_first_run_reply_language(saved: dict) -> bool:
+    """Tell an earlier first run's reply language from one the learner picked.
+
+    It was stored as if it had been chosen, so replies kept the system language
+    after the interface was switched. A value that still equals what the first
+    run wrote was never touched. This is decided once per installation.
+    """
+    from deeptutor.services.settings.interface_settings import (
+        REPLY_LANGUAGE_IS_DEFAULT, get_ui_settings, update_ui_settings)
+
+    if saved.get("reply_language_released") or not saved.get("response_language"):
+        return False
+    saved["reply_language_released"] = True
+    current = get_ui_settings()
+    if current.get("response_language") == saved["response_language"]:
+        update_ui_settings({REPLY_LANGUAGE_IS_DEFAULT: True})
+        if current.get("language") != saved.get("language"):
+            # The interface was switched already: let replies catch up with it.
+            update_ui_settings({"language": current["language"]})
+    return True
+
+
 def initialize() -> dict:
     marker = runtime.HOME / ".deepsteam-defaults-v1.json"
     runtime.initialize()
-    from deeptutor.services.settings.interface_settings import update_ui_settings
+    from deeptutor.services.settings.interface_settings import (
+        REPLY_LANGUAGE_IS_DEFAULT, update_ui_settings)
     from deeptutor.services.workspace import get_content_workspace_service
     from integration.local_qwen_defaults import retire_native_local_model
 
@@ -126,7 +149,8 @@ def initialize() -> dict:
     if marker.is_file():
         saved = json.loads(marker.read_text(encoding="utf-8"))
         relocated = rebind_workspace(catalog, saved)
-        if relocated:
+        released = release_first_run_reply_language(saved)
+        if relocated or released:
             marker.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"initialized": False, "reason": "Existing DeepSteam preferences preserved",
                 "workspace_relocated": relocated, "workspace_id": saved.get("workspace_id"),
@@ -136,12 +160,13 @@ def initialize() -> dict:
     # such as API providers and optional tools to DeepTutor's own defaults.
     interface_language, reply_language = system_languages()
     update_ui_settings({"theme": "dark", "language": interface_language,
-                        "response_language": reply_language})
+                        "response_language": reply_language, REPLY_LANGUAGE_IS_DEFAULT: True})
     # create_workspace reuses the registered identity for an existing folder.
     # No SQLite internals or generated workspace IDs are written here.
     workspace = catalog.create_workspace("DeepSteam", path=str(runtime.CONTENT))
     result = {"initialized": True, "version": 1, "theme": "dark",
               "language": interface_language, "response_language": reply_language,
+              "reply_language_released": True,
               "workspace_id": workspace["workspace_id"],
               "workspace_name": workspace["display_name"],
               "workspace_path": workspace["path"], "model_migration": migration}

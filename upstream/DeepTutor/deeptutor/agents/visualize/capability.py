@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents.math_animator.availability import manim_available
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.trace import merge_trace_metadata
@@ -69,6 +70,8 @@ _VISUALIZE_STAGES = [
 ]
 
 _MANIM_RENDER_TYPES = {"manim_video", "manim_image"}
+# DeepSteam (ADR-0034): what stands in for Manim in a build that ships without it.
+_WITHOUT_MANIM = {"manim_video": "html", "manim_image": "svg"}
 
 # Visualizer packages contribute model-facing payload documentation. Keep the
 # reused chat loop's read/grounding surface, but never let package instructions
@@ -104,6 +107,10 @@ class VisualizeCapability(TurnCapability):
         render_mode = request_config.render_mode
         i18n = StatusI18n(self.name, context.language, module="visualize")
         registry = get_visualizer_registry()
+        if render_mode in _WITHOUT_MANIM and not manim_available():
+            render_mode = _WITHOUT_MANIM[render_mode]
+            if registry.get(render_mode) is None:
+                render_mode = "auto"
 
         history_context = str(context.metadata.get("conversation_context_text", "") or "").strip()
         async with stream.stage("analyzing", source=self.name):

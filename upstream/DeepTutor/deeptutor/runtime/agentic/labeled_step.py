@@ -35,7 +35,9 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
+import logging
 import re
+import time
 from typing import Any
 
 from deeptutor.core.trace import merge_trace_metadata
@@ -53,11 +55,16 @@ from deeptutor.runtime.agentic.usage import (
     record_streamed_usage,
 )
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.llm import clean_thinking_tags
+from deeptutor.services.llm import clean_thinking_tags, turn_recovery
 from deeptutor.services.llm.request_compat import (
     is_stream_options_unsupported,
     is_tool_schema_unsupported,
 )
+
+logger = logging.getLogger(__name__)
+
+#: A call that hung this long is not repeated: the learner has waited enough.
+_REPEAT_WINDOW_S = 90.0
 
 # Reasoning models (Qwen, Deepseek-R1 via certain proxies, etc.) sometimes
 # inline a literal ``<think>...</think>`` block in the content stream before
@@ -134,7 +141,27 @@ class LabeledStepResult:
     reasoning_only: bool = False
 
 
-async def run_labeled_step(
+async def run_labeled_step(*, stream: StreamBus, **call: Any) -> LabeledStepResult:
+    """Drive one streaming LLM call under the label protocol; see :func:`_labeled_call`.
+
+    DeepSteam: a quiz or a report is dozens of these calls. One refused call
+    (rate limit, overloaded server, dropped connection) is repeated after a
+    short wait, as long as none of its text has reached the answer.
+    """
+    budget = turn_recovery.RecoveryBudget()
+    started = time.monotonic()
+    while True:
+        shown: list[bool] = []
+        try:
+            return await _labeled_call(stream=stream, shown=shown, **call)
+        except Exception as exc:
+            waited = time.monotonic() - started
+            if shown or waited > _REPEAT_WINDOW_S or not await turn_recovery.wait_to_repeat_call(exc, budget):
+                raise
+            logger.warning("Model call failed before its answer; repeating it: %s", exc)
+
+
+async def _labeled_call(
     *,
     client: Any,
     model: str | None,
@@ -153,6 +180,7 @@ async def run_labeled_step(
     final_meta: dict[str, Any] | None = None,
     eager_sub_trace: bool = False,
     implicit_think_label: str | None = None,
+    shown: list[bool] | None = None,
 ) -> LabeledStepResult:
     """Drive one streaming LLM call under the label protocol.
 
@@ -176,6 +204,8 @@ async def run_labeled_step(
     callers, but is intentionally ignored. Reasoning traces from
     ``reasoning_content`` or inline ``<think>`` are trace data, not loop
     actions; the formal content stream must still provide the protocol label.
+
+    ``shown`` gets an entry once text of this call has reached the answer.
     """
     kwargs: dict[str, Any] = {
         "model": model,
@@ -262,6 +292,8 @@ async def run_labeled_step(
                     metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
                 )
                 continue
+            if shown is not None:
+                shown.append(True)
             await stream.content(
                 segment,
                 source=source,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import pkgutil
 from typing import TYPE_CHECKING
 
@@ -82,7 +83,13 @@ def discover_all_with_errors() -> tuple[dict[str, type[BaseChannel]], dict[str, 
     errors: dict[str, str] = {}
     for modname in discover_channel_names():
         try:
-            builtin[modname] = load_channel_class(modname)
+            channel = load_channel_class(modname)
+            missing = [
+                name for name in channel.required_modules if importlib.util.find_spec(name) is None
+            ]
+            if missing:
+                raise ImportError(f"No module named {', '.join(map(repr, missing))}")
+            builtin[modname] = channel
         except NotAChannelModule:
             continue  # A helper module, not a channel — never surface it.
         except ImportError as e:

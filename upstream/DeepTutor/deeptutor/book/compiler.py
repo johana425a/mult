@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import logging
 import time
 
-from .agents.page_planner import SectionArchitect
+from .agents.page_planner import SectionArchitect, runnable_block
 from .blocks.base import BlockContext, get_block_registry
 from .blocks.text import generate_bridge_text
 from .model_selection import current_book_model
@@ -280,6 +280,8 @@ class BookCompiler:
         language: str,
         previous_block: Block | None,
     ) -> None:
+        # A page planned by another build may hold a block this one cannot make.
+        block.type, block.params = runnable_block(block.type, block.params)
         await stream.book_event(
             "block_started",
             {

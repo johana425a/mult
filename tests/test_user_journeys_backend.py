@@ -376,6 +376,13 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
     language = "zh"
 
     async def asyncSetUp(self):
+        # The learner's account setting. A regenerated answer follows it.
+        account = patch(
+            "deeptutor.services.settings.interface_settings.get_response_language",
+            return_value="zh",
+        )
+        account.start()
+        self.addCleanup(account.stop)
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("offline only")))
         self.dir = Path(tempfile.mkdtemp(dir=Path.cwd()))
         self.db = self.dir / "session.db"

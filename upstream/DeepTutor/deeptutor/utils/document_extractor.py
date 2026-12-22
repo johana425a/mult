@@ -43,6 +43,7 @@ from deeptutor.utils.document_images import (
     extract_pdf_images,
     extract_pptx_rich,
     image_index_from_name,
+    ordered_pptx_slide_members,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,8 @@ _EPUB_BLOCK_TAGS: frozenset[str] = frozenset(
         "h6",
         "li",
         "blockquote",
+        "td",
+        "th",
         "tr",
         "table",
         "section",
@@ -365,6 +368,9 @@ async def extract_text_from_path_isolated(
     return result
 
 
+_PAGE_HEADER_LINE = re.compile(r"^--- Page \d+ ---$", re.MULTILINE)
+
+
 def _extract_pdf(data: bytes, filename: str) -> str:
     global fitz, PdfReader, _PypdfNotDecryptedError
     if fitz is _NOT_LOADED:
@@ -399,8 +405,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
                 note = pdf_images.collection.summary_note()
                 if note:
                     pages.append(note)
-            return "\n\n".join(pages)
-        except CorruptDocumentError:
+            return _pdf_text(pages, filename)
+        except (CorruptDocumentError, EmptyDocumentError):
             raise
         except Exception as exc:
             logger.warning("pymupdf failed on %s: %s — falling back to pypdf", filename, exc)
@@ -431,8 +437,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
             f"--- Page {i} ---\n{page.extract_text() or ''}"
             for i, page in enumerate(reader.pages, 1)
         ]
-        return "\n\n".join(pages)
-    except CorruptDocumentError:
+        return _pdf_text(pages, filename)
+    except (CorruptDocumentError, EmptyDocumentError):
         raise
     except _PypdfNotDecryptedError as exc:
         raise CorruptDocumentError(
@@ -442,6 +448,21 @@ def _extract_pdf(data: bytes, filename: str) -> str:
         raise CorruptDocumentError(
             f"{filename}: failed to read PDF ({exc})", filename=filename
         ) from exc
+
+
+def _pdf_text(pages: list[str], filename: str) -> str:
+    """Joined pages, unless page numbers are all there is.
+
+    A scan without a text layer used to pass as a readable document made of
+    ``--- Page N ---`` lines, so nobody learned that its text was missing.
+    """
+    text = "\n\n".join(pages)
+    if not _PAGE_HEADER_LINE.sub("", text).strip():
+        raise EmptyDocumentError(
+            f"{filename} has no text layer (its pages are pictures, such as a scan)",
+            filename=filename,
+        )
+    return text
 
 
 def _extract_docx(data: bytes, filename: str) -> str:
@@ -528,15 +549,14 @@ def _extract_xlsx(data: bytes, filename: str) -> str:
         ) from exc
     try:
         sheets: list[str] = []
-        for sheet_name in wb.sheetnames:
-            ws = wb[sheet_name]
+        for ws in wb.worksheets:
             rows: list[str] = []
             for row in ws.iter_rows(values_only=True):
                 row_text = "\t".join(str(cell) if cell is not None else "" for cell in row)
                 if row_text.strip():
                     rows.append(row_text)
             if rows:
-                sheets.append(f"--- Sheet: {sheet_name} ---\n" + "\n".join(rows))
+                sheets.append(f"--- Sheet: {ws.title} ---\n" + "\n".join(rows))
         return "\n\n".join(sheets)
     finally:
         wb.close()
@@ -1147,6 +1167,23 @@ def _extract_docx_ooxml(data: bytes, filename: str) -> str:
         return "\n\n".join(chunks)
 
 
+def _xlsx_string_item_text(node: Any) -> str:
+    """Text of a SpreadsheetML string item (``<si>`` or ``<is>``).
+
+    Only the plain ``<t>`` and rich-text ``<r><t>`` runs are cell text.
+    ``<rPh>`` runs hold phonetic readings (furigana) for East Asian text and
+    are not part of the value, matching what openpyxl and Excel show.
+    """
+    parts: list[str] = []
+    for child in node:
+        name = _local_name(child.tag)
+        if name == "t":
+            parts.append(child.text or "")
+        elif name == "r":
+            parts.extend(sub.text or "" for sub in child if _local_name(sub.tag) == "t")
+    return "".join(parts).strip()
+
+
 def _xlsx_shared_strings(zf: zipfile.ZipFile, filename: str) -> list[str]:
     root = _parse_xml_member(zf, "xl/sharedStrings.xml", filename)
     if root is None:
@@ -1155,7 +1192,7 @@ def _xlsx_shared_strings(zf: zipfile.ZipFile, filename: str) -> list[str]:
     for node in root:
         if _local_name(node.tag) != "si":
             continue
-        strings.append(_collect_ooxml_text(node))
+        strings.append(_xlsx_string_item_text(node))
     return strings
 
 
@@ -1178,7 +1215,9 @@ def _xlsx_sheet_names(zf: zipfile.ZipFile, filename: str) -> dict[str, str]:
 def _xlsx_cell_text(cell: Any, shared_strings: list[str]) -> str:
     cell_type = cell.attrib.get("t", "")
     if cell_type == "inlineStr":
-        return _collect_ooxml_text(cell)
+        return "".join(
+            _xlsx_string_item_text(child) for child in cell if _local_name(child.tag) == "is"
+        )
 
     value = ""
     for child in cell:
@@ -1214,11 +1253,23 @@ def _extract_xlsx_ooxml(data: bytes, filename: str) -> str:
             for row in root.iter():
                 if _local_name(row.tag) != "row":
                     continue
-                cells = [
-                    _xlsx_cell_text(cell, shared_strings)
-                    for cell in row
-                    if _local_name(cell.tag) == "c"
-                ]
+                cells: list[str] = []
+                for cell in row:
+                    if _local_name(cell.tag) != "c":
+                        continue
+                    reference = re.fullmatch(r"([A-Za-z]{1,3})[1-9]\d*", cell.get("r", ""))
+                    column = 0
+                    if reference:
+                        for letter in reference.group(1).upper():
+                            column = column * 26 + ord(letter) - ord("A") + 1
+                    text = _xlsx_cell_text(cell, shared_strings)
+                    # XFD is the final Excel column. Invalid/missing references
+                    # keep the legacy sequential fallback without huge padding.
+                    if 1 <= column <= 16384:
+                        cells.extend([""] * max(0, column - len(cells)))
+                        cells[column - 1] = text
+                    else:
+                        cells.append(text)
                 row_text = "\t".join(cells)
                 if row_text.strip():
                     rows.append(row_text)
@@ -1228,20 +1279,37 @@ def _extract_xlsx_ooxml(data: bytes, filename: str) -> str:
         return "\n\n".join(sheets)
 
 
+def _pptx_ooxml_lines(node: Any) -> Iterable[str]:
+    """Preserve slide paragraphs and the column position of table cells."""
+    name = _local_name(node.tag)
+    if name == "tbl":
+        for row in node:
+            if _local_name(row.tag) == "tr":
+                cells = [
+                    "\n".join(_extract_paragraph_text(cell)).strip()
+                    for cell in row
+                    if _local_name(cell.tag) == "tc"
+                ]
+                if any(cells):
+                    yield "\t".join(cells).rstrip("\t")
+    elif name == "p":
+        text = _collect_ooxml_text(node)
+        if text:
+            yield text
+    else:
+        for child in node:
+            yield from _pptx_ooxml_lines(child)
+
+
 def _extract_pptx_ooxml(data: bytes, filename: str) -> str:
     with _open_ooxml(data, filename) as zf:
-        slide_members = sorted(
-            (name for name in zf.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", name)),
-            key=lambda name: [
-                int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name)
-            ],
-        )
+        slide_members = ordered_pptx_slide_members(zf)
         slides: list[str] = []
         for index, member in enumerate(slide_members, 1):
             root = _parse_xml_member(zf, member, filename)
             if root is None:
                 continue
-            paragraphs = _extract_paragraph_text(root)
+            paragraphs = list(_pptx_ooxml_lines(root)) or _extract_paragraph_text(root)
             if paragraphs:
                 slides.append(f"--- Slide {index} ---\n" + "\n".join(paragraphs))
         return "\n\n".join(slides)
@@ -1258,9 +1326,10 @@ def _collect_pptx_shape_text(shape, out: list[str]) -> None:
     if getattr(shape, "has_table", False):
         for row in shape.table.rows:
             cells = [cell.text.strip() for cell in row.cells]
-            line = "\t".join(cell for cell in cells if cell)
-            if line:
-                out.append(line)
+            # Keep empty cells so each value stays under its column header;
+            # empty cells at the end of a row shift nothing, so they go.
+            if any(cells):
+                out.append("\t".join(cells).rstrip("\t"))
         return
 
     text = getattr(shape, "text", "")
@@ -1345,11 +1414,14 @@ def extract_documents_from_records(
 
         b64 = record.get("base64") or ""
         if not b64:
+            if not record.get("url"):
+                record["extraction_error"] = "the file is empty"
             updated.append(record)
             continue
 
         if over_quota:
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message are too large together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1359,6 +1431,7 @@ def extract_documents_from_records(
             data = base64.b64decode(b64, validate=False)
         except Exception as exc:
             doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({exc})]")
+            record["extraction_error"] = "the upload was damaged on the way; attach the file again"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1367,6 +1440,7 @@ def extract_documents_from_records(
         if total_bytes + len(data) > max_total_bytes:
             over_quota = True
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message are too large together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1384,6 +1458,7 @@ def extract_documents_from_records(
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
             doc_texts.append(f"[File: {filename} — could not be read: {exc}]")
+            record["extraction_error"] = str(exc)
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1392,6 +1467,7 @@ def extract_documents_from_records(
         remaining_budget = max_chars_total - total_chars
         if remaining_budget <= 0:
             doc_texts.append(f"[File: {filename} — skipped: total extracted-text quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message hold too much text together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)

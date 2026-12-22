@@ -45,6 +45,9 @@ class BaseChannel(ABC):
 
     name: str = "base"
     display_name: str = "Base"
+    # Packages the channel cannot run without. The module may still import when
+    # one is missing, so the registry checks them before offering the channel.
+    required_modules: tuple[str, ...] = ()
     transcription_api_key: str = ""
     # Effective delivery flags for this channel instance; the manager resolves
     # them from the channel's own config at init time.

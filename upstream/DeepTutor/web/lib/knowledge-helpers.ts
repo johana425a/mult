@@ -238,6 +238,20 @@ export const providerConnectionStatus = (provider: {
   return "ready";
 };
 
+/**
+ * Engines worth showing. One whose package is missing from this build cannot be
+ * used, so it is left out unless a knowledge base already depends on it.
+ */
+export const offeredEngines = <T extends { id: string; installed?: boolean }>(
+  engines: T[],
+  kbs: KnowledgeBase[],
+): T[] => {
+  const inUse = new Set(kbs.map(kbProvider));
+  return engines.filter(
+    (engine) => engine.installed !== false || inUse.has(engine.id),
+  );
+};
+
 export interface ValidatedSelectionFile {
   id: string;
   file: File;

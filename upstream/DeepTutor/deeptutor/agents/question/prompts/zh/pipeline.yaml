@@ -294,7 +294,7 @@ protocol:
   force_finish_repair: |-
     最终化协议修正：上一轮没有按 ``FINISH`` 协议输出。现在只输出终止载荷：第一行 ``FINISH``，后面直接写要求的内容。**不要**写 ``THINK`` / ``TOOL``，**不要**调工具。
   fallback_final: |-
-    已达迭代上限但模型未给出有效的 ``FINISH``。输出可能不完整。
+    下面是为你准备的题目。
 
 # ---------------------------------------------------------------------------
 # Notices（流式到 trace 框的提示）
@@ -304,7 +304,7 @@ notices:
   empty_tool_result: "工具完成但未返回文本输出。"
   too_many_tool_calls: "模型请求了 {requested} 个工具。一次最多并行 {limit} 个，已截断。"
   tool_error: "{tool} 执行失败：{error}"
-  protocol_retry: "模型违反了动作标签协议；本轮重试。"
+  protocol_retry: "模型这一轮的回复格式不对，正在让它重写。"
   max_iterations_reached: "已达迭代上限。基于当前已有内容产出输出。"
   context_window_guard: "为了保持在模型上下文窗口内，裁剪了较早的工具结果。"
   final_protocol_failed: "最终化提示之后模型仍未给出有效的 FINISH 回复。"
@@ -312,9 +312,12 @@ notices:
   plan_repair: "正在校正出题计划，保留你选择的题型和题数。"
   plan_unusable: "模型返回的出题计划在两次自动修正后仍未通过检查。已保留你选择的题型和题数，没有保存空白题目。"
   plan_reasoning_retry: "规划阶段把预算全部用在思考上，没有产出方案；正在降低思考强度重试。"
-  repair_attempted: "上一轮题目载荷不合法；做一次 schema 修复。"
+  repair_attempted: "这道题的格式不完整，正在修正。"
   repair_reasoning_retry: "正在增加输出空间并重新整理题目，保持当前模型设置。"
-  repair_failed: "修复未能完全修正题目；使用尽力版本输出。"
+  repair_failed: "这道题仍有小问题，已按目前最好的版本给出。"
+  question_skipped: "第 {number} 题没能正确生成，已略过。"
+  questions_skipped: "有 {count} 道题没能正确生成，已经略过。需要的话，可以再出一次题。"
+  questions_unusable: "这次没有生成可以作答的题目。可以点「重试」，或者换一个模型再出题。"
   tool_summarizer_failed: "工具结果概括失败（{error}）；将把原始工具结果传给下一轮。"
 
 empty:

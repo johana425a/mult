@@ -57,7 +57,10 @@ export default memo(function VisualizeConfigPanel({
 
   const refreshCatalog = useCallback(async () => {
     try {
-      setCatalog(await listVisualizers());
+      // DeepSteam (ADR-0034): a type this build cannot render is not a choice.
+      setCatalog(
+        (await listVisualizers()).filter((item) => item.available !== false),
+      );
       setCatalogError("");
     } catch (error) {
       setCatalogError(calmActionError(error, "action"));
@@ -123,8 +126,6 @@ export default memo(function VisualizeConfigPanel({
               <option value="mermaid">{t("Mermaid")}</option>
               <option value="mindmap">{t("Mind map")}</option>
               <option value="html">{t("HTML")}</option>
-              <option value="manim_video">{t("Animation")}</option>
-              <option value="manim_image">{t("Storyboard")}</option>
             </>
           )}
           {value.render_mode !== "auto" &&
