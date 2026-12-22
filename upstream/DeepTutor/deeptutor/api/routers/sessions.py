@@ -591,11 +591,11 @@ async def get_message_events(
 
 
 @router.get("/{session_id}/ask-hint")
-async def get_session_ask_hint(session_id: str) -> dict[str, Any]:
+async def get_session_ask_hint(session_id: str, request: Request) -> dict[str, Any]:
     """One line the user is likely to type next, for the home composer placeholder."""
     from deeptutor.services.chat_hints import get_ask_hint
 
-    return await get_ask_hint(session_id)
+    return await get_ask_hint(session_id, visible_leaf=request.headers.get("x-deepsteam-hint-leaf"))
 
 
 @router.patch("/{session_id}")

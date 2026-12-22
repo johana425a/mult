@@ -127,7 +127,7 @@ class MasteryCase(unittest.IsolatedAsyncioTestCase):
             self.progress, policy.find_knowledge_point(self.progress, kp_id)[0]
         )
 
-    async def quiz(self, kp_id="k0", mode="study", question=""):
+    async def quiz(self, kp_id="k0", mode="study", question="", explanation=""):
         self.asked += 1
         result = await T.MasteryQuizTool().execute(
             _mastery_path_id=PATH,
@@ -137,7 +137,7 @@ class MasteryCase(unittest.IsolatedAsyncioTestCase):
             question_type="choice",
             options=OPTIONS,
             expected_answer="A",
-            explanation="",
+            explanation=explanation,
         )
         self.assertTrue(result.success, result.content)
         return self.progress.pending_question

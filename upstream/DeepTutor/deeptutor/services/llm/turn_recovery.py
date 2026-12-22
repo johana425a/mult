@@ -670,6 +670,14 @@ def normalize_language(language: Any) -> str:
     return "en"
 
 
+def script_language(text: Any) -> str:
+    """``zh`` or ``ja`` for text in that script, else an empty string."""
+    text = str(text or "")
+    if any("\u3040" <= ch <= "\u30ff" for ch in text):
+        return "ja"
+    return "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in text) else ""
+
+
 def learner_message(kind: str, language: Any = "en", *, partial: bool = False) -> str:
     lang = normalize_language(language)
     if kind in ("shutdown", "image_unsupported"):

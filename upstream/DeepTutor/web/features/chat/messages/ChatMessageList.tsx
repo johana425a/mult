@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { UsageFooter } from "./UsageFooter";
+import { StoppedLine, TurnFailureLine } from "./TurnEndLine";
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge';
 import { messageResolvedModel } from '@/lib/resolved-model';
 import { cumulativeMessageUsage, messageUsage } from "./usage-summary";
@@ -72,7 +73,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
-import { isWaitingForAnswer } from "@/lib/ask-user-state";
+import { hasOpenQuestion, isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
 import { readingPassageHref } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -113,6 +114,7 @@ import ContextReferenceTree, {
 } from "@/components/chat/home/ContextReferenceTree";
 import {
   AssistantActivity,
+  StreamingStatus,
   NestedTraceFlow,
   TraceFlow,
 } from "@/features/chat/trace/TracePresentation";
@@ -127,11 +129,8 @@ import {
   classifyTurnFailure,
   continueCommand,
   failureInputFromEvent,
-  learnerFailureCopy,
   learnerKeptAnswerText,
-  learnerStoppedText,
   submissionFailureKind,
-  type LearnerFailureKind,
 } from "@/lib/learner-failure";
 import { canContinueFailedTask } from "@/lib/turn-recovery-policy";
 import { agentGlyph } from "@/components/agents/agent-icons";
@@ -229,23 +228,21 @@ const MODE_BADGE_LABELS: Record<string, string> = {
  */
 const ROW_GUTTER = 27;
 
-function processContentKey(
-  segments: MessageSegment[],
-  settled: boolean,
-): string {
-  return segments
-    .map((seg) =>
-      seg.kind === "ask_user"
-        ? `q${seg.key}:${JSON.stringify(seg.data)}`
-        : settled
-          ? seg.key
-          : seg.kind === "text"
-            ? `t${seg.key}:${seg.text.length}`
-            : seg.kind === "trace"
-              ? `r${seg.key}:${seg.events.length}`
-              : seg.key,
-    )
-    .join("|");
+const NO_EVENTS: StreamEvent[] = [];
+
+/** Whether two runs of working-out hold the same prose, steps and cards. */
+function sameProcess(a: MessageSegment[], b: MessageSegment[]): boolean {
+  return a.length === b.length && a.every((segment, index) => {
+    const other = b[index];
+    if (segment === other) return true;
+    if (segment.key !== other.key) return false;
+    if (segment.kind === "text") return other.kind === "text" && segment.text === other.text;
+    if (segment.kind === "trace") {
+      return other.kind === "trace" && segment.events.length === other.events.length &&
+        segment.events.every((event, at) => event === other.events[at]);
+    }
+    return segment.kind === other.kind && JSON.stringify(segment) === JSON.stringify(other);
+  });
 }
 
 /**
@@ -273,6 +270,10 @@ function processContentKey(
  * React cannot skip a subtree whose elements it has never seen, so the whole
  * trace re-rendered for the answer's full length: profiled over one 35s turn,
  * 2905 renders costing 10.3s, none of which changed a pixel.
+ *
+ * The comparison is by the events themselves, which a delta leaves alone. Their
+ * number and the segments' keys are not enough: another version of the answer,
+ * or the whole record after its preview, can have the same ones.
  *
  * ``events`` is deliberately left out of the comparison. It is read only to
  * verify reading-material locators, and anything that could verify one is a
@@ -340,8 +341,7 @@ const ProcessBody = memo(
     a.settled === b.settled &&
     a.readingMaterialId === b.readingMaterialId &&
     a.readingMaterialRevision === b.readingMaterialRevision &&
-    processContentKey(a.segments, a.settled) ===
-      processContentKey(b.segments, b.settled),
+    sameProcess(a.segments, b.segments),
 );
 
 /**
@@ -415,10 +415,12 @@ type MessageBlock =
 function buildMessageBlocks(
   segments: MessageSegment[],
   answerStart: number,
+  endsWithQuestion = false,
 ): MessageBlock[] {
   const teaching = new Set<number>();
   segments.forEach((segment, index) => {
-    if (segment.kind !== "mastery_question") return;
+    if (segment.kind !== "mastery_question" &&
+        !(endsWithQuestion && segment.kind === "ask_user")) return;
     let before = index - 1;
     // Recording a grade or updating state can share the round with the quiz.
     // Those rows do not turn the preceding teaching into working notes.
@@ -437,7 +439,7 @@ function buildMessageBlocks(
   };
   segments.slice(0, answerStart).forEach((segment, index) => {
     if (
-      (segment.kind === "ask_user" && !segment.data.resolved) ||
+      (segment.kind === "ask_user" && (!segment.data.resolved || segment.data.passed)) ||
       segment.kind === "mastery_question" ||
       segment.kind === "mastery_explain"
     ) {
@@ -680,6 +682,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterAnswer = false,
   hasLaterCard = false,
   replyRunning = false,
+  hasLaterMessage = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -762,6 +765,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hasLaterCard?: boolean;
   /** A later reply is being written, which may settle this message's card. */
   replyRunning?: boolean;
+  /** The conversation went on, so an open question here is history. */
+  hasLaterMessage?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1008,9 +1013,10 @@ export const AssistantMessage = memo(function AssistantMessage({
       useInlineSegments
         ? extractMessageSegments(msg.events, msg.content, {
             streaming: isStreaming,
+            passed: hasLaterMessage,
           })
         : [],
-    [useInlineSegments, msg.events, msg.content, isStreaming],
+    [useInlineSegments, msg.events, msg.content, isStreaming, hasLaterMessage],
   );
   // Either card kind: a clarifying ask_user, a posed mastery question, or a
   // mastery explanation. All three are rendered per segment, so the pinned
@@ -1076,12 +1082,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   // one thing that does need the terminal-round signal, since it is the claim
   // that there is no more work coming at all.
   const settledIntoAnswer = !isStreaming || hasSettledFinalRound(events);
+  // The app was closed at this question, so it is what the message ends with.
+  const endsWithQuestion = !isStreaming && hasOpenQuestion(events);
   // Pending questions stay outside the disclosure so they remain answerable.
   // Once answered, a clarification joins the surrounding process so resumed
   // work continues under the original activity header.
   const messageBlocks = useMemo(
-    () => buildMessageBlocks(messageSegments, answerStart),
-    [messageSegments, answerStart],
+    () => buildMessageBlocks(messageSegments, answerStart, endsWithQuestion),
+    [messageSegments, answerStart, endsWithQuestion],
   );
   // The leading run rides in the activity header, which is already pinned at
   // the top and already is a disclosure — giving it the process keeps the
@@ -1164,6 +1172,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           headerProcess ? renderSegments(headerProcess.segments) : undefined
         }
         processSummary={headerProcessSummary}
+        questionOpen={endsWithQuestion && !hasLaterMessage}
       />
       {outlinePreview && outlinePreview.sub_topics.length > 0 ? (
         <>
@@ -1670,7 +1679,7 @@ function BranchNavigator({
   );
 }
 
-function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
+export function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
   const { t } = useTranslation();
   const [confirm, setConfirm] = useState(false);
   if (!confirm) {
@@ -1683,7 +1692,15 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
     );
   }
   return (
-    <div className="inline-flex items-center gap-1.5 text-[11px]">
+    <div
+      className="inline-flex items-center gap-1.5 text-[11px]"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirm(false);
+      }}
+    >
       <span className="text-[var(--muted-foreground)]">
         {t("Delete this turn?")}
       </span>
@@ -1699,6 +1716,7 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
       </button>
       <button
         type="button"
+        autoFocus
         onClick={() => setConfirm(false)}
         className="rounded-md px-1.5 py-0.5 font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]/40"
       >
@@ -1905,7 +1923,7 @@ export const UserMessage = memo(function UserMessage({
         data-turn-key={turnAnchorKey(msg, index)}
         className="flex max-w-[75%] flex-col items-end gap-1.5"
       >
-        {showModeBadge && (
+        {showModeBadge && msg.capability && msg.capability !== "chat" && (
           <div className="flex justify-end pr-1">
             <span className="text-[10px] tracking-wide text-[var(--muted-foreground)]">
               {t(getModeBadgeLabel(msg.capability))}
@@ -1937,7 +1955,7 @@ export const UserMessage = memo(function UserMessage({
             />
             <div className="mt-1 flex items-center justify-between gap-2">
               <span className="text-[10.5px] text-[var(--muted-foreground)]/80">
-                {t("Use the arrows below to switch between branches.")}
+                {t("The earlier version stays. After sending, arrows below the message switch between them.")}
               </span>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -2063,80 +2081,6 @@ function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) 
   );
 }
 
-/**
- * One calm inline line for a turn that did not finish. Text comes only from
- * the learner-failure owner, so no backend code, provider sentence or i18n
- * key can reach the learner. The line never blocks the composer.
- */
-function TurnFailureLine({
-  kind,
-  language,
-  autoRetried,
-  partial,
-  empty,
-  onRetry,
-  onContinue,
-  failedTurnId,
-  action,
-}: {
-  kind: LearnerFailureKind;
-  action?: "regenerate" | "resend";
-  language?: string;
-  autoRetried?: boolean;
-  partial?: boolean;
-  empty?: boolean;
-  onRetry?: () => void;
-  /** Resume the turn's saved task where it stopped (keeps tool results). */
-  onContinue?: () => void;
-  failedTurnId?: string;
-}) {
-  const { i18n } = useTranslation();
-  const copy = learnerFailureCopy({
-    kind,
-    language: i18n?.language || language,
-    autoRetried,
-    partial,
-    empty,
-    canRetry: Boolean(onRetry),
-    canContinue: Boolean(onContinue),
-    action,
-  });
-  return (
-    <div
-      role="status"
-      data-turn-failure={kind}
-      data-orphaned-failed-turn={failedTurnId}
-      className="mt-3 flex w-full max-w-[min(560px,92%)] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2"
-    >
-      <Info className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]" aria-hidden="true" />
-      <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-        {copy.text}
-      </span>
-      {onContinue ? (
-        <button
-          type="button"
-          data-turn-continue="true"
-          onClick={onContinue}
-          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
-        >
-          {copy.continueLabel}
-        </button>
-      ) : null}
-      {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className={onContinue
-            ? "shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60"
-            : "shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"}
-        >
-          {copy.actionLabel}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 /** Another mode replays its turn with Resend, which keeps the mode's own request. */
 function isChatQuestion(question: { capability?: string }): boolean {
   return !question.capability || question.capability === "chat";
@@ -2152,26 +2096,6 @@ function isUnfinishedReport(events: readonly StreamEvent[]): boolean {
       (report as { partial?: unknown }).partial,
     );
   });
-}
-
-/** Says that the learner stopped this turn. One that wrote nothing offers to ask again. */
-function StoppedLine({ language, onRegenerate }: { language?: string; onRegenerate?: () => void }) {
-  const { t, i18n } = useTranslation();
-  return (
-    <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-      <Square className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>{learnerStoppedText(i18n?.language || language)}</span>
-      {onRegenerate ? (
-        <button
-          type="button"
-          onClick={onRegenerate}
-          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
-        >
-          {t("Regenerate")}
-        </button>
-      ) : null}
-    </div>
-  );
 }
 
 /** Says, under an answer, that regenerating it did not bring a new one. */
@@ -2684,6 +2608,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
                 hasLaterCard={i < lastCardIndex}
                 replyRunning={isStreaming && i === lastCardIndex}
+                hasLaterMessage={rowIndex < messageRows.length - 1}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
@@ -2808,6 +2733,11 @@ export const ChatMessageList = memo(function ChatMessageList({
           </div>
         );
       })}
+      {/* A conversation opened while its answer is being written: nothing of
+          that answer has arrived yet. */}
+      {isStreaming && messageRows.at(-1)?.msg.role === "user" ? (
+        <StreamingStatus events={NO_EVENTS} isStreaming />
+      ) : null}
       {/* Posed in another conversation of this path, or on a branch that is not
           shown: no message here can host the card, and it is still owed. */}
       {openMasteryQuestion && openQuestionIndex < 0 ? (

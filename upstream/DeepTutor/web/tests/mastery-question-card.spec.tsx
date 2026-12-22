@@ -68,6 +68,15 @@ describe("MasteryQuestionCard", () => {
     expect(screen.queryByText(/Source notes/)).toBeNull();
     expect(screen.getByText("No passage of your materials matches this lesson.")).toBeVisible();
   });
+  it("does not call a question a review when the tutor wrote no lead-in", () => {
+    const props = { grade: null, answered: false, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(<MasteryQuestionCard {...props} question={question({ leadInVersion: 1 })} />);
+    expect(screen.getByText("Here is a question for you.")).toBeVisible();
+    expect(screen.queryByText(/review this one/)).toBeNull();
+    rerender(<MasteryQuestionCard {...props} question={question({ leadInVersion: 1, leadIn: "Now the harder half." })} />);
+    expect(screen.getByText("Now the harder half.")).toBeVisible();
+    expect(screen.queryByText("Here is a question for you.")).toBeNull();
+  });
   it("tells why a written answer got its verdict and what the reference says", () => {
     const props = { question: question({ questionType: "open" }), answered: true, submittedAnswer: "", onSubmit: () => true };
     const grade = {

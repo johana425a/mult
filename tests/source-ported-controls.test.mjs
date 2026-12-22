@@ -80,7 +80,7 @@ test('workspace agent composer rules', () => {
       { id: 'new', native_workspace_id: 'native-x' }];
     return {
       max,
-      keys: [workspaceDraftKey('w1', 's1'), workspaceDraftKey('w1', 's2'), workspaceDraftKey('w2', 's1'), workspaceDraftKey('w1', null)],
+      keys: [workspaceDraftKey('w1', 's1'), workspaceDraftKey('w1', 's2'), workspaceDraftKey('w2', 's1'), workspaceDraftKey('w1', null), workspaceDraftKey('', null)],
       selectable: [selectableWorkspace({ id: 'a' }), selectableWorkspace({ id: 'b', archived: true }), selectableWorkspace(moved)],
       next: migratedLocation(moved, list)?.id ?? null,
       none: migratedLocation({ id: 'x' }, list) ?? null,
@@ -93,8 +93,8 @@ test('workspace agent composer rules', () => {
       ],
     };`);
   assert.equal(result.max, 24000);
-  assert.equal(new Set(result.keys.slice(0, 3)).size, 3, 'each workspace session keeps its own draft');
-  assert.equal(result.keys[3], null);
+  assert.equal(new Set(result.keys.slice(0, 4)).size, 4, 'each session, and a workspace without one, keeps its own draft');
+  assert.equal(result.keys[4], null);
   assert.deepEqual(result.selectable, [true, false, true]);
   assert.equal(result.next, 'new');
   assert.equal(result.none, null);

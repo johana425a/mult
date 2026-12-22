@@ -62,10 +62,11 @@ beforeEach(() => {
   }
   vi.stubGlobal(
     'EventSource',
-    class {
+    class extends EventTarget {
       onmessage?: (event: { data: string }) => void
       close = vi.fn()
       constructor() {
+        super()
         source = this
       }
     }

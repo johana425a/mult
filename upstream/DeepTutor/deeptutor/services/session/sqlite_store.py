@@ -46,7 +46,7 @@ from deeptutor.services.session.protocol import (
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
 from . import replaced_answer
-from .ask_user_trace import select_ask_user_events
+from .ask_user_trace import CARD_EVENT_SQL, select_card_events
 from .event_preview import (
     CARD_LIST_METADATA_KEYS,
     CARD_METADATA_KEYS,
@@ -2220,6 +2220,11 @@ class SQLiteSessionStore:
                 ),
             )
 
+            if role == "user":
+                replaced_answer.show_question(
+                    conn, session_id, resolved_parent_id, int(cur.lastrowid)
+                )
+
             # Title is no longer derived from the first user message — the
             # turn runtime calls an LLM to generate a real summary title
             # once the first user+assistant pair is complete. Until then
@@ -2902,19 +2907,14 @@ class SQLiteSessionStore:
             **_trace_bounds(min(stamps, default=None), max(stamps, default=None)),
         }
 
-    def _ask_user_events_sync(
+    def _card_events_sync(
         self, conn: sqlite3.Connection, turn_id: str, session_id: str
     ) -> list[dict[str, Any]]:
         rows = conn.execute(
-            """
+            f"""
             SELECT turn_id, seq, type, source, stage, content, metadata_json, timestamp
             FROM turn_events
-            WHERE turn_id = ?
-              AND (
-                json_extract(metadata_json, '$.ask_user') IS NOT NULL
-                OR json_extract(metadata_json, '$.ask_user_resolved') IS NOT NULL
-                OR json_extract(metadata_json, '$.tool_metadata.ask_user') IS NOT NULL
-              )
+            WHERE turn_id = ? AND ({CARD_EVENT_SQL})
             ORDER BY seq DESC
             LIMIT ?
             """,
@@ -3133,9 +3133,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }
@@ -3166,9 +3166,9 @@ class SQLiteSessionStore:
                         "role": row["role"],
                         "content": row["content"] or "",
                         "events": (
-                            self._ask_user_events_sync(conn, row["turn_id"], session_id)
+                            self._card_events_sync(conn, row["turn_id"], session_id)
                             if row["turn_id"] is not None
-                            else select_ask_user_events(row["events_json"])
+                            else select_card_events(row["events_json"])
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                     }
@@ -3183,6 +3183,18 @@ class SQLiteSessionStore:
         self, session_id: str, leaf_message_id: int | None = None
     ) -> list[dict[str, Any]]:
         return await self._run(self._get_messages_for_context_sync, session_id, leaf_message_id)
+
+    # What an unnamed conversation is about. The title is written after the
+    # first complete answer, which a stopped, failed or waiting one never gave.
+    _FIRST_MESSAGE_SQL = """
+            CASE WHEN TRIM(s.title) IN ('', 'New conversation') THEN COALESCE(
+                (SELECT SUBSTR(TRIM(m3.content), 1, 200) FROM messages m3
+                 WHERE m3.session_id = s.id AND m3.role = 'user'
+                   AND TRIM(COALESCE(m3.content, '')) != ''
+                 ORDER BY m3.id LIMIT 1),
+                ''
+            ) ELSE '' END AS first_message
+    """
 
     # Imported conversations live in the same tables as native chats (so the
     # chat loop can re-open and continue them) but carry an ``imported_`` id
@@ -3220,7 +3232,8 @@ class SQLiteSessionStore:
                    AND TRIM(COALESCE(m2.content, '')) != ''
                  ORDER BY m2.id DESC LIMIT 1),
                 ''
-            ) AS last_message
+            ) AS last_message,
+    """ + _FIRST_MESSAGE_SQL + """
         FROM sessions s
         LEFT JOIN messages m ON m.session_id = s.id
         {where}
@@ -3408,6 +3421,7 @@ class SQLiteSessionStore:
                          ORDER BY latest.id DESC LIMIT 1),
                         ''
                     ) AS last_message,
+                    {self._FIRST_MESSAGE_SQL},
                     bm.id AS match_message_id,
                     bm.role AS match_role,
                     bm.created_at AS match_created_at,

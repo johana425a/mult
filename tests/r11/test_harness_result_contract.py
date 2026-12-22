@@ -48,16 +48,17 @@ class ResultContract(unittest.IsolatedAsyncioTestCase):
                 await AgenticLoopPipeline.run(pipeline,context,stream)
         stream.result.assert_not_awaited()
 
-    async def test_mastery_turn_keeps_the_native_loop(self):
-        # Mastery turns run DeepTutor's own loop; Harness never answers them.
-        class Native(Exception):pass
-        pipeline=NS(emit_result=True,event_source='mastery',usage=None,_prepare_deferred_tools=AsyncMock(side_effect=Native))
+    async def test_mastery_turn_runs_on_harness_when_enabled(self):
+        # ADR 0070: the learner's model answers study
+        # turns through Harness as well; the mastery policy still gates the tools.
+        native=AsyncMock()
+        pipeline=NS(emit_result=False,event_source='mastery',usage=None,_prepare_deferred_tools=native)
         context=NS(runtime=NS(workspace=object()),metadata={'mastery_mode':True})
         stream=NS(result=AsyncMock())
-        with patch('integration.harness_turn.enabled',return_value=True),patch('integration.harness_turn.run_pipeline') as harness:
-            with self.assertRaises(Native):
-                await AgenticLoopPipeline.run(pipeline,context,stream)
-        harness.assert_not_called()
-        stream.result.assert_not_awaited()
+        outcome=LoopOutcome(final_text='done',completed=True)
+        with patch('integration.harness_turn.enabled',return_value=True),patch('integration.harness_turn.run_pipeline',AsyncMock(return_value=outcome)) as harness:
+            await AgenticLoopPipeline.run(pipeline,context,stream)
+        harness.assert_awaited_once()
+        native.assert_not_called()
 
 if __name__=='__main__':unittest.main(verbosity=2)

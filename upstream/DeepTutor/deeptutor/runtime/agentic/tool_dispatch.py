@@ -408,6 +408,11 @@ async def dispatch_tool_calls(
         }
         for call in skipped_calls
     )
+    if blocked_calls:
+        # What they were called with may hold a lesson the next card still needs.
+        context.extension("mastery").setdefault("refused_calls", []).extend(
+            (str(call.get("name") or ""), call.get("arguments")) for call in blocked_calls
+        )
     outcome.tool_messages.extend(
         {
             "role": "tool",

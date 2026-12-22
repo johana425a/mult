@@ -59,6 +59,7 @@ export default function WorkspaceSidebar() {
     ReadingCollectionLabel[]
   >(React, 'readingCollections', [], scope);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
   const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
@@ -81,7 +82,9 @@ export default function WorkspaceSidebar() {
       setMasteryTopics(nextTopics);
       setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
+      setSessionsFailed(false);
     } catch (error) {
+      setSessionsFailed(true);
       console.error("Failed to load sessions", error);
     } finally {
       setLoadingSessions(false);
@@ -249,6 +252,8 @@ export default function WorkspaceSidebar() {
       readingCollections={readingCollections}
       activeSessionId={selectedSessionId}
       loadingSessions={loadingSessions}
+      sessionsFailed={sessionsFailed}
+      onReloadSessions={refreshSessions}
       onNewChat={handleNewChat}
       workspaceRefreshToken={sidebarRefreshToken}
       onNewWorkspaceChat={(workspaceId) => { void selectWorkspace(workspaceId, workspaceChatHref(workspaceId)); }}

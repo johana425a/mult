@@ -28,9 +28,16 @@ BASE_TOOLS: tuple[str, ...] = (
     "write_memory",
 )
 
-#: Right in every mode and state: what the learner says about themselves, and
-#: which other goals they have.
-SHARED_TOOLS: tuple[str, ...] = ("mastery_profile", "mastery_paths")
+#: Right in every mode and state: what the learner says about themselves, which
+#: other goals they have, and going to one of those or back to ordinary chat.
+#: Changing course keeps the lease and access checks of the path. It neither
+#: grades an answer nor moves the lesson on.
+SHARED_TOOLS: tuple[str, ...] = (
+    "mastery_profile",
+    "mastery_paths",
+    "mastery_switch",
+    "mastery_leave",
+)
 
 #: Reading the open folder. A course with materials needs it too: the lesson
 #: brief names files nobody chose and pages without text (ADR 0060).

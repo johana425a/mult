@@ -1131,6 +1131,7 @@ export function MasteryStudy({
                 })}
                 askHint={askHint}
                 disabled={sessionLoading}
+                conversationId={routeSessionId || (sessionLoading ? null : state.sessionId)}
                 prefillInputRef={prefillInputRef}
               />
             </div>

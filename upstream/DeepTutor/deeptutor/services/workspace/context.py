@@ -11,6 +11,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Iterator
 
@@ -79,6 +80,17 @@ def resolve_workspace_scope(workspace_id: str | None = None) -> WorkspaceScope:
     if row["kind"] != "workspace":
         raise WorkspaceError("This workspace cannot contain learning data.")
     return WorkspaceScope(workspace_id, base.workspace_root, binding.root, bool(row["archived"]))
+
+
+def data_workspace_ids() -> list[str]:
+    """Every workspace of the current account that can hold conversations."""
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    return [""] + [
+        row["workspace_id"]
+        for row in get_content_workspace_service()._catalog()
+        if row.get("kind") == "workspace" and os.path.isdir(row["path"])
+    ]
 
 
 def install_workspace_scope(workspace_id: str | None = None) -> WorkspaceScope:

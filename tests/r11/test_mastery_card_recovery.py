@@ -178,6 +178,22 @@ class QuizToolRecoveryTests(unittest.TestCase):
     def quiz(self, **overrides):
         return asyncio.run(MasteryQuizTool().execute(**self.kwargs(**overrides)))
 
+    def test_options_sent_as_text_are_read(self):
+        for text in (
+            "A. 2 ATP\nB. 4 ATP\n\nC. 36 ATP",
+            "2 ATP\n4 ATP\n36 ATP",
+            json.dumps([{"label": "A", "body": "2 ATP"}, {"label": "B", "body": "4 ATP"}, {"label": "C", "body": "36 ATP"}]),
+            json.dumps({"A": "2 ATP", "B": "4 ATP", "C": "36 ATP"}),
+        ):
+            with self.subTest(text):
+                result = self.quiz(options=text, expected_answer="A", question_type="choice")
+                self.assertTrue(result.success, result.content)
+                pending = LearningStore().load(self.path_id).pending_question
+                bodies = {o.label: o.body for o in pending.options}
+                self.assertEqual(sorted(bodies.values()), ["2 ATP", "36 ATP", "4 ATP"])
+                self.assertEqual(bodies[pending.expected_answer], "2 ATP")
+        self.assertFalse(self.quiz(options="just one thing", expected_answer="A", question_type="choice").success)
+
     def test_first_failure_is_machine_correctable_and_not_terminal(self):
         result = self.quiz(
             options=["a) 2 ATP", "b) 4 ATP", "c) 36 ATP"],

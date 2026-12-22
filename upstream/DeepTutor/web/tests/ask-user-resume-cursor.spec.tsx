@@ -150,7 +150,8 @@ it("allows an unconfirmed reply to retry with the same command id (#1648)", asyn
   expect(replies).toHaveLength(2);
   expect(replies[1].command_id).toBe(reply.command_id);
   acknowledge(socket, reply.command_id, false);
-  await act(async () => { await Promise.resolve(); });
+  // A backend that has just been started again may still end the turn (ADR 0049).
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
   expect(screen.getByText(/This question is no longer active/)).toBeVisible();
 });
 

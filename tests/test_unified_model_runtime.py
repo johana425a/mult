@@ -23,6 +23,7 @@ class FixtureProvider(LLMProvider):
         self.calls = []
         self.cancelled = False
         self.mode = 'success'
+        self.usage = {'prompt_tokens': 8, 'completion_tokens': 4}
 
     def get_default_model(self):
         return 'actual-model-a'
@@ -47,7 +48,7 @@ class FixtureProvider(LLMProvider):
         if self.mode == 'fail':
             raise RuntimeError('HTTP 503 fixture-private-key https://private.invalid')
         return LLMResponse('fixture answer', [ToolCallRequest('tool-1', 'read_file', {'path': 'fixture.txt'})],
-            finish_reason='tool_calls', usage={'prompt_tokens': 8, 'completion_tokens': 4}, reasoning_content='fixture reasoning')
+            finish_reason='tool_calls', usage=dict(self.usage), reasoning_content='fixture reasoning')
 
 
 @pytest.fixture
@@ -151,6 +152,31 @@ def test_oauth_factory_selects_native_adapter_without_copying_credentials():
     snapshot = resolved_model_snapshot(config)
     assert snapshot['capabilities']['tools'] is True
     assert snapshot['capabilities']['json_output'] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('stream', [True, False])
+@pytest.mark.parametrize('usage, details', [
+    ({'prompt_tokens_details': {'cached_tokens': 6}}, {'cached_tokens': 6}),
+    ({'cache_read_input_tokens': 5, 'cache_creation_input_tokens': 2}, {'cached_tokens': 5, 'cache_write_tokens': 2}),
+    # Counts that cannot be true are left as the provider sent them.
+    ({'cache_read_input_tokens': 9}, None),
+    ({'cache_read_input_tokens': '5'}, None),
+    ({}, None),
+])
+async def test_cache_counts_reach_the_harness_in_one_form(runtime, stream, usage, details):
+    """The Harness reads only ``prompt_tokens_details``; the prompt total already includes them."""
+    broker, provider, _ = runtime
+    provider.usage = {'prompt_tokens': 8, 'completion_tokens': 4, **usage}
+    execution = broker.freeze()
+    response = await broker.completion(body(execution, stream=stream), authorization(execution))
+    if stream:
+        frames = ''.join([part async for part in response.body_iterator]).split('data: ')
+        sent = next(value['usage'] for value in map(json.loads, (x for x in frames if x.startswith('{'))) if value.get('usage'))
+    else:
+        sent = json.loads(response.body)['usage']
+    assert sent.get('prompt_tokens_details') == details
+    assert sent['prompt_tokens'] == 8 and sent['completion_tokens'] == 4
 
 
 @pytest.mark.anyio

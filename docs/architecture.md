@@ -151,12 +151,15 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
 | 0039 | [モデルが本文に書いた記法の読み取り](adr-0039-model-output-forms.md) |
 | 0040 | [出題と調査レポートで、モデルの返答の乱れに耐える](adr-0040-quiz-and-research-replies.md) |
+| 0041 | [予約した作業を、頼んだ会話の中で実行する](adr-0041-scheduled-tasks-in-conversations.md) |
 | 0042 | [読む形に組み直す教材ファイル](adr-0042-reading-file-layout.md) |
 | 0043 | [本を最後まで書き、読む人の手を消さない](adr-0043-book-generation.md) |
 | 0044 | [選んだ資料を最後まで読む](adr-0044-local-documents-read-in-full.md) |
 | 0045 | [モデルが書いたままの図を描く](adr-0045-drawings-as-models-write-them.md) |
 | 0046 | [読めない資料と、応答しないベクトルサービスに耐える知識ベース](adr-0046-knowledge-base-reliability.md) |
 | 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
+| 0048 | [会話の横にある小さな会話は、一つの部品で実行する](adr-0048-side-conversations.md) |
+| 0049 | [アプリを閉じても、答えていない質問に答えられる](adr-0049-open-questions.md) |
 | 0050 | [チャット画面の設定、調査の終わり、会話が属する画面](adr-0050-settings-and-surfaces-in-chat.md) |
 | 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
 | 0052 | [授業を作る資料の図・範囲・容量](adr-0052-pictures-and-range-of-a-lesson.md) |
@@ -170,4 +173,8 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
 | 0061 | [短い補助呼び出しと活動欄の表示](adr-0061-small-calls-and-the-activity-list.md) |
 | 0062 | [調査レポートのやり直し](adr-0062-research-report-retry.md) |
+| 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
+| 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
+| 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
+| 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
 | 0080 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0080-what-claude-models-accept.md) |

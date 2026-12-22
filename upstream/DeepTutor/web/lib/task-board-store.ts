@@ -8,11 +8,14 @@ import {
   taskBoardUrl,
   type TaskBoard,
 } from './task-board-api'
+import { publishScheduledTurn } from './scheduled-turns'
 
 interface State {
   board: TaskBoard | null
   error: boolean
 }
+/** The server says something at least every 5 seconds. */
+const STREAM_SILENCE_MS = 16_000
 const empty: State = { board: null, error: false }
 let state = empty
 const listeners = new Set<() => void>()
@@ -51,29 +54,49 @@ export function startTaskBoardSync() {
   if (++owners === 1) {
     const unsubscribe = subscribeTaskBoardChanges(accept)
     void refreshTaskBoard()
-    const source =
-      typeof EventSource !== 'undefined'
-        ? new EventSource(taskBoardUrl('/events'), { withCredentials: true })
-        : null
+    let source: EventSource | null = null
+    let heard = Date.now()
     let fallback: ReturnType<typeof setInterval> | undefined
     const startFallback = () => {
       fallback ??= setInterval(() => {
         if (!document.hidden) void refreshTaskBoard()
       }, 3000)
     }
-    if (source) {
-      source.onmessage = event => {
+    const open = () => {
+      const stream = new EventSource(taskBoardUrl('/events'), { withCredentials: true })
+      source = stream
+      heard = Date.now()
+      stream.addEventListener('alive', () => {
+        heard = Date.now()
+      })
+      stream.onmessage = event => {
+        heard = Date.now()
         try {
           accept(JSON.parse(event.data))
         } catch {
           void refreshTaskBoard()
         }
       }
-      source.onerror = startFallback
-      source.onopen = () => {
+      stream.addEventListener('scheduled-turn', event =>
+        publishScheduledTurn((event as MessageEvent<string>).data)
+      )
+      stream.onerror = startFallback
+      stream.onopen = () => {
         clearInterval(fallback)
         fallback = undefined
       }
+    }
+    // A stream can be dead without an error. When the backend restarts, the web
+    // server in between keeps the page's connection open and silent, and an
+    // error answer makes the browser give up for good. So silence decides.
+    let watch: ReturnType<typeof setInterval> | undefined
+    if (typeof EventSource !== 'undefined') {
+      open()
+      watch = setInterval(() => {
+        if (Date.now() - heard < STREAM_SILENCE_MS) return
+        source?.close()
+        open()
+      }, 5000)
     } else startFallback()
     const focus = () => {
       if (!document.hidden) void refreshTaskBoard()
@@ -82,6 +105,7 @@ export function startTaskBoardSync() {
     document.addEventListener('visibilitychange', focus)
     stop = () => {
       unsubscribe()
+      clearInterval(watch)
       source?.close()
       clearInterval(fallback)
       window.removeEventListener('focus', focus)

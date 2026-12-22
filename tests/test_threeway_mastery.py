@@ -31,7 +31,11 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         fixture.runtime._validate_mastery_session_topic = AsyncMock()
         fixture.runtime._acquire_mastery_path_lease = AsyncMock()
         pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None, _last_prompt_blocks=[])
-        pipeline._prepare_deferred_tools = pipeline._prepare_kb_manifests = AsyncMock()
+        pipeline._prepare_deferred_tools = AsyncMock()
+        pipeline._prepare_kb_manifests = AsyncMock()
+        pipeline._capability_pre_loop_seed.return_value = ""
+        pipeline._capability_buffers_visible_output.return_value = False
+        pipeline._capability_settle_finish = AsyncMock(return_value=False)
         pipeline._active_loop_capabilities.return_value = ()
         pipeline._build_loop_messages.return_value = [{"role": "system", "content": "Tutor"},
                                                       {"role": "user", "content": "Explain"}]
@@ -52,13 +56,20 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
             ctx = UnifiedContext(session_id="s", user_message="Explain", active_capability="chat",
                 metadata={**metadata, "_resolved_llm_selection": {"profile_id": "p", "model_id": "m"}})
             ctx.runtime.workspace = WorkspaceRuntimeContext(workspace_id="ws", output_dir=str(Path.cwd()))
+            execute.reset_mock()
             await turn.run_pipeline(pipeline, ctx, stream)
+            execute.assert_awaited_once()
             args = execute.await_args.kwargs
-            return args["surface"], args["interaction"]["binding_identity"]["mastery_path"]
+            interaction = args["interaction"]
+            self.assertEqual(args["surface"], interaction["surface"])
+            self.assertEqual(args["surface"] == "learning", any(
+                entry["source_id"] == "mastery-binding" for entry in interaction["source_snapshot"]))
+            return args["surface"], interaction["binding_identity"]["mastery_path"]
 
         for fields, expected in (
             ({}, ("learning", "A")),
             ({"workspace_mode": ""}, ("chat", "")),
+            ({"workspace_mode": "", "mastery_path_id": "A"}, ("chat", "")),
             ({"workspace_mode": None, "mastery_path_id": "A"}, ("chat", "")),
             ({"workspace_mode": "", "mastery_path_id": None}, ("chat", "")),
             ({"workspace_mode": "mastery_path", "mastery_path_id": None}, ("learning", "s")),

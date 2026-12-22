@@ -139,6 +139,7 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
         asks_to_start_studying,
         asks_to_stop,
         just_goes_on,
+        just_skips,
     )
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.storage import LearningStore
@@ -150,6 +151,8 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     if declined_question(progress, message):
         # The card's own skip runs before this; other entry points have none.
         progress, _ = LearningService(store).abandon_active_question(path_id)
+    elif just_skips(message) and build_state(progress, mode=mode).state_id == "micro_drill":
+        progress = LearningService(store).skip_drill(path_id)
     more = asks_for_more_questions(message)
     if progress.extra_questions and (asks_to_stop(message) or asks_for_the_next_module(message)):
         progress = LearningService(store).ask_extra_questions(path_id, 0)

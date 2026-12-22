@@ -80,14 +80,27 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         pipeline._compose_enabled_tools = lambda ctx: list(pipeline._capability_owned_tools(ctx))
         for tool in (ReadSourceTool(), MasterySwitchTool(), MasteryLeaveTool()):
             pipeline.registry.register(tool)
+        from deeptutor.learning.models import (
+            KnowledgePoint, KnowledgeType, LearningModule, LearningProgress, LearningStage,
+        )
+
+        def course_progress(book_id):
+            if book_id == "lesson":  # The conversation itself, once it left its course.
+                return None
+            self.assertIn(book_id, ("A", "B"))
+            mid = f"module-{book_id}"
+            kp = KnowledgePoint(id=f"kp-{book_id}", name=f"Course {book_id}",
+                                type=KnowledgeType.CONCEPT, module_id=mid)
+            return LearningProgress(
+                book_id=book_id, current_module_id=mid, current_stage=LearningStage.EXPLAIN,
+                modules=[LearningModule(id=mid, name=mid, order=1, knowledge_points=[kp])],
+                focus_objective_id=kp.id, knowledge_types={kp.id: kp.type},
+            )
+
         self.store = Mock()
+        self.store.load.side_effect = course_progress
         self.store.exists.return_value = True
         self.store.release_leases_for_turn.return_value = "A"
-        # These turns resolve no mastery policy, so every surface tool stays
-        # available. Policy gating has its own suite, and offers no step the
-        # tools that change the course: the learner opens another one.
-        self.store.load.return_value = None
-        self.enterContext(patch.object(turn_policy, "prepare_turn_policy", AsyncMock()))
         self.enterContext(patch.object(storage, "LearningStore", return_value=self.store))
         self.saved = self.enterContext(patch.object(binding, "_remember_on_session", AsyncMock()))
         self.enterContext(patch.object(execution_workspace_binding, "owner_workspace_binding", return_value={"scope": "fixture"}))
@@ -111,6 +124,18 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         catalog, _, _ = self.turn._surface_catalog(self.pipeline, self.ctx)
         self.assertTrue({"mastery_switch", "mastery_leave", "read_source"} <= set(catalog))
         self.assertEqual(body, (await self.invoke("read_source", source_id="at-paper"))["content"])
+
+    async def test_resolved_policy_keeps_navigation_separate_from_grading_and_delivery(self):
+        from deeptutor.learning.mastery_policy import resolve_mastery_policy
+        policy = resolve_mastery_policy(self.store.load("A"))
+        self.ctx.metadata["mastery_policy"] = policy
+        self.assertEqual(policy.state_id, "study_explain")
+        self.assertTrue({"mastery_paths", "mastery_switch", "mastery_leave"} <= set(policy.allowed_tools))
+        for tool in ("mastery_grade", "mastery_assess", "exec", "workspace_present"):
+            with self.subTest(tool=tool):
+                self.assertFalse(policy.allows_tool(tool))
+                result = await self.invoke(tool, verified_delivery=True)
+                self.assertIn("is not part of the current mastery step", result["content"])
 
     async def test_a_long_attachment_names_its_reader_and_is_read_to_the_end(self):
         from deeptutor.tools.source_pages import SOURCE_PAGE_CHARS
@@ -153,6 +178,8 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("source_name", shown[-1])
 
     async def check_transition(self, action, expected, **kwargs):
+        from deeptutor.learning.mastery_policy import resolve_mastery_policy
+        self.ctx.metadata["mastery_policy"] = resolve_mastery_policy(self.store.load("A"))
         self.assertIn("FULL_TEXT_A", (await self.invoke("read_source", source_id="bk-A"))["content"])
         result = await self.invoke(action, **kwargs)
         self.assertTrue(result["terminate"] and result["mastery_changed"])
@@ -201,6 +228,7 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         fresh = UnifiedContext(session_id="lesson", user_message="Continue", knowledge_bases=["explicit"],
                                metadata={"mastery_mode": True, "mastery_path_id": selected})
         async def observe(context, stream):
+            self.assertEqual(context.metadata["mastery_policy"].objective_id, "kp-B")
             self.assertEqual(context.knowledge_bases, ["explicit", "B library", "B file"])
             self.assertEqual(learning_source_kbs.get(), {"B library", "B file"})
             return {}
@@ -258,6 +286,7 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.turn.install_routes(app, lambda request: None)
 
         async def execute(**kwargs):
+            self.assertEqual(ctx.metadata["mastery_policy"].objective_id, "kp-A")
             await kwargs["on_live"]({"id": "s", "text": "Switching."})
             interaction = kwargs["interaction"]
             ref = interaction["context_ref"]
@@ -267,7 +296,8 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
                 async def post(**changes):
                     return await http.post("/api/contest/internal/surface-tools/invoke", json={**body, **changes})
                 receipt = await post()
-                self.assertTrue(receipt.json()["mastery_changed"])
+                self.assertEqual(receipt.status_code, 200)
+                self.assertTrue(receipt.json().get("mastery_changed"), receipt.json().get("content"))
                 self.assertEqual(receipt.json(), (await post()).json())
                 self.assertEqual(409, (await post(name="read_source", call_id="old", arguments={"source_id":"bk-A"})).status_code)
                 self.assertEqual(409, (await post(surface="learning-records", teaching_ref=ref)).status_code)
