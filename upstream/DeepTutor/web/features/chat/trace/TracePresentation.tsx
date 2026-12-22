@@ -1495,7 +1495,8 @@ function getExploreContextStatusLabel(
   return null;
 }
 
-function getReasoningProgressStatusLabel(
+/** What a model is doing while it writes neither an answer nor a tool call. */
+function getQuietPhaseStatusLabel(
   events: StreamEvent[],
   t: (key: string, opts?: Record<string, unknown>) => string,
   isStreaming: boolean,
@@ -1506,6 +1507,11 @@ function getReasoningProgressStatusLabel(
     const meta = getTraceMeta(event);
     if (meta.trace_kind === "reasoning_progress") {
       return t("Still reasoning before acting…");
+    }
+    if (meta.trace_kind === "context_condensing") {
+      return meta.call_state === "running"
+        ? t("Condensing the earlier conversation…")
+        : null;
     }
     if (
       meta.trace_kind === "call_status" &&
@@ -1621,7 +1627,7 @@ export function StreamingStatus({
     terminalLabel ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
-    getReasoningProgressStatusLabel(events, t, Boolean(isStreaming)) ??
+    getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??
     modeLabel;
 
   // Single turn-level clock. Ticks every second while the turn is in

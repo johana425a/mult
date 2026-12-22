@@ -73,10 +73,11 @@ async function conversation({ window, declared = window, failSummaries = false, 
 }
 
 test('a conversation longer than the window goes on, with the first requirement word for word', { skip: !python, timeout: 120000 }, async () => {
-  const f = await conversation({ window: 32768 });
+  const f = await conversation({ window: 32768 }), steps = [];
   try {
     for (let i = 1; i <= 14; i += 1) {
-      const { state, sent } = await f.ask(i === 1 ? FACT : `Question ${i}: go on.`);
+      const { state, events, sent } = await f.ask(i === 1 ? FACT : `Question ${i}: go on.`);
+      steps.push(...events.map(event => event.type).filter(type => type.startsWith('compaction/')));
       assert.equal(state.status, 'completed', `turn ${i}: ${JSON.stringify(state.error)}`);
       const answered = sent.at(-1);
       assert.ok(answered.text.includes(FACT), `turn ${i} lost the first requirement`);
@@ -85,6 +86,7 @@ test('a conversation longer than the window goes on, with the first requirement 
       assert.ok(sent.every(item => item.model === `dsexec_turn_${i}` && !item.refused));
     }
     assert.ok(f.requests.some(item => item.summary), 'the conversation was compacted');
+    assert.ok(steps.length && steps.every((type, i) => type === (i % 2 ? 'compaction/end' : 'compaction/start')), steps.join());
   } finally { await f.close(); }
 });
 
@@ -133,12 +135,15 @@ test('a large tool result reaches the model whole, and is shortened only after t
     turn === 2 && step <= PARTS.length ? [readPart(f, PARTS[step - 1])] : [] });
   try {
     await readAll(f); await f.ask(FACT);
-    const { state, sent } = await f.ask('Read all four files.');
+    const { state, events, sent } = await f.ask('Read all four files.');
     assert.equal(state.status, 'completed', JSON.stringify(state.error));
     PARTS.forEach((name, index) => assert.equal(unseen(sent[index + 1].text, name), 0, `the model saw all of ${name}`));
     const last = sent.at(-1).text;
     assert.ok(unseen(last, 'alpha') > 0 && last.includes('removed after you had read it'));
     assert.ok(!last.includes('You have NOT read'));
+    // Shortening is the model's view. The learner sees each result once, as it was.
+    const results = events.filter(event => event.type === 'tool/result');
+    assert.deepEqual(results.map(event => [event.tool_name, unseen(event.text, PARTS[results.indexOf(event)])]), PARTS.map(() => ['read', 0]));
     assert.ok(sent.every(item => !item.refused));
   } finally { await f.close(); }
 });

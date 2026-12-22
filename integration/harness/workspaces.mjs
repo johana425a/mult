@@ -1256,6 +1256,8 @@ export async function createWorkspaceAdapter(ctx, options) {
     if (event.type === 'assistant/attempt') return { ...base, turn: data.turn, step: data.step,
       stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     if (event.type === 'tool/call') return { ...base, tool_name: data.name, call_id: data.callId, call_seq: event.seq, arguments: jsonArgs(data.arguments) };
+    // A result shortened for the model is not a new one: the first event has all of it.
+    if (event.type === 'tool/result' && event.surfaceOp?.op === 'replace') return null;
     if (event.type === 'tool/result') {
       const call = toolCallFor(session, data.message.toolCallId, event);
       // An abort reason may be a structured SDK object. Do not project its
@@ -1286,7 +1288,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     }
     if (event.type === 'workspace/changes') return { ...base, turn: data.turn };
     if (event.type === 'todo/write') return { ...base, todos: data.items ?? data.todos ?? data };
-    if (['turn/start', 'step/start', 'step/end', 'working-directory/change'].includes(event.type)) return base;
+    if (['turn/start', 'step/start', 'step/end', 'working-directory/change', 'compaction/start', 'compaction/end'].includes(event.type)) return base;
     return null;
   }
   ctx.effect(() => async () => {
