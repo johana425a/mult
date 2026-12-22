@@ -33,6 +33,7 @@ import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { isKnownServiceMessage, serviceMessage } from '@/lib/service-message'
 import { classroomForm, languageSettingsPatch, narrationSettingsPatch, type ClassroomSettings, type ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
+import InlineMarkdown from '@/components/common/InlineMarkdown'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge'
 import type { LLMSelection } from '@/features/chat/model/protocol'
@@ -1321,7 +1322,7 @@ export function EducationStudio() {
                 <details key={item.id} className={`${panelClass} p-4`}>
                   <summary className="flex cursor-pointer list-none items-start gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-sm font-medium">{item.question}</p>
+                      <p className="line-clamp-2 text-sm font-medium"><InlineMarkdown content={item.question} /></p>
                       <p className="mt-1 text-xs text-[var(--muted-foreground)]">
                         {item.lesson_title} · {date(item.created_at)}
                       </p>
@@ -1340,7 +1341,7 @@ export function EducationStudio() {
                         <h3 className="mb-1 text-xs font-semibold text-[var(--muted-foreground)]">
                           {standaloneCopy("Teacher feedback")}
                         </h3>
-                        <p className="whitespace-pre-wrap break-words">{item.feedback}</p>
+                        <p className="whitespace-pre-wrap break-words"><InlineMarkdown content={item.feedback} /></p>
                       </div>
                     )}
                     {item.error && (

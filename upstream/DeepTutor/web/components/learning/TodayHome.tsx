@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
 import { BookOpenCheck, Loader2, PlugZap, Repeat2, Route, TriangleAlert } from 'lucide-react'
+import InlineMarkdown from '@/components/common/InlineMarkdown'
 import { LEARNING_HUB } from '@/lib/learning-routes'
 import { startMasteryReview, startMasteryStudy } from '@/lib/mastery-review-start'
 import { formatRelativeTime } from '@/lib/relative-time'
@@ -245,7 +246,7 @@ export function TodayHome() {
             >
               <TriangleAlert size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-sm">{item.question}</p>
+                <p className="line-clamp-2 text-sm"><InlineMarkdown content={item.question} /></p>
                 <p className="mt-1 text-xs text-[var(--muted-foreground)]">
                   {[
                     item.result === 'partial' ? t('Partly right') : t('Wrong'),

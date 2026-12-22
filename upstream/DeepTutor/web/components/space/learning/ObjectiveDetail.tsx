@@ -3,6 +3,7 @@
 import { Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import InlineMarkdown from "@/components/common/InlineMarkdown";
 import type { ObjectiveReport } from "@/lib/learning-api";
 
 import { formatAbsolute, formatRelative, type Translate } from "./format";
@@ -56,7 +57,7 @@ export function ObjectiveDetail({
 
       {qualitative && report.explanation && (
         <Row label={t("Your explanation")}>
-          <span className="italic">{report.explanation}</span>
+          <InlineMarkdown className="italic" content={report.explanation} />
         </Row>
       )}
 

@@ -1,5 +1,6 @@
 "use client";
 
+import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { calmActionError } from "@/lib/learner-copy";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -230,12 +231,14 @@ export function PracticeImport({
           <ol className="divide-y divide-border rounded-lg border border-border px-3">
             {preview.samples.map((question, index) => (
               <li key={index} className="py-3 text-sm">
-                <p className="line-clamp-2">{question.question}</p>
+                <p className="line-clamp-2"><InlineMarkdown content={question.question} /></p>
                 <p className="mt-1 truncate text-xs text-muted-foreground">
                   {t("Correct answer")}:{" "}
-                  {question.question_type === "true_false"
-                    ? t(question.correct_answer === "T" ? "True" : "False")
-                    : question.correct_answer}
+                  {question.question_type === "true_false" ? (
+                    t(question.correct_answer === "T" ? "True" : "False")
+                  ) : (
+                    <InlineMarkdown content={question.correct_answer} />
+                  )}
                   {question.tags.length ? ` · ${question.tags.join(" / ")}` : ""}
                 </p>
               </li>

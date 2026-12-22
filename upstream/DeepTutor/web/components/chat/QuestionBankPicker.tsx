@@ -10,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import InlineMarkdown from "@/components/common/InlineMarkdown";
 import PickerShell from "@/components/common/PickerShell";
 import PickerHeader from "@/components/common/PickerHeader";
 import { DIFFICULTY_LABEL_KEYS, QUIZ_TYPE_LABEL_KEYS } from "@/lib/quiz-types";
@@ -353,7 +354,7 @@ export default function QuestionBankPicker({
                           )}
                         </div>
                         <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-[var(--foreground)]">
-                          {entry.question}
+                          <InlineMarkdown content={entry.question} />
                         </p>
                         {provenanceLabel(entry) && (
                           <div className="mt-1 truncate text-[11px] text-[var(--muted-foreground)]/85">

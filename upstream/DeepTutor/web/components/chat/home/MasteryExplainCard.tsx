@@ -505,26 +505,28 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         <div className="mb-2 flex flex-col gap-1">
           {effectiveOptions.map((option, index) => {
             const letter = "ABCD"[index] ?? String(index + 1);
-            const body = option.replace(/^[A-D][.)]\s*/, "");
+            const body = option.replace(/^[A-D][.)、．）]\s*/, "");
             return (
               <button
                 key={option}
                 type="button"
                 disabled={microLocked || done}
-                aria-label={letter}
                 onClick={() => setText(letter)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.repeat || text !== letter) return;
                   event.preventDefault();
                   handleSubmit();
                 }}
-                className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
+                className={`flex gap-1.5 rounded-md border px-2.5 py-1 text-left text-[13px] ${
                   text.trim() === letter
                     ? "border-[var(--primary)] bg-[var(--accent)]"
                     : "border-[var(--border)] hover:bg-[var(--accent)]"
                 } disabled:opacity-40`}
               >
-                {letter}. {body}
+                <span className="shrink-0">{letter}.</span>
+                <span className="min-w-0 flex-1">
+                  <InlineMarkdown content={body} />
+                </span>
               </button>
             );
           })}
@@ -563,7 +565,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
               : "text-[var(--muted-foreground)]")
           }
         >
-          {status}
+          <InlineMarkdown content={status} />
         </span>
         {done && progress && !submitted && !replaced ? (
           <button

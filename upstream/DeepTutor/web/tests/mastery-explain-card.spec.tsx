@@ -8,7 +8,7 @@ vi.mock("@/components/common/MarkdownRenderer", () => ({
   default: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("@/components/common/InlineMarkdown", () => ({
-  default: ({ content }: { content: string }) => <span>{content}</span>,
+  default: ({ content }: { content: string }) => <span data-drawn="true">{content}</span>,
 }));
 
 import MasteryExplainCard from "../components/chat/home/MasteryExplainCard";
@@ -128,7 +128,7 @@ describe("MasteryExplainCard structured feedback", () => {
     render(
       <MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "B" }));
+    fireEvent.click(screen.getByRole("button", { name: /^B\./ }));
     fireEvent.click(screen.getByText("Submit"));
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
   });
@@ -146,10 +146,27 @@ describe("MasteryExplainCard structured feedback", () => {
     unmount();
 
     render(<MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />);
-    const option = screen.getByRole("button", { name: "B" });
+    const option = screen.getByRole("button", { name: /^B\./ });
     fireEvent.click(option);
     fireEvent.keyDown(option, { key: "Enter" });
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
+  });
+
+  it("draws its choices, which may be formulas", () => {
+    render(
+      <MasteryExplainCard
+        prompt="Pick one"
+        focus={[]}
+        options={["A. $K_m=[S]$", "B、$V_{\\max}$ 不变", "plain"]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const choices = screen.getAllByRole("button", { name: /^[A-D]\./ });
+    expect(choices.map((choice) => choice.querySelector("[data-drawn]")?.textContent)).toEqual([
+      "$K_m=[S]$",
+      "$V_{\\max}$ 不变",
+      "plain",
+    ]);
   });
 
   describe("micro drill", () => {
@@ -189,7 +206,7 @@ describe("MasteryExplainCard structured feedback", () => {
     it("says once what to do, and nothing more after a choice", () => {
       drill([open]);
       expect(screen.getAllByText(/Choose/)).toHaveLength(1);
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       expect(screen.queryByText(/Choose/)).toBeNull();
       expect(screen.getByText(/^Selected/)).toBeTruthy();
     });
@@ -201,7 +218,7 @@ describe("MasteryExplainCard structured feedback", () => {
         covered: 1,
         total: 6,
       });
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       fireEvent.click(screen.getByText("Submit"));
       const next = await screen.findByText("Next error point");
       const call = fetchMock.mock.calls.find((entry) =>
@@ -219,7 +236,7 @@ describe("MasteryExplainCard structured feedback", () => {
 
     it("keeps an answer that the server refused", async () => {
       drill([open], { success: false });
-      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByRole("button", { name: /^A\./ }));
       fireEvent.click(screen.getByText("Submit"));
       expect(await screen.findByText("Not sent")).toBeTruthy();
       expect(screen.getByText("Submit")).toBeTruthy();
