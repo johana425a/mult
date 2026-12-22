@@ -344,7 +344,6 @@
   "Workspace location:": "Workspace location:",
   " · last task used full computer access": " · last task used full computer access",
   "Open a local folder to start working there.": "Open a local folder to start working there.",
-  "Select New agent session to start working in this folder.": "Select New agent session to start working in this folder.",
   "Ask the agent to read materials, search files, edit content or run commands. Terminal commands are shown for your approval before execution.": "Ask the agent to read materials, search files, edit content or run commands. Terminal commands are shown for your approval before execution.",
   "Waiting for you to confirm the operation below.": "Waiting for you to confirm the operation below.",
   "Working; files and tool results will appear as they become available.": "Working; files and tool results will appear as they become available.",

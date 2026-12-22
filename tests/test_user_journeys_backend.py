@@ -544,6 +544,7 @@ class SettleTests(JourneyCase):
         gate = asyncio.Event()
         self.cap.script(hang("一半", gate=gate))
         turn = await self.app.send("你好")
+        await self.streamed(turn["id"], "一半")
         with self.assertRaisesRegex(AssertionError, r"did not finish within 0\.2 s(.|\n)* _run_turn(.|\n)* > .* step"):
             await self.app.settle(turn["id"], timeout=0.2)
         gate.set()

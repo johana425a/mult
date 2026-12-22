@@ -16,9 +16,9 @@ export interface WorkspaceListItem {
   migrated_workspace_id?: string | null
 }
 
-/** Unsent drafts belong to one session of one workspace. */
+/** Unsent text belongs to one session, or to a workspace that has none yet. */
 export function workspaceDraftKey(workspaceId: string, sessionId: string | null | undefined): string | null {
-  return sessionId ? JSON.stringify([workspaceId, sessionId]) : null
+  return workspaceId ? JSON.stringify([workspaceId, sessionId ?? null]) : null
 }
 
 /** A workspace stays selectable while archived only as read-only history of a moved folder. */

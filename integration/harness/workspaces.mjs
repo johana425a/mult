@@ -1257,6 +1257,11 @@ export async function createWorkspaceAdapter(ctx, options) {
     const run = modelStates[sessionId]?.runs?.findLast(item => item.start_seq <= event.seq);
     return textContent(run?.has_runtime_context && content?.length > 1 ? content.slice(1) : content);
   }
+  function firstRequest(agent) {
+    const event = agent.session.snapshotEvents().find(item => item.type === 'user/message' && (item.data.source?.kind ?? 'user') === 'user');
+    const letters = event ? [...userText(agent.id, event).replace(/\s+/g, ' ').trim()] : [];
+    return letters.length > 60 ? letters.slice(0, 60).join('') + '…' : letters.join('');
+  }
   function normalizeEvent(event, session, sessionId, summary) {
     const run = modelStates[sessionId]?.runs?.findLast(run => run.start_seq <= event.seq);
     const snapshot = run?.resolved_model;
@@ -1420,9 +1425,15 @@ export async function createWorkspaceAdapter(ctx, options) {
     },
     async listSessions(workspaceId) {
       const workspace = registry().get(workspaceId); if (!workspace) throw new Error('workspace_unknown');
-      const result = [];
-      for (const id of workspace.sessionIds.filter(id => id.startsWith('workspace-'))) result.push(sessionWire(await obtain(id), workspace));
-      return { sessions: result };
+      // Chats, lessons and other tasks run in sessions of this workspace too.
+      // Their own pages show them; here is only what the assistant page began.
+      const own = workspace.sessionIds.filter(id => id.startsWith('workspace-') && !modelStates[id]?.task_context);
+      const sessions = [];
+      for (const id of own) {
+        const agent = await obtain(id);
+        sessions.push({ ...sessionWire(agent, workspace), title: firstRequest(agent) });
+      }
+      return { sessions };
     },
     jobs(filters) { return workspaceJobs.list(filters); },
     cancelJob(handle, sessionId) { return workspaceJobs.cancel(handle, sessionId); },
