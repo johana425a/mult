@@ -3,13 +3,14 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { mkdir, readFile, writeFile, rename, stat, cp, realpath, readdir } from 'node:fs/promises';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { writeStateFile } from './state_files.mjs';
 import { spawn } from 'node:child_process';
 import { executionError } from './execution_errors.mjs';
 import { configurationTransaction } from './configuration_transaction.mjs';
 import { extensionSourceCheck, FULL_ACCESS_ONLY } from './permission_policy.mjs';
 
 const json = async (path,fallback) => {try{return JSON.parse(await readFile(path,'utf8'));}catch(error){if(error.code==='ENOENT')return fallback;throw error;}};
-const atomic = async(path,value) => {await mkdir(dirname(path),{recursive:true});const tmp=path+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify(value,null,2),'utf8');await rename(tmp,path);};
+const atomic = async(path,value) => {await mkdir(dirname(path),{recursive:true});await writeStateFile(path,JSON.stringify(value,null,2));};
 const within = (root,path) => {const rel=relative(root,path);return rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..\\')&&!rel.startsWith('../'));};
 export async function installExtensionTools(ctx,options) {
   const root=options.extensionsRoot || join(import.meta.dirname,'../../extensions'), config=join(options.profile,'mcp-servers.json');

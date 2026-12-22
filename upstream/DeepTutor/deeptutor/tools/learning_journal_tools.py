@@ -13,6 +13,23 @@ class _PromptHintsMixin:
         return load_prompt_hints(self.name, language=language)
 
 
+def _other_records() -> str:
+    """Name the learner's other records, so an empty journal is not read as no progress."""
+    from deeptutor.agents._shared.tool_composition import (
+        user_has_mastery_topics,
+        user_has_question_bank,
+    )
+
+    found = []
+    if user_has_mastery_topics():
+        found.append("Mastery Path topics exist: read progress with mastery_topics or mastery_status.")
+    if user_has_question_bank():
+        found.append("Answered questions exist: read them with question_bank.")
+    if not found:
+        return ""  # the probes also answer no when a store cannot be opened
+    return "\n[This journal is not the learner's whole record] " + " ".join(found) + "\n"
+
+
 class LearningStatusTool(_PromptHintsMixin, BaseTool):
     """Read the learner's mission / last-session handoff / recent records."""
 
@@ -21,10 +38,10 @@ class LearningStatusTool(_PromptHintsMixin, BaseTool):
             name="learning_status",
             description=(
                 "Read the soft learning journal: mission (topic + why + level), "
-                "last-session handoff, and recent learning records. The mission "
-                "and handoff are already in your context when a journal exists "
-                "— call this for the record history, or when the user asks to "
-                "continue learning and nothing was carried over. Not a "
+                "last-session handoff, and recent learning records. ALWAYS call "
+                "this when the user asks about their learning state, history or "
+                "where they left off, even if a mission or handoff is already in "
+                "your context: that copy leaves the records out. Not a "
                 "substitute for Mastery Path progress (use mastery_status for "
                 "scored curriculum)."
             ),
@@ -41,6 +58,7 @@ class LearningStatusTool(_PromptHintsMixin, BaseTool):
                 content="Learning journal could not be read. Original data preserved.",
                 success=False,
             )
+        text += _other_records()
         return ToolResult(content=text, metadata={"char_count": len(text)})
 
 
