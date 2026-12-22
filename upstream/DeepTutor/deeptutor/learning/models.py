@@ -571,6 +571,8 @@ class LearningProgress(BaseModel):
     diagnostic_state: str = "done"
     diagnostic_correct: int = 0
     diagnostic_total: int = 0
+    #: The objectives it asked about, a question the learner skipped included.
+    diagnostic_asked: list[str] = Field(default_factory=list)
     #: A module must pass one lightweight chapter test before its summary.
     #: Old paths default true so they are not retroactively blocked.
     chapter_test_passed: bool = True

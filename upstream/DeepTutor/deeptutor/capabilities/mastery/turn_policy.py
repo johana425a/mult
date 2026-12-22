@@ -1,17 +1,24 @@
 """Resolve what a mastery turn may do, once, before its first model round.
 
-The capability, the native loop and the Harness bridge can each be the first to
-need it, so all three call :func:`prepare_turn_policy`; the first call wins.
+The capability, the native loops and the Harness bridge can each be the first to
+need it, so all of them call :func:`prepare_turn_policy`; the first call wins.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+import re
 
 from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, normalize_mode
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.models import LearningProgress
+
+
+#: The letter of an option, which makes "A, but I never learned this" an answer.
+_LABEL_RE = re.compile(
+    r"(?<![A-Za-z])(?:[A-H](?![A-Za-z'’])|[a-h](?=\W*[\u4e00-\u9fff]))|[\u4e00-\u9fff]\s*[a-h](?![A-Za-z])"
+)
 
 
 def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None:
@@ -52,16 +59,47 @@ def _request(context: UnifiedContext) -> str:
 
 
 def declined_question(progress: LearningProgress | None, message: str) -> str:
-    """The open extra question the learner drops by saying "enough", or ``""``.
+    """The open question the learner drops in words, or ``""``.
 
-    They asked for it on top of what the path needs. A question of the path
-    itself stays open, so that they find it again when they come back.
+    An extra one goes when they say "enough", because they asked for it on top
+    of what the path needs. One of the opening diagnosis goes when they do not
+    know, which is all it wanted to find out, or want the lesson first. Any
+    other question of the path stays open, so that they find it again when they
+    come back.
     """
-    from deeptutor.learning.requests import just_leaves
+    from deeptutor.learning.control_plane import in_diagnostic
+    from deeptutor.learning.requests import (
+        asks_for_lessons_first,
+        just_leaves,
+        just_passes,
+    )
 
-    if progress is None or progress.pending_question is None or not progress.extra_questions:
+    question = progress.pending_question if progress is not None else None
+    if question is None:
         return ""
-    return progress.pending_question.question_id if just_leaves(message) else ""
+    if progress.extra_questions:
+        declined = just_leaves(message)
+    else:
+        declined = (
+            in_diagnostic(progress)
+            and not _LABEL_RE.search(message)
+            and (just_passes(message) or asks_for_lessons_first(message))
+        )
+    return question.question_id if declined else ""
+
+
+def _skips_the_diagnosis(progress: LearningProgress, message: str, mode: str) -> bool:
+    """Whether the learner asks for the lessons while the path would still test them."""
+    from deeptutor.learning.control_plane import diagnostic_objective
+    from deeptutor.learning.requests import asks_for_explanation, asks_for_lessons_first
+
+    return (
+        mode == STUDY
+        and progress.pending_question is None
+        # Without an outline yet, "teach me biology" names the goal.
+        and bool(diagnostic_objective(progress))
+        and (asks_for_explanation(message) or asks_for_lessons_first(message))
+    )
 
 
 def _leaves_for_study(progress: LearningProgress, message: str, mode: str) -> bool:
@@ -148,7 +186,14 @@ async def prepare_turn_policy(context: UnifiedContext) -> None:
         # The turn runtime tells the open client once the turn ends, so the
         # buttons above the conversation follow.
         await change_mode(str(context.session_id or ""), path_id, STUDY, LearningStore())
-        metadata["mastery_session_mode"] = STUDY
+        metadata["mastery_session_mode"] = mode = STUDY
+    if _skips_the_diagnosis(progress, message, mode):
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        progress = await asyncio.to_thread(
+            LearningService(LearningStore()).end_diagnostic, path_id
+        )
     set_turn_policy(context, progress)
 
 

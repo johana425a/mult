@@ -939,9 +939,12 @@ async def set_session_context(path_id: str, session_id: str, body: SetSessionCon
             probe = progress.model_copy(deep=True)
             probe.pending_question = None
             probe.review_queue = []
-            next_kp = learning_policy.next_objective(probe)
+            next_kp = next_step(probe)
             target, _, _ = learning_policy.find_knowledge_point(progress, objective_id)
-            if (
+            if build_state(progress).state_id == "diagnostic":
+                # It goes through several objectives, and is about the goal.
+                objective_id = objective_name = ""
+            elif (
                 target is not None
                 and next_kp is not None
                 and target.id != next_kp.knowledge_point_id

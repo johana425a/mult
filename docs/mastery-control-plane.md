@@ -33,6 +33,7 @@ module_summary` を組み合わせてはいけません。
 
 | state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
+| `diagnostic` | 新しいコースの最初の最大三問。章を順に回り、違う項目を一問ずつ聞きます。講義の前なので、誤答しても補習はありません（ADR 0029 の 9） | 制御層（`diagnostic_objective`）+ `PendingQuestion` | `quiz` |
 | `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません | 復習キューに基づく制御層 | `quiz`、`ack_review` |
 | `study_explain` | 採点の前に、まだ習得していない概念・設計の内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
 | `study_quiz` | 選択問題を一問出します。期限の来た習得済みの概念・設計もここで復習します | 制御層 + `PendingQuestion` | `quiz` |
@@ -51,6 +52,8 @@ module_summary` を組み合わせてはいけません。
 
 | 遷移元 | イベント | 遷移先 | 条件 |
 | --- | --- | --- | --- |
+| `diagnostic` | 正答、誤答、または飛ばす | `diagnostic`、終わればコースの最初の項目の段階を導出 | 三問に達したか、聞く項目がなくなると終了 |
+| `diagnostic` | 学習者が「先に教えて」と書く | コースの最初の項目の段階を導出 | 回答の開始時に `turn_policy` が残りの診断を省く。`teach_first` のコースには診断がない |
 | `review_due` | quiz に正答 | 説明が必要な概念・設計は `study_restate`、ほかは `review_due` | 習得済みの判定は ADR 0029 |
 | `review_due` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
 | `study_explain` | explain を投稿 | `assess` | カードの投稿に成功した場合のみ。回答は次のメッセージで届きます |
