@@ -2176,7 +2176,8 @@
   "Sign in with the WeChat account this partner should speak as. The bot token is saved on the server.": "Sign in with the WeChat account this partner should speak as. The bot token is saved on the server.",
   "WeChat login QR code": "WeChat login QR code",
   "WeChat connected.": "WeChat connected.",
-  "This channel is not available on the server.": "This channel is not available on the server.",
+  "This version of DeepSteam cannot use this channel.": "This version of DeepSteam cannot use this channel.",
+  "Switch it off": "Switch it off",
   "Partner": "Partner",
   "Edited — your version becomes this partner's soul. The original template is untouched.": "Edited — your version becomes this partner's soul. The original template is untouched.",
   "Mastery-based tutoring with a hard gate": "Mastery-based tutoring with a hard gate",
@@ -3856,6 +3857,7 @@
   "Upload books in Reading before assigning them.": "Upload books in Reading before assigning them.",
   "Allow learner uploads": "Allow learner uploads",
   "Reading extensions": "Reading extensions",
+  "Reading quiz": "Reading quiz",
   "Video notes": "Video notes",
   "Add video note": "Add video note",
   "Copy notes": "Copy notes",
@@ -5868,5 +5870,8 @@
   "mastery.step.next_module": "Next module",
   "mastery.step.entry_check": "What you know already",
   "mastery.step.minutes": "{{minutes}} min",
-  "mastery.step.left": "{{left}} left"
+  "mastery.step.left": "{{left}} left",
+  "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.",
+  "Cancelled.": "Cancelled.",
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline."
 }

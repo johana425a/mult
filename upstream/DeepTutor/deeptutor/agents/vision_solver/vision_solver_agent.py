@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
+from deeptutor.utils.latex_text import loads_with_latex
 
 
 class VisionSolverAgent(BaseAgent):
@@ -165,10 +166,10 @@ class VisionSolverAgent(BaseAgent):
         if end >= 0 and end < len(json_str) - 1:
             json_str = json_str[: end + 1]
         try:
-            return json.loads(json_str)
+            return loads_with_latex(json_str)
         except json.JSONDecodeError:
             # Last resort: strip trailing commas, a common model slip.
-            return json.loads(re.sub(r",\s*([}\]])", r"\1", json_str))
+            return loads_with_latex(re.sub(r",\s*([}\]])", r"\1", json_str))
 
     @staticmethod
     def _format_commands(commands: list[dict[str, Any]]) -> str:

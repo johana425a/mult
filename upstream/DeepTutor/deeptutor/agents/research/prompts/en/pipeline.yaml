@@ -44,23 +44,26 @@ system:
 
 # --------------------- Notices (stream.progress) -----------------------
 notices:
+  report_without_sources: "No source that can be cited was found this time. The text below comes from what the model already knows and has not been checked; please verify it yourself."
+  report_part_missing: "This part could not be written. The rest of the report is unaffected; generate the report again if you need it."
+  report_part_cut: "This part was too long to finish. What was written is kept above."
   report_incomplete: "The report stopped before these parts could be written: {parts}. Retry to generate the full report."
-  protocol_retry: "The model violated the action-label protocol; retrying."
+  protocol_retry: "The model's reply had the wrong form; asking it to write the reply again."
   empty_tool_result: "Tool returned no result."
   start_retrieval: "Starting retrieval"
   tool_error: "{tool} failed: {error}"
   too_many_tool_calls: "Requested {requested} tool calls; capped at {limit}."
-  max_iterations_reached: "Reached the iteration ceiling for this block; forcing FINISH."
+  max_iterations_reached: "No lookups are left for this sub-topic; writing up what was found."
   partial_results: "{failed} of {total} research subtopics could not be completed; the report is based on the remaining evidence."
   rephrase_cap_reached: "ask_user limit reached ({max_rounds} rounds). Emit FINISH now with the best refined topic you can produce from prior answers."
   rephrase_only_ask_user: "Inside rephrase you may only call `ask_user`; `{tool}` is ignored."
   append_rejected_empty: "APPEND rejected: provide a title on the first line after the label."
   append_rejected_full: "APPEND rejected: the topic queue is at capacity. Continue researching the current block and emit FINISH when done."
-  append_rejected_full_progress: "Queue is full; rejected append: {title}"
+  append_rejected_full_progress: "There are enough sub-topics; not added: {title}"
   append_rejected_duplicate: "APPEND rejected: too similar to existing block {existing_id} ({existing_title!r})."
-  append_rejected_dup_progress: "APPEND rejected: {title} is too similar to existing block {existing}"
+  append_rejected_dup_progress: "Too close to an existing sub-topic; not added: {title}"
   append_accepted: "Appended block {new_block_id}: {title}"
-  append_accepted_progress: "Sub-topic queued: {title} (new block {new_block_id})"
+  append_accepted_progress: "Sub-topic added: {title}"
 
 # ------------------------ Protocol repair copy -------------------------
 protocol:

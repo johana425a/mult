@@ -133,6 +133,32 @@ class OpenAICompatibleEmbeddingAdapter(BaseEmbeddingAdapter):
             first = c[0]
             # list of {"embedding":[...]}
             if isinstance(first, dict) and "embedding" in first:
+                if any(isinstance(item, dict) and "index" in item for item in c):
+                    # An explicit provider index identifies the input, not the
+                    # position of this row in the response array. Do not let a
+                    # partial/duplicate mapping silently attach vectors to the
+                    # wrong documents. Index-free proxy schemas retain their
+                    # historical positional behavior.
+                    indices = [item.get("index") if isinstance(item, dict) else None for item in c]
+                    # Google's OpenAI-compatible endpoint can drop the zero
+                    # index from one row of an otherwise indexed batch.
+                    omitted = [
+                        position
+                        for position, item in enumerate(c)
+                        if isinstance(item, dict) and "index" not in item
+                    ]
+                    if len(omitted) == 1:
+                        indices[omitted[0]] = 0
+                    if any(type(index) is not int for index in indices) or set(indices) != set(
+                        range(len(c))
+                    ):
+                        raise ValueError(
+                            "Embedding response indices must identify each input exactly once."
+                        )
+                    return [
+                        item.get("embedding") or []
+                        for _, item in sorted(zip(indices, c), key=lambda pair: pair[0])
+                    ]
                 return [item.get("embedding") or [] for item in c if isinstance(item, dict)]
             # list of vectors [[...], ...]
             if isinstance(first, list):

@@ -139,6 +139,10 @@ _INLINE_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 _MATH_SPAN_RE = re.compile(
     r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$"
 )
+# One left-to-right pass, so a span is never masked inside another (a `$` in code is not math).
+_PROTECTED_SPAN_RE = re.compile(
+    "|".join(p.pattern for p in (_FENCED_CODE_BLOCK_RE, _INLINE_CODE_SPAN_RE, _MATH_SPAN_RE))
+)
 
 
 def _is_escaped(text: str, index: int) -> bool:
@@ -261,15 +265,16 @@ def _repair_chinese_emphasis_for_persistence(content: str, language: str) -> str
     """
     if not content or not str(language or "").lower().startswith("zh"):
         return content
+    # NUL delimits the placeholders below; text that already has one is left as is.
+    if "\x00" in content:
+        return content
     protected: list[str] = []
 
     def mask(match: re.Match[str]) -> str:
         protected.append(match.group(0))
         return f"\x00CJK_PROTECTED_{len(protected) - 1}\x00"
 
-    masked = _FENCED_CODE_BLOCK_RE.sub(mask, content)
-    masked = _MATH_SPAN_RE.sub(mask, masked)
-    masked = _INLINE_CODE_SPAN_RE.sub(mask, masked)
+    masked = _PROTECTED_SPAN_RE.sub(mask, content)
     repaired = "\n".join(_repair_chinese_emphasis_line(line) for line in masked.split("\n"))
     return re.sub(
         r"\x00CJK_PROTECTED_(\d+)\x00",
@@ -333,6 +338,13 @@ _TITLE_PREFIXES: tuple[str, ...] = (
     "对话标题:",
 )
 _TITLE_TRAILING_PUNCT = ".\u3002!\uff01?\uff1f,\uff0c;\uff1b\u3001 \t"
+# A heading or list marker needs a space after it, so "#1 Study Tips" and
+# "-ing Suffix Rules" keep theirs.
+_TITLE_LINE_MARKER = re.compile(r"^(?:#{1,6}|[-*+])\s+")
+# Emphasis is stripped only when one run wraps the whole title and the marker
+# does not appear inside it, so "*args and **kwargs" and "Using __slots__" stay
+# intact.
+_TITLE_EMPHASIS = re.compile(r"(?:(\*{1,3})([^*]+)\1|(_{1,3})([^_]+)\3)")
 _INTERRUPTED_TURN_ERROR = "Turn interrupted by server restart. Please retry your message."
 
 #: Openings that mean the title model reported a failure instead of writing one.
@@ -395,10 +407,14 @@ def _sanitize_session_title(raw: str) -> str:
     # leftover wrappers.
     for _ in range(8):
         prev = text
-        text = text.lstrip("*_#- \t").rstrip("*_ \t")
+        text = _TITLE_LINE_MARKER.sub("", text)
+        wrapped = _TITLE_EMPHASIS.fullmatch(text)
+        if wrapped:
+            text = (wrapped.group(2) or wrapped.group(4)).strip()
         for prefix in _TITLE_PREFIXES:
-            if text.startswith(prefix):
-                text = text[len(prefix) :].strip()
+            labelled = re.match(rf"([*_]{{0,3}}){re.escape(prefix)}\1", text)
+            if labelled:
+                text = text[labelled.end() :].strip()
                 break
         for opener, closer in _TITLE_QUOTE_PAIRS:
             if len(text) >= 2 and text.startswith(opener) and text.endswith(closer):
@@ -842,6 +858,50 @@ def _reading_references(value: Any) -> list[dict[str, Any]]:
     from deeptutor.reading.references import normalize_reading_references
 
     return normalize_reading_references(value)
+
+
+# One reading unit's own cap, for all attached units together: up to 24 units
+# of 60k chars each would otherwise be inlined into a single message.
+READING_SECTIONS_MAX_CHARS = 60_000
+
+
+def _reading_sections_context(references: list[dict[str, Any]]) -> str:
+    """Text of the reading units attached to a turn, for capabilities that
+    cannot call ``read_source`` (chat reaches them through the source
+    inventory).
+
+    Units are kept in order until ``READING_SECTIONS_MAX_CHARS`` is used up; the
+    unit that crosses it is cut with a marker, and the ones after it are named
+    but left out."""
+
+    if not references:
+        return ""
+    from deeptutor.reading.references import resolve_reading_sources
+
+    sections: list[str] = []
+    omitted: list[str] = []
+    remaining = READING_SECTIONS_MAX_CHARS
+    for source in resolve_reading_sources(references):
+        text = source.full_text.strip()
+        if not text:
+            continue
+        if remaining <= 0:
+            omitted.append(source.name)
+            continue
+        if len(text) > remaining:
+            text = (
+                text[:remaining].rstrip()
+                + f"\n… [{source.name}: truncated, {remaining:,} of {len(text):,}"
+                " characters shown]"
+            )
+        remaining -= len(text)
+        sections.append(text)
+    if omitted:
+        sections.append(
+            f"[{len(omitted)} more attached reading section(s) left out, over the "
+            f"{READING_SECTIONS_MAX_CHARS:,}-character limit: " + "; ".join(omitted) + "]"
+        )
+    return "\n\n---\n\n".join(sections)
 
 
 def _llm_selection_dict(value: Any) -> dict[str, str] | None:

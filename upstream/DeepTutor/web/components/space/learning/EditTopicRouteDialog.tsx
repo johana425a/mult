@@ -1,7 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
-import { useMemo, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
 
@@ -13,7 +13,6 @@ import {
   updateMasteryTopicMap,
 } from "@/lib/learning-api";
 
-import type { Translate } from "./format";
 import { RouteDraftEditor } from "./RouteDraftEditor";
 import { isRouteDraftValid } from "./route-draft";
 
@@ -50,8 +49,9 @@ export function EditTopicRouteDialog({
   returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const original = useMemo(() => topicDraft(topic), [topic]);
-  const [draft, setDraft] = useState(original);
+  const [draft, setDraft] = useState(() => topicDraft(topic));
+  // The tutor may change the same outline while this window is open.
+  const [openingRevision] = useState(topic.path_revision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useModalDialog(onClose, busy, returnFocusRef);
@@ -61,9 +61,21 @@ export function EditTopicRouteDialog({
     setBusy(true);
     setError(null);
     try {
-      onSaved(await updateMasteryTopicMap(topic.path_id, draft.modules));
+      onSaved(
+        await updateMasteryTopicMap(
+          topic.path_id,
+          draft.modules,
+          openingRevision,
+        ),
+      );
     } catch (reason) {
-      setError(calmActionError(reason, "save"));
+      setError(
+        reason instanceof Error && reason.message.includes("(409)")
+          ? t(
+              "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.",
+            )
+          : calmActionError(reason, "save"),
+      );
     } finally {
       setBusy(false);
     }

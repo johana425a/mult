@@ -43,6 +43,7 @@ from .._turn_runtime_shared import (
     _reading_material_id,
     _reading_material_revision,
     _reading_references,
+    _reading_sections_context,
     _reading_viewport,
     _reading_viewport_image_attachments,
     _reading_workspace_id,
@@ -291,7 +292,9 @@ async def _read_attachments(
         for record in records
         if embedded_image_source(record["id"]) not in read_again
     ]
-    texts, records = extract_documents_from_records(records)
+    # A large PDF takes seconds, so it is read in a worker thread: every other
+    # conversation shares this event loop.
+    texts, records = await asyncio.to_thread(extract_documents_from_records, records)
     await _host_attachments(store, session_id, records)
     return texts, records
 
@@ -1226,6 +1229,12 @@ class TurnExecutor:
                     context_parts.append("[Attached Documents]\n" + "\n\n".join(document_texts))
                 if book_context:
                     context_parts.append(f"[Book Context]\n{book_context}")
+                if reading_references:
+                    reading_context = await asyncio.to_thread(
+                        _reading_sections_context, reading_references
+                    )
+                    if reading_context:
+                        context_parts.append(f"[Reading Sections]\n{reading_context}")
                 if notebook_context:
                     context_parts.append(f"[Notebook Context]\n{notebook_context}")
                 if history_context:

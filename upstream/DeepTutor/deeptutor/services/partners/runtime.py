@@ -486,7 +486,9 @@ class PartnerRunner:
             if shared_workspace:
                 content_stack.enter_context(partner_content_context(self.partner_id, self.config))
             options = options or PartnerTurnOptions()
-            context = self._build_context(msg, store=store, options=options)
+            # Reading a file takes seconds; every other conversation shares this loop.
+            media = await asyncio.to_thread(self._attachments_from_media, msg.media)
+            context = self._build_context(msg, store=store, options=options, media=media)
             turn_id = str(context.metadata.get("turn_id") or "")
             send_progress = self._channel_delivery_flag(msg.channel, "send_progress", default=True)
             send_tool_hints = self._channel_delivery_flag(
@@ -685,6 +687,7 @@ class PartnerRunner:
         *,
         store: PartnerSessionStore,
         options: PartnerTurnOptions | None = None,
+        media: tuple[list[Attachment], list[dict]] | None = None,
     ) -> UnifiedContext:
         options = options or PartnerTurnOptions()
         session_key = msg.session_key
@@ -694,7 +697,9 @@ class PartnerRunner:
             if options.conversation_history is not None
             else store.conversation_history(session_key)
         )
-        attachments, attachment_records = self._attachments_from_media(msg.media)
+        if media is None:
+            media = self._attachments_from_media(msg.media)
+        attachments, attachment_records = media
         source_manifest, source_index = self._source_manifest_from_records(
             session_key,
             store=store,
@@ -959,6 +964,18 @@ class PartnerRunner:
                     continue
                 size = path.stat().st_size
                 if size > _MAX_MEDIA_BYTES:
+                    records.append(
+                        {
+                            "id": self._attachment_id_for_path(path),
+                            "type": "file",
+                            "filename": path.name,
+                            "path": str(path),
+                            "size": size,
+                            "extraction_error": (
+                                f"larger than the {_MAX_MEDIA_BYTES // (1024 * 1024)} MB limit for a partner"
+                            ),
+                        }
+                    )
                     continue
                 data = path.read_bytes()
                 attachment_id = self._attachment_id_for_path(path)
@@ -1018,6 +1035,7 @@ class PartnerRunner:
 
             for record in updated_records:
                 cleaned = {k: v for k, v in record.items() if k != "base64"}
+                self._read_scanned_pdf(cleaned)
                 records.append(cleaned)
                 if str(cleaned.get("extracted_text", "") or "").strip():
                     attachments.append(
@@ -1031,6 +1049,26 @@ class PartnerRunner:
                     )
 
         return attachments, records
+
+    @staticmethod
+    def _read_scanned_pdf(record: dict[str, Any]) -> None:
+        """Give a PDF without a text layer the document reader chat uses, which has OCR."""
+        if str(record.get("type") or "") != "pdf" or str(record.get("extracted_text") or "").strip():
+            return
+        from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
+        from deeptutor.services.parsing import get_parse_service
+
+        try:
+            parsed = get_parse_service().parse(str(record["path"]), pictures=False)
+        except Exception as exc:
+            logger.info("Partner PDF could not be read: %s", type(exc).__name__)
+            record["extraction_error"] = str(exc) or str(record.get("extraction_error") or "")
+            return
+        text = str(parsed.markdown or "").strip()
+        if text:
+            text = text[: get_chat_attachment_limits().max_chars_per_doc]
+            record.update(extracted_text=text, extracted_chars=len(text))
+            record.pop("extraction_error", None)
 
     def _source_manifest_from_records(
         self,
@@ -1090,16 +1128,21 @@ class PartnerRunner:
             return
         text = str(record.get("extracted_text", "") or "")
         attachment_id = str(record.get("id", "") or "").strip()
-        if not text.strip() or not attachment_id:
+        if not attachment_id:
             return
+        from deeptutor.services.session.source_inventory import unreadable_note
+
+        # A file without text still gets a row that says why, as in chat.
+        # Dropping it left the partner answering about a file it never saw.
         inv.add(
             source_entry_cls(
                 sid=f"at-{attachment_id}",
                 kind="attachment",
                 name=str(record.get("filename") or "Untitled file"),
-                full_text=text,
+                full_text=text if text.strip() else "",
                 fresh=fresh,
                 first_seen_turn=first_seen_turn,
+                availability_note="" if text.strip() else unreadable_note(record),
             )
         )
 

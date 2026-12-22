@@ -24,8 +24,9 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         from integration import harness_turn as turn
 
         fixture = replay.RoutedToolTests()
+        # Its own cleanup needs an event loop it never gets, so its patches would stay.
+        fixture.enterContext = self.enterContext
         fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
         fixture.runtime.store.get_turn.return_value = {"status": "running"}
         fixture.runtime._validate_mastery_session_topic = AsyncMock()
         fixture.runtime._acquire_mastery_path_lease = AsyncMock()

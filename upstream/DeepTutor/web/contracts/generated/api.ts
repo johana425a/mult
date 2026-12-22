@@ -12728,6 +12728,8 @@ export interface components {
     };
     /** EditTopicMapRequest */
     readonly EditTopicMapRequest: {
+      /** Expected Revision */
+      readonly expected_revision?: number | null;
       /** Modules */
       readonly modules: readonly components["schemas"]["ModuleInput"][];
     };

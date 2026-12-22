@@ -32,7 +32,7 @@ deep research distinct — are preserved.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, replace
 import html
 import logging
@@ -60,6 +60,7 @@ from deeptutor.agents.research.data_structures import (
 )
 from deeptutor.agents.research.utils.citation_manager import CitationManager
 from deeptutor.core.context import Attachment, UnifiedContext
+from deeptutor.core.reasoning_efforts import normalize_reasoning_effort
 from deeptutor.core.trace import (
     build_trace_metadata,
     derive_trace_metadata,
@@ -81,6 +82,7 @@ from deeptutor.runtime.agentic import (
     run_agentic_loop,
     run_labeled_step,
 )
+from deeptutor.runtime.agentic.labels import LABEL_UNKNOWN
 from deeptutor.runtime.agentic.messages import assistant_message
 from deeptutor.runtime.agentic.tool_dispatch import (
     MAX_PARALLEL_TOOL_CALLS,
@@ -95,6 +97,7 @@ from deeptutor.services.llm import (
     get_llm_config,
     prepare_multimodal_messages,
 )
+from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT, THINKING_OFF_EFFORTS
 from deeptutor.services.llm.structured_retry import payload_with_reasoning_retry
 from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
@@ -236,10 +239,16 @@ CITABLE_TOOLS: frozenset[str] = frozenset(
         "rag",
         "web_search",
         "paper_search",
+        "preprint",
+        "research_audit",
+        "research_lit",
         "exec",
         *RESEARCH_OBSIDIAN_READ_TOOLS,
     }
 )
+#: Tools that return the original text of a paper or a repository. It gets a
+#: citation number like any other source, and the model reads it whole.
+PRIMARY_TEXT_TOOLS: frozenset[str] = frozenset({"preprint", "research_audit", "research_lit"})
 
 
 def _is_citable_tool(name: str) -> bool:
@@ -313,6 +322,17 @@ class IncompleteReportError(RuntimeError):
 # ---------------------------------------------------------------------------
 # ResearchPipeline
 # ---------------------------------------------------------------------------
+
+
+class ReportPartError(RuntimeError):
+    """The model answered, but one part of the report never became usable.
+
+    ``body`` is what it did write when the output limit cut it off.
+    """
+
+    def __init__(self, message: str, *, body: str = "") -> None:
+        super().__init__(message)
+        self.body = body
 
 
 def _outline_payload_is_usable(payload: Any) -> bool:
@@ -420,10 +440,17 @@ class ResearchPipeline:
             if isinstance(planning.get("rephrase"), dict)
             else True
         )
+        # DeepSteam: the report and learning-path modes state their number as
+        # ``auto_max_subtopics``. It was never read, so a quick report planned
+        # five sub-topics for a queue of two and failed as soon as the learner
+        # confirmed the outline, and a number chosen by hand had no effect.
+        decompose = planning.get("decompose")
         self.initial_subtopics = _read_int(
-            planning.get("decompose"),
+            decompose,
             key="initial_subtopics",
-            default=DEFAULT_INITIAL_SUBTOPICS,
+            default=_read_int(
+                decompose, key="auto_max_subtopics", default=DEFAULT_INITIAL_SUBTOPICS
+            ),
         )
 
         self.block_max_iterations = _read_int(
@@ -524,6 +551,9 @@ class ResearchPipeline:
     # ------------------------------------------------------------------
     # Public entry points
     # ------------------------------------------------------------------
+    #: Numbered titles of the report parts that carry a note instead of text.
+    _unwritten_parts: Sequence[str] = ()
+
     async def run(
         self,
         *,
@@ -635,7 +665,9 @@ class ResearchPipeline:
         refined_topic = topic.strip()
         queue = DynamicTopicQueue(
             f"research_{context.session_id or 'adhoc'}",
-            max_length=self.queue_max_length,
+            # The learner may have added sub-topics to the outline. The limit is
+            # there for what the model appends, not for what was asked for.
+            max_length=max(self.queue_max_length, len(confirmed_outline)),
         )
         research_cache = (
             Path(context.runtime.workspace.output_dir) / "research"
@@ -712,7 +744,8 @@ class ResearchPipeline:
                 "topic": refined_topic,
                 "block_count": len(researched),
                 "citation_count": len(citations.get_all_citations()),
-                "partial": bool(incomplete),
+                "partial": bool(incomplete) or bool(self._unwritten_parts),
+                "unwritten_parts": list(self._unwritten_parts),
                 "failed_block_count": len(incomplete),
                 "failed_block_titles": failed_block_titles,
             },
@@ -721,42 +754,36 @@ class ResearchPipeline:
         return result_payload
 
     async def _emit_visible_failure(self, stream: StreamBus, exc: BaseException) -> None:
-        """Surface a runtime exception as a labelled error trace card so the
-        user sees what went wrong instead of an empty assistant message."""
+        """Say which parts of a report are missing.
+
+        DeepSteam: the orchestrator ends every failed turn with calm text and the
+        raw text goes to the log. Writing the raw text here as well showed it to
+        the learner, and because it counted as a partial answer, a short
+        connection fault was never retried.
+        """
+        if not isinstance(exc, IncompleteReportError):
+            return
         call_id = new_call_id("research-failure")
         meta = build_trace_metadata(
             call_id=call_id,
-            phase="reporting" if isinstance(exc, IncompleteReportError) else "researching",
-            label=(
-                self._t("labels.report_failure", default="Report incomplete")
-                if isinstance(exc, IncompleteReportError)
-                else self._t("labels.research_step", default="Research step")
-            ),
+            phase="reporting",
+            label=self._t("labels.report_failure", default="Report incomplete"),
             call_kind="llm_final_response",
             trace_id=call_id,
             trace_role="response",
             trace_group="stage",
         )
-        if isinstance(exc, IncompleteReportError):
-            cause = exc.__cause__ or exc
-            error_message = f"{type(cause).__name__}: {cause}"
-            visible_message = str(exc)
-            stage = "reporting"
-        else:
-            error_message = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-            visible_message = error_message
-            stage = "researching"
         await stream.error(
-            error_message,
+            str(exc),
             source=SOURCE,
-            stage=stage,
+            stage="reporting",
             metadata=merge_trace_metadata(meta, {"trace_kind": "error"}),
         )
         prefix = self._t("system.warning_prefix", default="⚠ ")
         await stream.content(
-            f"{prefix}{visible_message}",
+            f"{prefix}{exc}",
             source=SOURCE,
-            stage=stage,
+            stage="reporting",
             metadata=merge_trace_metadata(meta, {"trace_kind": "llm_output"}),
         )
 
@@ -1088,7 +1115,8 @@ class ResearchPipeline:
                 iter_meta=iter_meta,
             )
             calls += 1
-            if result.label == LABEL_FINISH and result.text.strip():
+            if result.text.strip() and (result.label == LABEL_FINISH or attempt):
+                # Only one label is left here, so its absence is not unclear.
                 return result.text, True, calls
             messages.append(
                 assistant_message(
@@ -1326,6 +1354,26 @@ class ResearchPipeline:
             )
 
         section_texts: list[str] = []
+        unwritten: list[int] = []
+
+        async def salvage(part: int, title: str, error: ReportPartError) -> str:
+            """Keep the report going when one part could not be written.
+
+            DeepSteam: one difficult section used to end the whole report, and
+            every search and section before it had to be paid for again.
+            """
+            logger.warning("Report part %s was not finished: %s", report_parts[part], error)
+            unwritten.append(part)
+            if part == 1 and unwritten == [0, 1] and not error.body:
+                raise incomplete_error(0) from error
+            if error.body:
+                body = f"{error.body}\n\n> {self._t('notices.report_part_cut')}"
+            else:
+                body = f"## {part + 1}. {title}\n\n> {self._t('notices.report_part_missing')}"
+            await stream.content(
+                body, source=SOURCE, stage="reporting", metadata={"trace_kind": "report_part_note"}
+            )
+            return body
 
         # Emit the report's H1 title before the introduction so the rendered
         # markdown opens with the report name, then the numbered ``## 1.``
@@ -1340,6 +1388,16 @@ class ResearchPipeline:
                 metadata={"trace_kind": "report_title"},
             )
             section_texts.append(title_block)
+        if not citations.get_all_citations():
+            # DeepSteam: the model is asked to say this and often does not. A
+            # report that looks researched and is not misleads the learner.
+            note = f"> {self._t('notices.report_without_sources')}"
+            if section_texts:
+                await self._stream_report_separator(stream)
+            await stream.content(
+                note, source=SOURCE, stage="reporting", metadata={"trace_kind": "report_part_note"}
+            )
+            section_texts.append(note)
 
         # The separator must be on the wire before ``_write_intro`` emits its
         # first heading. Emitting it afterwards produced the literal live
@@ -1351,6 +1409,8 @@ class ResearchPipeline:
             intro = await self._write_intro(
                 topic=topic, outline=outline, stream=stream, client=client
             )
+        except ReportPartError as exc:
+            intro = await salvage(0, self._t("labels.report_intro_part", default="Introduction"), exc)
         except Exception as exc:
             raise incomplete_error(0) from exc
         if intro:
@@ -1373,6 +1433,8 @@ class ResearchPipeline:
                     stream=stream,
                     client=client,
                 )
+            except ReportPartError as exc:
+                body = await salvage(section_index, section.title, exc)
             except Exception as exc:
                 raise incomplete_error(section_index) from exc
             if body:
@@ -1390,8 +1452,15 @@ class ResearchPipeline:
                 stream=stream,
                 client=client,
             )
+        except ReportPartError as exc:
+            conclusion = await salvage(
+                section_count + 1,
+                self._t("labels.report_conclusion_part", default="Conclusion"),
+                exc,
+            )
         except Exception as exc:
             raise incomplete_error(section_count + 1) from exc
+        self._unwritten_parts = [report_parts[part] for part in unwritten]
         if conclusion:
             section_texts.append(conclusion)
 
@@ -1766,6 +1835,7 @@ class ResearchPipeline:
             call_id_root="research-report-intro",
             max_tokens=self._budgets["report_intro"]["max_tokens"],
             expected_section_number=1,
+            expected_title=self._t("labels.report_intro_part", default="Introduction"),
             extra_meta={
                 "research_status_key": "report_intro",
                 "report_part": "intro",
@@ -1810,6 +1880,7 @@ class ResearchPipeline:
             call_id_root=f"research-report-section-{section.id}",
             max_tokens=self._budgets["report_section"]["max_tokens"],
             expected_section_number=section_number,
+            expected_title=section.title,
             extra_meta={
                 "research_status_key": "report_section",
                 "report_part": "section",
@@ -1855,6 +1926,7 @@ class ResearchPipeline:
             call_id_root="research-report-conclusion",
             max_tokens=self._budgets["report_conclusion"]["max_tokens"],
             expected_section_number=section_number,
+            expected_title=self._t("labels.report_conclusion_part", default="Conclusion"),
             extra_meta={
                 "research_status_key": "report_conclusion",
                 "report_part": "conclusion",
@@ -1874,6 +1946,7 @@ class ResearchPipeline:
         max_tokens: int,
         extra_meta: dict[str, Any] | None = None,
         expected_section_number: int | None = None,
+        expected_title: str = "",
     ) -> str:
         """Run and validate one report sub-phase, retrying partial streams.
 
@@ -1906,6 +1979,9 @@ class ResearchPipeline:
         )
         expected_label = protocol.allowed[0]
         last_reason = "empty response"
+        cut_body = ""
+        unlabelled = False
+        effort: str | None = "none"
         for attempt in range(1, DEFAULT_REPORT_STEP_MAX_ATTEMPTS + 1):
             body = ""
             step: LabeledStepResult | None = None
@@ -1922,7 +1998,9 @@ class ResearchPipeline:
                     # Report prose is the reader-facing body; thinking on a
                     # reasoning model comes out of the same max_tokens budget
                     # and is the usual cause of first-attempt truncation.
-                    reasoning_effort="none",
+                    # Some models and accounts reject that level, so a rejected
+                    # attempt is repeated with the learner's own setting.
+                    reasoning_effort=effort,
                     # Buffer body text until validation succeeds. Passing
                     # ``final_meta`` here would stream a failed attempt and
                     # make a clean retry impossible without duplicated prose.
@@ -1932,7 +2010,10 @@ class ResearchPipeline:
                     step,
                     expected_label=expected_label,
                     expected_section_number=expected_section_number,
+                    expected_title=expected_title,
+                    repeated=unlabelled,
                 )
+                unlabelled = resolved_label == LABEL_UNKNOWN and bool(body)
                 if resolved_label != step.label or body != (step.text or "").strip():
                     step = replace(step, label=resolved_label, text=body)
                 last_reason = _report_step_incomplete_reason(
@@ -1951,9 +2032,17 @@ class ResearchPipeline:
                         ),
                     )
                     return body
+                if resolved_label == expected_label and finish_was_truncated(step.finish_reason):
+                    # The same request would be cut at the same place.
+                    cut_body = max(cut_body, body, key=len)
+                    limit = int(getattr(self.llm_config, "max_output_tokens", None) or 32000)
+                    max_tokens = max(max_tokens, min(max_tokens * 2, limit))
             except Exception as exc:
                 last_reason = f"provider error: {type(exc).__name__}"
-                if attempt >= DEFAULT_REPORT_STEP_MAX_ATTEMPTS:
+                effort = None
+                if attempt >= DEFAULT_REPORT_STEP_MAX_ATTEMPTS or getattr(
+                    exc, "retries_spent", False
+                ):
                     raise
                 logger.warning(
                     "Report step %s attempt %d/%d failed: %s",
@@ -2000,9 +2089,10 @@ class ResearchPipeline:
                     ]
                 )
 
-        raise RuntimeError(
+        raise ReportPartError(
             f"Research report step {call_id_root!r} remained incomplete after "
-            f"{DEFAULT_REPORT_STEP_MAX_ATTEMPTS} attempts ({last_reason})."
+            f"{DEFAULT_REPORT_STEP_MAX_ATTEMPTS} attempts ({last_reason}).",
+            body=_whole_paragraphs(cut_body),
         )
 
     def _render_section_evidence(
@@ -2253,14 +2343,17 @@ class ResearchPipeline:
     def _completion_kwargs(
         self, max_tokens: int, reasoning_effort: str | None = None
     ) -> dict[str, Any]:
+        # A structured retry may lower thinking, but must not turn it back on.
+        if (
+            reasoning_effort == RETRY_REASONING_EFFORT
+            and normalize_reasoning_effort(self.reasoning_effort) in THINKING_OFF_EFFORTS
+        ):
+            reasoning_effort = None
         return build_completion_kwargs(
             temperature=self._temperature,
             model=self.model,
             max_tokens=max_tokens,
             binding=self.binding,
-            # A step may turn thinking down for one call (a retry after the
-            # model spent the whole budget on it); otherwise the configured
-            # level stands.
             reasoning_effort=reasoning_effort or self.reasoning_effort,
         )
 
@@ -2384,28 +2477,80 @@ def _recover_report_step_reply(
     *,
     expected_label: str,
     expected_section_number: int | None,
+    expected_title: str = "",
+    repeated: bool = False,
 ) -> tuple[str, str]:
-    """Recover a protocol label from a finished report reply.
+    """Recover the label and the numbered heading of a finished report reply.
 
     The streaming 64-char probe stays strict. Once the full reply is in
     hand, accept an unclosed/over-wide fence around the expected label, or
     a missing label whose body opens with ``## {n}.`` for *this* section.
+
+    DeepSteam: the program knows the number and the title of every part, so a
+    heading in another form is put right here. It used to be a reason to
+    write the part again, and after three times to give up the whole report.
     """
-    raw = step.text or ""
-    body = raw.strip()
-    if step.label == expected_label:
-        return expected_label, body
+    body = _unfenced(step.text or "")
+    label = step.label
+    if label != expected_label:
+        recovered = recover_finished_label(body, allowed_labels=(expected_label,))
+        if recovered is not None:
+            label, body = expected_label, _unfenced(recovered[1])
+    if expected_section_number is None:
+        return label, body
 
-    recovered = recover_finished_label(raw, allowed_labels=(expected_label,))
-    if recovered is not None and recovered[0] == expected_label:
-        return expected_label, recovered[1].strip()
+    heading, rest = _leading_heading(body, expected_title)
+    number = _HEADING_NUMBER_RE.match(heading) if heading else None
+    title = heading[number.end() :].strip() if number else heading
+    if label != expected_label:
+        same_number = number is not None and int(number[1]) == expected_section_number
+        same_title = number is None and bool(title) and _same_title(title, expected_title)
+        if not (same_number or same_title or (repeated and number is None and body)):
+            return label, body
+        label = expected_label
+    title = title or expected_title
+    if not body or not title:
+        return label, body
+    return label, f"## {expected_section_number}. {title}\n\n{rest}".strip()
 
-    if (
-        expected_section_number is not None
-        and _report_heading_number(body) == expected_section_number
-    ):
-        return expected_label, body
-    return step.label, body
+
+_HEADING_NUMBER_RE = re.compile(r"\s*(\d+)\s*[.\uff0e\u3001:\uff1a)]?\s*")
+_OUTER_FENCE_RE = re.compile(r"\A```(?:markdown|md)?[ \t]*\n(?P<body>.*)\n```\Z", re.DOTALL | re.I)
+
+
+def _unfenced(text: str) -> str:
+    """The body of a reply that is one Markdown code block and nothing else."""
+    body = text.strip()
+    match = _OUTER_FENCE_RE.match(body)
+    return match["body"].strip() if match else body
+
+
+def _same_title(left: str, right: str) -> bool:
+    def plain(text: str) -> str:
+        return re.sub(r"[\W_]+", "", text).casefold()
+
+    return bool(plain(left)) and plain(left) == plain(right)
+
+
+def _leading_heading(body: str, expected_title: str) -> tuple[str, str]:
+    """Split the section heading, in whatever form, from the text below it."""
+    first, _, rest = body.partition("\n")
+    marked = re.match(r"(#{1,6})\s+(.*)", first)
+    text = _LEADING_HEADING_MARKERS_RE.sub("", first.strip())
+    text = re.sub(r"^(\*\*|__)(.*)\1$", r"\2", text.strip()).strip()
+    number = _HEADING_NUMBER_RE.match(text)
+    names_section = _same_title(text[number.end() :] if number else text, expected_title)
+    if (marked and len(marked[1]) <= 2) or names_section:
+        return text, rest.strip()
+    return "", body
+
+
+def _whole_paragraphs(body: str) -> str:
+    """What a reply cut off at the output limit says in complete paragraphs."""
+    kept, _, last = body.rpartition("\n\n")
+    if last.rstrip().endswith((".", "!", "?", "\u3002", "\uff01", "\uff1f", "|", "```")):
+        kept = body
+    return kept.strip() if len(kept.strip()) >= 80 else ""
 
 
 def _report_step_incomplete_reason(
@@ -2722,6 +2867,7 @@ class _BlockLoopHost:
         self._context = context
         self._client = client
         self._tool_rounds_used = 0
+        self._finish_refused = False
 
     async def guard_context_window(self, messages: list[dict[str, Any]]) -> None:
         # Per-block budgets keep messages bounded; no trimming for v1.
@@ -2815,8 +2961,12 @@ class _BlockLoopHost:
         if (
             label == LABEL_FINISH
             and self._tool_rounds_used <= 0
+            and not self._finish_refused
             and self._pipeline._use_native_block_tools()
         ):
+            # DeepSteam: once. A model that finishes again without a tool will
+            # not call one, and asking until the limit gave the same text.
+            self._finish_refused = True
             return "finish_without_tool"
         return None
 
@@ -2848,7 +2998,9 @@ class _BlockLoopHost:
         for tm in outcome.tool_messages:
             tool_call_id = str(tm.get("tool_call_id") or "")
             tool_name, tool_args = call_meta_by_id.get(tool_call_id, ("", {}))
-            if not _is_citable_tool(tool_name):
+            if not _is_citable_tool(tool_name) or tool_call_id in outcome.empty_call_ids:
+                # DeepSteam: a search that failed or found nothing is no source.
+                # It used to get a number and a line in the reference list.
                 continue
             raw_answer = str(tm.get("content") or "")
             if not raw_answer.strip():
@@ -2857,6 +3009,9 @@ class _BlockLoopHost:
                 query_key = {
                     "obsidian_read": "note",
                     "obsidian_list": "folder",
+                    "preprint": "paper",
+                    "research_audit": "paper",
+                    "research_lit": "topic",
                 }.get(tool_name, "query")
                 query = str(tool_args.get(query_key) or "")
                 if tool_name == "obsidian_list" and not query:
@@ -2880,10 +3035,17 @@ class _BlockLoopHost:
                 )
                 self._block.add_tool_trace(trace)
                 tool_metadata = outcome.tool_metadata_by_id.get(tool_call_id)
+                if tool_name in PRIMARY_TEXT_TOOLS:
+                    tool_metadata = {
+                        **(tool_metadata or {}),
+                        "sources": outcome.sources_by_id.get(tool_call_id, []),
+                    }
                 await self._citations.add_citation_async(
                     citation_id, tool_name, trace, raw_answer, tool_metadata
                 )
-                tm["content"] = f"[{citation_id}] {summary}"
+                tm["content"] = (
+                    f"[{citation_id}] {raw_answer if tool_name in PRIMARY_TEXT_TOOLS else summary}"
+                )
             except Exception:
                 logger.exception(
                     "Failed to record research citation for %s in %s",

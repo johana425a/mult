@@ -14,6 +14,8 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.utils.latex_text import restore_latex
+
 _repair_json_fn: Any = None
 
 try:
@@ -31,14 +33,14 @@ logger = logging.getLogger(__name__)
 _UNSET = object()
 
 
-def _decode_longest_json_value(text: str) -> Any:
+def _decode_longest_json_value(text: str) -> tuple[Any, int]:
     """Return the longest top-level JSON value decodable from *text*.
 
     LLM responses may surround the payload with prose on either side, and that
     prose can itself contain small valid JSON fragments (e.g. schema examples
     in a reasoning prelude — issues #673/#692). Decoding every candidate and
     keeping the longest one picks the actual payload over such fragments.
-    Returns ``_UNSET`` when nothing decodes.
+    Returns the value and its length; ``_UNSET`` and 0 when nothing decodes.
     """
     decoder = json.JSONDecoder()
     best: Any = _UNSET
@@ -47,7 +49,7 @@ def _decode_longest_json_value(text: str) -> Any:
     while True:
         starts = [i for i in (text.find("{", pos), text.find("[", pos)) if i != -1]
         if not starts:
-            return best
+            return best, best_length
         start = min(starts)
         try:
             parsed, consumed = decoder.raw_decode(text[start:])
@@ -57,13 +59,36 @@ def _decode_longest_json_value(text: str) -> Any:
             pos = start + max(1, err.pos)
             continue
         except RecursionError:
-            return best
+            return best, best_length
         if consumed > best_length:
             best, best_length = parsed, consumed
         pos = start + consumed
 
 
+def _with_latex(text: str) -> str:
+    """``text`` with the backslashes that belong to LaTeX escaped for JSON."""
+    # Imported late: the provider package itself uses this module.
+    from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
+
+    return preserve_latex_escapes(text)
+
+
 def parse_json_response(
+    response: str,
+    logger_instance: Any = None,
+    fallback: Any = _UNSET,
+) -> Any:
+    """Parse JSON from a model response and keep the LaTeX in its strings.
+
+    See :func:`_parse_json_response` for the parsing strategy.
+    """
+    if fallback is _UNSET:
+        fallback = {}
+    parsed = _parse_json_response(response, logger_instance, fallback)
+    return parsed if parsed is fallback else restore_latex(parsed)
+
+
+def _parse_json_response(
     response: str,
     logger_instance: Any = None,
     fallback: Any = _UNSET,
@@ -107,13 +132,36 @@ def parse_json_response(
     except (json.JSONDecodeError, TypeError) as parse_error:
         log.debug(f"Complete response JSON parse failed: {parse_error}")
 
-    # Extract from markdown code blocks if present.
+    # Explicit JSON fences take precedence over unlabeled examples. Consume
+    # every fence so a closing delimiter cannot masquerade as another opener.
     extracted_response = response
+    # Offset in *response* where the chosen fenced block begins, if any.
+    block_start = -1
     if "```" in response:
-        json_match = re.search(r"```(?:json)?\s*\n?(.*?)```", response, re.DOTALL)
-        if json_match:
-            extracted_response = json_match.group(1).strip()
+        fence = re.compile(r"```([A-Za-z0-9_-]*)[ \t]*\n?(.*?)```", re.DOTALL)
+        matches = list(fence.finditer(response))
+        # A fence drafted inside <think> reasoning is not the payload; leave it
+        # for the <think> stripping below instead of picking it here.
+        think_spans = [
+            m.span()
+            for m in re.finditer(
+                r"<think\b[^>]*>.*?</think>", response, flags=re.DOTALL | re.IGNORECASE
+            )
+        ]
+        candidates = [
+            m for m in matches if not any(start <= m.start() < end for start, end in think_spans)
+        ]
+        blocks = [m for m in candidates if m[1].lower() == "json"]
+        if not blocks:
+            blocks = [m for m in candidates if not m[1]]
+        if blocks:
+            chosen = next((m for m in blocks if m[2].lstrip().startswith(("{", "["))), blocks[0])
+            extracted_response = chosen[2].strip()
+            block_start = chosen.start(2) + len(chosen[2]) - len(chosen[2].lstrip())
             log.debug("Extracted JSON from markdown code block")
+        elif matches:
+            # Other languages are examples, not candidate response payloads.
+            extracted_response = fence.sub("", response)
 
     # Parse an extracted fence before any <think> stripping.
     try:
@@ -151,14 +199,38 @@ def parse_json_response(
             except (json.JSONDecodeError, TypeError):
                 extracted_response = cleaned
 
+    # DeepSteam: one unescaped ``\\sqrt`` makes the whole payload invalid. Read
+    # it with the maths escaped before any fragment of it can be taken for the
+    # payload: a quiz used to shrink to the questions after the broken one.
+    latex_response = _with_latex(extracted_response)
+    if latex_response != extracted_response:
+        try:
+            return json.loads(latex_response)
+        except (json.JSONDecodeError, TypeError):
+            pass
+
     # Prefer raw_decode before repair so brace-bearing prose around the payload
     # cannot corrupt it (json-repair would wrap payload + trailing prose into
     # an array). The longest decodable value wins, so a schema example inside
     # a reasoning prelude never shadows the real payload behind it (#692).
     if isinstance(extracted_response, str):
-        decoded = _decode_longest_json_value(extracted_response)
+        decoded, length = _decode_longest_json_value(extracted_response)
+        if latex_response != extracted_response:
+            latex_decoded, latex_length = _decode_longest_json_value(latex_response)
+            if latex_length - len(latex_response) > length - len(extracted_response):
+                decoded = latex_decoded
         if decoded is not _UNSET:
             return decoded
+        # A fence inside a JSON string value ends the fenced block early, so
+        # decode the value from where the chosen block starts in the full
+        # response. Use the match offset rather than searching for the block
+        # text, which can also occur earlier, e.g. in a <think> draft. Code
+        # in such a value often carries raw newlines, so decode non-strictly.
+        if block_start > 0 and response.startswith(("{", "["), block_start):
+            try:
+                return json.JSONDecoder(strict=False).raw_decode(response, block_start)[0]
+            except (json.JSONDecodeError, RecursionError):
+                pass
 
     # Strategy 2: Try json-repair if available
     if repair_json is None:
@@ -168,7 +240,7 @@ def parse_json_response(
 
     try:
         log.debug("Attempting JSON repair")
-        repaired = repair_json(extracted_response)
+        repaired = repair_json(latex_response)
         result = json.loads(repaired)
         log.info("Successfully repaired malformed JSON")
         return result
