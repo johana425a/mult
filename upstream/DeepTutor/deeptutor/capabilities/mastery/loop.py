@@ -1258,9 +1258,15 @@ def _policy_refresher(context: UnifiedContext) -> Callable[[Any], Any]:
 
 def _path_binder(context: UnifiedContext) -> Callable[[str], None]:
     """Return the callback that repoints ``context`` at another path."""
+    from deeptutor.learning.models import LearningProgress
+    from deeptutor.learning.storage import LearningStore
 
     def bind(path_id: str) -> None:
         context.metadata["mastery_path_id"] = path_id
+        # The objective the next card is for belonged to the other course.
+        context.metadata["mastery_next_kp_id"] = ""
+        context.extension("mastery").pop("next_kp_required", None)
+        set_turn_policy(context, LearningStore().load(path_id) or LearningProgress(book_id=path_id))
 
     return bind
 

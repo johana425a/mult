@@ -131,6 +131,10 @@ def _apply(bind_turn: PathBinder | None, path_id: str) -> None:
 async def _remember_on_session(session_id: str, path_id: str) -> None:
     """Persist the association so the next turn resumes on the same path.
 
+    What the conversation remembered about the old path goes with it: an
+    objective of that course would otherwise be the only one the next card may
+    be for, and the new course has no such objective.
+
     Best-effort: the handoff itself has already happened, and a conversation
     that forgets its path merely falls back to its own scratch path next turn.
     """
@@ -139,9 +143,19 @@ async def _remember_on_session(session_id: str, path_id: str) -> None:
     try:
         from deeptutor.services.session import get_session_store
 
-        await get_session_store().update_session_preferences(
-            session_id, {"mastery_path_id": path_id}
-        )
+        store = get_session_store()
+        session = await store.get_session(session_id) or {}
+        remembered = (session.get("preferences") or {}).get("mastery_path_id")
+        changes: dict[str, object] = {"mastery_path_id": path_id}
+        if remembered != path_id:
+            changes.update(
+                mastery_goal_id=path_id,
+                mastery_group_id=path_id,
+                mastery_objective_id="",
+                mastery_next_kp_id="",
+                mastery_review_handoff=False,
+            )
+        await store.update_session_preferences(session_id, changes)
     except Exception:
         logger.warning(
             "Failed to persist mastery path %r on session %s", path_id, session_id, exc_info=True

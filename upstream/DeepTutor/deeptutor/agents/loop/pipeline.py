@@ -465,7 +465,7 @@ class AgenticLoopPipeline:
                 turn_id=context.runtime.turn_id or self._workspace_key(context),
             )
         from integration.harness_turn import enabled as harness_enabled, run_pipeline
-        if harness_enabled() and not context.metadata.get("mastery_mode"):
+        if harness_enabled():
             from deeptutor.agents._shared.capability_result import emit_capability_result
 
             outcome = await run_pipeline(self, context, stream)

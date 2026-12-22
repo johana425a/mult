@@ -1460,6 +1460,59 @@ class ThroughTheHarness(TurnCase):
         self.assertTrue(entry.get("mastery_quiz_posted"))
 
 
+class AnotherCourse(TurnCase):
+    """The learner asks, in the conversation, for another course or for none."""
+
+    def build_other(self):
+        self.service.replace_modules_for_path(
+            "other",
+            [
+                LearningModule(
+                    id="n1",
+                    name="另一门课",
+                    order=0,
+                    knowledge_points=[KnowledgePoint(id="n-k0", name="别的点", type=MEMORY, module_id="n1")],
+                )
+            ],
+            identity_mode="explicit",
+        )
+
+    async def test_the_new_course_can_ask_its_own_question(self):
+        self.build(MEMORY)
+        self.build_other()
+        context = await self.turn("换到另一门课")
+        await self.call(context, T.MasteryStatusTool())
+        self.assertEqual(self.sessions.preferences["mastery_next_kp_id"], "k0")
+        await self.call(context, T.MasterySwitchTool(), path_id="other")
+        remembered = self.sessions.preferences
+        self.assertEqual(remembered["mastery_path_id"], "other")
+        self.assertEqual(remembered["mastery_goal_id"], "other")
+        self.assertEqual(remembered["mastery_group_id"], "other")
+        self.assertEqual(remembered["mastery_objective_id"], "")
+        self.assertEqual(remembered["mastery_next_kp_id"], "")
+        # The rest of the same turn, in DeepTutor's own loop, is on the new course.
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "n-k0")
+        posed = await self.pose(context, "n-k0")
+        self.assertTrue(posed.success, posed.content)
+
+    async def test_the_same_course_again_forgets_nothing(self):
+        self.build(MEMORY)
+        context = await self.turn("回到这门课")
+        self.sessions.preferences["mastery_path_id"] = PATH
+        await self.call(context, T.MasteryStatusTool())
+        await self.call(context, T.MasterySwitchTool(), path_id=PATH)
+        self.assertEqual(self.sessions.preferences["mastery_next_kp_id"], "k0")
+
+    async def test_leaving_keeps_the_progress_and_drops_the_course(self):
+        self.build(MEMORY)
+        context = await self.turn("先不学了")
+        await self.call(context, T.MasteryStatusTool())
+        await self.call(context, T.MasteryLeaveTool())
+        self.assertEqual(self.sessions.preferences["mastery_path_id"], "")
+        self.assertEqual(self.sessions.preferences["mastery_next_kp_id"], "")
+        self.assertTrue(self.progress.modules)
+
+
 class ThroughPlainChat(TurnCase):
     """A course conversation can run the chat action, which has the tutor's tools too."""
 
@@ -1490,6 +1543,8 @@ class ThroughPlainChat(TurnCase):
         )
         context.runtime.workspace = object()
         with (
+            # Without the Host, DeepTutor's own loop runs the turn.
+            patch("integration.harness_turn.enabled", return_value=False),
             patch("deeptutor.agents.loop.pipeline.AgentLoop", Loop),
             patch.object(pipeline, "_build_openai_client", lambda: None),
             patch.object(pipeline, "_can_use_native_tool_calling", lambda: True),

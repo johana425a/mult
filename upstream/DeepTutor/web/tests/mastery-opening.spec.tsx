@@ -137,6 +137,7 @@ function Harness({
       <span data-testid="error">{session.sessionError}</span>
       <span data-testid="server-id">{state.sessionId ?? "none"}</span>
       <span data-testid="mastered">{session.topic?.map.counts.mastered}</span>
+      <button type="button" onClick={() => submit("Change the course")}>ask</button>
     </>
   );
 }
@@ -261,6 +262,51 @@ describe("mastery opening binding", () => {
       "session_saved",
     );
     expect(starts()).toHaveLength(0);
+  });
+
+  it.each([
+    ["another course", "topic_other", "/learning/mastery/topic_other/sessions/session_saved?dt_workspace="],
+    ["no course", "session_saved", "/chat/session_saved?dt_workspace="],
+  ])("follows a conversation that the tutor moved to %s", async (_label, movedTo, page) => {
+    mocks.topic.mockResolvedValue(topic("topic_created"));
+    mocks.sessions.mockResolvedValue([{ session_id: "session_saved" }]);
+    mocks.getSession.mockResolvedValue({
+      session_id: "session_saved",
+      messages: [],
+      preferences: {
+        workspace_mode: "mastery_path",
+        mastery_path_id: "topic_created",
+        mastery_session_mode: "study",
+      },
+    });
+    render(view("topic_created", "session_saved"));
+    await waitFor(() =>
+      expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+    );
+    act(() => screen.getByRole("button", { name: "ask" }).click());
+    await waitFor(() => expect(starts()).toHaveLength(1));
+    const event = (seq: number, type: string, metadata: Record<string, unknown> = {}) =>
+      mocks.emit?.({
+        type,
+        seq,
+        turn_id: "turn_1",
+        session_id: "session_saved",
+        timestamp: seq,
+        source: "turn_runtime",
+        stage: "",
+        content: "",
+        metadata,
+      });
+    await act(async () => {
+      event(1, "session", { session_id: "session_saved", turn_id: "turn_1" });
+      event(2, "session_meta", { mastery_path_id: movedTo });
+    });
+    // The rest of the turn still belongs to this page.
+    expect(mocks.replace).not.toHaveBeenCalled();
+    await act(async () => event(3, "done", { status: "completed" }));
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith(page, { scroll: false }),
+    );
   });
 
   it("refreshes the learning map without reloading an existing conversation", async () => {
