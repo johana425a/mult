@@ -334,7 +334,12 @@ def install_routes(app, authenticate):
     @app.post('/api/contest/internal/surface-tools/invoke')
     async def invoke(request: Request):
         authenticate(request)
+        from deeptutor.utils.latex_text import restore_latex
         body = await request.json()
+        if isinstance(body.get('arguments'), dict):
+            # A connection that the Host manages itself decodes a model's
+            # ``\frac`` as a form feed before the arguments arrive here.
+            body['arguments'] = restore_latex(body['arguments'])
         if body.get('surface') == 'learning-records':
             if 'teaching_ref' in body:
                 teaching_ref = body['teaching_ref']

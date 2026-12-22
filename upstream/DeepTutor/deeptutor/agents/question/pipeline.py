@@ -81,11 +81,13 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config import parse_language
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
+from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
 from deeptutor.services.llm.request_compat import is_stream_options_unsupported
 from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.latex_text import loads_with_latex, restore_latex
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizPlanningError, plan_payload, plan_issues,
 )
@@ -1379,7 +1381,7 @@ class QuestionPipeline:
         # reply can sit inside a field. A complete object is taken as it is
         # before any fence is read as a wrapper around the JSON.
         try:
-            parsed = json.loads(text)
+            parsed = loads_with_latex(text)
         except json.JSONDecodeError:
             parsed = None
         if isinstance(parsed, dict):
@@ -1396,17 +1398,20 @@ class QuestionPipeline:
     @staticmethod
     def _first_json_object(text: str) -> dict[str, Any]:
         try:
-            parsed = json.loads(text)
+            parsed = loads_with_latex(text)
         except json.JSONDecodeError:
             # First JSON object only; trailing brace-prose must not extend the slice.
-            start = text.find("{")
-            if start == -1:
-                return {}
-            try:
-                parsed, _end = json.JSONDecoder().raw_decode(text[start:])
-            except json.JSONDecodeError:
-                return {}
-        return parsed if isinstance(parsed, dict) else {}
+            parsed = None
+            for source in (text, preserve_latex_escapes(text)):
+                start = source.find("{")
+                if start == -1:
+                    return {}
+                try:
+                    parsed, _end = json.JSONDecoder().raw_decode(source[start:])
+                except json.JSONDecodeError:
+                    continue
+                break
+        return restore_latex(parsed) if isinstance(parsed, dict) else {}
 
     @classmethod
     def _normalize_quiz_payload(

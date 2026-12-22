@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from deeptutor.tools.paper_search_tool import ArxivSearchTool
+from deeptutor.utils.latex_text import loads_with_latex
 
 DEFAULT_MAX_PAPERS = 5
 MAX_PAPERS_LIMIT = 10
@@ -159,7 +160,7 @@ def _parse_queries(answer: str) -> list[str]:
     if not match:
         return []
     try:
-        payload = json.loads(match.group(0))
+        payload = loads_with_latex(match.group(0))
     except json.JSONDecodeError:
         return []
     if isinstance(payload, dict):

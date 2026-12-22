@@ -17,7 +17,8 @@ surface a learner reads: the mastery answer card hands KaTeX
 ``\\x08egin{pmatrix}`` and shows a parse error instead of the matrix. The
 frontend's normaliser cannot recover what was already lost here.
 
-Strict JSON is still tried first and honoured exactly. Only when the
+Strict JSON is still tried first. DeepSteam: it also accepts ``\\frac`` and
+``\\theta``, so ``utils.latex_text`` puts back what it decoded. Only when the
 arguments are *already* malformed is the text repaired, and in that pass a
 backslash that is plainly LaTeX is left literal. ``\\n`` and ``\\t`` are the
 only ambiguous cases (a model also writes them for real newlines and tabs),
@@ -35,6 +36,8 @@ import re
 from typing import Any
 
 import json_repair
+
+from deeptutor.utils.latex_text import restore_latex
 
 #: Four hex digits after ``\u`` make it a JSON unicode escape.
 _HEX4 = re.compile(r"[0-9a-fA-F]{4}")
@@ -141,11 +144,11 @@ def repair_tool_arguments(text: str) -> Any:
 
 
 def load_tool_arguments(arguments: Any) -> Any:
-    """Parse argument text, exactly as written when it is valid JSON."""
+    """Parse argument text and keep the LaTeX that valid JSON hides too."""
     if not isinstance(arguments, str):
         return arguments
     try:
-        return json.loads(arguments)
+        return restore_latex(json.loads(arguments))
     except (TypeError, ValueError, RecursionError):
         return repair_tool_arguments(arguments)
 

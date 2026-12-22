@@ -254,6 +254,8 @@ class UnifiedModelRuntime:
         def validate(response):
             if response.finish_reason == 'error':
                 raise RuntimeError(response.content or 'Model execution failed')
+        from integration.model_text_protocols import AnswerReader, host_response
+        reader = AnswerReader(body.get('tools'))
         if not body.get('stream'):
             try:
                 response = await self.invoke(lease, body)
@@ -261,23 +263,34 @@ class UnifiedModelRuntime:
             except Exception as exc:
                 status, failure = self.error(exc)
                 return JSONResponse(failure, status_code=status)
-            message = {'role': 'assistant', 'content': response.content,
+            parts = reader.feed(response.content or '')
+            rest, calls = reader.finish()
+            text = {kind: ''.join(value for part, value in parts + rest if part == kind)
+                    for kind in ('content', 'reasoning')}
+            response = host_response(response, calls, body.get('tools'))
+            reasoning_content = (response.reasoning_content or '') + text['reasoning']
+            message = {'role': 'assistant', 'content': text['content'] if response.content else response.content,
                 **({'tool_calls': tools(response)} if response.tool_calls else {}),
-                **({'reasoning_content': response.reasoning_content} if response.reasoning_content else {})}
+                **({'reasoning_content': reasoning_content} if reasoning_content else {})}
             return JSONResponse({**base, 'object': 'chat.completion', 'choices': [
                 {'index': 0, 'message': message, 'finish_reason': response.finish_reason}], 'usage': response.usage})
 
         async def events():
             queue = asyncio.Queue(maxsize=256)
+            async def answer(parts):
+                for kind, value in parts:
+                    await queue.put(('delta', {'reasoning_content' if kind == 'reasoning' else 'content': value}))
             async def content(value):
-                await queue.put(('delta', {'content': value}))
+                await answer(reader.feed(value))
             async def reasoning(value):
                 await queue.put(('delta', {'reasoning_content': value}))
             async def run():
                 try:
                     response = await self.invoke(lease, body, on_content=content, on_reasoning=reasoning)
                     validate(response)
-                    await queue.put(('done', response))
+                    rest, calls = reader.finish()
+                    await answer(rest)
+                    await queue.put(('done', host_response(response, calls, body.get('tools'))))
                 except Exception as exc:
                     await queue.put(('error', self.error(exc)[1]))
             task = asyncio.create_task(run())

@@ -6,9 +6,24 @@ import json
 import re
 from typing import Any
 
+from deeptutor.utils.latex_text import restore_latex
+
 
 def extract_json_object(text: str) -> dict[str, Any]:
-    """Extract the first usable JSON object from raw model output."""
+    """Extract the first usable JSON object, with the LaTeX in its strings intact."""
+    from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
+
+    try:
+        return restore_latex(_extract_json_object(text))
+    except json.JSONDecodeError:
+        # DeepSteam: one unescaped ``\\sqrt`` used to discard the whole reply.
+        latex = preserve_latex_escapes(text or "")
+        if latex == text:
+            raise
+        return restore_latex(_extract_json_object(latex))
+
+
+def _extract_json_object(text: str) -> dict[str, Any]:
     raw = (text or "").strip()
     if not raw:
         return {}
