@@ -303,6 +303,7 @@ def _apply_linked_retention(
     *,
     result: AssessmentResult,
     attempt_id: str,
+    learning_store=None,
 ) -> bool:
     """Apply explicitly linked non-Mastery evidence to its objective once."""
     if (
@@ -383,7 +384,7 @@ def _apply_linked_retention(
         )
         return True
 
-    _, applied = _get_learning_store().mutate(record.mastery_path_id, apply)
+    _, applied = (learning_store or _get_learning_store()).mutate(record.mastery_path_id, apply)
     return applied
 
 
