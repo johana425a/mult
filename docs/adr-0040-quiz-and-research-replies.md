@@ -33,6 +33,15 @@
 - 引用番号が付くのは、成功し、出典を返した検索だけです。出典が一つもないレポートには、プログラムが冒頭に「未经查证」と書きます。検索が無効、または提供元が未設定のときは失敗として扱うので、ADR 0024 の判定でも「調べた」ことになりません。
 - 論文の原文を読む `preprint`、`research_audit`、`research_lit` にも引用番号を付けます。モデルには要約ではなく原文を渡します。
 
+### まだ判定していない解答
+
+記述式の解答を模範解答と一字ずつ比べ、違えば不正解として保存していました。よく書けた解答も間違いの一覧に入り、次の出題とホームの提案にも使われていました。
+
+- 解答の判定は `result`（`correct`、`partial`、`incorrect`、`ungraded`、`voided`）で保存します。`is_correct` は `correct` のときだけ真です。`POST /sessions/{id}/quiz-results` は `result` を受け取り、値がないときはこれまでどおり `is_correct` に従います。
+- 保存した解答を読む場所は、`is_correct` を直接見ずに `core/assessment.py` の `result_of` を使います。`ungraded` は「まだ判定していない」であり、間違いではありません。得点にも数えません。
+- ホームの提案では、解いた問題を種類を問わず「错题」と呼んでいました。正解も含むので「练习题」に改めました。
+- すでに `incorrect` と保存された記述式の解答は、本当の間違いと区別できないため、そのまま残します。
+
 ## 制限
 
 - 目印のない最初の文章は、一度だけ書き直させます。考えている途中の文と区別できないためです。
@@ -41,4 +50,4 @@
 
 ## 確認
 
-`tests/test_quiz_research_replies.py`、`tests/r11/test_quiz_planning.py`
+`tests/test_quiz_research_replies.py`、`tests/r11/test_quiz_planning.py`、`tests/test_answers_without_a_verdict.py`

@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
+from deeptutor.core.assessment import result_of
 from deeptutor.core.trace import build_trace_metadata, new_call_id
 from deeptutor.services.prompt.language import append_language_directive
 
@@ -86,9 +87,9 @@ class FollowupAgent(BaseAgent):
                 if str(value or "").strip():
                     option_lines.append(f"{key}. {value}")
 
-        correctness = question_context.get("is_correct")
-        correctness_text = (
-            "correct" if correctness is True else "incorrect" if correctness is False else "unknown"
+        correctness = result_of(question_context)
+        correctness_text = {"ungraded": "unknown", "partial": "partly correct"}.get(
+            correctness, correctness
         )
 
         lines = [

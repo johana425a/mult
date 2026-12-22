@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any
 
+from deeptutor.core.assessment import RESULT_MARKS, result_of
 from deeptutor.services.workspace.context import current_workspace_id
 
 from .models import (
@@ -224,7 +225,7 @@ def _format_quiz_entry(item: dict[str, Any]) -> str:
     q = _clip_text(str(item.get("question") or ""), 240)
     ans = _clip_text(str(item.get("correct_answer") or ""), 80)
     user_ans = _clip_text(str(item.get("user_answer") or ""), 80)
-    mark = "✓" if item.get("is_correct") else "✗"
+    mark = RESULT_MARKS[result_of(item)]
     return f"- [{mark}] Q: {q}\n  A: {ans}\n  User: {user_ans or '(no attempt)'}"
 
 
