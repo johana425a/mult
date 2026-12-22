@@ -1695,6 +1695,26 @@ class LearnerRequirementJourneys(JourneyCase):
                     self.assertEqual((outcome.completed, outcome.final_text), (True, expected))
                     self.assertEqual(self.stream.shown(), expected)
 
+    async def test_a_lead_in_before_a_teaching_tool_is_no_rewrite_either(self):
+        async def lead_in_only(kw):
+            await say(kw, 't2-s', '我先看看你的讲义。')
+            await tool(kw, 'invoke_surface_tool', 'c1', 1)
+            await say(kw, 't2-e', '', live=False)
+            return task('t2', '我先看看你的讲义。')
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), lead_in_only), context=self.asked())
+        self.assertEqual((outcome.final_text, self.stream.shown()), (self.TABLE, self.TABLE))
+
+    async def test_a_short_rewrite_followed_by_a_tool_call_is_kept(self):
+        async def short(kw):
+            await say(kw, 't2-s', self.PROSE)
+            await tool(kw, 'workspace_present', 'c1', 1)
+            await say(kw, 't2-e', '', live=False)
+            return task('t2', self.PROSE)
+
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE * 5), short), context=self.asked())
+        self.assertEqual((outcome.final_text, self.stream.shown()), (self.PROSE, self.PROSE))
+
     async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
         async def stopped(kw):
             return task('t2', status='cancelled')

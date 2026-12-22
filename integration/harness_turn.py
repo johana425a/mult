@@ -98,6 +98,12 @@ def _needs_visible_finish(entry):
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
 
 
+def _only_announces(text):
+    """A short "let me check your notes first" that no answer followed."""
+    return len(text) <= 160 and bool(re.search(
+        r'我(?:先|来|來|去|会|會|这就|這就|换|換|再|重新|查|看)|让我|讓我|稍等|[换換]一?[种種个個](?:方式|说法|說法|写法|寫法)?[。.!！…：:\s]*$|\b(?:let me|I[\'’]?ll|I will|I[\'’]m going to)\b', text, re.IGNORECASE))
+
+
 def _structured_card_posted(entry):
     """True when a mastery turn produced a structured card instead of prose.
 
@@ -1509,6 +1515,7 @@ async def run_pipeline(pipeline, context, stream):
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
             raw = event.get('text') or ''
+            entry['last_message_empty'] = not raw.strip()
             if entry.get('tool_result_pending'):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
@@ -1613,6 +1620,7 @@ async def run_pipeline(pipeline, context, stream):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
             entry.pop('harness_task', None)
+            entry.pop('last_message_empty', None)
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
             try:
@@ -1703,10 +1711,9 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
-            # A lead-in, a tool call and then nothing is no answer either.
+            # "Let me look first", a tool call and then nothing is no answer either.
             restored = bool(correction and complete_answer and not _structured_card_posted(entry)
-                            and (not final.strip() or len(final) * 3 < len(complete_answer) and entry.get('tool_result_pending')
-                                 and (not entry.get('assistant_after_tool') or entry.get('last_assistant_empty'))))
+                            and (not final.strip() or entry.get('last_message_empty') and _only_announces(final)))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
