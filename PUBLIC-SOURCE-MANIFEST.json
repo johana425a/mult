@@ -7792,9 +7792,9 @@
     },
     {
       "path": "tests/test_user_journeys_backend.py",
-      "bytes": 103992,
-      "sha256": "10c7893de28a1782f3381e83c2fc358d19ee021326d9a94de39a74cb19a168fe",
-      "git_blob_sha": "eb1e18c180e312a05d5c8e2938ee2a62c7159aeb"
+      "bytes": 106086,
+      "sha256": "26014be8e845d9ea5cacee9814fb2fcb2e36cf08864bc768742cc7492c2d69fc",
+      "git_blob_sha": "dbcf4980cf72520caff93460ad3024d6d1bea011"
     },
     {
       "path": "tests/test_windows_registry_proxy_preservation.py",
@@ -49501,9 +49501,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/turn_recovery.py",
-      "bytes": 51207,
-      "sha256": "677e6039330adac28bc181afab5ddc54ba1505641d465ad26c0a657fa066ad35",
-      "git_blob_sha": "e8ff9dc0b4d07f0b171f4a3d69205057e9b5f5d6"
+      "bytes": 51555,
+      "sha256": "657f36ff74d3ad4ee58a1023089f12a0128a69671e89bcb3679bdbf24de3592f",
+      "git_blob_sha": "3a6a0a1af11ad8db3ad91ac488261c89ae245af5"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/types.py",
