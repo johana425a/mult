@@ -110,7 +110,9 @@ export default function PartnerChannels({
   // Default active channel: prefer one already enabled.
   useEffect(() => {
     if (activeChannel || !schemaCatalog) return;
-    const names = Object.keys(schemaCatalog.channels);
+    const names = Object.entries(schemaCatalog.channels)
+      .filter(([, entry]) => entry.available !== false)
+      .map(([name]) => name);
     const enabled = names.find((n) => {
       const cfg = channels[n];
       return (
@@ -217,9 +219,15 @@ export default function PartnerChannels({
     );
   }
 
-  const channelEntries = Object.entries(schemaCatalog.channels).sort(
-    ([, a], [, b]) => a.display_name.localeCompare(b.display_name),
-  );
+  // A channel this build cannot run is listed only where it is still switched
+  // on, so that it can be switched off.
+  const channelEntries = Object.entries(schemaCatalog.channels)
+    .filter(
+      ([name, entry]) =>
+        entry.available !== false ||
+        (channels[name] as { enabled?: boolean } | undefined)?.enabled === true,
+    )
+    .sort(([, a], [, b]) => a.display_name.localeCompare(b.display_name));
   const activeEntry = activeChannel
     ? schemaCatalog.channels[activeChannel]
     : undefined;
@@ -316,13 +324,25 @@ export default function PartnerChannels({
               </div>
               {activeEntry.available === false || !activeEntry.json_schema ? (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300">
-                  <strong className="font-medium">
-                    {t("This channel is not available on the server.")}
+                  <strong
+                    className="font-medium"
+                    title={activeEntry.unavailable_reason}
+                  >
+                    {t("This version of DeepSteam cannot use this channel.")}
                   </strong>{" "}
-                  {activeEntry.unavailable_reason && (
-                    <span className="font-mono">
-                      {activeEntry.unavailable_reason}
-                    </span>
+                  {activeValue.enabled === true && (
+                    <button
+                      type="button"
+                      className="font-medium underline underline-offset-2"
+                      onClick={() =>
+                        setActiveChannelConfig({
+                          ...activeValue,
+                          enabled: false,
+                        })
+                      }
+                    >
+                      {t("Switch it off")}
+                    </button>
                   )}
                 </div>
               ) : (

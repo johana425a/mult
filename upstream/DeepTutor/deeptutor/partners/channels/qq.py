@@ -67,6 +67,7 @@ class QQChannel(BaseChannel):
 
     name = "qq"
     display_name = "QQ"
+    required_modules = ("botpy",)
 
     @classmethod
     def default_config(cls) -> dict[str, Any]:

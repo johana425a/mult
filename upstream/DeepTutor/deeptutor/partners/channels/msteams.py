@@ -109,6 +109,7 @@ class MSTeamsChannel(BaseChannel):
 
     name = "msteams"
     display_name = "Microsoft Teams"
+    required_modules = ("jwt", "cryptography")
 
     @classmethod
     def default_config(cls) -> dict[str, Any]:
