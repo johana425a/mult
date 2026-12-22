@@ -145,6 +145,17 @@ class TheCorpus(unittest.TestCase):
             self.assertEqual(self.brief(name).coverage, coverage, name)
         self.assertEqual(self.brief("米氏常数与别构调节").missing, ("别构调节",))
 
+    def test_formulas_and_spaces_do_not_hide_a_passage(self):
+        chat = (
+            "用米氏方程反算加入抑制剂后的表观 $K_m$：\n\n"
+            r"$$K_{m,\mathrm{app}}=[S]\left(\frac{V_{\max}}{v}-1\right)$$"
+            "\n\n逐组代入五组反应速率的数据，各组结果都约为 30。ATP 合酶由 Fo 和 F1 两部分组成。"
+        )
+        (self.root / "对话.md").write_text(chat, encoding="utf-8")
+        for name in ("由速率数据反算表观Km", "由速率数据反算表观$K_m$", "ATP合酶", "ATP 合酶"):
+            self.assertEqual(self.brief(name).coverage, "full", name)
+        self.assertEqual(self.brief("光合磷酸化的量子产额").coverage, "none")
+
     def test_the_passage_on_the_subject_comes_before_general_ones(self):
         filler = [f"## 第{n}节\n\n膜的作用和机制有多种，本节讨论第{n}种情况。" for n in range(30)]
         text = "\n\n".join([*filler, f"## 胆固醇\n\n{CHOLESTEROL}"])
@@ -212,8 +223,23 @@ class TheBrief(unittest.IsolatedAsyncioTestCase):
             _, shown = await self.brief(self.context({"wf-1": text}))
             self.assertIn(f"- 生物化学.pdf ({gap})", shown)
             self.assertNotIn("NO TEXTBOOK EVIDENCE", shown)
-        _, shown = await self.brief(self.context({"wf-1": whole}))
+        # Searched to its end, and too long to be handed over whole.
+        book = textbook({page: ENZYME * 8 for page in range(1, 12)})
+        _, shown = await self.brief(self.context({"wf-1": book}))
         self.assertIn("NO TEXTBOOK EVIDENCE", shown)
+
+    async def test_a_short_material_is_given_whole(self):
+        # A chat the learner chose words the objective in its own way. The
+        # tutor read "no evidence" and told them that it said nothing about it.
+        chat = "## User\n第 2 题怎么算？\n\n## Assistant\n" + ENZYME
+        brief, shown = await self.brief(self.context({"tc-1": chat}), "双倒数图的斜率与截距")
+        self.assertEqual((brief.coverage, brief.missing), ("partial", ()))
+        self.assertIn(ENZYME, shown)
+        self.assertNotIn("NO TEXTBOOK EVIDENCE", shown)
+        # What the workspace holds about the objective still comes first.
+        (self.root / "课本.md").write_text(CHOLESTEROL, encoding="utf-8")
+        brief, _ = await self.brief(self.context({"tc-1": chat}))
+        self.assertEqual({e.path for e in brief.excerpts}, {"课本.md"})
 
     async def test_a_knowledge_base_is_to_be_searched_first(self):
         _, text = await self.brief(self.context(rag=["生化"]))
