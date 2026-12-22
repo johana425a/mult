@@ -90,7 +90,8 @@ class Store:
               CREATE TABLE IF NOT EXISTS harness_secrets (id TEXT PRIMARY KEY, protected TEXT, created_at TEXT);
             ''')
             columns = {r[1] for r in db.execute('PRAGMA table_info(lessons)')}
-            for column in ('warning', 'tts_coverage', 'llm_selection', 'resolved_model', 'model_snapshot', 'dt_reading_workspace_id', 'source_snapshot', 'workspace_id', 'job_attempt_id', 'recovery_message'):
+            for column in ('warning', 'tts_coverage', 'llm_selection', 'resolved_model', 'model_snapshot', 'dt_reading_workspace_id', 'source_snapshot', 'workspace_id', 'job_attempt_id', 'recovery_message',
+                           'mastery_path_id', 'objective_id', 'objective_name', 'objective_workspace_id'):
                 if column not in columns:
                     db.execute(f'ALTER TABLE lessons ADD COLUMN {column} TEXT')
             material_columns = {r[1] for r in db.execute('PRAGMA table_info(materials)')}

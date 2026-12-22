@@ -24,6 +24,8 @@ import {
   type PdfImage,
 } from '@openmaic/generation';
 import { createSceneWithActions } from '@/lib/server/scene-generation';
+import { ensureLessonCheck } from '@/lib/deepsteam/lesson-check';
+import { nanoid } from 'nanoid';
 import { generatePBLV2Project } from '@/lib/pbl/v2/agents/planner';
 import { getDefaultAgents } from '@/lib/orchestration/registry/store';
 import { createLogger } from '@/lib/logger';
@@ -648,7 +650,9 @@ export async function generateClassroom(
     throw new Error(outlinesResult.error || 'Failed to generate scene outlines');
   }
 
-  const { languageDirective, courseTitle, outlines } = outlinesResult.data;
+  const { languageDirective, courseTitle } = outlinesResult.data;
+  // DeepSteam (ADR 0021): every classroom closes with a 3-5 question quiz.
+  const outlines = ensureLessonCheck(outlinesResult.data.outlines, languageDirective, nanoid);
   log.info(
     `Generated ${outlines.length} scene outlines (languageDirective: ${languageDirective}, courseTitle: ${courseTitle ?? 'n/a'})`,
   );

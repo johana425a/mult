@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
 
     const systemPrompt = `You are a professional educational assessor. Grade the student's answer and provide brief feedback.
 Use the requested feedback language: ${language || 'en-US'}.
+When the grading guidance lists scoring points, award each point on its own by its share of the marks, and give nothing for a point the answer does not contain. Name the points that were missed in the feedback.
 You must reply in the following JSON format only (no other content):
 {"score": <integer from 0 to ${points}>, "comment": "<one or two sentences of feedback>"}`;
 
