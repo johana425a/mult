@@ -172,3 +172,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
 | 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
 | 0074 | [途中で終わった文章を、完成した文章として扱わない](adr-0074-unfinished-text.md) |
+| 0075 | [接続したエージェントの発言を失わない](adr-0075-connected-agents.md) |

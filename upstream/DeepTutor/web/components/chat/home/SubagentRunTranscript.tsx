@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { getTraceMeta } from "@/features/chat/trace";
+import { serviceMessage } from "@/lib/service-message";
 
 /**
  * A connected subagent's native run, rendered close to how its own CLI shows it:
@@ -143,7 +144,7 @@ function SubagentLine({ channel, text }: { channel: string; text: string }) {
     default:
       return (
         <div className="whitespace-pre-wrap break-all pl-4 text-[12px] leading-[1.55] text-[var(--muted-foreground)]/70">
-          {text}
+          {serviceMessage(text)}
         </div>
       );
   }

@@ -829,6 +829,7 @@
   "The selected model account needs authorization. Reconnect it in model settings.": "The selected model account needs authorization. Reconnect it in model settings.",
   "The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.": "The secure connection to the model service could not be verified. Check the clock of this computer and your network or proxy.",
   "The model stopped before the whole text was written. Your draft is unchanged. Edit a smaller part at a time.": "The model stopped before the whole text was written. Your draft is unchanged. Edit a smaller part at a time.",
+  "The earlier session no longer exists. Starting a new one.": "The earlier session no longer exists. Starting a new one.",
   "AI judge timed out. Please try again.": "The AI judge took too long. Try again.",
   "AI judgment stopped.": "AI judgment stopped.",
   "The model returned no text. Your draft is unchanged. Try again, or choose another model.": "The model returned no text. Your draft is unchanged. Try again, or choose another model.",
