@@ -3175,6 +3175,7 @@ export function ChatStateAdapterProvider({
           total: page.total,
           last_seq: page.last_seq,
           truncated: false,
+          tool_calls: message.trace.tool_calls,
           // The turn's span is measured over the whole stream and the trace
           // pages do not carry it, so dropping it here left the duration to be
           // re-derived from whatever events came back 鈥?and a turn that read

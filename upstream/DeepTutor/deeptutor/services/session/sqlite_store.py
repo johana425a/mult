@@ -2680,7 +2680,8 @@ class SQLiteSessionStore:
         stats = conn.execute(
             """
             SELECT COUNT(*) AS total, COALESCE(MAX(seq), 0) AS last_seq,
-                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at
+                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at,
+                   COUNT(CASE WHEN type = 'tool_call' THEN 1 END) AS tool_calls
             FROM turn_events WHERE turn_id = ?
             """,
             (turn_id,),
@@ -2729,6 +2730,7 @@ class SQLiteSessionStore:
             "total": total,
             "last_seq": int(stats["last_seq"]),
             "truncated": compacted or total != len(preview),
+            "tool_calls": int(stats["tool_calls"]),
             # How long the turn actually took, measured over *every* event
             # rather than the preview. The preview deliberately keeps only
             # tool and terminal events, so the moment the turn began — the
@@ -2753,6 +2755,7 @@ class SQLiteSessionStore:
             "total": len(events),
             "last_seq": max([int(event.get("seq") or 0) for event in events] or [0]),
             "truncated": omitted,
+            "tool_calls": sum(event.get("type") == "tool_call" for event in events),
             **_trace_bounds(min(stamps, default=None), max(stamps, default=None)),
         }
 

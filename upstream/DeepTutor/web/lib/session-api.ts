@@ -56,6 +56,8 @@ export interface MessageTraceMetadata {
   total?: number;
   last_seq?: number;
   truncated?: boolean;
+  /** Tool calls in the whole turn. The preview of a long one holds fewer. */
+  tool_calls?: number;
   /** Wall-clock start of the whole turn, epoch seconds. Supplied because the
    *  preview keeps only tool and terminal events: the moment the turn began
    *  is never among them, so timing the preview alone starts the clock at the

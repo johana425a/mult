@@ -115,6 +115,7 @@ import {
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import {
   hasStoredTrace,
+  omittedToolCalls,
   type MessageTraceMetadata,
 } from "@/features/chat/trace/memory";
 import type { OrphanedFailedTurn } from "@/lib/session-api";
@@ -1081,13 +1082,14 @@ export const AssistantMessage = memo(function AssistantMessage({
       processSettled,
     ],
   );
+  const unlistedToolCalls = omittedToolCalls(msg);
   const headerProcessSummary = useMemo(() => {
     if (!headerProcess) return undefined;
-    const toolCalls = countProcessToolCalls(headerProcess.segments);
+    const toolCalls = countProcessToolCalls(headerProcess.segments) + unlistedToolCalls;
     return toolCalls > 0
       ? t("{{count}} tool calls", { count: toolCalls })
       : undefined;
-  }, [headerProcess, t]);
+  }, [headerProcess, unlistedToolCalls, t]);
 
   const researchInProgress =
     outlineStatus === "researching" ||
