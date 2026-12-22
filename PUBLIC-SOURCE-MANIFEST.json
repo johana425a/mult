@@ -1594,9 +1594,9 @@
     },
     {
       "path": "integration/harness/test/workspaces.test.mjs",
-      "bytes": 37596,
-      "sha256": "c73936a2a9770dfbd6d2b12eafaa19455392fdc62783becc5632c834615843cf",
-      "git_blob_sha": "8a652bcf40fdd8309bd97b0a237d5eab8f3439da"
+      "bytes": 38576,
+      "sha256": "7190e9c0da63a7376a15d014887c922fdcf1e46434e2aa60709446caa818a473",
+      "git_blob_sha": "f0d603157096df554add2ca05f07d7000c954e70"
     },
     {
       "path": "integration/harness/workspace_http.mjs",
@@ -1630,9 +1630,9 @@
     },
     {
       "path": "integration/harness/workspaces.mjs",
-      "bytes": 110694,
-      "sha256": "9c3e467ae37a4c8ac13b8bafb05a2384fe74ba3183c0ee6109545d069532a5cd",
-      "git_blob_sha": "547820b7c5bbb0fdae9d032d1bd1adb7c5c49b22"
+      "bytes": 110917,
+      "sha256": "806b9dd01d4f3c5677e8e5f2a481337d81f4a0b0da173cc5d3715938bb3dba7d",
+      "git_blob_sha": "a28e2c2cda685a791e52677d3011c43d3b3073fb"
     },
     {
       "path": "integration/harness_bridge.py",
