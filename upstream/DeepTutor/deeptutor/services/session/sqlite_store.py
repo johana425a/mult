@@ -15,9 +15,11 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 from typing import Any
 import uuid
+from weakref import WeakKeyDictionary
 
 try:  # POSIX
     import fcntl
@@ -367,7 +369,10 @@ class SQLiteSessionStore:
         self.db_path = db_path or path_service.get_chat_history_db()
         ensure_private_directory(self.db_path.parent)
         self._migrate_legacy_db(path_service)
-        self._lock = asyncio.Lock()
+        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            WeakKeyDictionary()
+        )
+        self._locks_guard = threading.Lock()
         with _migration_lock(self.db_path):
             self._initialize()
         ensure_private_file(self.db_path)
@@ -1225,8 +1230,19 @@ class SQLiteSessionStore:
             "AND source != 'mastery_path' AND result NOT IN ('ungraded', 'voided')"
         )
 
+    def _loop_lock(self) -> asyncio.Lock:
+        """The lock of the running event loop.
+
+        The materials of a study goal are read in a worker thread with a loop of
+        its own. An asyncio lock belongs to one loop: shared, it raised in the
+        other one whenever both wanted the store, and the learner's chosen chat
+        counted as unreadable. Between loops SQLite's own locks do the work.
+        """
+        with self._locks_guard:
+            return self._locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
     async def _run(self, fn, *args):
-        async with self._lock:
+        async with self._loop_lock():
             return await asyncio.to_thread(fn, *args)
 
     @asynccontextmanager
