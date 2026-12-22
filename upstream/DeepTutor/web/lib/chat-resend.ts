@@ -34,6 +34,32 @@ export function isFailedTurnVisible<T extends ChatBranchMessage>(
   return false;
 }
 
+/** What a refused message is sent again with. Everything stays as written; only
+ *  a refusal for lack of a usable model takes the conversation's current one. */
+export function resendSnapshot<S, T extends { llmSelection?: S | null }>(
+  snapshot: T,
+  refusalCode: string | undefined,
+  currentSelection: S | null,
+): T {
+  return refusalCode === "model_selection_required"
+    ? { ...snapshot, llmSelection: currentSelection }
+    : snapshot;
+}
+
+/** The transcript and status left once its unsent last message is discarded. */
+export function withoutUnsentTail<T extends ChatBranchMessage & {
+  events?: readonly { type: string; metadata?: Record<string, unknown> | null }[];
+}>(messages: readonly T[]): { messages: T[]; failed: boolean } {
+  const rest = messages.slice(0, -1);
+  const tail = rest.at(-1);
+  return {
+    messages: rest,
+    failed: Boolean(tail?.failedSubmission) || Boolean(tail?.events?.some(
+      (event) => event.type === "error" && Boolean(event.metadata?.turn_terminal),
+    )),
+  };
+}
+
 interface LocalMessage {
   id?: MessageId;
   parentMessageId?: MessageId | null;

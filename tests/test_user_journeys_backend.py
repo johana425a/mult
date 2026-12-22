@@ -589,6 +589,66 @@ class SendingTests(JourneyCase):
         self.assertEqual(0, self.cap.calls)
         await self.assertNextSendWorks()
 
+    async def test_new_chat_without_a_model_says_so_and_leaves_nothing_behind(self):
+        from deeptutor.services.session.turn_rejection import describe_rejection
+
+        resolve = "deeptutor.services.model_selection.runtime.resolve_model_selection"
+        before = [row["id"] for row in await self.app.store.list_sessions()]
+        for refusal in (ValueError("Select a default model first."),
+                        PermissionError("This model is not assigned to your account.")):
+            for submission in ({"client_submission_id": "sub-model"}, {}):
+                with self.subTest(refusal=str(refusal), submission=submission):
+                    with patch(resolve, side_effect=refusal), self.assertRaises(RuntimeError) as caught:
+                        await self.app.send("第一条问题", session_id=None, **submission)
+                    described = describe_rejection(caught.exception, language="zh")
+                    self.assertEqual("model_selection_required", described["metadata"]["cause_code"])
+                    self.assertIn("模型", described["content"])
+                    self.assertLearnerSafe(described["content"], "model rejection")
+                    rows = [row["id"] for row in await self.app.store.list_sessions()]
+                    self.assertEqual(before, rows)
+        # The same message goes out once a model was chosen, under its own id.
+        self.cap.script(say("好的"))
+        turn = await self.app.send("第一条问题", session_id=None, client_submission_id="sub-model",
+                                   llm_selection={"profile_id": "p", "model_id": "m"})
+        await self.app.settle(turn["id"])
+        self.assertEqual("completed", (await self.app.store.get_turn(turn["id"]))["status"])
+        self.assertEqual(len(before) + 1, len(await self.app.store.list_sessions()))
+
+    async def test_refused_repeat_does_not_undo_the_start_it_repeats(self):
+        gate, entered = asyncio.Event(), asyncio.Event()
+        original = self.app.runtime.start_turn
+        calls = 0
+
+        async def start_turn(payload):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise RuntimeError("Session already has an active or recovering turn")
+            entered.set()
+            await gate.wait()
+            return await original(payload)
+
+        self.app.runtime.start_turn = start_turn
+        self.cap.script(say("一次"))
+        send = lambda: self.app.send("同一条", session_id=None, client_submission_id="sub-2")
+        first = asyncio.create_task(send())
+        await entered.wait()
+        with self.assertRaises(RuntimeError):
+            await send()
+        gate.set()
+        turn = await first
+        await self.app.settle(turn["id"])
+        self.assertEqual("completed", (await self.app.store.get_turn(turn["id"]))["status"])
+        self.app.runtime.start_turn = original
+        self.assertEqual(turn["id"], (await send())["id"])
+
+    async def test_refused_message_keeps_an_existing_conversation(self):
+        resolve = "deeptutor.services.model_selection.runtime.resolve_model_selection"
+        with patch(resolve, side_effect=ValueError("gone")), self.assertRaises(RuntimeError):
+            await self.app.send("问题", client_submission_id="sub-3")
+        self.assertIsNotNone(await self.app.store.get_session("s"))
+        await self.assertNextSendWorks()
+
     async def test_very_long_and_unusual_text_round_trips(self):
         for content in (
             "长" * 100_000,
@@ -1249,7 +1309,11 @@ class RejectionDescriptionTests(unittest.TestCase):
     def test_every_refusal_is_calm_structured_and_localized(self):
         from deeptutor.reading.source_revision import ReadingRevisionConflict
         from deeptutor.services.session.protocol import ActiveTurnConflict
-        from deeptutor.services.session.turn_rejection import TurnInputRequired, describe_rejection
+        from deeptutor.services.session.turn_rejection import (
+            TurnInputRequired,
+            TurnModelRequired,
+            describe_rejection,
+        )
         from pydantic import BaseModel, ValidationError
 
         class Strict(BaseModel):
@@ -1267,6 +1331,7 @@ class RejectionDescriptionTests(unittest.TestCase):
             (ReadingRevisionConflict("zh"), "execution_source_context_changed", False),
             (RuntimeError("MASTERY_BINDING_CHANGED: x"), "mastery_binding_changed", True),
             (TurnInputRequired(), "input_required", False),
+            (TurnModelRequired("Select a default model first."), "model_selection_required", True),
             (invalid, "", False),
             (OSError("database is locked"), "", True),
             (KeyError("payload"), "", True),

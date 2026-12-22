@@ -34,6 +34,13 @@ class TurnInputRequired(RuntimeError):
         super().__init__(f"{INPUT_REQUIRED_ERROR}: the message has no text or attachment")
 
 
+class TurnModelRequired(RuntimeError):
+    """No usable model: none was chosen, or the chosen one is gone or not allowed."""
+
+    error_code = recovery.MODEL_REQUIRED
+    retryable = True
+
+
 _REASON_MESSAGES: dict[str, dict[str, str]] = {
     "not_sent": {
         "en": "This message was not sent. Please send it again.",
@@ -219,6 +226,7 @@ def has_turn_input(payload: dict[str, Any]) -> bool:
 
 __all__ = [
     "TurnInputRequired",
+    "TurnModelRequired",
     "describe_rejection",
     "has_turn_input",
     "is_rejection_safe",

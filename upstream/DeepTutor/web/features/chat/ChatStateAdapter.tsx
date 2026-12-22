@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import {
   clearFailedSubmission,
   moveFailedSubmissions,
+  noteFailedSubmissionRefusal,
   readFailedSubmissions,
   serverContainsFailedSubmission,
   storeFailedSubmission,
@@ -79,7 +80,12 @@ import {
   SUBMIT_CONNECT_RETRY_LIMIT,
 } from "@/lib/send-retry";
 import { reconcileTurnIds } from "@/lib/turn-reconcile";
-import { decideFailedTurnReplay, isFailedTurnVisible } from "@/lib/chat-resend";
+import {
+  decideFailedTurnReplay,
+  isFailedTurnVisible,
+  resendSnapshot,
+  withoutUnsentTail,
+} from "@/lib/chat-resend";
 import {
   isRetractionMarker,
   recomputeAnswerContent,
@@ -549,6 +555,7 @@ type Action =
       key?: string;
       configuration: SessionConfiguration;
     }
+  | { type: "DISCARD_UNSENT"; key: string; submissionId: string }
   | { type: "ENSURE_DRAFT_SESSION"; key: string; failedRecords?: FailedSubmissionRecord[] }
   | {
       type: "SET_SELECTED_BRANCH";
@@ -656,6 +663,7 @@ function restoredFailedMessage(
     failedSubmission: true,
     failedSubmissionNeedsReview: record.retryRequiresReview,
     failedSubmissionId: record.submissionId,
+    ...(record.refusalCode ? { failedSubmissionCode: record.refusalCode } : {}),
   };
 }
 
@@ -907,6 +915,24 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               message.failedSubmissionId === action.submissionId
                 ? { ...message, failedSubmissionNotSaved: !action.saved }
                 : message),
+          },
+        },
+      };
+    }
+    case "DISCARD_UNSENT": {
+      const session = state.sessions[action.key];
+      const tail = session?.messages.at(-1);
+      if (!session || session.isStreaming || !tail?.failedSubmission ||
+          tail.failedSubmissionId !== action.submissionId) return state;
+      const rest = withoutUnsentTail(session.messages);
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: {
+            ...session,
+            messages: rest.messages,
+            status: rest.failed ? "failed" : "idle",
           },
         },
       };
@@ -1718,6 +1744,8 @@ interface ChatContextValue {
    *  original request snapshot (attachments, capability, tools, KB, etc.)
    *  so the new turn runs with the same context as the failed one. */
   resendLastMessage: () => void;
+  /** Remove the unsent message at the end of the conversation. */
+  discardUnsentMessage: () => void;
   deleteTurn: (messageId: number) => Promise<void>;
   /** Re-send a user message under a new branch (sibling of the original).
    *  Uses the composer's current capability / refs 鈥?only the text is
@@ -2670,7 +2698,19 @@ export function ChatStateAdapterProvider({
         // user row. Other terminal errors are not causal proof that the user
         // row was persisted either; transcript reconciliation uses the
         // client_submission_id stored on that row.
+        const pendingSubmission = pendingSubmissionIdsRef.current.get(effectiveKey);
         pendingSubmissionIdsRef.current.delete(effectiveKey);
+        // An admission rejection only says "start_turn_rejected"; the
+        // cause (changed source, changed binding) is in its prose. Keep
+        // the specific code when there is one, so the learner is not told
+        // to resend something that cannot succeed unchanged.
+        const cause = classifyTurnFailure(failureInputFromEvent(event));
+        const specificCause = isSpecificSubmissionKind(cause.kind);
+        if (submissionRejected && specificCause && pendingSubmission) {
+          noteFailedSubmissionRefusal(
+            pendingSubmission.storageKey, pendingSubmission.submissionId, cause.code,
+          );
+        }
         const status = restoredStatus ?? String(
           (event.metadata as { status?: string } | undefined)?.status ||
             "failed",
@@ -2681,14 +2721,7 @@ export function ChatStateAdapterProvider({
           status: status as SessionRuntimeStatus,
           turnId: event.turn_id || null,
           submissionFailed: submissionRejected,
-          failureCode: (() => {
-            // An admission rejection only says "start_turn_rejected"; the
-            // cause (changed source, changed binding) is in its prose. Keep
-            // the specific code when there is one, so the learner is not told
-            // to resend something that cannot succeed unchanged.
-            const cause = classifyTurnFailure(failureInputFromEvent(event));
-            return isSpecificSubmissionKind(cause.kind) ? cause.code : reason || undefined;
-          })(),
+          failureCode: specificCause ? cause.code : reason || undefined,
         });
         displacedPlacementRef.current.delete(effectiveKey);
         if (event.source === "transport") {
@@ -4358,7 +4391,9 @@ export function ChatStateAdapterProvider({
       // Remove the trailing failed assistant bubble so the new turn's
       // STREAM_START placeholder replaces it rather than stacking below.
       dispatch({ type: "POP_LAST_ASSISTANT", key });
-      const snapshot = liveLastUser.requestSnapshot;
+      const snapshot = resendSnapshot(
+        liveLastUser.requestSnapshot, liveLastUser.failedSubmissionCode, liveSession.llmSelection,
+      );
       void sendMessage(
         snapshot.content,
         undefined,
@@ -4475,6 +4510,18 @@ export function ChatStateAdapterProvider({
     retryUnsavedTail();
   }, [regenerateLastMessage, sendMessage, markAutoRetry, scheduleResendRecheck]);
   resendRef.current = resendLastMessage;
+
+  const discardUnsentMessage = useCallback(() => {
+    const key = stateRef.current.selectedKey;
+    const session = key ? stateRef.current.sessions[key] : undefined;
+    const tail = session?.messages.at(-1);
+    if (!key || !session || session.isStreaming || !tail?.failedSubmission ||
+        !tail.failedSubmissionId) return;
+    clearFailedSubmission(
+      session.sessionId ?? draftFailedSubmissionKey(session.workspaceId), tail.failedSubmissionId,
+    );
+    dispatch({ type: "DISCARD_UNSENT", key, submissionId: tail.failedSubmissionId });
+  }, []);
 
   const derivedState = useMemo<ChatState>(() => {
     const current = ensureSelectedSession(state);
@@ -4827,6 +4874,7 @@ export function ChatStateAdapterProvider({
       takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
+      discardUnsentMessage,
       deleteTurn,
       editMessage,
       switchBranch,
@@ -4860,6 +4908,7 @@ export function ChatStateAdapterProvider({
       takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
+      discardUnsentMessage,
       deleteTurn,
       editMessage,
       switchBranch,

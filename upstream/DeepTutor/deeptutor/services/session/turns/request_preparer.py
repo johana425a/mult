@@ -473,7 +473,11 @@ class TurnRequestPreparer:
             ),
             "config": validated_public_config,
         }
-        from deeptutor.services.session.turn_rejection import TurnInputRequired, has_turn_input
+        from deeptutor.services.session.turn_rejection import (
+            TurnInputRequired,
+            TurnModelRequired,
+            has_turn_input,
+        )
 
         if not has_turn_input(payload):
             # Nothing to answer: refuse before a turn or an empty question row
@@ -638,7 +642,7 @@ class TurnRequestPreparer:
             frozen_llm_config, resolved_selection, resolved_model = resolve_model_selection(raw_llm_selection)
             llm_selection = _llm_selection_dict(raw_llm_selection)
         except (ValueError, PermissionError) as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise TurnModelRequired(str(exc)) from exc
         # If the caller didn't pin a per-turn tool list (e.g. non-web
         # channels or the new web UI which sources tools from
         # /settings/tools), back-fill from the user's saved toggleable-tool

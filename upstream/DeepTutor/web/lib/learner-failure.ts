@@ -50,6 +50,8 @@ export type LearnerFailureKind =
   | "setup_needed"
   /** The provider does not know the selected model (its name or address is wrong). */
   | "model_missing"
+  /** No model was chosen, or the chosen one was removed or is not allowed. */
+  | "model_needed"
   /** The message itself is longer than the selected model can read. */
   | "too_long"
   /** The message never reached the server; its text is kept as an unsent row. */
@@ -189,6 +191,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_context_exceeded: "too_long",
   content_too_long: "too_long",
   model_not_found: "model_missing",
+  model_selection_required: "model_needed",
   model_authentication_required: "setup_needed",
   provider_auth_required: "setup_needed",
   authentication_error: "setup_needed",
@@ -243,6 +246,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "source_changed",
   "setup_needed",
   "model_missing",
+  "model_needed",
   "too_long",
   "usage_limit",
   "input_required",
@@ -258,6 +262,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "setup_changed",
   "setup_needed",
   "model_missing",
+  "model_needed",
   "too_long",
   "rejected",
   "topic_changed",
@@ -473,6 +478,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "服务商那边找不到所选的模型。在「设置」里检查模型名称和接口地址，或者换一个模型后再继续，你的问题已经保留。",
     en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
   },
+  model_needed: {
+    zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",
+    en: "No model is ready for this conversation. Choose a model or connect one in Settings, then send again; your message is kept.",
+  },
   too_long: {
     zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
     en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
@@ -523,6 +532,12 @@ export function continueCommand(language: unknown): string {
   return CONTINUE_COMMAND[learnerLanguage(language)];
 }
 const SEND_AGAIN: Pair = { zh: "重新发送", en: "Send again" };
+const DISCARD: Pair = { zh: "不发了", en: "Discard" };
+
+/** Label of the action that removes a message that was never sent. */
+export function discardUnsentLabel(language: unknown): string {
+  return DISCARD[learnerLanguage(language)];
+}
 
 export interface LearnerFailureCopyInput {
   kind: LearnerFailureKind;

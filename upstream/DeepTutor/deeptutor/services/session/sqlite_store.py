@@ -1290,6 +1290,40 @@ class SQLiteSessionStore:
     ) -> str:
         return await self._run(self._reserve_submission_sync, submission_id, digest, session_id)
 
+    def _release_unstarted_sync(
+        self, session_id: str, submission_id: str | None, created_session: bool
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if submission_id:
+                conn.execute(
+                    "DELETE FROM turn_submissions"
+                    " WHERE client_submission_id = ? AND session_id = ? AND turn_id IS NULL",
+                    (submission_id, session_id),
+                )
+            if created_session:
+                conn.execute(
+                    """
+                    DELETE FROM sessions WHERE id = ?
+                        AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = sessions.id)
+                        AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM turn_submissions WHERE session_id = sessions.id
+                        )
+                    """,
+                    (session_id,),
+                )
+
+    async def release_unstarted(
+        self, session_id: str, submission_id: str | None = None, *, created_session: bool = False
+    ) -> None:
+        """Undo what a refused start left behind before a turn existed.
+
+        The submission can then be sent again with another model, and a new
+        conversation that holds nothing does not stay in the list.
+        """
+        await self._run(self._release_unstarted_sync, session_id, submission_id, created_session)
+
     def _submission_turn_sync(self, submission_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(

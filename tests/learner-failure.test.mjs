@@ -20,7 +20,7 @@ const {
 
 const KINDS = ['connection', 'busy', 'incomplete', 'rejected', 'source_changed',
   'setup_changed', 'topic_changed', 'tool_unavailable', 'input_required', 'usage_limit',
-  'setup_needed', 'model_missing', 'too_long', 'unsent'];
+  'setup_needed', 'model_missing', 'model_needed', 'too_long', 'unsent'];
 
 test('every TurnFailureCode of the turn protocol has a learner kind', () => {
   const protocol = read('upstream/DeepTutor/web/contracts/generated/turn-protocol.ts');
@@ -73,6 +73,7 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'content_too_long', retryable: false }, 'too_long', false],
     [{ code: 'model_not_found', retryable: true }, 'model_missing', false],
     [{ code: 'AUTH', retryable: true }, 'setup_needed', false],
+    [{ cause: 'model_selection_required', reason: 'start_turn_rejected', retryable: true }, 'model_needed', false],
     [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
   ];
   for (const [input, kind, autoRetry] of cases) {

@@ -512,6 +512,7 @@ HARNESS_UNAVAILABLE = "harness_unavailable"
 INPUT_REQUIRED = "input_required"
 CONTENT_TOO_LONG = "content_too_long"
 MODEL_NOT_FOUND = "model_not_found"
+MODEL_REQUIRED = "model_selection_required"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -528,6 +529,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     CONTENT_TOO_LONG: False,
     # The learner corrects the model settings, then retries the same question.
     MODEL_NOT_FOUND: True,
+    # The learner chooses a model, then sends the same message.
+    MODEL_REQUIRED: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -549,6 +552,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     CONTENT_TOO_LONG: CONTENT_TOO_LONG,
     "context_window_exceeded": CONTENT_TOO_LONG,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
+    MODEL_REQUIRED: MODEL_REQUIRED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -598,6 +602,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The provider does not offer the selected model. Check the model name and address in model settings, or choose another model, then press Retry; your question is saved.",
         "zh": "服务商那边找不到所选的模型。请在模型设置中检查模型名称和接口地址，或换一个模型，然后点「重试」；你的问题已经保存。",
         "ja": "選択したモデルが提供元に見つかりません。モデル設定でモデル名と接続先を確認するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_REQUIRED: {
+        "en": "No model is ready for this conversation. Choose a model, or connect one in Settings, then send your message again; its text is kept.",
+        "zh": "这个对话还没有可用的模型。请先选择一个模型，或到「设置」里连接一个，然后重新发送；消息内容已经保留。",
+        "ja": "この会話で使えるモデルがありません。モデルを選ぶか、「設定」で接続してから、もう一度送信してください。メッセージの内容は残っています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
