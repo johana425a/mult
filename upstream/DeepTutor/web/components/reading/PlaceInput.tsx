@@ -20,7 +20,7 @@ export function PlaceInput({
   const [draft, setDraft] = useState<string | null>(null);
   if (draft === null) {
     return (
-      <Tooltip label={t("Go to…")}>
+      <Tooltip label={t("Go to…")} className="max-w-full">
         <button
           type="button"
           onClick={() => setDraft(String(current))}

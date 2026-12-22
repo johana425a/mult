@@ -840,15 +840,7 @@ export function MasteryStudy({
             {t("guidedLearning.reviewComplete.title")}
           </h2>
           <p className="mt-2 text-[13px] text-[var(--muted-foreground)]">
-            {t("guidedLearning.reviewComplete.body", {
-              predicted: Math.round(
-                topic.control.summary?.projection?.predicted_score ?? 0,
-              ),
-              target: Math.round(
-                topic.control.summary?.projection?.target_score ?? 100,
-              ),
-              max: Math.round(topic.control.summary?.projection?.score_max ?? 150),
-            })}
+            {t("guidedLearning.reviewComplete.body")}
           </p>
           <div className="mt-4 flex gap-2">
             <button
