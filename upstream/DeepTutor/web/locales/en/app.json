@@ -4924,16 +4924,16 @@
   "Ready to review": "Ready to review",
   "Reviewed today": "Reviewed today",
   "Scheduled for later": "Scheduled for later",
-  "Mastered questions leave this round and return when your next review is due.": "Mastered questions leave this round and return when your next review is due.",
+  "Questions you remember leave this round and come back when they are due again.": "Questions you remember leave this round and come back when they are due again.",
   "Recall first, then check. Forgotten questions come back in this round.": "Recall first, then check. Forgotten questions come back in this round.",
   "Manage question bank": "Manage question bank",
-  "I have mastered this": "I have mastered this",
+  "I already remember this": "I already remember this",
   "{{count}} remaining": "{{count}} remaining",
   "{{count}} skipped questions remain due.": "{{count}} skipped questions remain due.",
   "Practice again this round": "Practice again this round",
-  "Review in a few days": "Review in a few days",
+  "Comes back when it is due again": "Comes back when it is due again",
   "Practice analytics": "Practice analytics",
-  "Mastered · Next question": "Mastered · Next question",
+  "Remembered · Next question": "Remembered · Next question",
   "Practice again": "Practice again",
   "Clear knowledge selection": "Clear knowledge selection",
   "skills": "skills",
@@ -5692,5 +5692,6 @@
   "Open a folder as a new workspace (Ctrl+O)": "Open a folder as a new workspace (Ctrl+O)",
   "The complete request could not be verified. Deny or skip it and request it again.": "The complete request could not be verified. Deny or skip it and request it again.",
   "Use the buttons on the request above to answer it. Your text is kept in the box.": "Use the buttons on the request above to answer it. Your text is kept in the box.",
-  "A newer question is waiting above. Your text is kept in the box so you can answer it.": "A newer question is waiting above. Your text is kept in the box so you can answer it."
+  "A newer question is waiting above. Your text is kept in the box so you can answer it.": "A newer question is waiting above. Your text is kept in the box so you can answer it.",
+  "Remembered": "Remembered"
 }

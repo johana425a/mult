@@ -1,21 +1,45 @@
-"""Transactional review history and import staging in the user's notebook DB."""
+"""Question-level review state, kept in the user's notebook DB.
+
+ADR 0019: one learning record, one retention algorithm.
+
+* Every practice review is appended to ``assessment_attempts`` (the shared
+  attempt log) in the same transaction as its practice event.
+* A question linked to a Mastery objective has no schedule of its own: it is
+  due when its objective is due, and its review is evidence for that
+  objective (applied after commit, replayed by the startup reconciler).
+* An unlinked question keeps a :class:`RepetitionState` in ``retention_json``
+  and is scheduled by the same :class:`SpacedRepetitionScheduler`.
+* Rows written by the retired SM-2 scheduler are converted lazily, on their
+  next review; their stored due time is kept. Reads never rewrite state.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import time
 import uuid
 
-from .scheduler import DAY, Rating, day_bounds, schedule
+from .scheduler import DAY, Rating, day_bounds, rating_evidence
+
+logger = logging.getLogger(__name__)
 
 # Legacy correct or manually mastered questions start with a three-day interval.
-# Once reviewed, the saved adaptive schedule is authoritative.
+# Once reviewed, the saved schedule is authoritative.
 _DUE_AT_SQL = """(CASE WHEN (n.resolved=1 OR n.is_correct=1)
     AND COALESCE(r.review_count, 0)=0 THEN n.updated_at + 259200
     ELSE COALESCE(r.due_at, n.created_at) END)"""
+_LINKED_SQL = "(COALESCE(n.mastery_path_id, '') != '' AND COALESCE(n.knowledge_point_id, '') != '')"
+
+ObjectiveKey = tuple[str, str]
+# Given (path_id, objective_id) pairs, return each objective's next review time.
+# Missing pairs (deleted path or objective, never scheduled) fall back to the
+# question's own stored due time.
+ObjectiveDue = Callable[[set[ObjectiveKey]], dict[ObjectiveKey, float]]
 
 
 class ReviewConflict(ValueError):
@@ -88,6 +112,10 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
             WHERE entry_id = NEW.id AND (OLD.is_correct = 1 OR OLD.result = 'ungraded');
         END;
     """)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(practice_review_state)")}
+    if "retention_json" not in columns:
+        # interval_days/ease/streak stay as read-only legacy columns.
+        conn.execute("ALTER TABLE practice_review_state ADD COLUMN retention_json TEXT")
     if not existing:
         # Additive migration: original IDs, answers, timestamps and categories stay intact.
         conn.execute("""
@@ -97,9 +125,84 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
         """)
 
 
+
+
+def _legacy_state(row: dict | None, entry: dict, now: float):
+    """Retention state for a question that has none yet.
+
+    A row from the retired scheduler keeps its stored due time; its interval
+    becomes the starting stability. A question never reviewed starts from the
+    same due time the queue already showed for it.
+    """
+    from deeptutor.learning.models import KnowledgeType, RepetitionState
+    from deeptutor.learning.scheduler import (
+        DEFAULT_DESIRED_RETENTION,
+        SpacedRepetitionScheduler,
+    )
+
+    scheduler = SpacedRepetitionScheduler()
+    if row and row.get("retention_json"):
+        return RepetitionState.model_validate_json(row["retention_json"])
+    reviewed = bool(row and int(row.get("review_count") or 0))
+    if row and row.get("due_at") is not None and (reviewed or not entry.get("is_correct")):
+        due = float(row["due_at"])
+        interval = float(row.get("interval_days") or 1)
+        anchor = row.get("last_review_at") or row.get("first_wrong_at") or entry.get("created_at")
+    elif entry.get("is_correct") or entry.get("resolved"):
+        due = float(entry.get("updated_at") or now) + 3 * DAY
+        interval = 3.0
+        anchor = entry.get("updated_at")
+    else:
+        due = float(entry.get("created_at") or now)
+        interval = 1.0
+        anchor = entry.get("created_at")
+    state = RepetitionState(
+        next_review_at=due,
+        stability=scheduler._stability_from_interval(interval, DEFAULT_DESIRED_RETENTION),
+        review_count=int((row or {}).get("review_count") or 0),
+        lapse_count=int((row or {}).get("lapses") or 0),
+        last_review_at=(row or {}).get("last_review_at"),
+        last_scheduled_at=float(anchor) if anchor is not None else None,
+    )
+    return scheduler.hydrate(state, KnowledgeType.MEMORY)
+
+
+def objective_due_from_store(store=None) -> ObjectiveDue:
+    """Resolve objective due times from the Mastery learning store."""
+
+    def resolve(keys: set[ObjectiveKey]) -> dict[ObjectiveKey, float]:
+        nonlocal store
+        if not keys:
+            return {}
+        if store is None:
+            from deeptutor.learning.assessment import _get_learning_store
+
+            store = _get_learning_store()
+        due: dict[ObjectiveKey, float] = {}
+        for path_id in sorted({path for path, _ in keys}):
+            try:
+                progress = store.load(path_id)
+            except (OSError, ValueError):
+                logger.warning("Practice could not read mastery path %s", path_id, exc_info=True)
+                continue
+            if progress is None:
+                continue
+            for key in keys:
+                if key[0] != path_id:
+                    continue
+                state = progress.repetition_states.get(key[1])
+                if state is not None:
+                    due[key] = float(state.next_review_at)
+        return due
+
+    return resolve
+
+
 class PracticeStore:
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, *, objective_due: ObjectiveDue | None = None, learning_store=None):
         self.db_path = db_path
+        self._learning_store = learning_store
+        self._objective_due = objective_due or objective_due_from_store(learning_store)
 
     @contextmanager
     def connect(self):
@@ -124,6 +227,29 @@ class PracticeStore:
             params.extend(session_ids)
         return sql, params
 
+    def _due_rows(self, conn: sqlite3.Connection, scope: str, params: list) -> list[tuple[float, int]]:
+        """(effective due time, entry id) for every question in scope.
+
+        Linked questions follow their objective; everything else follows its
+        own stored state (ADR 0019).
+        """
+        rows = conn.execute(
+            f"""
+            SELECT n.id, n.mastery_path_id AS path_id, n.knowledge_point_id AS kp_id,
+                {_LINKED_SQL} AS linked, {_DUE_AT_SQL} AS own_due
+            FROM notebook_entries n LEFT JOIN sessions s ON s.id = n.session_id
+            LEFT JOIN practice_review_state r ON r.entry_id = n.id WHERE {scope}
+        """,  # nosec B608 - fixed scope SQL; values bound
+            params,
+        ).fetchall()
+        keys = {(row["path_id"], row["kp_id"]) for row in rows if row["linked"]}
+        objective_due = self._objective_due(keys) if keys else {}
+        result = []
+        for row in rows:
+            due = objective_due.get((row["path_id"], row["kp_id"])) if row["linked"] else None
+            result.append((float(row["own_due"] if due is None else due), int(row["id"])))
+        return result
+
     def overview(
         self, timezone: str, session_ids: list[str] | None = None, now: float | None = None
     ) -> dict:
@@ -133,16 +259,13 @@ class PracticeStore:
         with self.connect() as conn:
             row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS total,
-                    COALESCE(SUM(r.is_mistake = 1), 0) AS mistakes,
-                    COALESCE(SUM({_DUE_AT_SQL} <= ?), 0) AS due,
-                    COALESCE(SUM({_DUE_AT_SQL} <= ?), 0) AS overdue,
-                    MIN({_DUE_AT_SQL}) AS next_due_at
+                SELECT COUNT(*) AS total, COALESCE(SUM(r.is_mistake = 1), 0) AS mistakes
                 FROM notebook_entries n LEFT JOIN sessions s ON s.id = n.session_id
                 LEFT JOIN practice_review_state r ON r.entry_id = n.id WHERE {scope}
             """,  # nosec B608 - fixed scope SQL; values bound
-                [now, start, *params],
-            ).fetchone()  # nosec B608 - bound scope values
+                params,
+            ).fetchone()
+            dues = [due for due, _ in self._due_rows(conn, scope, params)]
             completed = conn.execute(
                 f"""
                 SELECT COUNT(DISTINCT e.entry_id) FROM practice_review_events e
@@ -151,7 +274,16 @@ class PracticeStore:
             """,  # nosec B608 - fixed scope SQL; values bound
                 [start, end, *params],
             ).fetchone()[0]  # nosec B608
-        return {**dict(row), "reviewed_today": completed, "day_end": end, "timezone": timezone}
+        return {
+            "total": row["total"],
+            "mistakes": row["mistakes"],
+            "due": sum(due <= now for due in dues),
+            "overdue": sum(due <= start for due in dues),
+            "next_due_at": min(dues, default=None),
+            "reviewed_today": completed,
+            "day_end": end,
+            "timezone": timezone,
+        }
 
     def analytics(
         self,
@@ -183,34 +315,64 @@ class PracticeStore:
             scope += " AND EXISTS(SELECT 1 FROM notebook_entry_categories c WHERE c.entry_id=n.id AND c.category_id=?)"
             params.append(category_id)
         with self.connect() as conn:
+            due = sorted(item for item in self._due_rows(conn, scope, params) if item[0] <= now)
+        return [entry_id for _, entry_id in due[:limit]]
+
+    def due_entries(
+        self, session_ids: list[str] | None = None, now: float | None = None
+    ) -> list[dict]:
+        """Due questions with the fields the Today view groups by."""
+        now = time.time() if now is None else now
+        scope, params = self._scope(session_ids)
+        with self.connect() as conn:
+            due = {entry_id: at for at, entry_id in self._due_rows(conn, scope, params) if at <= now}
+            if not due:
+                return []
+            marks = ",".join("?" for _ in due)
             rows = conn.execute(
-                f"""
-                SELECT n.id FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
-                LEFT JOIN practice_review_state r ON r.entry_id=n.id
-                WHERE {_DUE_AT_SQL} <= ? AND {scope}
-                ORDER BY {_DUE_AT_SQL}, n.id LIMIT ?
-            """,  # nosec B608 - fixed scope SQL; values bound
-                [now, *params, limit],
-            ).fetchall()  # nosec B608
-        return [row["id"] for row in rows]
+                f"""SELECT n.id, n.question, n.source, n.material_title, n.mastery_path_id,
+                    n.knowledge_point_id, COALESCE(r.is_mistake, 0) AS is_mistake
+                    FROM notebook_entries n LEFT JOIN practice_review_state r ON r.entry_id=n.id
+                    WHERE n.id IN ({marks})""",  # nosec B608 - placeholders only
+                list(due),
+            ).fetchall()
+        return sorted(
+            ({**dict(row), "due_at": due[row["id"]]} for row in rows),
+            key=lambda item: (item["due_at"], item["id"]),
+        )
 
     def state(self, entry_id: int) -> dict:
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM practice_review_state WHERE entry_id=?", (entry_id,)
             ).fetchone()
-        return (
-            dict(row)
+            entry = conn.execute(
+                "SELECT mastery_path_id, knowledge_point_id FROM notebook_entries WHERE id=?",
+                (entry_id,),
+            ).fetchone()
+        result = (
+            {
+                key: value
+                for key, value in dict(row).items()
+                if key not in {"retention_json", "interval_days", "ease", "streak"}
+            }
             if row
             else {
                 "entry_id": entry_id,
                 "is_mistake": 0,
                 "version": 0,
                 "review_count": 0,
-                "interval_days": 1,
                 "due_at": None,
             }
         )
+        linked = bool(entry and entry["mastery_path_id"] and entry["knowledge_point_id"])
+        if linked:
+            key = (entry["mastery_path_id"], entry["knowledge_point_id"])
+            objective_due = self._objective_due({key}).get(key)
+            if objective_due is not None:
+                result["due_at"] = objective_due
+        result["scheduled_by"] = "objective" if linked else "question"
+        return result
 
     def is_visible(self, entry_id: int) -> bool:
         with self.connect() as conn:
@@ -223,6 +385,58 @@ class PracticeStore:
                 is not None
             )
 
+    def _linked_objective(self, entry: dict) -> tuple[str, str] | None:
+        path_id = str(entry.get("mastery_path_id") or "")
+        kp_id = str(entry.get("knowledge_point_id") or "")
+        if not path_id or not kp_id:
+            return None
+        key = (path_id, kp_id)
+        # The objective must still exist; otherwise the question schedules itself.
+        from deeptutor.learning.policy import find_knowledge_point
+
+        store = self._learning_store
+        if store is None:
+            from deeptutor.learning.assessment import _get_learning_store
+
+            store = _get_learning_store()
+        try:
+            progress = store.load(path_id)
+        except (OSError, ValueError):
+            return None
+        if progress is None or find_knowledge_point(progress, kp_id)[0] is None:
+            return None
+        return key
+
+    @staticmethod
+    def _attempt(entry: dict, request_id: str, rating: str, answer: str, now: float,
+                 linked: tuple[str, str] | None) -> dict:
+        result, quality = rating_evidence(rating)
+        origin_type = entry.get("origin_type") or (
+            "conversation" if entry.get("session_id") else "external_import"
+        )
+        origin_ref = entry.get("origin_ref") or entry.get("session_id") or f"legacy:{entry['id']}"
+        return {
+            "attempt_id": f"practice:{request_id}",
+            "session_id": entry.get("session_id") or "",
+            "origin_type": origin_type,
+            "origin_ref": origin_ref,
+            "turn_id": entry.get("turn_id") or "",
+            "question_id": entry.get("question_id") or str(entry["id"]),
+            "question": entry.get("question") or "",
+            "question_type": entry.get("question_type") or "",
+            "source": "practice_review",
+            "assessment_type": "review",
+            "user_answer": answer,
+            "result": result,
+            "is_correct": result == "correct",
+            "quality": quality,
+            "mastery_path_id": linked[0] if linked else "",
+            "knowledge_point_id": linked[1] if linked else "",
+            "created_at": now,
+            "occurred_at": now,
+            "rating": rating,
+        }
+
     def review(
         self,
         entry_id: int,
@@ -234,7 +448,11 @@ class PracticeStore:
         *,
         self_report: bool = False,
     ) -> dict:
+        from deeptutor.learning.models import KnowledgeType, LearningEvidence
+        from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+
         now = time.time() if now is None else now
+        result, quality = rating_evidence(rating)
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             previous = conn.execute(
@@ -250,76 +468,179 @@ class PracticeStore:
                     raise ReviewConflict(
                         "This submission ID was already used for a different answer"
                     )
-                return json.loads(previous["outcome_json"])
-            entry = conn.execute(
-                """SELECT n.* FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
-                WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)""",
-                (entry_id,),
-            ).fetchone()
-            if not entry:
-                raise LookupError("Question not found")
-            row = conn.execute(
-                "SELECT * FROM practice_review_state WHERE entry_id=?", (entry_id,)
-            ).fetchone()
-            state = dict(row) if row else {"version": 0}
-            if state["version"] != version:
-                raise ReviewConflict(
-                    "This question changed in another tab. Reload it before reviewing again."
-                )
-            # Objective answers are checked again at the transaction boundary.
-            from .answers import check_answer
+                replay = json.loads(previous["outcome_json"])
+            else:
+                replay = None
+            if replay is None:
+                entry_row = conn.execute(
+                    """SELECT n.* FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
+                    WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)""",
+                    (entry_id,),
+                ).fetchone()
+                if not entry_row:
+                    raise LookupError("Question not found")
+                entry = dict(entry_row)
+                row = conn.execute(
+                    "SELECT * FROM practice_review_state WHERE entry_id=?", (entry_id,)
+                ).fetchone()
+                state_row = dict(row) if row else None
+                current_version = int(state_row["version"]) if state_row else 0
+                if current_version != version:
+                    raise ReviewConflict(
+                        "This question changed in another tab. Reload it before reviewing again."
+                    )
+                # Objective answers are checked again at the transaction boundary.
+                from .answers import check_answer
 
-            correct = None if self_report else check_answer(dict(entry), answer)
-            if correct is False and rating != "again":
-                raise ValueError("An incorrect answer must be reviewed again")
-            next_state = schedule(state, rating, now)
-            mistake = bool(state.get("is_mistake")) or rating == "again"
-            conn.execute(
-                """
-                INSERT INTO practice_review_state(entry_id, is_mistake, first_wrong_at, due_at,
-                    interval_days, ease, streak, lapses, review_count, last_review_at, version)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(entry_id) DO UPDATE SET is_mistake=excluded.is_mistake, due_at=excluded.due_at,
-                    first_wrong_at=CASE WHEN practice_review_state.is_mistake=0 AND excluded.is_mistake=1
-                        THEN excluded.first_wrong_at ELSE practice_review_state.first_wrong_at END,
-                    interval_days=excluded.interval_days, ease=excluded.ease, streak=excluded.streak,
-                    lapses=excluded.lapses, review_count=excluded.review_count,
-                    last_review_at=excluded.last_review_at, version=excluded.version
-            """,
-                (
-                    entry_id,
-                    int(mistake),
-                    now,
-                    *(
-                        next_state[key]
-                        for key in (
-                            "due_at",
-                            "interval_days",
-                            "ease",
-                            "streak",
-                            "lapses",
-                            "review_count",
-                            "last_review_at",
-                            "version",
-                        )
+                correct = None if self_report else check_answer(entry, answer)
+                if correct is False and rating != "again":
+                    raise ValueError("An incorrect answer must be reviewed again")
+                linked = self._linked_objective(entry)
+                retention = _legacy_state(state_row, entry, now)
+                if linked is None:
+                    SpacedRepetitionScheduler().schedule_review(
+                        retention,
+                        KnowledgeType.MEMORY,
+                        LearningEvidence(
+                            evidence_id=f"practice:{request_id}",
+                            knowledge_point_id="",
+                            timestamp=now,
+                            source="practice_review",
+                            assessment_type="review",
+                            result=result,
+                            quality=quality,
+                        ),
+                        now=now,
+                    )
+                    due_at = retention.next_review_at
+                else:
+                    # Provisional until the objective is rescheduled after commit.
+                    due_at = float(state_row["due_at"]) if state_row else now + DAY
+                mistake = bool(state_row and state_row.get("is_mistake")) or rating == "again"
+                first_wrong = (
+                    state_row["first_wrong_at"]
+                    if state_row and state_row.get("is_mistake")
+                    else now
+                )
+                review_count = int((state_row or {}).get("review_count") or 0) + 1
+                lapses = int((state_row or {}).get("lapses") or 0) + (rating == "again")
+                conn.execute(
+                    """
+                    INSERT INTO practice_review_state(entry_id, is_mistake, first_wrong_at, due_at,
+                        lapses, review_count, last_review_at, version, retention_json)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(entry_id) DO UPDATE SET is_mistake=excluded.is_mistake,
+                        first_wrong_at=excluded.first_wrong_at, due_at=excluded.due_at,
+                        lapses=excluded.lapses, review_count=excluded.review_count,
+                        last_review_at=excluded.last_review_at, version=excluded.version,
+                        retention_json=excluded.retention_json
+                """,
+                    (
+                        entry_id,
+                        int(mistake),
+                        first_wrong,
+                        due_at,
+                        lapses,
+                        review_count,
+                        now,
+                        current_version + 1,
+                        None if linked else retention.model_dump_json(),
                     ),
-                ),
-            )
-            if rating == "again":
-                conn.execute("UPDATE notebook_entries SET resolved=0 WHERE id=?", (entry_id,))
-            outcome = {
-                **next_state,
-                "entry_id": entry_id,
-                "is_mistake": mistake,
-                "correct": correct,
-                "rating": rating,
-                "self_report": self_report,
-                "mastered": rating in {"good", "easy"},
-            }
-            conn.execute(
-                "INSERT INTO practice_review_events VALUES(?, ?, ?, ?, ?, ?)",
-                (request_id, entry_id, rating, answer, now, json.dumps(outcome)),
-            )
+                )
+                if rating == "again":
+                    conn.execute("UPDATE notebook_entries SET resolved=0 WHERE id=?", (entry_id,))
+                attempt = self._attempt(entry, request_id, rating, answer, now, linked)
+                conn.execute(
+                    """INSERT OR IGNORE INTO assessment_attempts (
+                        attempt_id, notebook_entry_id, session_id, origin_type, origin_ref,
+                        turn_id, question_id, source, assessment_type, result,
+                        mastery_path_id, knowledge_point_id, occurred_at, assessment_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        attempt["attempt_id"],
+                        entry_id,
+                        entry.get("session_id"),
+                        attempt["origin_type"],
+                        attempt["origin_ref"],
+                        attempt["turn_id"],
+                        attempt["question_id"],
+                        attempt["source"],
+                        attempt["assessment_type"],
+                        attempt["result"],
+                        attempt["mastery_path_id"],
+                        attempt["knowledge_point_id"],
+                        now,
+                        json.dumps(attempt, ensure_ascii=False),
+                    ),
+                )
+                outcome = {
+                    "entry_id": entry_id,
+                    "due_at": due_at,
+                    "review_count": review_count,
+                    "lapses": lapses,
+                    "last_review_at": now,
+                    "version": current_version + 1,
+                    "is_mistake": mistake,
+                    "correct": correct,
+                    "rating": rating,
+                    "self_report": self_report,
+                    "scheduled_by": "objective" if linked else "question",
+                    "attempt_id": attempt["attempt_id"],
+                }
+                conn.execute(
+                    "INSERT INTO practice_review_events VALUES(?, ?, ?, ?, ?, ?)",
+                    (request_id, entry_id, rating, answer, now, json.dumps(outcome)),
+                )
+        outcome = replay or outcome
+        if outcome.get("scheduled_by") == "objective":
+            outcome = self._apply_objective(outcome)
+        return outcome
+
+    def _apply_objective(self, outcome: dict) -> dict:
+        """Feed a committed review to its objective and mirror the new due time.
+
+        Safe to repeat: the objective ignores an evidence id it already has.
+        A failure here leaves the attempt pending for the startup reconciler.
+        """
+        from deeptutor.learning.assessment import (
+            AssessmentRecord,
+            _apply_linked_retention,
+        )
+
+        attempt_id = str(outcome.get("attempt_id") or "")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT assessment_json, linked_applied FROM assessment_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        if row is None:
+            return outcome
+        attempt = json.loads(row["assessment_json"])
+        key = (attempt["mastery_path_id"], attempt["knowledge_point_id"])
+        try:
+            if not row["linked_applied"]:
+                _apply_linked_retention(
+                    AssessmentRecord.model_validate(attempt),
+                    result=attempt["result"],
+                    attempt_id=attempt_id,
+                    learning_store=self._learning_store,
+                )
+                with self.connect() as conn:
+                    conn.execute(
+                        "UPDATE assessment_attempts SET linked_applied=1 WHERE attempt_id=?",
+                        (attempt_id,),
+                    )
+        except Exception:
+            logger.warning("Practice review %s awaits objective reconciliation", attempt_id, exc_info=True)
+            return {**outcome, "objective_pending": True}
+        due = self._objective_due({key}).get(key)
+        if due is not None:
+            with self.connect() as conn:
+                conn.execute(
+                    "UPDATE practice_review_state SET due_at=? WHERE entry_id=?",
+                    (due, outcome["entry_id"]),
+                )
+            outcome = {**outcome, "due_at": due}
         return outcome
 
     def stage_import(
