@@ -1180,7 +1180,8 @@ class TurnRequestPreparer:
             )
 
         # Regenerate uses the current selector, including an explicit return
-        # to the default. Only Resend replays a failed request's snapshot.
+        # to the default. Resend replays a failed request's snapshot, except
+        # for what its client overrides: it names the current model as well.
         llm_selection = overrides.get("llm_selection", preferences.get("llm_selection"))
         mastery_path_id = _mastery_path_id(
             overrides.get("mastery_path_id")

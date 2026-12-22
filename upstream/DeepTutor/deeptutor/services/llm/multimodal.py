@@ -16,7 +16,6 @@ import base64 as _b64
 from dataclasses import dataclass
 import logging
 from typing import Any
-from urllib.parse import unquote, urlparse
 
 from .capabilities import supports_vision, supports_vision_url
 
@@ -84,38 +83,15 @@ def _build_anthropic_image_part(
 
 
 def _resolve_local_attachment_url(url: str) -> tuple[str, str] | None:
-    """Resolve a ``/files/attachments/<sid>/<aid>/<name>`` URL to (base64, mime).
+    """Resolve an attachment-store URL to (base64, mime), or ``None``."""
+    # Local import to avoid an import-time cycle: storage already imports
+    # capabilities indirectly via path service.
+    from deeptutor.services.storage import parse_attachment_url, read_attachment
 
-    External URLs (http/https) are not fetched here — that would be sync
-    network IO inside an async-friendly path and a security footgun. Returns
-    None for anything we cannot resolve from the local AttachmentStore.
-    """
-    if not url:
+    data = read_attachment(url)
+    if data is None:
         return None
-    parsed = urlparse(url)
-    path = parsed.path or url
-    if not path.startswith(_LOCAL_ATTACHMENT_PREFIX):
-        return None
-    parts = path[len(_LOCAL_ATTACHMENT_PREFIX) :].split("/")
-    if len(parts) != 3:
-        return None
-    sid, aid, name = (unquote(p) for p in parts)
-    try:
-        # Local import to avoid an import-time cycle: storage already imports
-        # capabilities indirectly via path service.
-        from deeptutor.services.storage import get_attachment_store
-
-        store = get_attachment_store()
-        resolve = getattr(store, "resolve_path", None)
-        if resolve is None:
-            return None
-        target = resolve(session_id=sid, attachment_id=aid, filename=name)
-        if target is None:
-            return None
-        data = target.read_bytes()
-    except Exception as exc:
-        logger.warning("failed to resolve local attachment %s: %s", url, exc)
-        return None
+    _session_id, _attachment_id, name = parse_attachment_url(url)
     return _b64.b64encode(data).decode("ascii"), _guess_mime_type(name)
 
 

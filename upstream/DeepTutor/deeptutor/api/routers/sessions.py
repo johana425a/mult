@@ -391,7 +391,7 @@ def _redact_private_message_metadata(messages: list[dict[str, Any]]) -> None:
 def _attach_orphaned_failed_turns(
     messages: list[dict[str, Any]], turns: list[dict[str, Any]]
 ) -> None:
-    """Expose a failed turn beside its saved user row when no reply exists.
+    """Expose a failed or stopped turn beside its saved user row when no reply exists.
 
     Older rows have no turn id, so the first user row written during the
     turn is the safe fallback. A failed preflight with no saved user row is
@@ -455,6 +455,7 @@ def _attach_orphaned_failed_turns(
             continue
         metadata["orphaned_failed_turn"] = {
             "turn_id": turn_id,
+            "status": str(turn.get("status") or "failed"),
             "error": str(turn.get("error") or ""),
             "failure_code": str(turn.get("failure_code") or ""),
             "retryable": bool(turn.get("retryable")),

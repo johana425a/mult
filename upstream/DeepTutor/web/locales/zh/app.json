@@ -2141,6 +2141,7 @@
   "{{name}} Reasoning…": "{{name}} 推理中…",
   "Still reasoning before acting…": "仍在推理，尚未开始回答或执行工具…",
   "Condensing the earlier conversation…": "对话较长，正在整理前面的内容，好让当前模型读得下…",
+  "Waiting for your answer": "等你回答",
   "{{name}} Planning…": "{{name}} 规划中…",
   "{{name}} Exploring…": "{{name}} 探索中…",
   "{{name}} Quizzing…": "{{name}} 出题中…",

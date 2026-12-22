@@ -722,17 +722,15 @@ def cause_blocks_retry(cause: str, code: Any = "") -> bool:
     return True
 
 
-#: Failure codes (not named causes) that Retry cannot fix on its own.
+#: Like MODEL_REQUIRED: the learner picks a model that reads images, then retries
+#: the same question. No client retries it by itself.
 IMAGE_UNSUPPORTED_CODE = "image_input_unsupported"
-_CODE_RETRYABLE = {IMAGE_UNSUPPORTED_CODE: False}
 
 
 def terminal_retryable(code: Any = "", cause: Any = "") -> bool:
     """The ``retryable`` flag a failed turn carries (calm retry by default)."""
     named = normalize_cause(cause) or normalize_cause(code)
-    if named:
-        return CAUSE_RETRYABLE[named]
-    return _CODE_RETRYABLE.get(str(code or "").strip().lower(), True)
+    return CAUSE_RETRYABLE[named] if named else True
 
 
 def public_failure(

@@ -25,6 +25,8 @@ _health = (0.0, False, '')
 logger = logging.getLogger(__name__)
 
 
+#: MODEL_QUESTION_TOOLS in integration/harness/permission_policy.mjs.
+_QUESTION_TOOLS = frozenset({'ask_user_question', 'exit_plan_mode'})
 _READ_LIKE_TOOLS = frozenset({
     'read', 'grep', 'glob', 'workspace_read', 'workspace_search',
     'workspace_list', 'workspace_document_read', 'workspace_document_prepare',
@@ -1545,9 +1547,12 @@ async def run_pipeline(pipeline, context, stream):
             trace = {'call_id': 'harness-tool-' + trace_id, 'tool_call_id': call_id, 'tool_name': name,
                 'call_kind': 'tool_planning', 'trace_role': 'tool', 'trace_group': 'tool_call',
                 'execution_engine': 'harness'}
+            # The question card is this call's own row, with its own result.
+            shown = name not in _QUESTION_TOOLS
             if typ == 'tool/call':
-                await stream.tool_call(name, event.get('arguments') or {}, source=pipeline.event_source,
-                    stage='executing', metadata={**trace, 'trace_kind': 'tool_call', 'call_state': 'running'})
+                if shown:
+                    await stream.tool_call(name, event.get('arguments') or {}, source=pipeline.event_source,
+                        stage='executing', metadata={**trace, 'trace_kind': 'tool_call', 'call_state': 'running'})
             else:
                 entry['tool_result_pending'] = True
                 entry['assistant_after_tool'] = False
@@ -1556,11 +1561,12 @@ async def run_pipeline(pipeline, context, stream):
                 state = 'error' if event.get('is_error') else 'complete'
                 if state == 'complete':
                     entry['evidence'] |= evidence_guard.evidence_of(name, event.get('text') or event.get('result'))
-                await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
-                    source=pipeline.event_source, stage='executing',
-                    metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
-                await stream.progress('', source=pipeline.event_source, stage='executing',
-                    metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
+                if shown:
+                    await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
+                        source=pipeline.event_source, stage='executing',
+                        metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
+                    await stream.progress('', source=pipeline.event_source, stage='executing',
+                        metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
         elif typ == 'assistant/attempt':
             # The Host's own record of a failed attempt. It may retry it.
             if event.get('stream_id'):

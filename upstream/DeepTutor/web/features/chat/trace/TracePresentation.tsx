@@ -1,5 +1,6 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
+import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
 import {
@@ -1644,8 +1645,10 @@ export function StreamingStatus({
     }
   }
 
+  const waiting = isWaitingForAnswer(events);
   const label =
     terminalLabel ??
+    (waiting ? t("Waiting for your answer") : null) ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
     getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??
@@ -1662,7 +1665,7 @@ export function StreamingStatus({
     traceBounds,
   );
   const durationLabel =
-    turnSeconds != null ? formatTurnDuration(turnSeconds) : null;
+    turnSeconds != null && !waiting ? formatTurnDuration(turnSeconds) : null;
   // Static label after the answer is done — no breathing animation. Every
   // other state is live, so the label breathes to signal ongoing work while
   // the orb beside it runs its own motion.

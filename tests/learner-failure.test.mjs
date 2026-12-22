@@ -49,7 +49,7 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ content: 'SURFACE_TOOL_UNAVAILABLE: The selected tool could not be loaded.' }, 'tool_unavailable', false],
     [{ content: 'SURFACE_TOOL_UNAVAILABLE: x', retryable: true }, 'tool_unavailable', true],
     [{ content: 'HARNESS_INPUT_REQUIRED: Enter a question or attach a readable source.' }, 'input_required', false],
-    [{ content: 'HARNESS_UNAVAILABLE: The shared execution service is not running.' }, 'busy', true],
+    [{ content: 'HARNESS_UNAVAILABLE: The shared execution service is not running.' }, 'service_down', true],
     [{ content: 'TOOL_BUDGET exhausted' }, 'incomplete', true],
     [{ content: 'raise ReadingRevisionConflict(language)' }, 'source_changed', false],
     [{ content: '当前引用的字幕或资料已更新。请重新打开当前视频或文档，再发送问题；原有聊天和笔记仍然保留。' }, 'source_changed', false],
@@ -75,7 +75,7 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'AUTH', retryable: true }, 'setup_needed', false],
     [{ cause: 'model_selection_required', reason: 'start_turn_rejected', retryable: true }, 'model_needed', false],
     [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
-    [{ code: 'image_input_unsupported', retryable: false }, 'image_unsupported', false],
+    [{ code: 'image_input_unsupported', retryable: true }, 'image_unsupported', false],
     [{ code: 'model_vision_unsupported' }, 'image_unsupported', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
@@ -91,7 +91,7 @@ test('metadata.cause_code decides the kind before the code or the prose', () => 
     mastery_binding_changed: ['topic_changed', false],
     capability_finish_rejected: ['incomplete', true],
     surface_tool_unavailable: ['tool_unavailable', true],
-    harness_unavailable: ['busy', true],
+    harness_unavailable: ['service_down', true],
     input_required: ['input_required', false],
   };
   for (const [cause, [kind, autoRetry]] of Object.entries(expected)) {
@@ -108,7 +108,7 @@ test('metadata.cause_code decides the kind before the code or the prose', () => 
   }
   // Unknown or malformed causes fall back to the older fields.
   assert.equal(classifyTurnFailure({ cause: 'brand_new_cause', code: 'worker_lost' }).kind, 'connection');
-  assert.equal(classifyTurnFailure({ cause: { nested: true }, content: 'HARNESS_UNAVAILABLE: x' }).kind, 'busy');
+  assert.equal(classifyTurnFailure({ cause: { nested: true }, content: 'HARNESS_UNAVAILABLE: x' }).kind, 'service_down');
   // failureInputFromEvent reads the metadata of a terminal or protocol error.
   assert.deepEqual(failure.failureInputFromEvent({
     content: 'x', metadata: { cause_code: 'mastery_binding_changed', error_code: 'rejected', reason: 'start_turn_rejected', retryable: true },

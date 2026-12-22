@@ -72,6 +72,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
+import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
 import { readingPassageHref } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -2125,6 +2126,31 @@ function TurnFailureLine({
   );
 }
 
+/** Another mode replays its turn with Resend, which keeps the mode's own request. */
+function isChatQuestion(question: { capability?: string }): boolean {
+  return !question.capability || question.capability === "chat";
+}
+
+/** Says that the learner stopped this turn. One that wrote nothing offers to ask again. */
+function StoppedLine({ language, onRegenerate }: { language?: string; onRegenerate?: () => void }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
+      <Square className="h-3.5 w-3.5" aria-hidden="true" />
+      <span>{learnerStoppedText(i18n?.language || language)}</span>
+      {onRegenerate ? (
+        <button
+          type="button"
+          onClick={onRegenerate}
+          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+        >
+          {t("Regenerate")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** Says, under an answer, that regenerating it did not bring a new one. */
 function KeptAnswerLine({
   attempt,
@@ -2506,7 +2532,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
-                editDisabled={isStreaming}
+                editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
                 siblingInfo={sib}
                 onSwitchBranch={onSwitchBranch}
                 availableKbNames={availableKbNames}
@@ -2531,7 +2557,14 @@ export const ChatMessageList = memo(function ChatMessageList({
                   }
                 />
               ) : null}
-              {orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
+              {orphanedFailure?.status === "cancelled" ? (
+                <StoppedLine
+                  language={language}
+                  onRegenerate={!isStreaming && isChatQuestion(msg) && rowIndex === messageRows.length - 1
+                    ? () => onRegenerateMessage()
+                    : undefined}
+                />
+              ) : orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
                 <TurnFailureLine
                   kind={classifyTurnFailure({
                     cause: orphanedFailure.cause_code,
@@ -2556,7 +2589,8 @@ export const ChatMessageList = memo(function ChatMessageList({
 
         const isActiveAssistant =
           isStreaming && i === lastRenderedAssistantIndex;
-        const msgDone = !isActiveAssistant;
+        // A reload shows a turn that is parked on a question without a stream.
+        const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
         const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
         const events = msg.events ?? [];
         const terminalError = [...events].reverse().find(
@@ -2577,9 +2611,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showRegenerate =
           !isStreaming &&
           isLastAssistant &&
-          Boolean(pairedUserMessage) &&
-          (!pairedUserMessage?.capability ||
-            pairedUserMessage?.capability === "chat") &&
+          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
           (showActions || terminalErrorRetryable);
         const showResend =
           !isStreaming &&
@@ -2645,10 +2677,13 @@ export const ChatMessageList = memo(function ChatMessageList({
               // card with an inline retry instead of leaving a bare trace.
               if (isActiveAssistant) return null;
               if (stopped) return (
-                <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{learnerStoppedText(i18n?.language || language)}</span>
-                </div>
+                <StoppedLine
+                  language={language}
+                  onRegenerate={emptyResponse && !isStreaming && isLastAssistant &&
+                    pairedUserMessage && isChatQuestion(pairedUserMessage)
+                    ? () => onRegenerateMessage()
+                    : undefined}
+                />
               );
               if (!terminalError && !emptyResponse) return null;
               if (retryingSilently && isLastAssistant) return null;
