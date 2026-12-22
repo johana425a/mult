@@ -83,9 +83,11 @@ build frontend
 
 コード署名の方式、署名する条件、管理者が登録するシークレットは [コード署名](code-signing.md) にまとめています。
 
-## Python テストの自動実行
+## テストの自動実行
 
 `.github/workflows/backend-tests.yml` は、`main` へのプッシュとプルリクエストで、インストーラーと同じ Python 実行環境を使って Windows でテストを実行します。テストはファイルごとに別のプロセスで動かし、結果を `backend-test-results` に 7 日間保存します。手動実行では `paths` で対象を絞れます。
+
+同じワークフローの `Chat page suites` は、会話画面の型検査、部品とライブラリのテスト、画面とバックエンドの対応を確かめる `tests/*.test.mjs` を Linux で実行します。Harness の実行環境が必要な `.test.mjs` は対象に含めません。
 
 ## 自動確認の対象外
 
