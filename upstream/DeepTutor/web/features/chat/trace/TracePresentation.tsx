@@ -14,7 +14,11 @@ import {
 import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { formatTurnDuration, getTurnDurationSeconds } from "@/lib/trace-timing";
-import { describeProviderTool, type ToolProvider } from "@/lib/trace-tools";
+import {
+  describeKnownTool,
+  describeProviderTool,
+  type ToolProvider,
+} from "@/lib/trace-tools";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import {
   ActivityDetailGrid,
@@ -236,7 +240,8 @@ function describeToolCall(
     case "read_source":
       return {
         verb: t("Reading source"),
-        chip: str(a.source_id) || null,
+        // The id means nothing to the reader; older traces hold no name.
+        chip: str(a.source_name) || null,
         mono: false,
       };
     case "read_file":
@@ -328,11 +333,13 @@ function describeToolCall(
     case "math_animator":
       return { verb: t("Animating"), chip: null, mono: false };
     default:
-      return {
-        verb: titleCase(toolName),
-        chip: null,
-        mono: false,
-      };
+      return (
+        describeKnownTool(toolName, args, t) ?? {
+          verb: titleCase(toolName),
+          chip: null,
+          mono: false,
+        }
+      );
   }
 }
 
@@ -590,7 +597,7 @@ function providerLabel(slug: string): string {
  * Only the ones the user picks a provider for. Which engine answered is the
  * whole difference between two calls that otherwise render identically, and
  * it is the part of the pipeline the reader configured themselves — so
- * "Perplexity web search" says more than "web search" at no extra width.
+ * "Perplexity 联网搜索" says more than "联网搜索" at no extra width.
  */
 const ENGINE_NAMED_TOOLS = new Set([
   "web_search",
@@ -1059,6 +1066,9 @@ function TraceRowItem({
       (getTraceMeta(toolCallEvent).tool_name ||
         toolCallEvent.metadata?.tool)) ||
       toolCallEvent?.content ||
+      // The server runs some tools itself (it grades a card before the tutor
+      // writes) and then only publishes the result.
+      callEvents.find((event) => event.metadata?.tool)?.metadata?.tool ||
       "",
   ).trim();
   const toolArgs = toolCallEvent?.metadata?.args as
@@ -1128,7 +1138,7 @@ function TraceRowItem({
     headline = header;
   }
   // What the dot has to say. Deliberately about state, not category: the
-  // row's own text already names the category ("web search …", "retrieval", or the
+  // row's own text already names the category ("联网搜索 …", "检索", or the
   // model's own sentence), so a glyph repeating it spent the one pre-text
   // position in the row on something the reader can already see. Where the
   // step stands is the part the text never says.
@@ -1443,13 +1453,13 @@ function getDeepResearchStatusLabel(
 
     if (event.stage === "reporting") {
       const label = String(meta.label || "").toLowerCase();
-  if (label.includes("intro")) {
+      if (label.includes("intro") || label.includes("引言")) {
         return t("Reporting Intro");
       }
-  if (label.includes("conclusion")) {
+      if (label.includes("conclusion") || label.includes("结论")) {
         return t("Reporting Conclusion");
       }
-  if (label.includes("section")) {
+      if (label.includes("section") || label.includes("章节")) {
         const sectionIndex = parsePositiveInt(meta.section_index);
         return sectionIndex
           ? t("Reporting Section #{{n}}", { n: sectionIndex })

@@ -45,6 +45,25 @@ function inlineOptions(text: string): string[] {
     .slice(0, 4);
 }
 
+interface DrillStatus {
+  covered: number;
+  total: number;
+  complete: boolean;
+  points?: Array<{
+    point_id: string;
+    covered: boolean;
+    correct: boolean;
+    answer: string;
+    correct_answer: string;
+  }>;
+}
+
+const NO_OPTIONS: string[] = [];
+
+function withLabel(option: string, letter: string): string {
+  return /^[A-D][.)、．）]/.test(option) ? option : `${letter}. ${option}`;
+}
+
 export interface MasteryExplainCardProps {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
@@ -91,17 +110,20 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   feedback,
   progress = "",
   pointId = "",
-  options = [],
+  options = NO_OPTIONS,
 }: MasteryExplainCardProps) {
   const { t } = useTranslation();
-  const effectiveOptions = options.length ? options : inlineOptions(prompt);
+  const effectiveOptions = useMemo(
+    () => (options.length ? options : inlineOptions(prompt)),
+    [options, prompt],
+  );
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [showVariant, setShowVariant] = useState(false);
   const [queueStatus, setQueueStatus] = useState<{ covered: number; total: number; complete: boolean } | null>(null);
-  const [resultText, setResultText] = useState("");
+  const [drillResult, setDrillResult] = useState<{ correct: boolean; answer: string } | null>(null);
   useEffect(() => {
     if (!progress) return;
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
@@ -109,17 +131,35 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     // Background status read: the shared client scopes it to the task's workspace.
     void apiFetch(`/api/mastery-paths/topics/${encodeURIComponent(pathId)}/micro-drill/status`, { skipAuthRedirect: true })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data) => { if (data) setQueueStatus(data); })
+      .then((data: DrillStatus | null) => {
+        if (!data) return;
+        setQueueStatus(data);
+        if (!pointId || !Array.isArray(data.points)) return;
+        // Opened again later: show what was answered. A point that is no longer
+        // queued belongs to an older round, and nothing waits for its answer.
+        const point = data.points.find((row) => row.point_id === pointId);
+        if (point && !point.covered) return;
+        setSent(true);
+        if (point) {
+          setText(point.answer);
+          setDrillResult({ correct: point.correct, answer: point.correct_answer });
+        }
+      })
       .catch(() => undefined);
-  }, [progress]);
+  }, [pointId, progress]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
   const summaryDuplicatesAnswer =
     Boolean(summaryText && answerText) &&
     summaryText.replace(/\s+/g, " ").trim() ===
       answerText.replace(/\s+/g, " ").trim();
+  const lessonInPrompt =
+    Boolean(feedback && prompt) &&
+    !answerText &&
+    !feedback?.reasoningSteps?.length &&
+    !feedback?.rubric?.length &&
+    !feedback?.errorPattern;
   const textareaId = useId();
-  const explanationRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const focusStartedRef = useRef(false);
@@ -180,12 +220,12 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     setFailed(false);
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
     const submitDirect = async () => {
+      // Only a queued point has a key on the server. Everything else is read by
+      // the tutor, so it goes out as the learner's own words and nothing more:
+      // text added here would be judged as part of what they said (ADR 0029).
       if (!progress || !pathId) {
-        const label = kind === "restate" ? "复述回答" : kind === "chapter_test" ? "小章问答回答" : "回答";
-        const payload = progress
-          ? `请调用 mastery_micro_drill_result${pointId ? `，point_id=${pointId}` : ""}，answer=${answer}。不要重新出题。`
-          : `请立即用 mastery_assess 评估下面的${label}，不要先处理其他待答题：\n${answer}`;
-        await onSubmit(payload);
+        const choice = effectiveOptions["ABCD".indexOf(answer)];
+        await onSubmit(choice && answer.length === 1 ? withLabel(choice, answer) : answer);
         return;
       }
       const response = await apiFetch(
@@ -198,11 +238,18 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       );
       if (!response.ok) throw new Error(`micro result failed: ${response.status}`);
       const result = await response.json();
-      setResultText(String(result.content ?? ""));
-      window.setTimeout(() => {
-        void onSubmit("请用 mastery_micro_drill 继续下一个错点。");
-      }, 12000);
-      return;
+      if (result.success === false) throw new Error("micro result refused");
+      setDrillResult({
+        correct: result.correct === true,
+        answer: String(result.correct_answer ?? ""),
+      });
+      if (Number(result.total) > 0) {
+        setQueueStatus({
+          covered: Number(result.covered),
+          total: Number(result.total),
+          complete: Number(result.covered) >= Number(result.total),
+        });
+      }
     };
     void Promise.resolve()
       .then(submitDirect)
@@ -217,7 +264,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           setFailed(true);
         },
       );
-  }, [answer, kind, microLocked, onSubmit, pointId, progress]);
+  }, [answer, effectiveOptions, microLocked, onSubmit, pointId, progress]);
 
   const handleQuickAction = useCallback(
     (prompt: string) => {
@@ -240,18 +287,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     [disabled, onSubmit, sending],
   );
 
-  const autoContinued = useRef(false);
-  useEffect(() => {
-    if (!sent || !progress || autoContinued.current) return;
-    autoContinued.current = true;
-    const timer = setTimeout(
-      () => handleQuickAction("请用 mastery_micro_drill 继续下一个错点。"),
-      12000,
-    );
-    return () => clearTimeout(timer);
-  }, [sent, progress, handleQuickAction]);
-
-  const status = done
+  const status = drillResult
+    ? drillResult.correct
+      ? t("Correct")
+      : `${t("Not quite")} · ${t("Answer: {{label}}", { label: drillResult.answer })}`
+    : done
     ? t("Submitted")
     : sending
       ? t("Sending your answers…")
@@ -271,27 +311,16 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
       <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
-        {resultText ? (
-          <div className="mb-2 font-sans text-[12px] text-[var(--muted-foreground)]">{resultText}</div>
-        ) : null}
-        {queueStatus?.complete ? (
+        {progress ? (
           <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            {t("All error points covered", { defaultValue: "全部错点已覆盖" })}
+            {queueStatus?.complete ? (
+              t("All error points covered", { defaultValue: "全部错点已覆盖" })
+            ) : (
+              <>
+                {t("Micro drill progress", { defaultValue: "错点补救" })} {queueStatus ? `${queueStatus.covered}/${queueStatus.total}` : progress}
+              </>
+            )}
           </div>
-        ) : progress ? (
-          <div className="mb-2 font-sans text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            {t("Micro drill progress", { defaultValue: "错点补救" })} {queueStatus ? `${queueStatus.covered}/${queueStatus.total}` : progress}
-          </div>
-        ) : null}
-        {progress && (submitted || progress.split("/")[0] === progress.split("/")[1]) ? (
-          <button
-            type="button"
-            disabled={locked}
-            onClick={() => handleQuickAction("请用 mastery_micro_drill 继续下一个错点。")}
-            className="mb-2 rounded-md border border-[var(--border)] px-2.5 py-1 font-sans text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
-          >
-            {t("Next error point", { defaultValue: "继续下一个错点" })}
-          </button>
         ) : null}
         {/* A normal ask is one inline paragraph. A read-only reteach block is
             full Markdown (headings, steps, tables), so it needs the block
@@ -300,6 +329,14 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
           <div className="flex flex-col gap-3 pb-16">
             <div ref={summaryRef} className="flex scroll-mt-24 flex-col gap-3">
               {feedback.summary && !summaryDuplicatesAnswer ? <MarkdownRenderer content={feedback.summary} /> : null}
+              {/* A lesson after a wrong answer arrives whole in ``prompt``. An
+                  assessment also fills the fields below, and its ``prompt``
+                  only repeats them. */}
+              {lessonInPrompt ? (
+                <div className="font-sans text-[14.5px] font-normal leading-[1.85]">
+                  <MarkdownRenderer content={prompt} />
+                </div>
+              ) : null}
               {feedback.correctAnswer ? (
                 <div className="rounded-md border border-[var(--border)] px-3 py-2">
                   <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -309,14 +346,6 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                 </div>
               ) : null}
             </div>
-            {prompt && !feedback ? (
-              <div ref={explanationRef} className="scroll-mt-24 rounded-md border border-[var(--border)] bg-[var(--muted)]/30 p-3">
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  {t("Explanation")}
-                </div>
-                <MarkdownRenderer content={prompt} />
-              </div>
-            ) : null}
             {feedback.verdict === "wrong" ? (
               <div className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
                 {t("This objective is back in learning; finish it before moving on.", {
@@ -396,7 +425,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                       type="button"
                       disabled={disabled || sending}
                       onClick={() =>
-                        onSubmit("请用 mastery_practice 出一道同考点变式题，不要评分。")
+                        onSubmit(t("Give me a practice variant of this point, not graded."))
                       }
                       className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-40"
                     >
@@ -417,10 +446,10 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
                         : t("I understand, continue");
                   const prompt =
                     action === "micro_drill"
-                      ? "请用 mastery_micro_drill 补最关键的 1 个错点，出一道 10 秒单选微练习。"
+                      ? t("Give me one micro-drill on the most important error point.")
                       : action === "variant"
-                        ? "请用 mastery_practice 出一道同考点变式题，不要评分。"
-                        : "我看懂了。请先跳过当前未答题，然后进入下一个目标，并直接出一道选择题；不要先讲解，也不要再出 explain 卡。";
+                        ? t("Give me a practice variant of this point, not graded.")
+                        : t("I understand. Let's continue.");
                   return (
                     <button
                       key={action}
@@ -513,7 +542,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
               <button
                 key={option}
                 type="button"
-                disabled={microLocked}
+                disabled={microLocked || done}
                 aria-label={letter}
                 onClick={() => setText(letter)}
                 className={`rounded-md border px-2.5 py-1 text-left text-[13px] ${
@@ -556,7 +585,24 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         >
           {status}
         </span>
-        {done ? null : (
+        {done && progress && !submitted ? (
+          <button
+            type="button"
+            onClick={() =>
+              handleQuickAction(
+                queueStatus?.complete
+                  ? t("Done. Let's continue.")
+                  : t("Give me a micro-drill on the next error point."),
+              )
+            }
+            disabled={sending || disabled}
+            className="shrink-0 rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {queueStatus?.complete
+              ? t("Continue learning")
+              : t("Next error point", { defaultValue: "继续下一个错点" })}
+          </button>
+        ) : done ? null : (
           <button
             type="button"
             onClick={handleSubmit}

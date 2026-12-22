@@ -183,7 +183,23 @@ def find_topic(path_id: str, *, store: LearningStore | None = None) -> dict[str,
     }
 
 
-#: Small English number words accepted when selecting lessons.
+#: Chinese numerals a learner counts lessons with. Only 1-10: past that they
+#: say the digits, and a bare "十一" is rare enough that a miss (which asks
+#: the model again) beats guessing.
+_CN_NUMERALS = {
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+    "十": 10,
+}
+#: English number words, read as whole words.
 _NUMBER_WORDS = {
     "one": 1,
     "two": 2,
@@ -201,21 +217,23 @@ _NUMBER_WORDS = {
 def _position_in(ref: str) -> int | None:
     """The lesson number inside a phrase, or ``None``.
 
-    "lesson 1", "lesson one", "Module 2", "2" — the model relays the learner's own
+    "lesson 1", "第一课", "Module 2", "2" — the model relays the learner's own
     phrasing, which is rarely a bare integer. Any digit run in the phrase
-    wins; failing that, a single English number word does.
+    wins; failing that, a single English number word or Chinese numeral does.
     """
     digits = re.search(r"\d+", ref)
     if digits:
         return int(digits.group())
     found = [_NUMBER_WORDS[word] for word in re.findall(r"\b\w+\b", ref.casefold()) if word in _NUMBER_WORDS]
+    if not found:
+        found = [_CN_NUMERALS[char] for char in ref if char in _CN_NUMERALS]
     return found[0] if len(found) == 1 else None
 
 
 def resolve_module(topic: dict[str, Any], module_ref: str) -> dict[str, Any] | None:
     """Match a module by id, by name, or by the position named in a phrase.
 
-    A learner says "lesson 1", "lesson one" or "the regression chapter"; a model
+    A learner says "lesson 1", "第一课" or "the regression chapter"; a model
     relays whichever of those it holds. Accepting all of them here keeps that
     translation out of the tools and out of the prompt. Returning ``None`` on
     a miss is the point of the function: it is what stops a hand-off card from

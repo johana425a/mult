@@ -9,6 +9,7 @@ import type { TopicReview } from "@/lib/learning-api";
 import { startMasteryReview } from "@/lib/mastery-review-start";
 
 import { formatRelative } from "./format";
+import { reviewReason } from "@/lib/review-reason";
 
 const RETENTION_TARGETS = [0.7, 0.8, 0.85, 0.9, 0.95, 0.97, 0.99];
 
@@ -140,7 +141,7 @@ export function ReviewTrail({
                   )}
                 </span>
                 <span className="block truncate text-[10px] text-[var(--muted-foreground)]">
-                  {review.reason}
+                  {reviewReason(review.reason, t)}
                 </span>
               </button>
               <button

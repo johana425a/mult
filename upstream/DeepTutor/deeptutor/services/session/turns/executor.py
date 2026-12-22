@@ -1039,6 +1039,7 @@ class TurnExecutor:
 
             source_manifest_text = ""
             source_index: dict[str, str] = {}
+            source_names: dict[str, str] = {}
 
             if is_chat_capability:
                 from deeptutor.services.session.source_inventory import (
@@ -1074,6 +1075,7 @@ class TurnExecutor:
                     language=str(payload.get("language", "en") or "en"),
                 )
                 source_manifest_text, source_index = render_manifest(inventory)
+                source_names = {entry.sid: entry.name for entry in inventory.entries}
                 effective_user_message = raw_user_content
             else:
                 if notebook_references:
@@ -1233,6 +1235,7 @@ class TurnExecutor:
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     answer=payload.get("mastery_answer") or {},
+                    session_mode=str(payload.get("mastery_session_mode") or ""),
                 )
                 # And its counterpart: a question the learner declined instead
                 # of answering. Dropped here for the same reason a card answer
@@ -1277,7 +1280,14 @@ class TurnExecutor:
                     )
 
             conversation_history = list(history_result.conversation_history)
-            conversation_context_text = history_result.context_text
+            # DeepSteam: quiz, drawing and animation turns read this text instead
+            # of the loop prompt, so the learner's instructions travel in it.
+            from integration.learner_requirements import with_requirements
+
+            learner_messages = getattr(history_result, "learner_messages", None)
+            conversation_context_text = with_requirements(
+                history_result.context_text, learner_messages
+            )
 
             # SQLite returns integer rowids; PocketBase returns its string
             # record ids. Both are opaque to this layer — they only flow into
@@ -1376,6 +1386,7 @@ class TurnExecutor:
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
                     "_harness_history_branch": history_branch,
+                    "_learner_messages": learner_messages,
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
                     "question_followup_context": followup_question_context or {},
@@ -1399,6 +1410,9 @@ class TurnExecutor:
                     # The ruling this turn opened with, when it opened with one.
                     # The tutor reads it as a seed rather than grading again.
                     "mastery_card_grade": mastery_card_grade or {},
+                    # The learner's words alone. ``user_message`` can carry
+                    # attached context, which is not something they said.
+                    "learner_message": raw_user_content,
                     # The question this turn opened by dropping, if it did.
                     "mastery_card_skip": mastery_card_skip or {},
                     # Whether the message is a pick on the open card at all,
@@ -1443,6 +1457,8 @@ class TurnExecutor:
                     # pipeline's tool kwargs injector, and — a non-empty value
                     # here specifically — by the explore_context pre-pass.
                     "source_index": source_index,
+                    # What the page calls each of them while one is read.
+                    "source_names": source_names,
                     # A mastery topic's materials, read on demand by the
                     # tutor's own read_source calls (see
                     # ``MasteryLoopCapability.augment_kwargs``). Kept separate

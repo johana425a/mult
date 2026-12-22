@@ -354,6 +354,9 @@ export async function fetchSessionAskHint(
   }
 }
 
+/** The longest title the server accepts (`SessionRenameRequest`). */
+export const SESSION_TITLE_MAX = 100;
+
 export async function updateSessionTitle(
   sessionId: string,
   title: string,

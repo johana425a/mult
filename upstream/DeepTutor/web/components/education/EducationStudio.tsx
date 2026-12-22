@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
-import { safeServiceError } from '@/lib/deepsteam-transport'
+import { serviceMessage } from '@/lib/service-message'
 import { classroomForm, languageSettingsPatch, narrationSettingsPatch, type ClassroomSettings, type ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
@@ -42,7 +42,8 @@ import { sameLLMSelection } from '@/lib/llm-options'
 import { PermanentDeleteMenu } from '@/components/ui/PermanentDeleteMenu'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
-import { WorkspaceMaterialPicker, sourceRangeLabel } from './WorkspaceMaterialPicker'
+import { sourceRangeLabel } from '@/lib/source-range'
+import { WorkspaceMaterialPicker } from './WorkspaceMaterialPicker'
 import { interfaceLocale } from '@/lib/datetime'
 
 const API = `${deepsteamService(3791)}/api`
@@ -155,13 +156,23 @@ const retainedReview = (lesson: Lesson) => lesson.status === 'failed'
   && Boolean(lesson.review_required) && lesson.source_fidelity === 'needs_review'
   && Boolean(lesson.classroom_id && /^[a-zA-Z0-9_-]+$/.test(lesson.classroom_id))
 
+/** The portal stores the classroom's narration count as JSON text. */
+function narrationCount(value?: string): { written: number; total: number } | null {
+  try {
+    const { written, total } = JSON.parse(value || 'null') || {}
+    return Number.isInteger(written) && Number.isInteger(total) && total > 0 ? { written, total } : null
+  } catch {
+    return null
+  }
+}
+
 function ErrorDetails({ message }: { message: string }) {
   useStandaloneCopy()
   return (
     <details className="text-sm text-[var(--muted-foreground)]">
       <summary className="cursor-pointer">{standaloneCopy("View error details")}</summary>
       <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed">
-        {safeServiceError(message)}
+        {serviceMessage(message)}
       </p>
     </details>
   )
@@ -184,8 +195,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!response.ok)
     throw new Error(
       typeof body.detail === 'string'
-        ? safeServiceError(body.detail)
-        : `Request failed (${response.status}). Try again later.`
+        ? serviceMessage(body.detail)
+        : standaloneCopy('Request failed ({{status}}). Try again later.', { status: response.status })
     )
   return body as T
 }
@@ -281,6 +292,7 @@ export function EducationStudio() {
   const uploadRef = useRef<HTMLInputElement>(null)
   const selectedMaterial = materials.find(item => item.id === materialId)
   const selectedLesson = lessons.find(item => item.id === lessonId)
+  const narration = narrationCount(selectedLesson?.tts_coverage)
   const unifiedClassroom = form.connection_mode === 'native' || form.connection_mode === 'current'
   const [classroomSelection, persistClassroomSelection] = useSurfaceModelSelection('classroom')
   const modelCatalog = useLLMOptions()
@@ -392,13 +404,15 @@ export function EducationStudio() {
       const deleted = new Set(ids.filter(id => result.items?.some(item => item.id === id && item.deleted)))
       const failed = ids.filter(id => !deleted.has(id))
       const errors = Object.fromEntries(failed.map(id => [id,
-        result.items?.find(item => item.id === id)?.error || standaloneCopy("Deletion of this material is not yet confirmed. Try again.")]))
+        serviceMessage(result.items?.find(item => item.id === id)?.error || '') || standaloneCopy("Deletion of this material is not yet confirmed. Try again.")]))
       setMaterialDeleteErrors(errors)
       setSelectedMaterialIds(new Set(failed))
       setMaterials(current => current.filter(item => !deleted.has(item.id)))
       setMaterialId(current => deleted.has(current) ? '' : current)
       setPreview(current => current && deleted.has(current.id) ? null : current)
-      const message = `Deleted ${deleted.size} materials${failed.length ? `; ${failed.length} items are not confirmed deleted and remain selected.` : '.'}`
+      const message = failed.length
+        ? standaloneCopy('Deleted {{count}} materials; {{failed}} items are not confirmed deleted and remain selected.', { count: deleted.size, failed: failed.length })
+        : standaloneCopy('Deleted {{count}} materials.', { count: deleted.size })
       const retained = result.items?.some(item => deleted.has(item.id) && item.retained_shared)
       setNotice(message + (retained ? standaloneCopy(" Material copies in other learning features were retained.") : ''))
       if (failed.length) setMaterialDeleteMessage(message)
@@ -413,7 +427,7 @@ export function EducationStudio() {
   const upload = (file?: File) => {
     if (!file) return
     void act('upload', async () => {
-      if (file.size > maxMaterialBytes) throw new Error(`File size must not exceed ${Math.floor(maxMaterialBytes / 1024 / 1024)} MB.`)
+      if (file.size > maxMaterialBytes) throw new LearnerFacingError(standaloneCopy('File size must not exceed {{size}} MB.', { size: Math.floor(maxMaterialBytes / 1024 / 1024) }))
       const body = new FormData()
       body.append('file', file)
       const result = await request<Material>(`/materials?workspace_id=${encodeURIComponent(workspaceId)}`, { method: 'POST', body })
@@ -581,6 +595,7 @@ export function EducationStudio() {
       </nav>
       {error && (
         <div
+          data-anim="fold"
           role="alert"
           className="mb-5 flex gap-3 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 p-4 text-sm leading-relaxed"
         >
@@ -642,14 +657,14 @@ export function EducationStudio() {
               </div>
               <ResolvedModelBadge value={selectedLesson.resolved_model} />
               <div className="space-y-2 text-sm leading-relaxed text-[var(--muted-foreground)]">
-                {selectedLesson.progress && <p>{selectedLesson.progress}</p>}
-                {selectedLesson.recovery_message && <p>{safeServiceError(selectedLesson.recovery_message)}</p>}
+                {selectedLesson.progress && <p>{serviceMessage(selectedLesson.progress)}</p>}
+                {selectedLesson.recovery_message && <p>{serviceMessage(selectedLesson.recovery_message)}</p>}
                 {selectedLesson.warning && (
                   <p className="rounded-lg bg-[var(--warning-surface)] p-3 text-[var(--warning-foreground)]">
-                    {safeServiceError(selectedLesson.warning)}
+                    {serviceMessage(selectedLesson.warning)}
                   </p>
                 )}
-                {selectedLesson.tts_coverage && <p>{standaloneCopy("Narration coverage:")} {selectedLesson.tts_coverage}</p>}
+                {narration && <p>{standaloneCopy("Narration coverage:")} {standaloneCopy('{{written}} of {{total}} narration clips', narration)}</p>}
                 {selectedLesson.error && (
                   <div className="space-y-2">
                     {!retainedReview(selectedLesson) && (
@@ -691,7 +706,7 @@ export function EducationStudio() {
                   <div className={`${panelClass} overflow-hidden`}>
                     <iframe
                       key={selectedLesson.classroom_id}
-                      title={`${selectedLesson.title} · Interactive classroom player`}
+                      title={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
                       src={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id)}`}
                       className="h-[76vh] min-h-[540px] w-full bg-[var(--background)]"
                       allow="fullscreen; autoplay; microphone"
@@ -1000,8 +1015,8 @@ export function EducationStudio() {
               </button>
             </div>
           )}
-          <ConfirmDialog open={confirmMaterialDelete} title={`Permanently delete the selected  ${selectedMaterialIds.size}  materials?`}
-            confirmLabel={materialDeleteMessage ? 'Retry remaining deletions' : 'Permanently delete selected items'} cancelLabel="Cancel"
+          <ConfirmDialog open={confirmMaterialDelete} title={standaloneCopy('Permanently delete the selected {{count}} materials?', { count: selectedMaterialIds.size })}
+            confirmLabel={standaloneCopy(materialDeleteMessage ? 'Retry remaining deletions' : 'Permanently delete selected items')} cancelLabel={standaloneCopy('Cancel')}
             tone="danger" busy={busy === 'delete-materials'} busyLabel={standaloneCopy("Deleting...")}
             onCancel={() => setConfirmMaterialDelete(false)} onConfirm={() => void deleteSelectedMaterials()}>
             <p>{standaloneCopy("Permanently delete imported copies or workspace references and text previews from this list. Original textbooks and workspace folders stay intact. Delete associated classrooms first for materials already in use. Copies in other learning features are retained.")}</p>
@@ -1013,9 +1028,9 @@ export function EducationStudio() {
           </ConfirmDialog>
           {materials.length ? (
             materials.map(item => (
-              <article key={item.id} className={`${panelClass} p-4`}>
+              <article data-anim="fold" key={item.id} className={`${panelClass} p-4`}>
                 <div className="flex items-start gap-3">
-                  <input type="checkbox" className="mt-1.5 shrink-0" aria-label={`Select material: ${item.title}`}
+                  <input type="checkbox" className="mt-1.5 shrink-0" aria-label={standaloneCopy('Select material: {{title}}', { title: item.title })}
                     checked={selectedMaterialIds.has(item.id)} disabled={Boolean(busy)}
                     onChange={event => setSelectedMaterialIds(current => {
                       const next = new Set(current)
@@ -1029,7 +1044,7 @@ export function EducationStudio() {
                       {item.filename} · {item.char_count.toLocaleString(interfaceLocale())} {standaloneCopy("characters")}
                       {item.page_count ? ` · ${item.page_count} ${standaloneCopy("reading units")}` : ''}
                     </p>
-                    {item.source_kind && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{item.source_kind === 'workspace' ? 'Original workspace file · ' : 'Upload materials · '}{sourceRangeLabel(item.source_locators)}{item.preview_truncated ? standaloneCopy(" · Selected range") : ''}</p>}
+                    {item.source_kind && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{standaloneCopy(item.source_kind === 'workspace' ? 'Original workspace file · ' : 'Upload materials · ')}{sourceRangeLabel(item.source_locators)}{item.preview_truncated ? standaloneCopy(" · Selected range") : ''}</p>}
                     {item.sync_error && (
                       <div className="mt-2 space-y-2">
                         <p className="text-xs text-[var(--warning-foreground)]">{standaloneCopy("Material synchronization did not finish. Try again later.")}</p>
@@ -1194,6 +1209,11 @@ export function EducationStudio() {
               {standaloneCopy("Export learning records")}
             </a>
           </div>
+          <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
+            {standaloneCopy("Closing quiz results are not listed here.")}{' '}
+            <Link href="/today" className="underline underline-offset-4">{standaloneCopy("See them under Today")}</Link>{' · '}
+            <Link href="/space/questions" className="underline underline-offset-4">{standaloneCopy("Open the question bank")}</Link>
+          </p>
           {attempts.length ? (
             <div className="space-y-3">
               {attempts.map(item => (

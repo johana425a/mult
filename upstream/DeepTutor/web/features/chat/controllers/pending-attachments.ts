@@ -68,3 +68,32 @@ export async function fileToPendingAttachment(
     mimeType: file.type || undefined,
   };
 }
+
+/**
+ * The most text the input box takes. A whole chapter in the box would reflow
+ * on every keystroke, so a longer paste becomes a file instead.
+ */
+export const COMPOSER_MAX_CHARS = 32_000;
+
+/**
+ * The pasted text as a file, when the input box could not hold all of it.
+ *
+ * The browser cuts a paste at `maxLength` without a word, so a learner who
+ * pasted a chapter would get an answer about its first half only.
+ */
+export function overlongPasteAsFile(
+  field: Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd">,
+  pasted: string,
+  name: string,
+  takenNames: readonly string[] = [],
+): File | null {
+  const selected = Math.abs(field.selectionEnd - field.selectionStart);
+  if (field.value.length - selected + pasted.length <= COMPOSER_MAX_CHARS) {
+    return null;
+  }
+  let filename = `${name}.txt`;
+  for (let copy = 2; takenNames.includes(filename); copy += 1) {
+    filename = `${name} ${copy}.txt`;
+  }
+  return new File([pasted], filename, { type: "text/plain" });
+}

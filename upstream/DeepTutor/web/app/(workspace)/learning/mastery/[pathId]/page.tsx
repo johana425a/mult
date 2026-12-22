@@ -334,7 +334,7 @@ export default function MasteryTopicPage() {
               <PencilRuler className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{t("Edit modules")}</span>
             </button>
-            <details className="relative">
+            <details data-menu className="relative">
               <summary className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40">
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="sr-only">{t("More actions")}</span>
@@ -542,7 +542,10 @@ export default function MasteryTopicPage() {
                 <h2 className="text-[12px] font-semibold text-[var(--foreground)]">
                   {t("Mastery outline")}
                 </h2>
-                <div className="flex items-center gap-0.5 rounded-lg bg-[var(--muted)] p-0.5">
+                <div
+                  data-slide="fill"
+                  className="flex items-center gap-0.5 rounded-lg bg-[var(--muted)] p-0.5 [--slide-bg:var(--background)] [--slide-shadow:var(--ds-elev-1)]"
+                >
                   {(
                     [
                       ["outline", List, t("Outline")],

@@ -221,7 +221,7 @@ export default function McpServerForm({
       </div>
 
       {showStdio && (
-        <div className="space-y-4 rounded-lg border border-[var(--border)]/50 bg-[var(--card)]/30 px-4 py-4">
+        <div data-anim="fold" className="space-y-4 rounded-lg border border-[var(--border)]/50 bg-[var(--card)]/30 px-4 py-4">
           <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]/80">
             {t("Standard I/O (local process)")}
           </div>
@@ -272,7 +272,7 @@ export default function McpServerForm({
       )}
 
       {showRemote && (
-        <div className="space-y-4 rounded-lg border border-[var(--border)]/50 bg-[var(--card)]/30 px-4 py-4">
+        <div data-anim="fold" className="space-y-4 rounded-lg border border-[var(--border)]/50 bg-[var(--card)]/30 px-4 py-4">
           <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]/80">
             {t("Remote (SSE / streamable HTTP)")}
           </div>

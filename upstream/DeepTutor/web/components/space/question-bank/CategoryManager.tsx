@@ -52,11 +52,12 @@ export default function CategoryManager({
   }, [onRename, renaming, run]);
 
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3">
+    <div data-anim="fold" className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3">
       <div className="space-y-1">
         {categories.map((category) => (
           <div
             key={category.id}
+            data-anim="fold"
             className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[var(--muted)]/40"
           >
             {renaming?.id === category.id ? (

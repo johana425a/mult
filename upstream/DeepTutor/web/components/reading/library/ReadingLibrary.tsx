@@ -419,8 +419,9 @@ function FolderTile({
         <>
           <div className="fixed inset-0 z-10" onClick={onCloseMenu} />
           <div
+            data-anim="pop"
             role="menu"
-            className="ds-menu-down absolute right-1.5 top-9 z-20 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
+            className="absolute right-1.5 top-9 z-20 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[12px] shadow-md dark:bg-[var(--popover)]"
           >
             <Link
               role="menuitem"
@@ -493,7 +494,7 @@ function UnsettledRow({
         <>
           <span className="hidden h-[3px] w-[160px] shrink-0 overflow-hidden rounded-full bg-[var(--muted)] sm:block">
             <span
-              className="block h-full bg-[var(--primary)]"
+              className="block h-full bg-[var(--primary)] transition-[width] duration-500"
               style={{ width: `${Math.max(4, material.progress)}%` }}
             />
           </span>
@@ -568,7 +569,7 @@ export function DeleteCollectionDialog({
   const [error, setError] = useState("");
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
+    <div data-anim="overlay" className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-lg dark:bg-[var(--popover)]">
         <h2 className="font-serif text-[17px] font-semibold">
           {t("Delete collection")}

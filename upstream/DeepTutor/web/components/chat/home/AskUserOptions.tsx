@@ -1833,7 +1833,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
         </button>
       ) : null}
       {!collapsed && (
-        <div className="space-y-2">
+        <div data-anim="fold" className="space-y-2">
           {payload.questions.map((q) => {
             const value = (byId.get(q.id) ?? "").trim();
             return (

@@ -34,7 +34,7 @@ export default function SettingsNav({ onNavigate }: { onNavigate?: () => void })
       page.blurb.en,
       page.blurb.zh,
       page.key,
-      page.key === 'connections' ? 'API key token base URL credential address provider' : '',
+      page.key === 'connections' ? 'API Key token base url 密钥 凭据 地址 供应商' : '',
       ...Object.values(settingsPageLabel(page.key, page.label)),
     ]
       .join(' ')
@@ -42,7 +42,7 @@ export default function SettingsNav({ onNavigate }: { onNavigate?: () => void })
       .includes(needle)
   )
   const groups = needle
-    ? [{ label: { en: 'Search results', zh: 'Search results' }, pages: matches }]
+    ? [{ label: { en: 'Search results', zh: '搜索结果' }, pages: matches }]
     : SETTINGS_PAGE_GROUPS.map(group => ({
         ...group,
         pages: group.keys.flatMap(key => {
@@ -80,7 +80,7 @@ export default function SettingsNav({ onNavigate }: { onNavigate?: () => void })
           </button>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
+      <div data-slide="fill" className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
         {groups
           .filter(group => group.pages.length)
           .map(group => (

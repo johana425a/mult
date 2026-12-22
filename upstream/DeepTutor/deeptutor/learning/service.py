@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Literal
@@ -38,6 +39,9 @@ if TYPE_CHECKING:
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 
 
+# Answering the same question again within this window repeats a key the learner
+# has just been shown. The scheduler draws the same line for a review sitting.
+_SAME_SITTING_SECONDS = 6 * 3600
 # Long enough for a course title, short enough that a list row stays a row.
 # Matches the cap module and objective names already use.
 _MAX_PATH_NAME_LEN = 200
@@ -102,6 +106,34 @@ def _new_objective_id(module_id: str, reserved: set[str]) -> str:
 
 _QUIZ_EVIDENCE_TYPES = ("quiz", "review")
 _QUIZ_EVIDENCE_WINDOW = 2.0
+
+
+def _question_key(question: PendingQuestion) -> str:
+    """Identify a question by content: its wording and choices, in any order."""
+    parts = [question.prompt, *sorted(option.body for option in question.options)]
+    text = "|".join("".join(filter(str.isalnum, part.casefold())) for part in parts)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] if text.strip("|") else ""
+
+
+def _key_answered_this_sitting(progress: LearningProgress, question_key: str) -> bool:
+    """Whether the same question was already graded within the last few hours."""
+    if not question_key:
+        return False
+    since = time.time() - _SAME_SITTING_SECONDS
+    return any(
+        attempt.question_key == question_key and not attempt.voided and attempt.timestamp >= since
+        for attempt in progress.quiz_attempts
+    )
+
+
+def answered_this_sitting(progress: LearningProgress, question: PendingQuestion) -> bool:
+    """Whether the learner was shown this question's key within the last few hours."""
+    return _key_answered_this_sitting(progress, _question_key(question))
+
+
+def same_question(one: PendingQuestion, other: PendingQuestion) -> bool:
+    """Whether two registrations put the same question to the learner."""
+    return bool(_question_key(one)) and _question_key(one) == _question_key(other)
 
 
 def _quiz_evidence_matches_attempt(event: LearningEvidence, attempt: QuizAttempt) -> bool:
@@ -413,30 +445,6 @@ class LearningService:
         *,
         review: bool = False,
     ) -> None:
-        if attempt.is_correct and progress.focus_objective_id == attempt.knowledge_point_id:
-            from deeptutor.learning.policy import find_knowledge_point, gate_threshold
-
-            kp, _, _ = find_knowledge_point(progress, attempt.knowledge_point_id)
-            if kp is not None:
-                # A correct remediation attempt on the objective the learner
-                # just failed clears the failed-focus loop. Qualitative gates
-                # reopen at 1.0; quantitative gates reach their own threshold.
-                if attempt.knowledge_point_id in progress.qualitative_mastery:
-                    progress.qualitative_mastery[attempt.knowledge_point_id] = True
-                    progress.mastery_levels[attempt.knowledge_point_id] = 1.0
-                else:
-                    from deeptutor.learning.policy import QUALITATIVE_TYPES
-
-                    if kp.type in QUALITATIVE_TYPES:
-                        progress.qualitative_mastery[attempt.knowledge_point_id] = True
-                        progress.mastery_levels[attempt.knowledge_point_id] = 1.0
-                    else:
-                        progress.mastery_levels[attempt.knowledge_point_id] = max(
-                            progress.mastery_levels.get(attempt.knowledge_point_id, 0.0),
-                            gate_threshold(kp.type),
-                        )
-                progress.focus_objective_id = ""
-                progress.focus_reason = ""
         if not attempt.is_correct:
             progress.focus_objective_id = attempt.knowledge_point_id
             progress.focus_reason = "wrong_answer"
@@ -586,15 +594,19 @@ class LearningService:
         session_id: str = "",
         turn_id: str = "",
         visual_context: dict[str, Any] | None = None,
+        question_key: str = "",
+        hints_used: int = 0,
     ) -> bool:
         """Mutate one aggregate with a grade without performing I/O."""
         is_correct = bool(expected_answer) and grade_answer(
             user_answer, expected_answer, question_type
         )
-        remediation_focus = (
-            is_correct
-            and progress.focus_objective_id == knowledge_point_id
-            and progress.focus_reason == "wrong_answer"
+        # The key is shown the moment a question is graded, so answering the
+        # same question again in one sitting proves memory of the card, not the
+        # objective. Days later it is a genuine retrieval and counts.
+        # An answer given after asking the tutor for help is no better proof.
+        assisted = is_correct and (
+            hints_used > 0 or _key_answered_this_sitting(progress, question_key)
         )
         # Capture the active retry before recording this answer graduates it.
         # Past retries on this or another question must not weaken later reviews.
@@ -615,7 +627,9 @@ class LearningService:
                 user_answer=user_answer,
                 self_attribution=self_attribution,
                 error_type=None if is_correct else classify_error(user_answer),
-                independent=not visual_context or not visual_context.get("hints_used"),
+                independent=not assisted
+                and (not visual_context or not visual_context.get("hints_used")),
+                question_key=question_key,
                 visual_context=visual_context or {},
             ),
             review=already_scheduled,
@@ -628,33 +642,26 @@ class LearningService:
                 knowledge_point_id,
                 question_id=question_id,
                 is_correct=is_correct,
-                retrying=retrying,
+                retrying=retrying or assisted,
                 session_id=session_id,
                 turn_id=turn_id,
                 assessment_type="review" if already_scheduled else "quiz",
             )
+            evidence.hints_used = hints_used
             if visual_context:
                 evidence.visual_context = visual_context
-                evidence.hints_used = int(visual_context.get("hints_used") or 0)
+                evidence.hints_used = max(hints_used, int(visual_context.get("hints_used") or 0))
                 if evidence.hints_used and is_correct:
                     evidence.quality = min(evidence.quality or 1.0, 0.6)
-            self.update_mastery(
-                progress, knowledge_point_id, self.calculate_mastery(progress, knowledge_point_id)
-            )
-            if remediation_focus:
-                from deeptutor.learning.policy import QUALITATIVE_TYPES, gate_threshold
-
-                kp_type = progress.knowledge_types.get(knowledge_point_id)
-                if kp_type in QUALITATIVE_TYPES:
-                    progress.qualitative_mastery[knowledge_point_id] = True
-                    progress.mastery_levels[knowledge_point_id] = 1.0
-                elif kp_type is not None:
-                    progress.mastery_levels[knowledge_point_id] = max(
-                        progress.mastery_levels.get(knowledge_point_id, 0.0),
-                        gate_threshold(kp_type),
-                    )
-                progress.focus_objective_id = ""
-                progress.focus_reason = ""
+            level = self.calculate_mastery(progress, knowledge_point_id)
+            if is_correct:
+                # Being right never takes earned progress away. Paths recorded
+                # under older rules can hold a level their history alone would
+                # not give; only a wrong answer reopens those.
+                level = max(level, progress.mastery_levels.get(knowledge_point_id, 0.0))
+            self.update_mastery(progress, knowledge_point_id, level)
+            if is_correct:
+                self._release_focus(progress, knowledge_point_id)
             kp_type = progress.knowledge_types.get(knowledge_point_id)
             if kp_type is not None and scheduler is not None:
                 state = progress.repetition_states.get(
@@ -666,6 +673,33 @@ class LearningService:
                 scheduler.schedule_review(state, kp_type, evidence)
                 progress.review_queue = scheduler.build_review_queue(progress)
         return is_correct
+
+    @staticmethod
+    def _release_focus(progress: LearningProgress, kp_id: str) -> None:
+        """Unpin an objective once a correct answer has finished with it.
+
+        One correct answer does not master an objective the learner just got
+        wrong: it stays pinned until its own gate opens. A quantitative
+        objective pinned for any other reason (a review the learner picked) is
+        done when it is answered. A qualitative one still needs explaining.
+        """
+        if progress.focus_objective_id != kp_id:
+            return
+        from deeptutor.learning.policy import (
+            QUALITATIVE_TYPES,
+            find_knowledge_point,
+            is_assessed_mastered,
+        )
+
+        kp, _, _ = find_knowledge_point(progress, kp_id)
+        if (
+            kp is not None
+            and not is_assessed_mastered(progress, kp)
+            and (progress.focus_reason == "wrong_answer" or kp.type in QUALITATIVE_TYPES)
+        ):
+            return
+        progress.focus_objective_id = ""
+        progress.focus_reason = ""
 
     def _record_quiz_evidence(
         self,
@@ -1052,6 +1086,8 @@ class LearningService:
                     session_id=session_id,
                     turn_id=turn_id,
                     visual_context=pending.visual_context,
+                    question_key=_question_key(pending),
+                    hints_used=pending.hints_used,
                 )
             )
             if (
@@ -1365,7 +1401,7 @@ class LearningService:
         """Merge intake answers into this goal's learner profile.
 
         Merge, never replace: intake is not a single moment. The first session
-        asks four questions, and months later "I have less time now" has to be able to
+        asks four questions, and months later "我时间变少了" has to be able to
         change one of them without wiping the other three. Only fields the
         caller actually names are touched, so an omitted field keeps whatever
         the learner said about it before.
@@ -1424,6 +1460,21 @@ class LearningService:
 
         result = self._store.mutate(book_id, set_focus)
         return result[0] if isinstance(result, tuple) else result
+
+    def note_question_help(self, book_id: str) -> None:
+        """Remember that the learner asked for help with the open question."""
+
+        def note(tx):
+            interaction = tx.active_interaction()
+            pending = tx.progress.pending_question
+            if interaction is not None:
+                interaction.question.hints_used += 1
+                tx.put_interaction(interaction)
+            if pending is not None:
+                pending.hints_used += 1
+                tx.touch()
+
+        self._store.mutate(book_id, note)
 
     def abandon_active_question(
         self, book_id: str, *, review_reset: bool = False
@@ -1590,8 +1641,13 @@ class LearningService:
         scheduler: SpacedRepetitionScheduler | None = None,
         session_id: str = "",
         turn_id: str = "",
+        credit: bool = True,
     ) -> tuple[LearningProgress, dict]:
-        """Void or re-key one question and rebuild that objective's evidence."""
+        """Void or re-key one question and rebuild that objective's evidence.
+
+        ``credit=False`` takes a mistake back without counting the re-keyed
+        answer towards the gate, for a key nobody but the caller vouches for.
+        """
 
         action_name = str(action or "").strip().lower()
         if action_name not in {"void", "correct"}:
@@ -1729,6 +1785,8 @@ class LearningService:
                             new_expected,
                             question_type,
                         )
+                        if is_correct and not attempt.is_correct and not credit:
+                            attempt.independent = False
                         attempt.is_correct = is_correct
                         attempt.error_type = (
                             None if is_correct else classify_error(str(attempt.user_answer or ""))
@@ -1767,6 +1825,8 @@ class LearningService:
                 )
 
             self._recompute_objective_state(tx.progress, kp_id, scheduler)
+            if previous_is_correct is False and (repaired_correct is not False):
+                self._withdraw_failure(tx.progress, kp_id)
             tx.touch()
             tx.emit(
                 "assessment.voided" if action_name == "void" else "assessment.corrected",
@@ -1804,6 +1864,24 @@ class LearningService:
 
         progress, details = self._store.mutate(book_id, repair)
         return progress, details
+
+    @staticmethod
+    def _withdraw_failure(progress: LearningProgress, kp_id: str) -> None:
+        """Drop the remediation that a withdrawn wrong answer had started."""
+        remaining = [
+            a for a in progress.quiz_attempts if a.knowledge_point_id == kp_id and not a.voided
+        ]
+        if remaining and not remaining[-1].is_correct:
+            return
+        progress.micro_drill_queue = [
+            row for row in progress.micro_drill_queue if row.get("point_id") != f"{kp_id}:micro"
+        ]
+        if progress.focus_objective_id == kp_id and progress.focus_reason == "wrong_answer":
+            progress.focus_objective_id = ""
+            progress.focus_reason = ""
+        if progress.control_state in {"wrong_reteach", "micro_drill"}:
+            progress.control_state = ""
+            progress.control_revision += 1
 
     def defer_objective(
         self,

@@ -18,6 +18,7 @@
 import { Client, type Notification } from 'pg';
 
 import { createLogger } from '@/lib/logger';
+import { isDeepSteamLocalDatabase } from '@/lib/persistence/deepsteam-local-pool';
 
 /** The minimal query surface a transaction handle must expose for pg_notify. */
 export interface NotifyQueryable {
@@ -326,7 +327,7 @@ async function ensureConnected(): Promise<void> {
 export function startAgentEventNotifyBus(): AgentEventNotifyBusHandle {
   // Embedded standalone storage is single-connection. Durable cursors and the
   // existing fallback poll provide delivery without opening a TCP PG client.
-  if(process.env.DATABASE_URL?.startsWith('pglite:')) return {stop:async()=>{},connecting:Promise.resolve()};
+  if(isDeepSteamLocalDatabase(process.env.DATABASE_URL ?? '')) return {stop:async()=>{},connecting:Promise.resolve()};
   state.stopped = false;
   const connecting = ensureConnected();
   return { stop: stopAgentEventNotifyBus, connecting };

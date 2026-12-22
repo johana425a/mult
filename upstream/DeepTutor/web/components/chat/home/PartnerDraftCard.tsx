@@ -98,7 +98,7 @@ export const PartnerDraftCard = memo(function PartnerDraftCard({
           </div>
 
           {editing ? (
-            <div className="mt-3 space-y-2.5">
+            <div data-anim="fold" className="mt-3 space-y-2.5">
               <input
                 aria-label={t("Partner name")}
                 value={name}
@@ -155,7 +155,7 @@ export const PartnerDraftCard = memo(function PartnerDraftCard({
                 {t("Soul profile")}
               </button>
               {showSoul ? (
-                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                <pre data-anim="fold" className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
                   {soul}
                 </pre>
               ) : null}

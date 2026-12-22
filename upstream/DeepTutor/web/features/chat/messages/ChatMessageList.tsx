@@ -91,6 +91,8 @@ import {
   collectMasteryGrades,
   collectMasterySkips,
   extractMasteryQuestion,
+  lastMessagePosing,
+  openQuestionCard,
   type MasteryGradeResult,
   type MasteryQuestion,
 } from "@/lib/mastery-question";
@@ -672,7 +674,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   onAnswerMasteryQuestion,
   onSkipMasteryQuestion,
   onChallengeMasteryQuestion,
-  suppressMasteryQuestionId,
+  openMasteryQuestion,
+  hostsOpenQuestion = false,
+  hasLaterAnswer = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -744,8 +748,13 @@ export const AssistantMessage = memo(function AssistantMessage({
     questionId: string,
   ) => void | boolean | Promise<void | boolean>;
   onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
-  /** The snapshot owns the open card; suppress the event copy with this id. */
-  suppressMasteryQuestionId?: string;
+  /** The open question of the server's snapshot; null when none is open, and
+   *  undefined on a surface that has no snapshot (ADR 0013, ADR 0038). */
+  openMasteryQuestion?: MasteryQuestion | null;
+  /** This message is the last one that posed the open question. */
+  hostsOpenQuestion?: boolean;
+  /** A later answer follows this message. */
+  hasLaterAnswer?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -826,7 +835,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
   const visibleMasteryQuestion =
     latestMasteryQuestion &&
-    latestMasteryQuestion.questionId !== suppressMasteryQuestionId
+    (latestMasteryQuestion.questionId !== openMasteryQuestion?.questionId ||
+      hostsOpenQuestion)
       ? latestMasteryQuestion
       : null;
   // ``false`` — never a silent no-op — so a card with nowhere to send its
@@ -844,14 +854,26 @@ export const AssistantMessage = memo(function AssistantMessage({
   // cannot come from a resolved pause any more — the turn that posed it is
   // long over. The verdict is the durable signal, and it survives a reload.
   const renderMasteryCard = useCallback(
-    (question: MasteryQuestion) => {
+    (posed: MasteryQuestion) => {
+      const open = openMasteryQuestion?.questionId === posed.questionId;
+      const question = open ? openQuestionCard(openMasteryQuestion, posed) : posed;
       const grade = masteryGrades?.get(question.questionId) ?? null;
+      const skipped = masterySkips?.has(question.questionId) ?? false;
       return (
         <MasteryQuestionCard
           question={question}
           grade={grade}
           answered={Boolean(grade)}
-          skipped={masterySkips?.has(question.questionId) ?? false}
+          skipped={skipped}
+          // The path keeps one open question. An older one without an answer
+          // was replaced, and sending an answer to it can only fail.
+          replaced={
+            openMasteryQuestion !== undefined &&
+            hasLaterAnswer &&
+            !open &&
+            !grade &&
+            !skipped
+          }
           submittedAnswer={grade?.learnerAnswer ?? ""}
           onSubmit={({ text }) =>
             onAnswerMasteryQuestion
@@ -871,7 +893,9 @@ export const AssistantMessage = memo(function AssistantMessage({
       masterySkips,
       onAnswerMasteryQuestion,
       onSkipMasteryQuestion,
-  onChallengeMasteryQuestion,
+      onChallengeMasteryQuestion,
+      openMasteryQuestion,
+      hasLaterAnswer,
     ],
   );
   // Explanation cards this browser has already answered, by segment key.
@@ -1226,7 +1250,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             block.segment.kind === "mastery_question" ? (
               <div key={block.key}>
                 {block.segment.question.questionId ===
-                suppressMasteryQuestionId
+                  openMasteryQuestion?.questionId && !hostsOpenQuestion
                   ? null
                   : renderMasteryCard(block.segment.question)}
               </div>
@@ -1349,7 +1373,7 @@ export function RoughActionButton({
  * ``Promise<void>`` and not ``void | Promise<void>``: this button reports
  * success to the user, so it needs a handler that can tell it about failure.
  * A synchronously-void handler has no way to, which is how a swallowed
- * clipboard error came to be rendered as Copied.
+ * clipboard error came to be rendered as 已复制.
  */
 type CopyHandler = (content: string) => Promise<void>;
 
@@ -2186,7 +2210,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onAnswerMasteryQuestion,
   onSkipMasteryQuestion,
   onChallengeMasteryQuestion,
-  suppressMasteryQuestionId,
+  openMasteryQuestion,
   showModeBadge = true,
   onLoadMessageTrace,
   onReleaseMessageTrace,
@@ -2255,8 +2279,9 @@ export const ChatMessageList = memo(function ChatMessageList({
     questionId: string,
   ) => void | boolean | Promise<void | boolean>;
   onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
-  /** The snapshot owns the open card; suppress the event copy with this id. */
-  suppressMasteryQuestionId?: string;
+  /** The open question of the server's snapshot; its card is drawn once, in the
+   *  last message that posed it. Omit it on a surface that has no snapshot. */
+  openMasteryQuestion?: MasteryQuestion | null;
   /** Names of KBs confirmed to exist. Omitted when the KB list is unavailable. */
   availableKbNames?: Set<string>;
   /** Qualified KB ref -> display name, from the same catalog the composer
@@ -2364,6 +2389,13 @@ export const ChatMessageList = memo(function ChatMessageList({
   const masterySkips = useMemo(
     () => collectMasterySkips(visibleMessages),
     [visibleMessages],
+  );
+  const openQuestionIndex = useMemo(
+    () =>
+      openMasteryQuestion
+        ? lastMessagePosing(visibleMessages, openMasteryQuestion.questionId)
+        : -1,
+    [openMasteryQuestion, visibleMessages],
   );
 
   const outlineStatusByIndex = useMemo(() => {
@@ -2623,7 +2655,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onAnswerMasteryQuestion={onAnswerMasteryQuestion}
                 onSkipMasteryQuestion={onSkipMasteryQuestion}
                 onChallengeMasteryQuestion={onChallengeMasteryQuestion}
-                suppressMasteryQuestionId={suppressMasteryQuestionId}
+                openMasteryQuestion={openMasteryQuestion}
+                hostsOpenQuestion={i === openQuestionIndex}
+                hasLaterAnswer={i < lastRenderedAssistantIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
@@ -2747,6 +2781,27 @@ export const ChatMessageList = memo(function ChatMessageList({
           </div>
         );
       })}
+      {/* Posed in another conversation of this path, or on a branch that is not
+          shown: no message here can host the card, and it is still owed. */}
+      {openMasteryQuestion && openQuestionIndex < 0 ? (
+        <MasteryQuestionCard
+          question={openMasteryQuestion}
+          grade={masteryGrades.get(openMasteryQuestion.questionId) ?? null}
+          answered={masteryGrades.has(openMasteryQuestion.questionId)}
+          skipped={masterySkips.has(openMasteryQuestion.questionId)}
+          submittedAnswer=""
+          onSubmit={({ text }) =>
+            onAnswerMasteryQuestion
+              ? onAnswerMasteryQuestion({
+                  questionId: openMasteryQuestion.questionId,
+                  text: String(text ?? ""),
+                })
+              : false
+          }
+          onSkip={onSkipMasteryQuestion}
+          onChallenge={onChallengeMasteryQuestion}
+        />
+      ) : null}
     </>
   );
 });

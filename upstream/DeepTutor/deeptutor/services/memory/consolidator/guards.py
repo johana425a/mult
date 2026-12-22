@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # L3 objectivity guard: phrases the LLM is prompt-banned from emitting.
 # Runtime enforces by dropping any L3 op whose text contains one of these
-# (outside of verbatim user quotations). Logged as a warning so we
+# (outside of quoted user verbatim 「」 / "…"). Logged as a warning so we
 # can tune the list against real prompt regressions.
 BANNED_PHRASES: tuple[str, ...] = (
     # English absolutes
@@ -33,17 +33,17 @@ BANNED_PHRASES: tuple[str, ...] = (
     "always",
     "never",
     "fully understands",
-    # Additional absolutist wording
-    "profoundly",
-    "completely",
-    "perfect mastery",
-    "perfect understanding",
-    "complete understanding",
-    "complete mastery",
-    "Expert",
-    "loves",
-    "always",
-    "never",
+    # Chinese absolutes
+    "深刻",
+    "彻底",
+    "完美掌握",
+    "完美理解",
+    "完全理解",
+    "完全掌握",
+    "专家",
+    "热爱",
+    "总是",
+    "从来不",
 )
 
 
@@ -62,13 +62,13 @@ class ToolBudgets:
     note: int = 8
 
 
-_QUOTED_RE = re.compile(r"\u300c[^\u300d]*\u300d|\"[^\"]*\"")
+_QUOTED_RE = re.compile(r"「[^」]*」|\"[^\"]*\"")
 
 
 def _has_banned(text: str) -> bool:
     """Return ``True`` iff a banned phrase appears outside every quote.
 
-    Quoted regions in supported punctuation styles are stripped first, because
+    Quoted regions (CJK 「…」 or ASCII "…") are stripped first, because
     the prompt allows verbatim user quotations to contain the otherwise-
     banned absolutes.
     """

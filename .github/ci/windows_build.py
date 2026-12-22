@@ -482,6 +482,13 @@ def cmd_classroom(args) -> None:
     copy_with_links(standalone, target, mappings, links, pending, workspace, excludes={'data'})
     copy_with_links(openmaic / '.next' / 'static', target / '.next' / 'static', mappings, links, pending, workspace)
     copy_with_links(openmaic / 'public', target / 'public', mappings, links, pending, workspace)
+    # The PowerPoint worker runs from its own file, outside the bundle (ADR 0028).
+    for name in ('linkedom', '@openmaic/importer'):
+        resolved = Path(os.path.realpath(lp(openmaic / 'node_modules' / name)).removeprefix('\\\\?\\'))
+        mapped = map_link(resolved, mappings)
+        links.append({'path': (target / 'node_modules' / name).relative_to(workspace).as_posix(),
+                      'target': mapped.relative_to(workspace).as_posix()})
+        pending.append((resolved, mapped))
     # A traced package may omit a directory that a link still names: copy that target.
     cursor = 0
     while cursor < len(pending):
@@ -647,6 +654,10 @@ def cmd_package(args) -> None:
         if (render / name).is_file():
             copy_file(render / name, render_target / name)
     copy_file(SOURCE / 'upstream/OpenMAIC/LICENSE', render_target / 'LICENSE')
+    # The classroom server loads its embedded database from here by path (ADR 0028).
+    database = SOURCE / 'runtime-dependencies/pglite'
+    npm_ci(node, database, '--omit=dev')
+    copy_tree(database, stage / 'runtime' / 'pglite')
     # 5. Desktop shell: pinned Electron archive, locked ASAR tool, verified app.asar.
     import build_desktop_runtime
     electron = fetch('https://github.com/electron/electron/releases/download/v44.7.0/electron-v44.7.0-win32-x64.zip',
@@ -664,7 +675,15 @@ def cmd_package(args) -> None:
     receipts = []
     for name in ('component-web.zip', 'component-classroom.zip'):
         links += unpack(components / name, stage)
+    # Drop third-party files nothing loads (ADR 0027) before links and receipts describe the tree.
+    import unused_payload
+    unused = unused_payload.prune(stage)
+    for reason, row in sorted(unused.items(), key=lambda item: -item[1]['bytes']):
+        log(f"unused: {row['files']} files, {row['bytes'] / 1e6:.1f} MB: {reason}")
+    log(f"removed {sum(r['files'] for r in unused.values())} unused files, "
+        f"{sum(r['bytes'] for r in unused.values()) / 1e6:.0f} MB")
     create_links(stage, links)
+    run([node, SOURCE / '.github/ci/runtime_modules.mjs', stage])
     for name in ('frontend', 'classroom'):
         receipt = json.loads((stage / 'ci-receipts' / (name + '.json')).read_text('utf-8'))
         extra = []

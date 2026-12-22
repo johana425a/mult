@@ -70,7 +70,7 @@ export function EditTopicRouteDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay)] p-0 backdrop-blur-[2px] sm:items-center sm:p-6">
+    <div data-anim="overlay" className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay)] p-0 backdrop-blur-[2px] sm:items-center sm:p-6">
       <div
         ref={dialogRef}
         role="dialog"

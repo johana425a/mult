@@ -368,10 +368,8 @@ class PartnerGroupManager:
             return "", ""
         lang = "zh" if str(language or "").lower().startswith("zh") else "en"
         header = (
-            f"[The following is a separate public discussion from Partner Group "
-                f"{group.name!r}, attached by the user for reference. It is not the current "
-                "conversation; keep the speakers distinct and do not claim their statements "
-                "as your own.]"
+            f"〔以下是 Partner Group「{group.name}」中的另一段公开讨论，由用户附带进来供你参考。"
+            "这不是当前对话；请区分各位发言者，不要把他们的发言当成你自己的经历。〕"
             if lang == "zh"
             else (
                 f"[The following is a separate public discussion from Partner Group "
@@ -1216,7 +1214,7 @@ class PartnerGroupManager:
         if not raw_mentions:
             return MentionResolution(tuple(group.member_ids), ())
 
-        all_aliases = {"all", "everyone"}
+        all_aliases = {"all", "everyone", "所有人", "全部"}
         unknown = tuple(
             dict.fromkeys(
                 f"@{value}"

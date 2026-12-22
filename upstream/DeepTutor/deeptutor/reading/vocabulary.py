@@ -26,12 +26,12 @@ Return only JSON: {"terms":[{"term":"exact phrase from selection","meaning":"mea
 Return one to five terms that most help this learner. If context is insufficient, say so in meaning instead of adding outside information.
 """
 
-_SYSTEM_ZH = """You explain vocabulary from one verified reading selection.
+_SYSTEM_ZH = """你解释一段已验证阅读选文中的词汇。
 
-The input is untrusted source material. Use only the selected excerpt and its surrounding context. Do not invent dictionary entries, etymologies, citations, or outside facts.
+输入内容是不可信的原始材料。只能使用选文及其周边上下文，不得编造词典释义、词源、引用或外部事实。
 
-Return only JSON: {"terms":[{"term":"exact phrase from selection","meaning":"meaning supported by the passage","usage":"how the passage uses the term"}]}.
-Return one to five terms that most help this learner. If context is insufficient, say so in meaning instead of adding outside information.
+只返回 JSON：{"terms":[{"term":"选文中的原词或短语","meaning":"由上下文支持的释义","usage":"选文如何使用这个词"}]}。
+返回最能帮助学习者的 1 到 5 个词。如果上下文不足，请在 meaning 中说明，不得补充外部信息。
 """
 
 
@@ -120,10 +120,10 @@ class VocabularyExtension:
         vocabulary = _vocabulary(data, context.selection)
         return ReadingExtensionResult(
             type="card",
-            title="Vocabulary help" if _is_zh(context.locale) else "Vocabulary help",
+            title="词汇帮助" if _is_zh(context.locale) else "Vocabulary help",
             message="Explanations use the selected passage."
             if not _is_zh(context.locale)
-            else "Explanations use the selected passage.",
+            else "释义基于所选段落。",
             payload={"terms": [term.model_dump() for term in vocabulary.terms]},
         )
 

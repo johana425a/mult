@@ -24,6 +24,15 @@ TOOLS = {
     'course_overview': KINDS,
 }
 
+# What these tools were given is known without reading it back.
+_WRITES = {'learning_update': frozenset({STATUS}), 'save_task_progress': frozenset({STATUS, MASTERY})}
+
+
+def written_by(tool) -> frozenset:
+    """Which parts of the record a successful call of this tool wrote or reported."""
+    return frozenset({STATUS, MASTERY}) if tool.startswith('mastery_') else _WRITES.get(tool, frozenset())
+
+
 _STATUS_N = r'(?:学习|复习)的?(?:状态(?!机)|情况|记录(?!下|一下|在|到)|档案|日志|历史|轨迹|概况|报告|时长|天数)'
 _MASTERY_N = (r'(?:(?:学习|复习|课程|学科|整体|总体)的?(?:进度|进展)(?!条|表)|'
               r'掌握(?:情况|程度|状态|进度|度|率)|完成度)')
@@ -147,9 +156,10 @@ def asks(question) -> frozenset:
 _HELD = ((STATUS, _STATUS_N, r'(?:learning|study) (?:status|state|records?|history|journal)'),
          (MASTERY, r'(?:(?:学习|课程|复习)的?进度|掌握(?:情况|程度|度))', r'(?:(?:learning|study|course) )?progress|mastery(?: status| level)?'),
          (MISTAKES, r'(?:错题(?:本|集|库|记录)|题库|(?:做题|答题)记录)', r'(?:list of )?mistakes|wrong answers|question bank'))
+_USED = r'(?:(?:我|已经?|通过)[^，,。\n]{0,4}(?:调用|使用|查询|用)(?:了|过)?[^，,。\n]{0,6}?|\bi(?:\'ve| have)?\s+(?:called|used|ran|checked)\s+(?:the\s+)?)\b'
 _GAP = r'[^，,。！!？?；;\n]'
 _STATES = _patterns(*((kind, '|'.join((
-    rf'(?:你|您|当前|目前){_GAP}{{0,8}}?{noun}{_GAP}{{0,8}}?(?:空(?!间)|没有|还没|无记录|无数据|暂无|尚无|显示|表明|如下|[为是]\s*\d)',
+    rf'(?:你|您|当前|目前){_GAP}{{0,8}}?{noun}{_GAP}{{0,8}}?(?:空(?!间)|没有|还没|无记录|无数据|暂无|尚无|显示|表明|如下|[为是:：]\s*(?:第\s*)?\d)',
     rf'{noun}{_GAP}{{0,4}}?(?:为空(?!间)|是空(?!间)|暂无|尚无|没有(?:任何|记录|数据|内容))',
     rf'(?:没有|没|暂无|尚无|未)(?:找到|查到|看到|发现|任何|你|您|相关)(?:(?!工具|读|查|访问|权限){_GAP}){{0,8}}?{noun}|(?:暂无|尚无|(?:你|您|当前|目前|现在|暂时|还|也|都)没有){noun}',
     rf'(?:根据|依据|按照|从)(?:你|您)的?{_GAP}{{0,6}}?{noun}(?!{_GAP}{{0,6}}(?:调整|安排|选择|灵活|决定|制定))',
@@ -159,6 +169,9 @@ _STATES = _patterns(*((kind, '|'.join((
     rf'\b(?:no|did not find any|didn\'t find any|couldn\'t find any) (?:[\w-]+ )?(?:{english}) (?:found|yet|recorded|on record)\b',
 ))) for kind, noun, english in _HELD),
     (MISTAKES, r'(?:数据库|系统|后台|记录)(?:里|中|上)?.{0,4}?(?:没有|暂无)(?:你|您)的错题|\bshows? no (?:mistakes|wrong answers)\b[^.?!\n]{0,12}\bfor you\b'),
+    # Naming the tool that reads the record claims a read of it.
+    (STATUS, _USED + r'learning_(?:status|records)\b'), (MASTERY, _USED + r'mastery_(?:status|topics|paths)\b'),
+    (MISTAKES, _USED + r'question_bank\b'),
     # How many wrong answers "you made" may be the paper just marked; how many "you have" is the record.
     (MISTAKES, r'(?:你|您)(?:目前|当前|现在|一共|总共|已经?|还)*有\s*(?:\d+|[一二两三四五六七八九十几]+)\s*[道个条]错题|(?:你|您)的错题(?:主要|大多|多数|基本|都|多)*(?:集中|分布|来自|出在)|'
                r'(?:你|您)(?:上次|上回|最近一次|之前)[^，,。\n]{0,8}?(?:成绩|得分|分数)[是为]?\s*\d|\byou (?:currently |still )?have \d+ (?:mistakes|errors|wrong answers)\b'),
@@ -167,7 +180,7 @@ _STATES = _patterns(*((kind, '|'.join((
               r'\byou have (?:mastered|completed|finished) \d+ (?:[\w-]+ )?(?:topics|objectives|goals|chapters|units|concepts)\b|\byour (?:[\w-]+ )?(?:progress|mastery) (?:is|stands)(?: at| now| currently)*\s*\d'),
     (STATUS, r'(?:读取|查看|查询|调出|打开)了?(?:你|您)的学习(?:档案|记录|状态|日志)[^？?\n]*[，,]'),
     (STATUS, r'\bshows? no (?:learning|study) (?:records?|history|data)\b'),
-    (MASTERY, rf'(?:你|您){_GAP}{{0,8}}?掌握了?\s*\d+\s*个(?:知识点|目标|概念)|掌握(?:程度|度){_GAP}{{0,4}}?\d+\s*[%％]'))
+    (MASTERY, rf'(?:你|您){_GAP}{{0,8}}?掌握了?\s*(?:大?约)?\s*\d+\s*(?:个(?:知识点|目标|概念)|[%％])|掌握(?:程度|度){_GAP}{{0,4}}?\d+\s*[%％]'))
 # "If your list is empty", "you can go by your progress"
 _SUPPOSES = re.compile(r'如果|若|假如|要是|当(?!前)|等|是否|(?:可以|能)(?!看到|看出)|建议|请|应该|需要|'
                        r'\b(?:if|when|once|whether|can|could|should|may|might|would)\b', re.IGNORECASE)
@@ -177,6 +190,7 @@ _CLARIFIES = re.compile(r'(?:(?:查|看|了解|问|指).{0,8}(?:哪|什么)|哪.
                         r'\bwhich (?:[\w-]+ )?(?:course|topic|subject|record)\b[^.!?\n]*\?\s*$', re.IGNORECASE)
 # "I found no record" is a result. Only a read that did not happen is admitted.
 _ADMITS = re.compile(
+    evidence_text.FAILED_CALL + r'|'
     r'(?:没能|未能|无法|不能|没办法).{0,14}?(?:查|读|调用|访问|获取|打开|看到|确认|核实)|(?:读|查|看)不到|'
     r'(?:没有|没|未|尚未)(?:实际|真正|成功|再|去)?(?:查询|查看|读取|调用|访问|获取|核实|查过)(?!到)|没有.{0,14}?(?:工具|权限)|'
     r'\b(?:have not|haven\'t|did not|didn\'t|could not|couldn\'t|cannot|can\'t|unable to|not able to)\b'
@@ -186,6 +200,7 @@ _ADMITS = re.compile(
 def _asserts(pattern, text) -> bool:
     """Whether the pattern occurs as a plain statement, not in a question or a condition."""
     return any(not _SUPPOSES.search(evidence_text.CLAUSE.split(sentence[:hit.start()])[-1])
+               and not evidence_text.FAILED.match(sentence[hit.start():])
                for sentence in evidence_text.statements(text)
                for hit in pattern.finditer(sentence))
 
@@ -230,14 +245,14 @@ def correction_prompt(kind, chinese) -> str:
                 f'现在请先调用本轮可用的读取工具：学习日志用 {journal}，进度和掌握情况用 {mastery}，错题用 {mistakes}，'
                 f'课程用 {course}。再依据返回的结果重新完整回答原问题。'
                 '上下文里已有的内容可能不是最新的，不能代替读取。只有工具返回空记录时，才能说记录为空。'
-                '如果没有可用的工具或读取失败，就直接说明这次无法读取，不要推测。不要提及这条指令。')
+                '如果没有可用的工具或读取失败，就直接说明这次无法读取，不要推测。本轮已经成功完成的写入或修改不要重复执行。不要提及这条指令。')
     return (f'Your last answer describes the learner\'s {english}, but the tool record shows that it was not read in this '
             f'turn. That answer was withdrawn. First call the reading tool available in this turn: {journal} for the '
             f'learning journal, {mastery} for progress and mastery, {mistakes} for wrong answers, {course} for a course. '
             'Then answer the original question again in full from the result. What the context already holds may be out '
             'of date and does not replace the read. Say that a record is empty only if a tool returned it empty. If no '
-            'such tool is available or the read fails, say that you could not read it, and do not guess. Do not mention '
-            'this instruction.')
+            'such tool is available or the read fails, say that you could not read it, and do not guess. Do not repeat a '
+            'write or an edit that already succeeded in this turn. Do not mention this instruction.')
 
 
 def unverified_note(kind, chinese) -> str:

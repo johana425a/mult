@@ -42,8 +42,6 @@ export default function ToastViewport() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  if (toasts.length === 0) return null;
-
   return (
     <div
       role="status"
@@ -54,7 +52,8 @@ export default function ToastViewport() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className={`ds-toast-in pointer-events-auto flex max-w-sm items-start gap-3 rounded-xl border px-4 py-3 shadow-lg backdrop-blur-md ${toneClass(
+          data-anim="toast"
+          className={`pointer-events-auto flex max-w-sm items-start gap-3 rounded-xl border px-4 py-3 shadow-lg backdrop-blur-md ${toneClass(
             toast.tone,
           )}`}
         >
