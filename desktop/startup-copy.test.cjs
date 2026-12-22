@@ -110,11 +110,16 @@ test('the start page opens the last learning page only with a usable model', () 
   assert.equal(modelUsable({ selection: 'unconfigured', selection_source: 'default' }), false);
   assert.equal(modelUsable(null), null);
   assert.equal(modelUsable({ selection: 'something-new' }), null);
-  const saved = { last_route: '/chat/s1', model_ready: true };
-  assert.equal(chooseStartRoute({ usable: true, preferences: saved }), '/chat/s1');
-  assert.equal(chooseStartRoute({ usable: true, preferences: {} }), '/chat');
-  assert.equal(chooseStartRoute({ usable: false, preferences: saved }), '/connect');
-  assert.equal(chooseStartRoute({ usable: null, preferences: saved }), '/chat/s1', 'offline or slow check keeps the known state');
+  const morning = new Date(2026, 11, 22, 9, 0).getTime();
+  const evening = new Date(2026, 11, 22, 21, 30).getTime();
+  const nextDay = new Date(2026, 11, 23, 8, 0).getTime();
+  const saved = { last_route: '/chat/s1', last_route_at: morning, model_ready: true };
+  assert.equal(chooseStartRoute({ usable: true, preferences: saved, now: evening }), '/chat/s1', 'same day reopens the last page');
+  assert.equal(chooseStartRoute({ usable: true, preferences: saved, now: nextDay }), '/today', 'a new day opens Today');
+  assert.equal(chooseStartRoute({ usable: true, preferences: { last_route: '/chat/s1', model_ready: true }, now: evening }), '/today', 'an undated page from an older version opens Today');
+  assert.equal(chooseStartRoute({ usable: true, preferences: {}, now: evening }), '/today');
+  assert.equal(chooseStartRoute({ usable: false, preferences: saved, now: evening }), '/connect');
+  assert.equal(chooseStartRoute({ usable: null, preferences: saved, now: evening }), '/chat/s1', 'offline or slow check keeps the known state');
   assert.equal(chooseStartRoute({ usable: null, preferences: {} }), '/connect', 'first run');
 });
 
@@ -126,13 +131,13 @@ test('preferences survive damage and write atomically', () => {
     mkdirSync() {}, unlinkSync: file => store.delete(file),
   };
   const preferences = createPreferences({ fs: fakeFs, folder: '/state/profile' });
-  assert.deepEqual(preferences.read(), { close_action: null, last_route: null, model_ready: false });
-  assert.equal(preferences.write({ close_action: 'tray', last_route: 'deepsteam://app/chat/a', model_ready: true }), true);
-  assert.deepEqual(JSON.parse(store.get(preferences.file)), { version: 1, close_action: 'tray', last_route: '/chat/a', model_ready: true });
+  assert.deepEqual(preferences.read(), { close_action: null, last_route: null, last_route_at: null, model_ready: false });
+  assert.equal(preferences.write({ close_action: 'tray', last_route: 'deepsteam://app/chat/a', last_route_at: 1766390400000, model_ready: true }), true);
+  assert.deepEqual(JSON.parse(store.get(preferences.file)), { version: 1, close_action: 'tray', last_route: '/chat/a', last_route_at: 1766390400000, model_ready: true });
   assert.equal([...store.keys()].some(key => key.endsWith('.tmp')), false);
-  store.set(preferences.file, '{"close_action":"explode","last_route":"https://evil.test","model_ready":"yes"}');
+  store.set(preferences.file, '{"close_action":"explode","last_route":"https://evil.test","last_route_at":"soon","model_ready":"yes"}');
   const fresh = createPreferences({ fs: fakeFs, folder: '/state/profile' });
-  assert.deepEqual(fresh.read(), { close_action: null, last_route: null, model_ready: false });
+  assert.deepEqual(fresh.read(), { close_action: null, last_route: null, last_route_at: null, model_ready: false });
   store.set(preferences.file, 'not json');
   assert.deepEqual(createPreferences({ fs: fakeFs, folder: '/state/profile' }).read().close_action, null);
   const failing = createPreferences({ fs: { ...fakeFs, renameSync() { throw new Error('locked'); } }, folder: '/state/profile' });

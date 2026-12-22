@@ -3,6 +3,7 @@ import { LEARNING_HUB } from '@/lib/learning-routes'
 import { releasePathAvailable } from '@/lib/competition-profile'
 import {
   Bot,
+  CalendarCheck2,
   GraduationCap,
   HeartHandshake,
   House,
@@ -41,6 +42,14 @@ export interface NavEntry {
  * the neighbour it follows below rather than at the bottom of their list.
  */
 export const PRIMARY_NAV: NavEntry[] = [
+  // The app opens here: due reviews, the next concept and recent mistakes.
+  {
+    href: '/today',
+    label: 'Today',
+    icon: CalendarCheck2,
+    tooltipKey: 'Today tooltip',
+    surfaces: ['reading', 'chat', 'books'],
+  },
   {
     href: '/chat',
     label: 'Home',

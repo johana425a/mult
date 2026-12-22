@@ -17,7 +17,7 @@ const { createEmbeddedMediaBridge } = require('./embedded-media.cjs');
 const { createUiToken, publishUiToken } = require('./ui-token.cjs');
 const startupCopy = require('./startup-copy.cjs');
 const { readReport, supportText } = require('./startup-report.cjs');
-const { createPreferences, modelUsable, chooseStartRoute, safeRoute } = require('./desktop-preferences.cjs');
+const { createPreferences, modelUsable, chooseStartRoute, safeRoute, sameDay } = require('./desktop-preferences.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }]);
 
@@ -498,7 +498,10 @@ async function chooseHomepage() {
 }
 function rememberRoute(url) {
   const route = isFrontendPage(url) ? safeRoute(url) : null;
-  if (route && route !== preferences.read().last_route) preferences.write({ last_route: route });
+  if (!route) return;
+  const saved = preferences.read();
+  const now = Date.now();
+  if (route !== saved.last_route || !sameDay(saved.last_route_at, now)) preferences.write({ last_route: route, last_route_at: now });
 }
 
 function startStartup() {
