@@ -641,6 +641,8 @@ async def test_skip_question_stays_on_the_same_objective(path_id):
             }
         ],
     )
+    # Only the opening diagnosis goes on to another objective.
+    LearningService(LearningStore()).end_diagnostic(path_id)
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     first_id = status["next"]["knowledge_point_id"]
     await MasteryQuizTool().execute(

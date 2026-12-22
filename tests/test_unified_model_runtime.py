@@ -304,9 +304,18 @@ def test_the_host_gets_the_context_size_that_history_planning_uses(runtime):
         state['model'] = model
         execution = broker.freeze(None, 'workspace')
         assert execution['provider']['context_window'] == size == resolve_effective_context_window(model=model)
-        # Settings and the classroom still see that nobody declared a size.
+        # Settings still see that nobody declared a size.
         assert 'context_window' not in execution['resolved_model'] and 'context_window' not in execution['connection']
-        assert 'context_window' not in broker.freeze(None, 'classroom')['provider']
+
+
+def test_a_lesson_plans_with_the_same_context_size_as_a_conversation(runtime):
+    # Without one the classroom assumed 16,384 tokens and refused six pages of notes.
+    broker, _, state = runtime
+    for model, size in (('glm-5', 204_800), ('a-relay-nobody-listed', 65_536)):
+        state['model'] = model
+        execution = broker.freeze(None, 'classroom')
+        assert execution['provider']['context_window'] == size
+        assert 'context_window' not in execution['resolved_model'] and 'context_window' not in execution['connection']
 
 
 @pytest.mark.anyio

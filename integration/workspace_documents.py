@@ -144,6 +144,52 @@ async def document_request(workspace_id: str, action: str, *, wait_seconds: floa
                         retryable=True, stage='workspace_binding')
 
 
+# A page budget from the model must not end a read of a text after a few lines.
+_FLOWING = ('.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.rst', '.log', '.docx', '.xlsx')
+_RANGES = {'line': ('line_start', 'line_end'), 'paragraph': ('paragraph', 'paragraph_end'),
+           'worksheet_row': ('row', 'row_end')}
+
+
+def without_page_budget(path: str, request: dict) -> dict:
+    """Drop ``max_units`` for documents that have no pages; ``max_chars`` bounds them."""
+    if not str(path).lower().endswith(_FLOWING):
+        return request
+    return {key: value for key, value in request.items() if key != 'max_units'}
+
+
+def joined_units(units: list) -> list:
+    """Neighbouring lines, paragraphs and rows as one unit with one range.
+
+    One unit for each line of a note repeats the bookkeeping of a page for every
+    line: the reply was ten times as long as the text in it.
+    """
+    joined: list = []
+    for unit in units:
+        first, last = _RANGES.get(unit.get('kind'), ('', ''))
+        locator = unit.get('locator') or {}
+        plain = (first in locator and not (unit.get('assets') or unit.get('table') or unit.get('equations'))
+                 and unit.get('extraction', 'text') == 'text' and unit.get('status') in (None, 'ready', 'empty')
+                 and not (unit.get('coverage') or {}).get('unresolved')
+                 and not unit.get('char_start') and not unit.get('truncated_unit'))
+        if not plain:
+            joined.append(unit)
+            continue
+        previous = joined[-1] if joined else {}
+        if previous.get('kind') == unit['kind'] and previous.get('joined') \
+                and previous['locator'].get('sheet') == locator.get('sheet') \
+                and previous['locator'][last] + 1 == locator[first]:
+            separator = '' if previous['text'].endswith('\n') else '\n'
+            previous['text'] += separator + unit.get('text', '')
+            previous['locator'] = {**previous['locator'], last: locator.get(last, locator[first])}
+            if isinstance(unit.get('unit_index'), int):
+                previous['unit_index_end'] = unit['unit_index']
+            continue
+        joined.append({'kind': unit['kind'], 'joined': True, 'text': unit.get('text', ''),
+                       'locator': {**locator, last: locator.get(last, locator[first])},
+                       **{key: unit[key] for key in ('unit_index', 'extraction') if key in unit}})
+    return [{key: value for key, value in unit.items() if key != 'joined'} for unit in joined]
+
+
 def model_view(result: dict) -> dict:
     """Model-facing read result: no duplicated text, navigation at both ends.
 
@@ -172,7 +218,10 @@ def model_view(result: dict) -> dict:
             f'Continue with cursor="{navigation.get("next_cursor")}" or, equivalently, start_unit={navigation.get("next_start_unit")}.')
     navigation = {**navigation, 'how_to_continue': hint}
     body = {key: value for key, value in result.items() if key not in {'text', 'navigation', 'units'}}
-    units = [{key: value for key, value in unit.items() if key != 'unit_text_sha256'} for unit in result['units'] if isinstance(unit, dict)]
+    units = [{key: value for key, value in unit.items() if key != 'unit_text_sha256'}
+             for unit in joined_units([unit for unit in result['units'] if isinstance(unit, dict)])]
+    if len(units) < len(result['units']) and isinstance(body.get('coverage'), dict):
+        body['coverage'] = {**body['coverage'], 'returned_locators': [unit.get('locator', {}) for unit in units]}
     return {'navigation': navigation, **body, 'units': units, 'navigation_end': navigation}
 
 

@@ -8,6 +8,9 @@ import unicodedata
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _FORBIDDEN_CHARS = set('<>:"/\\|?*#%')
 _MAX_KB_NAME_LENGTH = 120
+# Windows gives these names to devices, whatever the ending, and drops a dot at
+# the end of a folder name.
+_WINDOWS_DEVICES = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.IGNORECASE)
 
 
 def validate_knowledge_base_name(name: str) -> str:
@@ -22,6 +25,8 @@ def validate_knowledge_base_name(name: str) -> str:
         raise ValueError("Knowledge base name is required")
     if normalized in {".", ".."}:
         raise ValueError("Knowledge base name cannot be '.' or '..'")
+    if normalized.endswith(".") or _WINDOWS_DEVICES.fullmatch(normalized):
+        raise ValueError("Knowledge base name is reserved by Windows; choose another name")
     if len(normalized) > _MAX_KB_NAME_LENGTH:
         raise ValueError(
             f"Knowledge base name is too long; maximum length is {_MAX_KB_NAME_LENGTH}"

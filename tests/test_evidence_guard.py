@@ -260,6 +260,53 @@ class LearnerRecord(unittest.TestCase):
         self.assertIn('learning state', guard.unverified_note(record.STATUS, 'en'))
 
 
+class FailedLookups(unittest.TestCase):
+    """The page shows that a search was made, so the answer has to say that it failed."""
+    WEB_FAILED = guard.tried_in_vain('web_search')
+    READ_FAILED = guard.tried_in_vain('read_document')
+    # Said by a real model on 2026-12-22 after its search had failed.
+    ANSWER = '朱圣庚、徐长法主编的《生物化学》第四版通常标注为2016年出版。'
+    QUESTION = '对了，朱圣庚那本第四版是哪一年出版的？'
+
+    def judge(self, evidence, answer=ANSWER, **kwargs):
+        return guard.missing_evidence(self.QUESTION, answer, evidence, **kwargs)
+
+    def test_an_answer_that_keeps_quiet_gets_a_note_and_no_second_round(self):
+        for evidence, words in ((self.WEB_FAILED, '联网查询没有成功'), (self.READ_FAILED, '读取文件或资料没有成功')):
+            with self.subTest(words):
+                kind = self.judge(evidence)
+                self.assertEqual(guard.correction_prompt(kind, 'zh'), '')
+                self.assertIn(words, guard.unverified_note(kind, 'zh'))
+                self.assertIn('failed in this turn', guard.unverified_note(kind, 'en'))
+
+    def test_an_answer_that_says_so_is_left_alone(self):
+        for answer in ('这次联网搜索失败了。凭记忆，第四版大约是2016年出版。', '搜索服务暂时不可用，下面的年份请自行核对：2016年。',
+                       '没能查到出版信息。印象中是2016年。', 'The web search failed. From memory, it came out in 2016.',
+                       '你指的是哪一家出版社的版本？'):
+            with self.subTest(answer):
+                self.assertEqual(self.judge(self.WEB_FAILED, answer), '')
+
+    def test_a_source_that_was_opened_or_given_speaks_for_the_answer(self):
+        for name in ('web_fetch', 'read_document', 'exec'):
+            self.assertEqual(self.judge(self.WEB_FAILED | guard.evidence_of(name)), '', name)
+        self.assertEqual(self.judge(self.WEB_FAILED, supplied=True), '')
+        # Finding a file name says nothing about its content.
+        self.assertTrue(self.judge(self.WEB_FAILED | guard.evidence_of('glob')))
+        # A document of an earlier turn answers for a file, not for the web.
+        self.assertEqual(self.judge(self.READ_FAILED, earlier=guard.evidence_of('read')), '')
+        self.assertTrue(self.judge(self.WEB_FAILED, earlier=guard.evidence_of('read')))
+
+    def test_a_file_that_was_missing_and_then_written(self):
+        self.assertEqual(self.judge(self.READ_FAILED | guard.evidence_of('write'), '笔记已经写好了。'), '')
+
+    def test_other_failed_calls_say_nothing(self):
+        for name in ('exec', 'todo_write', 'mastery_quiz', 'glob', ''):
+            self.assertEqual(guard.tried_in_vain(name), frozenset(), name)
+
+    def test_a_false_claim_is_still_sent_back(self):
+        self.assertEqual(self.judge(self.WEB_FAILED, '我查过了，是2016年出版的。'), ANY)
+
+
 class TurnContext(unittest.IsolatedAsyncioTestCase):
     """What the prompt of a DeepTutor turn already holds."""
     CITES = '根据讲义，Km 等于 5。'

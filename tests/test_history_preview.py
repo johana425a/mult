@@ -88,6 +88,14 @@ class PreviewRules(unittest.TestCase):
         self.assertLess(len(rows[0]["content"]), 300)
         self.assertLessEqual(size(rows[:30]), 128 * 1024 + 200)
 
+    def test_a_long_reading_turn_keeps_what_its_citations_are_linked_by(self):
+        quoted = event("progress", reading_evidence={"material_id": "m", "locators": [2]})
+        reads = [tool("read_material", "x" * 200_000, material_id="m", locators=[n], rows=[{"text": "x"}])
+                 for n in range(1, 31)]
+        rows, _ = self.preview([quoted, *reads, event("done", status="completed")])
+        self.assertEqual(rows[0], quoted)
+        self.assertEqual(rows[1]["metadata"]["tool_metadata"], {"material_id": "m", "locators": [1]})
+
     def test_one_tool_result_that_cannot_fit_is_shortened_not_dropped(self):
         row = tool("search", "found", provider="local", hits=[{"text": LONG}])
         row["metadata"]["args"] = {"query": "Km", "filters": ["a"]}

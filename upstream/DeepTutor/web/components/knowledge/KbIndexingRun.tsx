@@ -71,7 +71,7 @@ export default function KbIndexingRun({ kbName, readOnly = false }: { kbName: st
         <p>{run.phase_total ? `${run.phase_current || 0}/${run.phase_total}` : t("Phase progress is indeterminate.")} {t("Phase completion does not mean the whole index is ready.")}</p>
         {run.usable_version && <p>{t("Verified index version")}: {run.usable_version}</p>}
         <p>{t("Retry reuses validated parser outputs. Interrupted embedding stages restart.")}</p>
-        <ul>{Object.entries(run.documents).map(([name, doc]) => <li className="break-words" key={name}>{name}: {t(`indexingDocument.${doc.status}`, { defaultValue: doc.status })}{doc.parse_reused ? ` · ${t("Parse cache reused")}` : ""}{doc.reason ? ` · ${doc.reason}` : ""}{doc.detail ? ` · ${doc.detail}` : ""}</li>)}</ul>
+        <ul>{Object.entries(run.documents).map(([name, doc]) => <li className="break-words" key={name}>{name}: {t(`indexingDocument.${doc.status}`, { defaultValue: doc.status })}{doc.parse_reused ? ` · ${t("Parse cache reused")}` : ""}{doc.reason ? ` · ${t(`indexingReason.${doc.reason}`, { defaultValue: doc.reason })}` : ""}{doc.detail ? ` · ${doc.detail}` : ""}</li>)}</ul>
         {run.error && <p role="alert">{safeServiceError(run.error)}</p>}
         {!readOnly && run.state === "running" && <button className="underline" disabled={cancelling || run.cancel_requested} onClick={() => void cancel()}>{run.cancel_requested ? t("Cancellation pending at a safe boundary") : t("Cancel indexing")}</button>}
       </> : <p>{run === null ? t("No durable indexing run recorded yet.") : t("Loading...")}</p>}

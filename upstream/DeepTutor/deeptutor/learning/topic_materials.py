@@ -29,8 +29,10 @@ tell what it has from what it merely knows the name of.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field
 import logging
+import re
 from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
@@ -44,11 +46,18 @@ MAX_CHAPTER_CHARS = 24_000
 MAX_BOOK_CHARS = 240_000
 MAX_NOTEBOOK_CHARS = 120_000
 MAX_TOTAL_CHARS = 600_000
+# The fourth textbook of a course is still a textbook: it gets a small part, not
+# the message that it cannot be read.
+MIN_FILE_CHARS = 16_000
+# Textbooks read to their end behind an earlier turn. They are only searched;
+# past this, the next ones come in parts again.
+MAX_LIBRARY_TOTAL_CHARS = 12_000_000
 # A book with hundreds of chapters would otherwise bury the manifest.
 MAX_CHAPTERS_PER_BOOK = 40
 # Per-row hint length. Long enough to choose a chapter, short enough that a
 # 40-chapter book stays readable.
 MAX_OUTLINE_CHARS = 220
+_ROW_RE = re.compile(r"^- id=(\S+)  type=\S+  name=('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")", re.M)
 
 
 @dataclass(frozen=True)
@@ -200,6 +209,7 @@ def _load_book_materials(source_id: str, label: str, budget: int) -> list[TopicM
 def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMaterial:
     """A notebook stays one material: its records are already record-sized."""
     from deeptutor.services.notebook import get_notebook_manager
+    from deeptutor.services.notebook.record_text import records_text
 
     records = get_notebook_manager().get_records_by_references(
         [{"notebook_id": source_id, "record_ids": []}]
@@ -212,20 +222,14 @@ def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMat
             available=False,
             note="notebook is empty or unreadable",
         )
-    blocks: list[str] = []
-    spent = 0
-    limit = min(MAX_NOTEBOOK_CHARS, budget)
-    for record in records:
-        title = _clean_name(str(record.get("title") or record.get("name") or "")) or "Untitled"
-        body = str(record.get("output") or record.get("summary") or "").strip()
-        if not body:
-            continue
-        block = f"## {title}\n{body}"
-        if spent + len(block) > limit:
-            break
-        blocks.append(block)
-        spent += len(block)
-    if not blocks:
+    # One long note used to end the notebook here, and a notebook whose first
+    # note was long counted as unreadable. Now they share the room.
+    named = [
+        {**record, "title": _clean_name(str(record.get("title") or "")), "notebook_name": ""}
+        for record in records
+    ]
+    text, _ = records_text(named, limit=min(MAX_NOTEBOOK_CHARS, budget))
+    if not text:
         return TopicMaterial(
             sid="",
             kind="notebook",
@@ -244,9 +248,9 @@ def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMat
     return TopicMaterial(
         sid=f"nb-topic-{source_id}",
         kind="notebook",
-        name=f"{label} ({len(blocks)} records)",
+        name=f"{label} ({len(records)} records)",
         outline=outline,
-        full_text="\n\n".join(blocks),
+        full_text=text,
     )
 
 
@@ -423,6 +427,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
     """
     result = TopicMaterials()
     budget = MAX_TOTAL_CHARS
+    library = MAX_LIBRARY_TOTAL_CHARS
     for source in sorted(sources, key=lambda item: getattr(item, "position", 0)):
         kind = getattr(getattr(source, "kind", None), "value", None) or str(
             getattr(source, "kind", "")
@@ -440,7 +445,12 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             from deeptutor.learning.workspace_sources import ground_workspace_source
 
             grounded = _run_sync(
-                ground_workspace_source(source, max_chars=min(MAX_CHAPTER_CHARS, budget))
+                ground_workspace_source(
+                    source,
+                    max_chars=max(MIN_FILE_CHARS, min(MAX_BOOK_CHARS, budget)),
+                    whole=True,
+                    library=library > 0,
+                )
             )
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
@@ -455,7 +465,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
                     full_text=text,
                     available=bool(text),
                     note=(
-                        "partial excerpt; remaining content has not been read"
+                        "partial excerpt; some of its content has not been read"
                         if metadata.get("partial")
                         else ""
                     )
@@ -463,7 +473,8 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
                     else metadata.get("read_error", "document could not be read"),
                 )
             )
-            budget -= len(text)
+            budget -= min(len(text), MAX_BOOK_CHARS)
+            library -= len(text)
             if not text:
                 result.warnings.append(f"{kind}:{source_id}")
             continue
@@ -610,9 +621,21 @@ def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str
     return header + "\n\n" + "\n\n".join(rows), materials.source_index()
 
 
+def material_names(manifest: str) -> dict[str, str]:
+    """What the rows of :func:`render_topic_manifest` call each readable material."""
+    names: dict[str, str] = {}
+    for sid, name in _ROW_RE.findall(manifest or ""):
+        try:
+            names[sid] = str(ast.literal_eval(name))
+        except (SyntaxError, ValueError):
+            continue
+    return names
+
+
 __all__ = [
     "TopicMaterial",
     "TopicMaterials",
     "build_topic_materials",
+    "material_names",
     "render_topic_manifest",
 ]

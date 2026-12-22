@@ -347,6 +347,7 @@ async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
 
     try:
         from deeptutor.services.llm import complete
+        from deeptutor.services.llm.reasoning_params import SHORT_REPLY
         from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
         # Same call class as titles and starter lines — short, frequent, and
@@ -357,7 +358,7 @@ async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
                     prompt=_render(material, zh),
                     system_prompt=_SYSTEM_ZH if zh else _SYSTEM_EN,
                     temperature=0.7,
-                    max_tokens=120,
+                    **SHORT_REPLY,
                     max_retries=0,
                 ),
                 timeout=_LLM_TIMEOUT,

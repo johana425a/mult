@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
+import { draftFromUnsent } from "@/features/chat/model/unsent-draft";
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
 import {
@@ -107,6 +108,7 @@ import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
 import { useContextBudget } from "@/hooks/useContextBudget";
 import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
+import { useOwnSurface } from "@/hooks/useOwnSurface";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
@@ -127,8 +129,8 @@ import {
 } from "@/lib/visualize-types";
 import {
   buildResearchWSConfig,
-  createEmptyResearchConfig,
-  validateResearchConfig,
+  defaultResearchConfig,
+  normalizeResearchConfig,
   type DeepResearchFormConfig,
   type OutlineItem,
 } from "@/lib/research-types";
@@ -496,23 +498,13 @@ export default function ChatWorkspace() {
     ...DEFAULT_VISUALIZE_CONFIG,
   });
   const [researchConfig, setResearchConfig] = useState<DeepResearchFormConfig>(
-    createEmptyResearchConfig(),
+    defaultResearchConfig(),
   );
-  // Capability-config confirmation gate.
-  //
-  // For capabilities that need explicit configuration (Quiz, Visualize,
-  // Research), the user must click *Confirm* in the right-side Activity
-  // panel before sending. Any subsequent edit to the underlying config
-  // invalidates the confirmation, so the user re-confirms once they've
-  // adjusted settings. Capability switches also reset this flag.
-  const [capabilityConfigConfirmed, setCapabilityConfigConfirmed] =
-    useState(false);
   // Per-session persistence of the capability-config form. The form lives
   // in local React state, so anything that remounts the page (browser
   // back/forward to /chat/<id>, URL-driven session swap, etc.) would
-  // otherwise wipe a confirmed-and-already-sent setup back to defaults.
-  // Storing the form by sessionId in localStorage keeps the selections —
-  // and the Confirmed badge — stable for the rest of the session.
+  // otherwise wipe an already used setup back to defaults. Storing the form
+  // by sessionId in localStorage keeps the selections for the session.
   const capabilityConfigStorageKey = useMemo(() => {
     const sid = state.sessionId || sessionIdParam || "";
     return sid ? `dt:chat:capability-config:${sid}` : null;
@@ -532,13 +524,15 @@ export default function ChatWorkspace() {
         quizConfig?: DeepQuestionFormConfig;
         visualizeConfig?: VisualizeFormConfig;
         researchConfig?: DeepResearchFormConfig;
-        capabilityConfigConfirmed?: boolean;
       };
       if (parsed.quizConfig) setQuizConfig(parsed.quizConfig);
       if (parsed.visualizeConfig) setVisualizeConfig(parsed.visualizeConfig);
-      if (parsed.researchConfig) setResearchConfig(parsed.researchConfig);
-      if (typeof parsed.capabilityConfigConfirmed === "boolean") {
-        setCapabilityConfigConfirmed(parsed.capabilityConfigConfirmed);
+      if (parsed.researchConfig) {
+        // Settings stored before every field had a default can lack a value.
+        setResearchConfig({
+          ...parsed.researchConfig,
+          ...normalizeResearchConfig({ ...parsed.researchConfig }),
+        });
       }
     } catch {
       /* corrupted entry — ignore */
@@ -556,7 +550,6 @@ export default function ChatWorkspace() {
         quizConfig,
         visualizeConfig,
         researchConfig,
-        capabilityConfigConfirmed,
       }),
     );
   }, [
@@ -564,7 +557,6 @@ export default function ChatWorkspace() {
     quizConfig,
     visualizeConfig,
     researchConfig,
-    capabilityConfigConfirmed,
   ]);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showNotebookPicker, setShowNotebookPicker] = useState(false);
@@ -708,6 +700,12 @@ export default function ChatWorkspace() {
       router.replace(watchingRoute(sessionIdParam, state.workspaceId || ""), { scroll: false });
     }
   }, [state.activeCapability, state.sessionId, state.workspaceId, sessionIdParam, router]);
+  useOwnSurface({
+    sessionId: sessionIdParam,
+    loaded: state.sessionId === sessionIdParam && state.messages.length > 0,
+    ownsSurface: Boolean(state.workspaceMode),
+    replace: router.replace,
+  });
   const capabilityNeedsConfig = isQuizMode || isVisualizeMode || isResearchMode;
   const returnedResearchTurnRef = useRef<string | null>(null);
 
@@ -727,14 +725,12 @@ export default function ChatWorkspace() {
     ) {
       return;
     }
-    const terminal = [...(latestAssistant.events ?? [])]
-      .reverse()
-      .find((event) => event.type === "done");
-    const turnKey = String(terminal?.turn_id || latestAssistant.id || "");
+    const turnKey = String(
+      latestAssistant.events?.at(-1)?.turn_id || latestAssistant.id || "",
+    );
     if (!turnKey || returnedResearchTurnRef.current === turnKey) return;
     returnedResearchTurnRef.current = turnKey;
     setCapability(null);
-    setCapabilityConfigConfirmed(false);
   }, [
     setCapability,
     state.activeCapability,
@@ -742,35 +738,9 @@ export default function ChatWorkspace() {
     state.messages,
   ]);
 
-  // Edit-invalidates-confirm wrappers — flipping any field after the user
-  // hit *Confirm* should restore the gate so they re-confirm intentionally.
-  // `useCallback` keeps identities stable so the memoized ChatComposer /
-  // CapabilityConfigCard don't churn on every keystroke.
   const handleChangeQuizConfig = useCallback((next: DeepQuestionFormConfig) => {
     setQuizConfig(next);
     setQuizValidationErrors([]);
-    setCapabilityConfigConfirmed(false);
-  }, []);
-  const handleUploadQuizPdf = useCallback((file: File | null) => {
-    setQuizPdf(file);
-    setCapabilityConfigConfirmed(false);
-  }, []);
-  const handleChangeVisualizeConfig = useCallback(
-    (next: VisualizeFormConfig) => {
-      setVisualizeConfig(next);
-      setCapabilityConfigConfirmed(false);
-    },
-    [],
-  );
-  const handleChangeResearchConfig = useCallback(
-    (next: DeepResearchFormConfig) => {
-      setResearchConfig(next);
-      setCapabilityConfigConfirmed(false);
-    },
-    [],
-  );
-  const handleConfirmCapabilityConfig = useCallback(() => {
-    setCapabilityConfigConfirmed(true);
   }, []);
 
   /**
@@ -954,10 +924,6 @@ export default function ChatWorkspace() {
   );
   const { ref: composerRef, height: composerHeight } =
     useMeasuredHeight<HTMLDivElement>();
-  const researchValidation = useMemo(
-    () => validateResearchConfig(researchConfig),
-    [researchConfig],
-  );
   const notebookReferenceGroups = useMemo(() => {
     const groups = new Map<string, { notebookName: string; count: number }>();
     selectedNotebookRecords.forEach((record) => {
@@ -1041,6 +1007,7 @@ export default function ChatWorkspace() {
     scrollToBottom,
     handleScroll: handleMessagesScroll,
   } = useChatAutoScroll({
+    conversation: state.sessionId,
     hasMessages,
     isStreaming: state.isStreaming,
     composerHeight,
@@ -1502,9 +1469,6 @@ export default function ChatWorkspace() {
           cap.allowedTools.includes(tool as ToolName),
         ));
       }
-      // Switching capability invalidates any prior config confirmation —
-      // the new capability has its own form that needs explicit confirm.
-      setCapabilityConfigConfirmed(false);
       setCapMenuOpen(false);
     },
     [capabilities, setCapability, setTools, userEnabledTools],
@@ -1628,9 +1592,9 @@ export default function ChatWorkspace() {
    * sections (tools, KBs, space, attachments) plus the empty-state card.
    *
    * For Quiz / Animator / Visualize / Research, we wrap the matching bare
-   * ConfigPanel in a `CapabilityConfigCard` that provides the header,
-   * Confirm button, and validation-error display. The Confirm gate is
-   * wired through `capabilityConfigConfirmed` / `handleConfirmCapabilityConfig`.
+   * ConfigPanel in a `CapabilityConfigCard` that provides the header and the
+   * validation errors. The settings have usable defaults and go out with the
+   * next message; nothing has to be confirmed first.
    */
   const capabilityConfigSection = useMemo(() => {
     if (!capabilityNeedsConfig) return null;
@@ -1638,16 +1602,13 @@ export default function ChatWorkspace() {
       return (
         <CapabilityConfigCard
           capability="deep_question"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm={quizValidationErrors.length === 0}
           validationErrors={quizValidationErrors}
-          onConfirm={handleConfirmCapabilityConfig}
         >
           <QuizConfigPanel
             value={quizConfig}
             onChange={handleChangeQuizConfig}
             uploadedPdf={quizPdf}
-            onUploadPdf={handleUploadQuizPdf}
+            onUploadPdf={setQuizPdf}
           />
         </CapabilityConfigCard>
       );
@@ -1656,33 +1617,21 @@ export default function ChatWorkspace() {
       return (
         <CapabilityConfigCard
           capability="visualize"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm
-          onConfirm={handleConfirmCapabilityConfig}
         >
           <VisualizeConfigPanel
             value={visualizeConfig}
-            onChange={handleChangeVisualizeConfig}
+            onChange={setVisualizeConfig}
           />
         </CapabilityConfigCard>
       );
     }
-    // Research: forward validation errors so the user sees what's missing
-    // before they hit Confirm. `canConfirm` only flips false when there's
-    // an actual error (e.g. mode/depth not selected).
-    const researchErrorMessages = Object.values(researchValidation.errors);
     return (
       <CapabilityConfigCard
         capability="deep_research"
-        confirmed={capabilityConfigConfirmed}
-        canConfirm={researchErrorMessages.length === 0}
-        validationErrors={researchErrorMessages}
-        onConfirm={handleConfirmCapabilityConfig}
       >
         <ResearchConfigPanel
           value={researchConfig}
-          errors={researchValidation.errors}
-          onChange={handleChangeResearchConfig}
+          onChange={setResearchConfig}
         />
       </CapabilityConfigCard>
     );
@@ -1690,18 +1639,12 @@ export default function ChatWorkspace() {
     capabilityNeedsConfig,
     isQuizMode,
     isVisualizeMode,
-    capabilityConfigConfirmed,
-    handleConfirmCapabilityConfig,
     quizConfig,
     quizValidationErrors,
     quizPdf,
     handleChangeQuizConfig,
-    handleUploadQuizPdf,
     visualizeConfig,
-    handleChangeVisualizeConfig,
     researchConfig,
-    researchValidation.errors,
-    handleChangeResearchConfig,
   ]);
 
   // Clicking an attachment (from the Activity home or from a chat message)
@@ -1911,6 +1854,15 @@ export default function ChatWorkspace() {
       .catch(() => undefined);
   }, []);
 
+  const handleDiscardUnsent = useCallback(() => {
+    const draft = draftFromUnsent(
+      state.messages.at(-1),
+      composerRef.current?.querySelector("textarea")?.value,
+    );
+    discardUnsentMessage();
+    if (draft) prefillInputRef.current?.(draft);
+  }, [composerRef, discardUnsentMessage, state.messages]);
+
   const handleSend = useCallback(
     async (content: string) => {
       if (sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed)) {
@@ -1965,8 +1917,11 @@ export default function ChatWorkspace() {
           !selectedQuestionEntries.length &&
           !selectedMemoryFiles.length) ||
         state.isStreaming
-      )
+      ) {
+        // The composer has already emptied its box.
+        if (content) prefillInputRef.current?.(content);
         return;
+      }
 
       const quizPrompt = content.trim().toLowerCase();
       const isPlaceholderQuizPrompt = new Set([
@@ -1995,6 +1950,7 @@ export default function ChatWorkspace() {
           ),
         ]);
         ensureActivityPanelOpen();
+        if (content) prefillInputRef.current?.(content);
         return;
       }
 
@@ -2007,7 +1963,7 @@ export default function ChatWorkspace() {
       let config: Record<string, unknown> | undefined;
 
       if (isQuizMode) {
-        config = buildQuizWSConfig(quizConfig);
+        config = buildQuizWSConfig(quizConfig, content);
         if (quizConfig.mode === "mimic" && quizPdf) {
           const b64 = extractBase64FromDataUrl(
             await readFileAsDataUrl(quizPdf),
@@ -2025,7 +1981,6 @@ export default function ChatWorkspace() {
       }
       if (isVisualizeMode) config = buildVisualizeWSConfig(visualizeConfig);
       if (isResearchMode) {
-        if (!researchValidation.valid) return;
         config = buildResearchWSConfig(researchConfig);
       }
       // When a connected agent is selected, carry the per-turn consult budget
@@ -2110,7 +2065,6 @@ export default function ChatWorkspace() {
       quizConfig,
       quizPdf,
       researchConfig,
-      researchValidation,
       ensureActivityPanelOpen,
       selectedAgent,
       selectedHistorySessions.length,
@@ -2788,7 +2742,7 @@ export default function ChatWorkspace() {
                       ) : null}
                       <button
                         type="button"
-                        onClick={discardUnsentMessage}
+                        onClick={handleDiscardUnsent}
                         className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
                       >
                         {discardUnsentLabel(i18n?.language)}
@@ -2860,9 +2814,6 @@ export default function ChatWorkspace() {
                 isStreaming={state.isStreaming}
                 submissionBlocked={sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed)}
                 isVisualizeMode={isVisualizeMode}
-                capabilityNeedsConfig={capabilityNeedsConfig}
-                capabilityConfigConfirmed={capabilityConfigConfirmed}
-                onRequestConfigConfirm={ensureActivityPanelOpen}
                 capabilities={visibleCapabilities}
                 onSetCapMenuOpen={setCapMenuOpen}
                 onSetSpaceMenuOpen={setSpaceMenuOpen}

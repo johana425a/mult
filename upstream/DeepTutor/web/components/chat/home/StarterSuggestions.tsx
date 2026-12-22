@@ -19,6 +19,22 @@ interface SuggestionPayload {
   /** True when the backend is regenerating this set behind the request. */
   stale: boolean;
   status?: "ready" | "working" | "no-material" | "error";
+  /** With status "error": what went wrong. */
+  reason?: string;
+}
+
+/** What the learner can do about it, in the words of the interface. */
+const NOTES: Record<string, string> = {
+  "no-material": "Not enough history yet — have a conversation first.",
+  "no-model": "Connect a model first, then click again.",
+  "no-reply": "The model did not answer. Check it in Settings, or try again in a moment.",
+  "unusable-reply": "The model answered without a usable suggestion. Click to try again.",
+  error: "Suggestions could not be generated. Please try again.",
+};
+
+function noteOf(payload: SuggestionPayload | null | undefined): string {
+  if (payload?.status === "no-material") return "no-material";
+  return payload?.reason && payload.reason in NOTES ? payload.reason : "error";
 }
 
 /**
@@ -41,7 +57,7 @@ type View =
   | { kind: "loading" }
   | { kind: "ready"; items: Suggestion[] }
   | { kind: "working" }
-  | { kind: "idle"; note?: "no-material" | "error" };
+  | { kind: "idle"; note: string };
 
 /**
  * The three things worth exploring next, under the home composer.
@@ -122,7 +138,7 @@ export default function StarterSuggestions({
       // Nothing yet. If the backend says a set is on its way, wait for it and
       // show that something is happening; otherwise hand over the control.
       if (!payload?.stale || payload.status === "error" || payload.status === "no-material") {
-        setView({ kind: "idle", note: payload?.status === "no-material" ? "no-material" : "error" });
+        setView({ kind: "idle", note: noteOf(payload) });
         return;
       }
       setView({ kind: "working" });
@@ -139,7 +155,7 @@ export default function StarterSuggestions({
             return;
           }
           // Gave it long enough. Stop spinning and let the learner decide.
-          setView({ kind: "idle", note: next?.status === "no-material" ? "no-material" : "error" });
+          setView({ kind: "idle", note: noteOf(next) });
         });
       };
       timerRef.current = setTimeout(collect, RESETTLE_MS);
@@ -169,7 +185,7 @@ export default function StarterSuggestions({
       if (controller.signal.aborted || generation !== generationRef.current) return;
       setView(payload.suggestions.length
         ? { kind: "ready", items: payload.suggestions }
-        : { kind: "idle", note: payload.status === "no-material" ? "no-material" : "error" });
+        : { kind: "idle", note: noteOf(payload) });
     } catch {
       if (!controller.signal.aborted && generation === generationRef.current)
         setView({ kind: "idle", note: "error" });
@@ -239,14 +255,9 @@ export default function StarterSuggestions({
               : t("Suggest what to explore next")}
         </button>
 
-        {view.kind === "idle" && view.note === "error" && (
+        {view.kind === "idle" && (
           <span role="status" className="text-[11.5px] text-[var(--muted-foreground)]">
-            {t("Suggestions could not be generated. Please try again.")}
-          </span>
-        )}
-        {view.kind === "idle" && view.note === "no-material" && (
-          <span className="text-[11.5px] text-[color-mix(in_srgb,var(--muted-foreground)_70%,transparent)]">
-            {t("Not enough history yet — have a conversation first.")}
+            {t(NOTES[view.note])}
           </span>
         )}
       </div>

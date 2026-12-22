@@ -30,7 +30,7 @@ import { realpath, lstat, stat, mkdir, readFile, readdir } from 'node:fs/promise
 import { homedir } from 'node:os';
 import { resolve, dirname, basename, relative, isAbsolute, sep, join } from 'node:path';
 import { createWorkspaceManagement, managementError, validNativeSnapshot, sameNativeSnapshot } from './workspace_management.mjs';
-import { readDocument, workspaceFileCatalog, packagedDependencies, documentModelView, documentEngineStatus, documentPending } from './documents.mjs';
+import { readDocument, workspaceFileCatalog, packagedDependencies, documentModelView, documentEngineStatus, documentPending, withoutPageBudget } from './documents.mjs';
 import { Service } from '@deepseek-ai/cordis';
 import { createCapabilities, CAPABILITY_GROUPS } from './capabilities.mjs';
 import { createTaskLedger } from './task_ledger.mjs';
@@ -841,7 +841,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     start_unit: { type: 'integer', description: 'One-based physical PDF page / PPT slide / text line to start at. Use navigation.next_start_unit to continue when no cursor is at hand.' },
     ocr: { type: 'string', description: 'Reading mode owned by the application settings: image-only pages are transcribed locally by the bundled OCR engine, and every original page image stays available to read_document_image. Leave unset.' },
     max_chars: { type: 'integer', description: 'Text budget: 256 to 100000 characters; normally 12000.' },
-    max_units: { type: 'integer', description: 'Page/slide budget: 1 to 40; normally 10. Continue with the returned cursor for the next batch.' },
+    max_units: { type: 'integer', description: 'Page/slide budget: 1 to 40; normally 10. Leave it out for text, Markdown, Word and Excel: they have no pages and are bounded by max_chars. Continue with the returned cursor for the next batch.' },
     engine: { type: 'string', description: 'auto (default) and builtin extract local text layers and expose original images. mineru only runs when local MinerU is enabled in Settings and explicitly requested; do not choose it automatically for scans or embedded pictures.' },
     tier: { type: 'string', enum: ['adaptive', 'basic', 'standard', 'advanced'], description: 'MinerU tier, all local. adaptive (default): fast small models first; only pages with tables or display formulas go through the local VLM. standard: local VLM on every page (slow for scans on a CPU). advanced: local VLM with image analysis, slowest; use for figures or charts whose meaning matters. basic: small models only, never the VLM.' },
     wait_seconds: { type: 'integer', description: 'Seconds to wait for local parsing before returning progress, 0 to 300 (default 25). A pending result is not an error: do other work, then call again with the same arguments.' },
@@ -871,7 +871,7 @@ export async function createWorkspaceAdapter(ctx, options) {
         const budget = Math.min(300, Math.max(0, Number.isFinite(requested) ? requested : 25)) * 1000;
         const started = Date.now();
         let result = await documentOperation(member(exec.agent.id).id, imageTool ? 'asset' : 'read',
-          imageTool ? input : { ...input, wait_seconds: Math.min(20, budget / 1000) }, exec.signal, taskMode);
+          imageTool ? input : { ...withoutPageBudget(args.path, input), wait_seconds: Math.min(20, budget / 1000) }, exec.signal, taskMode);
         while (documentPending(result) && Date.now() - started < budget) {
           try {
             await new Promise((resolve, reject) => {

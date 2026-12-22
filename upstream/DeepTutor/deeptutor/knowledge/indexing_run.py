@@ -25,6 +25,7 @@ try:
 except ImportError:  # CLI-only installs need no process-monitor dependency.
     psutil = None
 
+from deeptutor.knowledge.unread_files import record_run
 from deeptutor.services.file_io import atomic_write_json, read_text
 
 _CURRENT: ContextVar[IndexingRun | None] = ContextVar("indexing_run", default=None)
@@ -426,6 +427,12 @@ class IndexingRun:
                 }
             )
             self._save()
+            record_run(
+                self.kb_dir,
+                self.data["documents"],
+                whole=self.action != "upload",
+                failed=state not in {"completed", "partial"},
+            )
 
     def _save(self):
         atomic_write_json(self.path, self.data)

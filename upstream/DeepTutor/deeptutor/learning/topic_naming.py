@@ -139,6 +139,7 @@ async def suggest_topic_name(
 
     try:
         from deeptutor.services.llm import complete
+        from deeptutor.services.llm.reasoning_params import SHORT_REPLY
         from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
         # Same call class as conversation titles: short, frequent, and nobody
@@ -149,7 +150,7 @@ async def suggest_topic_name(
                     prompt=_render(cleaned_goal, source_labels or [], zh),
                     system_prompt=_SYSTEM_ZH if zh else _SYSTEM_EN,
                     temperature=0.3,
-                    max_tokens=60,
+                    **SHORT_REPLY,
                     max_retries=0,
                 ),
                 timeout=_TIMEOUT_SECONDS,

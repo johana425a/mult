@@ -5,9 +5,8 @@ Wraps :class:`deeptutor.agents.visualize.pipeline.VisualizePipeline` with
 renders in an isolated iframe.
 
 The draft is checked by the deterministic local ``validate_visualization``.
-HTML has no repair pass (full single-file documents are too large for a
-useful targeted fix), so an unrenderable document raises
-``GenerationFailure`` and lets the book engine retry — better than baking a
+A page that fails it, mostly one that was cut off, is written once more; after
+that ``GenerationFailure`` lets the book engine retry — better than baking a
 placeholder page into the book.
 """
 
@@ -35,7 +34,7 @@ class InteractiveGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
-        focus = str(params.get("focus") or "")
+        focus = str(params.get("focus") or params.get("topic") or "")
         interaction = str(params.get("interaction") or "interactive")
         prompts = load_book_prompts("interactive", ctx.language)
 
@@ -67,7 +66,6 @@ class InteractiveGenerator(BlockGenerator):
 
         try:
             from deeptutor.agents.visualize.pipeline import VisualizePipeline
-            from deeptutor.agents.visualize.utils import validate_visualization
             from deeptutor.services.llm.config import get_llm_config
 
             llm_config = get_llm_config()
@@ -77,35 +75,26 @@ class InteractiveGenerator(BlockGenerator):
                 api_version=llm_config.api_version,
                 language=ctx.language,
             )
-            analysis = await pipeline.run_analysis(
+            analysis, review = await pipeline.draw(
                 user_input=user_input,
                 history_context=history_context,
                 render_mode="html",
-            )
-            code = await pipeline.run_code_generation(
-                user_input=user_input,
-                history_context=history_context,
-                analysis=analysis,
             )
         except Exception as exc:
             logger.warning(f"InteractiveGenerator failed: {exc}", exc_info=True)
             raise GenerationFailure(f"interactive generation failed: {exc}") from exc
 
-        ok, validation_error = validate_visualization(code, "html")
-        if not ok:
-            raise GenerationFailure(f"interactive html failed validation: {validation_error}")
-
         return (
             {
                 "render_type": "html",
-                "code": {"language": "html", "content": code},
+                "code": {"language": "html", "content": review.optimized_code},
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },
             [],
             {
-                "review_changed": False,
-                "review_notes": "Passed local validation.",
+                "review_changed": review.changed,
+                "review_notes": review.review_notes,
             },
         )
 

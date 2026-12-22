@@ -27,8 +27,6 @@ for it.
 
 from __future__ import annotations
 
-from __future__ import annotations
-
 import hashlib
 import json
 import re
@@ -36,12 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.learning.models import LearningProgress, PendingQuestion
-from deeptutor.learning.pending import public_pending_question
-
-_TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".text"}
-_DOC_SUFFIXES = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".epub", ".html", ".htm"}
-_SKIP_PARTS = {".git", "node_modules", ".deeptutor", "outputs", "logs", "cache", ".next", "__pycache__"}
-_SOURCE_CACHE: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
+from deeptutor.learning.pending import public_pending_question, resolve_choice_submission
 
 _GLOBAL_OCR_CONFUSIONS = {
     "鞣能同多糖": "糖胺聚糖",
@@ -121,106 +114,6 @@ def glossary_warnings(workspace_root: str | Path, texts: list[str]) -> tuple[lis
     return warnings, scope
 
 
-def _source_terms(query: str) -> list[str]:
-    raw = re.findall(r"[A-Za-z0-9_+./-]{2,}|[\u4e00-\u9fff]{2,}", str(query or ""))
-    terms: list[str] = []
-    for item in raw:
-        item = item.strip().lower()
-        if not item:
-            continue
-        terms.append(item)
-        if len(item) > 6 and re.fullmatch(r"[\u4e00-\u9fff]+", item):
-            terms.extend(item[i:j] for i in range(0, len(item) - 1) for j in (i + 2, i + 3) if j <= len(item))
-    return list(dict.fromkeys(terms))[:80]
-
-
-def _source_rows(path: Path) -> list[dict[str, Any]]:
-    try:
-        stat = path.stat()
-    except OSError:
-        return []
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
-    if key in _SOURCE_CACHE:
-        return _SOURCE_CACHE[key]
-    rows: list[dict[str, Any]] = []
-    try:
-        if path.suffix.lower() in _TEXT_SUFFIXES:
-            text = path.read_text("utf-8", errors="replace")
-            lines = text.splitlines()
-            start = 0
-            for index, line in enumerate(lines):
-                if re.match(r"^\s{0,3}(#{1,4}\s|第[一二三四五六七八九十百0-9]+[章节])", line) and index > start or sum(len(v) + 1 for v in lines[start:index + 1]) >= 1600:
-                    rows.append({"source": path.name, "locator": f"行 {start + 1}–{index + 1}", "text": "\n".join(lines[start:index + 1])})
-                    start = index + 1
-            if start < len(lines):
-                rows.append({"source": path.name, "locator": f"行 {start + 1}–{len(lines)}", "text": "\n".join(lines[start:])})
-        elif path.suffix.lower() in _DOC_SUFFIXES:
-            from integration.shared_document_extraction import extract_document
-            result = extract_document(path, include_assets=False)
-            for unit in result.get("units") or []:
-                if not isinstance(unit, dict) or not str(unit.get("text") or "").strip():
-                    continue
-                loc = unit.get("locator") or {}
-                if "page" in loc:
-                    label = f"第 {loc['page']} 页"
-                elif "slide" in loc:
-                    label = f"幻灯片 {loc['slide']}"
-                elif "sheet" in loc:
-                    label = f"工作表 {loc['sheet']}"
-                else:
-                    label = "、".join(f"{k}={v}" for k, v in loc.items()) or "文档片段"
-                rows.append({"source": path.name, "locator": label, "text": str(unit["text"])})
-    except Exception:
-        rows = []
-    _SOURCE_CACHE[key] = rows
-    return rows
-
-
-def teaching_sources(workspace_root: str | Path, teaching_text: str, *, max_chars: int = 10000, max_chunks: int = 8) -> tuple[list[dict[str, str]], str]:
-    """Return sources that actually overlap the lesson, plus its footer."""
-    text = str(teaching_text or "").strip()
-    terms = _source_terms(text)
-    if not text or not terms:
-        return [], ""
-    root = Path(workspace_root)
-    candidates: list[dict[str, Any]] = []
-    for path in root.rglob("*"):
-        if not path.is_file() or any(part in _SKIP_PARTS for part in path.parts):
-            continue
-        if path.suffix.lower() not in _TEXT_SUFFIXES | _DOC_SUFFIXES:
-            continue
-        for index, row in enumerate(_source_rows(path)):
-            haystack = (row["source"] + "\n" + row["text"]).lower()
-            hit_terms = {term for term in terms if term in haystack}
-            title = (row["text"].splitlines() or [""])[0].lower()
-            structural_hit = any(term in path.name.lower() or term in title for term in terms)
-            if len(hit_terms) < 3 or (not structural_hit and len(hit_terms) < 4):
-                continue
-            score = sum(min(8, haystack.count(term)) * max(1, len(term)) for term in hit_terms)
-            if score > 0:
-                candidates.append({**row, "score": score, "coverage": len(hit_terms), "index": index})
-    # Prefer the chunk that covers more distinct query terms; a long generic
-    # section that repeats one word must not outrank the exact recipe section.
-    candidates.sort(key=lambda item: (item["coverage"], item["score"]), reverse=True)
-    selected: list[dict[str, str]] = []
-    used: set[tuple[str, int]] = set()
-    chars = 0
-    for item in candidates:
-        key = (item["source"], item["index"])
-        if key in used or len(selected) >= max_chunks or chars >= max_chars:
-            continue
-        used.add(key)
-        selected.append({"path": item["source"], "locator": str(item["locator"])})
-        chars += len(item["text"])
-    if not selected:
-        return [], f"---\n教材依据：未找到与本节内容匹配的原文；以上为通用知识讲解。"
-    lines = ["---", "教材依据："]
-    for ref in selected:
-        lines.append(f"- {ref['path']} · {ref['locator']}")
-    lines.append("（以上为检索命中；未列出的行号或教材外程序属于模型补充，需另行核对。）")
-    lines.append("（教材为本地 OCR/文档文本，明显错字已按学科知识纠正。）")
-    return selected, "\n".join(lines)
-
 #: Tool-metadata key the posed card travels under. Also the discriminator on
 #: the older ``ask_user``-shaped payload, for cards posed before the card got
 #: its own channel.
@@ -298,6 +191,7 @@ def build_grade_result(
     choice_options: dict[str, str],
     explanation: str,
     result: str = "",
+    note: str = "",
     independent: bool | None = None,
 ) -> dict[str, Any]:
     """What the answered card shows once the gate has ruled on it.
@@ -307,16 +201,20 @@ def build_grade_result(
     it is graded — which is exactly when they are worth reading.
     """
     label = str(correct_label or "").strip()
+    said = str(learner_answer or "")
     payload = {
         "question_id": str(question_id or ""),
         "is_correct": bool(is_correct),
-        "learner_answer": str(learner_answer or ""),
+        # The card marks the pick by its label; "我选A" would mark none.
+        "learner_answer": resolve_choice_submission(said, choice_options) or said,
         "correct_label": label,
         "correct_body": str(choice_options.get(label) or "") if label else "",
         "explanation": str(explanation or ""),
     }
     if result:
         payload["result"] = result
+    if note:
+        payload["note"] = note
     if independent is not None:
         payload["independent"] = independent
     return payload

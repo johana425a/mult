@@ -69,7 +69,7 @@ export function PracticeSession({
         max={total || 1}
         value={saved}
         aria-label={t('Practice progress')}
-        className="mb-6 h-1.5 w-full accent-primary"
+        className="mb-6 h-1.5 w-full"
       />
       {complete ? (
         <div data-anim="view" className="rounded-2xl border border-border bg-card px-6 py-12 text-center">

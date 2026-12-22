@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { SlideThumbnail } from '@/components/slide-renderer/SlideThumbnail';
 import { ThumbnailInteractive } from '@/components/slide-renderer/components/ThumbnailInteractive';
 import { useStageStore, useCanvasStore } from '@/lib/store';
+import { useBrand } from '@/lib/brand/brand-context';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { useNearViewport } from '@/lib/hooks/use-near-viewport';
 import type { SceneType, SlideContent, InteractiveContent } from '@/lib/types/stage';
@@ -42,6 +43,7 @@ export function SceneSidebar({
   isCourseComplete,
 }: SceneSidebarProps) {
   const { t } = useI18n();
+  const brand = useBrand();
   const router = useRouter();
   const { scenes, currentSceneId, setCurrentSceneId, generatingOutlines, generationStatus } =
     useStageStore();
@@ -132,7 +134,7 @@ export function SceneSidebar({
             title={t('generation.backToHome')}
           >
             {/* DeepSteam branding modification, 2026-10-10. Original license retained. */}
-            <img src="/deepsteam-wordmark.svg" alt="DeepSteam" className="h-6" />
+            <img src={brand.logoSrc} alt={brand.productName} className="h-6" />
           </button>
           <button
             onClick={() => onCollapseChange(true)}

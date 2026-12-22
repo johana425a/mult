@@ -2,7 +2,7 @@
 
 - 状態：提案（PR のマージをもって承認）
 - 日付：2026-12-22
-- 対象：`integration/evidence_guard.py`（判定の唯一の入口）、`integration/learner_record.py`（学習者の記録についての判定）、`integration/evidence_text.py`（文の分け方と字体の統一）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
+- 対象：`integration/evidence_guard.py`（判定の唯一の入口）、`integration/learner_record.py`（学習者の記録についての判定）、`integration/evidence_text.py`（文の分け方と字体の統一）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールと失敗したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
 
 ## 背景
 
@@ -11,6 +11,7 @@
 - 検索が失敗した後の回答も、成功した場合と同じ見た目でした。
 - 追記（2026-12-22）：最終テストの 13 回目で、学習状態を調べるよう頼まれたモデルが、使えるツールを呼ばずに「学習状態は空です」と答えました。空の記録と、誰も開いていない記録は、回答の見た目では区別できません。
 - 追記（2026-12-22）：受け入れテストで、実際にツールを使った回答も取り下げられました。`read` の後の「ツールが返した内容は…」や、`write` の後の「write ツールを呼び出して保存しました」です。ツールの呼び出しと、コードの実行や資料の確認を、同じ根拠として扱っていたためです。
+- 追記（2026-12-22）：本物のモデル（gpt-6-luna）での確認で、Web 検索が失敗した後、モデルは失敗に触れずに記憶から答えました。画面には「1 回のツール呼び出し」とだけ出るので、調べた答えに見えました。
 
 ## 決定
 
@@ -45,6 +46,8 @@ request  the learner asked for a lookup or for what a file says, and the answer
 
 「見つかりませんでした」は、調べた結果の報告です。調べていない場合の言い訳としては認めません。認めるのは「調べられなかった」「読めなかった」「検索に失敗した」と書いた回答だけです。失敗の後に成功したと書いた回答は、調べたという主張として扱います。
 
+検索や読み取りがそのターンですべて失敗し、ほかの資料も開いておらず、回答がそれに触れていない場合は、主張がなくても注記を付けます。もう一度調べても失敗するので、やり直しは求めません。資料が質問に添付されている場合と、読めなかったファイルをその後に書いた場合は対象外です。Web 検索の失敗の結果には、失敗したことを回答に書くようモデルへの指示も入れます。画面のツールの行には「失敗」と検索した言葉を出します。
+
 ### 3. 学習者の記録は、そのターンに読んでから答える
 
 学習状態、進度と習得度、間違えた問題は、回ごとに変わります。学習者がこれらを尋ねた場合と、回答がその中身を述べる場合は、対応するツールをそのターンに読む必要があります。別の種類のツールは代わりになりません。
@@ -75,7 +78,7 @@ wrong answers    question_bank, course_overview
 
 ## 影響
 
-- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
+- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`web/tests/failed-tool-row.spec.tsx`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
 - 不合格の場合だけ、モデルの呼び出しが一回分増えます。授業では増えません。
 - 対象は、チャット、読書、Partner、個別学習、授業、授業の作業台です。
 
@@ -89,6 +92,7 @@ wrong answers    question_bank, course_overview
 - 個別学習でカードを出してターンが終わる場合、カードの前に書かれた文章は判定しません。
 - 確認を主張していない一般知識の回答には注記を付けません。内容の誤りそのものは検出しません。
 - 失敗の報告は、本当に試して失敗したのかまでは確かめません。
+- 授業から届くのは成功したツール名だけなので、授業では失敗した検索に注記を付けられません。
 - ツールを呼んだことは確かめますが、結果と回答の内容が一致するかは確かめません。
 
 ## 採用しなかった案

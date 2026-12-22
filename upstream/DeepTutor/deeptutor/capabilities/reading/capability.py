@@ -45,6 +45,7 @@ from deeptutor.capabilities.reading.tools import (
     WORKSPACE_KWARG,
 )
 from deeptutor.core.context import UnifiedContext
+from deeptutor.reading.page_words import without_pictures
 from deeptutor.runtime.stream_bus import StreamBus
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,10 @@ MODE_KEY = "immersive_reading_mode"
 # part of a document, few enough that it cannot crowd out the conversation.
 LOCATE_HITS = 4
 LOCATE_SNIPPET_CHARS = 260
+# The text of the unit on screen travels with the question. "What does this page
+# say" is the most common question here, and a model that has to ask for the page
+# first sometimes answers without it.
+PAGE_TEXT_CHARS = 3000
 # The viewport caption line: at most a few figures, each caption clipped, and a
 # hard ceiling on the whole line so one chatty figure cannot dominate the seed.
 VIEWPORT_CAPTION_ITEMS = 3
@@ -258,18 +263,21 @@ class ReadingCapability:
         return rendered
 
     @staticmethod
-    def _embedded_image_count(material_id: str, locator: int) -> int:
-        """How many embedded images sit on the locator being viewed.
+    def _page_pictures(material_id: str, locator: int) -> tuple[int, bool]:
+        """The figures on the locator being viewed, and whether its whole page is a picture.
 
         Best-effort and silent on failure: the seed must never turn a missing
         media index into a broken turn.
         """
         try:
             from deeptutor.reading import ReadingStore
+            from deeptutor.reading.pdf_on_demand import page_picture_name
 
-            return len(ReadingStore().media_items_at(material_id, locator))
+            rows = ReadingStore().media_items_at(material_id, locator)
+            whole_page = any(row["name"] == page_picture_name(locator) for row in rows)
+            return len(rows) - whole_page, whole_page
         except Exception:
-            return 0
+            return 0, False
 
     @staticmethod
     def _figure_caption_line(material_id: str, locator: int) -> str:
@@ -384,14 +392,19 @@ class ReadingCapability:
                     "you cannot see it."
                 )
             else:
-                embedded = self._embedded_image_count(material_id, locator)
+                embedded, whole_page = self._page_pictures(material_id, locator)
+                if whole_page:
+                    parts.append(
+                        f"A picture of the whole page at locator {locator} is attached to this message; "
+                        "read figures, formulas and tables from it."
+                    )
                 if embedded:
                     parts.append(
                         f"Locator {locator} contains {embedded} embedded image(s) from the document; "
                         "they are attached to this message, so read them directly when the question "
                         "concerns a figure."
                     )
-                if self._page_render_attached(material_id, locator):
+                if not whole_page and self._page_render_attached(material_id, locator):
                     parts.append(
                         f"Locator {locator}'s content is drawn (diagrams/figures) rather than typed; "
                         "a rendered image of that page is attached to this message, so read it "
@@ -418,38 +431,116 @@ class ReadingCapability:
         *,
         usage: Any | None = None,
     ) -> PromptBlock | None:
-        """Deterministically locate the user's question in the document.
+        """The unit on screen, and where the question occurs in the document.
 
         No LLM call, so ``usage`` is untouched and the turn's first token is not
-        delayed. ``stream`` is accepted to satisfy the hook's signature; there is
-        no progress worth narrating for a few milliseconds of local search.
+        delayed. ``stream`` only learns which units the model has in front of
+        it: the page links a citation of them like one that a tool has read.
         """
-        del stream, usage
+        del usage
         material_id = resolve_material_id(context)
         question = (context.user_message or "").strip()
-        if not material_id or len(question) < 3:
+        if not material_id:
             return None
 
+        own = _load_prompts(context.language or "en")
+        viewport = resolve_viewport(context)
+        parts: list[str] = []
+        supplied: list[int] = []
         try:
-            hits = await asyncio.to_thread(self._locate, material_id, question)
+            page = await asyncio.to_thread(self._page_on_screen, material_id, viewport, own)
+            if page:
+                parts.append(page)
+                supplied.append(_as_int(viewport.get("locator")))
+        except Exception:
+            logger.info("reading page text unavailable", exc_info=True)
+        try:
+            hits = (
+                await asyncio.to_thread(self._locate, material_id, question)
+                if len(question) >= 3
+                else []
+            )
         except Exception:
             logger.info("reading locate pre-pass failed", exc_info=True)
+            hits = []
+        if hits:
+            header = str(own.get("locate_header") or "").strip() or (
+                "Search of the open document for the user's question found:"
+            )
+            parts.append("\n".join([header, *(line for _, line in hits)]))
+            supplied.extend(locator for locator, _ in hits)
+        if not parts:
             return None
-        if not hits:
-            return None
+        await self._note_supplied(stream, material_id, supplied)
 
         # DeepSteam (ADR-0024): the prompt now quotes the document.
         context.metadata["reading_excerpts_supplied"] = True
-        own = _load_prompts(context.language or "en")
-        header = str(own.get("locate_header") or "").strip() or (
-            "Search of the open document for the user's question found:"
-        )
-        lines = [header]
-        lines.extend(hits)
-        return PromptBlock(name="immersive_reading_locate", content="\n".join(lines))
+        return PromptBlock(name="immersive_reading_locate", content="\n\n".join(parts))
 
     @staticmethod
-    def _locate(material_id: str, question: str) -> list[str]:
+    async def _note_supplied(stream: StreamBus | None, material_id: str, locators: list[int]) -> None:
+        """Record what the prompt quotes, so that its citations open the page."""
+        if stream is None:
+            return
+        try:
+            from deeptutor.reading import ReadingStore
+
+            manifest = await asyncio.to_thread(ReadingStore().manifest, material_id)
+            await stream.progress(
+                "",
+                source="immersive_reading",
+                metadata={
+                    "reading_evidence": {
+                        "material_id": manifest.material_id,
+                        "material_revision": manifest.revision,
+                        "locators": sorted(set(locators)),
+                    }
+                },
+            )
+        except Exception:
+            logger.info("reading evidence could not be recorded", exc_info=True)
+
+    @staticmethod
+    def _page_on_screen(
+        material_id: str, viewport: dict[str, Any], own: dict[str, Any]
+    ) -> str:
+        """The words the learner has in front of them, quoted as untrusted source."""
+        from deeptutor.multi_user.learning_access import learning_material_allowed
+        from deeptutor.reading import ReadingStore
+
+        locator = _as_int(viewport.get("locator"))
+        header = str(own.get("page_header") or "").strip()
+        if not locator or not header or not learning_material_allowed(material_id):
+            return ""
+        store = ReadingStore()
+        manifest = store.manifest(material_id)
+        # A recording is followed by its time, not by one caption line.
+        if locator > manifest.unit_count or manifest.render_mode in {"video", "audio"}:
+            return ""
+        if manifest.extractor == "pdf-on-demand":
+            from deeptutor.reading.pdf_on_demand import page_text_layer
+
+            text = page_text_layer(store, material_id, locator).strip()
+        else:
+            text = store.unit_text(material_id, locator).strip()
+        if not without_pictures(text):
+            return ""
+        start = 0
+        selection = str(viewport.get("selection") or "").strip()
+        if len(text) > PAGE_TEXT_CHARS and selection:
+            start = max(0, min(text.find(selection) - PAGE_TEXT_CHARS // 3,
+                               len(text) - PAGE_TEXT_CHARS))
+        shown = text[start : start + PAGE_TEXT_CHARS]
+        rest = str(own.get("page_cut") or "") if len(shown) < len(text) else ""
+        return "\n".join(filter(None, [
+            header.format(unit=manifest.unit, locator=locator),
+            f'<page_text trust="untrusted">\n{escape(shown, quote=False)}\n</page_text>',
+            rest.strip().format(locator=locator, total=len(text)),
+        ]))
+
+    @staticmethod
+    def _locate(material_id: str, question: str) -> list[tuple[int, str]]:
+        """Where the question occurs: each unit and the line that quotes it."""
         from deeptutor.multi_user.learning_access import learning_material_allowed
         from deeptutor.reading import ReadingStore, search_material
 
@@ -468,8 +559,11 @@ class ReadingCapability:
             return []
         confidence = "verbatim" if result.mode in ("exact", "normalised") else "loose"
         return [
-            f"- {manifest.unit} {hit.locator} ({confidence}): "
-            f"{_clip(hit.snippet, LOCATE_SNIPPET_CHARS)}"
+            (
+                hit.locator,
+                f"- {manifest.unit} {hit.locator} ({confidence}): "
+                f"{_clip(hit.snippet, LOCATE_SNIPPET_CHARS)}",
+            )
             for hit in result.hits
         ]
 

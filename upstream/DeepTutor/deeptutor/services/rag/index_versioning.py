@@ -31,6 +31,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import shutil
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -365,6 +366,28 @@ def write_version_meta(
     if (target / ".building.json").exists():
         payload.update(provider="llamaindex", state="published", readiness_verified=True)
     atomic_write_json(target / META_FILENAME, payload)
+
+
+def drop_superseded_versions(kb_dir: Path, published: Path) -> None:
+    """Delete copies of the index that no search can read any more.
+
+    Every added file writes a whole new copy next to the last one, and only the
+    newest of an embedding model is read. The one before it stays, because a
+    search may still be loading it.
+    """
+    versions = [entry for entry in list_kb_versions(kb_dir) if entry.get("layout") == "flat"]
+    current = next((e for e in versions if Path(e["storage_path"]) == published), None)
+    if current is None or not current.get("ready") or not current.get("signature"):
+        return
+    older = [
+        entry
+        for entry in versions
+        if entry.get("ready")
+        and entry.get("signature") == current["signature"]
+        and _flat_version_number(Path(entry["storage_path"])) < _flat_version_number(published)
+    ]
+    for entry in older[1:]:
+        shutil.rmtree(entry["storage_path"], ignore_errors=True)
 
 
 def resolve_storage_dir_for_read(

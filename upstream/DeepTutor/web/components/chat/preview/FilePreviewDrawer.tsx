@@ -12,7 +12,7 @@ import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { apiUrl } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { uploadMaterial } from "@/lib/reading-api";
-import { createReadingWorkspace } from "@/lib/reading-workspace-api";
+import { openMaterialForReading } from "@/lib/reading-workspace-api";
 import Tooltip from "@/shared/ui/Tooltip";
 import PreviewLoading from "./PreviewLoading";
 import {
@@ -183,7 +183,7 @@ export default function FilePreviewDrawer({
   }, [downloadUrl]);
 
   const canOpenInReading = renderedSource
-    ? /\.(pdf|epub|ppt|pptx|doc|docx|txt|md|markdown|html?|mp3|wav|m4a|aac|ogg|mp4|mov|m4v|webm|mkv)$/i.test(
+    ? /\.(pdf|epub|pptx|docx|xlsx|txt|md|markdown|html?|mp3|wav|m4a|aac|ogg|mp4|mov|m4v|webm|mkv)$/i.test(
         renderedSource.filename,
       )
     : false;
@@ -204,10 +204,10 @@ export default function FilePreviewDrawer({
         type: renderedSource.mimeType || blob.type,
       });
       const material = await uploadMaterial(file);
-      const workspace = await createReadingWorkspace({
+      const workspace = await openMaterialForReading({
+        material_id: material.material_id,
         title:
           material.title || renderedSource.filename.replace(/\.[^.]+$/, ""),
-        material_ids: [material.material_id],
       });
       onClose();
       router.push(readingCollectionRoute(workspace.workspace_id));

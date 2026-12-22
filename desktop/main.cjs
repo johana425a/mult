@@ -101,9 +101,34 @@ function showMainWindow() {
   window.focus();
 }
 
-function requestQuit() {
-  explicitQuit = true;
-  app.quit();
+// Settings refuses to be left while it holds changes nobody saved. Electron
+// asks nobody about that: it cancels the close without a word, and a quit had
+// by then already hidden the window and stopped the services. What stayed was
+// a hidden process that also kept DeepSteam from ever opening again.
+const UNLOAD_QUESTION = "(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; })()";
+function unsavedDialog() {
+  const words = startupCopy.shellCopy(language);
+  return { type: 'question', title: words.unsavedTitle, message: words.unsavedMessage, detail: words.unsavedDetail,
+    buttons: [words.unsavedLeave, words.unsavedStay], defaultId: 1, cancelId: 1, noLink: true };
+}
+async function pageAgreesToQuit() {
+  const owner = window;
+  const asked = owner.webContents.executeJavaScript(UNLOAD_QUESTION).then(Boolean, () => false);
+  // A page that hangs must not be able to keep the program open.
+  const objects = await Promise.race([asked, new Promise(resolve => setTimeout(() => resolve(false), 1500))]);
+  if (!objects || closing || owner !== window || owner.isDestroyed()) return true;
+  showMainWindow();
+  return (await dialog.showMessageBox(owner, unsavedDialog())).response === 0;
+}
+
+let quitQuestionOpen = false;
+function requestQuit({ ask = true } = {}) {
+  const quit = () => { explicitQuit = true; app.quit(); };
+  if (!ask || closing || !window || window.isDestroyed() || !isLocalPage(window.webContents.getURL())
+    || typeof window.webContents.executeJavaScript !== 'function') return quit();
+  if (quitQuestionOpen) return;
+  quitQuestionOpen = true;
+  void pageAgreesToQuit().catch(() => true).then((leave) => { quitQuestionOpen = false; if (leave) quit(); });
 }
 
 function quitTargetsThisInstall(args) {
@@ -146,7 +171,7 @@ function refreshTrayMenu() {
       { label: words.trayKeep, type: 'checkbox', checked: preferences.read().close_action === 'tray',
         click: (item) => { preferences.write({ close_action: item?.checked ? 'tray' : 'quit' }); refreshTrayMenu(); } },
       { type: 'separator' },
-      { label: words.trayQuit, click: requestQuit },
+      { label: words.trayQuit, click: () => requestQuit() },
     ]));
   } catch {}
 }
@@ -820,6 +845,11 @@ function makeWindow() {
     void dialog.showMessageBox(window, { type: 'question', title: words.micTitle, message: words.micMessage, detail: words.micDetail, buttons: [words.micDeny, words.micAllow], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
   window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin) => (permission === 'media' || permission === 'fullscreen') && contents === window?.webContents && isLocalPage(requestingOrigin));
+  // Reached when a page objects to being left. Without an answer Electron keeps it.
+  window.webContents.on('will-prevent-unload', (event) => {
+    if (closing || explicitQuit || !window || window.isDestroyed() || !window.isVisible()
+      || dialog.showMessageBoxSync(window, unsavedDialog()) === 0) event.preventDefault();
+  });
   window.webContents.on('did-finish-load', () => { sendStartupCopy(); updateStartupStage(startupStage); sendStartupServices(); sendStartupFailure(); });
   window.webContents.on('dom-ready', sendStartupCopy);
   // Remember the learning page so the next launch can reopen it (17).
@@ -930,7 +960,8 @@ else {
     });
   }
   app.on('second-instance', (_event, args = []) => {
-    if (quitTargetsThisInstall(args)) requestQuit();
+    // An installer or uninstaller waits for this; the learner has already agreed there.
+    if (quitTargetsThisInstall(args)) requestQuit({ ask: false });
     // Opened again while the previous window is still stopping its services:
     // open a fresh window as soon as that stop finishes, instead of nothing.
     else if (closing) relaunchAfterStop = relaunchAfterStop || !args.includes('--background');

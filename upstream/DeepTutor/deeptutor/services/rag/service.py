@@ -176,6 +176,13 @@ class RAGService:
             # The service is authoritative about which engine ran (resolved from
             # the KB's binding), so it overwrites whatever the pipeline reports.
             result["provider"] = provider
+            from deeptutor.knowledge.unread_files import describe_unread, unread_files
+
+            from .kb_paths import resolve_kb_dir
+
+            unread = describe_unread(unread_files(resolve_kb_dir(self.kb_base_dir, kb_name)))
+            if unread:
+                result["note"] = " ".join(filter(None, (result.get("note"), unread)))
 
             if result.get("error_type") or result.get("needs_reindex"):
                 await self._emit_tool_event(

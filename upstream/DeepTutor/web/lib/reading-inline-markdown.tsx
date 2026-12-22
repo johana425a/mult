@@ -32,6 +32,19 @@ function HiddenMark({ text }: { text: string }) {
   );
 }
 
+/**
+ * The same collapse for a line break between two blocks, such as two headings:
+ * out of the flow, because even an empty inline box opens a line of its own
+ * there.
+ */
+export function CollapsedBreak() {
+  return (
+    <span aria-hidden="true" className="absolute size-0 overflow-hidden text-[0px]">
+      {"\n"}
+    </span>
+  );
+}
+
 // Alternatives are tried in order at each position, so `**bold**` is claimed
 // by the first branch before the single-`*` italic branch ever sees it.
 const INLINE_PATTERN =
@@ -39,11 +52,11 @@ const INLINE_PATTERN =
 
 /**
  * An embedded-picture ingest marker line — ``[图片 3: image-03.png]``, the
- * exact fixed format the extractor emits. Matching the whole line keeps the
+ * exact fixed format the extractor emits (earlier versions wrote ``Image``). Matching the whole line keeps the
  * figure at the picture's original position between paragraphs; anything
  * else falls back to literal text.
  */
-const IMAGE_MARKER_PATTERN = /^\s{0,3}\[图片 \d+: ([^\]\s]+)\]\s*$/;
+const IMAGE_MARKER_PATTERN = /^\s{0,3}\[(?:图片|Image) \d+: ([^\]\s]+)\]\s*$/;
 
 /**
  * Names of embedded pictures whose marker lines appear in *text*, so a caller
@@ -129,9 +142,57 @@ export function InlineMarkdown({ text }: { text: string }): ReactNode {
   return <>{nodes}</>;
 }
 
+/**
+ * Lines whose cells are separated by tabs — a worksheet, or a table out of a
+ * Word file or a slide — drawn as rows and columns. Tabs and line breaks stay
+ * in the DOM like every other collapsed marker.
+ */
+export function TableLines({ lines }: { lines: string[] }): ReactNode {
+  return (
+    <span className="my-4 block max-w-full overflow-x-auto">
+      <span className="table border-collapse text-[0.92em]">
+        {lines.map((line, row) => {
+          const cells = line.split("\t");
+          const lineEnd = row < lines.length - 1 ? "\n" : "";
+          return (
+            <span key={row} className="table-row">
+              {cells.map((cell, column) => (
+                <span
+                  key={column}
+                  className="table-cell border border-[var(--border)] px-2.5 py-1 align-top"
+                >
+                  <InlineMarkdown text={cell} />
+                  <HiddenMark
+                    text={column < cells.length - 1 ? "\t" : lineEnd}
+                  />
+                </span>
+              ))}
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
+
 const RULE_PATTERN = /^\s{0,3}(?:(-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/;
 const BLOCKQUOTE_PATTERN = /^(\s{0,3}>\s?)([\s\S]*)$/;
 const BULLET_PATTERN = /^(\s{0,3}[-*+]\s+)(\S[\s\S]*)$/;
+
+/**
+ * How a line takes up room: `spaced` lines (a picture, a rule) bring their own
+ * margin, `block` lines (a quote, a list item) only start on a new line.
+ */
+export function lineShape(
+  text: string,
+  hasPicture: (name: string) => boolean,
+): "spaced" | "block" | "text" {
+  const picture = IMAGE_MARKER_PATTERN.exec(text);
+  if (picture) return hasPicture(picture[1]) ? "spaced" : "text";
+  if (RULE_PATTERN.test(text) && text.trim().length >= 3) return "spaced";
+  if (BLOCKQUOTE_PATTERN.test(text) || BULLET_PATTERN.test(text)) return "block";
+  return "text";
+}
 
 /**
  * One rendered line of body text: block-level markers first (a line is at

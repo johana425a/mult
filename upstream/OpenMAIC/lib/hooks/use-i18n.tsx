@@ -6,6 +6,8 @@ import { type Locale, defaultLocale, supportedLocales } from '@/lib/i18n';
 import '@/lib/i18n/config';
 
 const LOCALE_STORAGE_KEY = 'locale';
+/** The interface language DeepSteam had when it last opened this app. */
+const APP_LOCALE_STORAGE_KEY = 'deepsteam-locale';
 
 /** Match a browser language code (e.g. 'en', 'zh-TW') to a supported locale */
 function resolveLocale(lang: string): Locale {
@@ -22,6 +24,20 @@ export function resolveInitialLocale(stored: string | null, browserLanguage?: st
   const editionDefault = process.env.NEXT_PUBLIC_DEEPSTEAM_DEFAULT_LANGUAGE === 'zh'
     ? defaultLocale : browserLanguage;
   return resolveLocale(stored || editionDefault || defaultLocale);
+}
+
+/**
+ * DeepSteam names its interface language (`?lang=`) when it opens a page here.
+ * A language picked in this app's own menu keeps winning until the learner
+ * changes DeepSteam's language: the latest choice counts.
+ */
+export function localeForVisit(
+  visit: { picked: string | null; app: string | null; lastApp: string | null },
+  browserLanguage?: string,
+): { locale: Locale; keepPicked: boolean } {
+  const keepPicked = !(visit.app && visit.lastApp && visit.app !== visit.lastApp);
+  const known = (keepPicked && visit.picked) || visit.app || visit.lastApp;
+  return { locale: resolveInitialLocale(known, browserLanguage), keepPicked };
 }
 
 type I18nContextType = {
@@ -42,13 +58,27 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // has no matching JSON file, it falls back to fallbackLng.
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-      const target = resolveInitialLocale(stored, navigator.language);
+      const app = new URLSearchParams(window.location.search).get('lang');
+      const { locale: target, keepPicked } = localeForVisit(
+        {
+          picked: localStorage.getItem(LOCALE_STORAGE_KEY),
+          app,
+          lastApp: localStorage.getItem(APP_LOCALE_STORAGE_KEY),
+        },
+        navigator.language,
+      );
       if (target !== i18n.language) i18n.changeLanguage(target);
+      if (app) localStorage.setItem(APP_LOCALE_STORAGE_KEY, app);
+      if (!keepPicked) localStorage.removeItem(LOCALE_STORAGE_KEY);
     } catch {
       // localStorage unavailable, keep default
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fonts choose the Chinese or the Japanese form of a character by this.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const setLocale = (newLocale: Locale) => {
     i18n.changeLanguage(newLocale);

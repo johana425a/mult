@@ -1,0 +1,58 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const webRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+/** Named in lib/figure-kit.ts, which points interactive figures here. */
+const targetDir = path.join(webRoot, "public", "figure-kit");
+
+const FILES = {
+  "katex.min.js": "katex/dist/katex.min.js",
+  "auto-render.min.js": "katex/dist/contrib/auto-render.min.js",
+  "chart.min.js": "chart.js/dist/chart.umd.min.js",
+  "d3.min.js": "d3/dist/d3.min.js",
+};
+
+function source(name) {
+  const file = path.join(webRoot, "node_modules", ...name.split("/"));
+  try {
+    return readFileSync(file);
+  } catch {
+    throw new Error(`Missing figure library ${file}. Run npm install first.`);
+  }
+}
+
+/**
+ * The KaTeX sheet with its fonts inside.
+ *
+ * A figure runs in a sandboxed frame without an origin, and a browser does not
+ * let such a page load font files from the app.
+ */
+function katexSheet() {
+  return source("katex/dist/katex.min.css")
+    .toString("utf8")
+    .replace(
+      /url\((fonts\/[\w-]+\.woff2)\) format\("woff2"\)(?:,url\([^)]*\) format\("\w+"\))*/g,
+      (_all, font) =>
+        `url(data:font/woff2;base64,${source(`katex/dist/${font}`).toString("base64")}) format("woff2")`,
+    );
+}
+
+/** Put the libraries that figures use into Next's public asset tree. */
+export function copyFigureAssets() {
+  rmSync(targetDir, { recursive: true, force: true });
+  mkdirSync(targetDir, { recursive: true });
+  for (const [name, from] of Object.entries(FILES)) {
+    // The source maps stay behind, so the pointers to them go too.
+    const code = source(from).toString("utf8").replace(/\n?\/\/# sourceMappingURL=.*\s*$/, "\n");
+    writeFileSync(path.join(targetDir, name), code);
+  }
+  writeFileSync(path.join(targetDir, "katex.min.css"), katexSheet());
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  copyFigureAssets();
+}

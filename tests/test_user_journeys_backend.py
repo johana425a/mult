@@ -299,6 +299,17 @@ _RAW_PATTERNS = (
 _ENGLISH_SENTENCE = re.compile(r"[A-Za-z]{3,}[ ,.;:]+[A-Za-z]{3,}")
 
 
+def waits_in(task):
+    """The awaits a task stands in, from the outermost to the innermost."""
+    steps, step = [], task.get_coro()
+    while step is not None:
+        frame = getattr(step, "cr_frame", None) or getattr(step, "gi_frame", None)
+        if frame is not None:
+            steps.append(f"{Path(frame.f_code.co_filename).name}:{frame.f_lineno} {frame.f_code.co_name}")
+        step = getattr(step, "cr_await", None) or getattr(step, "gi_yieldfrom", None)
+    return " > ".join(steps)
+
+
 def learner_text_problems(text: str, language: str) -> list[str]:
     problems = [p.pattern for p in _RAW_PATTERNS if p.search(text or "")]
     if language.startswith("zh") and text and _ENGLISH_SENTENCE.search(text):
@@ -359,7 +370,11 @@ class Journey:
     async def settle(self, turn_id, timeout=10.0):
         execution = self.runtime._executions.get(turn_id)
         if execution is not None and execution.task is not None:
-            await asyncio.wait({execution.task}, timeout=timeout)
+            _done, waiting = await asyncio.wait({execution.task}, timeout=timeout)
+            if waiting:
+                steps = {waits_in(task) for task in asyncio.all_tasks() - {asyncio.current_task()}}
+                raise AssertionError(f"Turn {turn_id} did not finish within {timeout:g} s. It waits in:\n"
+                                     + "\n".join(sorted(filter(None, steps))))
         return await self.store.get_turn(turn_id)
 
     def expire_lease(self, turn_id):
@@ -493,6 +508,17 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
 # ---------------------------------------------------------------------------
 # Scenarios
 # ---------------------------------------------------------------------------
+
+
+class SettleTests(JourneyCase):
+    async def test_a_turn_that_hangs_fails_with_the_step_it_waits_in(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("一半", gate=gate))
+        turn = await self.app.send("你好")
+        with self.assertRaisesRegex(AssertionError, r"did not finish within 0\.2 s(.|\n)* _run_turn(.|\n)* > .* step"):
+            await self.app.settle(turn["id"], timeout=0.2)
+        gate.set()
+        self.assertEqual("completed", (await self.app.settle(turn["id"]))["status"])
 
 
 class SendingTests(JourneyCase):
@@ -1052,6 +1078,60 @@ class KeptAnswerTests(JourneyCase):
         self.assertTrue((await self.app.store.delete_turn_by_message("s", question))["deleted"])
         self.assertEqual([], await self.app.store.get_messages("s"))
         await self.assertNextSendWorks()
+
+
+class ContinuedAnswerTests(JourneyCase):
+    """A research report follows its confirmed outline, without a message in between."""
+
+    OUTLINE = [{"title": "酶的结构", "overview": "从一级结构讲起"}]
+    CONFIRMED = {"mode": "report", "depth": "quick", "confirmed_outline": OUTLINE}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.cap.script(say("大纲"))
+        turn = await self.app.send("酶", capability="deep_research", config={"mode": "report", "depth": "quick"})
+        self.outline, _ = await self.assertJourneyHealthy(turn["id"], status="completed", answer="大纲")
+        self.outline_id = self.outline["assistant_message_id"]
+
+    async def confirm(self, step):
+        self.cap.script(step)
+        return await self.app.send(
+            "酶的工作方式", capability="deep_research", config=self.CONFIRMED,
+            persist_user_message=False, parent_message_id=self.outline_id,
+        )
+
+    async def rows(self):
+        return [(m["role"], m["content"], m["parent_message_id"]) for m in await self.app.store.get_messages("s")]
+
+    async def test_a_failed_report_can_be_asked_for_again(self):
+        turn = await self.confirm(fail(_HTTPError("Unauthorized", 401), after=("写到一半",)))
+        failed, _ = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        question = (await self.rows())[0]
+        for replay in (False, True):
+            self.cap.script(fail(_HTTPError("Unauthorized", 401), after=(f"又一半{replay}",)))
+            turn = await self.app.regenerate(target_assistant_id=failed["assistant_message_id"], replay_snapshot=replay)
+            failed, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+            self.assertEqual(self.outline_id, events[0]["metadata"]["regenerated_from_message_id"])
+            context = self.cap.contexts[-1]
+            self.assertEqual("酶的工作方式", context.user_message)
+            self.assertEqual("deep_research", context.active_capability)
+            self.assertEqual(self.OUTLINE, context.config_overrides["confirmed_outline"])
+        self.cap.script(say("完整的报告。"))
+        turn = await self.app.regenerate(target_assistant_id=failed["assistant_message_id"], replay_snapshot=True)
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="完整的报告。")
+        rows = await self.rows()
+        self.assertEqual([question, ("assistant", "大纲", rows[1][2]), ("assistant", "完整的报告。", self.outline_id)], rows)
+
+    async def test_a_report_without_any_text_leaves_the_outline_to_confirm(self):
+        turn = await self.confirm(fail(_HTTPError("Unauthorized", 401)))
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        turn = await self.confirm(say("报告。"))
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="报告。")
+        self.assertEqual(("assistant", "报告。", self.outline_id), (await self.rows())[-1])
+
+    async def test_an_ordinary_answer_has_no_continued_request(self):
+        self.assertIsNone(await self.app.store.continued_answer("s", self.outline_id))
+        self.assertIsNone(await self.app.store.continued_answer("s", 999))
 
 
 class ProviderFailureTests(JourneyCase):

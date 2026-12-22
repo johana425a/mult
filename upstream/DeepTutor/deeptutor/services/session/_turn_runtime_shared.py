@@ -554,15 +554,47 @@ def _reading_action_context(
         return "The open Reading material is unavailable."
 
 
+def _course_excerpts(
+    manifest: str, source_index: dict[str, str], request: str, objective: str
+) -> list[str]:
+    """The passages of the course materials that the request is about.
+
+    These were the first 4,000 characters of every material: of a textbook, the
+    title page and the table of contents.
+    """
+    from deeptutor.learning.corpus_index import build_materials_manifest
+    from deeptutor.learning.lesson_brief import passages_for, place_label
+    from deeptutor.learning.topic_materials import material_names
+
+    remaining = 12_000
+    materials = build_materials_manifest(source_index, material_names(manifest))
+    found = passages_for(materials, request, objective=objective, limit=remaining)
+    if found:
+        return [
+            f"--- {', '.join(filter(None, [row.path, place_label(row.place)]))} ---\n{row.text}"
+            for row in found
+        ]
+    excerpts: list[str] = []
+    for source_id, text in source_index.items():
+        if remaining <= 0:
+            break
+        if excerpt := _clip_text(text, limit=min(4_000, remaining)):
+            excerpts.append(f"--- {source_id} ---\n{excerpt}")
+            remaining -= len(excerpt)
+    return excerpts
+
+
 def _mastery_action_context(
     path_id: str,
     manifest: str,
     source_index: dict[str, str],
+    request: str = "",
 ) -> str:
     """Bounded topic/progress context for Quiz/Research/Visualize actions."""
     if not path_id:
         return ""
     lines = [f"Mastery topic id: {path_id}"]
+    objective = ""
     try:
         from deeptutor.learning.storage import LearningStore
 
@@ -582,24 +614,13 @@ def _mastery_action_context(
             if module is not None:
                 lines.append(f"Current module: {module.name}")
                 if 0 <= progress.current_kp_index < len(module.knowledge_points):
-                    lines.append(
-                        "Current knowledge point: "
-                        + module.knowledge_points[progress.current_kp_index].name
-                    )
+                    objective = module.knowledge_points[progress.current_kp_index].name
+                    lines.append("Current knowledge point: " + objective)
     except Exception:
         logger.info("Mastery action state unavailable for %s", path_id, exc_info=True)
     if manifest:
         lines.append("Topic source manifest:\n" + manifest)
-    remaining = 12_000
-    excerpts: list[str] = []
-    for source_id, text in source_index.items():
-        if remaining <= 0:
-            break
-        excerpt = _clip_text(text, limit=min(4_000, remaining))
-        if excerpt:
-            excerpts.append(f"--- {source_id} ---\n{excerpt}")
-            remaining -= len(excerpt)
-    if excerpts:
+    if excerpts := _course_excerpts(manifest, source_index, request, objective):
         lines.append("Topic source excerpts:\n" + "\n\n".join(excerpts))
     lines.append(
         "Use this topic as context for the requested action. Do not change mastery progress "
@@ -708,6 +729,11 @@ def _reading_viewport_image_attachments(material_id: str, viewport: dict[str, An
         locator = 0
     if not material_id or locator <= 0:
         return embedded[:READING_VIEWPORT_MAX_IMAGES]
+    from deeptutor.reading.pdf_on_demand import page_picture_name
+
+    if any(record["filename"] == page_picture_name(locator) for record in embedded):
+        # DeepSteam: the whole page is among them already, at a higher resolution.
+        return embedded[:READING_VIEWPORT_MAX_IMAGES]
     rendered = _reading_viewport_page_render(material_id, locator)
     if rendered is None:
         return embedded[:READING_VIEWPORT_MAX_IMAGES]
@@ -726,9 +752,14 @@ def _reading_viewport_image_records(material_id: str, viewport: dict[str, Any]) 
         import base64
 
         from deeptutor.reading import ReadingStore
+        from deeptutor.reading.pdf_on_demand import page_picture_name
 
         store = ReadingStore()
-        rows = store.media_items_at(material_id, locator)
+        # The whole page first: it shows every figure, also those past the limit.
+        rows = sorted(
+            store.media_items_at(material_id, locator),
+            key=lambda row: row.get("name") != page_picture_name(locator),
+        )
         records: list[dict] = []
         for index, row in enumerate(rows[:READING_VIEWPORT_MAX_IMAGES], start=1):
             path = store.media_path(material_id, str(row.get("name") or ""))

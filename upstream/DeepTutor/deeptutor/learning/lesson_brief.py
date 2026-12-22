@@ -1,35 +1,46 @@
 """Deterministic objective -> teaching excerpts selection.
 
-Given the corpus manifest, pick a small set of chunks that cover the current
-objective. The model never searches the textbook itself; it receives this
-brief and either uses it or marks its own knowledge as model-supplemented.
+Given a corpus manifest, pick a small set of chunks that cover the current
+objective. The tutor receives this brief before its first word, so a lesson
+starts from the learner's own textbook whether or not the model thinks of
+looking for one.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 import hashlib
+import math
 import re
-from typing import Iterable
 
 from deeptutor.learning.corpus_index import Chunk, CorpusManifest
 
-STOP_TERMS = {
-    "的",
-    "与",
-    "及",
-    "和",
-    "或",
-    "在",
-    "对",
-    "中",
-    "其",
-    "以",
-    "为",
-    "是",
-    "一个",
-    "一种",
-}
+#: Words that say how to learn something, not what.
+_STOP_WORDS = frozenset(
+    "a an the of in on at to for from by with and or not is are was were be as its it this that "
+    "these those how why what which when where who than then into between about explain describe "
+    "define understand identify compare calculate state list discuss outline summarize know "
+    "basic concept concepts definition principle principles overview introduction".split()
+)
+#: The same for Chinese and Japanese, where a phrase has no spaces to split at.
+_INSTRUCTION_RE = re.compile(
+    r"能够|理解|掌握|了解|熟悉|说明|解释|描述|简述|阐述|概述|比较|区分|列举|计算|分析|认识|学习|"
+    r"为什么|怎么样|怎样|怎么|如何|什么是|是什么|有哪些|哪些|以及|及其|"
+    r"(?<!目)的|(?<![参赋给])与|(?<![涉普以])及|(?<![饱中调温缓亲共总谐])和(?![性力弦])|"
+    r"(?<![相绝针成配反应面核])对(?![照称数象应立比流偶映位])|或者"
+)
+#: Nouns nearly every section title carries. They rank a passage and prove nothing.
+_GENERIC = frozenset(
+    "概念 定义 原理 机制 特点 特征 作用 意义 方法 过程 类型 种类 分类 应用 区别 关系 性质 功能 "
+    "基本概念 基本原理 作用机制 主要特点 影响因素 基础 概述 简介 一个 一种 其 是 在 对 中 以 为".split()
+)
+_SEPARATOR_RE = re.compile(r"[^\w\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af+\-]+|_+")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+")
+_WORD_RE = re.compile(r"[^\W_][\w+\-]*")
+
+MAX_EXCERPTS = 6
+MAX_BRIEF_CHARS = 5_000
 
 
 @dataclass(frozen=True)
@@ -43,6 +54,7 @@ class LessonExcerpt:
     end_line: int
     text: str
     score: float
+    place: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,46 +77,102 @@ class LessonBrief:
         }
 
 
-def _terms(text: str) -> list[str]:
-    parts = re.split(
-        r"[，。；、：:（）()\s/“”\"'‘’]+|与|及|和",
-        str(text or ""),
+def _pairs(run: str) -> list[str]:
+    return [run[at : at + 2] for at in range(len(run) - 1)] or [run]
+
+
+def tokens_of(text: str) -> list[str]:
+    """What can be looked up in a text: words, and pairs of Chinese characters."""
+    found: list[str] = []
+    for word in _WORD_RE.findall(str(text or "").casefold()):
+        at = 0
+        for run in _CJK_RE.finditer(word):
+            found.append(word[at : run.start()])
+            found.extend(_pairs(run.group()))
+            at = run.end()
+        found.append(word[at:])
+    return list(dict.fromkeys(token for token in found if token and token not in _STOP_WORDS))
+
+
+def _subjects(name: str) -> list[str]:
+    """The things an objective is about, as phrases a reader would recognise."""
+    parts: list[str] = []
+    for phrase in _SEPARATOR_RE.split(_INSTRUCTION_RE.sub(" ", str(name or ""))):
+        words = phrase.strip("-+ ")
+        if not words or words.casefold() in _STOP_WORDS or words in _GENERIC:
+            continue
+        if len(words) == 1 and not _CJK_RE.match(words):
+            continue
+        parts.append(words)
+    return list(dict.fromkeys(parts))
+
+
+def _mentions(subject: str, folded: str) -> bool:
+    """Whether a passage is about *subject*, also when it words it a little differently."""
+    wanted = subject.casefold()
+    if wanted in folded:
+        return True
+    if not _CJK_RE.search(wanted):
+        # "membranes" and "membrane" are one word to a learner.
+        stem = re.sub(r"(?:es|s)$", "", wanted)
+        return len(stem) >= 4 and stem in folded
+    # The first characters of a compound tell its kind: a passage on oxidative
+    # phosphorylation shares most of the word with photophosphorylation.
+    pairs = tokens_of(wanted)
+    return (
+        len(pairs) >= 3
+        and pairs[0] in folded
+        and sum(pair in folded for pair in pairs) >= 0.5 * len(pairs)
     )
-    terms: list[str] = []
-    for part in parts:
-        part = part.strip()
-        if len(part) < 2 or part in STOP_TERMS:
-            continue
-        terms.append(part)
-        if len(part) > 4:
-            # Keep long CJK names searchable by their head noun too.
-            for index in range(0, len(part) - 1, 2):
-                piece = part[index : index + 2]
-                if piece not in STOP_TERMS:
-                    terms.append(piece)
-    return list(dict.fromkeys(terms))
 
 
-def _score(chunk: Chunk, terms: list[str], objective_name: str) -> float:
-    text = chunk.text
-    heading = " ".join(chunk.heading_path)
-    score = 0.0
-    for term in terms:
-        score += min(text.count(term), 3) * 2.0
-        score += min(heading.count(term), 2) * 4.0
-    if objective_name and objective_name in heading:
-        score += 12.0
-    if objective_name and objective_name in text:
-        score += 8.0
-    return score / (1.0 + len(text) / 800.0)
+class _Ranking:
+    """How well each chunk answers an objective: rare words count, long chunks do not."""
+
+    def __init__(
+        self, chunks: Sequence[Chunk], subjects: Sequence[str], name: str, context: str
+    ) -> None:
+        wanted = dict.fromkeys(tokens_of(context), 0.25)
+        wanted.update(dict.fromkeys(tokens_of(name), 1.0))
+        wanted.update(dict.fromkeys((t for s in subjects for t in tokens_of(s)), 1.0))
+        self._phrases = [subject.casefold() for subject in subjects if len(subject) > 2]
+        folded = [chunk.text.casefold() for chunk in chunks]
+        average = sum(map(len, folded)) / max(1, len(folded)) or 1.0
+        weights = {}
+        for token, share in wanted.items():
+            holders = sum(token in text for text in folded)
+            weights[token] = share * math.log(1 + (len(folded) - holders + 0.5) / (holders + 0.5))
+        self.scores: dict[str, float] = {}
+        for chunk, text in zip(chunks, folded, strict=True):
+            heading = " ".join(chunk.heading_path).casefold()
+            damping = 1.2 * (0.25 + 0.75 * len(text) / average)
+            score = 0.0
+            for token, weight in weights.items():
+                count = text.count(token)
+                score += weight * (2.2 * count / (count + damping) if count else 0.0)
+                score += weight * 1.5 * (token in heading)
+            score += 2.0 * sum(phrase in text for phrase in self._phrases)
+            score += 3.0 * sum(phrase in heading for phrase in self._phrases)
+            self.scores[chunk.chunk_id] = score
 
 
-def _neighbors(chunks: list[Chunk], selected: Chunk) -> Iterable[Chunk]:
-    for candidate in chunks:
-        if candidate.chapter_id != selected.chapter_id:
-            continue
-        if abs(candidate.order - selected.order) == 1:
-            yield candidate
+def _digest(seed: str) -> str:
+    return hashlib.sha256(seed.encode()).hexdigest()[:16]
+
+
+def _excerpt(manifest_paths: dict[str, str], chunk: Chunk, score: float) -> LessonExcerpt:
+    return LessonExcerpt(
+        chunk_id=chunk.chunk_id,
+        source_id=chunk.source_id,
+        path=manifest_paths.get(chunk.source_id, ""),
+        chapter=chunk.heading_path[-1] if chunk.heading_path else "",
+        heading_path=chunk.heading_path,
+        start_line=chunk.start_line,
+        end_line=chunk.end_line,
+        text=chunk.text,
+        score=round(score, 3),
+        place=chunk.place,
+    )
 
 
 def build_lesson_brief(
@@ -113,94 +181,98 @@ def build_lesson_brief(
     objective_id: str,
     objective_name: str,
     keywords: list[str] | None = None,
-    max_excerpts: int = 5,
-    max_chars: int = 3000,
+    context: str = "",
+    max_excerpts: int = MAX_EXCERPTS,
+    max_chars: int = MAX_BRIEF_CHARS,
 ) -> LessonBrief:
-    """Select 3-5 chunks (up to ``max_excerpts``) for one objective."""
-    terms = (
-        list(dict.fromkeys(keywords))
-        if keywords
-        else _terms(objective_name)
+    """Select up to ``max_excerpts`` chunks for one objective.
+
+    ``context`` is the module the objective belongs to. It helps to choose
+    between two passages and is never counted as covered or missing.
+    """
+    subjects = list(dict.fromkeys(keywords)) if keywords else _subjects(objective_name)
+    # "Definition and principle" alone names nothing more specific.
+    subjects = subjects or [objective_name.strip()]
+    nothing = LessonBrief(
+        objective_id=objective_id,
+        objective_name=objective_name,
+        coverage="none",
+        excerpts=(),
+        missing=tuple(subjects),
+        brief_hash=_digest(objective_id),
     )
-    scored = [
-        (chunk, _score(chunk, terms, objective_name))
-        for chunk in manifest.chunks
+    chunks = manifest.chunks
+    if not chunks:
+        return nothing
+    scores = _Ranking(chunks, subjects, objective_name, context).scores
+    position = {chunk.chunk_id: index for index, chunk in enumerate(chunks)}
+    ranked = sorted(chunks, key=lambda c: (-scores[c.chunk_id], position[c.chunk_id]))
+    ranked = [
+        chunk
+        for chunk in ranked[: max_excerpts * 8]
+        if any(_mentions(s, _searchable(chunk)) for s in subjects)
     ]
-    scored.sort(key=lambda item: (-item[1], item[0].source_id, item[0].start_line))
+    if not ranked:
+        return nothing
 
     selected: list[Chunk] = []
-    seen: set[str] = set()
-    used_chars = 0
+    used = 0
 
     def add(chunk: Chunk) -> bool:
-        nonlocal used_chars
-        if chunk.chunk_id in seen or len(selected) >= max_excerpts:
+        nonlocal used
+        if chunk in selected or len(selected) >= max_excerpts:
             return False
-        if used_chars + len(chunk.text) > max_chars and selected:
+        if selected and used + len(chunk.text) > max_chars:
             return False
         selected.append(chunk)
-        seen.add(chunk.chunk_id)
-        used_chars += len(chunk.text)
+        used += len(chunk.text)
         return True
 
-    for chunk, score in scored:
-        if score <= 0:
-            break
-        if add(chunk):
-            # One neighbor on each side keeps a definition from being cut off.
-            for neighbor in _neighbors(manifest.chunks, chunk):
-                add(neighbor)
-        if len(selected) >= max_excerpts:
-            break
+    for rank, chunk in enumerate(ranked):
+        # A definition goes on below its first lines, and often begins above them.
+        beside = position[chunk.chunk_id]
+        if add(chunk) and rank < 2:
+            for index in (beside + 1, beside - 1):
+                if 0 <= index < len(chunks) and chunks[index].chapter_id == chunk.chapter_id:
+                    add(chunks[index])
 
-    if not selected:
-        return LessonBrief(
-            objective_id=objective_id,
-            objective_name=objective_name,
-            coverage="none",
-            excerpts=(),
-            missing=tuple(terms),
-            brief_hash=hashlib.sha256(objective_id.encode()).hexdigest()[:16],
-        )
-
-    excerpt_text = "\n".join(chunk.text for chunk in selected)
-    coverage_terms = list(dict.fromkeys(keywords or terms))
-    missing = tuple(term for term in coverage_terms if term not in excerpt_text)
-    hit_ratio = 1.0 - (len(missing) / max(1, len(coverage_terms)))
-    if hit_ratio >= 0.8:
-        coverage = "full"
-    elif hit_ratio > 0 or selected:
-        coverage = "partial"
-    else:
-        coverage = "none"
-
-    chapters = {chunk.chapter_id: chunk for chunk in manifest.chunks}
-    documents = {doc.source_id: doc.path for doc in manifest.documents}
-    excerpts = tuple(
-        LessonExcerpt(
-            chunk_id=chunk.chunk_id,
-            source_id=chunk.source_id,
-            path=documents.get(chunk.source_id, ""),
-            chapter=chapters.get(chunk.chapter_id, chunk).heading_path[-1]
-            if chunk.heading_path
-            else "",
-            heading_path=chunk.heading_path,
-            start_line=chunk.start_line,
-            end_line=chunk.end_line,
-            text=chunk.text,
-            score=round(_score(chunk, terms, objective_name), 3),
-        )
-        for chunk in selected
-    )
-    seed = "|".join([objective_id, *[chunk.chunk_id for chunk in selected]])
+    text = "\n".join(_searchable(chunk) for chunk in selected)
+    missing = tuple(subject for subject in subjects if not _mentions(subject, text))
+    covered = 1.0 - len(missing) / len(subjects)
+    # In reading order, so that neighbouring passages read as one.
+    selected.sort(key=lambda chunk: position[chunk.chunk_id])
+    paths = {doc.source_id: doc.path for doc in manifest.documents}
     return LessonBrief(
         objective_id=objective_id,
         objective_name=objective_name,
-        coverage=coverage,
-        excerpts=excerpts,
+        coverage="full" if covered >= 0.8 else "partial",
+        excerpts=tuple(_excerpt(paths, chunk, scores[chunk.chunk_id]) for chunk in selected),
         missing=missing,
-        brief_hash=hashlib.sha256(seed.encode()).hexdigest()[:16],
+        brief_hash=_digest("|".join([objective_id, *[c.chunk_id for c in selected]])),
     )
+
+
+def _searchable(chunk: Chunk) -> str:
+    return " ".join([*chunk.heading_path, chunk.text]).casefold()
+
+
+def passages_for(
+    manifest: CorpusManifest, request: str, *, objective: str = "", limit: int
+) -> list[LessonExcerpt]:
+    """What a quiz, a report or a drawing asked for in a course should start from.
+
+    The words of the request count most; the objective decides when a request
+    such as "give me five questions" names no subject.
+    """
+    scores = _Ranking(manifest.chunks, [], request, objective).scores
+    paths = {doc.source_id: doc.path for doc in manifest.documents}
+    chosen: list[LessonExcerpt] = []
+    for chunk in sorted(manifest.chunks, key=lambda c: -scores[c.chunk_id]):
+        limit -= len(chunk.text)
+        if limit < 0 or scores[chunk.chunk_id] <= 0:
+            break
+        chosen.append(_excerpt(paths, chunk, scores[chunk.chunk_id]))
+    return chosen
 
 
 def expand_lesson_brief(
@@ -208,7 +280,7 @@ def expand_lesson_brief(
     brief: LessonBrief,
     *,
     max_extra: int = 3,
-    max_chars: int = 3800,
+    max_chars: int = MAX_BRIEF_CHARS + 1_500,
     coverage_target: str = "full",
 ) -> LessonBrief:
     """One controlled expansion when the first brief is partial.
@@ -219,71 +291,45 @@ def expand_lesson_brief(
     """
     if brief.coverage == "none" or brief.coverage == coverage_target:
         return brief
-    selected = list(brief.excerpts)
-    selected_chapters = {
-        chunk.chapter_id
+    chosen = {item.chunk_id for item in brief.excerpts}
+    chapters = {chunk.chapter_id for chunk in manifest.chunks if chunk.chunk_id in chosen}
+    sources = {item.source_id for item in brief.excerpts}
+    used = sum(len(item.text) for item in brief.excerpts)
+
+    def hits(chunk: Chunk) -> int:
+        text = _searchable(chunk)
+        return sum(_mentions(subject, text) for subject in brief.missing)
+
+    def rank(row: tuple[int, Chunk]) -> tuple[int, int, int]:
+        found, chunk = row
+        syllabus = bool(chunk.heading_path) and "考纲" in chunk.heading_path[0]
+        near = (chunk.chapter_id in chapters) * 4 + syllabus * 3 + (chunk.source_id in sources)
+        return (found, near, -chunk.order)
+
+    candidates = [
+        (found, chunk)
         for chunk in manifest.chunks
-        if chunk.chunk_id in {item.chunk_id for item in selected}
-    }
-    selected_sources = {item.source_id for item in selected}
-    missing = list(brief.missing)
-    used = sum(len(item.text) for item in selected)
-    seen = {item.chunk_id for item in selected}
+        if chunk.chunk_id not in chosen and (found := hits(chunk))
+    ]
+    paths = {doc.source_id: doc.path for doc in manifest.documents}
     additions: list[LessonExcerpt] = []
-
-    def rank(chunk: Chunk) -> tuple[int, int, float]:
-        hits = sum(1 for term in missing if term in chunk.text)
-        same_chapter = 1 if chunk.chapter_id in selected_chapters else 0
-        syllabus = 1 if chunk.heading_path and "考纲" in chunk.heading_path[0] else 0
-        same_source = 1 if chunk.source_id in selected_sources else 0
-        return (hits, same_chapter * 4 + syllabus * 3 + same_source, -chunk.order)
-
-    candidates = sorted(
-        (
-            chunk
-            for chunk in manifest.chunks
-            if chunk.chunk_id not in seen
-            and any(term in chunk.text for term in missing)
-        ),
-        key=rank,
-        reverse=True,
-    )
-    for chunk in candidates:
+    for found, chunk in sorted(candidates, key=rank, reverse=True):
         if len(additions) >= max_extra or used + len(chunk.text) > max_chars:
             break
-        additions.append(
-            LessonExcerpt(
-                chunk_id=chunk.chunk_id,
-                source_id=chunk.source_id,
-                path=next(
-                    (doc.path for doc in manifest.documents if doc.source_id == chunk.source_id),
-                    "",
-                ),
-                chapter=chunk.heading_path[-1] if chunk.heading_path else "",
-                heading_path=chunk.heading_path,
-                start_line=chunk.start_line,
-                end_line=chunk.end_line,
-                text=chunk.text,
-                score=float(sum(1 for term in missing if term in chunk.text)),
-            )
-        )
-        seen.add(chunk.chunk_id)
+        additions.append(_excerpt(paths, chunk, float(found)))
         used += len(chunk.text)
-
     if not additions:
         return brief
-    all_excerpts = [*selected, *additions]
-    text = "\n".join(item.text for item in all_excerpts)
-    still_missing = tuple(term for term in missing if term not in text)
-    coverage = "full" if not still_missing else "partial"
-    seed = "|".join([brief.objective_id, *[item.chunk_id for item in all_excerpts]])
+    excerpts = (*brief.excerpts, *additions)
+    text = "\n".join(" ".join([*item.heading_path, item.text]) for item in excerpts).casefold()
+    missing = tuple(subject for subject in brief.missing if not _mentions(subject, text))
     return LessonBrief(
         objective_id=brief.objective_id,
         objective_name=brief.objective_name,
-        coverage=coverage,
-        excerpts=tuple(all_excerpts),
-        missing=still_missing,
-        brief_hash=hashlib.sha256(seed.encode()).hexdigest()[:16],
+        coverage="partial" if missing else "full",
+        excerpts=excerpts,
+        missing=missing,
+        brief_hash=_digest("|".join([brief.objective_id, *[e.chunk_id for e in excerpts]])),
     )
 
 
@@ -305,15 +351,54 @@ def answer_is_worded(answer: str, excerpts: str) -> bool:
 
 def answer_supported_by_brief(answer: str, brief_text: str) -> bool:
     """A choice answer is grounded when a third of its terms are in the brief."""
-    terms = [term for term in _terms(answer) if len(term) >= 2]
+    terms = [term for term in tokens_of(answer) if len(term) >= 2]
     if not terms:
         return False
-    hits = sum(1 for term in terms if term in brief_text)
-    return hits >= max(1, len(terms) // 3)
+    folded = brief_text.casefold()
+    return sum(term in folded for term in terms) >= max(1, len(terms) // 3)
 
 
-def render_lesson_brief(brief: LessonBrief) -> str:
-    """Render the brief for the tutor prompt; this is the only material it sees."""
+_PLACES = {
+    "page": ("page {}", "第 {} 页"),
+    "slide": ("slide {}", "第 {} 张幻灯片"),
+    "sheet": ("sheet {}", "工作表 {}"),
+    "image": ("image {}", "第 {} 幅图"),
+    "lines": ("lines {}", "第 {} 行"),
+    "paragraphs": ("paragraphs {}", "第 {} 段"),
+    "section": ("{}", "{}"),
+}
+
+
+def place_label(place: Sequence[str], *, chinese: bool = False) -> str:
+    """A place in a document, in the learner's language."""
+    if len(place) < 2 or place[0] not in _PLACES:
+        return ""
+    value = place[1] if place[0] in {"sheet", "section"} else place[1].replace("-", "–")
+    label = _PLACES[place[0]][chinese].format(value)
+    if len(place) > 2:
+        label += (f" 第 {place[2]} 行" if chinese else f" rows {place[2]}").replace("-", "–")
+    return label
+
+
+def render_lesson_brief(
+    brief: LessonBrief,
+    *,
+    chosen_gaps: Iterable[str] = (),
+    unread_documents: Iterable[str] = (),
+    more_unread: int = 0,
+    searchable: bool = False,
+    complete: bool = True,
+) -> str:
+    """Render the brief for the tutor prompt.
+
+    ``chosen_gaps`` name what could not be searched in the materials of the
+    course, ``unread_documents`` are files the program did not open, and
+    ``searchable`` says that the course has a knowledge base. They matter only
+    while the excerpts leave something out.
+    """
+    gaps = [] if brief.coverage == "full" else list(chosen_gaps)
+    unread = [] if brief.coverage == "full" else list(unread_documents)
+    elsewhere = bool(gaps or unread) or (searchable and brief.coverage != "full")
     lines = [
         "[Lesson brief — the program selected this material for the current objective]",
         f"objective: {brief.objective_name or brief.objective_id}",
@@ -321,7 +406,9 @@ def render_lesson_brief(brief: LessonBrief) -> str:
     ]
     if brief.missing:
         lines.append("not found in these excerpts: " + "、".join(brief.missing))
-    if brief.coverage == "none":
+    if brief.coverage == "none" and elsewhere:
+        lines.append("The text the program can search says nothing about this objective.")
+    elif brief.coverage == "none":
         lines.append(
             "NO TEXTBOOK EVIDENCE was found for this objective. "
             "Every substantive point must be labelled model-supplemented; "
@@ -332,14 +419,35 @@ def render_lesson_brief(brief: LessonBrief) -> str:
             "This is partial textbook evidence. Anything outside these excerpts "
             "must be labelled model-supplemented."
         )
+    if searchable and brief.coverage != "full":
+        lines.append("This course has a knowledge base: search it with rag before you teach.")
+    if gaps:
+        lines.append(
+            "The program could not search all of these materials of the course. Look in them "
+            "with workspace_document_read before you say that they do not cover something.\n"
+            + "\n".join(f"- {gap}" for gap in gaps)
+        )
+    if unread:
+        lines.append(
+            "These workspace files were not opened. If one of them is the textbook or handout "
+            "for this objective, read the relevant pages with workspace_document_read before "
+            "you teach. A file name alone is not evidence.\n"
+            + "\n".join(f"- {path}" for path in unread)
+            + (f"\n- and {more_unread} more; see workspace_list" if more_unread > 0 else "")
+        )
+    if not complete and brief.coverage != "full":
+        lines.append(
+            "The workspace is too large to be searched to its end; "
+            "workspace_search finds files that are not named here."
+        )
     for index, excerpt in enumerate(brief.excerpts, start=1):
-        where = f"{excerpt.path}:{excerpt.start_line}-{excerpt.end_line}"
+        where = ", ".join(filter(None, [excerpt.path, place_label(excerpt.place)]))
         if excerpt.chapter:
             where += f" · {excerpt.chapter}"
         lines.append(f"\n[excerpt {index}] {where}\n{excerpt.text}")
     lines.append(
-        "\nUse only these excerpts as textbook evidence. "
-        "If a point is not covered, say it is model-supplemented; "
+        "\nTextbook evidence is what these excerpts say and what you read yourself this turn. "
+        "If a point is covered by neither, say it is model-supplemented; "
         "never invent citations, line numbers, or page numbers."
     )
     return "\n".join(lines)

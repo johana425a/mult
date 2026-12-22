@@ -23,6 +23,11 @@ const NAMED_AT_RUN_TIME = [
   ['runtime/pglite/package.json', '@electric-sql/pglite'],
 ];
 
+// Files the build makes in place of packages it leaves out (installer/unused_payload.py).
+const BUILT = [
+  ['runtime/render-service/preview-slide-client.js', 'runtime/render-service/src/preview-renderer.ts'],
+];
+
 const stage = resolve(process.argv[2]);
 const builtin = new Set(builtinModules);
 const IMPORT = /(?:\brequire\(\s*|\bimport\(\s*|\b(?:import|export)\s+(?!type\b)[^'"`;()]*?\bfrom\s*|\bimport\s*)(["'])([^"'\s$`]+)\1/g;
@@ -58,6 +63,7 @@ function visit(file) {
 
 for (const entry of ENTRIES) visit(join(stage, entry));
 for (const [from, name] of NAMED_AT_RUN_TIME) if (!findPackage(join(stage, from), name)) missing.push([join(stage, from), name]);
+for (const [name, owner] of BUILT) if (!existsSync(join(stage, name))) missing.push([join(stage, owner), name]);
 if (missing.length) {
   for (const [file, name] of missing) console.error(`Missing: ${name}, needed by ${relative(stage, file)}`);
   process.exit(1);

@@ -16,6 +16,7 @@ pipeline's per-step message reset.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from deeptutor.capabilities.solve.session import get_session
@@ -54,24 +55,41 @@ def _no_session_result() -> ToolResult:
     )
 
 
+#: "1. ", "S1: ", "步骤一：": the ids are ours, so a number in the goal is noise.
+_STEP_LABEL_RE = re.compile(
+    r"^\s*(?:[-*•]\s+|(?:S|step|第|步骤)?\s*(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*步?\s*"
+    r"(?:\.(?!\d)|[:：、)）])\s*)",
+    re.IGNORECASE,
+)
+
+
 def _parse_steps(raw_steps: Any) -> list[tuple[str, str]]:
-    """Validate the model-authored step list into ``(id, goal)`` pairs.
+    """Read the model-authored step list into ``(id, goal)`` pairs.
 
     Ids are server-generated (``S1``, ``S2``, …) so the model never controls
-    storage keys; steps without a goal are dropped.
+    storage keys; steps without a goal are dropped. Models also write the list
+    as text or as an object, and name the goal in their own way. A plan refused
+    for that left the learner without the solution.
     """
+    if isinstance(raw_steps, str):
+        try:
+            raw_steps = json.loads(raw_steps)
+        except ValueError:
+            raw_steps = raw_steps.splitlines()
+    if isinstance(raw_steps, dict):
+        inner = raw_steps.get("steps")
+        raw_steps = inner if inner else list(raw_steps.values())
     if not isinstance(raw_steps, list):
-        return []
-    steps: list[tuple[str, str]] = []
-    for i, raw in enumerate(raw_steps):
+        raw_steps = [raw_steps]
+    goals = []
+    for raw in raw_steps:
         if isinstance(raw, dict):
-            goal = str(raw.get("goal") or "").strip()
-        else:
-            goal = str(raw or "").strip()
-        if not goal:
-            continue
-        steps.append((f"S{len(steps) + 1}", goal))
-    return steps
+            named = (raw.get(key) for key in ("goal", "title", "step", "task", "name", "description"))
+            raw = next((value for value in named if isinstance(value, str) and value.strip()), "")
+        goal = _STEP_LABEL_RE.sub("", str(raw or ""), count=1).strip()
+        if goal:
+            goals.append(goal)
+    return [(f"S{number}", goal) for number, goal in enumerate(goals, start=1)]
 
 
 class SolvePlanTool(BaseTool):
@@ -92,6 +110,7 @@ class SolvePlanTool(BaseTool):
                     name="analysis",
                     type="string",
                     description="One or two sentences: what the problem asks and your approach.",
+                    required=False,
                 ),
                 ToolParameter(
                     name="steps",
@@ -153,12 +172,14 @@ class SolveFinishStepTool(BaseTool):
                 ToolParameter(
                     name="step_id",
                     type="string",
-                    description="The step id from solve_plan (e.g. 'S1').",
+                    description="The step id from solve_plan (e.g. 'S1'); omit for the current step.",
+                    required=False,
                 ),
                 ToolParameter(
                     name="summary",
                     type="string",
                     description="Short summary of the step's result, kept as its record.",
+                    required=False,
                 ),
             ],
         )
@@ -184,7 +205,7 @@ class SolveFinishStepTool(BaseTool):
         nxt = session.next_step()
         payload = {
             "status": "step_done",
-            "completed": step_id,
+            "completed": step.id,
             "next": nxt.to_dict() if nxt else None,
             "all_done": session.all_done(),
             "instruction": (
@@ -194,8 +215,11 @@ class SolveFinishStepTool(BaseTool):
             ),
         }
         # The checkpoint summary persists this step's outcome while the loop
-        # folds its intermediate tool messages away (see AgentLoop).
+        # folds its intermediate tool messages away (see AgentLoop). The plan
+        # and the note of what comes next are among those messages.
         checkpoint = f"[{step.id}] {step.goal} — done. {summary}".strip()
+        left = [f"[{row.id}] {row.goal}" for row in session.steps if not row.done]
+        checkpoint += f"\nStill to do: {'; '.join(left)}" if left else "\nAll steps are done."
         return _json_result(
             payload,
             meta_key="solve_finish_step",
@@ -220,6 +244,7 @@ class SolveReplanTool(BaseTool):
                     name="reason",
                     type="string",
                     description="Why the current plan failed and what changes.",
+                    required=False,
                 ),
                 ToolParameter(
                     name="steps",

@@ -8,6 +8,7 @@ import { Code2, Copy, Check, ExternalLink, Maximize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
 import { prepareIframeHtml } from "@/lib/iframe-html";
+import { InlineAlert } from "@/shared/ui/InlineAlert";
 import {
   isManimResult,
   type VisualizeCanvasResult,
@@ -120,6 +121,8 @@ function HtmlRenderer({ html }: { html: string }) {
   const { t } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(560);
+  // The page for which a library could not be downloaded.
+  const [incomplete, setIncomplete] = useState<string | null>(null);
 
   const prepared = useMemo(() => prepareIframeHtml(html || ""), [html]);
 
@@ -128,6 +131,11 @@ function HtmlRenderer({ html }: { html: string }) {
     if (!iframe) return;
     iframe.srcdoc = prepared;
   }, [prepared]);
+
+  const loadAgain = () => {
+    setIncomplete(null);
+    if (iframeRef.current) iframeRef.current.srcdoc = prepared;
+  };
 
   // Listen for the iframe bridge: a sendPrompt() call (mirror into the composer
   // via the shared window event) or a height report (grow to fit, no clipping).
@@ -147,11 +155,13 @@ function HtmlRenderer({ html }: { html: string }) {
         Number.isFinite(data.height)
       ) {
         setHeight(Math.min(2400, Math.max(240, Math.ceil(data.height) + 8)));
+      } else if (data.type === "dt:visualize-missing") {
+        setIncomplete(prepared);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [prepared]);
 
   const handleOpenInNewTab = () => {
     try {
@@ -189,6 +199,19 @@ function HtmlRenderer({ html }: { html: string }) {
         className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)]"
         style={{ minHeight: 320, height }}
       />
+      {incomplete === prepared && (
+        <InlineAlert
+          tone="warning"
+          className="mt-2"
+          action={
+            <button type="button" onClick={loadAgain} className="text-xs font-medium underline underline-offset-2">
+              {t("Try again")}
+            </button>
+          }
+        >
+          {t("A component of this figure could not be downloaded, so it may be empty or incomplete. Check the network connection and try again.")}
+        </InlineAlert>
+      )}
     </div>
   );
 }

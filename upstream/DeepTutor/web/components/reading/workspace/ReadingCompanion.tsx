@@ -21,6 +21,7 @@
  */
 
 import dynamic from "next/dynamic";
+import { displaySessionTitle } from "@/lib/session-title";
 import {
   BookmarkPlus,
   Download,
@@ -184,6 +185,7 @@ export function ReadingCompanion({
     shouldAutoScrollRef,
     handleScroll: handleMessagesScroll,
   } = useChatAutoScroll({
+    conversation: state.sessionId,
     hasMessages: state.messages.length > 0,
     isStreaming: state.isStreaming,
     composerHeight,
@@ -269,7 +271,7 @@ export function ReadingCompanion({
       () =>
         buildConversationNotebookSave(state.messages, {
           source: "immersive_reading",
-          fallbackTitle: material?.title || "Reading conversation",
+          fallbackTitle: material?.title || t("Reading conversation"),
           activeCapability: state.activeCapability,
           language: state.language,
           sessionId: state.sessionId,
@@ -280,6 +282,7 @@ export function ReadingCompanion({
         state.language,
         state.messages,
         state.sessionId,
+        t,
       ],
     );
 
@@ -292,9 +295,7 @@ export function ReadingCompanion({
     if (!state.messages.length) return;
     downloadChatMarkdown(state.messages, {
       title:
-        activeConversation?.title ||
-        material?.title ||
-        t("Reading conversation"),
+        displaySessionTitle(activeConversation?.title, material?.title || t("Reading conversation")),
     });
   }, [activeConversation?.title, material?.title, state.messages, t]);
 

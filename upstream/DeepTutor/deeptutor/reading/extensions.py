@@ -23,6 +23,7 @@ ENTRY_POINT_GROUP = "deeptutor.reading_extensions"
 PROTOCOL_VERSION: Literal["1"] = "1"
 RESULT_TYPES = frozenset({"card", "quiz", "feedback", "browser_speech"})
 _ID_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
+MAX_VISIBLE_TEXT_CHARS = 60_000
 
 
 class ReadingAction(BaseModel):
@@ -47,7 +48,7 @@ class ReadingContext(BaseModel):
     source_anchor: str = Field(default="", max_length=4096)
     locale: str = Field(default="en", max_length=32)
     selection: str = Field(default="", max_length=10_000)
-    visible_text: str = Field(max_length=60_000)
+    visible_text: str = Field(max_length=MAX_VISIBLE_TEXT_CHARS)
 
 
 class ReadingExtensionResult(BaseModel):
@@ -195,6 +196,7 @@ def get_reading_extension_registry(*, refresh: bool = False) -> ReadingExtension
 
 __all__ = [
     "ENTRY_POINT_GROUP",
+    "MAX_VISIBLE_TEXT_CHARS",
     "PROTOCOL_VERSION",
     "RESULT_TYPES",
     "ReadingAction",

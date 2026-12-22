@@ -2489,6 +2489,48 @@ class SQLiteSessionStore:
                 return self._serialize_message(row), row["previous_turn"]
         return await self._run(read)
 
+    async def continued_answer(self, session_id: str, answer_id: int) -> dict[str, Any] | None:
+        """The request behind an answer that carries on another answer.
+
+        DeepSteam: a confirmed research outline starts the report without a
+        message of the learner, so the report stands under the outline and not
+        under a question. ``None`` for every other answer.
+        """
+        def read():
+            with self._connect() as conn:
+                row = conn.execute(
+                    """SELECT p.id AS parent_id, t.id AS turn_id, e.metadata_json AS receipt
+                       FROM messages a JOIN messages p ON p.id=a.parent_message_id
+                       LEFT JOIN turns t ON t.assistant_message_id=a.id AND t.session_id=a.session_id
+                       LEFT JOIN turn_events e ON e.turn_id=t.id AND e.seq=1 AND e.type='session'
+                       WHERE a.session_id=? AND a.id=? AND a.role='assistant'
+                         AND p.session_id=a.session_id AND p.role='assistant'
+                         AND NOT EXISTS (SELECT 1 FROM messages c
+                                         WHERE c.session_id=a.session_id AND c.parent_message_id=a.id)""",
+                    (session_id, answer_id),
+                ).fetchone()
+                request = _json_loads(row["receipt"], {}).get("continuation") if row else None
+                if not isinstance(request, dict):
+                    return None
+                question = conn.execute(
+                    """WITH RECURSIVE path(id, depth) AS (
+                           SELECT ?, 0 UNION ALL
+                           SELECT m.parent_message_id, p.depth + 1 FROM path p JOIN messages m ON m.id=p.id
+                           WHERE m.session_id=? AND m.role='assistant' AND p.depth < 9999
+                       ) SELECT m.* FROM path p JOIN messages m ON m.id=p.id
+                         WHERE m.session_id=? AND m.role='user' LIMIT 1""",
+                    (row["parent_id"], session_id, session_id),
+                ).fetchone()
+                if question is None:
+                    return None
+                return {
+                    "question": self._serialize_message(question),
+                    "parent_id": row["parent_id"],
+                    "turn_id": row["turn_id"],
+                    "request": request,
+                }
+        return await self._run(read)
+
     async def set_aside_answer(
         self, session_id: str, question_id: int, answer_id: int, turn_id: str
     ) -> bool:
@@ -2963,13 +3005,14 @@ class SQLiteSessionStore:
             with self._connect() as conn:
                 if regenerate_from is not None:
                     row = conn.execute(
-                        "SELECT parent_message_id FROM messages WHERE session_id=? AND id=? AND role='user'",
+                        "SELECT parent_message_id, role FROM messages WHERE session_id=? AND id=?",
                         (session_id, regenerate_from),
                     ).fetchone()
                     if row is None:
                         raise ValueError("The original question is no longer available.")
-                    # The stored question is being sent again as the current input.
-                    leaf = row[0] or 0
+                    # The stored question is being sent again as the current
+                    # input. A continued answer keeps its history as it was.
+                    leaf = (row[0] or 0) if row["role"] == "user" else regenerate_from
                 elif pinned:
                     leaf = parent or 0
                 else:

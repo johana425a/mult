@@ -2,6 +2,7 @@
 
 import { FeaturePage, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -9,6 +10,14 @@ import {
   type LearningRecords,
 } from "@/lib/learning-records-api";
 import { listReadingLibraryMaterials } from "@/lib/reading-workspace-api";
+import { MASTERY_HOME } from "@/lib/learning-routes";
+
+const RESULT_NAMES: Record<string, string> = {
+  card: "Reading card",
+  quiz: "Quiz",
+  feedback: "Answer feedback",
+  browser_speech: "Read aloud",
+};
 
 function percent(value: number): number {
   return Math.round(value * 100);
@@ -39,7 +48,16 @@ export default function LearningProgressPage() {
 
   return (
     <FeaturePage>
-      <PageHeader title={t("Learning progress")} description={t("Review your own reading and learning activity.")} />
+      <PageHeader
+        title={t("Reading progress")}
+        description={t("How far you have read each material.")}
+      />
+      {/* This page knows readings only; without the way there, its small
+          numbers read as if the learner's courses had not been counted. */}
+      <p className="mt-3 text-sm text-[var(--muted-foreground)]">
+        {t("What you have mastered in your courses is shown in Personalized learning.")}{" "}
+        <Link href={MASTERY_HOME} className="underline underline-offset-4">{t("Open Personalized learning")}</Link>
+      </p>
       {error ? (
         <p className="mt-8 text-sm text-red-600">{t("Unable to load learning progress")}</p>
       ) : records === null ? (
@@ -53,10 +71,12 @@ export default function LearningProgressPage() {
               <span className="block text-xs text-[var(--muted-foreground)]">{t("Materials")}</span>
               <strong className="mt-1 block text-xl">{progress.length}</strong>
             </div>
-            <div className="rounded-md border border-[var(--border)] p-4">
-              <span className="block text-xs text-[var(--muted-foreground)]">{t("Recent learning actions")}</span>
-              <strong className="mt-1 block text-xl">{activities.length}</strong>
-            </div>
+            {activities.length > 0 && (
+              <div className="rounded-md border border-[var(--border)] p-4">
+                <span className="block text-xs text-[var(--muted-foreground)]">{t("Exercises while reading")}</span>
+                <strong className="mt-1 block text-xl">{activities.length}</strong>
+              </div>
+            )}
           </div>
           <section className="mt-6">
             <h2 className="text-sm font-semibold">{t("Reading progress")}</h2>
@@ -90,23 +110,21 @@ export default function LearningProgressPage() {
               </ul>
             )}
           </section>
-          <section className="mt-6">
-            <h2 className="text-sm font-semibold">{t("Recent learning actions")}</h2>
-            {activities.length === 0 ? (
-              <p className="mt-3 text-sm text-[var(--muted-foreground)]">{t("No learning actions yet")}</p>
-            ) : (
+          {activities.length > 0 && (
+            <section className="mt-6">
+              <h2 className="text-sm font-semibold">{t("Exercises while reading")}</h2>
               <ul className="mt-3 grid gap-3">
                 {activities.map((record) => (
                   <li key={record.activity_id} className="rounded-md border border-[var(--border)] p-4">
                     <span className="font-medium">{materialTitles[record.material_id] || record.material_id}</span>
                     <span className="mt-1 block text-xs text-[var(--muted-foreground)]">
-                      {record.action} · {record.extension_id} · {t("Locator")} {record.locator}
+                      {t(RESULT_NAMES[record.result_type] ?? "Reading card")} · {new Date(record.created_at * 1000).toLocaleString()}
                     </span>
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
+            </section>
+          )}
         </>
       )}
     </FeaturePage>

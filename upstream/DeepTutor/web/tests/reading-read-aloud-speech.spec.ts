@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { useReadAloudSpeech } from "@/components/reading/use-read-aloud-speech";
+import { speechPieces, useReadAloudSpeech } from "@/components/reading/use-read-aloud-speech";
 import { readReadingAloudAudio } from "@/lib/reading-api";
 
 vi.mock("@/lib/reading-api", () => ({
@@ -192,4 +192,14 @@ it("does not start a late server response after unmount", async () => {
   await act(async () => { resolve({ size: 5 } as Blob); await pending; });
   expect(createObjectURL).not.toHaveBeenCalled();
   expect(audioInstances).toHaveLength(0);
+});
+
+it("hands a long page to the voice in pieces that lose nothing", () => {
+  const page = "第一句话。Second sentence here! 第三句？\n".repeat(120) + "尾";
+  const pieces = speechPieces(page);
+  expect(pieces.length).toBeGreaterThan(1);
+  expect(Math.max(...pieces.map((piece) => piece.length))).toBeLessThanOrEqual(900);
+  expect(pieces.join("").replace(/\s/g, "")).toBe(page.replace(/\s/g, ""));
+  expect(speechPieces("无标点".repeat(1000)).join("")).toBe("无标点".repeat(1000));
+  expect(speechPieces("  \n ")).toEqual([]);
 });

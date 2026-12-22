@@ -52,10 +52,13 @@ from deeptutor.learning.mastery_policy import (  # noqa: E402
     resolve_mastery_policy,
     tools_for_actions,
 )
+from deeptutor.learning.models import KnowledgePoint, LearningModule  # noqa: E402
+from deeptutor.learning.policy import due_reviews  # noqa: E402
 from deeptutor.learning.requests import (  # noqa: E402
     answers_micro_drill,
     asks_for_another_question,
     asks_for_explanation,
+    asks_for_lessons_first,
     asks_for_micro_drill,
     asks_for_more_questions,
     asks_for_practice,
@@ -65,8 +68,13 @@ from deeptutor.learning.requests import (  # noqa: E402
     asks_to_stop,
     just_goes_on,
     just_leaves,
+    just_passes,
+    just_skips,
     just_stops,
 )
+from deeptutor.learning.scheduler import SpacedRepetitionScheduler  # noqa: E402
+from deeptutor.learning.service import LearningService  # noqa: E402
+from deeptutor.learning.storage import LearningStore  # noqa: E402
 
 from deeptutor.learning.today import _path_items  # noqa: E402
 from deeptutor.services.mastery_hints import _load_position  # noqa: E402
@@ -121,7 +129,7 @@ class TurnCase(MasteryCase):
         self.assertTrue(policy.allows_tool(tool.name), policy.refusal(tool.name))
         return await tool.execute(**self.loop.augment_kwargs(tool.name, arguments, context))
 
-    async def pose(self, context, kp_id):
+    async def pose(self, context, kp_id, **arguments):
         self.asked += 1
         return await self.call(
             context,
@@ -135,6 +143,7 @@ class TurnCase(MasteryCase):
                 {"label": "C", "body": "磷脂无法侧向扩散"},
             ],
             expected_answer="A",
+            **arguments,
         )
 
     def due(self, *kp_ids, last_review_at):
@@ -303,15 +312,243 @@ class ModulesInOrder(TurnCase):
             self.change(control_state=stored)
             self.assertEqual(self.policy().state_id, "study_quiz", stored)
 
-    async def test_a_miss_in_the_diagnostic_owes_no_drill(self):
-        self.build(CONCEPT, MEMORY)
-        self.change(diagnostic_state="running", diagnostic_total=0)
-        for _ in range(3):
-            await self.quiz()
-            await self.grade(self.pick(False))
+
+class OpeningDiagnosis(TurnCase):
+    """A few questions on different objectives, and then the lessons in order."""
+
+    def course(self, *modules):
+        """A new path with these objective types, named m1k1, m1k2, m2k1 and so on."""
+        self.service = LearningService(LearningStore())
+        self.service.replace_modules_for_path(
+            PATH,
+            [
+                LearningModule(
+                    id=f"m{number}",
+                    name=f"第{number}章",
+                    order=number,
+                    knowledge_points=[
+                        KnowledgePoint(
+                            id=f"m{number}k{index}", name=f"点{number}.{index}", type=kind,
+                            module_id=f"m{number}",
+                        )
+                        for index, kind in enumerate(types, start=1)
+                    ],
+                )
+                for number, types in enumerate(modules, start=1)
+            ],
+            identity_mode="explicit",
+        )
+        self.assertEqual(self.progress.diagnostic_state, "running")
+
+    async def ask(self, message="继续", **arguments):
+        """Pose the question of the current step, and say what it is about."""
+        context = await self.turn(message)
+        step = next_step(self.progress).knowledge_point_id
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, step)
+        self.assertIn(step, next_action(context.metadata["mastery_policy"]))
+        self.assertIsNotNone(self.loop.finish_instruction(context, "好的。"), "a card is owed")
+        result = await self.pose(context, step, **arguments)
+        self.assertTrue(result.success, result.content)
+        return step
+
+    async def diagnose(self, *answers):
+        """Answer the diagnosis, and say which objectives it asked about."""
+        asked = []
+        for right in answers:
+            self.assertEqual(self.policy().state_id, "diagnostic")
+            asked.append(await self.ask())
+            self.assertTrue((await self.grade(self.pick(right))).success)
+        return asked
+
+    async def test_it_asks_one_module_after_another(self):
+        self.course([MEMORY, MEMORY], [CONCEPT, MEMORY], [MEMORY], [MEMORY])
+        self.assertEqual(await self.diagnose(True, False, True), ["m1k1", "m2k1", "m3k1"])
+        progress = self.progress
+        self.assertEqual(
+            (progress.diagnostic_state, progress.diagnostic_correct, progress.diagnostic_total),
+            ("done", 2, 3),
+        )
+        # A miss two modules ahead is neither the next lesson nor a correction owed.
+        self.assertEqual((self.policy().state_id, self.policy().objective_id), ("study_quiz", "m1k1"))
+        self.assertEqual((progress.focus_objective_id, progress.micro_drill_queue), ("", []))
+
+    async def test_few_modules_are_asked_about_twice_but_no_objective_is(self):
+        self.course([MEMORY, CONCEPT, MEMORY], [MEMORY])
+        self.assertEqual(await self.diagnose(True, True, True), ["m1k1", "m2k1", "m1k2"])
+        self.assertEqual(self.policy().objective_id, "m1k1", "in order, whatever was right last")
+
+    async def test_a_short_course_has_a_short_diagnosis(self):
+        for modules, asked in ((([MEMORY],), ["m1k1"]), (([MEMORY], [CONCEPT]), ["m1k1", "m2k1"])):
+            with self.subTest(asked):
+                LearningStore().delete(PATH)
+                self.course(*modules)
+                answers = [False] * len(asked)
+                self.assertEqual(await self.diagnose(*answers), asked)
+                self.assertEqual(self.progress.diagnostic_state, "done")
+                self.assertEqual(
+                    (self.policy().state_id, self.policy().objective_id), ("study_quiz", "m1k1")
+                )
+
+    async def test_what_was_right_counts_and_what_was_missed_is_taught(self):
+        self.course([MEMORY, MEMORY], [MEMORY])
+        self.assertEqual(await self.diagnose(True, True, False), ["m1k1", "m2k1", "m1k2"])
+        for _ in range(2):
+            self.assertFalse(self.policy().blockers)
+            self.assertEqual(await self.ask(), "m1k1")
+            await self.grade(self.pick(True))
+        self.assertTrue(self.mastered("m1k1"), "the diagnosis gave the first of the three")
+
+        self.assertIn("teaching_text", next_action(self.policy()))
+        context = await self.turn()
+        refused = await self.pose(context, "m1k2")
+        self.assertFalse(refused.success)
+        self.assertIn("teaching_text", refused.content)
+        card = (await self.pose(context, "m1k2", teaching_text="先看讲解。")).metadata
+        self.assertFalse(card["mastery_question"]["teaching_after"])
+        await self.grade(self.pick(True))
+        self.assertFalse(self.policy().blockers, "taught once")
+
+    async def test_nothing_is_due_for_review_before_it_was_taught(self):
+        self.course([MEMORY], [MEMORY], [MEMORY])
+        await self.diagnose(True, False, True)
+        reviews, learn = _path_items(self.progress, time.time() + 40 * 86400)
+        self.assertEqual((reviews, learn["objective_id"]), ([], "m1k1"))
+        self.service.repair_question(
+            PATH,
+            self.progress.quiz_attempts[-1].question_id,
+            action="void",
+            reason="题目有误",
+            scheduler=SpacedRepetitionScheduler(),
+        )
+        self.assertEqual(self.progress.repetition_states, {})
+
+    async def test_a_lesson_does_not_give_the_answer_away(self):
+        self.course([MEMORY], [MEMORY])
+        context = await self.turn()
+        card = (await self.pose(context, "m1k1", teaching_text="先看讲解。")).metadata
+        self.assertTrue(card["mastery_question"]["teaching_after"])
+        self.assertEqual(self.progress.pending_question.hints_used, 0)
+
+    async def test_a_skipped_question_is_one_of_them(self):
+        self.course([MEMORY] * 5)
+        await self.ask()
+        self.service.abandon_active_question(PATH)
+        self.assertEqual(await self.ask(), "m1k2")
+        # Another question instead of this one is still the same question.
+        self.assertEqual(await self.ask("换一道题"), "m1k2")
+        for message in ("不知道", "这个没学过"):
+            context = await self.turn(message)
+            self.assertIsNone(self.progress.pending_question, message)
+            if message == "不知道":
+                self.assertEqual(context.metadata["mastery_policy"].objective_id, "m1k3")
+                await self.ask()
         self.assertEqual(self.progress.diagnostic_state, "done")
-        self.assertEqual(self.progress.micro_drill_queue, [])
-        self.assertIn(self.policy().state_id, {"study_explain", "study_quiz"})
+        self.assertEqual(self.policy().objective_id, "m1k1")
+        self.assertEqual(self.progress.quiz_attempts, [], "nothing was graded")
+        self.assertIn("teaching_text", next_action(self.policy()), "not known, so taught first")
+
+    async def test_the_lessons_can_begin_at_once(self):
+        for message, open_first in (
+            ("从直觉和一个具体例子讲起", False),
+            ("Teach me from intuition and one concrete example", False),
+            ("别考我了，直接讲吧", True),
+            ("我是零基础，先教我", True),
+        ):
+            with self.subTest(message):
+                LearningStore().delete(PATH)
+                self.course([MEMORY], [MEMORY])
+                if open_first:
+                    await self.ask()
+                context = await self.turn(message)
+                policy = context.metadata["mastery_policy"]
+                self.assertEqual((policy.state_id, policy.objective_id), ("study_quiz", "m1k1"))
+                refused = await self.pose(context, "m1k1")
+                self.assertIn("teaching_text", refused.content)
+
+    async def test_today_names_the_lesson_that_its_button_starts(self):
+        self.course([MEMORY], [MEMORY])
+        await self.diagnose(True)
+        await self.ask()
+        learn = _path_items(self.progress, time.time())[1]
+        self.assertEqual(learn["objective_id"], "m1k1")
+        # What the button does: it clears the open card, then sends this.
+        self.service.abandon_active_question(PATH)
+        context = await self.turn("请教我「点1.1」。先讲解核心原理，然后出一道选择题检查我是否理解。")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "m1k1")
+
+    async def test_what_the_course_page_sends_begins_the_diagnosis(self):
+        self.course([MEMORY], [MEMORY])
+        for message in (
+            "先出一道选择题，不要先讲解；答完再根据结果决定讲什么。",
+            "直接给我一道有难度的选择题，不要先讲解。",
+            "Ask me one multiple-choice question first, without teaching. Then decide from my answer what to teach.",
+            "Give me a hard multiple-choice question right away, without teaching first.",
+        ):
+            context = await self.turn(message)
+            self.assertEqual(context.metadata["mastery_policy"].state_id, "diagnostic", message)
+            self.assertFalse(
+                self.loop.augment_kwargs("mastery_quiz", {}, context)["_mastery_wants_teaching"]
+            )
+
+    async def test_a_question_about_the_question_keeps_it(self):
+        self.course([MEMORY], [MEMORY])
+        await self.ask()
+        for message in ("解释一下甾环是什么", "A，不过我没学过", "选b吧，不知道对不对", "够了，今天先到这里"):
+            await self.turn(message)
+            self.assertIsNotNone(self.progress.pending_question, message)
+            self.assertEqual(self.progress.diagnostic_state, "running")
+
+    async def test_who_wants_lessons_first_gets_no_diagnosis(self):
+        self.course([MEMORY, CONCEPT], [MEMORY])
+        context = await self.turn("我每天有一小时")
+        self.assertEqual(context.metadata["mastery_policy"].state_id, "diagnostic")
+        result = await self.call(context, T.MasteryProfileTool(), teaching_strategy="teach_first")
+        payload = json.loads(result.content)
+        self.assertEqual(payload["next"]["action"], "teach")
+        self.assertIn("teaching_text", payload["do_next"])
+        self.assertEqual(self.policy().state_id, "study_quiz")
+        result = await self.pose(context, "m1k1", teaching_text="先看讲解。")
+        self.assertTrue(result.success, result.content)
+        await self.grade(self.pick(False))
+        self.assertEqual(self.policy().state_id, "wrong_reteach", "a mistake in a lesson is corrected")
+
+    async def test_known_and_postponed_objectives_are_left_out(self):
+        self.course([MEMORY, MEMORY], [MEMORY], [MEMORY])
+        self.service.set_learner_mastery_override(PATH, "m1k1", mastered=True)
+        self.service.defer_objective(PATH, "m2k1")
+        self.assertEqual(await self.diagnose(True, True), ["m1k2", "m3k1"])
+        self.assertEqual(self.progress.diagnostic_state, "done")
+
+    async def test_the_mode_does_not_change_what_an_answer_means(self):
+        self.course([CONCEPT, MEMORY], [MEMORY], [MEMORY])
+        self.service.set_learner_mastery_override(PATH, "m1k2", mastered=True)
+        await self.ask()
+        await self.grade(self.pick(True), _mastery_session_mode="review")
+        self.assertEqual((self.policy().state_id, self.policy().objective_id), ("diagnostic", "m2k1"))
+        # Reviewing something they marked as known is no part of it.
+        context = await self.turn(mode="review")
+        await self.pose(context, "m1k2")
+        await self.grade(self.pick(False), _mastery_session_mode="review")
+        self.assertEqual(self.policy().state_id, "wrong_reteach", "corrected before the next question")
+        self.assertEqual(self.progress.diagnostic_total, 1)
+
+    async def test_a_path_that_was_asked_about_one_objective_goes_on_to_others(self):
+        self.course([MEMORY], [MEMORY], [MEMORY])
+        await self.diagnose(True)
+        self.change(diagnostic_asked=[])  # as an earlier version left it
+        self.assertEqual(await self.diagnose(True, True), ["m2k1", "m3k1"])
+
+    async def test_a_reset_path_starts_over(self):
+        self.course([MEMORY], [CONCEPT])
+        await self.diagnose(False, True)
+        await self.ask(teaching_text="先看讲解。")
+        await self.grade(self.pick(False))
+        self.assertEqual(self.policy().state_id, "wrong_reteach")
+        progress = self.service.reset_path(PATH)
+        self.assertEqual((build_state(progress).state_id, build_state(progress).objective_id),
+                         ("diagnostic", "m1k1"))
+        self.assertEqual(await self.diagnose(True, True), ["m1k1", "m2k1"])
+        self.assertFalse(self.progress.chapter_test_passed)
 
 
 class ReviewSittings(TurnCase):
@@ -326,11 +563,11 @@ class ReviewSittings(TurnCase):
         self.due("k1", last_review_at=time.time() - 3 * 86400)
         state = build_state(self.progress, mode="review")
         self.assertEqual((state.objective_id, state.summary["due_count"]), ("k1", 1))
-        self.assertNotIn("No review is due", next_action(state))
+        self.assertNotIn("No other review is due", next_action(state))
         await self.answer(kp_id="k1", mode="review")
         state = build_state(self.progress, mode="review")
         self.assertEqual((state.objective_id, state.summary["due_count"]), ("k0", 0))
-        self.assertIn("No review is due", next_action(self.policy("review")))
+        self.assertIn("No other review is due", next_action(self.policy("review")))
 
     async def test_an_answer_in_the_same_session_does_not_leave_it_due(self):
         # Practised minutes before it fell due: the scheduler keeps the date.
@@ -344,6 +581,52 @@ class ReviewSittings(TurnCase):
         self.due("k0", last_review_at=time.time() - 3 * 86400)
         self.assertEqual(self.policy().objective_id, "k0", "it comes back once it counts")
 
+    async def test_a_skipped_review_lets_the_lessons_go_on(self):
+        self.due("k0", "k1", last_review_at=time.time() - 3 * 86400)
+        self.service.open_next_module(PATH)
+        context = await self.turn()
+        first = context.metadata["mastery_policy"].objective_id
+        await self.pose(context, first)
+        context = await self.turn("换一道题")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, first, "not a skip")
+        await self.pose(context, first)
+        context = await self.turn("跳过这道题")
+        second = context.metadata["mastery_policy"].objective_id
+        self.assertEqual({first, second}, {"k0", "k1"}, "the other one that is due")
+        self.assertIsNone(self.progress.pending_question, "in words as with the button")
+        await self.pose(context, second)
+        self.service.abandon_active_question(PATH)
+        context = await self.turn()
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+        self.assertTrue((await self.pose(context, "later")).success)
+        # What is being learned stays the next one, however often it is skipped.
+        self.service.abandon_active_question(PATH)
+        self.assertEqual(self.policy().objective_id, "later")
+
+        self.assertEqual(len(due_reviews(self.progress)), 2, "both are still due")
+        self.service.set_review_focus(PATH, first)
+        self.assertEqual(self.policy("review").objective_id, first, "the learner picked it")
+        self.service.clear_focus(PATH)
+        self.change(
+            skipped_reviews={key: at - 7 * 3600 for key, at in self.progress.skipped_reviews.items()}
+        )
+        self.assertEqual(self.policy().objective_id, first, "the next sitting asks again")
+
+    async def test_a_skipped_review_comes_last_in_review_mode(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        await self.pose(await self.turn("出题吧", mode="review"), "k1")
+        self.service.abandon_active_question(PATH, review_reset=True)
+        state = build_state(self.progress, mode="review")
+        self.assertEqual((state.objective_id, state.summary["due_count"]), ("k0", 0))
+
+    async def test_leaving_the_review_skips_nothing(self):
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        await self.pose(await self.turn("出题吧", mode="review"), "k1")
+        self.sessions.preferences["mastery_session_mode"] = "review"
+        await change_mode("session", PATH, "study", self.service.store)
+        self.assertIsNone(self.progress.pending_question)
+        self.assertEqual(self.progress.skipped_reviews, {})
+
     async def test_a_reopened_objective_that_is_due_can_be_asked(self):
         await self.answer(right=False, kp_id="k0", mode="review")
         await self.answer(right=False, kp_id="k1", mode="review")
@@ -354,6 +637,24 @@ class ReviewSittings(TurnCase):
         self.assertFalse((await self.pose(context, "later")).success)
         result = await self.pose(context, "k1")
         self.assertTrue(result.success, result.content)
+
+    async def test_a_mistake_on_what_the_learner_says_they_know_is_corrected_first(self):
+        self.service.open_next_module(PATH)
+        self.service.set_learner_mastery_override(PATH, "k0", mastered=True)
+        await self.quiz(kp_id="k0", mode="review")
+        await self.grade(self.pick(False))
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        self.assertEqual((self.policy().state_id, self.policy().objective_id), ("wrong_reteach", "k0"))
+        self.assertEqual(next_step(self.progress).knowledge_point_id, "k0", "not the due review")
+
+    async def test_a_clicked_review_left_unanswered_does_not_block_the_lessons(self):
+        self.service.open_next_module(PATH)
+        self.service.set_review_focus(PATH, "k0")
+        context = await self.turn("继续")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+        result = await self.pose(context, "later")
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(self.progress.focus_reason, "")
 
     async def test_the_board_calls_due_only_what_is_due(self):
         self.due("k1", last_review_at=time.time() - 3 * 86400)
@@ -580,11 +881,12 @@ class ToolsAndInstructionsAgree(TurnCase):
         self.assertFalse(set(STEP_CARD_TOOLS) & set(self.policy().offered_tools))
         self.assertFalse(set(STEP_CARD_TOOLS) & set(self.policy("outline").offered_tools))
 
-    def test_a_topic_without_materials_may_read_the_folder(self):
+    def test_a_topic_may_read_the_folder(self):
+        # Also one with materials of its own: the lesson brief names files that
+        # nobody chose, and pages of a chosen book that have no text.
         self.build(MEMORY)
-        for has_materials in (True, False):
-            offered = resolve_mastery_policy(self.progress, has_materials=has_materials)
-            self.assertEqual("workspace_read" in offered.offered_tools, not has_materials)
+        offered = resolve_mastery_policy(self.progress).offered_tools
+        self.assertLessEqual(set(WORKSPACE_READ_TOOLS), set(offered))
 
     def test_a_refused_call_names_what_is_possible(self):
         self.build(MEMORY)
@@ -710,6 +1012,15 @@ class TheTurnFollowsTheStep(TurnCase):
         await self.quiz()
         await self.grade(self.pick(False))
         self.change(control_state="micro_drill")
+        context = await self.turn("给我一道微练习")
+        posed = await self.call(
+            context,
+            T.MasteryMicroDrillTool(),
+            question="低温时，胆固醇对膜的作用是什么？",
+            options="A. 防止磷脂紧密堆积\nB. 使膜完全固化\nC. 分解磷脂\nD. 增加膜蛋白",
+            expected_answer="A",
+        )
+        self.assertTrue(posed.success, posed.content)
         row = self.progress.micro_drill_queue[0]
         context = await self.turn("我选" + row["expected_answer"])
         result = await self.call(
@@ -1149,6 +1460,56 @@ class ThroughTheHarness(TurnCase):
         self.assertTrue(entry.get("mastery_quiz_posted"))
 
 
+class ThroughPlainChat(TurnCase):
+    """A course conversation can run the chat action, which has the tutor's tools too."""
+
+    async def offered(self, message):
+        """What the chat pipeline shows the model for *message*, without calling one."""
+        from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
+
+        seen = {}
+
+        class Loop:
+            def __init__(self, *, context, enabled_tools, **_kwargs):
+                seen.update(policy=context.metadata.get("mastery_policy"), tools=set(enabled_tools))
+
+            async def run(self):
+                return {}
+
+        with patch("deeptutor.agents.loop.pipeline.get_llm_config", lambda: SimpleNamespace(model="test")):
+            pipeline = AgenticChatPipeline(language="zh")
+        context = UnifiedContext(
+            session_id="session",
+            user_message=message,
+            metadata={
+                "mastery_mode": True,
+                "mastery_path_id": PATH,
+                "mastery_session_mode": "study",
+                "learner_message": message,
+            },
+        )
+        context.runtime.workspace = object()
+        with (
+            patch("deeptutor.agents.loop.pipeline.AgentLoop", Loop),
+            patch.object(pipeline, "_build_openai_client", lambda: None),
+            patch.object(pipeline, "_can_use_native_tool_calling", lambda: True),
+        ):
+            await pipeline.run(context, None)
+        return seen
+
+    async def test_the_step_rules_hold_there(self):
+        self.build(MEMORY)
+        seen = await self.offered("继续")
+        self.assertIn("mastery_quiz", seen["tools"])
+        self.assertLessEqual(seen["tools"], set(seen["policy"].offered_tools))
+        await self.finish_module()
+        await self.pose(await self.turn("再练 3 题"), "k0")
+        seen = await self.offered("够了，不练了")
+        self.assertIsNone(self.progress.pending_question)
+        self.assertEqual(seen["policy"].state_id, "module_summary")
+        self.assertNotIn("mastery_quiz", seen["tools"])
+
+
 class QuestionsOutsideTheMaterials(TurnCase):
     def excerpts(self, body, expected="A"):
         kwargs = {"_mastery_loop_state": {}, "_mastery_lesson_excerpts": "磷脂分子侧向扩散很快。"}
@@ -1270,11 +1631,44 @@ class WhatTheLearnerAsks(unittest.TestCase):
             ("DNA 聚合酶加上下一个单元", "下一章讲什么？", "继续", "选 B，然后开始下一章"),
         )
 
+    def test_lessons_instead_of_a_test(self):
+        self.check(
+            asks_for_lessons_first,
+            (
+                "先教我", "直接讲吧", "从头开始讲", "别考我了", "不要测试，先学", "我零基础", "跳过诊断",
+                "不想做题", "Teach me first", "skip the quiz", "please don't test me",
+            ),
+            (
+                "先出一道题，看看我已经会了什么", "解释一下胆固醇", "先不要讲，考我", "不要考虑温度", "不用测定浓度",
+                "跳过这道题", "先学到这里", "继续", "The answer is no test tube", "没学过",
+            ),
+        )
+        self.check(
+            just_passes,
+            (
+                "不会", "我不知道", "这个没学过", "不太清楚呢", "真的不会，跳过吧", "跳过这道题", "下一题",
+                "I don't know", "no idea", "I never learned this", "skip this one", "Not sure",
+            ),
+            (
+                "不会改变", "不知道是不是 A", "不会，讲解一下", "没有", "膜不会凝固", "跳过诊断", "懂了", "继续",
+                "I don't know why the membrane moves", "",
+            ),
+        )
+        self.check(
+            just_skips,
+            ("跳过", "跳过这道题", "这题跳过吧", "真的不会，跳过吧", "我想跳过这题", "Skip this question", "skip it please"),
+            (
+                "不会", "下一题", "跳过诊断", "跳过 G1 期直接进入 S 期", "细胞跳过这个检查点", "不要跳过这道题", "够了",
+                "A，跳过", "skip the quiz", "exon skipping", "",
+            ),
+        )
+
     def test_the_same_words_again_and_again_take_no_time(self):
-        words = "懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 ok i the stop enough".split()
+        words = "这题 不会 没学过 别 考 懂了 学会 那就 好 嗯 看懂 讲讲 我们 就 先 停 够了 不练了 下一章 今天 休息一下 谢谢 直接到 ok i the stop enough".split()
         asks = (
             is_explanation, just_goes_on, just_leaves, asks_to_stop, asks_for_more_questions, asks_for_question,
             asks_for_explanation, asks_for_practice, asks_for_micro_drill, asks_to_go_on, asks_to_start_studying,
+            asks_for_lessons_first, just_passes, just_skips,
         )
         for first in words:
             for second in words:

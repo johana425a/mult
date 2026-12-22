@@ -22,6 +22,8 @@ export const SERVICE_MESSAGE_TEMPLATES = [
   'Verifying source conditions, mechanisms, claims and figures ({{attempt}}/2)',
   'Generating TTS audio ({{written}}/{{total}})',
   'TTS generation INCOMPLETE: {{written}} written, {{silent}} speech actions left silent',
+  // Model calls (integration/model_failures.py)
+  'The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.',
   // Materials and lessons
   'Materials must be nonempty and no larger than {{size}} MB.',
   'Materials cannot exceed {{size}} MB.',
@@ -56,8 +58,23 @@ const patterns = SERVICE_MESSAGE_TEMPLATES.map(key => {
   return { key, names, expression: new RegExp(`^${source}$`) }
 })
 
+/**
+ * Failures that begin with a code. The rest of the sentence holds token counts
+ * and internal names, so the learner reads one sentence for each code.
+ */
+const CODED_FAILURES: Record<string, string> = {
+  SOURCE_CONTEXT_LIMIT: 'This material is too long for the selected model in one lesson. Choose a smaller part of it, or a model with a larger context.',
+  OUTPUT_LIMIT: 'The selected model reached its answer limit before the lesson was complete. Choose a smaller part of the material, or another model.',
+  model_context_unavailable: 'The context size of this model is not known. Enter it in the model settings, then generate again.',
+  MODEL_NOT_FOUND: 'The provider does not offer the selected model. Check its name and address in model settings.',
+  model_image_unverified: 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.',
+}
+
 /** The translation of one whole sentence, or null when none is known. */
-function translated(text: string): string | null {
+function translated(sentence: string): string | null {
+  // Errors of the classroom service arrive as "Error: …", and those of a model
+  // that was asked again as "AI_RetryError: Failed after 3 attempts. Last error: …".
+  const text = sentence.replace(/^(?:\w*Error: |Failed after \d+ attempts?\. Last error: )+/, '')
   if (hasStandaloneCopy(text)) return standaloneCopy(text)
   for (const { key, names, expression } of patterns) {
     const match = expression.exec(text)
@@ -68,7 +85,8 @@ function translated(text: string): string | null {
     }))
     return standaloneCopy(key, values)
   }
-  return null
+  const coded = CODED_FAILURES[/^(\w+): /.exec(text)?.[1] ?? '']
+  return coded ? standaloneCopy(coded) : null
 }
 
 /** Whether a whole sentence has a translation of its own. */

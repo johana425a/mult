@@ -1,7 +1,8 @@
 /** Synchronous single-page preview rendering through Chromium. */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -275,13 +276,34 @@ export function buildPreviewHtml(
   return htmlDocument(markup, scene);
 }
 
-let slideClientBundle: Promise<string> | undefined;
-type SlideBundleBuilder = typeof build;
+/**
+ * DeepSteam modification (ADR 0027): the installer carries this bundle ready-made, written by
+ * scripts/build-slide-client.ts, and leaves out the packages that only it is made of. A source
+ * checkout has no such file and bundles once per process.
+ */
+export const PACKAGED_SLIDE_CLIENT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../preview-slide-client.js',
+);
 
-/** Bundle the browser-only SlideCanvas mount once per service process. */
-export function buildSlideClientBundle(builder: SlideBundleBuilder = build): Promise<string> {
-  if (slideClientBundle) return slideClientBundle;
-  const candidate = builder({
+let slideClient: Promise<string> | undefined;
+
+/** The browser-only SlideCanvas mount: the packaged file, or a fresh bundle without one. */
+export function loadSlideClient(packaged: string = PACKAGED_SLIDE_CLIENT): Promise<string> {
+  if (slideClient) return slideClient;
+  const retryable = (
+    existsSync(packaged) ? readFile(packaged, 'utf8') : buildSlideClientBundle()
+  ).catch((error: unknown) => {
+    if (slideClient === retryable) slideClient = undefined;
+    throw error;
+  });
+  slideClient = retryable;
+  return slideClient;
+}
+
+/** Bundle the browser-only SlideCanvas mount. */
+export function buildSlideClientBundle(): Promise<string> {
+  return build({
     stdin: {
       sourcefile: 'preview-slide-client.js',
       resolveDir: dirname(fileURLToPath(import.meta.url)),
@@ -324,6 +346,7 @@ export function buildSlideClientBundle(builder: SlideBundleBuilder = build): Pro
       `,
     },
     bundle: true,
+    minify: true,
     format: 'iife',
     platform: 'browser',
     target: 'chrome120',
@@ -333,12 +356,6 @@ export function buildSlideClientBundle(builder: SlideBundleBuilder = build): Pro
     if (!output) throw new Error('Failed to build the preview slide client');
     return output.text;
   });
-  const retryable = candidate.catch((error: unknown) => {
-    if (slideClientBundle === retryable) slideClientBundle = undefined;
-    throw error;
-  });
-  slideClientBundle = retryable;
-  return slideClientBundle;
 }
 
 type AssetDocument = Page | Frame;
@@ -595,7 +612,7 @@ export class ChromiumPreviewRenderer implements PreviewRenderer {
                 request.scene.content.canvas,
                 request.viewport,
               );
-              await mountSlideClient(page, await buildSlideClientBundle());
+              await mountSlideClient(page, await loadSlideClient());
             }
 
             const selected = await page.evaluate(

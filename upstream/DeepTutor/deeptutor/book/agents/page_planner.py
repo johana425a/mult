@@ -34,6 +34,7 @@ import logging
 from typing import Any
 
 from deeptutor.agents.math_animator.availability import manim_available
+from deeptutor.utils.model_replies import first_value, whole_number, words
 
 from ..blocks._llm_writer import llm_json
 from ..blocks._prompts import get_book_prompt, load_book_prompts
@@ -201,9 +202,9 @@ def _build_block(
     # this is the single place the reader's brief/standard/deep choice has to
     # be applied. Templates used to hard-code ~3,600 words per chapter for
     # everyone.
-    target = params.get("target_words")
-    if isinstance(target, (int, float)):
-        params["target_words"] = max(120, round(float(target) * depth_scale(depth)))
+    if params.get("target_words"):
+        target = whole_number(params["target_words"], 1700, 120, 6000)
+        params["target_words"] = max(120, round(target * depth_scale(depth)))
     full_params: dict[str, Any] = {
         "chapter_title": chapter.title,
         "chapter_summary": chapter.summary,
@@ -382,13 +383,11 @@ class SectionArchitect:
         blocks: list[Block] = []
         for raw_item in items[:12]:
             if not isinstance(raw_item, dict):
-                continue
-            type_str = str(raw_item.get("type") or "").strip().lower()
-            try:
-                block_type = BlockType(type_str)
-            except ValueError:
-                continue
-            if block_type not in _ALLOWED_LLM_TYPES:
+                raw_item = {"type": raw_item}
+            block_type = _named_block_type(
+                first_value(raw_item, ("type", "block_type", "kind", "block"))
+            )
+            if block_type is None or block_type not in _ALLOWED_LLM_TYPES:
                 continue
             if not _is_allowed(block_type, allowed):
                 continue
@@ -426,6 +425,36 @@ class SectionArchitect:
             )
 
         return blocks
+
+
+_BLOCK_TYPE_NAMES = {
+    "prose": BlockType.SECTION,
+    "flashcard": BlockType.FLASH_CARDS,
+    "flashcards": BlockType.FLASH_CARDS,
+    "flash_card": BlockType.FLASH_CARDS,
+    "cards": BlockType.FLASH_CARDS,
+    "chart": BlockType.FIGURE,
+    "diagram": BlockType.FIGURE,
+    "graph": BlockType.FIGURE,
+    "image": BlockType.FIGURE,
+    "mindmap": BlockType.FIGURE,
+    "exercise": BlockType.QUIZ,
+    "exercises": BlockType.QUIZ,
+    "questions": BlockType.QUIZ,
+    "tip": BlockType.CALLOUT,
+    "warning": BlockType.CALLOUT,
+    "code_example": BlockType.CODE,
+    "simulation": BlockType.INTERACTIVE,
+}
+
+
+def _named_block_type(value: Any) -> BlockType | None:
+    """The block a plan names, also as "Flash Cards", "flashcards" or "diagram"."""
+    name = "_".join(words(value, 40).lower().replace("-", " ").replace("_", " ").split())
+    try:
+        return BlockType(name)
+    except ValueError:
+        return _BLOCK_TYPE_NAMES.get(name)
 
 
 def _safe_dict(value: Any) -> dict[str, Any]:

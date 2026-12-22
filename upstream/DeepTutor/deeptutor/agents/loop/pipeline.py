@@ -482,6 +482,12 @@ class AgenticLoopPipeline:
                     stream, self.last_result, source=self.event_source, usage=self.usage
                 )
             return self.last_result
+        if context.metadata.get("mastery_mode"):
+            # A course conversation can also run the plain chat action. It is
+            # offered the tutor's tools, so the same step rules apply to it.
+            from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
+
+            await prepare_turn_policy(context)
         await self._prepare_deferred_tools(context)
         await self._prepare_kb_manifests(context)
         self._exec_enabled = await self._exec_allowed(context)
@@ -896,6 +902,9 @@ class AgenticLoopPipeline:
                 has_sources=False,
                 has_memory=user_has_memory(),
                 has_notebooks=user_has_notebooks(),
+                # The first note makes the first notebook. A partner's would lie
+                # in its own workspace, where the learner never sees it.
+                can_save_notes=not is_partner or user_has_notebooks(),
                 # A partner turn mounts the bank even when it is still empty:
                 # the tool's record action must be available to file the FIRST
                 # wrong question the learner owns up to (#1244). Product chat
@@ -1377,7 +1386,7 @@ class AgenticLoopPipeline:
                 requested=len(tool_calls),
                 limit=call_limit,
             )
-        return await dispatch_tool_calls(
+        dispatch = await dispatch_tool_calls(
             tool_calls=tool_calls,
             context=context,
             stream=stream,
@@ -1401,6 +1410,19 @@ class AgenticLoopPipeline:
             trace_id_prefix=f"{self.event_source}-loop",
             max_tool_calls=call_limit,
         )
+        for capability in self._active_loop_capabilities(context):
+            hook = getattr(capability, "after_tools", None)
+            if not callable(hook):
+                continue
+            try:
+                hook(context, dispatch)
+            except Exception:
+                logger.warning(
+                    "after_tools failed for capability %s",
+                    getattr(capability, "name", "?"),
+                    exc_info=True,
+                )
+        return dispatch
 
     async def _notify_pause_hooks(
         self,
@@ -1676,6 +1698,9 @@ class AgenticLoopPipeline:
         elif tool_name == "write_note":
             kwargs["conversation_history"] = list(context.conversation_history or [])
             kwargs["current_user_message"] = context.user_message or ""
+            kwargs["session_id"] = context.session_id
+            kwargs["history_leaf"] = context.metadata.get("_history_leaf")
+            kwargs["language"] = context.language or "en"
         elif tool_name == "geogebra_analysis":
             first_image = next(
                 (

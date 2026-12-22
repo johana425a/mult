@@ -38,6 +38,7 @@ import {
   useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
 import { apiUrl } from "@/lib/api";
+import { QUIZ_TYPE_LABEL_KEYS } from "@/lib/quiz-types";
 import { getSession } from "@/lib/session-api";
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one. */
@@ -155,7 +156,7 @@ export default function QuizFollowupTabBody({
               ? t("Ask about selected text")
               : t("Follow-up Chat")}
             {!isSelectionTutor && context.question.question_type
-              ? ` · ${context.question.question_type}`
+              ? ` · ${t(QUIZ_TYPE_LABEL_KEYS[context.question.question_type] ?? context.question.question_type)}`
               : ""}
           </div>
         </div>

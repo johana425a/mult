@@ -7,6 +7,7 @@ sources by identity, never by vendor, URL, or masked credential equality.
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from typing import Any
 
 CREDENTIAL_FIELDS = ("api_key", "api_version", "extra_headers", "proxy", "app_id")
@@ -37,11 +38,20 @@ def provider_source(catalog: dict, ref: dict) -> tuple[dict, str | None]:
     raise ValueError("This provider is no longer configured. Choose an existing provider.")
 
 
+# A host without a path, or a path that ends in the version of the API.
+_BASE_ADDRESS = re.compile(r"^https?://[^/?#]+(?:/[^?#]*)?/v\d+(?:beta)?$|^https?://[^/?#]+$", re.IGNORECASE)
+
+
 def provider_endpoint(
     url: str, source_service: str | None, service: str, binding: str = "custom"
 ) -> str:
     """Keep legacy endpoints exact for their original use; derive only new uses."""
-    if service == source_service or {service, source_service} <= {"llm", "task"}:
+    if service == source_service == "embedding" and binding != "gemini":
+        # Settings asks for one address per provider, as in ".../v1". It becomes
+        # an endpoint below; an address that already names one stays exact.
+        if not _BASE_ADDRESS.search(url.rstrip("/")):
+            return url
+    elif service == source_service or {service, source_service} <= {"llm", "task"}:
         return url
     base = url.rstrip("/")
     for suffix in (

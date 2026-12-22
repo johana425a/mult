@@ -654,6 +654,9 @@ def cmd_package(args) -> None:
         if (render / name).is_file():
             copy_file(render / name, render_target / name)
     copy_file(SOURCE / 'upstream/OpenMAIC/LICENSE', render_target / 'LICENSE')
+    # The slide preview's browser code, so that no start has to bundle it (ADR 0027).
+    run([node, render / 'node_modules/tsx/dist/cli.mjs', render / 'scripts/build-slide-client.ts',
+         render_target / 'preview-slide-client.js'], cwd=render, env=node_env(node))
     # The classroom server loads its embedded database from here by path (ADR 0028).
     database = SOURCE / 'runtime-dependencies/pglite'
     npm_ci(node, database, '--omit=dev')

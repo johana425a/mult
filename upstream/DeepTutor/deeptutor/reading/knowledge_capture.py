@@ -5,9 +5,31 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from deeptutor.learning.document_pieces import overview, text_pieces
 from deeptutor.reading.catalog_store import ReadingCatalogStore
 from deeptutor.reading.models import ReadingError
 from deeptutor.reading.store import ReadingStore
+from deeptutor.services.notebook.record_text import plain_summary
+
+#: What the materials of one route may take together.
+MAX_ROUTE_CHARS = 60_000
+_WORDS = {
+    "en": {
+        "origin": "Organized from Immersive Reading.",
+        "empty": "_No highlights or notes captured yet._",
+        "place": "{unit} {locator}",
+        "source": "_Source: {title}, locator {locator}_",
+        "query": "Organize my Immersive Reading notes",
+    },
+    "zh": {
+        "origin": "由沉浸式阅读的划线和笔记整理而成。",
+        "empty": "_还没有划线或笔记。_",
+        "place": "第 {locator} {unit}",
+        "source": "_出处：{title}，{place}_",
+        "query": "整理我的沉浸式阅读笔记",
+    },
+}
+_ZH_UNITS = {"page": "页", "chapter": "章", "slide": "张幻灯片", "section": "节", "segment": "段"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +56,7 @@ def organize_workspace_notes(
     material_ids: Sequence[str] = (),
     catalog: ReadingCatalogStore | None = None,
     reading_store: ReadingStore | None = None,
+    language: str = "en",
 ) -> OrganizedReadingNotes:
     catalog = catalog or ReadingCatalogStore()
     reading_store = reading_store or ReadingStore(catalog.root)
@@ -41,40 +64,46 @@ def organize_workspace_notes(
     if workspace is None:
         raise ReadingError(f"reading workspace {workspace_id!r} not found")
     allowed = {tab.material.material_id for tab in workspace.tabs}
-    selected = list(dict.fromkeys(material_ids)) if material_ids else list(allowed)
+    # In the order of the tabs: a set gave the materials another order each time.
+    selected = list(
+        dict.fromkeys(material_ids or [tab.material.material_id for tab in workspace.tabs])
+    )
     if any(material_id not in allowed for material_id in selected):
         raise ReadingError("note source does not belong to this reading workspace")
 
     tabs_by_id = {tab.material.material_id: tab for tab in workspace.tabs}
-    lines = [f"# {workspace.title}", "", "Organized from Immersive Reading."]
+    zh = language.lower().startswith("zh")
+    words = _WORDS["zh" if zh else "en"]
+    lines = [f"# {workspace.title}", "", words["origin"]]
     annotation_count = 0
     for material_id in selected:
         tab = tabs_by_id[material_id]
         lines.extend(("", f"## {tab.material.title}"))
         annotations = reading_store.annotations(material_id)
         if not annotations:
-            lines.extend(("", "_No highlights or notes captured yet._"))
+            lines.extend(("", words["empty"]))
             continue
+        unit = reading_store.manifest(material_id).unit
+        unit = _ZH_UNITS.get(unit, unit) if zh else unit.title()
         outline = reading_store.outline(material_id)
         headings = {entry.locator: entry.title for entry in outline}
-        current_locator = 0
+        current_locator = None
+        place = ""
         for annotation in annotations:
             annotation_count += 1
             if annotation.locator != current_locator:
                 current_locator = annotation.locator
-                label = (
-                    headings.get(current_locator)
-                    or f"{reading_store.manifest(material_id).unit.title()} {current_locator}"
-                )
-                lines.extend(("", f"### {label}"))
+                place = words["place"].format(unit=unit, locator=current_locator)
+                lines.extend(("", f"### {headings.get(current_locator) or place}"))
             if annotation.quote:
                 lines.extend(("", f"> {annotation.quote.strip()}"))
             if annotation.note:
                 lines.extend(("", annotation.note.strip()))
-            lines.append(
-                f"_Source: {tab.material.title}, locator {annotation.locator}; "
-                f"annotation `{annotation.annotation_id}`_"
+            source = words["source"].format(
+                title=tab.material.title, locator=annotation.locator, place=place
             )
+            # Without the blank line Markdown runs it into the quote or the note.
+            lines.extend(("", source))
     return OrganizedReadingNotes(
         workspace_id=workspace_id,
         title=workspace.title,
@@ -94,12 +123,14 @@ def send_workspace_to_notebook(
     catalog: ReadingCatalogStore | None = None,
     reading_store: ReadingStore | None = None,
     notebook_manager=None,
+    language: str = "en",
 ) -> dict[str, Any]:
     notes = organize_workspace_notes(
         workspace_id,
         material_ids=material_ids,
         catalog=catalog,
         reading_store=reading_store,
+        language=language,
     )
     if not notebook_ids:
         raise ReadingError("choose at least one notebook")
@@ -109,8 +140,8 @@ def send_workspace_to_notebook(
         notebook_ids=list(notebook_ids),
         record_type="reading",
         title=(title or notes.title).strip(),
-        summary=summary.strip(),
-        user_query="Organize my Immersive Reading notes",
+        summary=summary.strip() or plain_summary(notes.markdown.partition("\n### ")[2]),
+        user_query=_WORDS["zh" if language.lower().startswith("zh") else "en"]["query"],
         output=notes.markdown,
         metadata={
             "reading_workspace_id": workspace_id,
@@ -148,16 +179,22 @@ def mastery_source_records(
 
     tabs = {tab.material.material_id: tab for tab in workspace.tabs}
     records: list[dict[str, str]] = []
-    for material_id in selected[:20]:
-        manifest = reading_store.manifest(material_id)
-        chunks: list[str] = []
-        remaining = max(500, max_chars_per_material)
-        for locator, text in reading_store.iter_units(material_id):
-            block = f"[{manifest.unit} {locator}] {text.strip()}"
-            chunks.append(block[:remaining])
-            remaining -= len(chunks[-1])
-            if remaining <= 0:
-                break
+    selected = selected[:20]
+    limit = max(500, min(max_chars_per_material, MAX_ROUTE_CHARS // max(1, len(selected))))
+    for material_id in selected:
+        unit = reading_store.manifest(material_id).unit
+        # The beginning in full and the headings of all the rest. A route used to
+        # be planned from the first 500 characters: the title page of a book.
+        pieces = [
+            {**piece, "locator": f"[{unit} {locator}] "}
+            for locator, text in reading_store.iter_units(material_id)
+            for piece in text_pieces(text)
+        ]
+        overhead = max((len(piece["locator"]) for piece in pieces), default=0) + 2
+        chunks = [
+            piece["locator"] + piece["text"].strip()
+            for piece in overview(pieces, limit=limit, overhead=overhead)
+        ]
         records.append(
             {
                 "id": material_id,

@@ -32,7 +32,8 @@ BASE_TOOLS: tuple[str, ...] = (
 #: which other goals they have.
 SHARED_TOOLS: tuple[str, ...] = ("mastery_profile", "mastery_paths")
 
-#: Reading the open folder, for a topic that has no materials of its own.
+#: Reading the open folder. A course with materials needs it too: the lesson
+#: brief names files nobody chose and pages without text (ADR 0060).
 WORKSPACE_READ_TOOLS: tuple[str, ...] = (
     "workspace_list",
     "workspace_search",
@@ -117,13 +118,11 @@ def resolve_mastery_policy(
     mode: str = "study",
     coverage: str = "",
     brief_hash: str = "",
-    has_materials: bool = True,
 ) -> MasteryTurnPolicy:
     """Resolve what this turn may do.
 
     Everything the prompts and tool results tell the tutor to call must be in
     ``offered_tools`` for the state they describe; ``tests/r11`` checks that.
-    ``has_materials`` says whether the topic has readable sources of its own.
     """
     if mode == "outline" or not any(m.knowledge_points for m in progress.modules):
         # Without an outline there is nothing to study or review yet, whatever
@@ -172,8 +171,7 @@ def resolve_mastery_policy(
     if control.state_id == "micro_drill":
         # The learner may answer the drill in the conversation.
         tools.append("mastery_micro_drill_result")
-    if not has_materials:
-        tools += WORKSPACE_READ_TOOLS
+    tools += WORKSPACE_READ_TOOLS
     # The two honest ways past a stuck objective. Neither gives credit.
     tools += ["mastery_defer_objective", "mastery_repair_question"]
     return MasteryTurnPolicy(
