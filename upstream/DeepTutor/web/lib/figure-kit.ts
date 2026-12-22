@@ -44,7 +44,8 @@ const LIBRARIES: Record<string, Library> = {
 /** Name, version and path of a package file on one of the CDNs a model uses. */
 function packageOf(url: URL): [name: string, version: string, path: string] | null {
   const host = url.hostname.toLowerCase();
-  const path = url.pathname.replace(/%40/g, "@");
+  // Newer browsers write the ^ of a version range as %5E.
+  const path = url.pathname.replace(/%40/g, "@").replace(/%5E/gi, "^");
   if (host === "d3js.org") {
     const found = path.match(/^\/d3\.v(\d+)(?:\.min)?\.js$/);
     return found ? ["d3", found[1], "d3.min.js"] : null;

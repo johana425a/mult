@@ -17,6 +17,7 @@ test("the libraries the app ships come from the app", () => {
     ["https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.min.js", "chart.min.js"],
     ["https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.js", "chart.min.js"],
     ["//unpkg.com/d3@^7", "d3.min.js"],
+    ["https://unpkg.com/d3@%5E7", "d3.min.js"],
     ["https://d3js.org/d3.v7.min.js", "d3.min.js"],
     ["https://fastly.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css", "katex.min.css"],
     ["https://unpkg.com/katex@latest/dist/contrib/auto-render.min.js", "auto-render.min.js"],
