@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from deeptutor.learning.mastery import MASTERY_GATE
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -34,8 +35,8 @@ from deeptutor.learning.pending import PublicPendingQuestion, public_pending_que
 # mastery (recency-weighted accuracy; see ``mastery.compute_mastery``) before
 # the objective unlocks. ~0.9 mirrors Alpha School's "90% before you advance".
 QUANTITATIVE_GATE: dict[KnowledgeType, float] = {
-    KnowledgeType.MEMORY: 0.9,
-    KnowledgeType.PROCEDURE: 0.9,
+    KnowledgeType.MEMORY: MASTERY_GATE,
+    KnowledgeType.PROCEDURE: MASTERY_GATE,
 }
 
 # CONCEPT / DESIGN are gated qualitatively — a Feynman-style explanation judged
@@ -49,6 +50,11 @@ QUALITATIVE_TYPES: frozenset[KnowledgeType] = frozenset(
 # the gate even though qualitative mastery is a boolean, not a score. (The
 # fail-side display is handled in ``LearningService.record_qualitative``.)
 _QUALITATIVE_PASS_DISPLAY = 1.0
+
+# The most a qualitative objective may show before its explanation has passed.
+# Choice answers move ``mastery_levels`` for these too, and three in a row used
+# to read 100% on an objective that is not mastered.
+_QUALITATIVE_UNPROVEN_DISPLAY = 0.8
 
 
 def path_display_name(progress: LearningProgress) -> str:
@@ -149,10 +155,14 @@ def is_mastered(progress: LearningProgress, kp: KnowledgePoint) -> bool:
 
 def display_mastery(progress: LearningProgress, kp: KnowledgePoint) -> float:
     """A 0..1 number for the map UI. Qualitatively-mastered points show full;
-    otherwise the recency-weighted accuracy stands in."""
-    if kp.type in QUALITATIVE_TYPES and progress.qualitative_mastery.get(kp.id):
-        return _QUALITATIVE_PASS_DISPLAY
-    return float(progress.mastery_levels.get(kp.id, 0.0))
+    otherwise the recency-weighted accuracy stands in, held below full for a
+    qualitative objective nobody has explained yet."""
+    level = float(progress.mastery_levels.get(kp.id, 0.0))
+    if kp.type in QUALITATIVE_TYPES:
+        if progress.qualitative_mastery.get(kp.id):
+            return _QUALITATIVE_PASS_DISPLAY
+        return min(level, _QUALITATIVE_UNPROVEN_DISPLAY)
+    return level
 
 
 def objective_status(progress: LearningProgress, kp: KnowledgePoint) -> str:
@@ -306,7 +316,11 @@ def next_objective(
                 gate=gate_kind(focus_kp),
                 mastery=display_mastery(progress, focus_kp),
                 threshold=gate_threshold(focus_kp.type),
-                reason="Just answered wrong here; finish this objective before switching to reviews.",
+                reason=(
+                    "Just answered wrong here; finish this objective before switching to reviews."
+                    if progress.focus_reason == "wrong_answer"
+                    else "Already being worked on; finish this objective before switching."
+                ),
             )
     due = [
         task

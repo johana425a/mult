@@ -88,6 +88,26 @@ def _control_requires_assess(control_state: str) -> bool:
     return str(control_state or "") == "assess"
 
 
+def _learner_message(context: UnifiedContext) -> str | None:
+    """What the learner said this turn, for checking a verdict against it.
+
+    ``None`` when they answered with an attachment (a photo of handwriting):
+    it cannot be read here and is left to the tutor's judgement.
+    """
+    if getattr(context, "attachments", None):
+        return None
+    said = context.metadata.get("learner_message")
+    return str(context.user_message or "") if said is None else str(said)
+
+
+def _can_be_assessed(context: UnifiedContext) -> bool:
+    """Whether this turn's message is an answer to "explain it yourself"."""
+    from deeptutor.learning.grading import gives_up, is_explanation
+
+    message = _learner_message(context)
+    return message is None or is_explanation(message) or gives_up(message)
+
+
 def _claims_card_delivery(text: str) -> bool:
     """Recognise current delivery claims without treating quoted reports as actions."""
     prose = _QUOTED_CARD_TEXT_RE.sub(" ", text)
@@ -318,6 +338,7 @@ class MasteryLoopCapability:
                 updated["_mastery_source_footer"] = str(context.metadata.get("mastery_source_footer") or "")
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_grade":
+                updated["_mastery_learner_message"] = _learner_message(context)
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
                 updated["_mastery_loop_state"] = state
@@ -325,6 +346,7 @@ class MasteryLoopCapability:
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
                 state["assessed_turn"] = getattr(context.runtime, "turn_id", "")
+                updated["_mastery_learner_message"] = _learner_message(context)
                 updated["_end_turn_on_card"] = _card_end_marker(context)
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_reteach":
@@ -476,7 +498,11 @@ class MasteryLoopCapability:
                 f"({pending_assess_kind}). Call mastery_assess now to grade that "
                 "answer; do not pose a quiz or micro drill in its place."
             )
-        if state.get("status_assess_required") and state.get("assessed_turn") != turn_id:
+        if (
+            state.get("status_assess_required")
+            and state.get("assessed_turn") != turn_id
+            and _can_be_assessed(context)
+        ):
             state["unmet_requirement"] = "status_assess"
             return (
                 "mastery_status says the next action is assess. Call "
@@ -486,6 +512,7 @@ class MasteryLoopCapability:
         if (
             re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
             and state.get("explain_called_turn") != turn_id
+            and state.get("assessed_turn") != turn_id
         ):
             state["unmet_requirement"] = "explain_request"
             return (
@@ -538,7 +565,7 @@ class MasteryLoopCapability:
             policy = context.metadata.get("mastery_policy")
             allowed = set(getattr(policy, "allowed_tools", ()) or ())
             if policy is not None and "mastery_quiz" not in allowed:
-                if "mastery_assess" in allowed:
+                if "mastery_assess" in allowed and _can_be_assessed(context):
                     state["unmet_requirement"] = "review_assess"
                     return (
                         "This review turn is in an assess state with no learner "
@@ -731,6 +758,23 @@ class MasteryLoopCapability:
         state["card_posted"] = False
         return ""
 
+    async def _note_help_request(self, context: UnifiedContext, status: dict[str, Any]) -> None:
+        """Record help asked for while a question is open, before it is given."""
+        from deeptutor.learning.grading import asks_for_help
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        if not status.get("pending_interaction") or context.metadata.get("mastery_card_answered"):
+            return
+        if not asks_for_help(_learner_message(context) or ""):
+            return
+        try:
+            await asyncio.to_thread(
+                LearningService(LearningStore()).note_question_help, str(status["path_id"])
+            )
+        except Exception:
+            logger.warning("Failed to note help on the open question", exc_info=True)
+
     async def pre_loop(
         self, context: UnifiedContext, stream: Any, *, usage: Any = None
     ) -> PromptBlock | None:
@@ -764,6 +808,8 @@ class MasteryLoopCapability:
         ):
             return None
         payload = json.loads(result.content)
+        if payload.get("pending_interaction", {}).get("status") != "answered":
+            await self._note_help_request(context, payload)
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
         if control.get("has_pending_question"):

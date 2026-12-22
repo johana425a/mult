@@ -135,7 +135,11 @@ class QuizAttempt(BaseModel):
     # attempts are excluded from mastery, errors, and spaced repetition.
     voided: bool = False
     void_reason: str = ""
+    # False when the answer was helped along: a hint, a visible cue, or the same
+    # question answered again right after its key was shown.
     independent: bool = True
+    # Identifies the question's content across cards; empty on older attempts.
+    question_key: str = ""
     visual_context: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -279,6 +283,9 @@ class PendingQuestion(BaseModel):
     created_at: float = Field(default_factory=time.time)
     visual_context: dict[str, Any] = Field(default_factory=dict)
     accepted_answers: list[str] = Field(default_factory=list)
+    # Times the learner asked for help while this question was open. A correct
+    # answer after that is practice, not proof of the objective.
+    hints_used: int = 0
 
     @field_validator("options", mode="before")
     @classmethod
