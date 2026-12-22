@@ -131,46 +131,49 @@ class TurnApplicationService:
             if not session_id or not await self._reclaim_unowned_active_turn(session_id):
                 raise
             session, turn = await runtime.start_turn(payload)
-        if request.preserve_session_preferences:
-            return session, turn
-        await store.update_session_preferences(
-            session["id"],
-            {
-                "language": str(payload.get("language") or "en"),
-                "notebook_references": list(payload.get("notebook_references") or []),
-                "history_references": list(payload.get("history_references") or []),
-                "book_references": list(payload.get("book_references") or []),
-                "reading_references": list(payload.get("reading_references") or []),
-                "question_notebook_references": list(
-                    payload.get("question_notebook_references") or []
-                ),
-                "knowledge_bases": list(payload.get("knowledge_bases") or []),
-                "partner_group_references": list(payload.get("partner_group_references") or []),
-            },
-        )
-        # Keep historical source references even when the current turn no
-        # longer selects them. Migration must preserve earlier citations too.
-        previous = (session.get("preferences") or {}).get("workspace_dependencies", {})
-        dependencies = {}
-        for key in (
+        if not request.preserve_session_preferences:
+            # The turn is running: a refusal now would leave its answer without
+            # a reader and call the message unsent.
+            try:
+                await store.update_session_preferences(
+                    session["id"], self._reference_preferences(session, payload)
+                )
+            except Exception:
+                logger.warning(
+                    "Turn %s runs, but its references were not remembered",
+                    turn["id"],
+                    exc_info=True,
+                )
+        return session, turn
+
+    @staticmethod
+    def _reference_preferences(
+        session: dict[str, Any], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The material this turn uses, and all the material the conversation ever used."""
+        keys = (
             "notebook_references",
             "history_references",
             "book_references",
             "reading_references",
             "question_notebook_references",
             "knowledge_bases",
-        ):
-            values = list(previous.get(key) or [])
-            for value in list((session.get("preferences") or {}).get(key) or []) + list(
-                payload.get(key) or []
-            ):
+        )
+        preferences = session.get("preferences") or {}
+        # Keep historical source references even when the current turn no
+        # longer selects them. Migration must preserve earlier citations too.
+        dependencies = dict(preferences.get("workspace_dependencies") or {})
+        for key in keys:
+            values = list(dependencies.get(key) or [])
+            for value in [*(preferences.get(key) or []), *(payload.get(key) or [])]:
                 if value not in values:
                     values.append(value)
             dependencies[key] = values
-        await store.update_session_preferences(
-            session["id"], {"workspace_dependencies": dependencies}
-        )
-        return session, turn
+        return {
+            "language": str(payload.get("language") or "en"),
+            **{key: list(payload.get(key) or []) for key in (*keys, "partner_group_references")},
+            "workspace_dependencies": dependencies,
+        }
 
     async def regenerate_last_turn(
         self,

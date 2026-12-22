@@ -565,12 +565,11 @@ class SendingTests(JourneyCase):
             self.app.send("同一条", **payload), self.app.send("同一条", **payload),
             return_exceptions=True,
         )
-        turns = [t for t in (first, second) if isinstance(t, dict)]
-        self.assertTrue(turns, (first, second))
-        self.assertEqual({turns[0]["id"]}, {t["id"] for t in turns})
-        for other in (first, second):
-            if not isinstance(other, dict):
-                self.assertLearnerSafe(self._rejection_text(other), "double-send rejection")
+        # Neither is refused: the page would call a message unsent that is
+        # being answered.
+        turns = [first, second]
+        self.assertTrue(all(isinstance(turn, dict) for turn in turns), turns)
+        self.assertEqual(first["id"], second["id"])
         gate.set()
         await self.assertJourneyHealthy(turns[0]["id"], status="completed", answer="一次")
         users = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"]
@@ -635,6 +634,25 @@ class SendingTests(JourneyCase):
             done = [e for e in events if e["type"] == "done"][-1]
             self.assertEqual("mastery_binding_changed", done["metadata"].get("cause_code"))
         await self.assertNextSendWorks()
+
+    async def test_a_started_turn_is_not_refused_when_its_references_are_not_saved(self):
+        store = self.app.store
+        original = store.update_session_preferences
+
+        async def locked(session_id, update):
+            if "workspace_dependencies" in update:
+                raise sqlite3.OperationalError("database is locked")
+            return await original(session_id, update)
+
+        with patch.object(store, "update_session_preferences", locked):
+            turn = await self.app.send("问题")
+            await self.assertJourneyHealthy(turn["id"], status="completed")
+        # A damaged entry of an older version does not stop later messages.
+        await original("s", {"workspace_dependencies": None, "knowledge_bases": None})
+        second = await self.app.send("第二个问题", knowledge_bases=["细胞"])
+        await self.app.settle(second["id"])
+        preferences = (await store.get_session("s"))["preferences"]
+        self.assertEqual(["细胞"], preferences["workspace_dependencies"]["knowledge_bases"])
 
     async def test_empty_and_whitespace_messages_are_refused_without_a_turn(self):
         from deeptutor.services.session.turn_rejection import describe_rejection

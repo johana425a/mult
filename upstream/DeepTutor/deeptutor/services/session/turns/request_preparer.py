@@ -823,7 +823,9 @@ class TurnRequestPreparer:
                     session["id"],
                 )
             if lease is None:
-                raise RuntimeError("Session already has an active or recovering turn")
+                # The turn may be this very message, sent again after a lost
+                # connection: the caller then answers with that turn.
+                raise ActiveTurnConflict("Session already has an active or recovering turn")
         try:
             submission_kwargs = {}
             if (
