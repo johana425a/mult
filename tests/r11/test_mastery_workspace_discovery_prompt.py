@@ -11,7 +11,7 @@ PROMPTS = ROOT / "upstream" / "DeepTutor" / "deeptutor" / "capabilities" / "mast
 
 class MasteryWorkspaceDiscoveryPromptTests(unittest.TestCase):
     def test_empty_topic_materials_requires_workspace_discovery(self):
-        # The zh prompt is written in Chinese (ADR 0028); the rule is the same.
+        # The zh prompt is written in Chinese (ADR 0030); the rule is the same.
         rules = {
             "en": ("When `[Topic Materials]` is empty", "Never ask the learner to upload"),
             "zh": ("`[Topic Materials]` 为空时", "绝不要让学习者重新上传"),

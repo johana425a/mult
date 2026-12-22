@@ -1,4 +1,4 @@
-"""DeepTutor keeps its Chinese prompts and its Chinese input rules (ADR 0028).
+"""DeepTutor keeps its Chinese prompts and its Chinese input rules (ADR 0030).
 
 The October public source edition translated these files to English, so a
 learner who works in Chinese got English instructions behind the scenes and

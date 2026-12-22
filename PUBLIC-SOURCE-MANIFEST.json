@@ -549,10 +549,10 @@
       "git_blob_sha": "7d360c647d3ec4d6a4018e68bc8157bd344e40d4"
     },
     {
-      "path": "docs/adr-0028-deeptutor-chinese-language.md",
+      "path": "docs/adr-0030-deeptutor-chinese-language.md",
       "bytes": 2819,
-      "sha256": "d12af3b3c50f192af738eac9e58d2f5da3c91c0a5ec3afe7740a61b6d2f0fc39",
-      "git_blob_sha": "6b3ad81e5dfc49c0d44f005c91378f0e46bc01fc"
+      "sha256": "5e5eeaac397ec9e873577427c0daea7e4469c127e553e17a0594179c4f5ed098",
+      "git_blob_sha": "a522198f43a35599b79d00db73b0b4d5721f573f"
     },
     {
       "path": "docs/architecture.md",
@@ -6617,8 +6617,8 @@
     {
       "path": "tests/r11/test_mastery_workspace_discovery_prompt.py",
       "bytes": 1158,
-      "sha256": "e84c779ff812cd0ef684eede64ba3c483ff248ee3d7b751ea45f240057ae1a41",
-      "git_blob_sha": "37c7341c91ddc0cc545797565478c56b46d75de1"
+      "sha256": "ac95e5e4d9f3665dca4ea8e8099cdf55d47fa2ba6f9637851acc01888342911c",
+      "git_blob_sha": "3f2eec9de8f27dc4fb4ab5efd7b76681f276ada1"
     },
     {
       "path": "tests/r11/test_module_summary.py",
@@ -7151,8 +7151,8 @@
     {
       "path": "tests/test_deeptutor_chinese_language.py",
       "bytes": 5525,
-      "sha256": "3d5967f8b35b358f1f94ed53ddb3d7a347b2a91e747fcf92c5b13f9f3db76619",
-      "git_blob_sha": "a5bc643141fa3288115eb8f0d7d870848a2c01e3"
+      "sha256": "6b1c4aa828dd5abce5ba747476c6e7beafb55e7d3cce52fc028f3a0c3bdc3a76",
+      "git_blob_sha": "c00548d89adad01cc807d934c6e689c1bbc52c86"
     },
     {
       "path": "tests/test_desktop_public_navigation.py",
