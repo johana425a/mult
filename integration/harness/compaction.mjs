@@ -14,7 +14,7 @@
  *   of the old messages takes its place, so the conversation is never stuck.
  *
  * Each summary also carries the learner's own messages word for word, so a
- * requirement from the first turn does not depend on the summary (ADR 0030).
+ * requirement from the first turn does not depend on the summary (ADR 0036).
  */
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';

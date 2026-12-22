@@ -1,4 +1,4 @@
-"""DeepSteam offline regressions for reopened messages (ADR 0030).
+"""DeepSteam offline regressions for reopened messages (ADR 0036).
 
 A card, a result or the way a turn ended is the only record a settled message
 is rendered from. No amount of tool output may push one out or cut it short.

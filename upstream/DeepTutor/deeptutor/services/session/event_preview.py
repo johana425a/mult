@@ -1,4 +1,4 @@
-"""Bounded event previews used by session-detail responses (ADR 0030).
+"""Bounded event previews used by session-detail responses (ADR 0036).
 
 ``turn_events`` remains the authoritative full trace. Session lists only need
 enough semantic state to render a completed message, resume pending input, and

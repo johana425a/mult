@@ -23,7 +23,7 @@ const utf8Encoder = new TextEncoder();
  *
  * A row that carries one is the only record of it, so every key the message
  * reads has to be named here and in the server's `event_preview.py`, which
- * applies the same rules (ADR 0030). Change both together.
+ * applies the same rules (ADR 0036). Change both together.
  */
 const CARD_METADATA_KEYS = [
   "ask_user",

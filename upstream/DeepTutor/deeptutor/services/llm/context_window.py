@@ -8,7 +8,7 @@ from typing import Any
 # For a model whose size nobody declared. The instructions and tools of one
 # DeepSteam turn alone need about 17k tokens, so a smaller guess would treat
 # every conversation as full. A model that is in fact smaller refuses the
-# request, and the history is then compacted (ADR 0030).
+# request, and the history is then compacted (ADR 0036).
 DEFAULT_CONTEXT_WINDOW_FALLBACK = 65_536
 MAX_EFFECTIVE_CONTEXT_WINDOW = 1_000_000
 
