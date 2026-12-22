@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from deeptutor.services.memory.ops import AddOp, DeleteOp, EditOp, Op
+from deeptutor.utils.latex_text import loads_with_latex
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def parse_action(raw: str) -> ParsedAction | None:
     if snippet is None:
         return None
     try:
-        data = json.loads(snippet)
+        data = loads_with_latex(snippet)
     except json.JSONDecodeError:
         return None
     if not isinstance(data, dict):
@@ -75,7 +76,7 @@ def _parse_ops_response(raw: str) -> list[Op]:
         logger.warning("memory consolidate: no JSON object in payload")
         return []
     try:
-        data = json.loads(snippet)
+        data = loads_with_latex(snippet)
     except json.JSONDecodeError:
         logger.warning("memory consolidate: malformed JSON in payload")
         return []

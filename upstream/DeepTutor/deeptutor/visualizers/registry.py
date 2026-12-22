@@ -70,12 +70,20 @@ class VisualizerRegistry:
         return plugin
 
     def public_catalog(self) -> list[dict[str, object]]:
+        from deeptutor.agents.math_animator.availability import manim_available
+
+        animations = manim_available()
         return [
-            manifest_public_dict(
-                plugin,
-                installed=plugin.manifest.id in self._installed,
-                enabled=plugin.manifest.id in self._enabled,
-            )
+            {
+                **manifest_public_dict(
+                    plugin,
+                    installed=plugin.manifest.id in self._installed,
+                    enabled=plugin.manifest.id in self._enabled,
+                ),
+                # DeepSteam (ADR-0034): installed says the type is known, this
+                # says the build can render it.
+                "available": plugin.manifest.native_renderer != "math_animator" or animations,
+            }
             for plugin in self.catalog()
         ]
 

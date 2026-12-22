@@ -81,12 +81,15 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config import parse_language
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import get_llm_config, prepare_multimodal_messages
+from deeptutor.services.llm.provider_core.tool_arguments import preserve_latex_escapes
+from deeptutor.services.llm.request_compat import is_stream_options_unsupported
 from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.latex_text import loads_with_latex, restore_latex
 from deeptutor.agents.question.plan_contract import (
-    TYPE_ALIASES, QuizPlanningError, plan_payload, plan_issues,
+    TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
 )
 
 logger = logging.getLogger(__name__)
@@ -174,6 +177,31 @@ _VALID_DIFFICULTIES = ("easy", "medium", "hard")
 _CHOICE_KEYS = ("A", "B", "C", "D")
 _FILL_IN_BLANK_TOKEN = "____"
 _CONCEPT_ANSWERS: frozenset[str] = frozenset({"true", "false"})
+#: "B", "(B)", "B. text", "选项 B": the letter that a choice answer names.
+_OPTION_LETTER = re.compile(r"^\s*(?:选项|答案|OPTION|ANSWER)?\s*[:：]?\s*[(（\[【]?\s*([A-D])(?![A-Z0-9])")
+_OPTION_PREFIX = re.compile(r"^\s*[(（]?[A-Da-d][)）.．、:：]\s*")
+_DRAWN_BLANK = re.compile(r"(?:\\_|_){2,}|[（(][\s\u3000]{2,}[)）]|\$?\\underline\{\\(?:h?space\*?\{[^}]*\}|q?quad)\s*\}\$?")
+#: What leaves a question that cannot be answered or would be marked wrongly.
+_UNANSWERABLE = frozenset(
+    {
+        "missing_question",
+        "missing_correct_answer",
+        "choice_correct_answer_must_be_option_key",
+        "concept_correct_answer_must_be_true_or_false",
+    }
+)
+
+
+def _options_from_list(options: list[Any]) -> dict[str, str]:
+    """``["A. x", "B. y"]`` or ``[{"key": "A", "text": "x"}]`` as ``{"A": "x"}``."""
+    result: dict[str, str] = {}
+    for key, option in zip(_CHOICE_KEYS, options, strict=False):
+        if isinstance(option, dict):
+            option = next(
+                (option[name] for name in ("text", "content", "value", "option") if option.get(name)), ""
+            )
+        result[key] = _OPTION_PREFIX.sub("", str(option or ""), count=1)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +372,7 @@ class QuizHistoryEntry:
     user_answer: str
     is_correct: bool | None
     turn_id: str = ""
+    partly: bool = False
 
 
 @dataclass
@@ -367,6 +396,14 @@ class QuizPair:
 # ---------------------------------------------------------------------------
 # QuestionPipeline
 # ---------------------------------------------------------------------------
+
+
+def _is_answerable(qa_pair: QuizPair) -> bool:
+    if _UNANSWERABLE & set(qa_pair.metadata.get("issues") or ()):
+        return False
+    return qa_pair.question_type != QuestionType.CHOICE.value or (
+        len(qa_pair.options or {}) >= 2 and qa_pair.correct_answer in (qa_pair.options or {})
+    )
 
 
 class QuestionPipeline:
@@ -591,6 +628,7 @@ class QuestionPipeline:
 
         # ----- Phase 3: Quiz (per-question) -----
         qa_pairs: list[QuizPair] = []
+        skipped = 0
         async with stream.stage(STAGE_QUIZZING, source=SOURCE):
             for index, template in enumerate(plan.templates):
                 self._check_reading_source(context)
@@ -608,17 +646,30 @@ class QuestionPipeline:
                     client=client,
                 )
                 self._check_reading_source(context)
+                if not _is_answerable(qa_pair):
+                    # DeepSteam: it used to be shown as "[Generation failed]"
+                    # with the answer "N/A", and marked against the learner.
+                    skipped += 1
+                    await stream.progress(
+                        self._t("notices.question_skipped", number=index + 1),
+                        source=SOURCE,
+                        stage=STAGE_QUIZZING,
+                        metadata={"trace_kind": "warning", "code": "quiz_question_skipped"},
+                    )
+                    continue
                 await self._emit_quiz_question(
                     stream=stream,
                     qa_pair=qa_pair,
-                    index=index,
+                    index=len(qa_pairs),
                     total=len(plan.templates),
                 )
                 qa_pairs.append(qa_pair)
 
         # ----- Result envelope -----
+        if skipped and not qa_pairs:
+            raise QuizGenerationError(self._t("notices.questions_unusable"))
         result_payload = self._build_result_payload(
-            plan, qa_pairs, is_mimic=is_mimic, finish_text=finish_text
+            plan, qa_pairs, is_mimic=is_mimic, finish_text=finish_text, skipped=skipped
         )
         await emit_capability_result(stream, result_payload, source=SOURCE, usage=self.usage)
         return result_payload
@@ -1097,7 +1148,15 @@ class QuestionPipeline:
         # multiple stream chunks; recording each one would N× inflate calls.
         usage_seen = None
         try:
-            response_stream = await client.chat.completions.create(**kwargs)
+            try:
+                response_stream = await client.chat.completions.create(**kwargs)
+            except Exception as create_exc:
+                if not is_stream_options_unsupported(create_exc):
+                    raise
+                # Provider rejected ``stream_options``; retry once without it
+                # (same fallback as ``agent_loop`` / ``labeled_step``).
+                kwargs.pop("stream_options", None)
+                response_stream = await client.chat.completions.create(**kwargs)
             async for chunk in response_stream:
                 usage_frame = getattr(chunk, "usage", None)
                 if usage_frame is not None:
@@ -1304,6 +1363,7 @@ class QuestionPipeline:
         *,
         is_mimic: bool = False,
         finish_text: str = "",
+        skipped: int = 0,
     ) -> dict[str, Any]:
         """Compose the terminal envelope.
 
@@ -1341,15 +1401,17 @@ class QuestionPipeline:
             # Mimic mode: no Phase 1 ran, so there's no streamed preface
             # to preserve. Fall back to the legacy summary markdown.
             response_body = markdown or "No questions generated."
+        if skipped:
+            response_body += "\n\n" + self._t("notices.questions_skipped", count=skipped)
         payload: dict[str, Any] = {
             "response": response_body,
             "summary": {
-                "success": successful == len(qa_pairs) and bool(qa_pairs),
+                "success": successful == len(plan.templates) and bool(qa_pairs),
                 "source": "exam" if is_mimic else "topic",
                 "requested": len(plan.templates),
                 "template_count": len(plan.templates),
                 "completed": successful,
-                "failed": len(qa_pairs) - successful,
+                "failed": len(qa_pairs) + skipped - successful,
                 "templates": [self._template_to_dict(t) for t in plan.templates],
                 "results": results,
                 "analysis": plan.analysis,
@@ -1361,27 +1423,46 @@ class QuestionPipeline:
     # ------------------------------------------------------------------
     # Quiz payload parsing / validation / normalization
     # ------------------------------------------------------------------
-    @staticmethod
-    def _parse_quiz_payload(raw: str) -> dict[str, Any]:
+    @classmethod
+    def _parse_quiz_payload(cls, raw: str) -> dict[str, Any]:
         text = (raw or "").strip()
         if not text:
             return {}
+        # ``question`` is Markdown and a coding answer is code, so a fence in the
+        # reply can sit inside a field. A complete object is taken as it is
+        # before any fence is read as a wrapper around the JSON.
+        try:
+            parsed = loads_with_latex(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
         # Strip a single fenced block if the model wrapped the JSON
         fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
         if fence:
-            text = fence.group(1).strip()
+            unwrapped = cls._first_json_object(fence.group(1).strip())
+            if unwrapped:
+                return unwrapped
+        # No fence, or the wrapped object's own fences cut the match short.
+        return cls._first_json_object(text)
+
+    @staticmethod
+    def _first_json_object(text: str) -> dict[str, Any]:
         try:
-            parsed = json.loads(text)
+            parsed = loads_with_latex(text)
         except json.JSONDecodeError:
             # First JSON object only; trailing brace-prose must not extend the slice.
-            start = text.find("{")
-            if start == -1:
-                return {}
-            try:
-                parsed, _end = json.JSONDecoder().raw_decode(text[start:])
-            except json.JSONDecodeError:
-                return {}
-        return parsed if isinstance(parsed, dict) else {}
+            parsed = None
+            for source in (text, preserve_latex_escapes(text)):
+                start = source.find("{")
+                if start == -1:
+                    return {}
+                try:
+                    parsed, _end = json.JSONDecoder().raw_decode(source[start:])
+                except json.JSONDecodeError:
+                    continue
+                break
+        return restore_latex(parsed) if isinstance(parsed, dict) else {}
 
     @classmethod
     def _normalize_quiz_payload(
@@ -1395,6 +1476,8 @@ class QuestionPipeline:
         normalized["explanation"] = str(normalized.get("explanation", "") or "").strip()
 
         raw_options = normalized.get("options")
+        if isinstance(raw_options, list):
+            raw_options = _options_from_list(raw_options)
         if expected_type == QuestionType.CHOICE.value:
             clean: dict[str, str] = {}
             if isinstance(raw_options, dict):
@@ -1405,9 +1488,9 @@ class QuestionPipeline:
                         clean[k] = v
             normalized["options"] = clean or None
             if clean and normalized["correct_answer"]:
-                ans = normalized["correct_answer"].upper().strip()
-                if ans in clean:
-                    normalized["correct_answer"] = ans
+                ans = _OPTION_LETTER.match(normalized["correct_answer"].upper())
+                if ans and ans[1] in clean:
+                    normalized["correct_answer"] = ans[1]
                 else:
                     for key, value in clean.items():
                         if normalized["correct_answer"].lower() == value.lower():
@@ -1425,6 +1508,11 @@ class QuestionPipeline:
                 normalized["correct_answer"] = "false"
         else:
             normalized["options"] = None
+            if expected_type == QuestionType.FILL_IN_BLANK.value:
+                # Models draw the blank in several ways; the card knows one.
+                normalized["question"] = _DRAWN_BLANK.sub(
+                    _FILL_IN_BLANK_TOKEN, normalized["question"]
+                )
         return normalized
 
     @classmethod
@@ -1472,15 +1560,12 @@ class QuestionPipeline:
         *,
         issues: list[str],
     ) -> QuizPair:
-        question = str(payload.get("question") or "").strip()
-        if not question:
-            question = f"[Generation failed] {template.topic}"
         return QuizPair(
             question_id=template.question_id,
-            question=question,
+            question=str(payload.get("question") or "").strip(),
             question_type=template.question_type,
-            correct_answer=str(payload.get("correct_answer") or "").strip() or "N/A",
-            explanation=str(payload.get("explanation") or "").strip() or "N/A",
+            correct_answer=str(payload.get("correct_answer") or "").strip(),
+            explanation=str(payload.get("explanation") or "").strip(),
             options=payload.get("options") if isinstance(payload.get("options"), dict) else None,
             topic=template.topic,
             difficulty=template.difficulty,
@@ -1540,10 +1625,20 @@ class QuestionPipeline:
                 final_meta=final_meta,
             )
             calls += 1
-            if step.label == LABEL_FINISH and not find_inline_labels(
-                step.text, allowed_labels=_PROTOCOL_EXPLORE.allowed
-            ):
-                return step.text, True, calls
+            if not find_inline_labels(step.text, allowed_labels=_PROTOCOL_EXPLORE.allowed):
+                if step.label == LABEL_FINISH:
+                    return step.text, True, calls
+                if step.text.strip():
+                    # Only one label is left at this point, so its absence
+                    # does not make the answer unclear.
+                    if final_meta is not None:
+                        await stream.content(
+                            step.text,
+                            source=SOURCE,
+                            stage=stage,
+                            metadata=merge_trace_metadata(final_meta, {"trace_kind": "llm_output"}),
+                        )
+                    return step.text, True, calls
             messages.append(
                 assistant_message(
                     step.text[:500],
@@ -1865,7 +1960,7 @@ class QuestionPipeline:
             return self._t("empty.no_quiz_history")
         lines = [
             (
-                f"- ({entry.turn_id or '?'}) [{self._correctness_label(entry.is_correct)}] "
+                f"- ({entry.turn_id or '?'}) [{self._correctness_label(entry.is_correct, entry.partly)}] "
                 f"{entry.question[:160]}"
                 + (
                     f" — learner answer: {entry.user_answer[:80]}; "
@@ -1878,7 +1973,9 @@ class QuestionPipeline:
         ]
         return "\n".join(lines)
 
-    def _correctness_label(self, is_correct: bool | None) -> str:
+    def _correctness_label(self, is_correct: bool | None, partly: bool = False) -> str:
+        if partly:
+            return "partly correct" if self.language != "zh" else "部分做对"
         if is_correct is True:
             return "correct" if self.language != "zh" else "做对"
         if is_correct is False:
@@ -1974,6 +2071,15 @@ class QuestionPipeline:
     # Visible failure
     # ------------------------------------------------------------------
     async def _emit_visible_failure(self, stream: StreamBus, exc: BaseException) -> None:
+        """Put a failure into the answer when its text was written for the learner.
+
+        DeepSteam: the orchestrator ends every failed turn with calm text and the
+        raw text goes to the log. Writing the raw text here as well showed it to
+        the learner, and because it counted as a partial answer, a short
+        connection fault was never retried.
+        """
+        if not isinstance(exc, QuizPlanningError):
+            return
         call_id = new_call_id("quiz-failure")
         meta = build_trace_metadata(
             call_id=call_id,
@@ -1984,7 +2090,7 @@ class QuestionPipeline:
             trace_role="response",
             trace_group="stage",
         )
-        message = str(exc) if isinstance(exc, QuizPlanningError) else f"{type(exc).__name__}: {exc}"
+        message = str(exc)
         await stream.error(
             message,
             source=SOURCE,
@@ -2111,6 +2217,9 @@ class _BaseLoopHost:
             default=f"Protocol violation: {violation}.",
         )
 
+    def accepts_unlabelled(self, text: str, repeated: bool) -> bool:
+        return repeated
+
     # The two attributes below are set by each subclass.
     _stage: str = ""
     _trace_id_prefix: str = "iter"
@@ -2199,9 +2308,8 @@ class _ExploreLoopHost(_BaseLoopHost):
         return iter_meta, final_meta
 
     async def emit_final(self, text: str, final_meta: dict[str, Any]) -> None:
-        # Reached when ``stream_body_live=False`` would have been set; the
-        # explore loop runs with ``stream_body_live=True`` so the
-        # ``run_agentic_loop`` skips this. Kept for protocol compliance.
+        # The explore loop streams a labelled FINISH live, so this is reached
+        # only for a closing text that came without its label.
         if not text:
             return
         await self._stream.content(
@@ -2277,6 +2385,11 @@ class _QuizLoopHost(_BaseLoopHost):
     async def emit_final(self, text: str, final_meta: dict[str, Any]) -> None:
         # Intentional no-op. See class docstring.
         return
+
+    def accepts_unlabelled(self, text: str, repeated: bool) -> bool:
+        # A finished question speaks for itself; any other text gets repaired.
+        payload = self._pipeline._parse_quiz_payload(text)
+        return bool(payload.get("question") and payload.get("correct_answer"))
 
     async def force_finalize(
         self,

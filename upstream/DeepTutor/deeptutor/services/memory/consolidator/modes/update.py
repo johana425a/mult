@@ -57,6 +57,7 @@ from deeptutor.services.memory.ops import AddOp
 from deeptutor.services.memory.ops import apply as apply_ops
 from deeptutor.services.memory.paths import L3Slot, Surface
 from deeptutor.services.memory.settings import load_memory_settings
+from deeptutor.utils.latex_text import loads_with_latex
 
 logger = logging.getLogger(__name__)
 
@@ -597,7 +598,7 @@ def _parse_facts(raw: str) -> list[ExtractedFact]:
     if snippet is None:
         return []
     try:
-        data = json.loads(snippet)
+        data = loads_with_latex(snippet)
     except json.JSONDecodeError:
         return []
     items = data.get("facts") if isinstance(data, dict) else None

@@ -1175,6 +1175,7 @@ class LearningService:
         source_aliases: dict[str, str] | None = None,
         topic_sources: list[TopicSource] | None = None,
         fresh_identity: bool = False,
+        expected_revision: int | None = None,
     ) -> LearningProgress:
         """Install a module set, optionally naming a path that has no name yet.
 
@@ -1187,9 +1188,16 @@ class LearningService:
         ``identity_mode`` is ``semantic`` for a full outline replace (unique
         ``(name, type)`` mapping) and ``explicit`` for targeted revise / topic
         edits that already carry durable IDs. Position never establishes identity.
+
+        ``expected_revision`` is the revision an editor opened. A path that has
+        changed or been deleted since then is left as it is.
         """
 
         def replace(tx):
+            if expected_revision is not None and tx.base_revision != expected_revision:
+                from deeptutor.learning.storage import LearningConflictError
+
+                raise LearningConflictError(book_id, expected_revision, tx.base_revision)
             if name.strip() and not tx.progress.name.strip():
                 tx.progress.name = name.strip()[:_MAX_PATH_NAME_LEN]
             applied_modules = [module.model_copy(deep=True) for module in modules]
@@ -1332,7 +1340,7 @@ class LearningService:
                 turn_id=turn_id,
             )
 
-        progress, _ = self._store.mutate(book_id, replace, create=True)
+        progress, _ = self._store.mutate(book_id, replace, create=expected_revision is None)
         return progress
 
     def create_topic(

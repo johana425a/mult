@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, cast
 import uuid
 
-from deeptutor.agents._shared.capability_result import emit_capability_result
+from deeptutor.agents._shared.capability_result import emit_plain_reply
 from deeptutor.capabilities.audio_overview.pipeline import (
     AudioOverviewError,
     AudioOverviewPipeline,
@@ -14,8 +15,11 @@ from deeptutor.capabilities.audio_overview.request_config import AudioOverviewRe
 from deeptutor.core.capability_protocol import CapabilityManifest, StreamBusProtocol, TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.i18n import StatusI18n
+from deeptutor.runtime.capability_availability import speech_configured
 from deeptutor.runtime.request_contracts import get_capability_request_schema
 from deeptutor.runtime.stream_bus import StreamBus
+
+logger = logging.getLogger(__name__)
 
 
 class AudioOverviewCapability(TurnCapability):
@@ -39,22 +43,32 @@ class AudioOverviewCapability(TurnCapability):
         stream = cast(StreamBus, protocol_stream)
         i18n = StatusI18n(self.name, context.language, module="capabilities")
         kb_name = str(context.knowledge_bases[0]) if context.knowledge_bases else ""
-        if not kb_name:
-            raise AudioOverviewError(
-                i18n.t("missing_kb", "Attach a knowledge base to create an audio overview.")
-            )
+        missing = "" if kb_name else "missing_kb"
+        if not missing and not speech_configured():
+            missing = "missing_voice"
+        if not missing:
+            try:
+                await self._create(context, stream, i18n, kb_name)
+            except AudioOverviewError as exc:
+                logger.warning("Audio overview stopped (%s): %s", exc.reason, exc)
+                missing = exc.reason
+        if missing:
+            # Something for the learner to do, not a fault: no failed turn, and
+            # nothing for the page to repeat by itself.
+            await emit_plain_reply(stream, i18n.t(missing, missing), source=self.name)
 
+    async def _create(
+        self, context: UnifiedContext, stream: StreamBus, i18n: StatusI18n, kb_name: str
+    ) -> None:
         request_config = AudioOverviewRequestConfig.model_validate(context.config_overrides or {})
         if request_config.topic and request_config.topic != context.user_message:
             topic = request_config.topic
         else:
-            topic = context.user_message or "Knowledge base overview"
+            topic = context.user_message or i18n.t("default_topic", "Main ideas")
 
         workspace = context.runtime.workspace
         if workspace is None or not workspace.output_dir:
-            raise AudioOverviewError(
-                i18n.t("missing_workspace", "No writable runtime workspace is available.")
-            )
+            raise AudioOverviewError("No writable runtime workspace.", "missing_workspace")
 
         from deeptutor.services.prompt import get_prompt_manager
 
@@ -113,20 +127,24 @@ class AudioOverviewCapability(TurnCapability):
                     stage="publishing",
                 )
 
-        await emit_capability_result(
+        response = artifacts.transcript
+        if artifacts.audio_path is None:
+            response = i18n.t("no_audio", "The voice service returned no sound.") + "\n\n" + response
+        await emit_plain_reply(
             stream,
-            {
-                "response": artifacts.transcript,
+            response,
+            source=self.name,
+            stage="publishing",
+            details={
                 "title": artifacts.title,
                 "kb_name": kb_name,
                 "selected_kbs": list(context.knowledge_bases),
                 "citations": artifacts.citations,
                 "segments": [segment.model_dump() for segment in artifacts.script.segments],
-                "audio_path": artifacts.audio_path.name,
+                "audio_path": artifacts.audio_path.name if artifacts.audio_path else "",
                 "transcript_path": artifacts.transcript_path.name,
                 "workspace_items": artifacts.workspace_items,
             },
-            source=self.name,
         )
 
 

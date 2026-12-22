@@ -397,7 +397,7 @@ export default function GuardianSettingsPage() {
                         )
                       }
                     />
-                    <span>{extension.name}</span>
+                    <span>{t(extension.name)}</span>
                   </label>
                 ))}
               </div>

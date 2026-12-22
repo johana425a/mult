@@ -73,6 +73,7 @@ from deeptutor.services.settings.interface_settings import (
 from deeptutor.services.settings.interface_settings import (
     UiLanguage,
     atomic_update,
+    merge_ui_fields,
     resolve_languages,
     sanitize_enabled_tools,
 )
@@ -560,7 +561,7 @@ def save_ui_settings(settings: dict[str, Any]) -> None:
 
 def patch_ui_settings(**fields: Any) -> None:
     """Change individual UI fields without rewriting the rest of the document."""
-    atomic_update(_settings_file(), lambda stored: {**stored, **fields})
+    atomic_update(_settings_file(), lambda stored: merge_ui_fields(stored, fields))
 
 
 def _require_settings_admin() -> None:
@@ -2154,7 +2155,10 @@ async def update_ui_settings(update: UISettingsUpdate):
 
 @router.post("/reset")
 async def reset_settings():
-    save_ui_settings(DEFAULT_UI_SETTINGS)
+    # Written out, the default reply language would stop following the interface.
+    save_ui_settings(
+        {key: value for key, value in DEFAULT_UI_SETTINGS.items() if key != "response_language"}
+    )
     return DEFAULT_UI_SETTINGS
 
 

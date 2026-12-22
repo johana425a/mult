@@ -111,6 +111,20 @@ def initialize_practice(conn: sqlite3.Connection) -> None:
                 version = version + 1
             WHERE entry_id = NEW.id AND (OLD.is_correct = 1 OR OLD.result = 'ungraded');
         END;
+        -- DeepSteam: a corrected verdict on the same answer means there was no
+        -- mistake. A new, right answer after a wrong one keeps the record.
+        DROP TRIGGER IF EXISTS practice_withdraw_mistake;
+        CREATE TRIGGER practice_withdraw_mistake
+        AFTER UPDATE OF is_correct, result ON notebook_entries
+        WHEN OLD.is_correct = 0 AND COALESCE(OLD.result, '') != 'ungraded'
+            AND (NEW.is_correct = 1 OR NEW.result = 'ungraded')
+            AND NEW.user_answer IS OLD.user_answer
+            AND NEW.user_answer_images_json IS OLD.user_answer_images_json
+            AND (NEW.user_answer != '' OR NEW.user_answer_images_json NOT IN ('', '[]'))
+        BEGIN
+            UPDATE practice_review_state SET is_mistake = 0, version = version + 1
+            WHERE entry_id = NEW.id AND is_mistake = 1 AND review_count = 0;
+        END;
     """)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(practice_review_state)")}
     if "retention_json" not in columns:

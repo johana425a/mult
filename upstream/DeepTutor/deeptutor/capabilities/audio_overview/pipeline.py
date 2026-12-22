@@ -7,20 +7,30 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 import io
 from pathlib import Path
+import logging
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import Any
 import wave
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from deeptutor.capabilities.audio_overview.request_config import AudioOverviewRequestConfig
+from deeptutor.services.llm.reasoning_params import RETRY_REASONING_EFFORT
 from deeptutor.utils.json_parser import parse_json_response
+
+logger = logging.getLogger(__name__)
 
 
 class AudioOverviewError(ValueError):
-    """A user-readable failure in one of the deterministic pipeline gates."""
+    """The overview cannot go on; ``reason`` names the learner's sentence for it
+    (``status`` in capabilities/prompts/*/audio_overview.yaml)."""
+
+    def __init__(self, message: str, reason: str = "script_unusable") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class ScriptSegment(BaseModel):
@@ -35,19 +45,7 @@ class AudioOverviewScript(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     title: str = Field(min_length=1, max_length=200)
-    segments: list[ScriptSegment] = Field(min_length=2, max_length=80)
-
-    @model_validator(mode="after")
-    def _validate_alternating_roles(self) -> AudioOverviewScript:
-        for index, segment in enumerate(self.segments):
-            expected = "host" if index % 2 == 0 else "expert"
-            if segment.speaker != expected:
-                raise ValueError(
-                    f"segment {index + 1} must be spoken by {expected}, "
-                    f"not {segment.speaker or 'unknown'}"
-                )
-            segment.source_ids = list(dict.fromkeys(segment.source_ids))
-        return self
+    segments: list[ScriptSegment] = Field(min_length=1, max_length=80)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,14 +78,14 @@ class AudioOverviewArtifacts:
     title: str
     script: AudioOverviewScript
     transcript: str
-    audio_path: Path
+    audio_path: Path | None
     transcript_path: Path
     citations: list[dict[str, str]]
     workspace_items: list[dict[str, Any]]
 
 
 RagSearchFunc = Callable[..., Awaitable[dict[str, Any]]]
-CompleteFunc = Callable[[str, str], Awaitable[str]]
+CompleteFunc = Callable[..., Awaitable[str]]
 SpeechFunc = Callable[..., Awaitable[tuple[bytes, str]]]
 
 _MAX_QUERY_CHARS = 1_000
@@ -107,10 +105,33 @@ def _wave_parameters(audio: bytes) -> tuple[int, int, int] | None:
         return None
 
 
+def _as_wave(audio: bytes, content_type: str) -> tuple[bytes, str]:
+    """Raw samples in a container, so that nothing else is needed to join them."""
+    from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
+
+    pcm = _parse_pcm_content_type(content_type)
+    if pcm is None:
+        return audio, content_type
+    sample_rate, channels = pcm
+    return _pcm16_to_wav(audio, sample_rate=sample_rate, channels=channels), "audio/wav"
+
+
+def _joinable_format(formats: list[str]) -> str | None:
+    """A format the model offers and this computer can put together.
+
+    ``None`` keeps the one from Settings. Asking every model for mp3 was refused
+    by those that only speak wav.
+    """
+    if shutil.which("ffmpeg") and (not formats or "mp3" in formats):
+        return "mp3"
+    return "wav" if "wav" in formats else None
+
+
 def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -> Path:
     """Join decoded audio frames, never whole encoded files or mismatched MIME types."""
     if not parts or any(not audio for audio, _ in parts):
         raise AudioOverviewError("The speech provider returned empty audio.")
+    parts = [_as_wave(audio, content_type) for audio, content_type in parts]
     wave_params = [_wave_parameters(audio) for audio, _ in parts]
     if all(params is not None and params == wave_params[0] for params in wave_params):
         output = output_dir / f"{stem}.wav"
@@ -129,14 +150,7 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
         raw_path = Path(directory) / "joined.pcm"
         try:
             with raw_path.open("wb") as raw:
-                for audio, content_type in parts:
-                    input_args: list[str] = []
-                    from deeptutor.services.voice.audio import _parse_pcm_content_type
-
-                    pcm = _parse_pcm_content_type(content_type)
-                    if pcm is not None:
-                        sample_rate, channels = pcm
-                        input_args = ["-f", "s16le", "-ar", str(sample_rate), "-ac", str(channels)]
+                for audio, _ in parts:
                     decoded = subprocess.run(  # nosec B607 - fixed ffmpeg argv, no shell; missing binary is caught below
                         [
                             "ffmpeg",
@@ -144,7 +158,6 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
                             "-loglevel",
                             "error",
                             "-nostdin",
-                            *input_args,
                             "-i",
                             "pipe:0",
                             "-f",
@@ -196,26 +209,58 @@ def _render_audio(parts: list[tuple[bytes, str]], output_dir: Path, stem: str) -
     return output
 
 
-def parse_script(raw_response: str, citation_ids: set[str]) -> AudioOverviewScript:
-    """Parse and strictly validate the LLM script without repairing citations."""
+_HOST_NAMES = ("host", "主持", "speaker 1", "speaker a", "interviewer")
+_EXPERT_NAMES = ("expert", "专家", "嘉宾", "guest", "speaker 2", "speaker b")
 
+
+def _role(value: Any, previous: str) -> str:
+    """Who speaks; a name that says neither takes the turn after *previous*."""
+    name = str(value or "").strip().casefold()
+    if name.startswith(_HOST_NAMES) or name in {"a", "1", "甲"}:
+        return "host"
+    if name.startswith(_EXPERT_NAMES) or name in {"b", "2", "乙"}:
+        return "expert"
+    return "expert" if previous == "host" else "host"
+
+
+def parse_script(raw_response: str, citation_ids: set[str], title: str = "") -> AudioOverviewScript:
+    """Read the script; the words stay as written, and no citation is invented.
+
+    Two parts of one speaker in a row are one part. An ID that is not one of
+    the retrieved sources is left out: the sentence then stands uncited, which
+    is what the learner should see.
+    """
     payload = parse_json_response(raw_response, fallback=None)
-    if not isinstance(payload, dict):
-        raise AudioOverviewError("The audio overview model did not return a JSON object.")
+    if isinstance(payload, list):
+        payload = {"segments": payload}
+    rows = payload.get("segments") or payload.get("script") if isinstance(payload, dict) else None
+    segments: list[dict[str, Any]] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        text = str(row.get("text") or row.get("content") or "").strip()[:4_000]
+        if not text:
+            continue
+        previous = segments[-1]["speaker"] if segments else ""
+        speaker = _role(row.get("speaker") or row.get("role"), previous)
+        named = row.get("source_ids") or []
+        named = [str(item).strip(" []") for item in (named if isinstance(named, list) else [named])]
+        cited = [item for item in dict.fromkeys(named) if item in citation_ids]
+        if speaker == previous and len(segments[-1]["text"]) + len(text) < 4_000:
+            segments[-1]["text"] += "\n" + text
+            segments[-1]["source_ids"] = list(dict.fromkeys([*segments[-1]["source_ids"], *cited]))
+        else:
+            segments.append({"speaker": speaker, "text": text, "source_ids": cited})
+    if not segments:
+        raise AudioOverviewError("The audio overview model did not return a script.")
+    said = payload.get("title") if isinstance(payload, dict) else ""
     try:
-        script = AudioOverviewScript.model_validate(payload)
-    except ValidationError as exc:
-        details = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
-            for error in exc.errors()
+        return AudioOverviewScript(
+            title=(str(said or "").strip() or title.strip() or "Audio overview")[:200],
+            segments=[ScriptSegment(**segment) for segment in segments[:80]],
         )
-        raise AudioOverviewError(f"Invalid audio overview script: {details}") from exc
-
-    for index, segment in enumerate(script.segments, start=1):
-        unknown = sorted(set(segment.source_ids) - citation_ids)
-        if unknown:
-            raise AudioOverviewError(f"Invalid citation in segment {index}: {', '.join(unknown)}.")
-    return script
+    except ValidationError as exc:
+        raise AudioOverviewError(f"Invalid audio overview script: {exc}") from exc
 
 
 def _first_text(row: Mapping[str, Any], fields: tuple[str, ...]) -> str:
@@ -252,7 +297,7 @@ def normalize_rag_result(result: Mapping[str, Any]) -> RetrievedContext:
         reason = str(
             result.get("answer") or result.get("content") or "the knowledge base is not searchable"
         )
-        raise AudioOverviewError(f"RAG retrieval failed: {reason[:500]}")
+        raise AudioOverviewError(f"RAG retrieval failed: {reason[:500]}", "kb_unreadable")
 
     citations: list[SourceCitation] = []
     for index, row in enumerate(_source_rows(result), start=1):
@@ -269,7 +314,7 @@ def normalize_rag_result(result: Mapping[str, Any]) -> RetrievedContext:
 
     answer = str(result.get("answer") or result.get("content") or "").strip()
     if not answer and not citations:
-        raise AudioOverviewError("The knowledge base returned no usable content.")
+        raise AudioOverviewError("The knowledge base returned no usable content.", "kb_empty")
     return RetrievedContext(answer=answer[:_MAX_CONTEXT_CHARS], citations=citations)
 
 
@@ -287,16 +332,17 @@ def _transcript(script: AudioOverviewScript, citations: list[SourceCitation], la
             "expert": "专家",
         }
     )
+    chinese = language.startswith("zh")
     lines = [f"# {script.title}", ""]
     if citations:
-        lines.extend(["## Sources", ""])
+        lines.extend(["## 资料来源" if chinese else "## Sources", ""])
         lines.extend(
             f"- [{citation.source_id}] {citation.title}"
             + (f" — {citation.locator}" if citation.locator else "")
             for citation in citations
         )
         lines.append("")
-    lines.append("## Transcript")
+    lines.append("## 文字稿" if chinese else "## Transcript")
     lines.append("")
     for segment in script.segments:
         marker = " ".join(f"[{source_id}]" for source_id in segment.source_ids)
@@ -339,8 +385,7 @@ class AudioOverviewPipeline:
     async def retrieve(
         self, *, topic: str, kb_name: str, request_config: AudioOverviewRequestConfig
     ) -> RetrievedContext:
-        query = " ".join(part.strip() for part in (topic, "audio overview") if part)
-        query = query[:_MAX_QUERY_CHARS]
+        query = topic.strip()[:_MAX_QUERY_CHARS]
         rag_search = self._rag_search_func
         if rag_search is None:
             from deeptutor.tools.rag_tool import rag_search as rag_search_impl
@@ -367,9 +412,12 @@ class AudioOverviewPipeline:
 
             llm_config = get_llm_config()
 
-            async def complete(prompt: str, system_prompt: str) -> str:
+            async def complete(prompt: str, system_prompt: str, effort: str | None = None) -> str:
+                config = llm_config
+                if effort:
+                    config = llm_config.model_copy(update={"reasoning_effort": effort})
                 return await llm_factory.complete_with_config(
-                    llm_config,
+                    config,
                     prompt,
                     system_prompt=system_prompt,
                 )
@@ -393,8 +441,13 @@ class AudioOverviewPipeline:
             f"{citation_block}\n\n"
             f"Retrieved context:\n{context.answer or '(no synthesized answer)'}"
         )
-        raw = await complete(prompt, self.system_prompt)
-        return parse_script(raw, context.citation_ids)
+        try:
+            raw = await complete(prompt, self.system_prompt)
+            return parse_script(raw, context.citation_ids, topic)
+        except AudioOverviewError:
+            # Mostly a model that thought until nothing was left for the answer.
+            raw = await complete(prompt, self.system_prompt, RETRY_REASONING_EFFORT)
+            return parse_script(raw, context.citation_ids, topic)
 
     async def publish(
         self,
@@ -405,56 +458,26 @@ class AudioOverviewPipeline:
         request_config: AudioOverviewRequestConfig,
     ) -> AudioOverviewArtifacts:
         if self.workspace_output_dir is None:
-            raise AudioOverviewError("No writable runtime workspace is available.")
-
-        speech = self._speech_func
-        if speech is None:
-            from deeptutor.services.voice import synthesize_speech as synthesize_speech_impl
-
-            speech = synthesize_speech_impl
-
-        host_voice = request_config.host_voice
-        expert_voice = request_config.expert_voice
-        if self._speech_func is None and (host_voice is None or expert_voice is None):
-            from deeptutor.services.config.provider_runtime import resolve_tts_runtime_config
-            from deeptutor.services.voice.options import voice_model_options
-
-            tts = resolve_tts_runtime_config()
-            choices = voice_model_options(tts.provider_name, "tts", tts.model).get("voices", [])
-            host_voice = host_voice or tts.voice
-            expert_voice = expert_voice or next(
-                (str(item["id"]) for item in choices if item.get("id") != host_voice), None
-            )
-            if not host_voice or not expert_voice:
-                raise AudioOverviewError(
-                    "Configure distinct host and expert voices for the active TTS model."
-                )
-        else:
-            host_voice = host_voice or "host"
-            expert_voice = expert_voice or "expert"
-
-        audio_parts: list[tuple[bytes, str]] = []
-        for segment in script.segments:
-            voice = host_voice if segment.speaker == "host" else expert_voice
-            audio, content_type = await speech(
-                segment.text,
-                voice=voice,
-                response_format="mp3",
-            )
-            audio_parts.append((audio, content_type))
+            raise AudioOverviewError("No writable runtime workspace is available.", "missing_workspace")
 
         stem = _safe_stem(f"{turn_id}-audio-overview", "audio-overview")
         transcript_path = self.workspace_output_dir / f"{stem}.md"
         transcript = _transcript(script, context.citations, self.language)
-
         try:
             self.workspace_output_dir.mkdir(parents=True, exist_ok=True)
+            transcript_path.write_text(transcript, encoding="utf-8")
+        except OSError as exc:
+            raise AudioOverviewError(
+                f"Could not write audio overview artifacts: {exc}", "missing_workspace"
+            ) from exc
+        audio_path: Path | None = None
+        try:
+            audio_parts = await self._speak(script, request_config)
             audio_path = await asyncio.to_thread(
                 _render_audio, audio_parts, self.workspace_output_dir, stem
             )
-            transcript_path.write_text(transcript, encoding="utf-8")
-        except OSError as exc:
-            raise AudioOverviewError(f"Could not write audio overview artifacts: {exc}") from exc
+        except Exception:  # noqa: BLE001 - the script is worth having without its sound
+            logger.warning("Audio overview has no sound; its script is kept", exc_info=True)
 
         workspace_items = self._publish_workspace_items(
             audio_path,
@@ -471,9 +494,45 @@ class AudioOverviewPipeline:
             workspace_items=workspace_items,
         )
 
+    async def _speak(
+        self, script: AudioOverviewScript, request_config: AudioOverviewRequestConfig
+    ) -> list[tuple[bytes, str]]:
+        """The voice of every part, in order.
+
+        No voice service lists its voices for us, so without a second one in the
+        request the same voice speaks both parts. It used to be an error, found
+        after the whole script was written.
+        """
+        speech = self._speech_func
+        host_voice, expert_voice = request_config.host_voice, request_config.expert_voice
+        response_format: str | None = "mp3"
+        if speech is None:
+            from deeptutor.services.config.provider_runtime import resolve_tts_runtime_config
+            from deeptutor.services.voice import synthesize_speech as speech
+            from deeptutor.services.voice.options import voice_model_options
+
+            tts = resolve_tts_runtime_config()
+            options = voice_model_options(tts.provider_name, "tts", tts.model)
+            host_voice = host_voice or tts.voice or None
+            others = [str(item["id"]) for item in options.get("voices", []) if item.get("id")]
+            expert_voice = expert_voice or next(
+                (voice for voice in others if voice != host_voice), host_voice
+            )
+            response_format = _joinable_format(list(options.get("formats") or []))
+        else:
+            host_voice, expert_voice = host_voice or "host", expert_voice or "expert"
+        return [
+            await speech(
+                segment.text,
+                voice=host_voice if segment.speaker == "host" else expert_voice,
+                response_format=response_format,
+            )
+            for segment in script.segments
+        ]
+
     def _publish_workspace_items(
         self,
-        audio_path: Path,
+        audio_path: Path | None,
         transcript_path: Path,
         *,
         title: str,
@@ -485,17 +544,14 @@ class AudioOverviewPipeline:
         service = get_content_workspace_service()
         binding = service.binding_by_id(self.workspace_id)
         logical = self.workspace_logical_dir
+        chinese = self.language.startswith("zh")
+        captions = ("音频概览", "音频概览文字稿") if chinese else (
+            "Audio overview", "Audio overview transcript",
+        )
         rows = [
-            {
-                "path": f"{logical}/{audio_path.name}",
-                "title": title,
-                "caption": "Audio overview",
-            },
-            {
-                "path": f"{logical}/{transcript_path.name}",
-                "title": title,
-                "caption": "Audio overview transcript",
-            },
+            {"path": f"{logical}/{path.name}", "title": title, "caption": caption}
+            for path, caption in zip((audio_path, transcript_path), captions)
+            if path is not None
         ]
         items = service.publish(binding, rows)
         return [item.to_dict() for item in items]

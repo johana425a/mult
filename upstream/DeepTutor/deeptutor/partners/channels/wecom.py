@@ -48,6 +48,7 @@ class WecomChannel(BaseChannel):
 
     name = "wecom"
     display_name = "WeCom"
+    required_modules = ("wecom_aibot_sdk",)
 
     @classmethod
     def default_config(cls) -> dict[str, Any]:

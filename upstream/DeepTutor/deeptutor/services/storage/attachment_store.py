@@ -35,9 +35,11 @@ from pathlib import Path
 import shutil
 from typing import Protocol, runtime_checkable
 from urllib.parse import quote, unquote, urlparse
+from uuid import uuid4
 
 from deeptutor.partners.helpers import safe_filename
 from deeptutor.services.config import load_system_settings
+from deeptutor.services.file_io import _atomic_replace
 from deeptutor.services.path_service import get_path_service
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,8 @@ _LEGACY_SUBPATH = ("workspace", "chat", "attachments")
 _VISIBLE_SUBPATH = ("chat", "attachments")
 # Public route prefix served by deeptutor.api.routers.attachments
 _PUBLIC_URL_PREFIX = "/files/attachments"
+# Messages saved by earlier versions name the same files under the old prefix.
+_READABLE_URL_PREFIXES = (_PUBLIC_URL_PREFIX, "/api/attachments")
 
 
 def _coerce_filename(filename: str) -> str:
@@ -60,6 +64,34 @@ def _coerce_filename(filename: str) -> str:
     base = os.path.basename(filename or "")
     cleaned = safe_filename(base)
     return cleaned or "file"
+
+
+# Most filesystems reject a single path component longer than 255 bytes.
+_NAME_MAX_BYTES = 255
+# Windows also rejects a whole path of 260 characters or more unless the machine
+# opts in. The margin leaves room for files a parser writes beside the upload.
+_WINDOWS_PATH_MAX_CHARS = 245
+_SHORTEST_NAME_CHARS = 16
+
+
+def _fit_filename(name: str, max_bytes: int, max_chars: int | None = None) -> str:
+    """Shorten *name* to *max_bytes* UTF-8 bytes (and *max_chars*), keeping a short extension."""
+    if len(name.encode()) <= max_bytes and (max_chars is None or len(name) <= max_chars):
+        return name
+    stem, dot, ext = name.rpartition(".")
+    ext = dot + ext if stem and len(ext.encode()) <= 16 else ""
+    stem = name[: -len(ext)] if ext else name
+    if max_chars is not None:
+        stem = stem[: max(max_chars - len(ext), 1)]
+    room = max(max_bytes - len(ext.encode()), 1)
+    return stem.encode()[:room].decode(errors="ignore") + ext
+
+
+def _was_shortened(stored: str, prefix: str, filename: str) -> bool:
+    """Whether *stored* and *filename* are one name, cut at different lengths."""
+    wanted = Path(_coerce_filename(filename)).stem
+    kept = Path(stored.removeprefix(prefix)).stem
+    return bool(kept) and (wanted.startswith(kept) or kept.startswith(wanted))
 
 
 @runtime_checkable
@@ -120,8 +152,14 @@ class LocalDiskAttachmentStore:
     def root(self) -> Path:
         return self._root
 
-    def _stored_filename(self, attachment_id: str, filename: str) -> str:
-        return f"{attachment_id}_{_coerce_filename(filename)}"
+    def _stored_filename(self, session_id: str, attachment_id: str, filename: str) -> str:
+        prefix = f"{attachment_id}_"
+        room = _NAME_MAX_BYTES - len(prefix.encode())
+        chars = None
+        if os.name == "nt":
+            used = len(str(self._session_dir(session_id).absolute())) + 1 + len(prefix)
+            chars = max(_WINDOWS_PATH_MAX_CHARS - used, _SHORTEST_NAME_CHARS)
+        return prefix + _fit_filename(_coerce_filename(filename), room, chars)
 
     def _session_dir(self, session_id: str) -> Path:
         sid = _coerce_filename(session_id)
@@ -154,7 +192,7 @@ class LocalDiskAttachmentStore:
         mime_type: str = "",
     ) -> str:
         del mime_type  # not needed for local disk
-        stored = self._stored_filename(attachment_id, filename)
+        stored = self._stored_filename(session_id, attachment_id, filename)
         target = self._safe_join(session_id, stored)
         if target is None:
             raise ValueError(f"refusing to write attachment outside storage root: {stored!r}")
@@ -176,19 +214,18 @@ class LocalDiskAttachmentStore:
     @staticmethod
     def _write_sync(target: Path, data: bytes) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Atomic-ish write: write to .tmp then rename. Avoids exposing a
-        # half-written file via the static handler.
-        tmp = target.with_suffix(target.suffix + ".tmp")
+        # Write beside the target, then rename, so the static handler never
+        # serves half a file. The temporary name is short, because the target's
+        # may already use the whole length limit, and unique per write.
+        temporary = target.with_name(f".upload-{uuid4().hex[:12]}")
         try:
-            with tmp.open("wb") as fh:
-                fh.write(data)
-            os.replace(tmp, target)
+            temporary.write_bytes(data)
+            _atomic_replace(temporary, target)
         finally:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     async def delete_session(self, session_id: str) -> None:
         loop = asyncio.get_running_loop()
@@ -231,15 +268,37 @@ class LocalDiskAttachmentStore:
             logger.warning("failed to remove empty attachment dir %s: %s", session_dir, exc)
 
     def resolve_path(self, *, session_id: str, attachment_id: str, filename: str) -> Path | None:
-        stored = self._stored_filename(attachment_id, filename)
-        target = self._safe_join(session_id, stored)
+        found = self._find(session_id, attachment_id, filename)
+        if found is None and self._legacy_root is not None:
+            legacy = LocalDiskAttachmentStore(self._legacy_root)
+            found = legacy._find(session_id, attachment_id, filename)
+        return found
+
+    def _find(self, session_id: str, attachment_id: str, filename: str) -> Path | None:
+        target = self._safe_join(
+            session_id, self._stored_filename(session_id, attachment_id, filename)
+        )
         if target is not None and target.is_file():
             return target
-        if self._legacy_root is None:
+        # Moving the workspace changes how far a long name was shortened. The
+        # attachment ID still names one upload, so the file is found by it.
+        session_dir = self._session_dir(session_id)
+        if target is None or not attachment_id or session_dir.is_symlink():
             return None
-        legacy = LocalDiskAttachmentStore(self._legacy_root)
-        target = legacy._safe_join(session_id, stored)
-        return target if target is not None and target.is_file() else None
+        suffix = target.suffix.lower()
+        prefix = f"{attachment_id}_"
+        try:
+            entries = [
+                entry
+                for entry in session_dir.iterdir()
+                if entry.name.startswith(prefix) and entry.suffix.lower() == suffix
+            ]
+        except OSError:
+            return None
+        if len(entries) != 1 or not _was_shortened(entries[0].name, prefix, filename):
+            return None
+        found = self._safe_join(session_id, entries[0].name)
+        return found if found is not None and found.is_file() else None
 
     async def materialize_session(self, session_id: str) -> None:
         """Move earlier uploads into the selected workspace before tool discovery."""
@@ -296,9 +355,10 @@ def get_attachment_store() -> AttachmentStore:
 def parse_attachment_url(url: str) -> tuple[str, str, str] | None:
     """``(session_id, attachment_id, filename)`` of an attachment-store URL."""
     path = urlparse(url or "").path
-    if not path.startswith(f"{_PUBLIC_URL_PREFIX}/"):
+    prefix = next((p for p in _READABLE_URL_PREFIXES if path.startswith(f"{p}/")), None)
+    if prefix is None:
         return None
-    parts = path[len(_PUBLIC_URL_PREFIX) + 1 :].split("/")
+    parts = path[len(prefix) + 1 :].split("/")
     if len(parts) != 3:
         return None
     session_id, attachment_id, filename = (unquote(part) for part in parts)
@@ -329,19 +389,26 @@ def read_attachment(url: str) -> bytes | None:
         return None
 
 
-def _attachment_root() -> Path:
+def attachment_workspace_root() -> Path | None:
+    """The workspace folder that holds new uploads, or ``None`` for a custom directory."""
     from deeptutor.services.workspace.context import current_workspace_id, get_workspace_scope
 
     override = str(load_system_settings().get("chat_attachment_dir") or "").strip()
     if override and not current_workspace_id():
-        return Path(override).expanduser().resolve()
+        return None
     scope = get_workspace_scope()
     if scope is not None and scope.workspace_id:
-        content_root = scope.content_root
-    else:
-        from deeptutor.services.workspace import get_content_workspace_service
+        return scope.content_root
+    from deeptutor.services.workspace import get_content_workspace_service
 
-        content_root = get_content_workspace_service().general_binding().root
+    return get_content_workspace_service().general_binding().root
+
+
+def _attachment_root() -> Path:
+    content_root = attachment_workspace_root()
+    if content_root is None:
+        override = str(load_system_settings().get("chat_attachment_dir") or "").strip()
+        return Path(override).expanduser().resolve()
     from deeptutor.services.workspace.models import WorkspaceError
 
     directory = content_root

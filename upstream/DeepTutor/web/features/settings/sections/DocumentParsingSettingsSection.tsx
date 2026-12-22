@@ -1161,6 +1161,7 @@ function JobLog({
   runningLabel: string;
   doneLabel: string;
 }) {
+  const { t } = useTranslation();
   if (!job) return null;
   return (
     <div className="px-1 pb-1">
@@ -1184,7 +1185,7 @@ function JobLog({
           ? runningLabel
           : job.state === "done"
             ? doneLabel
-            : job.message || job.state}
+            : t(job.message || job.state)}
       </div>
       {job.lines.length > 0 && (
         <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border)]/60 bg-[var(--card)] px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--muted-foreground)]">

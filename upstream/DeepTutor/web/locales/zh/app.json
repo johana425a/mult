@@ -2171,7 +2171,8 @@
   "Sign in with the WeChat account this partner should speak as. The bot token is saved on the server.": "用你希望该伙伴对外使用的微信账号登录。令牌保存在服务器上。",
   "WeChat login QR code": "微信登录二维码",
   "WeChat connected.": "微信已连接。",
-  "This channel is not available on the server.": "该频道在此服务器上不可用。",
+  "This version of DeepSteam cannot use this channel.": "当前版本的 DeepSteam 不支持这个频道。",
+  "Switch it off": "停用",
   "Partner": "伙伴",
   "Edited — your version becomes this partner's soul. The original template is untouched.": "已编辑——你的版本将成为这个伙伴的 soul，原模板保持不变。",
   "Mastery-based tutoring with a hard gate": "掌握式辅导：硬门槛 + 间隔复习",
@@ -3856,6 +3857,7 @@
   "Upload books in Reading before assigning them.": "请先在阅读区上传书籍，再分配给学习者。",
   "Allow learner uploads": "允许学习者上传",
   "Reading extensions": "阅读扩展",
+  "Reading quiz": "阅读测验",
   "Video notes": "视频笔记",
   "Add video note": "添加视频笔记",
   "Copy notes": "复制笔记",
@@ -5850,5 +5852,11 @@
   "Remove chapter": "删除这一章",
   "Chapter title": "章节标题",
   "Chapter summary": "本章概要",
-  "Historical account": "历史脉络"
+  "Historical account": "历史脉络",
+  "This engine needs other versions of parts that DeepSteam itself uses, so it was not installed. Nothing was changed.": "这个引擎需要的组件版本与 DeepSteam 自身使用的不一致，因此没有安装。原有内容没有变化。",
+  "Cancelled.": "已取消。",
+  "The outline changed while this window was open, so nothing was saved. Close it and open it again to edit the latest outline.": "这个窗口打开期间，大纲有了变化，所以没有保存。请关闭后重新打开，再修改最新的大纲。",
+  "Audio Overview": "音频概览",
+  "Create a grounded two-voice audio overview and transcript from a knowledge base.": "根据知识库生成双人音频讲解和文字稿。",
+  "Generate math animations or storyboard images with Manim.": "生成数学动画或分镜图。"
 }

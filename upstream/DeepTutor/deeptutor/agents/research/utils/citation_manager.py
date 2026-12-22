@@ -17,6 +17,15 @@ from deeptutor.utils.json_parser import parse_json_response
 _RAG_SOURCE_FIELDS = ("chunks", "documents", "sources", "context", "retrieved_docs")
 
 
+#: How the reference list names the tools that report their own sources.
+_TOOL_TITLES = {
+    "web_search": "Web Search",
+    "preprint": "Preprint",
+    "research_audit": "Paper and code",
+    "research_lit": "Literature",
+}
+
+
 def _as_text(value: Any) -> str:
     """Normalize optional source metadata without leaking ``None`` values."""
     if value is None:
@@ -321,6 +330,13 @@ class CitationManager:
             else:
                 # Unknown tool type, use generic format
                 citation_info = self._extract_generic_citation(citation_id, tool_type, tool_trace)
+                sources = (tool_metadata or {}).get("sources")
+                if isinstance(sources, list) and sources:
+                    citation_info["web_sources"] = [
+                        {"title": source.get("title") or "", "url": source.get("url") or ""}
+                        for source in sources
+                        if isinstance(source, dict)
+                    ]
 
             if citation_info:
                 self._citations[citation_id] = citation_info
@@ -602,7 +618,7 @@ class CitationManager:
                 parts.append(f"[Sources: {', '.join(source_titles)}]")
             return " ".join(parts)
 
-        if tool_type == "web_search":
+        if tool_type == "web_search" or citation.get("web_sources"):
             return self._format_web_search_with_links(citation)
 
         tool_type_display = {"exec": "Code Execution"}.get(tool_type, tool_type)
@@ -674,9 +690,9 @@ class CitationManager:
     def _format_web_search_with_links(citation: dict[str, Any]) -> str:
         query = str(citation.get("query") or "").strip()
         web_sources = citation.get("web_sources") or []
-        head = "Web Search"
+        head = _TOOL_TITLES.get(str(citation.get("tool_type") or "").lower(), "Web Search")
         if query:
-            head = f"Web Search: {html.escape(query)}"
+            head = f"{head}: {html.escape(query)}"
         link_items: list[str] = []
         for source in web_sources:
             url = str(source.get("url") or "").strip()

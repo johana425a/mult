@@ -25,6 +25,7 @@ import logging
 from typing import Any
 
 from deeptutor.agents.question.pipeline import QuizHistoryEntry
+from deeptutor.core.assessment import result_of
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +82,13 @@ async def load_session_quiz_history(
         user_answer = str(raw.get("user_answer") or "").strip()
         correct_answer = str(raw.get("correct_answer") or "").strip()
         # The DB column is a 0/1 INTEGER with default 0 — we can't tell
-        # "answered wrong" from "not answered yet" purely from is_correct.
-        # The user_answer field is authoritative for "did they attempt this".
-        if not user_answer:
-            is_correct: bool | None = None
-        else:
-            is_correct = bool(raw.get("is_correct"))
+        # "answered wrong" from "not answered yet" or "not judged yet" purely
+        # from is_correct. The user_answer field is authoritative for "did they
+        # attempt this", the result for how it was judged.
+        judged = result_of(raw)
+        is_correct: bool | None = None
+        if user_answer and judged not in {"ungraded", "voided"}:
+            is_correct = judged == "correct"
         entries.append(
             QuizHistoryEntry(
                 question=question,
@@ -94,6 +96,7 @@ async def load_session_quiz_history(
                 correct_answer=correct_answer,
                 user_answer=user_answer,
                 is_correct=is_correct,
+                partly=is_correct is False and judged == "partial",
                 turn_id=str(raw.get("turn_id") or "").strip(),
             )
         )

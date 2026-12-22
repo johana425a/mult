@@ -292,6 +292,9 @@ def list_pipelines() -> List[Dict[str, Any]]:
             "name": "GraphRAG",
             "description": "Local knowledge-graph retrieval (global/local/drift/basic). Needs `pip install 'deeptutor[graphrag]'`; indexing is LLM-heavy.",
             "configured": graphrag_ready,
+            # A missing package cannot be added from the app, so the picker
+            # leaves the engine out instead of offering it.
+            "installed": graphrag_ready,
             "requires_api_key": False,
             "modes": graphrag_modes,
             "default_mode": graphrag_default_mode,
@@ -301,6 +304,7 @@ def list_pipelines() -> List[Dict[str, Any]]:
             "name": "LightRAG",
             "description": "Graph + vector retrieval with multimodal parsing (naive/local/global/hybrid/mix). Needs `pip install 'deeptutor[rag-lightrag]'`; indexing is LLM-heavy.",
             "configured": lightrag_ready,
+            "installed": lightrag_ready,
             "requires_api_key": False,
             "modes": lightrag_modes,
             "default_mode": lightrag_default_mode,
