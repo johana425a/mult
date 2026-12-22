@@ -1,0 +1,98 @@
+"""A model that reads text only still answers about pages and files with pictures.
+
+The open reading page and an attached Word or PowerPoint file bring their own
+pictures along. The learner did not add them and cannot remove them, so they
+must not refuse the question.
+"""
+
+import unittest
+from unittest.mock import patch
+
+from deeptutor.core.context import Attachment, UnifiedContext
+from deeptutor.services.session.turns.executor import (
+    _restore_prior_images,
+    _withhold_document_images,
+)
+
+TEXT_ONLY = {"capabilities": {"vision": False}}
+READS_IMAGES = {"capabilities": {"vision_verified": True}}
+
+
+def turn_attachments(*records):
+    keys = ("type", "url", "id")
+    return [Attachment(**{k: v for k, v in r.items() if k in keys}) for r in records], list(records)
+
+
+PAGE = {"type": "image", "id": "rv-abc-1-1", "embedded": True}
+SLIDE = {"type": "image", "id": "file-e01", "embedded": True}
+OWN = {"type": "image", "id": "photo"}
+FILE = {"type": "file", "id": "file"}
+
+
+class TextOnlyModelPictures(unittest.IsolatedAsyncioTestCase):
+    def test_pictures_the_application_added_are_dropped(self):
+        attachments, records = turn_attachments(FILE, SLIDE, PAGE)
+        self.assertEqual(2, _withhold_document_images(attachments, records, TEXT_ONLY))
+        self.assertEqual(["file"], [item.id for item in attachments])
+
+    def test_the_learners_own_picture_is_still_checked(self):
+        attachments, records = turn_attachments(OWN, PAGE)
+        self.assertEqual(1, _withhold_document_images(attachments, records, TEXT_ONLY))
+        self.assertEqual(["photo"], [item.id for item in attachments])
+
+    def test_a_model_that_reads_images_gets_everything(self):
+        attachments, records = turn_attachments(FILE, SLIDE, PAGE, OWN)
+        self.assertEqual(0, _withhold_document_images(attachments, records, READS_IMAGES))
+        self.assertEqual(4, len(attachments))
+
+    def test_earlier_document_pictures_can_be_attached_again(self):
+        attachments = []
+        prior = [{"type": "image", "url": "/files/attachments/slide", "embedded": True}]
+        self.assertEqual(0, _restore_prior_images(attachments, prior, READS_IMAGES))
+        self.assertEqual("/files/attachments/slide", attachments[0].url)
+
+    async def test_pictures_of_pages_read_before_are_not_sent_again(self):
+        from deeptutor.services.session import source_inventory
+
+        def image(ident, **extra):
+            return {"id": ident, "type": "image", "mime_type": "image/png", "url": f"/files/{ident}", **extra}
+
+        lineage = [{"role": "user", "attachments": [
+            image("rv-abc-1-1", embedded=True), image("rp-abc-2", embedded=True),
+            image("file-e01", embedded=True), image("photo"),
+        ]}]
+
+        async def load(*_args):
+            return lineage
+
+        with patch.object(source_inventory, "_load_lineage", load):
+            found = await source_inventory.collect_prior_image_attachments(
+                None, session_id="s", leaf_message_id=None, limit=10)
+        self.assertEqual(["file-e01", "photo"], [row["id"] for row in found])
+        self.assertEqual([True, False], [bool(row.get("embedded")) for row in found])
+
+    def test_the_model_is_told_whether_it_can_see_the_page(self):
+        from deeptutor.capabilities.reading import capability as module
+
+        capability = module.ReadingCapability()
+
+        def seed(**metadata):
+            context = UnifiedContext(metadata={
+                "reading_material_id": "abc", "reading_viewport": {"locator": 3}, **metadata})
+            with (
+                patch.object(module, "resolve_material_id", return_value="abc"),
+                patch("deeptutor.multi_user.learning_access.learning_material_allowed", return_value=True),
+                patch.object(capability, "_embedded_image_count", return_value=2),
+                patch.object(capability, "_page_render_attached", return_value=True),
+                patch.object(capability, "_figure_caption_line", return_value=""),
+            ):
+                return capability.pre_loop_seed(context)
+
+        self.assertIn("attached to this message", seed())
+        withheld = seed(page_images_withheld=True)
+        self.assertNotIn("attached to this message", withheld)
+        self.assertIn("reads text only", withheld)
+
+
+if __name__ == "__main__":
+    unittest.main()

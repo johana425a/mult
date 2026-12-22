@@ -88,8 +88,31 @@ def _restore_prior_images(attachments, prior_images, resolved_model) -> int:
         return len(prior_images)
     from deeptutor.core.context import Attachment
 
-    attachments.extend(Attachment(**record) for record in prior_images)
+    attachments.extend(
+        Attachment(**{key: value for key, value in record.items() if key != "embedded"})
+        for record in prior_images
+    )
     return 0
+
+
+def _withhold_document_images(attachments, records, resolved_model) -> int:
+    """Drop the pictures the application added when the model reads text only.
+
+    The open reading page and an attached document bring their own pictures
+    along (``embedded``). The learner did not choose them and cannot remove
+    them, so they must not refuse a question that the text can answer. A
+    picture the learner attached stays and is checked as before.
+    """
+    capabilities = (resolved_model or {}).get("capabilities") or {}
+    if capabilities.get("vision") is True or capabilities.get("vision_verified") is True:
+        return 0
+    kept = [
+        item for item, record in zip(attachments, records, strict=True)
+        if not (record.get("embedded") and item.type == "image")
+    ]
+    withheld = len(attachments) - len(kept)
+    attachments[:] = kept
+    return withheld
 
 
 def _learner_safe_terminal(event: StreamEvent, language: str, *, partial: bool) -> StreamEvent:
@@ -886,6 +909,7 @@ class TurnExecutor:
                     raise RuntimeError("The task's saved model configuration has changed. Select a model and restart the task.")
                 llm_scope_token = set_scoped_llm_config(llm_config)
             resolved_model = payload.get("_resolved_model") or resolved_model_snapshot(llm_config, payload.get("llm_selection"))
+            withheld_images = _withhold_document_images(attachments, attachment_records, resolved_model)
             if any(getattr(item, 'type', None) == 'image' for item in attachments):
                 from integration.model_image_verification import require_verified_image_config
                 try:
@@ -896,7 +920,8 @@ class TurnExecutor:
             # solely because an earlier message had an image. Preserve the
             # original records, and always validate newly selected images.
             skipped_images = _restore_prior_images(attachments, prior_images, resolved_model)
-            if skipped_images:
+            # Only pictures the learner sent themselves are worth a notice.
+            if skipped_images and any(not record.get("embedded") for record in prior_images):
                 notice = (
                     "当前模型仅接收文本。本轮未重新发送历史图片，原图仍保留在会话中。"
                     if str(payload.get("language") or "").lower().startswith("zh")
@@ -905,6 +930,19 @@ class TurnExecutor:
                 await self._publish_live_event(execution, StreamEvent(
                     type=StreamEventType.PROGRESS, source="model", content=notice,
                     metadata={"prior_images_skipped": skipped_images},
+                ))
+            # In the reader most page pictures repeat the text of the page, so the
+            # learner is told only about the documents they attached themselves.
+            withheld_document_images = 0 if workspace_mode == "immersive_reading" else withheld_images
+            if withheld_document_images:
+                notice = (
+                    "当前模型只能读文字。文件里的图片没有发给它，回答只依据文件中的文字。"
+                    if str(payload.get("language") or "").lower().startswith("zh")
+                    else "This model reads text only. The pictures in your files were not sent to it, so the answer uses the text alone."
+                )
+                await self._publish_live_event(execution, StreamEvent(
+                    type=StreamEventType.PROGRESS, source="model", content=notice,
+                    metadata={"document_images_withheld": withheld_document_images},
                 ))
             await self._publish_live_event(execution, StreamEvent(
                 type=StreamEventType.PROGRESS, source="model", content="",
@@ -1288,6 +1326,13 @@ class TurnExecutor:
                     "[Earlier images are unavailable to this model. Do not infer their visual content.]\n\n"
                     + effective_user_message
                 )
+            if withheld_document_images:
+                effective_user_message = (
+                    f"[This model reads text only: {withheld_document_images} picture(s) from the "
+                    "attached documents were not sent, even where their text says so. Do not describe "
+                    "them; when the question needs one, say that you cannot see it.]\n\n"
+                    + effective_user_message
+                )
             context = UnifiedContext(
                 session_id=session_id,
                 user_message=effective_user_message,
@@ -1374,6 +1419,7 @@ class TurnExecutor:
                     ),
                     "immersive_reading_mode": workspace_mode == WORKSPACE_MODE_READING,
                     "reading_viewport": _reading_viewport(payload.get("reading_viewport")),
+                    "page_images_withheld": bool(withheld_images),
                     "book_context": book_context,
                     "book_context_warnings": book_context_result.warnings,
                     "memory_references": memory_references,
