@@ -6,8 +6,8 @@ Document parsing performance depends on your processor, memory, and storage.
 The package includes document parsing tools, but no bundled chat model.
 
 Install and launch
-1. Keep the installation EXE and its matching .payload.dat in the same folder.
-   Both files are required. Send both files when sharing a binary release.
+1. The installer is a single EXE. If a release also has a .payload.dat file,
+   keep both files in the same folder and share them together.
 2. Open the installation EXE and choose a dedicated folder on a fixed drive.
    You do not need the developer's drive letters or directory structure.
 3. Wait for extraction, verification, and runtime initialization.

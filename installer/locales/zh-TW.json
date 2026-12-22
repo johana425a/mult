@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "自動安裝只會使用空白資料夾，絕不會覆寫現有內容。",
   "err.scriptExitCode": "{0} 已結束，結束代碼為 {1}。",
   "err.packageIncomplete": "安裝程式不完整，請重新下載完整的安裝程式。",
-  "err.payloadMissingCompanion": "找不到安裝程式的內建資料，請將 EXE 與其 payload.dat 檔案放在同一個資料夾。",
+  "err.payloadMissingCompanion": "安裝程式不完整，請重新下載。如果另附 payload.dat 檔案，請將兩個檔案放在同一個資料夾。",
   "err.payloadFileIncomplete": "資料檔案不完整。",
   "err.payloadMissing": "找不到安裝程式的內建資料，請重新下載完整的安裝程式。",
   "err.payloadLocation": "安裝程式資料的位置或長度不正確，請重新下載完整的安裝程式。",
