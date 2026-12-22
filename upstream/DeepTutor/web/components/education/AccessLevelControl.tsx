@@ -87,7 +87,8 @@ function AccessLevelSelector({ disabled, onChange, onSaving, compact }: AccessSe
           : standaloneCopy('Agent access: {{level}}. Switch to {{next}}.', { level: standaloneCopy(current.label), next: standaloneCopy(next === 'full' ? 'Full computer' : 'Workspace only') })}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-[var(--muted-foreground)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)] active:scale-[0.97] disabled:opacity-50">
         <Icon key={level} size={15} strokeWidth={1.7} aria-hidden className="ds-pop-icon" />
-        <span className="hidden sm:inline">{standaloneCopy(current.label)}</span>
+        {/* The usual level is its icon; the wide one is always named. */}
+        {level === 'full' && <span className="hidden sm:inline">{standaloneCopy(current.label)}</span>}
       </button>
       </Tooltip>
       {dialog}

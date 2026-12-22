@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Info, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -7,6 +8,23 @@ import {
   learnerStoppedText,
   type LearnerFailureKind,
 } from "@/lib/learner-failure";
+
+const FIXED_BY_CONNECTING: ReadonlySet<LearnerFailureKind> = new Set(["model_needed", "setup_needed", "model_missing"]);
+
+/** The way to the page that a line about a missing or refused model names. */
+export function ConnectModelLink({ kind }: { kind: LearnerFailureKind }) {
+  const { t } = useTranslation();
+  if (!FIXED_BY_CONNECTING.has(kind)) return null;
+  return (
+    <Link
+      href="/connect"
+      prefetch={false}
+      className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+    >
+      {t("Connect model")}
+    </Link>
+  );
+}
 
 /**
  * One calm inline line for a turn that did not finish. Text comes only from
@@ -57,6 +75,7 @@ export function TurnFailureLine({
       <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
         {copy.text}
       </span>
+      <ConnectModelLink kind={kind} />
       {onContinue ? (
         <button
           type="button"

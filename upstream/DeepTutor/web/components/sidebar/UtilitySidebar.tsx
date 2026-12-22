@@ -43,6 +43,7 @@ export default function UtilitySidebar() {
     ReadingCollectionLabel[]
   >(React, 'readingCollections', []);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
   const hasLoadedSessionsRef = useRef(hasRetained('sessions', ACCOUNT_SCOPE));
 
   const refreshSessions = useCallback(async () => {
@@ -63,7 +64,9 @@ export default function UtilitySidebar() {
       setMasteryTopics(nextTopics);
       setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
+      setSessionsFailed(false);
     } catch (error) {
+      setSessionsFailed(true);
       console.error("Failed to load sessions", error);
     } finally {
       setLoadingSessions(false);
@@ -153,6 +156,8 @@ export default function UtilitySidebar() {
       readingCollections={readingCollections}
       activeSessionId={activeSessionId}
       loadingSessions={loadingSessions}
+      sessionsFailed={sessionsFailed}
+      onReloadSessions={refreshSessions}
       onNewChat={() => setActiveSessionId(null)}
       onSelectSession={handleSelectSession}
       onRenameSession={handleRenameSession}

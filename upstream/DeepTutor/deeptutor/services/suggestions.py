@@ -587,6 +587,10 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
                     # not to; they can spend 500 tokens before the first word.
                     max_tokens=1500,
                     reasoning_effort="none",
+                    # Somebody may be watching the slot. A model that is not
+                    # connected or not reachable says so at once.
+                    max_retries=1,
+                    retry_delay=1.0,
                 ),
                 timeout=_LLM_TIMEOUT,
             )

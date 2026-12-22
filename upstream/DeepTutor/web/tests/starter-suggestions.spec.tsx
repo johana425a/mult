@@ -69,3 +69,9 @@ it.each([
   render(<StarterSuggestions onPick={vi.fn()} />)
   expect(await screen.findByRole('status')).toHaveTextContent(sentence)
 })
+
+it('leads to the model page when no model is connected', async () => {
+  fetcher.mockResolvedValue(response({ suggestions: [], stale: false, status: 'error', reason: 'no-model' }))
+  render(<StarterSuggestions onPick={vi.fn()} />)
+  expect(await screen.findByRole('link', { name: 'Connect model' })).toHaveAttribute('href', '/connect')
+})

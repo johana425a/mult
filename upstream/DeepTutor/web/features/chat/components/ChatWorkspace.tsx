@@ -39,6 +39,7 @@ import type { SelectedHistorySession } from "@/components/chat/HistorySessionPic
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import { ChatMessageList } from "@/features/chat/messages";
+import { ConnectModelLink } from "@/features/chat/messages/TurnEndLine";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
 import SessionLoadingView from "@/components/chat/home/SessionLoadingView";
 import {
@@ -828,7 +829,7 @@ export default function ChatWorkspace() {
   );
   const persistedSessionTitle = state.sessionTitle.trim();
   const displaySessionTitle = isPlaceholderSessionTitle(persistedSessionTitle)
-    ? firstUserTitle || t("New chat")
+    ? firstUserTitle || t(sessionLoading || sessionLoadFailed ? "Conversation" : "New chat")
     : persistedSessionTitle;
   const canRenameSession = Boolean(state.sessionId);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -2749,6 +2750,7 @@ export default function ChatWorkspace() {
                           ? t("Message text was saved, but its attachments or settings could not be restored. Copy it and send again.")
                           : copy.text}
                       </span>
+                      <ConnectModelLink kind={submissionFailureKind(state.submissionFailureCode)} />
                       {!state.submissionNeedsReview ? (
                         <button
                           type="button"

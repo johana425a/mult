@@ -1679,7 +1679,7 @@ function BranchNavigator({
   );
 }
 
-function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
+export function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
   const { t } = useTranslation();
   const [confirm, setConfirm] = useState(false);
   if (!confirm) {
@@ -1692,7 +1692,15 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
     );
   }
   return (
-    <div className="inline-flex items-center gap-1.5 text-[11px]">
+    <div
+      className="inline-flex items-center gap-1.5 text-[11px]"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirm(false);
+      }}
+    >
       <span className="text-[var(--muted-foreground)]">
         {t("Delete this turn?")}
       </span>
@@ -1708,6 +1716,7 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
       </button>
       <button
         type="button"
+        autoFocus
         onClick={() => setConfirm(false)}
         className="rounded-md px-1.5 py-0.5 font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]/40"
       >
@@ -1914,7 +1923,7 @@ export const UserMessage = memo(function UserMessage({
         data-turn-key={turnAnchorKey(msg, index)}
         className="flex max-w-[75%] flex-col items-end gap-1.5"
       >
-        {showModeBadge && (
+        {showModeBadge && msg.capability && msg.capability !== "chat" && (
           <div className="flex justify-end pr-1">
             <span className="text-[10px] tracking-wide text-[var(--muted-foreground)]">
               {t(getModeBadgeLabel(msg.capability))}
@@ -1946,7 +1955,7 @@ export const UserMessage = memo(function UserMessage({
             />
             <div className="mt-1 flex items-center justify-between gap-2">
               <span className="text-[10.5px] text-[var(--muted-foreground)]/80">
-                {t("Use the arrows below to switch between branches.")}
+                {t("The earlier version stays. After sending, arrows below the message switch between them.")}
               </span>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
