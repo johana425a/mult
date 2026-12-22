@@ -1524,5 +1524,100 @@ class BridgeFailureJourneys(JourneyCase):
         turns._contexts.clear()
 
 
+# ---------------------------------------------------------------------------
+# Answers that claim a lookup nobody made (ADR-0024)
+# ---------------------------------------------------------------------------
+
+
+class EvidenceJourneys(JourneyCase):
+    CLAIM = '我查过了，以上内容已核实，答案是 B。'
+
+    def round(self, task_id, text, *tools, error=False):
+        async def script(kw):
+            for index, name in enumerate(tools):
+                await tool(kw, name, f'{task_id}-c{index}', index + 1, error=error)
+            await say(kw, task_id + '-s', text)
+            return task(task_id, text)
+        return script
+
+    async def test_a_false_claim_is_withdrawn_and_really_looked_up(self):
+        host = Host(self.round('t1', self.CLAIM), self.round('t2', self.CLAIM, 'web_search'))
+        outcome = await self.run_turn(host, context=make_context('zh'))
+        self.assertEqual(self.host.calls[1]['text'], turns.evidence_guard.correction_prompt('any', 'zh'))
+        self.assertEqual(outcome.final_text, self.CLAIM)
+        self.assertEqual(self.stream.shown(), self.CLAIM, 'the unchecked first answer is retracted')
+
+    async def test_a_repeated_false_claim_is_labelled_by_the_server(self):
+        host = Host(self.round('t1', self.CLAIM), self.round('t2', self.CLAIM))
+        outcome = await self.run_turn(host, context=make_context('zh'))
+        labelled = self.CLAIM + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
+        self.assertTrue(outcome.completed)
+        self.assertEqual(outcome.final_text, labelled)
+        self.assertEqual(self.stream.shown(), labelled)
+        self.assertEqual(len(self.host.calls), 2, 'never a third model round')
+
+    async def test_a_failed_tool_is_not_a_lookup(self):
+        host = Host(self.round('t1', self.CLAIM, 'web_search', error=True),
+                    self.round('t2', '这次没有查到结果，下面的内容未经查证。'))
+        await self.run_turn(host, context=make_context('zh'))
+        self.assertEqual(self.stream.shown(), '这次没有查到结果，下面的内容未经查证。')
+
+    async def test_a_checked_answer_is_never_sent_back(self):
+        host = Host(self.round('t1', self.CLAIM, 'read'))
+        await self.run_turn(host, context=make_context('zh'))
+        self.assertEqual(self.stream.shown(), self.CLAIM)
+        self.assertEqual(len(self.host.calls), 1)
+
+    async def test_a_requested_lookup_cannot_be_skipped(self):
+        host = Host(self.round('t1', 'Version 3.'), self.round('t2', 'Version 4.', 'web_fetch'))
+        await self.run_turn(host, context=make_context(message='Search the web for the latest version.'))
+        self.assertEqual(self.stream.shown(), 'Version 4.')
+
+    async def test_a_failed_second_round_keeps_the_answer_but_labels_it(self):
+        async def broken(kw):
+            await tool(kw, 'web_search', 'c1', 1)
+            return task('t2', status='failed', error={'code': 'PROVIDER_TIMEOUT', 'message': 'upstream timeout'})
+
+        outcome = await self.run_turn(Host(self.round('t1', self.CLAIM), broken), context=make_context('zh'))
+        # The search came after this answer was written, so it proves nothing for it.
+        labelled = self.CLAIM + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
+        self.assertEqual(outcome.final_text, labelled)
+        self.assertEqual(self.stream.shown(), labelled)
+
+    async def test_a_teaching_tool_counts_only_when_it_succeeded(self):
+        for failed, expected in ((frozenset(), {'any', 'material'}), (frozenset({'c1'}), set())):
+            with self.subTest(failed=failed):
+                pipeline = Pipeline()
+                dispatch = pipeline._dispatch_tool_calls
+
+                async def reported(**kw):
+                    result = await dispatch(**kw)
+                    result.failed_tool_ids = failed
+                    return result
+
+                pipeline._dispatch_tool_calls = reported
+                entry = {'pipeline': pipeline, 'context': make_context(), 'stream': Stream(), 'calls': {},
+                         'evidence': set()}
+                await turns._dispatch_surface_tool(entry, 'read_source', {}, 'c1')
+                self.assertEqual(entry['evidence'], expected)
+
+    async def test_earlier_reading_supports_a_follow_up(self):
+        rows = [{'role': 'assistant', 'events': [{'type': 'tool_result', 'content': 'Km = 5', 'metadata': {
+            'tool_name': 'read_document', 'call_state': 'complete'}}]}]
+
+        async def get_messages(_session_id):
+            return rows
+
+        store = _module('deeptutor.services.session', get_session_store=lambda: NS(get_messages=get_messages))
+        answer = '根据讲义，Km 等于 5。'
+        with patch.dict(sys.modules, {'deeptutor.services.session': store}):
+            await self.run_turn(Host(self.round('t1', answer)), context=make_context('zh'))
+            self.assertEqual(self.stream.shown(), answer)
+            rows[0]['events'][0]['metadata']['call_state'] = 'error'
+            await self.run_turn(Host(self.round('t1', answer), self.round('t2', answer, 'read')),
+                                context=make_context('zh'))
+            self.assertEqual(len(self.host.calls), 2)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -132,6 +132,9 @@ class DispatchOutcome:
     tool_messages: list[dict[str, Any]] = field(default_factory=list)
     model_messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
     tool_metadata_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Calls that raised or reported failure. DeepSteam's evidence guard must not
+    # count them as a lookup.
+    failed_tool_ids: frozenset[str] = frozenset()
     terminate: bool = False
     terminate_payload: dict[str, Any] | None = None
     pause: bool = False
@@ -998,6 +1001,11 @@ async def _collect_outcome(
         tool_messages=tool_messages,
         model_messages=model_messages,
         tool_metadata_by_id=tool_metadata_by_id,
+        failed_tool_ids=frozenset(
+            call_id
+            for (call_id, _name, _args), result in zip(prepared, results, strict=False)
+            if not result.get("success", True)
+        ),
         terminate=terminate,
         terminate_payload=terminate_payload,
         pause=pause,
