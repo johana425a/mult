@@ -1399,19 +1399,24 @@ namespace DeepSteamInstaller
     internal sealed class SetupHero : Control
     {
         // DeepSteam 2026-10-16 mark: the phyllotaxis dot mark replaces the orbit rings.
-        // It blooms out of its center point on open; while setup works the
-        // divergence angle drifts, so the spiral turns into a slow kaleidoscope.
+        // It blooms out of its center point on open. While setup works the whole
+        // field turns as one rigid body: the divergence angle never changes, so
+        // the dots stay separate dots and never line up into arms.
         // During installation the dots light up from the centre outward in
-        // step with measured progress, and a faint ring marks the frontier.
+        // step with measured progress.
         internal double Phase;
         internal bool Busy;
         // Overall installation progress 0..1, or below 0 when no install runs.
         internal double Progress = -1;
-        private double morph;
+        // 0 at rest, 1 at full turning speed; eases the turn in and out.
+        private double activity;
+        private double turn;
+        private double paintedPhase = -1;
         private double lit = -1;
         private double finish;
         private const int Dots = 170;
         private const double Golden = 137.50776405;
+        private const double DegreesPerSecond = 45;
         private readonly Font eyebrowFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
         private readonly Font wordmarkFont = new Font("Georgia", 34F, FontStyle.Regular);
         private readonly Font taglineFont = new Font(SetupText.FontName, 11F);
@@ -1421,7 +1426,7 @@ namespace DeepSteamInstaller
             get
             {
                 bool progressSettled = Progress < 0 ? lit < 0 : Math.Abs(lit - Progress) < 0.002 && (Progress < 1 || finish >= 1);
-                return morph <= 0.0001 && progressSettled && (!SetupTheme.Motion || Phase >= 1.9);
+                return activity <= 0.0001 && progressSettled && (!SetupTheme.Motion || Phase >= 1.9);
             }
         }
         internal SetupHero()
@@ -1457,7 +1462,12 @@ namespace DeepSteamInstaller
             TextRenderer.DrawText(g, SetupText.T("brand.tagline"), taglineFont, new Point(0, (int)(89 * scale)), SetupTheme.Muted, SetupText.Flags(TextFormatFlags.Default));
             if (Width < 530 * scale) return;
             bool motion = SetupTheme.Motion;
-            morph = motion ? SetupTheme.Approach(morph, Busy ? 1 : 0, 0.035) : 0;
+            activity = motion ? SetupTheme.Approach(activity, Busy ? 1 : 0, 0.035) : 0;
+            // The turn advances by elapsed time, not by paint count. A long gap
+            // (minimized window) counts as one short step, so the mark never jumps.
+            double sincePaint = paintedPhase < 0 ? 0 : Math.Max(0, Math.Min(0.1, Phase - paintedPhase));
+            paintedPhase = Phase;
+            turn = (turn + activity * DegreesPerSecond * sincePaint) % 360;
             // Lit share follows measured progress with easing; without motion it
             // jumps straight to the measured value.
             if (Progress < 0) lit = -1;
@@ -1465,9 +1475,7 @@ namespace DeepSteamInstaller
             else lit = SetupTheme.Approach(lit, Progress, 0.06);
             finish = lit >= 0.999 && Progress >= 1 ? (motion ? SetupTheme.Approach(finish, 1, 0.05) : 1) : 0;
             double bloom = motion ? SetupTheme.EaseOutCubic(Phase / 1.8) : 1;
-            double cycle = Math.Sin(Math.PI * Math.Max(0, Phase - 1.8) / 9.0);
-            double drift = morph * 0.8 * cycle * cycle;               // extra degrees per dot index
-            float spin = (float)(-90 * (1 - bloom) + morph * Math.Sin(Phase * 0.21) * 24);
+            float spin = (float)(-90 * (1 - bloom) + turn);
             float cx = Width - 92 * scale, cy = 64 * scale, radius = 60 * scale;
             g.TranslateTransform(cx, cy);
             using (GraphicsPath haloPath = new GraphicsPath())
@@ -1490,7 +1498,7 @@ namespace DeepSteamInstaller
             for (int k = Dots; k >= 1; k--)
             {
                 double t = (double)k / Dots;
-                double angle = (k * (Golden + drift)) * Math.PI / 180.0;
+                double angle = k * Golden * Math.PI / 180.0;
                 float r = (float)(step * Math.Sqrt(k) * bloom);
                 float size = (float)((1.3 + 2.4 * Math.Sqrt(t)) * scale * (0.4 + 0.6 * bloom));
                 Color c = t < 0.45 ? SetupTheme.Mix(inner, SetupTheme.Accent, t / 0.45) : SetupTheme.Mix(SetupTheme.Accent, outer, (t - 0.45) / 0.55);
@@ -1508,21 +1516,20 @@ namespace DeepSteamInstaller
                     size *= (float)(1 + 0.22 * frontier);
                     alphaShare *= 0.38 + 0.62 * Math.Max(on, frontier);
                 }
+                // One broad side of the field is brighter and turns with it, so the
+                // rotation reads clearly on an otherwise even pattern.
+                double side = 0.5 + 0.5 * Math.Cos(angle);
+                double sheen = activity * side * side;
+                c = SetupTheme.Mix(c, spark, 0.45 * sheen);
+                size *= (float)(1 + 0.25 * sheen);
+                alphaShare = Math.Min(1, alphaShare * (1 + 0.5 * sheen));
                 int alpha = (int)(255 * alphaShare);
                 dotBrush.Color = Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c);
                 g.FillEllipse(dotBrush, (float)Math.Cos(angle) * r - size / 2, (float)Math.Sin(angle) * r - size / 2, size, size);
             }
             g.ResetTransform();
             g.TranslateTransform(cx, cy);
-            if (lit > 0.01 && lit < 0.999)
-            {
-                // Frontier ring at the radius the lit dots have reached.
-                float ring = (float)(step * Math.Sqrt(Math.Max(1, lit * Dots)) * bloom) + 2 * scale;
-                int ringAlpha = (int)(46 + (motion ? 18 * Math.Sin(Phase * 2.4) : 0));
-                using (Pen pen = new Pen(Color.FromArgb(ringAlpha, 242, 178, 106), 1.2F * scale))
-                    g.DrawEllipse(pen, -ring, -ring, ring * 2, ring * 2);
-            }
-            float pulse = (float)(1 + morph * 0.18 * Math.Sin(Phase * 2.2) + 0.25 * Math.Sin(Math.PI * finish));
+            float pulse = (float)(1 + activity * 0.18 * Math.Sin(Phase * 2.2) + 0.25 * Math.Sin(Math.PI * finish));
             using (GraphicsPath corePath = new GraphicsPath())
             {
                 float glow = 13 * scale * pulse;
