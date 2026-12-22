@@ -26,6 +26,7 @@ import {
 
 import {
   MASTERY_OPENING_SCOPE,
+  hasChosenMaterials,
   masteryNextStepScope,
   masteryOpeningMessage,
   masterySessionRoute,
@@ -515,14 +516,14 @@ export default function MasteryTopicPage() {
                 {t("No outline yet")}
               </h2>
               <p className="mt-2 max-w-md text-sm leading-6 text-[var(--muted-foreground)]">
-                {t(
-                  "Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.",
-                )}
+                {hasChosenMaterials(topic)
+                  ? t("Open a session and the tutor will read your materials, ask what you already know and how much time you have, then design the outline with you.")
+                  : t("Open a session and the tutor will ask what you already know and how much time you have, then design the outline with you.")}
               </p>
               <Link
                 onClick={() =>
                   setPendingPrompt(
-                    masteryOpeningMessage("outline", t),
+                    masteryOpeningMessage("outline", t, { hasMaterials: hasChosenMaterials(topic) }),
                     MASTERY_OPENING_SCOPE,
                   )
                 }

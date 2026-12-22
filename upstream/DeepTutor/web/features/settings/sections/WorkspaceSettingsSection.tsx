@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Archive, ArchiveRestore, Folder, FolderInput, Globe2, Pencil, Plus, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { SettingSection, SettingsPageHeader, inputClass, subPanelClass } from '@/components/settings/shared'
+import { AdvancedSettings, SettingSection, SettingsPageHeader, inputClass, subPanelClass } from '@/components/settings/shared'
 import { WorkspaceResourcePicker } from '@/components/workspaces/WorkspaceResourcePicker'
 import { SystemWorkspaceSnapshot } from '@/components/workspaces/SystemWorkspaceSnapshot'
 import { canPickWorkspaceDirectory, folderName, openWorkspaceDirectory, pickWorkspaceDirectory } from '@/lib/deepsteam-desktop'
@@ -56,7 +56,7 @@ function WorkspaceRow({ row, run, busy }: { row: ChatWorkspaceRegistration; run:
         </div>
       </div>
       <div className="mt-1.5 min-w-0 sm:pl-[30px]">
-        {!custom && <p className="mb-2 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">{row.kind === 'system' ? t('Sanitized configuration snapshots, Skill files and MCP inventory. API keys and tokens remain in private configuration.') : t('Conversations without a selected workspace share files in this folder.')}</p>}
+        {!custom && <p className="mb-2 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">{row.kind === 'system' ? t('A copy of your settings without keys, your skills and the list of connected tools.') : t('Conversations without a selected workspace share files in this folder.')}</p>}
         <p className="select-all break-all font-mono text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">{row.path}</p>
         {canPickWorkspaceDirectory() && <button type="button" disabled={busy} className={`${actionClass} mt-1`} onClick={() => void run(async () => { if (!(await openWorkspaceDirectory(row.path, row.workspace_id))) throw new Error(t('Opening was cancelled.')) })}><FolderInput size={14} />{t('Show in Explorer')}</button>}
         {row.archived && <p className="mt-1 text-xs text-[var(--muted-foreground)]">{t('Archived. Existing conversations and files are kept.')}</p>}
@@ -178,15 +178,20 @@ export default function WorkspaceSettingsSection() {
             {catalog.workspaces.filter(row => row.kind === 'workspace').map(row => <WorkspaceRow key={row.workspace_id} row={row} run={run} busy={busy} />)}
             {!catalog.workspaces.some(row => row.kind === 'workspace') && !creating && <div className="flex flex-col items-center gap-3 py-10 text-center text-[var(--muted-foreground)]"><Folder size={28} strokeWidth={1.2} /><p className="max-w-sm text-sm leading-relaxed">{t('Create a workspace for a topic or project so related conversations share its files.')}</p></div>}
           </SettingSection>
-          <SettingSection title={t('Built-in workspaces')}>
-            {catalog.workspaces.filter(row => row.kind !== 'workspace').map(row => <WorkspaceRow key={row.workspace_id} row={row} run={run} busy={busy} />)}
+          <SettingSection title={t('Without a workspace')}>
+            {catalog.workspaces.filter(row => row.kind === 'general').map(row => <WorkspaceRow key={row.workspace_id} row={row} run={run} busy={busy} />)}
           </SettingSection>
-          <SettingSection title={t('Storage location')} description={t('Workspaces default to root / workspace ID. Changing root migrates folders that follow it; custom locations stay in place. Remote deployments use server folders.')}>
+          <AdvancedSettings description={t("Where workspaces are stored, and DeepSteam's own files.")}>
+          <SettingSection title={t("DeepSteam's own files")}>
+            {catalog.workspaces.filter(row => row.kind === 'system').map(row => <WorkspaceRow key={row.workspace_id} row={row} run={run} busy={busy} />)}
+          </SettingSection>
+          <SettingSection title={t('Storage location')} description={t('New workspaces without a folder of their own are kept here. When you change it, their files are copied to the new place; workspaces in folders you chose stay where they are.')}>
             <form className="space-y-3 py-4" onSubmit={async event => { event.preventDefault(); await run(() => migrateWorkspace(root.trim())) }}>
               <label className="block text-sm">{t('Workspace root folder')}<input className={`${inputClass} mt-2 font-mono`} value={root} onChange={event => setRoot(event.target.value)} required /></label>
               {root.trim() !== catalog.root && <div className="flex flex-wrap items-center gap-3"><button type="submit" disabled={!root.trim()} className={primaryClass}>{t('Migrate to new root')}</button><p className="text-xs text-[var(--muted-foreground)]">{t('Old folders are kept as a backup. Finish running conversations before migrating.')}</p></div>}
             </form>
           </SettingSection>
+          </AdvancedSettings>
         </fieldset>
       )}
     </div>

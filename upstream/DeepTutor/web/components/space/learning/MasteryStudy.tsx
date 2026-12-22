@@ -60,6 +60,7 @@ import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save"
 import {
   masterySessionRoute,
   MASTERY_OPENING_SCOPE,
+  hasChosenMaterials,
   type MasteryMode,
 } from "@/lib/mastery-mode";
 import { stepLabel } from "@/lib/mastery-step";
@@ -663,6 +664,7 @@ export function MasteryStudy({
     isStreaming: state.isStreaming,
     submit,
     sessionKey: state.sessionId || routeSessionId || "draft",
+    hasMaterials: hasChosenMaterials(topic),
   });
 
   // The learner pressing one of the three modes above the transcript. The same
@@ -965,7 +967,10 @@ export function MasteryStudy({
                     <div className="mt-7 grid w-full gap-2 sm:grid-cols-3">
                       {STARTERS[sessionMode].map((starter) => {
                         const Icon = starter.icon;
-                        const label = t(starter.key);
+                        const label =
+                          starter.key === "Draft an outline from the materials I chose" && !hasChosenMaterials(topic)
+                            ? t("Draft an outline for this goal")
+                            : t(starter.key);
                         return (
                           <button
                             key={starter.key}

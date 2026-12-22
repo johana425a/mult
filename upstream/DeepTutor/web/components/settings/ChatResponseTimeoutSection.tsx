@@ -107,7 +107,7 @@ export default function ChatResponseTimeoutSection() {
       <SettingRow
         title={t("Timeout (seconds)")}
         description={t(
-          "Between {{min}} and {{max}} seconds. Takes effect immediately — no restart.",
+          "Between {{min}} and {{max}} seconds. In use from the next reply after you apply it.",
           {
             min: MIN_CHAT_RESPONSE_TIMEOUT_SECONDS,
             max: MAX_CHAT_RESPONSE_TIMEOUT_SECONDS,

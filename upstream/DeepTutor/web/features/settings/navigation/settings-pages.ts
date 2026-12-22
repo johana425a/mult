@@ -22,11 +22,11 @@ export const SETTINGS_PAGE_GROUPS: { label: Lang; keys: string[] }[] = [
   },
   {
     label: { en: 'Features & integrations', zh: '功能与集成' },
-    keys: ['tools', 'capabilities', 'agent-claude-code', 'knowledge'],
+    keys: ['tools', 'agent-claude-code', 'knowledge'],
   },
   {
-    label: { en: 'System', zh: '系统' },
-    keys: ['network', 'status'],
+    label: { en: 'Advanced', zh: '高级' },
+    keys: ['capabilities', 'network', 'status'],
   },
   { label: { en: 'Archived', zh: '归档' }, keys: ['archive'] },
 ]

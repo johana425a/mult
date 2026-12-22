@@ -3,7 +3,9 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ProviderIcon from '@/components/common/ProviderIcon'
+import { addressName, providerAddress } from '@/lib/provider-address'
 import { formatProviderLabel } from '@/lib/provider-branding'
+import { providerMatches } from '@/lib/provider-search'
 import type { ApiFormat, ServiceName } from '@/lib/model-catalog-types'
 import { SERVICE_TITLES } from '@/lib/provider-registry'
 import { inputClass, selectClass, subPanelClass } from './shared'
@@ -93,20 +95,9 @@ export function AddProviderPanel({
             : filter === 'voice'
               ? option.services.some(s => s === 'tts' || s === 'stt')
               : option.services.includes(filter as ServiceName)))
-    return (
-      category &&
-      `${option.label} ${option.value}`.toLowerCase().includes(query.trim().toLowerCase())
-    )
+    return category && providerMatches(query, option.value, option.label)
   })
-  let validUrl = false
-  try {
-    const parsed = new URL(url)
-    validUrl =
-      ['https:', 'http:'].includes(parsed.protocol) &&
-      !parsed.username &&
-      !parsed.password &&
-      Boolean(parsed.hostname)
-  } catch {}
+  const address = providerAddress(url)
   return (
     <section aria-label={t('Add provider')} className={`min-w-0 space-y-5 p-4 sm:p-6 ${subPanelClass}`}>
       <h3 className="text-base font-semibold">{t('Add provider')}</h3>
@@ -183,17 +174,19 @@ export function AddProviderPanel({
         <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--background)] p-4">
           <label className="block space-y-1.5 text-[13px] font-medium">
             <span>{t('settings.providerServices.name')}</span>
-            <input className={inputClass} value={name} onChange={e => setName(e.target.value)} />
+            <input className={inputClass} value={name} placeholder={address ? addressName(address) : t('Optional')} onChange={e => setName(e.target.value)} />
           </label>
           <label className="block space-y-1.5 text-[13px] font-medium">
             <span>{t('Provider URL')}</span>
-            <input className={inputClass} value={url} onChange={e => setUrl(e.target.value)} />
+            <input className={inputClass} value={url} placeholder="https://api.example.com/v1" onChange={e => setUrl(e.target.value)} />
           </label>
-          {url && !validUrl && (
-            <p role="status" className="text-[13px] text-red-600">
-              {t('Enter a valid HTTP or HTTPS provider address.')}
-            </p>
-          )}
+          <p role="status" className={`text-[13px] ${url.trim() && !address ? 'text-[var(--destructive)]' : 'text-[var(--muted-foreground)]'}`}>
+            {!url.trim()
+              ? t('Enter the address to continue.')
+              : !address
+                ? t('Enter a valid HTTP or HTTPS provider address.')
+                : address !== url.trim() && t('Will connect to {{address}}', { address })}
+          </p>
           <ProviderProtocol value={protocol} onChange={setProtocol} allowAuto={false} />
           <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
             {t('settings.providerServices.customDescription')}
@@ -210,11 +203,13 @@ export function AddProviderPanel({
           disabled={
             !vendor ||
             !visible.some(p => p.value === vendor) ||
-            (custom && (!name.trim() || !validUrl))
+            (custom && !address)
           }
           onClick={() =>
             onCreate(
-              custom ? { name: name.trim(), base_url: url.trim(), api_format: protocol } : undefined
+              custom && address
+                ? { name: name.trim() || addressName(address), base_url: address, api_format: protocol }
+                : undefined
             )
           }
         >

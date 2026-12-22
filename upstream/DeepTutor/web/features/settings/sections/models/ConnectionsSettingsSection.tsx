@@ -12,7 +12,7 @@ export default function ConnectionsSettingsPage() {
       <SettingsPageHeader
         title={t("Providers")}
         description={t(
-          "Manage provider names, URLs, and credentials. Configure models on their own pages.",
+          "Add the service you use, enter its key and test it. A chat model can then be chosen right there; other kinds of models have their own pages.",
         )}
       />
       <ProvidersWorkspace />

@@ -3,11 +3,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
-import { BookOpenCheck, Loader2, Repeat2, Route, TriangleAlert } from 'lucide-react'
+import { BookOpenCheck, Loader2, PlugZap, Repeat2, Route, TriangleAlert } from 'lucide-react'
 import { LEARNING_HUB } from '@/lib/learning-routes'
 import { startMasteryReview, startMasteryStudy } from '@/lib/mastery-review-start'
 import { formatRelativeTime } from '@/lib/relative-time'
 import { interfaceLocale } from '@/lib/datetime'
+import { needsModel } from '@/lib/model-connection'
+import { useModelConnection } from '@/hooks/useModelConnection'
 import type { PracticeRef } from '@/lib/practice-api'
 import {
   getToday,
@@ -24,6 +26,30 @@ import {
 } from './LearningShell'
 import { PracticeSession } from './practice/PracticeSession'
 
+/** Until a model is connected no lesson, question or answer can start, so this comes before everything else. */
+function ConnectModelFirst({ newcomer }: { newcomer: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <section aria-labelledby="today-connect" className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-card p-5">
+      <PlugZap size={22} className="shrink-0 text-primary" aria-hidden="true" />
+      <div className="min-w-[14rem] flex-1">
+        <h2 id="today-connect" className="text-[15px] font-semibold">{t('Connect a model first')}</h2>
+        <p className="mt-1 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+          {t('DeepSteam teaches, asks and answers with a model you choose. Connect it once, and chats, lessons and classrooms can all use it.')}
+        </p>
+      </div>
+      <Link href="/connect" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm text-primary-foreground">
+        {t('Connect model')}
+      </Link>
+      {newcomer && (
+        <Link href={LEARNING_HUB} className="text-[13px] text-[var(--muted-foreground)] underline underline-offset-4 hover:text-[var(--foreground)]">
+          {t('Look around first')}
+        </Link>
+      )}
+    </section>
+  )
+}
+
 /**
  * The home screen: what to do today (ADR 0020).
  *
@@ -37,6 +63,7 @@ export function TodayHome() {
   const [failed, setFailed] = useState(false)
   const [session, setSession] = useState<PracticeRef[] | null>(null)
   const [starting, setStarting] = useState('')
+  const unconnected = needsModel(useModelConnection())
 
   const [reload, setReload] = useState(0)
   const refresh = () => setReload(value => value + 1)
@@ -131,8 +158,9 @@ export function TodayHome() {
           {t('Some workspaces could not be loaded. Available content is shown.')}
         </p>
       )}
+      {unconnected && <ConnectModelFirst newcomer={nothing} />}
       {plan === null && !failed && <LearningSkeleton count={3} />}
-      {nothing && (
+      {nothing && !unconnected && (
         <LearningEmptyState
           title={t('Nothing is due today')}
           description={t('Start something new, or come back when your next review is due.')}

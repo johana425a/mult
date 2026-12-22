@@ -22,6 +22,7 @@ export function useMasteryOpening({
   isStreaming,
   submit,
   sessionKey,
+  hasMaterials,
 }: {
   pathId: string;
   topicReady: boolean;
@@ -32,6 +33,7 @@ export function useMasteryOpening({
   isStreaming: boolean;
   submit: (content: string) => boolean;
   sessionKey?: string;
+  hasMaterials?: boolean;
 }) {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
@@ -53,10 +55,11 @@ export function useMasteryOpening({
       sessionMode === "review" && routeObjective
         ? `考我「${routeObjective}」，先出一道选择题。`
         : "";
-    const opening = pending || routeOpening || masteryOpeningMessage(sessionMode, t);
+    const opening = pending || routeOpening || masteryOpeningMessage(sessionMode, t, { hasMaterials });
     // Study mode has no automatic opening. Latch only after submitting.
     if (opening && submit(opening)) openingSentRef.current = openingKey;
   }, [
+    hasMaterials,
     hasMessages,
     pathId,
     openingKey,

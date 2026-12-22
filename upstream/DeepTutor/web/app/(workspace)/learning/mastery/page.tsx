@@ -27,6 +27,7 @@ import { useLearningCreation, requestedLearningCreation } from "@/components/lea
 import { type MasteryTopic } from "@/lib/learning-api";
 import {
   MASTERY_OPENING_SCOPE,
+  hasChosenMaterials,
   masteryOpeningMessage,
   masterySessionRoute,
 } from "@/lib/mastery-mode";
@@ -108,7 +109,7 @@ function MasteryPathRoute() {
             // The button they pressed is the request; the conversation opens
             // by sending it rather than by asking them to phrase it again.
             setPendingPrompt(
-              masteryOpeningMessage("outline", t),
+              masteryOpeningMessage("outline", t, { hasMaterials: hasChosenMaterials(topic) }),
               MASTERY_OPENING_SCOPE,
             );
             router.push(masterySessionRoute(topic.path_id, "outline"));

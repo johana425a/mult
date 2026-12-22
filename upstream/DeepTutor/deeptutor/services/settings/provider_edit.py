@@ -34,7 +34,11 @@ def merge_provider_edit(
         profiles[index] = deepcopy(profile)
     if connection is not None:
         connection_id = connection.get("id")
-        if not connection_id or connection_id != profile.get("connection_id"):
+        # A profile links its account directly, or through the provider its models name.
+        owner = profile.get("connection_id") or (profile.get("provider_ref") or {}).get(
+            "connection_id"
+        )
+        if not connection_id or connection_id != owner:
             raise ValueError("The connection must belong to the provider being saved.")
         connections = result.setdefault("connections", [])
         index = next(

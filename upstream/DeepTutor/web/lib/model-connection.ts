@@ -15,6 +15,11 @@ export interface ModelConnection {
   narration: { enabled: boolean; mode: 'local' | 'api'; configured: boolean; provider: string; model: string; voice: string }
 }
 
+/** Certain that no model is chosen; a learning service that is still starting says so with another code. */
+export function needsModel(connection: ModelConnection | null): boolean {
+  return connection?.error_code === 'model_selection_unavailable' && !connection.model
+}
+
 export interface ClassroomSettings {
   connection_mode?: 'current' | 'custom' | 'local' | 'native' | 'unconfigured'
   selection_required?: string
