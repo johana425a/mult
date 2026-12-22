@@ -749,7 +749,7 @@ async def get_workspace(workspace_id: str) -> dict[str, Any]:
             raise MaterialNotFound(f"reading workspace {workspace_id!r} not found")
         return {
             "workspace": _workspace_payload(row),
-            "sessions": [session.to_dict() for session in catalog.list_sessions(workspace_id)],
+            "sessions": await _named_sessions(catalog, workspace_id),
         }
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -845,39 +845,50 @@ async def remove_workspace_material(workspace_id: str, material_id: str) -> dict
         raise _http_error(exc) from exc
 
 
-@router.get("/workspaces/{workspace_id}/sessions")
-async def list_reading_sessions(workspace_id: str) -> dict[str, Any]:
+async def _named_sessions(catalog: Any, workspace_id: str) -> list[dict[str, Any]]:
+    """The conversations of one group, named and dated as the sidebar shows them.
+
+    The catalog keeps the title a conversation was attached with, which is the
+    placeholder every conversation starts life as: the real name is written
+    after its first turn, into the session store, and so is every later turn.
+    """
     from deeptutor.services.session import get_session_store
 
+    rows = catalog.list_sessions(workspace_id)
+    live: dict[str, dict[str, Any]] = {}
+    try:
+        summaries = await get_session_store().get_session_summaries(
+            [row.session_id for row in rows]
+        )
+        live = {str(item.get("session_id") or item.get("id") or ""): item for item in summaries}
+    except Exception:
+        logger.debug("reading sessions: live titles unavailable", exc_info=True)
+    named = [
+        row.to_dict()
+        | {
+            "title": str(live.get(row.session_id, {}).get("title") or "") or row.title,
+            "updated_at": max(
+                float(live.get(row.session_id, {}).get("updated_at") or 0), row.updated_at
+            ),
+        }
+        for row in rows
+    ]
+    return sorted(named, key=lambda item: item["updated_at"], reverse=True)
+
+
+@router.get("/workspaces/{workspace_id}/sessions")
+async def list_reading_sessions(workspace_id: str) -> dict[str, Any]:
     try:
         catalog = _catalog()
-        rows = catalog.list_sessions(workspace_id)
-        # The catalog stores the title a conversation was attached with, which
-        # is the placeholder every conversation starts life as: the real name
-        # is written by the title model *after* that first turn finishes, into
-        # the session store. Read it from there so the reader sees the same
-        # name the sidebar does instead of a list of "New conversation".
-        titles: dict[str, str] = {}
-        try:
-            summaries = await get_session_store().get_session_summaries(
-                [row.session_id for row in rows]
-            )
-            titles = {
-                str(summary.get("session_id") or summary.get("id") or ""): str(
-                    summary.get("title") or ""
-                )
-                for summary in summaries
-            }
-        except Exception:
-            logger.debug("reading sessions: live titles unavailable", exc_info=True)
         return {
             "sessions": [
-                row.to_dict()
+                item
                 | {
-                    "title": titles.get(row.session_id) or row.title,
-                    "linked_session_ids": catalog.list_session_links(workspace_id, row.session_id),
+                    "linked_session_ids": catalog.list_session_links(
+                        workspace_id, item["session_id"]
+                    )
                 }
-                for row in rows
+                for item in await _named_sessions(catalog, workspace_id)
             ]
         }
     except Exception as exc:
