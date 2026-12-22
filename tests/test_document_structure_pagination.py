@@ -72,6 +72,10 @@ class StructurePaginationTests(unittest.TestCase):
         # stub, while _execute's cursor adaptation and located_window are real.
         broker = object.__new__(jobs.DocumentJobs)
         broker.python = Path('D:/synthetic-python-never-launched.exe')
+        # Local MinerU is opt-in; without a state directory the broker reports
+        # the disabled default, so this structured read opts in explicitly.
+        self.assertFalse(broker.get_policy()['local_mineru_enabled'])
+        enabled = {**broker.get_policy(), 'local_mineru_enabled': True, 'default_engine': 'mineru'}
         calls = []
 
         def native_read(job_id, python, helper, request, timeout):
@@ -98,6 +102,7 @@ class StructurePaginationTests(unittest.TestCase):
         positions, observed_pages = [], []
         token = None
         with patch.object(broker, '_source', return_value=None), \
+                patch.object(broker, 'get_policy', return_value=enabled), \
                 patch.object(broker, '_run_child', side_effect=native_read), \
                 patch.object(broker, '_upgrade', side_effect=upgrade):
             for _ in range(100):
