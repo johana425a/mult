@@ -7282,9 +7282,9 @@
     },
     {
       "path": "tests/release/test_source_integrity.py",
-      "bytes": 1298,
-      "sha256": "0004e873760e53ba2bed6766b6137571ef29c77d4629e39775093a49f1e07e36",
-      "git_blob_sha": "8676751406cb3599eb7652af28e4c53681df11db"
+      "bytes": 2027,
+      "sha256": "0036ba36fced0c9f19d8da92324b4572e52462c52bf9b0d7a204e75bae637ed9",
+      "git_blob_sha": "54c0db4829ff585c10c3ddbd92f664f472e5550c"
     },
     {
       "path": "tests/release/test_standalone_locale.cjs",
@@ -24002,8 +24002,8 @@
     {
       "path": "upstream/DeepSeekHarness/packages/credentials/deepseek-account/tests/client-headers.spec.ts",
       "bytes": 1048,
-      "sha256": "67572c917d36b9da47d476e74f9c8a3bccfb42af21431cad1fb59fb424308eda",
-      "git_blob_sha": "c4e401d940d1c2fd194f9d9222b0233498a58cc5"
+      "sha256": "122b7461ee86e26e50d07e4214e74f7027db68646cbcf73104cced422c5b7e4f",
+      "git_blob_sha": "98fde1cc621e31d04dd788649de231238fac2c05"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/credentials/deepseek-account/tsconfig.json",
@@ -28538,14 +28538,14 @@
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tests/sqlite-integration.spec.ts",
       "bytes": 9034,
-      "sha256": "9f3d34acf31e144e15e064dadf6257c80118067db59274afa1df61535d84ba19",
-      "git_blob_sha": "ed6402865f26e9e0228df1c2cd05cbba208e1e77"
+      "sha256": "8238b1e487c31a8297a47b2c052aca1bd357b7d964fc4a7a837a4f745057ce02",
+      "git_blob_sha": "c16de1d435ff272e146b056153f56ee655de728e"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tests/tool-session-query.spec.ts",
       "bytes": 84774,
-      "sha256": "70cf5bc29d453266680ab1ed3a8d2c99fd239130640d92edfe8df72ddf988f3c",
-      "git_blob_sha": "3d11ad3f859e704dd45400268f54009352300b1d"
+      "sha256": "bcd90e6dcf1d1af326d607aa10f13efa9508b180288e22b226923632a258fae3",
+      "git_blob_sha": "35af2ece1979f95e6b7b40211171880994cdaeef"
     },
     {
       "path": "upstream/DeepSeekHarness/packages/experimental/tool-session-query/tsconfig.json",
@@ -45410,8 +45410,8 @@
     {
       "path": "upstream/DeepTutor/deeptutor/agents/loop/prompt_blocks.py",
       "bytes": 15136,
-      "sha256": "0e096aab684771f107b392fc3c395f3bf22969841c60649ed20ac76f741f7d38",
-      "git_blob_sha": "5c034ae9cc4403b790cf280ec0746a76182860f5"
+      "sha256": "e3d9c32a3727dbc69bbfce0bbd8c46cbf773670b8e679ee9ffb5d1337a6e9230",
+      "git_blob_sha": "9e695b74d82ebe1f5612341250229da663b3d99b"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/agents/math_animator/__init__.py",
@@ -52207,9 +52207,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/tools/builtin/__init__.py",
-      "bytes": 90574,
-      "sha256": "4540c658b11a3f03237a1ee41c565a0fb91899aa9882a1de2ac97449daf83105",
-      "git_blob_sha": "6f7131edc8c8bf5a15c6f578c5abd54a74cf56b1"
+      "bytes": 90583,
+      "sha256": "11ff5ff5d7de817da987238437a67ac4bb4ca759d2f7c9e508bfaece3e5a3067",
+      "git_blob_sha": "38836130ef5ab8e48972e7aa26678f34c3bc6468"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/tools/builtin_specs.py",

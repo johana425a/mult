@@ -387,8 +387,8 @@ describe('input validation and translation', () => {
     await mounted.call('session_search', {
       query: '  alpha   beta ',
       session_ids: ['a', 'b'],
-      created_at_from: '2026-07-24T00:00:00+08:00',
-      created_at_to: '2026-07-24T01:00:00+08:00',
+      created_at_from: '2026-07-24T01:00:00+09:00',
+      created_at_to: '2026-07-24T02:00:00+09:00',
       parent_session_ids: ['parent'],
       include_root_sessions: true,
       availability: ['live'],
@@ -406,8 +406,8 @@ describe('input validation and translation', () => {
         { kind: 'id', values: ['a', 'b'] },
         {
           kind: 'created-at',
-          from: Date.parse('2026-07-24T00:00:00+08:00'),
-          to: Date.parse('2026-07-24T01:00:00+08:00'),
+          from: Date.parse('2026-07-24T01:00:00+09:00'),
+          to: Date.parse('2026-07-24T02:00:00+09:00'),
         },
         { kind: 'availability', values: ['live'] },
         { kind: 'parent', values: ['parent', null] },
@@ -450,7 +450,7 @@ describe('input validation and translation', () => {
     const result = await mounted.call('session_search', {
       query: 'q',
       created_at_from: '2026-07-24T00:00:00.12300001Z',
-      created_at_to: '2026-07-24T08:00:00.1239999+08:00',
+      created_at_to: '2026-07-24T09:00:00.1239999+09:00',
     })
 
     expect(result.isError).toBe(false)
