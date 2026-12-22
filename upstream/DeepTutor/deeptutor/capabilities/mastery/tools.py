@@ -1295,9 +1295,11 @@ def _unreadable_choice_result(answer: str, options: dict[str, str]) -> ToolResul
                 if blank
                 else f"Could not tell which option {answer!r} picks, so it was NOT graded. "
             )
-            + f"The options are: {shown}. Ask the learner which one they choose (or "
-            "call mastery_quiz to put the question back in front of them), then call "
-            "mastery_grade with the option label. Do not treat this as a wrong answer."
+            + f"The options are: {shown}. Do NOT call mastery_grade again in this turn: "
+            "mastery_grade always reads the learner's own message, not your answer argument. "
+            "Ask the learner which one they choose (or call mastery_quiz to put the question "
+            "back in front of them), or if they asked to skip or void the question, call "
+            "mastery_skip_question or mastery_repair_question. Do not treat this as a wrong answer."
         ),
         success=False,
     )
@@ -2154,7 +2156,7 @@ class MasteryQuizTool(BaseTool):
                 ToolParameter(
                     name="expected_answer",
                     type="string",
-                    description="The correct answer, used only server-side for grading.",
+                    description="The correct answer, used only server-side for grading. For choice questions, pass the exact full body text of the correct option, never its letter.",
                     # The learner is looking at this question, and the trace
                     # that records the call is theirs to expand.
                     sensitive=True,
@@ -4224,7 +4226,7 @@ class MasteryRepairQuestionTool(BaseTool):
                 ToolParameter(
                     name="expected_answer",
                     type="string",
-                    description="The corrected answer key. Required when action is correct.",
+                    description="The corrected answer key. Required when action is correct. For choice questions, pass the exact full body text of the correct option, never its letter.",
                     required=False,
                 ),
             ],

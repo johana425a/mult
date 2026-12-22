@@ -1,0 +1,173 @@
+"""Faults in DeepTutor's study tools that must stay fixed (ADR 0034).
+
+Most fixes come from DeepTutor releases after v1.6.14, the version DeepSteam is
+built on; a few are DeepSteam's own. Each test states the outcome a learner
+sees, not the helper that produces it.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+DEEPTUTOR = ROOT / "upstream" / "DeepTutor"
+if str(DEEPTUTOR) not in sys.path:
+    sys.path.insert(0, str(DEEPTUTOR))
+
+
+class TemporaryFolderCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+
+class AnswerReadingTests(unittest.TestCase):
+    options = {"A": "Mitochondrion", "B": "Ribosome"}
+
+    def read(self, reply: str) -> str:
+        from deeptutor.learning.pending import (
+            is_readable_choice_answer,
+            resolve_choice_submission,
+        )
+
+        label = resolve_choice_submission(reply, self.options)
+        return label if is_readable_choice_answer(reply, self.options) else ""
+
+    def test_rejecting_an_option_is_not_choosing_it(self):
+        for reply in ("不选B", "我不选 B", "肯定不是选B", "应该不是B", "not B", "I don't pick B"):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.read(reply), "")
+
+    def test_a_choice_with_its_reason_is_an_answer(self):
+        for reply in ("B，因为它合成蛋白质", "B because it makes protein", "没学过，选B吧"):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.read(reply), "B")
+
+    def test_a_true_false_question_without_options_is_graded(self):
+        from deeptutor.services.practice.answers import check_answer
+
+        entry = {"question_type": "true_false", "options_json": "{}", "correct_answer": "错误"}
+        self.assertIs(check_answer(entry, "错"), True)
+        self.assertIs(check_answer(entry, "对"), False)
+
+
+class SavedDataTests(TemporaryFolderCase):
+    """A busy or damaged file never costs the learner the rest of their data."""
+
+    def test_overlapping_windows_readers_do_not_empty_the_library_list(self):
+        import deeptutor.knowledge.manager as manager_module
+
+        names = ("kb0", "kb1", "kb2")
+        for name in names:
+            (self.folder / name).mkdir()
+        catalog = self.folder / "kb_config.json"
+        catalog.write_text(
+            json.dumps({"knowledge_bases": {n: {"path": n, "status": "ready"} for n in names}}),
+            "utf-8",
+        )
+
+        def held(*_args):
+            raise PermissionError(13, "Permission denied")
+
+        msvcrt = SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, LK_LOCK=1, locking=held)
+        with (
+            mock.patch.object(manager_module, "sys", SimpleNamespace(platform="win32")),
+            mock.patch.dict(sys.modules, {"msvcrt": msvcrt}),
+        ):
+            manager = manager_module.KnowledgeBaseManager(base_dir=str(self.folder))
+            manager.update_kb_status(name="kb0", status="processing")
+        saved = json.loads(catalog.read_text("utf-8"))["knowledge_bases"]
+        self.assertEqual(sorted(saved), list(names))
+
+    def test_one_damaged_notebook_does_not_hide_the_others(self):
+        from deeptutor.services.notebook.service import NotebookManager
+
+        manager = NotebookManager(str(self.folder))
+        healthy = manager.create_notebook("Healthy")
+        damaged = self.folder / "broken.json"
+        damaged.write_text("null", "utf-8")
+        manager.index_file.write_text('{"notebooks": null}', "utf-8")
+        listed = {row["id"]: row for row in manager.list_notebooks()}
+        self.assertEqual(listed[healthy["id"]]["name"], "Healthy")
+        self.assertTrue(listed["broken"]["unreadable"])
+        self.assertEqual(damaged.read_text("utf-8"), "null")
+
+    def test_same_named_documents_are_all_added(self):
+        from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
+
+        sources = []
+        for volume in ("a", "b"):
+            path = self.folder / volume / "full.md"
+            path.parent.mkdir()
+            path.write_text(f"volume {volume}", "utf-8")
+            sources.append(str(path))
+        library = KnowledgeBaseInitializer(kb_name="kb", base_dir=str(self.folder / "kbs"))
+        library.raw_dir.mkdir(parents=True, exist_ok=True)
+        staged = library.copy_documents(sources)
+        self.assertEqual(
+            {Path(path).read_text("utf-8") for path in staged}, {"volume a", "volume b"}
+        )
+
+
+class ReadingAndBookTests(TemporaryFolderCase):
+    def test_cutting_a_long_section_keeps_its_code_as_code(self):
+        from deeptutor.reading.extract import SECTION_HARD_CHARS, split_into_sections
+
+        code = "```python\n" + "\n\n".join(["value = 1"] * SECTION_HARD_CHARS) + "\n```"
+        pieces = split_into_sections(f"Before\n\n{code}\n\nAfter", markdown=True)
+        self.assertGreater(len(pieces), 1)
+        for piece in pieces:
+            self.assertLessEqual(len(piece), SECTION_HARD_CHARS)
+            self.assertEqual(piece.count("```") % 2, 0, "a fence was cut in two")
+
+    def test_a_heading_keeps_the_sharp_that_belongs_to_it(self):
+        from deeptutor.reading.extract import _MD_HEADING
+
+        titles = {"# Learning C#": "Learning C#", "## Notes ##": "Notes"}
+        for line, title in titles.items():
+            self.assertEqual(_MD_HEADING.match(line).group("title"), title)
+
+    def test_the_answers_of_a_reading_quiz_stay_on_the_server(self):
+        from deeptutor.api.routers.reading_extensions import _public_quiz_question
+
+        shown = _public_quiz_question(
+            {
+                "id": "q1",
+                "prompt": "?",
+                "choices": ["a", "b"],
+                "correct_choice_index": 1,
+                "explanation": "b, because",
+            }
+        )
+        self.assertEqual(shown, {"id": "q1", "prompt": "?", "choices": ["a", "b"], "can_answer": True})
+
+    def test_a_long_material_name_keeps_its_extension(self):
+        from deeptutor.reading.store import _safe_filename
+
+        name = _safe_filename("細胞生物學" * 40 + ".pdf", fallback="upload")
+        self.assertTrue(name.endswith(".pdf"), name)
+        self.assertLessEqual(len(name.encode("utf-8")), 255)
+
+    def test_exported_code_may_contain_a_fence(self):
+        from deeptutor.book.export import _fenced_code
+
+        block = _fenced_code("```\ninner\n```", "md")
+        self.assertTrue(block.startswith("````md\n") and block.endswith("\n````"))
+
+
+class AnimationTests(unittest.TestCase):
+    def test_an_animation_length_is_not_guessed_from_other_words(self):
+        from deeptutor.agents.math_animator.duration_utils import parse_target_duration_seconds
+
+        self.assertIsNone(parse_target_duration_seconds("Show 3 squares on a grid"))
+        self.assertEqual(parse_target_duration_seconds("做一个 1 分 30 秒的动画"), 90.0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

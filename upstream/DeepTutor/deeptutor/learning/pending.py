@@ -14,7 +14,10 @@ from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, Any
 
-from deeptutor.utils.text_display import decode_escaped_unicode_for_display
+from deeptutor.utils.text_display import (
+    decode_escaped_unicode_for_display,
+    inline_formatting_markers,
+)
 
 if TYPE_CHECKING:
     from deeptutor.learning.models import PendingQuestion
@@ -94,6 +97,18 @@ def has_option_bodies(options: dict[str, str]) -> bool:
     )
 
 
+def _clean_answer_body(value: str) -> str:
+    """Fold whitespace, case, and benign Markdown/LaTeX wrapper tokens."""
+    text = str(value or "")
+    parts = []
+    offset = 0
+    for start, end in sorted(inline_formatting_markers(text).items()):
+        parts.append(text[offset:start])
+        offset = end
+    parts.append(text[offset:])
+    return _squeezed("".join(parts))
+
+
 def resolve_answer(answer: str, options: dict[str, str]) -> str:
     """Resolve a label, labelled option, or unique body to its stable label."""
     candidate = str(answer or "").strip()
@@ -112,6 +127,19 @@ def resolve_answer(answer: str, options: dict[str, str]) -> str:
     exact = [label for label, text in options.items() if text.casefold() == needle]
     if len(exact) == 1:
         return exact[0]
+    if exact:
+        return ""
+
+    if not _squeezed(candidate).strip("*_`$") or not _clean_answer_body(candidate):
+        return ""
+    for normalize in (_squeezed, _clean_answer_body):
+        normalized = normalize(candidate)
+        matches = [label for label, text in options.items() if normalize(text) == normalized]
+        if matches:
+            return matches[0] if len(matches) == 1 else ""
+
+    # Keep legacy fragments without turning a wrapped variable into a substring
+    # of an unrelated option (for example, $e$ into "the derivative").
     contained = [label for label, text in options.items() if needle in text.casefold()]
     return contained[0] if len(contained) == 1 else ""
 
@@ -168,6 +196,22 @@ def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
     ]
 
 
+def _rules_out(text: str, label: str) -> bool:
+    """Whether *text* names *label* only to reject it: ``不选B``, ``not B``.
+
+    Naming the one option the learner excluded is the opposite of picking it.
+    """
+    return bool(
+        re.search(
+            rf"(?:(?:不|别|没有?|排除)(?:应该|会|能|想|要|可能)?(?:是|选(?:择)?){{0,2}}|"
+            rf"\b(?:not|isn't|don't|doesn't|won't|never|except|exclude)\b[^,.;，。；]{{0,20}}?)"
+            rf"\s*{re.escape(label)}(?![0-9A-Za-z])",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     """Resolve a learner submission to the option label it picked, or ``""``.
 
@@ -198,7 +242,9 @@ def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     if len(mentioned) > 1:
         # "Ruling out A, I pick B" names two options and still picks one.
         mentioned = _picked_labels(candidate, mentioned)
-    return mentioned[0] if len(mentioned) == 1 else ""
+    if len(mentioned) != 1 or _rules_out(candidate, mentioned[0]):
+        return ""
+    return mentioned[0]
 
 
 def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) -> bool:

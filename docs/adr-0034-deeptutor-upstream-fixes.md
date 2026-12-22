@@ -27,6 +27,22 @@ v1.7.7 へ丸ごと入れ替えると、DeepSteam が作り直した会話の実
 
 このほか、推論の下書きにある JSON を回答として読まない修正（公式の PR 2717）を手作業で移しました。
 
+## 学習、読書、書籍、知識ベースについて取り込んだ修正
+
+| 分野 | 公式のコミット（40 件） |
+|---|---|
+| 学習と採点 | `80881c250`、`3008c58ef`、`ff39562d7`、`37eb786bd`、`fa39a79e2`、`318619e71`、`58036ad5d`、`9bebc622c`、`9744bad61`、`447a5da10`、`5c39ff5b4` |
+| 読書と動画 | `2a68d2405`、`e65408d8c`、`df2d6f0b0`、`5d16a6a2f`、`c16778f76`、`9aeb91dc7`、`153165677`、`ab55f75eb`、`41c8216ce` |
+| 書籍 | `e6a3a8807`、`b04ac1bbc`、`5a1722b80`、`3ce3d4785`、`cdf2726fe`、`ff0b7be3f` |
+| 知識ベースと資料 | `7948cd0f2`、`8899ae6df`、`f91103696`、`0c8593bf0`、`1b41175ca`、`9e20ebc9d`、`e542e3ff0`、`09442a841`、`35cea5618` |
+| そのほか | `3119cf2c5`、`64626e301`、`30a5e5cea`、`25cc33e47`、`6b00f0109` |
+
+次は DeepSteam で加えた修正です。
+
+- 「不选B」「不是B」を B の選択として採点していました。否定を含む返事は採点しません。「B，因为…」のように理由を付けた返事は B として採点します（`learning/pending.py`）。
+- 動画の長さを、英単語の途中にある `s` や `m` から読み取っていました（`agents/math_animator/duration_utils.py`）。
+- 壊れたノートブックは読み取り専用で一覧に残し、ファイルを書き換えません（`services/notebook/service.py`）。
+
 ## 公式版にもない修正
 
 - 大きな PDF を添付したとき、読み取りが終わるまで他の会話も止まっていました。読み取りを別のスレッドに移しました（`services/session/turns/executor.py`）。
@@ -80,6 +96,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_deeptutor_conversation_fixes.py` が、上の動作を利用者から見た結果で確認します。変更前のソースではほとんどが失敗します。
 
 `tests/test_reply_language_default.py` が、回答の言語の決め方を確認します。
+
+`tests/test_deeptutor_reliability_fixes.py`、`upstream/DeepTutor/deeptutor/learning/tests/`、`web/tests/` の読書と書籍の試験が、学習、読書、書籍、知識ベースの動作を確認します。
 
 `tests/test_deeptutor_unavailable_choices.py`、`web/tests/partner-unavailable-channels.spec.tsx`、`web/tests/animation-unavailable.spec.tsx` が、使えない選択肢の扱いとエンジンの追加を確認します。
 
