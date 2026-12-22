@@ -1,8 +1,9 @@
 /** Durable bridge tasks share the existing Host; HTTP disconnects do not cancel work. */
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { executionError } from './execution_errors.mjs';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 
 const active = new Set(['queued', 'running', 'cancelling']);
 const terminal = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -13,6 +14,21 @@ const canonical = value => JSON.stringify(value, (_key, row) => row && typeof ro
 const sourceSnapshot = task => canonical(task.interaction?.source_snapshot ?? task.source_references ?? []);
 const disabled = interaction => canonical([...new Set(interaction?.disabled_tools ?? [])].sort());
 export const executionTaskId = (owner, source, key) => 'task-' + createHash('sha256').update(JSON.stringify([owner, source, key])).digest('hex').slice(0, 32);
+const catalogOf = tools => canonical(tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name)));
+const catalogDigest = interaction => interaction?.tool_catalog_digest
+  ?? createHash('sha256').update(catalogOf(interaction?.tools ?? [])).digest('hex');
+// A finished task never runs again: a failed or interrupted one can. Every
+// save rewrites all tasks, so a finished one keeps only what later admissions
+// compare. Its answer and files stay in the session. A driver still unwinding
+// holds the original object, so replace the interaction instead of editing it.
+const finished = new Set(['completed', 'cancelled']);
+const REQUEST_ONLY = ['images', 'history', 'context', 'runtime_context', 'system_prompt'];
+function releaseRequest(task) {
+  const { interaction } = task;
+  if (!interaction || interaction.tool_catalog_digest) return;
+  const kept = Object.fromEntries(Object.entries(interaction).filter(([key]) => !REQUEST_ONLY.includes(key)));
+  task.interaction = { ...kept, tools: [], tool_catalog_digest: catalogDigest(interaction) };
+}
 const nativeTip = task => task.native_tip ?? task.interaction?.native_branch;
 const publicTask = task => structuredClone({...Object.fromEntries(Object.entries(task).filter(([key]) => !['prompt', 'fingerprint', 'interaction', 'native_tip'].includes(key))),
   request_hash:createHash('sha256').update(task.prompt).digest('hex'),
@@ -78,8 +94,8 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
   const path = join(root, 'tasks.json');
   await mkdir(root, { recursive: true });
   let tasks = {}, cancellations = {};
-  try { const saved = JSON.parse(await readFile(path, 'utf8')); tasks = saved.tasks ?? {}; cancellations = saved.cancellations ?? {}; }
-  catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
+  const saved = await readStateFile(path);
+  if (saved) { tasks = saved.tasks ?? {}; cancellations = saved.cancellations ?? {}; }
   let saving = Promise.resolve();
   let closed = false;
   const drivers = new Map();
@@ -94,8 +110,9 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     return job;
   }
   const save = () => {
+    for (const task of Object.values(tasks)) if (finished.has(task.status)) releaseRequest(task);
     const content = JSON.stringify({ schema: 2, tasks, cancellations });
-    const job = saving.then(async () => { const temp = path + '.' + randomUUID() + '.tmp'; await writeFile(temp, content, 'utf8'); await rename(temp, path); });
+    const job = saving.then(() => writeStateFile(path, content));
     saving = job.catch(() => {}); return job;
   };
   // An accepted write might have run before the process stopped. Explicit resume
@@ -135,6 +152,11 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
     } else if (active.has(task.status)) {
       task.status = 'interrupted'; task.recovery = 'inspect_existing_results_before_continue';
       task.requires_context_rebind = Boolean(task.interaction?.tools?.length);
+      // The caller may still be waiting for this answer. Tell it that the task
+      // can be resumed, so it continues on its own instead of showing an error.
+      task.error_code = 'execution_interrupted';
+      task.error = executionError({ code: task.error_code, retryable: true,
+        message: 'The execution service restarted. Continue to resume the saved task.' }, 'execution', task.id);
       task.updated_at = new Date().toISOString();
     }
   }
@@ -466,9 +488,8 @@ export async function createExecutionTasks({ profile, workspaces, interactions, 
       if(canonical(task.interaction?.binding_identity??null)!==canonical(interaction.binding_identity??null)
         || sourceSnapshot(task) !== sourceSnapshot({interaction}))
         throw error('execution_source_context_changed');
-      const catalog = tools => tools.map(({name,parameters})=>({name,parameters})).sort((a,b)=>a.name.localeCompare(b.name));
       if (disabled(task.interaction) !== disabled(interaction)
-          || canonical(catalog(task.interaction?.tools ?? [])) !== canonical(catalog(interaction.tools))) throw error('execution_tool_catalog_changed');
+          || catalogDigest(task.interaction) !== catalogDigest({tools:interaction.tools})) throw error('execution_tool_catalog_changed');
       // Continue creates a new native user row while the Harness task keeps
       // its original idempotency key, tool permissions and execution context.
       const prior = nativeTip(task), tip = interaction.native_branch;

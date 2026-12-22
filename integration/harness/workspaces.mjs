@@ -27,7 +27,7 @@ import { createUserMessage, freezeMessage, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError
 import { SessionId, deriveEventMessage } from '@deepseek-ai/dsh-session';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { randomUUID, createHash } from 'node:crypto';
-import { realpath, lstat, stat, mkdir, readFile, readdir, writeFile, rename } from 'node:fs/promises';
+import { realpath, lstat, stat, mkdir, readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve, dirname, basename, relative, isAbsolute, sep, join } from 'node:path';
 import { createWorkspaceManagement, managementError, validNativeSnapshot, sameNativeSnapshot } from './workspace_management.mjs';
@@ -44,8 +44,11 @@ import { createOperationReceipts } from './operation_receipts.mjs';
 import { createImmutableDeliveries, deliveryKey } from './immutable_deliveries.mjs';
 import { hostRequirement, hostCard, approvedOnce, reviewLines } from './permission_policy.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 
 export const WORKSPACE_TOOLS = ['read', 'read_image', 'read_document', 'read_document_image', 'document_engine_status', 'prepare_documents', 'document_queue', 'load_workspace_dependencies', 'load_harness_tools', 'catalog_workspace', 'read_task_progress', 'save_task_progress', 'write', 'edit', 'glob', 'grep', 'pwsh', 'todo_write', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'present'];
+// A 20 MB image, the most the chat accepts, as base64.
+const SOURCE_IMAGE_BASE64_LIMIT = 28 * 1024 * 1024;
 export const ACCESS_LEVELS = ['workspace', 'full'];
 const FILE_TOOLS = new Set(['read', 'read_image', 'write', 'edit']);
 const MUTATIONS = new Set(['write', 'edit', 'pwsh', 'exec', 'invoke_surface_tool', 'learning_records', 'manage_extension', 'manage_repair']);
@@ -309,9 +312,19 @@ export async function createWorkspaceAdapter(ctx, options) {
       aliases:[path,canonical,source,relative(workspace.path,canonical)]};
   }});
   const modelStatePath = join(options.profile, 'workspace-model-selections.json');
-  let modelStates = {};
-  try { modelStates = JSON.parse(await readFile(modelStatePath, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // Losing this file also loses which sessions were limited to their folder,
+  // so a session without a record then stays limited until its next turn.
+  let modelStatesDamaged = false;
+  const modelStates = await readStateFile(modelStatePath, { onDamaged() { modelStatesDamaged = true; } }) ?? {};
+  // The session already stores the images of a turn. Never repeat them here.
+  const withoutImages = interaction => {
+    if (!interaction?.images) return interaction;
+    const { images: _images, ...rest } = interaction;
+    return rest;
+  };
+  const savedContext = context => context?.interaction?.images
+    ? { ...context, interaction: withoutImages(context.interaction) } : context ?? null;
+  for (const state of Object.values(modelStates)) if (state?.task_context) state.task_context = savedContext(state.task_context);
   // Access level for workspace agents. Explicit full access lets tasks use other
   // folders and drives; "workspace" keeps file and document tools inside the
   // opened folder. Credential and application-state folders stay protected in
@@ -325,11 +338,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   let modelWrite = Promise.resolve();
   const saveModelStates = () => {
     const content = JSON.stringify(modelStates);
-    const job = modelWrite.then(async () => {
-      const temporary = modelStatePath + '.' + randomUUID() + '.tmp';
-      await writeFile(temporary, content, 'utf8');
-      await rename(temporary, modelStatePath);
-    });
+    const job = modelWrite.then(() => writeStateFile(modelStatePath, content));
     modelWrite = job.catch(() => {});
     return job;
   };
@@ -568,7 +577,8 @@ export async function createWorkspaceAdapter(ctx, options) {
     const agent = !operations.has(root) && ctx.agents.get(root);
     const wake = agent && activeWake(agent);
     if (wake) return wake.access_level;
-    const level = modelStates[root]?.access_level ?? modelStates[sessionId]?.access_level ?? accessSettings.default_access;
+    const level = modelStates[root]?.access_level ?? modelStates[sessionId]?.access_level
+      ?? (modelStatesDamaged ? 'workspace' : accessSettings.default_access);
     return ACCESS_LEVELS.includes(level) ? level : accessSettings.default_access;
   }
   function disabledTools(id) {
@@ -1011,9 +1021,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   async function folderSummary() {
     const destination = join(options.profile, 'workspace-folders.json');
     await mkdir(dirname(destination), { recursive: true });
-    const temporary = destination + '.' + randomUUID() + '.tmp';
-    await writeFile(temporary, JSON.stringify({ schema: 1, folders: registry().list().filter(publicWorkspace).map(item => item.path) }), { mode: 0o600 });
-    await rename(temporary, destination);
+    await writeStateFile(destination, JSON.stringify({ schema: 1, folders: registry().list().filter(publicWorkspace).map(item => item.path) }), { mode: 0o600 });
   }
   async function localInstructions(root) {
     const sections = [];
@@ -1285,9 +1293,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       // A delayed disk write from an older selector must never win a race
       // against a later explicit restriction from a second window.
       const write = accessWrite.then(async () => {
-        const temporary = accessPath + '.' + randomUUID() + '.tmp';
-        await writeFile(temporary, JSON.stringify(next), { mode: 0o600 });
-        await rename(temporary, accessPath);
+        await writeStateFile(accessPath, JSON.stringify(next), { mode: 0o600 });
         accessSettings = next;
         return this.access();
       });
@@ -1417,7 +1423,7 @@ export async function createWorkspaceAdapter(ctx, options) {
       await obtain(sessionId);
       const context = modelStates[sessionId]?.task_context;
       if (!context || context.task_id !== taskId || context.interaction?.surface !== interaction.surface) throw new Error('execution_context_mismatch');
-      context.interaction = structuredClone(interaction);
+      context.interaction = structuredClone(withoutImages(interaction));
       await saveModelStates();
     },
     async readAttachment(sessionId, attachmentId) {
@@ -1459,7 +1465,7 @@ export async function createWorkspaceAdapter(ctx, options) {
         const route = await configureRoute(rawRoute); operation.signal.throwIfAborted(); runRoutes.set(sessionId, route);
         modelStates[sessionId] = { ...modelStates[sessionId], llm_selection: selection, access_level: turnAccess,
           execution_selection: rawRoute.llm_selection ?? selection, execution_snapshot: rawRoute.resolved_model,
-          task_context: input.task_context ?? null, runs: [
+          task_context: savedContext(input.task_context), runs: [
           ...(modelStates[sessionId]?.runs ?? []),
           { start_seq: agent.session.seq, run_id: runId, access_level: turnAccess,
             has_runtime_context: typeof input.task_context?.interaction?.runtime_context === 'string' && Boolean(input.task_context.interaction.runtime_context),
@@ -1501,7 +1507,7 @@ export async function createWorkspaceAdapter(ctx, options) {
             for (const url of input.task_context?.interaction?.images || []) {
               if (!routeSupportsImages(runRoutes.get(sessionId))) throw new Error(imageVerificationMessage(options.language));
               const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/s.exec(url);
-              if (!match || match[2].length > 20 * 1024 * 1024) throw new Error('Source image is not a valid locally delivered image.');
+              if (!match || match[2].length > SOURCE_IMAGE_BASE64_LIMIT) throw new Error('Source image is not a valid locally delivered image.');
               const attachment = await ctx.attachments.saveImage({data:Buffer.from(match[2], 'base64'), mediaType:match[1], name:'interaction-source'});
               content.push({type:'image', attachment});
             }

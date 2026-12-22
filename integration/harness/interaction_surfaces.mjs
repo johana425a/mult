@@ -9,7 +9,8 @@ import * as HttpFetch from './public_web_fetch.mjs';
 import * as WebTools from '@deepseek-ai/dsh-tool-web';
 import { DeepSeekSearchProvider, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_API_VERSION } from '@deepseek-ai/dsh-web-search-deepseek';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { readFile, writeFile, mkdir, rename, stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 import { join, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -51,11 +52,12 @@ export function validateAnswers(questions, answers) {
 export async function createInteractionSurfaces(ctx, options) {
   const journalPath = join(options.profile, 'interaction-state.json');
   let journal = { schema: 1, questions: {}, changes: {} };
-  try {
-    const loaded = JSON.parse(await readFile(journalPath, 'utf8'));
-    if (loaded?.schema !== 1 || !loaded.questions || !loaded.changes) throw error('INTERACTION_STATE_INVALID', 503);
+  // An empty journal holds no open question and therefore no pending consent.
+  const loaded = await readStateFile(journalPath);
+  if (loaded) {
+    if (loaded.schema !== 1 || !loaded.questions || !loaded.changes) throw error('INTERACTION_STATE_INVALID', 503);
     journal = loaded;
-  } catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
+  }
   // Authorization is valid only while the original tool invocation waits.
   // Never turn a late approval into an ordinary user follow-up.
   const consent = record => record.questions?.some(q => HOST_PERMISSION_IDS.includes(q.id));
@@ -71,8 +73,7 @@ export async function createInteractionSurfaces(ctx, options) {
     const data = JSON.stringify(journal);
     const operation = writes.then(async () => {
       await mkdir(options.profile, { recursive: true });
-      const temporary = journalPath + '.' + randomUUID() + '.tmp';
-      await writeFile(temporary, data, { mode: 0o600 }); await rename(temporary, journalPath);
+      await writeStateFile(journalPath, data, { mode: 0o600 });
     });
     writes = operation.catch(() => {}); return operation;
   };
