@@ -38,7 +38,7 @@ export default function InvocationCard({
         <span>{invocation.target_partner_name}</span>
       </div>
       {showQuestion ? (
-        <p className="mt-1.5 whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--foreground)]">
+        <p data-anim="fold" className="mt-1.5 whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--foreground)]">
           {invocation.question}
         </p>
       ) : null}

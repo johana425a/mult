@@ -1290,7 +1290,7 @@ class AgenticLoopPipeline:
         if not choices:
             return ""
         capped = choices[:30]
-        lines = ["[User's notebooks]" if self.language == "zh" else "[User's notebooks]"]
+        lines = ["[用户的笔记本列表]" if self.language == "zh" else "[User's notebooks]"]
         for entry in capped:
             nid = entry.get("id", "")
             name = entry.get("name", nid)
@@ -2076,8 +2076,7 @@ class AgenticLoopPipeline:
         if rag_kbs:
             joined = ", ".join(rag_kbs)
             rag_note = (
-                f"Attached knowledge bases: {joined}. When calling rag, kb_name "
-                    "must be one of these names."
+                f"用户已挂载知识库：{joined}。调用 rag 时，kb_name 必须从其中选一个。"
                 if self.language == "zh"
                 else (
                     f"Attached knowledge bases: {joined}. When calling rag, kb_name "
@@ -2147,9 +2146,9 @@ class AgenticLoopPipeline:
             instructions = str(getattr(self, "_pageindex_cloud_instructions", "") or "").strip()
             if self.language == "zh":
                 blocks.append(
-                    "\nThe following knowledge bases use PageIndex Cloud. Use the preloaded pageindex_cloud_* "
-                    "SDK tools to inspect document structure before reading relevant pages; do not use rag for these "
-                    "PageIndex knowledge bases.\n\nPageIndex SDK reading instructions:\n"
+                    "\n以下知识库使用 PageIndex Cloud。使用已加载的 pageindex_cloud_* "
+                    "SDK 工具先查看文档结构、再读取相关页面；不要使用 rag 读取这些 "
+                    "PageIndex 知识库。\n\nPageIndex SDK 阅读说明：\n"
                     f"{instructions}"
                 )
             else:
@@ -2164,9 +2163,9 @@ class AgenticLoopPipeline:
             instructions = str(getattr(self, "_pageindex_oss_instructions", "") or "").strip()
             if self.language == "zh":
                 blocks.append(
-                    "\nThe following knowledge bases use PageIndex OSS. Use the preloaded pageindex_oss_* tools "
-                    "to inspect document structure and read relevant pages in this reasoning loop; do not use rag for these "
-                    "PageIndex knowledge bases.\n\nPageIndex SDK reading instructions:\n"
+                    "\n以下知识库使用 PageIndex OSS。使用已加载的 pageindex_oss_* 工具，"
+                    "在当前推理循环中先查看文档结构、再读取相关页面；不要使用 rag 读取这些 "
+                    "PageIndex 知识库。\n\nPageIndex SDK 阅读说明：\n"
                     f"{instructions}"
                 )
             else:

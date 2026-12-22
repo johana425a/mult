@@ -31,6 +31,7 @@ class Transport:
         self.parsing = {'image_description_model': None}
         self.workspace_rows = []
         self.native_workspace_rows = []
+        self.resolution = HarnessError('model_selection_unavailable', 'No usable model is selected.', 409)
 
     def token(self):
         return 'test-service-authentication-token-never-production'
@@ -64,6 +65,10 @@ class Transport:
         from integration.embedding_route_guard import embedding_status
         if path == 'embedding-status':
             return embedding_status(self.catalog)
+        if path == 'model-resolution':
+            if isinstance(self.resolution, HarnessError):
+                raise self.resolution
+            return {'resolved_model': deepcopy(self.resolution)}
         if method == 'GET':
             return snapshot_defaults(self.catalog, self.parsing)
         if path == 'learning-defaults':
@@ -116,6 +121,28 @@ class UnifiedConnectionTests(unittest.TestCase):
             await self.bridge.apply(op['id'], op['revision'], True, ['learning', 'classroom'])
         asyncio.run(create())
         return self.store.harness_state('current')
+
+    def test_default_model_set_in_settings_is_reported_without_a_classroom_choice(self):
+        # Adding an API and making it the default never writes a classroom
+        # selection. Lessons run on that default, so the classroom page and the
+        # start page must not claim that no model was chosen.
+        self.assertEqual(self.store.settings()['connection_mode'], 'unconfigured')
+        self.transport.resolution = {'provider': 'custom', 'provider_label': 'Custom', 'model': 'fixture-model',
+                                     'capabilities': {'vision': True}, 'context_window': 131072}
+        body = self.client.get('/api/models/connection', headers=self.headers).json()
+        self.assertEqual((body['selection'], body['available'], body['model']), ('native', True, 'fixture-model'))
+        self.assertEqual(body['targets'], {'learning': 'selected', 'classroom': 'selected'})
+        self.assertEqual(body['context_window'], 131072)
+        self.assertEqual(self.store.settings()['connection_mode'], 'unconfigured')
+
+    def test_no_default_model_or_starting_service_stays_a_readable_state(self):
+        for code in ('model_selection_unavailable', 'native_service_unavailable'):
+            self.transport.resolution = HarnessError(code, 'fixture', 503)
+            response = self.client.get('/api/models/connection', headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual((body['selection'], body['available'], body['error_code']), ('unconfigured', False, code))
+            self.assertEqual(body['targets']['classroom'], 'not_selected')
 
     def test_tts_partial_write_preserves_model_and_preexisting_api_keys(self):
         self.store.save_settings({'model_mode': 'api', 'base_url': 'https://example.invalid/v1',

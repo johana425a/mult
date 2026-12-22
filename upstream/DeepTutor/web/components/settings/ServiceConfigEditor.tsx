@@ -1324,9 +1324,9 @@ export function ServiceConfigEditor({
   );
 }
 
-function defaultModelLabel(_language: AppLanguage, index: number): string {
+function defaultModelLabel(language: AppLanguage, index: number): string {
   const safeIndex = index > 0 ? index : 1;
-  return `Model ${safeIndex}`;
+  return language === "zh" ? `模型${safeIndex}` : `Model ${safeIndex}`;
 }
 
 function formatCompactTokens(value: string | number | undefined): string {

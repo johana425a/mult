@@ -230,6 +230,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
           )}
           <div
             role="tablist"
+            data-slide="line"
             aria-label={t("Practice collections")}
             className="mb-5 flex gap-5 border-b border-border"
           >
@@ -260,7 +261,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
               </button>
             ))}
           </div>
-          <div id="practice-collection" role="tabpanel" aria-labelledby={`practice-tab-${tab}`}>
+          <div key={tab} data-anim="view" id="practice-collection" role="tabpanel" aria-labelledby={`practice-tab-${tab}`}>
             <QuestionBankSection
               key={`${tab}:${courseId}:${revision}`}
               embedded

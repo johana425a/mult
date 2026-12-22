@@ -460,7 +460,11 @@ class Wording(unittest.TestCase):
         self.assertTrue(is_explanation(EXPLANATION))
         self.assertTrue(is_explanation("是因为胆固醇限制了磷脂的运动吗？"))
         self.assertTrue(is_explanation("cholesterol limits how lipids move"))
-        for message in ("", "懂了", "我已经完全理解了，继续吧", "酶是什么？", "I got it, next please"):
+        self.assertTrue(is_explanation("渗透压可以解释为什么细胞会吸水"))
+        for message in (
+            "", "懂了", "我已经完全理解了，继续吧", "酶是什么？", "I got it, next please",
+            "我看懂了，继续下一步。", "请出一道同考点的变式题，只练习，不计分。", "再讲讲机会成本和沉没成本的区别",
+        ):
             self.assertFalse(is_explanation(message), message)
         self.assertTrue(gives_up("不会"))
         self.assertFalse(gives_up("继续"))
@@ -473,8 +477,26 @@ class Wording(unittest.TestCase):
         options = {o["label"]: o["body"] for o in OPTIONS}
         for message in ("C", "我选C", "答案：C", "应该是 c 吧", "磷脂无法侧向扩散"):
             self.assertTrue(is_typed_choice(message, options), message)
-        for message in ("C为什么错", "不选C", "A和C", "讲讲C"):
+        for message in ("C为什么错", "不选C", "我不会选C", "应该别选 C", "I wouldn't pick C", "A和C", "讲讲C"):
             self.assertFalse(is_typed_choice(message, options), message)
+
+    def test_a_choice_inside_a_sentence_is_read_and_a_ruled_out_one_is_not(self):
+        from deeptutor.learning.pending import is_readable_choice_answer, resolve_choice_submission
+
+        options = {"A": "细胞核", "B": "核糖体", "C": "高尔基体"}
+        for message in (
+            "B，因为它合成蛋白质", "B because that is how protein is made", "没学过，选B吧",
+            "我不确定，选B", "排除A，选B", "选B，不选C", "not sure but I pick B", "I'd go with B",
+        ):
+            with self.subTest(picks=message):
+                self.assertTrue(is_readable_choice_answer(message, options))
+                self.assertEqual(resolve_choice_submission(message, options), "B")
+        for message in (
+            "不选B", "我不选 B", "肯定不是选B", "应该不是B", "B 是错的", "排除B", "not B",
+            "I don't pick B", "I wouldn't pick B", "选A还是选B", "B，因为它合成蛋白质吗？", "A和B",
+        ):
+            with self.subTest(picks_nothing=message):
+                self.assertFalse(is_readable_choice_answer(message, options))
 
 
 if __name__ == "__main__":

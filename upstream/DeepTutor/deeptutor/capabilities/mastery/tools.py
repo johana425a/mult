@@ -3719,8 +3719,6 @@ class MasteryReteachTool(BaseTool):
         payload = {
             "knowledge_point_id": kp_id,
             "prompt": text,
-            # A card with feedback shows its lesson from here, not from the prompt.
-            "teaching_text": text,
             "focus": [],
             "kind": "reteach",
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),

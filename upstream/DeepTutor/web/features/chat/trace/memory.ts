@@ -5,152 +5,276 @@ import {
 } from "@/lib/stream";
 
 export const MAX_PREVIEW_EVENTS = 200;
+/** Space for ordinary tool rows. Cards, results and terminal rows do not use it. */
 export const MAX_PREVIEW_BYTES = 128 * 1024;
+/**
+ * Safety limit for cards, results and terminal rows together. Past it, a row is
+ * reduced to its state, its card and its usage; a card is never cut.
+ */
+export const MAX_ESSENTIAL_BYTES = 1024 * 1024;
 export const MAX_LEGACY_PAYLOAD_CHARS = 16 * 1024;
+const MAX_SHORT_VALUE_CHARS = 200;
+const TRUNCATION_NOTICE = "...[truncated]";
 
-const TERMINAL_TYPES = new Set(["done", "error", "cancelled"]);
 const utf8Encoder = new TextEncoder();
-const SEMANTIC_TYPES = new Set([
-  "done",
-  "error",
-  "cancelled",
-  "result",
-  "tool_call",
-  "tool_result",
-]);
-
-function metadata(event: StreamEvent): Record<string, unknown> {
-  return (event.metadata ?? {}) as Record<string, unknown>;
-}
 
 /**
- * Whether this event posed or resolved a card — a question either way.
+ * Tool-metadata keys a settled message renders a card, a link or a file from.
  *
- * Both channels count: the generic `ask_user` card and the mastery course's
- * own question card. A card is the one row a settled message cannot render
- * without, so dropping one from a preview leaves the learner looking at a
- * question that is no longer there.
+ * A row that carries one is the only record of it, so every key the message
+ * reads has to be named here and in the server's `event_preview.py`, which
+ * applies the same rules (ADR 0036). Change both together.
  */
-const CARD_METADATA_KEYS = ["ask_user", "mastery_question"] as const;
+const CARD_METADATA_KEYS = [
+  "ask_user",
+  "mastery_question",
+  "mastery_explain",
+  "setup_credential",
+  "setup_applied",
+  "partner_draft",
+  "course_handoff",
+  "mastery_handoff",
+  "workspace_items",
+  "artifacts",
+] as const;
 
+const REDUCED_METADATA_KEYS = [
+  "status",
+  "turn_terminal",
+  "error_code",
+  "retryable",
+  "auto_retry",
+  "side_effects",
+  "user_message_id",
+  "assistant_message_id",
+  "assistant_content_offset",
+  "call_id",
+  "tool_call_id",
+  "waiting_version",
+  "ask_user_resolved",
+  "ask_user_tool_call_id",
+  "answers",
+  ...CARD_METADATA_KEYS,
+] as const;
+
+type Fields = Record<string, unknown>;
+
+function fields(value: unknown): Fields | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Fields)
+    : null;
+}
+
+function metadata(event: StreamEvent): Fields {
+  return fields(event.metadata) ?? {};
+}
+
+/** Whether the value holds a card. An empty list of files is not one. */
+function present(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : Boolean(value);
+}
+
+/** Whether this event posed or resolved a card. */
 function carriesCard(event: StreamEvent): boolean {
   const meta = metadata(event);
   if (meta.ask_user_resolved) return true;
-  const toolMetadata = meta.tool_metadata;
-  const nested =
-    typeof toolMetadata === "object" && toolMetadata !== null
-      ? (toolMetadata as Record<string, unknown>)
-      : null;
+  const nested = fields(meta.tool_metadata);
   return CARD_METADATA_KEYS.some(
-    (key) => meta[key] || (nested && key in nested),
+    (key) => present(meta[key]) || present(nested?.[key]),
   );
 }
 
-function isSemantic(event: StreamEvent): boolean {
-  if (SEMANTIC_TYPES.has(String(event.type ?? ""))) return true;
-  return carriesCard(event);
+/**
+ * The order in which rows claim a place in the preview: how the turn ended,
+ * cards, the result that carries the answer's data and usage, then ordinary
+ * tool rows. A recovered error never displaces the row that says how the turn
+ * really ended. Null means the preview does not need the row.
+ */
+const ORDINARY = 5;
+
+function previewPriority(event: StreamEvent): number | null {
+  const type = String(event.type ?? "");
+  if (type === "done" || type === "cancelled") return 0;
+  if (type === "error" && metadata(event).turn_terminal) return 1;
+  if (carriesCard(event)) return 2;
+  if (type === "result") return 3;
+  if (type === "error") return 4;
+  return type === "tool_call" || type === "tool_result" ? ORDINARY : null;
 }
 
-function isCritical(event: StreamEvent): boolean {
-  if (
-    TERMINAL_TYPES.has(String(event.type ?? "")) ||
-    String(event.type ?? "") === "result"
-  ) {
-    return true;
-  }
-  return carriesCard(event);
+function encodedSize(event: StreamEvent): number {
+  return utf8Encoder.encode(JSON.stringify(event)).length;
 }
 
-function boundLegacyPayload(event: StreamEvent): StreamEvent {
-  let changed = false;
-  const next = { ...event } as StreamEvent & { _truncated?: boolean };
+function clip(value: unknown, limit: number): unknown {
+  if (typeof value !== "string" || value.length <= limit) return value;
+  // Already clipped here once: a preview of a preview is the same preview.
   if (
-    typeof event.content === "string" &&
-    event.content.length > MAX_LEGACY_PAYLOAD_CHARS
+    value.length === limit + TRUNCATION_NOTICE.length &&
+    value.endsWith(TRUNCATION_NOTICE)
   ) {
-    next.content = `${event.content.slice(0, MAX_LEGACY_PAYLOAD_CHARS)}...[truncated]`;
-    changed = true;
+    return value;
   }
+  return `${value.slice(0, limit)}${TRUNCATION_NOTICE}`;
+}
+
+/** Cap a tool's text output. Card payloads travel under their own key. */
+function boundPayload(event: StreamEvent): StreamEvent {
+  let next = event;
+  const content = clip(event.content, MAX_LEGACY_PAYLOAD_CHARS);
+  if (content !== event.content) next = { ...next, content } as StreamEvent;
   const meta = metadata(event);
-  const toolMetadata = meta.tool_metadata;
-  if (typeof toolMetadata === "object" && toolMetadata !== null) {
-    const boundedToolMetadata = {
-      ...(toolMetadata as Record<string, unknown>),
-    };
-    for (const field of ["content", "answer"] as const) {
-      const value = boundedToolMetadata[field];
-      if (
-        typeof value === "string" &&
-        value.length > MAX_LEGACY_PAYLOAD_CHARS
-      ) {
-        boundedToolMetadata[field] =
-          `${value.slice(0, MAX_LEGACY_PAYLOAD_CHARS)}...[truncated]`;
-        changed = true;
-      }
-    }
-    if (changed)
-      next.metadata = { ...meta, tool_metadata: boundedToolMetadata };
+  let nested = fields(meta.tool_metadata);
+  for (const key of ["content", "answer"] as const) {
+    const value = clip(nested?.[key], MAX_LEGACY_PAYLOAD_CHARS);
+    if (!nested || value === nested[key]) continue;
+    nested = { ...nested, [key]: value };
+    next = { ...next, metadata: { ...meta, tool_metadata: nested } };
   }
-  return (changed ? next : event) as StreamEvent;
+  return next;
+}
+
+function scalars(value: Fields): Fields {
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item === null || typeof item !== "object")
+      .map(([key, item]) => [key, clip(item, MAX_SHORT_VALUE_CHARS)]),
+  );
+}
+
+function outline(event: StreamEvent, kept: Fields): StreamEvent {
+  return {
+    ...event,
+    content: clip(event.content ?? "", MAX_SHORT_VALUE_CHARS),
+    metadata: kept,
+    _truncated: true,
+  } as StreamEvent;
+}
+
+/** An ordinary tool row's outline: which step it was and how it began. */
+function shorten(event: StreamEvent): StreamEvent {
+  const meta = metadata(event);
+  const kept = scalars(meta);
+  for (const [key, value] of Object.entries(meta)) {
+    const nested = fields(value);
+    const short = nested && scalars(nested);
+    if (short && Object.keys(short).length) kept[key] = short;
+  }
+  return outline(event, kept);
+}
+
+function numbers(value: unknown): Fields {
+  return Object.fromEntries(
+    Object.entries(fields(value) ?? {}).filter(
+      ([, item]) => typeof item === "number" || typeof item === "boolean",
+    ),
+  );
+}
+
+/** What an oversized essential row keeps: its state, its card and its usage. */
+function reduceEvent(event: StreamEvent): StreamEvent {
+  const meta = metadata(event);
+  const nested = fields(meta.tool_metadata) ?? {};
+  const inner = fields(meta.metadata) ?? {};
+  const pick = (source: Fields, keys: readonly string[]) =>
+    Object.fromEntries(
+      keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]),
+    );
+  const kept: Fields = pick(meta, REDUCED_METADATA_KEYS);
+  const cards = pick(nested, CARD_METADATA_KEYS);
+  if (Object.keys(cards).length) kept.tool_metadata = cards;
+  if (meta.usage_summary) kept.usage_summary = numbers(meta.usage_summary);
+  if (inner.usage_summary || inner.cost_summary) {
+    kept.metadata = {
+      ...(inner.usage_summary ? { usage_summary: numbers(inner.usage_summary) } : {}),
+      ...(inner.cost_summary ? { cost_summary: numbers(inner.cost_summary) } : {}),
+    };
+  }
+  return outline(event, kept);
 }
 
 export function compactTracePreview(
   events: StreamEvent[],
   maxEvents = MAX_PREVIEW_EVENTS,
   maxBytes = MAX_PREVIEW_BYTES,
+  maxEssentialBytes = MAX_ESSENTIAL_BYTES,
 ): { events: StreamEvent[]; truncated: boolean } {
-  const semantic = events.filter(isSemantic);
-  let criticalIndices = semantic.reduce<number[]>((indices, event, index) => {
-    if (isCritical(event)) indices.push(index);
-    return indices;
-  }, []);
-  if (criticalIndices.length > maxEvents) {
-    criticalIndices = criticalIndices.slice(-maxEvents);
-  }
-  const selectedIndices = new Set(criticalIndices);
-  for (let index = semantic.length - 1; index >= 0; index -= 1) {
-    if (selectedIndices.size >= maxEvents) break;
-    selectedIndices.add(index);
-  }
-  const selected = semantic.filter((_, index) => selectedIndices.has(index));
-  const result: StreamEvent[] = [];
-  let usedBytes = 0;
-  for (const source of selected) {
-    const event = boundLegacyPayload(source);
-    let size = utf8Encoder.encode(JSON.stringify(event)).length;
-    if (result.length > 0 && usedBytes + size > maxBytes) continue;
-    if (result.length === 0 && size > maxBytes) {
-      const bounded = {
-        type: event.type,
-        source: "",
-        stage: "",
-        metadata: {},
-        turn_id: event.turn_id,
-        session_id: event.session_id,
-        seq: event.seq,
-        timestamp: event.timestamp,
-        content: "...[truncated]",
-        _truncated: true,
-      };
-      size = utf8Encoder.encode(JSON.stringify(bounded)).length;
-      result.push(bounded as StreamEvent);
-      usedBytes += size;
+  // Newest first within a priority, so the latest rows survive a full preview.
+  const ranked = events
+    .map((event, index) => ({ event, index, priority: previewPriority(event) }))
+    .filter((row): row is typeof row & { priority: number } => row.priority !== null)
+    .sort((a, b) => a.priority - b.priority || b.index - a.index)
+    .slice(0, maxEvents);
+
+  const kept = new Map<number, StreamEvent>();
+  const ordinary: Array<{
+    index: number;
+    full: StreamEvent;
+    size: number;
+    short: StreamEvent;
+    shortSize: number;
+  }> = [];
+  let essentialBytes = 0;
+  for (const { event, index, priority } of ranked) {
+    let row = event.type === "tool_result" ? boundPayload(event) : event;
+    let size = encodedSize(row);
+    if (priority === ORDINARY) {
+      const short = shorten(row);
+      const shortSize = encodedSize(short);
+      ordinary.push(
+        shortSize < size
+          ? { index, full: row, size, short, shortSize }
+          : { index, full: row, size, short: row, shortSize: size },
+      );
       continue;
     }
-    result.push(event);
-    usedBytes += size;
+    if (essentialBytes + size > maxEssentialBytes) {
+      row = reduceEvent(row);
+      size = encodedSize(row);
+    }
+    essentialBytes += size;
+    kept.set(index, row);
   }
-  if (!result.some((event) => TERMINAL_TYPES.has(String(event.type ?? "")))) {
-    const terminal = [...events]
-      .reverse()
-      .find((event) => TERMINAL_TYPES.has(String(event.type ?? "")));
-    if (terminal) result.push(terminal);
+
+  // Every ordinary row first gets its outline, then the newest ones are shown
+  // in full while there is room. One large file read therefore shortens itself
+  // instead of pushing the other steps out.
+  let usedBytes = 0;
+  const listed: typeof ordinary = [];
+  for (const row of ordinary) {
+    if (usedBytes + row.shortSize > maxBytes) break;
+    usedBytes += row.shortSize;
+    listed.push(row);
   }
+  for (const { index, full, size, short, shortSize } of listed) {
+    const fits = usedBytes - shortSize + size <= maxBytes;
+    if (fits) usedBytes += size - shortSize;
+    kept.set(index, fits ? full : short);
+  }
+
+  const rows = [...kept].sort(([a], [b]) => a - b);
   return {
-    events: result,
+    events: rows.map(([, event]) => event),
     truncated:
-      events.length !== result.length || selected.length !== result.length,
+      rows.length !== events.length ||
+      rows.some(([index, event]) => event !== events[index]),
   };
+}
+
+/**
+ * Whether the server holds more of this message's trace than the page does.
+ *
+ * Messages from before turns kept their own events have no `turn_id`; their
+ * trace is stored with the message and is fetched by the same request.
+ */
+export function hasStoredTrace(message: {
+  events?: StreamEvent[];
+  trace?: MessageTraceMetadata;
+}): boolean {
+  const { trace, events } = message;
+  return Boolean(
+    trace && (trace.truncated || (trace.total ?? 0) > (events?.length ?? 0)),
+  );
 }
 
 /**

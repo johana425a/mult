@@ -28,7 +28,13 @@ from deeptutor.services.llm.capabilities import (
 )
 from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
-from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
+from deeptutor.services.llm.provider_core.base import (
+    LLMProvider,
+    LLMResponse,
+    ToolCallRequest,
+    is_delta_event,
+    until_silent,
+)
 from deeptutor.services.llm.provider_core.openai_responses import (
     ToolArgsDeltaHook,
     adapt_chat_kwargs_to_responses,
@@ -86,6 +92,15 @@ def _get(obj: Any, key: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(key)
     return getattr(obj, key, None)
+
+
+def _has_output(chunk: Any) -> bool:
+    """Whether a chat completion chunk carries text, reasoning or a tool call."""
+    delta = chunk.choices[0].delta if chunk.choices else None
+    return any(
+        getattr(delta, name, None)
+        for name in ("content", "reasoning_content", "reasoning", "tool_calls")
+    )
 
 
 def _accumulate_streamed_tool_call(
@@ -1113,7 +1128,6 @@ class OpenAICompatProvider(LLMProvider):
             tool_choice,
         )
         request_kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
-        idle_timeout_s = 90
         try:
             if self._should_use_responses_api(model, reasoning_effort, tools):
                 try:
@@ -1129,17 +1143,6 @@ class OpenAICompatProvider(LLMProvider):
                     body.update(adapt_chat_kwargs_to_responses(extra_kwargs))
                     body["stream"] = True
                     stream = await self._create_responses_with_status_retry(body)
-
-                    async def _timed_stream():
-                        stream_iter = stream.__aiter__()
-                        while True:
-                            try:
-                                yield await asyncio.wait_for(
-                                    stream_iter.__anext__(),
-                                    timeout=idle_timeout_s,
-                                )
-                            except StopAsyncIteration:
-                                break
 
                     native_output_items: list[dict[str, Any]] = []
                     native_citations: list[dict[str, Any]] = []
@@ -1160,7 +1163,7 @@ class OpenAICompatProvider(LLMProvider):
                         usage,
                         reasoning_content,
                     ) = await consume_sdk_stream(
-                        _timed_stream(),
+                        until_silent(stream, is_delta_event),
                         on_content_delta,
                         on_reasoning_delta=on_reasoning_delta,
                         on_provider_event=_collect_provider_event,
@@ -1219,19 +1222,11 @@ class OpenAICompatProvider(LLMProvider):
                     raise
 
             chunks: list[Any] = []
-            stream_iter = stream.__aiter__()
             # Mirrors the accumulation ``_parse_chunks`` does after the fact,
             # but live, so ``on_tool_args_delta`` can report a call while it is
             # still being written. The authoritative parse stays below.
             streaming_tool_args: dict[int, dict[str, str]] = {}
-            while True:
-                try:
-                    chunk = await asyncio.wait_for(
-                        stream_iter.__anext__(),
-                        timeout=idle_timeout_s,
-                    )
-                except StopAsyncIteration:
-                    break
+            async for chunk in until_silent(stream, _has_output):
                 chunks.append(chunk)
                 if chunk.choices:
                     delta = chunk.choices[0].delta
@@ -1257,7 +1252,7 @@ class OpenAICompatProvider(LLMProvider):
             return self._parse_chunks(chunks)
         except asyncio.TimeoutError:
             return LLMResponse(
-                content=f"Error calling LLM: stream stalled for more than {idle_timeout_s} seconds",
+                content="Error calling LLM: stream stalled",
                 finish_reason="error",
             )
         except Exception as e:

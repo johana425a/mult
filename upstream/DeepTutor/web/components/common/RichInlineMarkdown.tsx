@@ -3,6 +3,7 @@
 import "katex/dist/katex.min.css";
 import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { processLatexContent } from "@/lib/latex";
 
@@ -67,7 +68,7 @@ export default function RichInlineMarkdown({ content }: { content: string }) {
     };
   }, []);
 
-  const remarkPlugins: any[] = [remarkGfm];
+  const remarkPlugins: any[] = [remarkGfm, remarkCjkFriendly];
   if (plugins.remarkMath) remarkPlugins.push(plugins.remarkMath);
   const rehypePlugins: any[] = plugins.rehypeKatex ? [plugins.rehypeKatex] : [];
 

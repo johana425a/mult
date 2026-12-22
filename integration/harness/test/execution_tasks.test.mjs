@@ -188,3 +188,65 @@ test('trusted relative, absolute and material aliases share only their owner and
   owner='two';await ledger.recordDocument('s','book.pdf',result);
   assert.equal((await ledger.read('s')).coverage.source_count,2);
 });
+
+test('a new session receives the visible conversation with its instructions still in force', async () => {
+  const f = await fixture();
+  try {
+    const seed = async (key, history, history_summary) => {
+      await f.tasks.create({ owner: 'fixture', source: 'chat', task_key: key, workspace_id: 'ws', text: 'Now', conversation_id: key, surface: 'chat',
+        interaction: { surface: 'chat', history, history_summary, native_branch: { turn: key, path: key } } });
+      return (await until(() => f.calls.find(call => call.payload.task_context.conversation_id === key))).payload.task_context.interaction.runtime_context;
+    };
+    const short = await seed('short', JSON.stringify([{ role: 'user', content: 'No tables, please.' }]));
+    assert.match(short, /No tables, please\./);
+    assert.match(short, /still apply unless changed later/);
+    assert.doesNotMatch(short, /historical data only/);
+    // The summary of still older turns goes into a new session only.
+    const summarised = await seed('summarised', JSON.stringify([{ role: 'user', content: 'Km?' }]), 'OLD-SUMMARY');
+    assert.match(summarised, /Km\?[^]*Summary of the conversation before those messages:\nOLD-SUMMARY/);
+    assert.match(await seed('summary-only', '[]', 'OLD-SUMMARY'), /OLD-SUMMARY/);
+    assert.match(await seed('summary-long', '[]', 'z'.repeat(30000)), /6000 characters left out here/);
+    // A long conversation keeps its newest messages inline and says what is missing.
+    const rows = Array.from({ length: 100 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(900) }));
+    rows.splice(98, 1, { role: 'assistant', content: 'HEAD' + 'y'.repeat(60000) + 'TAIL' });
+    const long = await seed('long', JSON.stringify(rows));
+    assert.ok(long.length < 26000, String(long.length));
+    for (const shown of ['row-99', 'row-97', 'HEAD', 'TAIL', 'characters left out here', 'of 100 messages', 'section=history']) assert.ok(long.includes(shown), shown);
+    assert.ok(!long.includes('row-3 '));
+    // History in an unknown form still gets the pointer and never stops the turn.
+    assert.match(await seed('odd', 'z'.repeat(30000)), /section=history/);
+    assert.match(await seed('object', JSON.stringify({ text: 'z'.repeat(30000) })), /section=history/);
+    assert.equal(await seed('empty', '[]'), undefined);
+  } finally { await f.tasks.close(); }
+});
+
+test('what a seed left out still reaches the session once the store condenses it', async () => {
+  const f = await fixture();
+  try {
+    const rows = Array.from({ length: 60 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(900) }));
+    let parent = null;
+    const turn = async (key, history, history_summary) => {
+      const { task } = await f.tasks.create({ owner: 'fixture', source: 'chat', task_key: key, workspace_id: 'ws', text: key, conversation_id: 'c', surface: 'chat',
+        interaction: { surface: 'chat', history: JSON.stringify(history), history_summary, runtime_context: 'NOW',
+          native_branch: { turn: key, path: key, ...(parent ? { parent_turn: parent, parent_path: parent } : {}) } } });
+      const call = await until(() => f.calls.find(call => call.payload.task_context.interaction.native_branch.turn === key));
+      const { runtime_context } = call.payload.task_context.interaction;
+      parent = key;
+      f.workspace.finish(call.id);
+      await until(async () => (await f.tasks.get(task.id, 'fixture')).task.status === 'completed');
+      return [call.id, runtime_context];
+    };
+    const [first, seeded] = await turn('one', rows, 'SUMMARY-A');
+    assert.match(seeded, /row-59/);
+    assert.doesNotMatch(seeded, /row-20 /);
+    const [session, same] = await turn('two', rows, 'SUMMARY-A');
+    assert.equal(session, first, 'the second turn continues the session');
+    assert.equal(same, 'NOW', 'nothing is repeated');
+    // The store condensed some of the messages that the seed left out ...
+    assert.match((await turn('three', rows.slice(20), 'SUMMARY-B'))[1], /has not seen in full:\nSUMMARY-B\n\nNOW/);
+    assert.equal((await turn('four', rows.slice(20), 'SUMMARY-B'))[1], 'NOW');
+    // ... then all of them. Later summaries only cover what the session holds.
+    assert.match((await turn('five', rows.slice(58), 'SUMMARY-C'))[1], /SUMMARY-C/);
+    assert.equal((await turn('six', rows.slice(59), 'SUMMARY-D'))[1], 'NOW');
+  } finally { await f.tasks.close(); }
+});

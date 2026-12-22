@@ -65,3 +65,33 @@ export function createLogger(tag: string) {
     error: (...args: unknown[]) => emit('error', args),
   };
 }
+
+/**
+ * DeepSteam 2026-12-22 (ADR 0028): the log of a loop that retries on a timer. A failure is
+ * written when it first appears or changes, then at most once per `everyMs` with a count.
+ */
+export function createRepeatedFailureLog(
+  write: (message: string, error: unknown) => void,
+  everyMs = 10 * 60_000,
+) {
+  let last: string | undefined;
+  let writtenAt = 0;
+  let repeats = 0;
+  return {
+    failed(message: string, error: unknown): void {
+      const key = `${message}\n${error instanceof Error ? error.message : String(error)}`;
+      if (key !== last) repeats = 0;
+      else if (Date.now() - writtenAt < everyMs) {
+        repeats += 1;
+        return;
+      }
+      write(repeats ? `${message} (${repeats} more times since the last entry)` : message, error);
+      last = key;
+      writtenAt = Date.now();
+      repeats = 0;
+    },
+    recovered(): void {
+      last = undefined;
+    },
+  };
+}

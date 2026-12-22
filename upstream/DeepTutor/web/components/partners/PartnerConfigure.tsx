@@ -501,7 +501,7 @@ export default function PartnerConfigure({
           }
         >
           {showAssetPicker && (
-            <div className="mb-4 rounded-xl border border-dashed border-[var(--border)] p-3.5">
+            <div data-anim="fold" className="mb-4 rounded-xl border border-dashed border-[var(--border)] p-3.5">
               <AssetPicker
                 value={pendingAssets}
                 onChange={setPendingAssets}
@@ -539,6 +539,7 @@ export default function PartnerConfigure({
             <ul className="divide-y divide-[var(--border)]">
               {assetRows.map((row) => (
                 <li
+                  data-anim="fold"
                   key={`${row.type}:${row.id}`}
                   className="flex items-center justify-between py-1.5"
                 >

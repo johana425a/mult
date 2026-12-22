@@ -26,8 +26,10 @@
 export type LearnerFailureKind =
   /** The socket dropped, the worker or its lease was lost, the server restarted. */
   | "connection"
-  /** The model provider or the shared execution service was briefly unavailable. */
+  /** The model provider was briefly unavailable. */
   | "busy"
+  /** DeepSteam's own task service did not answer. The model is not at fault. */
+  | "service_down"
   /** The turn ended without a complete answer (internal error, budget, card missing). */
   | "incomplete"
   /** The provider refused this exact request; repeating it unchanged will not help. */
@@ -48,6 +50,10 @@ export type LearnerFailureKind =
   | "usage_limit"
   /** A model account / credential must be signed in or connected again. */
   | "setup_needed"
+  /** The provider does not know the selected model (its name or address is wrong). */
+  | "model_missing"
+  /** The message itself is longer than the selected model can read. */
+  | "too_long"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -126,7 +132,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   regenerate_busy: "busy",
   nothing_to_regenerate: "incomplete",
   // DeepSteam Harness bridge (integration/harness_turn.py, harness/*.mjs)
-  harness_unavailable: "busy",
+  harness_unavailable: "service_down",
   // A previous task in this conversation was still finishing; the bridge stops
   // it and the next attempt is admitted (harness_execution.py _admit).
   execution_conversation_busy: "busy",
@@ -180,12 +186,20 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_request_rejected: "rejected",
   invalid_request: "rejected",
   invalid_request_error: "rejected",
-  context_length_exceeded: "rejected",
+  context_length_exceeded: "too_long",
+  context_window_exceeded: "too_long",
+  model_context_exceeded: "too_long",
+  content_too_long: "too_long",
+  model_not_found: "model_missing",
   model_authentication_required: "setup_needed",
   provider_auth_required: "setup_needed",
   authentication_error: "setup_needed",
   // A plain rate limit clears by itself; see `refineKind` for the quota case.
   model_rate_or_quota_limit: "busy",
+  // The Host's own names; turns saved by an earlier version still carry them.
+  auth: "setup_needed",
+  invalid_credential: "setup_needed",
+  quota: "usage_limit",
   insufficient_quota: "usage_limit",
   insufficient_balance: "usage_limit",
   billing_hard_limit_reached: "usage_limit",
@@ -196,8 +210,8 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   source_context_changed: "source_changed",
   surface_tool_failed: "tool_unavailable",
   surface_context_expired: "tool_unavailable",
-  host_unavailable: "busy",
-  execution_task_stalled: "busy",
+  host_unavailable: "service_down",
+  execution_task_stalled: "service_down",
   // Admission reasons of a refused start/regenerate (turn_rejection.py)
   turn_in_progress: "in_progress",
   updating: "busy",
@@ -216,6 +230,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
 const AUTO_RETRY_KINDS = new Set<LearnerFailureKind>([
   "connection",
   "busy",
+  "service_down",
   "incomplete",
 ]);
 
@@ -230,6 +245,8 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "in_progress",
   "source_changed",
   "setup_needed",
+  "model_missing",
+  "too_long",
   "usage_limit",
   "input_required",
 ]);
@@ -243,6 +260,8 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "source_changed",
   "setup_changed",
   "setup_needed",
+  "model_missing",
+  "too_long",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -413,6 +432,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
     en: "The model service was busy for a moment, so this reply didn't finish.",
   },
+  service_down: {
+    zh: "负责执行任务的本机服务刚才没有响应，这次回复没完成。",
+    en: "The task service on this computer wasn't responding, so this reply didn't finish.",
+  },
   incomplete: {
     zh: "这次回复没完成。",
     en: "This reply didn't finish.",
@@ -450,8 +473,16 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "The model service has reached its usage limit for now; your question is kept. Check the account in Settings, or try again a little later.",
   },
   setup_needed: {
-    zh: "模型账号需要重新连接一下，在「设置」里连好后再继续就好，你的问题已经保留。",
-    en: "The model account needs to be connected again. Do that in Settings, then continue; your question is kept.",
+    zh: "模型账号或 API 密钥没有通过验证，在「设置」里重新连接账号或检查密钥后再继续就好，你的问题已经保留。",
+    en: "The model account or API key wasn't accepted. Reconnect it or check the key in Settings, then continue; your question is kept.",
+  },
+  model_missing: {
+    zh: "服务商那边找不到所选的模型。在「设置」里检查模型名称和接口地址，或者换一个模型后再继续，你的问题已经保留。",
+    en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
+  },
+  too_long: {
+    zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
+    en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",

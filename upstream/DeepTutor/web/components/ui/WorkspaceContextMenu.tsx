@@ -99,8 +99,8 @@ export function WorkspaceContextMenu({ children, items, disabled = false, label 
       onClick={event => { event.stopPropagation(); if (anchor) close(true); else openFromRow(trigger.current) }}>
       <MoreHorizontal size={14} />
     </button>
-    {anchor && createPortal(<div ref={menu} role="menu" aria-label={label} onKeyDown={menuKeys} onContextMenu={event => event.preventDefault()}
-      style={{ position: 'fixed', ...position }} className="animate-pop-in z-[80] max-h-[calc(100vh-16px)] w-52 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg">
+    {anchor && createPortal(<div data-anim="pop" ref={menu} role="menu" aria-label={label} onKeyDown={menuKeys} onContextMenu={event => event.preventDefault()}
+      style={{ position: 'fixed', ...position }} className="z-[80] max-h-[calc(100vh-16px)] w-52 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1 shadow-lg">
       {items.map(item => <button key={item.id} type="button" role="menuitem" disabled={item.disabled} onClick={() => { close(true); item.onSelect() }}
         className={`block w-full rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--muted)] focus:bg-[var(--muted)] focus:outline-none disabled:opacity-40 ${item.danger ? 'text-[var(--destructive)]' : 'text-[var(--foreground)]'}`}>{item.label}</button>)}
     </div>, document.body)}

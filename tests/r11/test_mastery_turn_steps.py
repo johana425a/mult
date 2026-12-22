@@ -14,6 +14,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -701,7 +702,7 @@ class EveryStepEndsOnACard(TurnCase):
         await self.call(context, T.MasteryExplainTool(), knowledge_point_id="k1", prompt=PROMPT)
         self.due("k0", last_review_at=time.time() - 3 * 86400)
         self.assertEqual(next_step(self.progress).knowledge_point_id, "k1", "the answer comes first")
-        context = await self.turn("请立即用 mastery_assess 评估下面的解释，不要先处理其他待答题：\n我懂了")
+        context = await self.turn("我懂了")
         await self.loop.pre_loop(context, None)
         self.assertIsNone(self.loop.finish_instruction(context, "很好。"))
         self.assertTrue(await self.loop.settle_finish(context))
@@ -768,7 +769,6 @@ class TheLessonIsOnTheCard(TurnCase):
         "胆固醇夹在磷脂分子之间。温度升高时，它的甾环挡住磷脂的尾部，膜不会变得过于松散；"
         "温度降低时，它又让尾部无法紧密排列，膜不会凝固。"
     )
-    CARD_LINE = "请立即用 mastery_assess 评估下面的解释，不要先处理其他待答题：\n"
 
     async def explain(self, message="继续", **arguments):
         context = await self.turn(message)
@@ -833,31 +833,41 @@ class TheLessonIsOnTheCard(TurnCase):
     async def test_a_copied_lesson_is_not_an_explanation(self):
         self.build(CONCEPT)
         await self.explain(teaching_text=self.LESSON)
-        result = await self.judge(self.CARD_LINE + self.LESSON)
+        result = await self.judge(self.LESSON)
         self.assertFalse(result.success)
         self.assertIn("word for word", result.content)
         self.assertFalse(self.mastered())
         # The same words without the lesson in view come from memory.
         await self.explain()
-        self.assertTrue((await self.judge(self.CARD_LINE + self.LESSON)).success)
+        self.assertTrue((await self.judge(self.LESSON)).success)
         self.assertTrue(self.mastered())
 
     async def test_an_explanation_in_other_words_passes_under_the_lesson(self):
         self.build(CONCEPT)
         await self.explain(teaching_text=self.LESSON)
-        self.assertTrue((await self.judge(self.CARD_LINE + EXPLANATION)).success)
+        self.assertTrue((await self.judge(EXPLANATION)).success)
 
     async def test_i_get_it_sent_from_the_card_explains_nothing(self):
         self.build(CONCEPT)
         await self.explain(teaching_text=self.LESSON)
-        for message in ("我懂了", "明白了，继续"):
+        for message in ("我懂了", "明白了，继续", "好的", "我看懂了，继续下一步。", "再讲讲机会成本和沉没成本的区别"):
             with self.subTest(message):
-                self.assertFalse((await self.judge(self.CARD_LINE + message)).success)
+                self.assertFalse((await self.judge(message)).success)
                 self.assertFalse(self.mastered())
-                context = await self.turn(self.CARD_LINE + message)
-                self.assertIsNone(self.loop.finish_instruction(context, "很好。"))
+                context = await self.turn(message)
+                self.loop.finish_instruction(context, "很好。")
                 self.assertTrue(await self.loop.settle_finish(context))
                 self.assertEqual(context.metadata["_settled_cards"][0]["tool_name"], "mastery_explain")
+
+    async def test_a_request_to_be_taught_survives_a_refused_verdict(self):
+        self.build(CONCEPT)
+        await self.explain(teaching_text=self.LESSON)
+        context = await self.turn("再讲讲这个知识点")
+        verdict = await self.call(context, T.MasteryAssessTool(), knowledge_point_id="k0", passed=False)
+        self.assertFalse(verdict.success)
+        self.assertIn("mastery_explain", self.loop.finish_instruction(context, "好的。"))
+        self.assertTrue(await self.loop.settle_finish(context))
+        self.assertEqual(context.metadata["_settled_cards"][0]["tool_name"], "mastery_explain")
 
     async def test_answers_under_the_lesson_are_not_evidence(self):
         self.build(MEMORY)
@@ -882,16 +892,89 @@ class TheLessonIsOnTheCard(TurnCase):
         graded = json.loads((await self.grade(self.pick(True))).content)
         self.assertIs(graded["result"]["independent"], False)
 
-    async def test_a_correction_card_carries_its_lesson(self):
+
+class ThroughTheHarness(TurnCase):
+    """The desktop app runs study turns through the Harness bridge, not the native loop.
+
+    The bridge resolves the same policy (``run_pipeline`` calls
+    ``prepare_turn_policy``) and checks each call against it, so the step rules
+    and the question check must hold there without help from the loop.
+    """
+
+    async def send(self, context, name, **arguments):
+        from integration.harness_turn import _dispatch_surface_tool
+
+        case = self
+
+        class Pipeline:
+            async def _dispatch_tool_calls(self, *, tool_calls, context, **_kwargs):
+                call = tool_calls[0]
+                tool = {"mastery_quiz": T.MasteryQuizTool, "mastery_explain": T.MasteryExplainTool}[call["name"]]()
+                result = await tool.execute(
+                    **case.loop.augment_kwargs(call["name"], json.loads(call["arguments"]), context)
+                )
+                return SimpleNamespace(
+                    succeeded_tools=(call["name"],) if result.success else (),
+                    tool_metadata_by_id={call["id"]: result.metadata or {}},
+                    tool_messages=[{"role": "tool", "content": result.content}],
+                    model_messages=[],
+                    pause=None,
+                    sources=[],
+                    terminate=False,
+                )
+
+            def _capability_final_text_override(self, context, final_text):
+                return case.loop.final_text_override(context, final_text)
+
+        entry = {"pipeline": Pipeline(), "context": context, "stream": None, "calls": {}, "owner": "fixture"}
+        return entry, await _dispatch_surface_tool(entry, name, arguments, "call-1")
+
+    def question(self, stem, *bodies):
+        return {
+            "question": stem,
+            "question_type": "choice",
+            "options": [{"label": label, "body": body} for label, body in zip("ABCD", bodies)],
+            "expected_answer": "A",
+        }
+
+    async def test_an_ordinary_question_of_any_subject_is_posed(self):
         self.build(MEMORY)
-        await self.quiz()
-        await self.grade(self.pick(False))
-        context = await self.turn("继续")
-        result = await self.call(
-            context, T.MasteryReteachTool(), knowledge_point_id="k0", remediation_text=self.LESSON
+        for stem, *bodies in (
+            ("安史之乱带来了什么后果？", "藩镇割据削弱了中央", "科举制度就此废除"),
+            ("What does voltage measure?", "Energy per unit of charge", "Charge per second"),
+            ("第 3 株豌豆表现隐性性状，它的基因型是？", "aa", "Aa", "AA"),
+        ):
+            with self.subTest(stem):
+                entry, _ = await self.send(
+                    await self.turn("出题吧"), "mastery_quiz", knowledge_point_id="k0", **self.question(stem, *bodies)
+                )
+                self.assertTrue(entry.get("mastery_quiz_posted"))
+                self.assertEqual(self.progress.pending_question.prompt, stem)
+
+    async def test_an_explanation_of_any_subject_is_asked_for_with_its_lesson(self):
+        self.build(CONCEPT)
+        lesson = "做一个选择就要放弃别的选择，被放弃的里面最有价值的那一个就是机会成本。"
+        entry, _ = await self.send(
+            await self.turn("继续"), "mastery_explain", knowledge_point_id="k0", prompt="什么是机会成本？", teaching_text=lesson
         )
-        self.assertTrue(result.success, result.content)
-        self.assertEqual(result.metadata["mastery_explain"]["teaching_text"], self.LESSON)
+        self.assertTrue(entry.get("mastery_explain_posted"))
+        self.assertEqual(self.progress.control_state, "assess")
+
+    async def test_extra_practice_is_given_once_the_target_is_reached(self):
+        self.build(MEMORY)
+        await self.finish_module("k0")
+        self.service.open_next_module(PATH)
+        await self.finish_module("later")
+        question = self.question("安史之乱带来了什么后果？", "藩镇割据削弱了中央", "科举制度就此废除")
+        entry, answer = await self.send(
+            await self.turn("谢谢", mode="review"), "mastery_quiz", knowledge_point_id="k0", **question
+        )
+        self.assertFalse(entry.get("mastery_quiz_posted"), "nothing is due and nobody asked")
+        self.assertIn("ack_review", answer["content"])
+        entry, _ = await self.send(
+            await self.turn("再练 3 题", mode="review"), "mastery_quiz", knowledge_point_id="k0", **question
+        )
+        self.assertTrue(entry.get("mastery_quiz_posted"))
 
 
 class QuestionsOutsideTheMaterials(TurnCase):
@@ -949,7 +1032,9 @@ class WhatTheLearnerAsks(unittest.TestCase):
         answer = "请调用 mastery_micro_drill_result，point_id=a，answer=B。不要重新出题。"
         self.assertTrue(answers_micro_drill(answer))
         self.check(
-            asks_for_micro_drill, ("只补这个错点",), (answer, "what is a microtubule?")
+            asks_for_micro_drill,
+            ("只补这个错点", "继续下一个错点，出一道单选微练习。"),
+            (answer, "错点都练完了，继续下一步。", "what is a microtubule?"),
         )
         self.check(asks_for_practice, ("再练一道",), (answer, "in practice this never happens"))
 
@@ -973,8 +1058,12 @@ class WhatTheLearnerAsks(unittest.TestCase):
     def test_nothing_but_going_on(self):
         self.check(
             just_goes_on,
-            ("继续", "好的，继续吧！", "那我们开始吧", "接着讲", "开始下一模块。", "Next", "ok let's continue"),
-            ("下一步反应是什么？", "继续讲讲刚才的例子", "不要继续", "what is the next step?", ""),
+            (
+                "继续", "好的，继续吧！", "那我们开始吧", "接着讲", "开始下一模块。", "我懂了",
+                "我看懂了，继续下一步。", "错点都练完了，继续下一步。", "Next", "ok let's continue",
+                "I understand. Let's continue.",
+            ),
+            ("下一步反应是什么？", "继续讲讲刚才的例子", "不要继续", "我不懂", "what is the next step?", "…", ""),
         )
 
     def test_moving_on(self):

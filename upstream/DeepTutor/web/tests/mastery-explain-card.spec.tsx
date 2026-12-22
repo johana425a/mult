@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
@@ -12,7 +12,6 @@ vi.mock("@/components/common/InlineMarkdown", () => ({
 }));
 
 import MasteryExplainCard from "../components/chat/home/MasteryExplainCard";
-import { readExplainCard } from "../lib/mastery-explain";
 
 describe("MasteryExplainCard structured feedback", () => {
   it("renders the reference answer and rubric", () => {
@@ -44,26 +43,6 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
   });
 
-  it("shows the lesson of a correction card", () => {
-    const card = readExplainCard({
-      type: "tool_result",
-      metadata: {
-        tool_metadata: {
-          mastery_explain: {
-            prompt: "高温时胆固醇限制运动。",
-            teaching_text: "高温时胆固醇限制运动。",
-            kind: "reteach",
-            feedback: { verdict: "wrong", summary: "先看这份讲解。", nextActions: ["continue"] },
-          },
-        },
-      },
-    } as never);
-    expect(card).not.toBeNull();
-    render(<MasteryExplainCard {...card!} readOnly onSubmit={() => undefined} />);
-    expect(screen.getByText("先看这份讲解。")).toBeTruthy();
-    expect(screen.getAllByText("高温时胆固醇限制运动。")).toHaveLength(1);
-  });
-
   it("puts the lesson above the question it prepares", () => {
     render(
       <MasteryExplainCard prompt="什么是机会成本？" teachingText="放弃的最佳选择就是成本。" focus={[]} onSubmit={() => undefined} />,
@@ -90,35 +69,105 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.queryByText("Restate")).toBeNull();
   });
 
-  it("sends point_id with a micro drill choice", async () => {
-    window.history.pushState(
-      {},
-      "",
-      "/learning/mastery/topic_test/sessions/unified_test?dt_workspace=ws_test",
-    );
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ content: "Correct. Remaining: 5" }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
+  it("shows the whole lesson written after a wrong answer", () => {
     render(
       <MasteryExplainCard
-        prompt="Pick one"
+        prompt="Pyruvate enters the matrix before it is oxidised."
         focus={[]}
-        progress="1/6"
-        pointId="point_1"
-        options={["A. alpha", "B. beta", "C. gamma", "D. delta"]}
+        readOnly
+        feedback={{ verdict: "partial", summary: "Start from the pyruvate." }}
         onSubmit={() => undefined}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "A" }));
-    fireEvent.click(screen.getByText("Submit"));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    const call = fetchMock.mock.calls.find((entry) =>
-      String(entry[0]).includes("micro-drill/result"),
+    expect(screen.getByText("Start from the pyruvate.")).toBeTruthy();
+    expect(screen.getByText("Pyruvate enters the matrix before it is oxidised.")).toBeTruthy();
+  });
+
+  it("sends the learner's own words and nothing else", async () => {
+    const onSubmit = vi.fn();
+    const { unmount } = render(
+      <MasteryExplainCard prompt="Say it" focus={[]} kind="chapter_test" onSubmit={onSubmit} />,
     );
-    const body = JSON.parse(String(call?.[1]?.body));
-    expect(body).toEqual({ point_id: "point_1", answer: "A" });
-    vi.unstubAllGlobals();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: " 不知道 " } });
+    fireEvent.click(screen.getByText("Submit"));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("不知道"));
+    unmount();
+
+    render(
+      <MasteryExplainCard prompt="Pick one" focus={[]} options={["alpha", "beta"]} onSubmit={onSubmit} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "B" }));
+    fireEvent.click(screen.getByText("Submit"));
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("B. beta"));
+  });
+
+  describe("micro drill", () => {
+    const drill = (points: unknown[], result: Record<string, unknown> = {}) => {
+      window.history.pushState(
+        {},
+        "",
+        "/learning/mastery/topic_test/sessions/unified_test?dt_workspace=ws_test",
+      );
+      const fetchMock = vi.fn(async (input: unknown) => ({
+        ok: true,
+        json: async () =>
+          String(input).includes("micro-drill/result")
+            ? { success: true, content: "Correct. Remaining: 5", ...result }
+            : { covered: 0, total: 6, complete: false, points },
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const onSubmit = vi.fn();
+      render(
+        <MasteryExplainCard
+          prompt="Pick one"
+          focus={[]}
+          progress="1/6"
+          pointId="point_1"
+          options={["A. alpha", "B. beta", "C. gamma", "D. delta"]}
+          onSubmit={onSubmit}
+        />,
+      );
+      return { fetchMock, onSubmit };
+    };
+    const open = { point_id: "point_1", covered: false, correct: false, answer: "", correct_answer: "" };
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("sends point_id, shows the result and waits for the learner to go on", async () => {
+      const { fetchMock, onSubmit } = drill([open], {
+        correct: false,
+        correct_answer: "B",
+        covered: 1,
+        total: 6,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByText("Submit"));
+      const next = await screen.findByText("Next error point");
+      const call = fetchMock.mock.calls.find((entry) =>
+        String(entry[0]).includes("micro-drill/result"),
+      ) as unknown as [unknown, RequestInit];
+      expect(JSON.parse(String(call[1].body))).toEqual({ point_id: "point_1", answer: "A" });
+      expect(screen.getByText(/^Not quite/)).toBeTruthy();
+      expect(screen.queryByText(/Remaining/)).toBeNull();
+      expect(onSubmit).not.toHaveBeenCalled();
+      fireEvent.click(next);
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith("Give me a micro-drill on the next error point."),
+      );
+    });
+
+    it("keeps an answer that the server refused", async () => {
+      drill([open], { success: false });
+      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      fireEvent.click(screen.getByText("Submit"));
+      expect(await screen.findByText("Not sent")).toBeTruthy();
+      expect(screen.getByText("Submit")).toBeTruthy();
+    });
+
+    it("shows what was answered when the page is opened again", async () => {
+      drill([{ ...open, covered: true, correct: true, answer: "C", correct_answer: "C" }]);
+      expect(await screen.findByText("Correct")).toBeTruthy();
+      expect(screen.queryByText("Submit")).toBeNull();
+    });
   });
 });

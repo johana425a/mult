@@ -81,9 +81,9 @@ class CodeGeneratorAgent(BaseAgent):
             user_input=user_input.strip(),
             output_mode=output_mode,
             duration_requirement=(
-                f"The user requested approximately {duration_target_seconds:.1f} seconds. Budget the animation timing around that duration."
+                f"用户明确目标时长约 {duration_target_seconds:.1f} 秒，生成代码必须围绕该时长做节奏预算。"
                 if duration_target_seconds is not None
-                else "The user did not specify a duration. Use a normal teaching pace."
+                else "用户未给出明确秒数时长，可按标准教学节奏生成。"
             ),
             analysis_json=json.dumps(analysis.model_dump(), ensure_ascii=False, indent=2),
             design_json=json.dumps(design.model_dump(), ensure_ascii=False, indent=2),
@@ -122,9 +122,9 @@ class CodeGeneratorAgent(BaseAgent):
             output_mode=output_mode,
             attempt=attempt,
             duration_requirement=(
-                f"The target duration is approximately {duration_target_seconds:.1f} seconds. Preserve that timing after the repair."
+                f"目标时长约 {duration_target_seconds:.1f} 秒，修复后仍需保持接近该时长。"
                 if duration_target_seconds is not None
-                else "No explicit target duration."
+                else "无明确目标时长。"
             ),
             error_message=build_repair_error_message(error_message),
             current_code=current_code,

@@ -1,4 +1,4 @@
-"""Zhipu (Zhipu GLM) web search provider.
+"""Zhipu (智谱 GLM) web search provider.
 
 API: https://open.bigmodel.cn/api/paas/v4/web_search
 
@@ -29,7 +29,7 @@ _QUERY_LIMIT = 70
 class ZhipuProvider(BaseSearchProvider):
     """Zhipu GLM web search provider."""
 
-    description = "Zhipu GLM web search (Zhipu)"
+    description = "Zhipu GLM web search (智谱)"
     BASE_URL = "https://open.bigmodel.cn/api/paas/v4/web_search"
     API_KEY_ENV_VARS = ("ZHIPU_API_KEY", "ZHIPUAI_API_KEY", "SEARCH_API_KEY")
 

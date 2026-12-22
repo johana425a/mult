@@ -30,8 +30,23 @@ module.exports = {
       // (app/globals.css) instead of Tailwind's own 150ms curve.
       transitionDuration: { DEFAULT: 'var(--motion-fast)' },
       transitionTimingFunction: { DEFAULT: 'var(--motion-ease)' },
+      // `scale` carries the press motion (app/interaction-motion.css), so the
+      // utilities controls use must not switch its transition off.
+      transitionProperty: {
+        colors: 'color, background-color, border-color, text-decoration-color, fill, stroke, scale',
+        opacity: 'opacity, scale',
+        shadow: 'box-shadow, scale',
+        transform: 'transform, scale',
+        DEFAULT:
+          'color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, scale, translate, filter, backdrop-filter',
+      },
       fontFamily: {
-        // Use the product fonts with neutral platform fallbacks.
+        // Geist and Lora are Latin-only. Without an explicit CJK face after
+        // them, Chinese fell through to the browser's generic `serif`/`sans`,
+        // which differs per machine and per OS — a serif heading rendered its
+        // Latin in Lora and its Chinese in whatever the browser happened to
+        // pick. Naming the CJK faces makes both scripts deterministic and
+        // pairs a Latin serif with a proper 宋体 rather than a stray fallback.
         sans: [
           'var(--font-sans)',
           'system-ui',

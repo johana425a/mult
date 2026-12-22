@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import Link from "next/link";
@@ -13,6 +14,8 @@ import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useDevice } from "@/hooks/useDevice";
+import { useViewFade } from "@/shared/ui/useViewFade";
+import { appView } from "./app-view";
 import type { ReactNode } from "react";
 
 /* Lets the sidebar dismiss the drawer after a nav click without every layout
@@ -52,6 +55,8 @@ export default function AppShell({ sidebar, children }: AppShellProps) {
   const pathname = usePathname();
   const { isMobile } = useDevice();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const outlet = useRef<HTMLDivElement>(null);
+  useViewFade(outlet, appView(pathname));
 
   const close = useCallback(() => setDrawerOpen(false), []);
 
@@ -134,7 +139,9 @@ export default function AppShell({ sidebar, children }: AppShellProps) {
             </Link>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+          <div ref={outlet} className="min-h-0 flex-1 overflow-hidden">
+            {children}
+          </div>
         </main>
       </div>
     </SidebarDrawerContext.Provider>

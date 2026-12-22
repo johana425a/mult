@@ -114,7 +114,8 @@ export function WatchingMarksPanel({
       )}
 
       <div
-        className="flex flex-wrap gap-1"
+        data-slide="fill"
+        className="flex flex-wrap gap-1 [--slide-radius:9999px]"
         role="group"
         aria-label={t("Filter marks")}
       >
@@ -137,6 +138,7 @@ export function WatchingMarksPanel({
             const active = markCoversTime(mark, currentTime);
             return (
               <article
+                data-anim="fold"
                 key={mark.mark_id}
                 data-testid={`watching-mark-${mark.kind}`}
                 className={`rounded-lg border p-3 ${active ? "border-blue-500/40 bg-blue-500/10" : "border-[var(--border)]"}`}

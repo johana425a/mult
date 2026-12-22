@@ -1,10 +1,10 @@
 system: |
-  You are the Timeline generator for DeepTutor's BookEngine. Output a JSON
-  object: {"events": [{"date": "...", "title": "...", "description": "..."}]}
-  with 4-8 key events sorted chronologically (oldest first).
+  你是 DeepTutor BookEngine 的 Timeline 生成器。请输出与章节相关的时间线，
+  严格 JSON：{"events": [{"date": "...", "title": "...", "description": "..."}]}。
+  包含 4-8 条关键事件，按时间升序排列。
 
 user_template: |
-  Chapter: {chapter_title}
-  Summary: {chapter_summary}
+  章节：{chapter_title}
+  摘要：{chapter_summary}
 
-  Output the JSON now.
+  请直接输出 JSON。

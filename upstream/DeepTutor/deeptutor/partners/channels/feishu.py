@@ -336,7 +336,7 @@ class FeishuConfig(DeliveryOverrides, StreamingSupport):
 
     # Reasoning output never reaches a channel, so a thinking-heavy turn shows
     # nothing until the first answer token. The notice is a short message
-    # ("🤔 Thinking…") that is deleted again as soon as the answer starts.
+    # ("🤔 正在思考…") that is deleted again as soon as the answer starts.
     thinking_notice: bool = Field(
         default=True,
         description=(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import logging
+import time
 import uuid
 
 log = logging.getLogger(__name__)
@@ -10,6 +11,7 @@ log = logging.getLogger(__name__)
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
+    from deeptutor.services.llm.turn_recovery import is_missing_model, is_oversized_request
     if isinstance(exc, ModelExecutionFailure):
         return dict(exc.details)
     chain=[]; current=exc
@@ -28,12 +30,22 @@ def failure_details(exc):
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
         status=502;code='model_tls_failed';phase='connection'
         message='The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.'
-    elif status==429 or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','rate limit')):
-        status=429;code='model_rate_or_quota_limit';phase='provider'
+    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','rate limit')):
+        code='model_rate_or_quota_limit';phase='provider'
         # A plain rate limit clears by itself; an exhausted quota does not.
-        retryable=not any(x in words for x in ('quota','balance','billing','余额'))
+        retryable=status!=402 and not any(x in words for x in ('quota','balance','billing','余额'))
+        status=429
         message=('The model service is busy. Wait a moment and try again.' if retryable else
                  'The selected provider reports a usage limit for this account. Check that account quota.')
+    elif status==404 or status in (400,422) and is_missing_model(words):
+        # Only the name and the address in the settings can be wrong here.
+        code='model_not_found';phase='configuration'
+        message='MODEL_NOT_FOUND: The provider does not offer the selected model. Check its name and address in model settings.'
+    elif status in (None,400,413,422) and is_oversized_request(words):
+        # The Host recognizes "exceeds the context window" and shortens the
+        # conversation before it asks again.
+        status=status or 400;code='model_context_exceeded';phase='request'
+        message='The request exceeds the context window of the selected model.'
     elif status in (400,413,422) or any(x in words for x in ('invalid_request','invalid request','context_length_exceeded')):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
@@ -83,7 +95,8 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
     The callback invokes inference only. Tools are returned to the caller and
     are never executed here. Provider-level retries must be disabled by caller.
     """
-    delivered=False;trace=uuid.uuid4().hex[:16]
+    from deeptutor.services.llm.provider_core.base import RETRY_WINDOW_S
+    delivered=False;trace=uuid.uuid4().hex[:16];started=time.monotonic()
     async def content(value):
         nonlocal delivered
         if value:delivered=True
@@ -104,7 +117,8 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
             details.update(trace_id=trace,attempts=attempt+1,partial_output=delivered)
             # No request text, endpoints, credentials or raw provider payloads.
             log.warning('Model failure trace=%s code=%s status=%s attempt=%s partial=%s',trace,details['code'],details['status'],attempt+1,delivered)
-            if details['retryable'] and not delivered and attempt<len(delays):
+            if (details['retryable'] and not delivered and attempt<len(delays)
+                    and time.monotonic()-started<=RETRY_WINDOW_S):
                 hint=retry_after_hint(exc)
                 if hint is None or hint<=MAX_RETRY_AFTER_SECONDS:
                     # Honour the provider's Retry-After (429/503) when it is

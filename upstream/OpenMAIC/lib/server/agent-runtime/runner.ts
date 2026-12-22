@@ -18,7 +18,7 @@ import {
 import { buildAgent } from '@/lib/agent/runtime/build-agent';
 import { createCallLlmStreamFn } from '@/lib/agent/runtime/stream-fn';
 import { HOST_AGENT_LIFECYCLE as LIFECYCLE } from '@/lib/agent-runtime/lifecycle';
-import { createLogger } from '@/lib/logger';
+import { createLogger, createRepeatedFailureLog } from '@/lib/logger';
 import { parseCourseRefs, type CourseRef } from '@/lib/workbench/course-refs';
 import { parseElementRefs, type ElementRef } from '@/lib/workbench/element-refs';
 import type { Scene, SlideContent } from '@/lib/types/stage';
@@ -1866,6 +1866,7 @@ export function startAgentRunner(): AgentRunnerHandle {
   const ctx: RunContext = { running: new Map(), shuttingDown: false };
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   let scanning = false;
+  const scanFailures = createRepeatedFailureLog((message, error) => log.error(message, error));
 
   const scan = async (): Promise<void> => {
     if (scanning || ctx.shuttingDown) return;
@@ -1886,8 +1887,9 @@ export function startAgentRunner(): AgentRunnerHandle {
           ctx.running.delete(meta.id);
         });
       }
+      scanFailures.recovered();
     } catch (error) {
-      log.error('claim scan failed', error);
+      scanFailures.failed('claim scan failed', error);
     } finally {
       scanning = false;
     }

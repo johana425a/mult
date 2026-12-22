@@ -2,7 +2,7 @@
 
 This one page is built **deterministically** — no LLM call — so its wording
 cannot come from the model the way every other block's does. It used to live as
-``"Chinese" if book.language == "zh" else "English"`` conditionals scattered through
+``"中文" if book.language == "zh" else "English"`` conditionals scattered through
 ``engine.py``, which meant the language picker could offer eleven languages
 while the book's own front page only ever spoke two.
 
@@ -56,26 +56,23 @@ _COPY: dict[str, dict[str, Any]] = {
         "chapter_index_heading": "## Chapter index",
     },
     "zh": {
-        "chapter_title": "How to read this book",
-        "chapter_summary": (
-            "Auto-generated overview of the book's concept graph and chapter index."
-        ),
+        "chapter_title": "本书导览",
+        "chapter_summary": "自动生成的概念图与章节索引，作为本书的入口。",
         "objectives": [
-            "See the full chapter map at a glance",
-            "Understand how concepts depend on each other",
-            "Pick the reading path that fits your goals",
+            "了解整本书的章节脉络",
+            "掌握各章之间的概念依赖关系",
+            "选择最合适的阅读顺序",
         ],
-        "intro_title": "How to read this book",
+        "intro_title": "如何阅读这本书",
         "intro_body": (
-            "The diagram below maps the {concepts} core concepts in this book and "
-            "how they depend on each other. The chapter index that follows lists "
-            "all {chapters} chapters — read top-to-bottom for the recommended "
-            "path, or jump straight to whatever you're most curious about."
+            "下方的概念图展示了本书 {concepts} 个核心概念以及它们之间的依赖关系；"
+            "再下方是 {chapters} 个章节的入口。"
+            "你可以按从上到下的顺序阅读，也可以根据自己的兴趣或先验知识选择切入点。"
         ),
-        "untitled_book": "This book",
-        "concept_map_title": "Concept map",
-        "chapter_index_title": "Chapter index",
-        "chapter_index_heading": "## Chapter index",
+        "untitled_book": "本书",
+        "concept_map_title": "概念图",
+        "chapter_index_title": "章节索引",
+        "chapter_index_heading": "## 章节索引",
     },
 }
 

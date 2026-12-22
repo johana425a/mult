@@ -183,12 +183,28 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
         async def importing(path, title=''):
             self.assertEqual(path.suffix, '.md')
             self.assertIn('selected fixture', path.read_text('utf8'))
-            self.assertIn('Version: ' + 'a' * 64, path.read_text('utf8'))
+            # The learner opens this copy in the reader: no version, no positions in JSON.
+            self.assertNotRegex(path.read_text('utf8'), r'a{64}|line_start|Selected scope')
+            self.assertEqual(path.stem, material['title'])
             self.assertNotEqual(path, self.original)
             return {'material_id': 'native_selected'}
         with patch.object(api, 'dt_bridge', return_value=Mock(import_material=importing)):
             self.assertEqual(await api.sync_material(material['id']), 'native_selected')
         self.assertEqual(list(self.uploads.iterdir()), [])
+
+    def test_the_reader_copy_says_which_part_it_holds_only_when_it_is_a_part(self):
+        def copy(text, units, **fields):
+            snapshot = {'units': [{'locator': unit} for unit in units], **fields.pop('snapshot', {})}
+            return sources.reader_copy({'title': '细胞: 呼吸?', 'filename': 'cell.pdf', 'text': text,
+                                        'source_snapshot': json.dumps(snapshot), **fields})
+        pages = [{'page': 1}, {'page': 2}, {'page': 3}, {'page': 7}]
+        self.assertEqual(copy('全文', pages), ('细胞 呼吸.md', '全文'))
+        self.assertEqual(copy('正文', pages, snapshot={'truncated': True})[1],
+                         '> 节选自《cell.pdf》第 1–3, 7 页，不是整份文件。\n\n正文')
+        name, text = copy('Body', [{'line_start': 4, 'line_end': 9}], title='CON/..', source_cursor='x')
+        self.assertEqual(name, 'CON_.md')
+        self.assertEqual(text, '> Excerpt from cell.pdf, line 4–9. This is not the whole document.\n\nBody')
+        self.assertIn('This is not the whole document.', copy('Body', [], title='a', source_cursor='x')[1])
 
     async def test_material_scope_and_lesson_reference_protection(self):
         material = await self.add_workspace()

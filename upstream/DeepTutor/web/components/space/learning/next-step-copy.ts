@@ -1,7 +1,7 @@
 type LocalizedCopy = { zh: string; en: string };
 
 export const TEACH_FIRST_PROFILE_LABEL: LocalizedCopy = {
-  zh: "Teach first, then check understanding",
+  zh: "先讲解，再检查理解",
   en: "Teach first, then check understanding",
 };
 
@@ -11,39 +11,39 @@ export const NEXT_LABELS: Record<string, LocalizedCopy> = {
     en: "Answer one question on this module to finish it",
   },
   probe: {
-    zh: "Start with a probe and test out if you already know it",
+    zh: "先用一道探查题看看你是否已经掌握",
     en: "Start with a probe and test out if you already know it",
   },
   teach: {
-    zh: "Learn this knowledge point before checking understanding",
+    zh: "先讲解这个知识点，再检查你是否理解",
     en: "Learn this knowledge point before checking understanding",
   },
   practice: {
-    zh: "Practice until you reliably clear the mastery gate",
+    zh: "继续练习，直到稳定越过掌握门槛",
     en: "Practice until you reliably clear the mastery gate",
   },
   assess: {
-    zh: "Explain this clearly in your own words",
+    zh: "用自己的话讲清楚这个概念",
     en: "Explain this clearly in your own words",
   },
-  review: { zh: "Revisit this memory beacon", en: "Revisit this memory beacon" },
+  review: { zh: "复习这个记忆信标", en: "Revisit this memory beacon" },
   answer_pending: {
-    zh: "Complete the answer your tutor is waiting for",
+    zh: "完成导师正在等待的回答",
     en: "Complete the answer your tutor is waiting for",
   },
   complete: {
-    zh: "The whole territory is illuminated",
+    zh: "整片疆域已经点亮",
     en: "The whole territory is illuminated",
   },
 };
 
 export const NEXT_CTA_LABELS: Record<string, LocalizedCopy> = {
   chapter_test: { zh: "开始章节测试", en: "Start the chapter test" },
-  teach: { zh: "Learn this knowledge point", en: "Learn this knowledge point" },
-  review: { zh: "Start this review", en: "Start this review" },
+  teach: { zh: "开始学习这个知识点", en: "Learn this knowledge point" },
+  review: { zh: "开始本次复习", en: "Start this review" },
   answer_pending: {
-    zh: "Answer in the original session",
+    zh: "回到原会话作答",
     en: "Answer in the original session",
   },
-  complete: { zh: "Keep exploring", en: "Keep exploring" },
+  complete: { zh: "继续自由探索", en: "Keep exploring" },
 };

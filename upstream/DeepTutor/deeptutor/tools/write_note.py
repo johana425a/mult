@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # Length sanity caps. Generous because the tool now legitimately needs
 # to support saving arbitrarily long transcripts (the user requested
-# "save conversation transcripts of any length"). The 200k cap below corresponds to roughly
+# "保存任意长度的对话记录"). The 200k cap below corresponds to roughly
 # 50k tokens of conversation — well beyond any reasonable single chat
 # session — and still leaves headroom in the notebook UI.
 MAX_TITLE_CHARS = 200

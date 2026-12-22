@@ -285,7 +285,7 @@ export default function NotebookRecordRow({
       </div>
 
       {expanded && (
-        <div className="animate-pop-in px-3 pb-4 pl-9">
+        <div data-anim="fold" className="px-3 pb-4 pl-9">
           {failure && (
             <p
               role="alert"
@@ -442,8 +442,9 @@ function RecordEditor({
             visible, so it never reads as "what am I looking at now?". */}
         <div
           role="tablist"
+          data-slide="fill"
           aria-label={t("Body")}
-          className="flex items-center gap-0.5 rounded-lg bg-[var(--muted)]/70 p-0.5"
+          className="flex items-center gap-0.5 rounded-lg bg-[var(--muted)]/70 p-0.5 [--slide-bg:var(--background)] [--slide-shadow:var(--ds-elev-1)]"
         >
           {[
             { key: "write", label: t("Write"), active: !previewing },

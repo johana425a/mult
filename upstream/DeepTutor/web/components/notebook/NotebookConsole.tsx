@@ -298,7 +298,7 @@ export default function NotebookConsole({
           </div>
 
           {creating && (
-            <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2">
+            <div data-anim="fold" className="flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2">
               <input
                 autoFocus
                 value={newName}
@@ -382,6 +382,7 @@ export default function NotebookConsole({
               return (
                 <form
                   key={notebook.id}
+                  data-anim="view"
                   aria-label={t("Edit notebook")}
                   className="mb-0.5 flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2"
                   onSubmit={(event) => {

@@ -6,6 +6,7 @@ import {
   MAX_LEGACY_PAYLOAD_CHARS,
   TraceCache,
   compactTracePreview,
+  hasStoredTrace,
   settleMessageTrace,
   traceSettleAction,
 } from "../features/chat/trace/memory";
@@ -43,6 +44,93 @@ test("trace previews keep semantic state and bound legacy payloads", () => {
     bounded.length,
     MAX_LEGACY_PAYLOAD_CHARS + "...[truncated]".length,
   );
+});
+
+/* ------------------------------------------------------------------ */
+/*  What a settled message is rendered from (ADR 0036)                 */
+/* ------------------------------------------------------------------ */
+
+const LONG = "米氏常数".repeat(15_000); // 180 KB in UTF-8.
+
+test("a card or result larger than the preview is kept whole", () => {
+  const card = { questions: [{ id: "q1", prompt: LONG }] };
+  const quiz = { response: LONG, summary: { questions: [{ id: "q" }] } };
+  const { events } = compactTracePreview([
+    event("tool_result", "x".repeat(9_000), { tool_name: "read" }),
+    event("tool_result", "", { tool_metadata: { ask_user: card } }),
+    event("result", "", quiz),
+    event("done", "", { status: "completed" }),
+  ]);
+  assert.deepEqual(events[1].metadata?.tool_metadata, { ask_user: card });
+  assert.deepEqual(events[2].metadata, quiz);
+  assert.equal(events[3].type, "done");
+});
+
+test("early file reads leave the card, the result and the ending alone", () => {
+  // The space used to be spent in time order, so finishing the next turn made
+  // the previous one lose its card and its result.
+  const reads = Array.from({ length: 30 }, (_, index) =>
+    event("tool_result", "x".repeat(200_000), { tool_name: `read-${index}` }),
+  );
+  const { events, truncated } = compactTracePreview([
+    ...reads,
+    event("tool_result", "", {
+      tool_metadata: { mastery_explain: { prompt: "Km" } },
+    }),
+    event("result", "", { response: "ok" }),
+    event("done"),
+  ]);
+  assert.equal(truncated, true);
+  assert.deepEqual(
+    events.slice(0, 30).map((item) => item.metadata?.tool_name),
+    reads.map((item) => item.metadata?.tool_name),
+  );
+  assert.deepEqual(
+    events.slice(30).map((item) => item.type),
+    ["tool_result", "result", "done"],
+  );
+  assert.ok(events[29].content.length > 10_000, "the newest step is shown");
+  assert.ok(events[0].content.length < 300, "older steps keep an outline");
+});
+
+test("a recovered error never displaces how the turn ended", () => {
+  const { events } = compactTracePreview(
+    [event("done"), event("error", "one"), event("error", "two")],
+    2,
+  );
+  assert.deepEqual(
+    events.map((item) => item.type + item.content),
+    ["done", "errortwo"],
+  );
+});
+
+test("previewing a preview changes nothing", () => {
+  const first = compactTracePreview([
+    ...Array.from({ length: 20 }, () =>
+      event("tool_result", "x".repeat(200_000)),
+    ),
+    event("done"),
+  ]).events;
+  const again = compactTracePreview(first);
+  assert.deepEqual(again.events, first);
+  assert.equal(again.truncated, false);
+});
+
+test("a message from before turns can still open its stored trace", () => {
+  const events = [event("done")];
+  assert.equal(
+    hasStoredTrace({ events, trace: { turn_id: null, total: 9 } }),
+    true,
+  );
+  assert.equal(
+    hasStoredTrace({ events, trace: { total: 1, truncated: true } }),
+    true,
+  );
+  assert.equal(
+    hasStoredTrace({ events, trace: { turn_id: "t", total: 1 } }),
+    false,
+  );
+  assert.equal(hasStoredTrace({ events }), false);
 });
 
 test("expanded trace cache evicts the oldest message beyond five entries", () => {

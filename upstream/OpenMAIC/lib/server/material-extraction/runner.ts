@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { PgAgentSessionMaterialStore } from '@openmaic/storage/material/pg';
 
+import { createRepeatedFailureLog } from '@/lib/logger';
 import { agentRuntimeConfig } from '@/lib/server/agent-runtime/config';
 import { getAgentSessionMaterialStore } from '@/lib/server/agent-runtime/session-materials';
 
@@ -55,12 +56,14 @@ export function startMaterialExtractionRunner(
   const getStore = dependencies.getStore ?? getAgentSessionMaterialStore;
   const execute = dependencies.execute ?? extractClaimedSessionMaterial;
   const running = new Set<Promise<void>>();
+  const scanFailures = createRepeatedFailureLog((message, error) => console.error(message, error));
   let stopping = false;
 
   const scan = async () => {
     if (stopping) return;
     try {
       const store = await getStore();
+      scanFailures.recovered();
       const available = agentRuntimeConfig.maxConcurrent - running.size;
       for (let index = 0; !stopping && index < available; index += 1) {
         const job: Promise<void> = runNextMaterialExtraction(store, workerId, execute)
@@ -72,7 +75,7 @@ export function startMaterialExtractionRunner(
         running.add(job);
       }
     } catch (error) {
-      console.error('[material-extraction] scan failed', error);
+      scanFailures.failed('[material-extraction] scan failed', error);
     }
   };
   const timer = setInterval(() => void scan(), agentRuntimeConfig.scanIntervalMs);

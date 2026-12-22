@@ -195,6 +195,41 @@ export function extractMasteryQuestion(
   return questions.length ? questions[questions.length - 1] : null;
 }
 
+/** The open question of the server's snapshot, in the card's own shape. */
+export function readSnapshotQuestion(value: unknown): MasteryQuestion | null {
+  return parseQuestion(value);
+}
+
+/**
+ * The card for the open question (ADR 0038): the snapshot says what is asked.
+ * The turn that posed it adds only what the snapshot does not keep — the terms
+ * to confirm, and a lesson that was written again for the same question.
+ */
+export function openQuestionCard(
+  snapshot: MasteryQuestion,
+  posed?: MasteryQuestion | null,
+): MasteryQuestion {
+  if (!posed || posed.questionId !== snapshot.questionId) return snapshot;
+  return {
+    ...snapshot,
+    teachingText: posed.teachingText || snapshot.teachingText,
+    sourceFooter: posed.teachingText ? posed.sourceFooter : snapshot.sourceFooter,
+    glossaryWarnings: posed.glossaryWarnings,
+    glossaryScope: posed.glossaryScope,
+  };
+}
+
+/** Index of the last message that posed *questionId*, or -1 when none did. */
+export function lastMessagePosing(
+  messages: Array<{ events?: StreamEvent[] }>,
+  questionId: string,
+): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (collectMasteryQuestions(messages[index].events).has(questionId)) return index;
+  }
+  return -1;
+}
+
 /**
  * Every graded verdict in this conversation, by question id.
  *

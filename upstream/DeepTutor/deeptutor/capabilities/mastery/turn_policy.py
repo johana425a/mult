@@ -11,7 +11,6 @@ import asyncio
 from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, normalize_mode
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.models import LearningProgress
-from deeptutor.learning.requests import own_words
 
 
 def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None:
@@ -88,7 +87,7 @@ async def prepare_turn_policy(context: UnifiedContext) -> None:
     if not path_id or metadata.get("mastery_policy") is not None:
         return
     said = metadata.get("learner_message")
-    message = own_words(context.user_message if said is None else said)
+    message = str(context.user_message if said is None else said)
     mode = normalize_mode(metadata.get("mastery_session_mode"))
     progress = await asyncio.to_thread(_load, path_id, message, mode)
     if _leaves_for_study(progress, message, mode):

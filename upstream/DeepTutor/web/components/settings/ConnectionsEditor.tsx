@@ -43,13 +43,13 @@ import { inputClass, selectClass, selectOptionClass } from "./shared";
 
 const SERVICE_LABEL: Record<ServiceName, { en: string; zh: string }> = {
   llm: { en: "LLM", zh: "LLM" },
-  task: { en: "Task model", zh: "Task model" },
-  embedding: { en: "Embedding", zh: "Embedding" },
-  search: { en: "Search", zh: "Search" },
-  tts: { en: "Text-to-Speech", zh: "Text-to-Speech" },
-  stt: { en: "Speech-to-Text", zh: "Speech-to-Text" },
-  imagegen: { en: "Image", zh: "Image" },
-  videogen: { en: "Video", zh: "Video" },
+  task: { en: "Task model", zh: "任务模型" },
+  embedding: { en: "Embedding", zh: "嵌入模型" },
+  search: { en: "Search", zh: "搜索" },
+  tts: { en: "Text-to-Speech", zh: "语音合成" },
+  stt: { en: "Speech-to-Text", zh: "语音识别" },
+  imagegen: { en: "Image", zh: "文生图" },
+  videogen: { en: "Video", zh: "文生视频" },
 };
 
 const SERVICE_HREF: Record<ServiceName, string> = {
@@ -322,7 +322,7 @@ function ConnectionRow({
   );
 
   return (
-    <div className={first ? "" : "border-t border-[var(--border)]/50"}>
+    <div data-anim="fold" className={first ? "" : "border-t border-[var(--border)]/50"}>
       <div className="flex items-start gap-3 py-3.5">
         <ProviderIcon
           provider={connection.provider}
@@ -397,7 +397,7 @@ function ConnectionRow({
       </div>
 
       {confirmingDelete && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--muted)]/25 px-4 py-3">
+        <div data-anim="fold" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--muted)]/25 px-4 py-3">
           <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
             {linked.length > 0
               ? t(
@@ -425,7 +425,7 @@ function ConnectionRow({
       )}
 
       {editing && (
-        <div className="grid gap-3 border-t border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4 sm:grid-cols-2">
+        <div data-anim="fold" className="grid gap-3 border-t border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4 sm:grid-cols-2">
           <div>
             <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">
               {t("Name")}
@@ -565,7 +565,7 @@ function AddConnectionPanel({
   const canSubmit = Boolean(provider) && selected.size > 0;
 
   return (
-    <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4">
+    <div data-anim="fold" className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--muted)]/15 px-4 py-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">

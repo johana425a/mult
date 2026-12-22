@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 
 import {
   cliArgvLabel,
   clipLabel,
+  describeKnownTool,
   describeProviderTool,
   formatProgressLabel,
   mcpToolLabel,
+  TOOL_VERBS,
 } from "../lib/trace-tools";
 
 /** Stands in for i18next: interpolates so assertions read like the UI does. */
@@ -166,4 +170,62 @@ test("a provider kind this build does not know falls through to the generic row"
 test("a provider with no id still names something rather than nothing", () => {
   const row = describeProviderTool("mcp_x_y", {}, { source: "mcp", id: "" }, t);
   assert.equal(row?.verb, "Using mcp_x_y");
+});
+
+/** The tools the Host gives the model itself. They are defined in its pinned
+ *  runtime, not in this repository. */
+const HOST_TOOLS = [
+  "ask_user_question", "edit", "exit_plan_mode", "glob", "grep", "job_kill",
+  "job_list", "job_output", "present", "pwsh", "read", "read_image",
+  "todo_write", "write",
+];
+
+function sources(dir: string, suffix: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(suffix) && !/node_modules|test/.test(name))
+    .map((name) => readFileSync(path.join(dir, name), "utf8"));
+}
+
+test("every tool the app offers has a step name in the reader's words", () => {
+  const web = process.cwd();
+  const names = new Set(HOST_TOOLS);
+  for (const text of sources(path.join(web, "..", "deeptutor"), ".py"))
+    for (const match of text.matchAll(/ToolDefinition\(\s*name\s*=\s*["'](\w+)["']/g))
+      names.add(match[1]);
+  for (const text of sources(path.join(web, "..", "..", "..", "integration", "harness"), ".mjs")) {
+    for (const match of text.matchAll(/name:\s*'([a-z]+(?:_[a-z]+)+)',\s*(?:label|description)/g))
+      names.add(match[1]);
+    const list = text.match(/WORKSPACE_TOOLS = \[([^\]]+)\]/)?.[1] ?? "";
+    for (const match of list.matchAll(/'(\w+)'/g)) names.add(match[1]);
+  }
+  names.delete("my_tool"); // the example in a docstring
+  assert.ok(names.size > 100, `only ${names.size} tools were found`);
+  assert.ok(names.has("mastery_quiz") && names.has("read_document") && names.has("surface_tools"));
+
+  const presentation = readFileSync(
+    path.join(web, "features/chat/trace/TracePresentation.tsx"),
+    "utf8",
+  );
+  const unnamed = [...names].filter(
+    (name) => !describeKnownTool(name, {}, t) && !presentation.includes(`case "${name}":`),
+  );
+  assert.deepEqual(unnamed, []);
+
+  for (const locale of ["en", "zh"]) {
+    const texts = JSON.parse(readFileSync(path.join(web, `locales/${locale}/app.json`), "utf8"));
+    assert.deepEqual(Object.values(TOOL_VERBS).filter((verb) => !texts[verb]), []);
+  }
+});
+
+test("a known tool names what it worked on", () => {
+  assert.deepEqual(describeKnownTool("read", { file_path: "D:\\课程\\绪论.md" }, t), {
+    verb: "Reading file",
+    chip: "绪论.md",
+    mono: true,
+  });
+  assert.equal(describeKnownTool("grep", { path: "notes", pattern: "ATP" }, t)?.chip, "ATP");
+  assert.equal(describeKnownTool("obsidian_read", {}, t)?.verb, "Using Obsidian");
+  assert.equal(describeKnownTool("mastery_quiz", { question: "?" }, t)?.chip, null);
+  assert.equal(describeKnownTool("something_new", {}, t), null);
+  assert.equal(describeKnownTool("constructor", {}, t), null);
 });

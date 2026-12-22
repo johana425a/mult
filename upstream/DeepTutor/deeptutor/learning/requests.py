@@ -11,9 +11,6 @@ from __future__ import annotations
 
 import re
 
-# An explanation card sends the answer below a line meant for the tutor
-# (``MasteryExplainCard.tsx``).
-_CARD_LINE_RE = re.compile(r"\s*请立即用 mastery_assess 评估下面的[^\n]*\n")
 _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|《[^》]*》|“[^”]*”|\"[^\"\n]*\"")
 _CLAUSE_RE = re.compile(
     r"[，,。；;！!？?：:\n]|(?<=\w)\.(?=\s|$)|然后|接着|而不|\b(?:then|but|and then)\b",
@@ -79,15 +76,18 @@ _GO_ON_RE = re.compile(
     r"|\b(?:continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|proceed)\b",
     re.IGNORECASE,
 )
-# The whole message is "go on" and nothing else. "下一步反应是什么" is a question
-# about the lesson, and its answer must not be traded for the next card.
+# The whole message says "fine" or "go on" and nothing else, which is also what
+# the buttons on the cards send. "下一步反应是什么" is a question about the
+# lesson, and its answer must not be traded for the next card.
 _JUST_GO_ON_RE = re.compile(
-    r"(?:好的?|行|可以|嗯+|那就?|那么|我们|咱们|请|现在|就|ok(?:ay)?|yes|sure|please"
-    r"|let['’]?s|[\s,，。.!！~～])*"
-    r"(?:继续|接着|往下|下一(?:步|个|节|章|课)?|开始|出发"
-    r"|continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|begin|proceed)"
-    r"(?:学习?|讲课?|上课|往下|下去|走|下一(?:步|个|节|章|课)?|知识点|目标|模块|内容|吧|了|啦|呀"
-    r"|step|one|topic|please|now|[\s,，。.!！~～])*",
+    r"(?:好的?|行|可以|嗯+|是的?|对|那就?|那么|我们|咱们|我|请|现在|就|都|已经|基本|大概|完全|全部"
+    r"|这个|这里|这题|错点|(?:看|听|学|搞|弄|读|练)?(?:懂|明白|会|知道|清楚|理解|完)了?"
+    r"|继续|接着|往下|下一(?:步|个|节|章|课)?|开始|出发|学习?|讲课?|上课|下去|走|知识点|目标|模块|内容"
+    r"|吧|了|啦|呀"
+    r"|\b(?:ok(?:ay)?|yes|sure|please|fine|let['’]?s|i|we|can|now|it|this|all|have"
+    r"|see|understand|understood|get|got|know|clear|done|makes\s+sense"
+    r"|continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|begin|proceed|step|one|topic)\b"
+    r"|[\s,，。.!！~～])+",
     re.IGNORECASE,
 )
 
@@ -103,20 +103,6 @@ def _asks(
             if not _NEGATION_RE.search(clause[: match.start()]):
                 return True
     return False
-
-
-def answers_explain_card(message: str | None) -> bool:
-    """Whether the message was sent from an explanation card."""
-    return bool(_CARD_LINE_RE.match(str(message or "")))
-
-
-def own_words(message: str | None) -> str:
-    """What the learner wrote, without the line their card put above it.
-
-    That line reads like a sentence of theirs: with it, "I get it" sent from a
-    card passed for an explanation.
-    """
-    return _CARD_LINE_RE.sub("", str(message or ""), count=1)
 
 
 def asks_for_explanation(message: str | None) -> bool:
@@ -161,7 +147,9 @@ def asks_for_more_questions(message: str | None) -> int:
 
 def asks_for_micro_drill(message: str | None) -> bool:
     """Whether the learner asks for the next drill on what they got wrong."""
-    return not answers_micro_drill(message) and _asks(message, _MICRO_DRILL_RE)
+    if answers_micro_drill(message) or just_goes_on(message):
+        return False
+    return _asks(message, _MICRO_DRILL_RE)
 
 
 def answers_micro_drill(message: str | None) -> bool:
@@ -179,12 +167,12 @@ def asks_to_go_on(message: str | None) -> bool:
 
 
 def just_goes_on(message: str | None) -> bool:
-    """Whether the message says nothing but "go on"."""
-    return bool(_JUST_GO_ON_RE.fullmatch(str(message or "")))
+    """Whether the message says nothing but "fine", "I get it" or "go on"."""
+    text = str(message or "")
+    return bool(re.search(r"\w", text) and _JUST_GO_ON_RE.fullmatch(text))
 
 
 __all__ = [
-    "answers_explain_card",
     "answers_micro_drill",
     "asks_for_another_question",
     "asks_for_explanation",
@@ -195,5 +183,4 @@ __all__ = [
     "asks_to_go_on",
     "asks_to_start_studying",
     "just_goes_on",
-    "own_words",
 ]

@@ -126,4 +126,40 @@ describe("MasteryQuestionCard", () => {
       ],
     });
   });
+
+  const choice = question({
+    questionId: "q-lesson",
+    teachingText: "Glycolysis happens in the cytosol.",
+    options: [
+      { label: "A", body: "Cytosol" },
+      { label: "B", body: "Mitochondrial matrix" },
+    ],
+  });
+  const verdict = {
+    questionId: "q-lesson",
+    isCorrect: false,
+    result: "graded" as const,
+    learnerAnswer: "B",
+    correctLabel: "A",
+    correctBody: "Cytosol",
+    explanation: "It needs no mitochondrion.",
+  };
+
+  it("keeps the lesson, the question and its options on screen after grading", () => {
+    const props = { question: choice, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(<MasteryQuestionCard {...props} grade={null} answered={false} />);
+    expect(screen.getByText("Glycolysis happens in the cytosol.")).toBeVisible();
+
+    rerender(<MasteryQuestionCard {...props} grade={verdict} answered submittedAnswer="B" />);
+    expect(screen.getAllByText("Glycolysis happens in the cytosol.")).toHaveLength(1);
+    expect(screen.getByText(choice.prompt).closest(".hidden")).toBeNull();
+    expect(screen.getByText("Mitochondrial matrix").closest(".hidden")).toBeNull();
+    expect(screen.getByText("It needs no mitochondrion.")).toBeVisible();
+  });
+
+  it("closes a question that a newer one replaced", () => {
+    render(<MasteryQuestionCard question={choice} grade={null} answered={false} replaced submittedAnswer="" onSubmit={() => true} />);
+    expect(screen.getByText("A newer question replaced this one. No attempt was recorded.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+  });
 });
