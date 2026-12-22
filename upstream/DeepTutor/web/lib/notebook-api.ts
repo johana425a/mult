@@ -264,7 +264,9 @@ export type AssessmentSource =
   | "immersive_reading"
   | "book"
   | "partner_chat"
-  | "import";
+  | "import"
+  | "practice_review"
+  | "classroom";
 
 export type QuestionOriginType =
   | "conversation"

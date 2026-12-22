@@ -114,9 +114,10 @@ class UnifiedModelRuntime:
         value = deepcopy(lease.snapshot)
         limits = {field: value[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in value}
         host_limits = {}
-        if lease.surface == 'workspace':
-            # The Host compacts the history that DeepTutor planned, so both use
-            # the same size. The snapshot still says when nobody declared one.
+        if lease.surface in ('workspace', 'classroom'):
+            # One size for every surface: the Host compacts the history that
+            # DeepTutor planned, and the classroom decides from it whether a
+            # material fits. The snapshot still says when nobody declared one.
             from deeptutor.services.llm.context_window import resolve_effective_context_window
             host_limits = {'context_window': resolve_effective_context_window(
                 context_window=value.get('context_window'), model=str(value['model']))}

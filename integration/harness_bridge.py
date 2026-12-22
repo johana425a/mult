@@ -204,7 +204,9 @@ class HarnessTransport:
         else:
             failure = ('learning_defaults_unavailable', 'The default model selection did not synchronize. Check the learning service.')
         try:
-            timeout = httpx.Timeout(20, read=None) if path == 'surface-tools/invoke' else 20
+            # The picture check waits for the model itself, which may reason first.
+            timeout = (httpx.Timeout(20, read=None) if path == 'surface-tools/invoke'
+                       else httpx.Timeout(20, read=90) if path == 'model-verify-image' else 20)
             async with _internal_http_client(timeout=timeout) as client:
                 response = await client.request(method, self.dt_url + '/api/contest/internal/' + path,
                     headers={'Authorization': 'Bearer ' + self.token()}, json=body)
@@ -1134,6 +1136,19 @@ class HarnessBridge:
         selected['narration'] = narration
         selected['connection']['narration'] = {key: value for key, value in narration.items() if key not in ('base_url', 'api_key')}
         return selected
+
+    async def check_picture_input(self, llm_selection=None):
+        """Show the selected model one small generated picture and ask what is on it.
+
+        Only a right answer counts, and it is remembered for exactly this
+        connection. Nothing of the learner's is sent.
+        """
+        try:
+            state = await self.transport.native_service('POST', 'model-verify-image',
+                                                        {'llm_selection': llm_selection, 'confirm': True})
+        except HarnessError:
+            return False
+        return (state.get('image_verification') or {}).get('verified') is True
 
     async def legacy_execution_config(self, require_managed=False):
         settings = self.store.settings(secret=True)

@@ -21,22 +21,14 @@ import { practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
 import { DIFFICULTY_LABEL_KEYS } from "@/lib/quiz-types";
+import { ASSESSMENT_SOURCE_LABELS } from "@/lib/assessment-sources";
 import { VERDICT_BADGES, entryVerdict } from "@/lib/quiz-verdict";
-
-const SOURCE_LABELS: Record<NotebookEntry["source"], string> = {
-  deep_question: "Deep Question",
-  mastery_path: "Mastery Path",
-  immersive_reading: "Immersive Reading",
-  book: "Book",
-  partner_chat: "Partner Chat",
-  import: "Imported",
-};
 
 const ASSESSMENT_TYPE_LABELS: Record<string, string> = {
   quiz: "Quiz",
   focus_check: "Focus Check",
   qualitative: "Qualitative",
-  review: "Review",
+  review: "Review_learning",
 };
 
 const QUESTION_TYPE_LABELS: Record<string, string> = {
@@ -222,7 +214,7 @@ export default function QuestionCard({
               </span>
             )}
             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
-              {t(SOURCE_LABELS[entry.source] || "Unknown Source")}
+              {t(ASSESSMENT_SOURCE_LABELS[entry.source] || "Unknown Source")}
             </span>
             {entry.assessment_type && ASSESSMENT_TYPE_LABELS[entry.assessment_type] ? (
               <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">

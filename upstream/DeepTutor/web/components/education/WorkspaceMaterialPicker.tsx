@@ -4,9 +4,14 @@ import { calmActionError } from "@/lib/learner-copy";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import { serviceMessage } from '@/lib/service-message'
 import { sourceRangeLabel } from '@/lib/source-range'
+import { pageActionClass } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState } from 'react'
 import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
+
+const action = pageActionClass('secondary')
+/** The widest range the service reads for one lesson, and what an upload uses until the learner narrows it. */
+const WIDEST = 40
 
 interface Entry { path: string; name: string; is_dir: boolean; size_bytes?: number }
 interface WindowResult {
@@ -37,7 +42,7 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
   const [preview, setPreview] = useState<WindowResult | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [history, setHistory] = useState<(string | null)[]>([])
-  const [units, setUnits] = useState(10)
+  const [units, setUnits] = useState(WIDEST)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const generation = useRef(0)
@@ -79,7 +84,7 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
   }
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4" aria-label={standaloneCopy("Select workspace materials")}>
     <div className="flex items-center justify-between gap-3"><h3 className="font-medium">{materialId ? standaloneCopy("Select classroom reading range") : standaloneCopy("Choose materials from the current workspace")}</h3>
-      <button type="button" disabled={busy} onClick={onCancel}>{standaloneCopy("Close")}</button></div>
+      <button type="button" className={action} disabled={busy} onClick={onCancel}>{standaloneCopy("Close")}</button></div>
     {!materialId && <WorkspaceSourceStatus workspaceId={workspaceId} compact />}
     {!workspaceId && !materialId && <p className="mt-3 text-sm">{standaloneCopy("Select a workspace linked to a folder in the sidebar, then choose materials from it.")}</p>}
     {error && <p role="alert" className="mt-3 text-sm text-[var(--destructive)]">{error}</p>}
@@ -93,18 +98,19 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
     {busy && <p role="status" className="mt-3 text-sm">{standaloneCopy("Reading materials...")}</p>}
     {preview && <div className="mt-4 space-y-3">
       <p className="break-words text-sm font-medium">{path || standaloneCopy("Uploaded material")} · {sourceRangeLabel(preview.units?.map(unit => unit.locator))}</p>
-      <label className="flex items-center gap-2 text-sm">{standaloneCopy("Range per read")}
-        <select aria-label={standaloneCopy("Range per read")} disabled={busy} value={units} onChange={event => { const value = Number(event.target.value); setUnits(value); setHistory([]); void read(path, null, value, preview.document.sha256) }}>
+      <label className="flex flex-wrap items-center gap-2 text-sm">{standaloneCopy("Range per read")}
+        <select aria-label={standaloneCopy("Range per read")} className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]" disabled={busy} value={units} onChange={event => { const value = Number(event.target.value); setUnits(value); setHistory([]); void read(path, null, value, preview.document.sha256) }}>
+          <option value={WIDEST}>{standaloneCopy("As much as one lesson can take")}</option>
           <option value={1}>{standaloneCopy("1 page / paragraph / slide")}</option><option value={5}>{standaloneCopy("5 pages / paragraphs / slides")}</option><option value={10}>{standaloneCopy("10 pages / paragraphs / slides")}</option>
         </select></label>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--muted)] p-3 text-xs leading-relaxed">{preview.text || standaloneCopy('No text could be extracted from this range.')}</pre>
-      <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("The classroom uses only the displayed range.")} {preview.truncated || preview.next_cursor ? standaloneCopy("More content follows. Continue browsing before selecting.") : standaloneCopy("End of document.")} {standaloneCopy("The original file stays in its current location.")}</p>
+      <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("Press “Use the current reading range” to build the classroom from only what is shown here.")} {preview.truncated || preview.next_cursor ? standaloneCopy("More content follows. Continue browsing before selecting.") : standaloneCopy("End of document.")} {standaloneCopy("The original file stays in its current location.")}</p>
       {preview.warnings?.map((warning, index) => <p key={index} className="text-xs text-[var(--warning-foreground)]">{serviceMessage(warning)}</p>)}
       {preview.status === 'needs_ocr' && <p className="text-sm">{standaloneCopy("The scanned content does not yet have usable OCR. Pages with missing text cannot be used as complete source text for a classroom.")}</p>}
       <div className="flex flex-wrap gap-3">
-        <button type="button" disabled={busy || !history.length} onClick={() => { const previous = history[history.length - 1]; setHistory(history.slice(0, -1)); void read(path, previous, units, preview.document.sha256) }}>{standaloneCopy("Previous section")}</button>
-        <button type="button" disabled={busy || !preview.next_cursor} onClick={() => { setHistory([...history, cursor]); void read(path, preview.next_cursor || null, units, preview.document.sha256) }}>{standaloneCopy("Next section")}</button>
-        <button type="button" disabled={busy || !preview.text?.trim() || preview.status === 'needs_ocr'} onClick={() => void select()}>{standaloneCopy("Use the current reading range")}</button>
+        <button type="button" className={action} disabled={busy || !history.length} onClick={() => { const previous = history[history.length - 1]; setHistory(history.slice(0, -1)); void read(path, previous, units, preview.document.sha256) }}>{standaloneCopy("Previous section")}</button>
+        <button type="button" className={action} disabled={busy || !preview.next_cursor} onClick={() => { setHistory([...history, cursor]); void read(path, preview.next_cursor || null, units, preview.document.sha256) }}>{standaloneCopy("Next section")}</button>
+        <button type="button" className={pageActionClass('primary')} disabled={busy || !preview.text?.trim() || preview.status === 'needs_ocr'} onClick={() => void select()}>{standaloneCopy("Use the current reading range")}</button>
       </div>
     </div>}
   </section>

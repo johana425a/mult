@@ -2,7 +2,7 @@ import i18n from "i18next";
 import { beforeEach, describe, expect, it } from "vitest";
 import en from "@/locales/en/standalone.json";
 import zh from "@/locales/zh/standalone.json";
-import { SERVICE_MESSAGE_TEMPLATES, serviceMessage } from "@/lib/service-message";
+import { isKnownServiceMessage, SERVICE_MESSAGE_TEMPLATES, serviceMessage } from "@/lib/service-message";
 import { sourceRangeLabel } from "@/lib/source-range";
 
 beforeEach(async () => {
@@ -35,6 +35,14 @@ describe("messages from the desktop's own services", () => {
   it("translates a known reason inside another message", () => {
     expect(serviceMessage("Material parsing failed: The file content is not a valid PDF."))
       .toBe("资料解析失败：文件内容不是有效的 PDF。");
+  });
+
+  it("gives one sentence for a failure that starts with a code", () => {
+    const failure =
+      "Error: SOURCE_CONTEXT_LIMIT: complete source and prompt need approximately 27698 input tokens, leaving no answer space in the selected model's 16384-token context.";
+    expect(isKnownServiceMessage(failure)).toBe(true);
+    expect(serviceMessage(failure)).toBe("这份资料对所选模型来说太长，一节课放不下。请缩小阅读范围，或者换一个上下文更大的模型。");
+    expect(isKnownServiceMessage("Error: SOMETHING_ELSE: detail")).toBe(false);
   });
 
   it("translates warnings that were joined, even when one holds a semicolon", () => {
