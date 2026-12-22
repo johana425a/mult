@@ -36,3 +36,11 @@ test("mastery study exposes the shared transcript navigation and save actions", 
   assert.match(study, /aria-label=\{t\("Save to Notebook"\)\}/);
   assert.match(study, /source: "mastery_path"/);
 });
+
+test("only a chapter summary the learner finished is put away for good", () => {
+  // "Review" and "done for today" leave the module waiting for "continue".
+  // Remembering those too hid the card, and the way on, for ever.
+  const study = source("components/space/learning/MasteryStudy.tsx");
+
+  assert.match(study, /if \(action === "continue"\) ackSummary\(\);\s+else setSummaryAck\(true\);/);
+});

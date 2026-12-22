@@ -293,7 +293,10 @@ export function MasteryStudy({
           },
           workspaceId,
         );
-        ackSummary();
+        // Only a finished choice is remembered. After a review or a break the
+        // module is still waiting for "continue", so the card has to come back.
+        if (action === "continue") ackSummary();
+        else setSummaryAck(true);
       } catch (error) {
         setSummaryError(learnerErrorText(error, "summary_action", i18n?.language));
       } finally {
