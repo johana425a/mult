@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from deeptutor.learning import policy as learning_policy
-from deeptutor.learning.models import LearningProgress
+from deeptutor.learning.models import LearningModule, LearningProgress
 from deeptutor.learning.module_summary import build_module_summary
 
 STATE_ACTIONS: dict[str, tuple[str, ...]] = {
@@ -70,6 +70,20 @@ TRANSITIONS: dict[str, dict[str, str]] = {
     },
     "next_module": {"start_module": "study_explain"},
 }
+
+
+# States that hold a step the learner still owes. They come before a summary,
+# and they are the only stored states ``build_state`` reads back. Every other
+# state follows from the path itself: a stored copy goes stale the moment a
+# module is opened, an objective reopens, is deferred, or the outline changes.
+_OWED_STATES = frozenset({"wrong_reteach", "micro_drill", "study_restate", "assess"})
+
+
+#: Blocker on the summary of the last module: there is no next one to open.
+ROUTE_COMPLETE = "route-complete"
+
+#: ``focus_reason`` of an objective pinned by "review this module".
+MODULE_REVIEW = "module-close-review"
 
 
 INTENT_BY_STATE = {
@@ -175,20 +189,66 @@ def _objective_name(progress: LearningProgress, kp_id: str) -> str:
     return ""
 
 
+def _current_module(progress: LearningProgress) -> LearningModule | None:
+    module_id = str(getattr(progress, "current_module_id", "") or "")
+    return next(
+        (m for m in getattr(progress, "modules", []) if m.id == module_id), None
+    )
+
+
 def _module_complete(progress: LearningProgress) -> bool:
     """Every objective of the current module has cleared its own gate.
 
     ``policy.is_mastered`` is the only judge. Comparing ``mastery_levels`` with
     the module's looser ``pass_threshold`` closed modules after two correct
     choice answers, before any objective in them was mastered.
+
+    An objective of an earlier module that a wrong answer reopened comes first:
+    closing this module over it left the last module with a summary and nothing
+    to continue to. A deferred one waits until there is no next module.
     """
-    module_id = str(getattr(progress, "current_module_id", "") or "")
-    module = next(
-        (m for m in getattr(progress, "modules", []) if m.id == module_id), None
-    )
+    module = _current_module(progress)
     if module is None or not module.knowledge_points:
         return False
-    return all(learning_policy.is_mastered(progress, kp) for kp in module.knowledge_points)
+    if not all(learning_policy.is_mastered(progress, kp) for kp in module.knowledge_points):
+        return False
+    ordered = sorted(progress.modules, key=lambda item: item.order)
+    position = next(i for i, item in enumerate(ordered) if item.id == module.id)
+    last = position == len(ordered) - 1
+    deferred = set(progress.deferred_objectives)
+    return not any(
+        (last or kp.id not in deferred) and not learning_policy.is_mastered(progress, kp)
+        for earlier in ordered[:position]
+        for kp in earlier.knowledge_points
+    )
+
+
+def weakest_objective(progress: LearningProgress, module: LearningModule | None) -> str:
+    """The objective of a module most worth asking about once more.
+
+    Lowest shown mastery first, then most wrong answers, then the one answered
+    longest ago. The chapter test and "review this module" both use it. Without
+    an objective of its own the chapter test fell through to
+    ``next_objective``, which is already in the next, untaught module.
+    """
+    if module is None or not module.knowledge_points:
+        return ""
+    wrong: dict[str, int] = {}
+    last_at: dict[str, float] = {}
+    for attempt in progress.quiz_attempts:
+        if attempt.voided:
+            continue
+        kp_id = attempt.knowledge_point_id
+        wrong[kp_id] = wrong.get(kp_id, 0) + (0 if attempt.is_correct else 1)
+        last_at[kp_id] = max(last_at.get(kp_id, 0.0), float(attempt.timestamp or 0.0))
+    return min(
+        module.knowledge_points,
+        key=lambda kp: (
+            learning_policy.display_mastery(progress, kp),
+            -wrong.get(kp.id, 0),
+            last_at.get(kp.id, 0.0),
+        ),
+    ).id
 
 
 def _needs_explanation(progress: LearningProgress, kp_id: str) -> bool:
@@ -199,6 +259,21 @@ def _needs_explanation(progress: LearningProgress, kp_id: str) -> bool:
         and kp.type in learning_policy.QUALITATIVE_TYPES
         and not learning_policy.is_mastered(progress, kp)
     )
+
+
+def module_review_objective(progress: LearningProgress) -> str:
+    """The objective picked by "review this module" on a finished module.
+
+    It is already mastered, so ``next_objective`` passes over it; without this
+    the button closed the summary and asked nothing. One answer clears it.
+    """
+    if str(getattr(progress, "focus_reason", "") or "") != MODULE_REVIEW:
+        return ""
+    module = _current_module(progress)
+    focus_id = str(getattr(progress, "focus_objective_id", "") or "")
+    if module is None or focus_id not in {kp.id for kp in module.knowledge_points}:
+        return ""
+    return focus_id if _module_complete(progress) else ""
 
 
 def pin_explanation(progress: LearningProgress, kp_id: str) -> None:
@@ -214,6 +289,21 @@ def awaits_explanation(progress: LearningProgress) -> bool:
         progress.control_state == "assess"
         and progress.focus_reason == "explanation"
         and _needs_explanation(progress, progress.focus_objective_id)
+    )
+
+
+def _summary_state(mode: str, blockers: list[str], summary: dict[str, Any]) -> ControlState:
+    if summary.get("route_complete"):
+        blockers = [*blockers, ROUTE_COMPLETE]
+    return ControlState(
+        "module_summary",
+        mode,
+        "",
+        "ack_summary",
+        STATE_ACTIONS["module_summary"],
+        tuple(blockers),
+        summary,
+        objective_name=str(summary.get("module_name") or ""),
     )
 
 
@@ -251,15 +341,23 @@ def build_state(
         mode == "study"
         and _module_complete(progress)
         and not bool(getattr(progress, "chapter_test_passed", True))
+        # A question left open by a review of another module does not test this one.
+        and (pending is None or pending.module_id == progress.current_module_id)
     ):
+        kp_id = (
+            pending.knowledge_point_id
+            if pending is not None
+            else weakest_objective(progress, _current_module(progress))
+        )
         return ControlState(
             "chapter_test",
             mode,
-            "",
+            kp_id,
             "quiz",
             STATE_ACTIONS["chapter_test"],
+            summary=summary,
             has_pending_question=pending is not None,
-            objective_name=str(summary.get("module_name") or ""),
+            objective_name=_objective_name(progress, kp_id),
         )
     if pending is not None:
         return ControlState(
@@ -330,16 +428,19 @@ def build_state(
         not (row.get("covered") if isinstance(row, dict) else getattr(row, "covered", False))
         for row in queue_rows
     )
-    if progress.control_state in STATE_ACTIONS:
-        persisted = progress.control_state
-        study_only = {
-            "study_explain",
-            "study_quiz",
-            "micro_drill",
-            "chapter_test",
-            "diagnostic",
-        }
-        wrong_mode = mode == "review" and persisted in study_only
+    persisted = str(progress.control_state or "")
+    reviewing_module = module_review_objective(progress)
+    if (
+        mode == "study"
+        and persisted not in _OWED_STATES
+        and not summary_ack
+        and _module_complete(progress)
+        and not reviewing_module
+    ):
+        # The chapter test has been passed, or this module never had one.
+        return _summary_state(mode, blockers, summary)
+    if persisted in _OWED_STATES:
+        wrong_mode = mode == "review" and persisted == "micro_drill"
         if (
             mode == "review"
             and persisted == "assess"
@@ -350,7 +451,6 @@ def build_state(
             # review turn must go back through review_due instead of demanding
             # an assessment tool that has nothing to assess.
             wrong_mode = True
-        stale_quiz = persisted == "study_quiz" and progress.pending_question is None
         queue_rows = list(getattr(progress, "micro_drill_queue", []) or [])
         stale_micro = persisted == "micro_drill" and not has_uncovered_micro
         stale_reteach = (
@@ -372,25 +472,14 @@ def build_state(
                 getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
             )
             stale_restate = bool(owed) and not _needs_explanation(progress, owed)
-        if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not stale_restate and not (
-            persisted == "module_summary" and mode != "study"
-        ):
-            objective_id = ""
-            if persisted in {"study_restate", "wrong_reteach", "micro_drill", "assess"}:
-                objective_id = str(
-                    getattr(progress, "focus_objective_id", "") or ""
-                )
+        if not (wrong_mode or stale_micro or stale_reteach or stale_restate):
             return ControlState(
                 persisted,
                 mode,
-                objective_id,
+                focus_id,
                 STATE_ACTIONS[persisted][0],
                 STATE_ACTIONS[persisted],
-                objective_name=_objective_name(
-                    progress,
-                    objective_id
-                    or str(getattr(progress, "focus_objective_id", "") or ""),
-                ),
+                objective_name=_objective_name(progress, focus_id),
             )
 
     if mode == "review":
@@ -416,24 +505,16 @@ def build_state(
     if (
         mode == "study"
         and _module_complete(progress)
-        and bool(getattr(progress, "chapter_test_passed", True))
         and not summary_ack
+        and not reviewing_module
     ):
-        return ControlState(
-            "module_summary",
-            mode,
-            "",
-            "ack_summary",
-            STATE_ACTIONS["module_summary"],
-            tuple(blockers),
-            summary,
-            objective_name=str(summary.get("module_name") or ""),
-        )
+        return _summary_state(mode, blockers, summary)
 
-    next_step = learning_policy.next_objective(progress)
-    kp_id = str(getattr(next_step, "knowledge_point_id", "") or "")
+    kp_id = reviewing_module or str(
+        getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
+    )
     kp_type = _objective_type(progress, kp_id)
-    if mode == "study" and kp_type in {"concept", "design"}:
+    if mode == "study" and kp_type in {"concept", "design"} and not reviewing_module:
         state_id, action = "study_explain", "explain"
     else:
         state_id, action = "study_quiz", "quiz"
@@ -446,6 +527,54 @@ def build_state(
         tuple(blockers),
         summary,
         objective_name=_objective_name(progress, kp_id),
+    )
+
+
+def next_step(
+    progress: LearningProgress,
+    *,
+    mode: str = "study",
+    now: float | None = None,
+    pending_session_id: str = "",
+    include_reviews: bool = True,
+) -> learning_policy.NextStep:
+    """What comes next on the path, chapter tests and module reviews included.
+
+    ``policy.next_objective`` knows objectives only. Once a module is mastered
+    it already names the first objective of the next one, while the control
+    plane still holds the learner at this module. Every surface that says what
+    is next, and the check that a question targets it, reads this instead.
+    """
+    if progress.pending_question is None and mode == "study":
+        control = build_state(progress, mode=mode)
+        testing = control.state_id == "chapter_test"
+        kp, module_id, module_name = learning_policy.find_knowledge_point(
+            progress, control.objective_id if testing else module_review_objective(progress)
+        )
+        if kp is not None:
+            return learning_policy.NextStep(
+                action="chapter_test" if testing else "review",
+                module_id=module_id,
+                module_name=module_name,
+                knowledge_point_id=kp.id,
+                knowledge_point_name=kp.name,
+                knowledge_point_type=kp.type.value,
+                status=learning_policy.objective_status(progress, kp),
+                gate=learning_policy.gate_kind(kp),
+                mastery=learning_policy.display_mastery(progress, kp),
+                threshold=learning_policy.gate_threshold(kp.type),
+                reason=(
+                    "Every objective of this module is mastered; one question on it "
+                    "closes the module."
+                    if testing
+                    else "The learner asked to go over this finished module again."
+                ),
+            )
+    return learning_policy.next_objective(
+        progress,
+        now=now,
+        pending_session_id=pending_session_id,
+        include_reviews=include_reviews,
     )
 
 

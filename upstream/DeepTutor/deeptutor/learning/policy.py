@@ -199,6 +199,8 @@ class NextStep:
     * ``teach`` — teach an untouched objective before assessing it, by request.
     * ``practice`` — a quantitative objective below its gate.
     * ``assess`` — a qualitative objective awaiting a Feynman-style check.
+    * ``chapter_test`` — one question that closes a finished module (set by
+      ``control_plane.next_step``).
     * ``complete`` — every objective mastered, nothing due.
     """
 

@@ -1,0 +1,86 @@
+"""Tell the tutor what to do next, in terms of tools it has this turn.
+
+The status, the grade result and the briefing after a card answer all end on
+"and now do this". They used to word it separately, and named tools the state
+does not offer. The one wording here follows the control plane's own action.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from deeptutor.capabilities.mastery.mode import MODE_BUTTONS
+from deeptutor.learning.control_plane import ROUTE_COMPLETE
+
+_POSE = "pose it with mastery_quiz, last, because that call ends the turn."
+
+_ROUTE_COMPLETE = (
+    "This was the last module: every objective on this path is mastered, and its summary "
+    "is shown above the conversation. Say so and what the learner can do now. There is no "
+    "next module, so do not promise one and pose no question this turn. "
+    f"{MODE_BUTTONS} let them review, or extend the outline."
+)
+
+_OUTLINE = (
+    "Show the learner the outline and ask what they would change. Once they agree, "
+    "the lessons begin as soon as they write that they want to start, or press Study "
+    f"({MODE_BUTTONS}); tell them so."
+)
+
+_ACTIONS = {
+    "explain": (
+        "Teach{target}, then call mastery_explain so the learner explains it in "
+        "their own words on a card. That call ends the turn."
+    ),
+    "restate": (
+        "Call mastery_explain with kind='restate' so the learner puts{target} into "
+        "their own words. Correct choice answers cannot open this gate."
+    ),
+    "reteach": (
+        "Teach the gap in{target} with mastery_reteach. That card is the lesson, so "
+        "do not write it out in prose as well."
+    ),
+    "micro_drill": (
+        "If the learner just answered a drill, record it with "
+        "mastery_micro_drill_result. Otherwise pose the next one with mastery_micro_drill."
+    ),
+    "assess": (
+        "If the learner's message explains{target}, judge it with mastery_assess. If "
+        "they ask for more teaching, teach and call mastery_explain again."
+    ),
+    "ack_summary": (
+        "This module is finished and its summary is shown above the conversation. Say "
+        "briefly what the learner can do now. The next module opens when they press the "
+        "button on the summary or simply write that they want to continue; tell them so. "
+        "Pose no question this turn."
+    ),
+    "ack_review": (
+        "Nothing needs reviewing now. Say so, and that "
+        f"{MODE_BUTTONS} lead back to studying."
+    ),
+}
+
+
+def next_action(control: Any, *, objective_id: str = "", objective_name: str = "") -> str:
+    """What the control state asks of the tutor now, or ``""`` when nothing."""
+    action = str(getattr(control, "pending_action", "") or "")
+    kp_id = str(getattr(control, "objective_id", "") or "") or objective_id
+    name = str(getattr(control, "objective_name", "") or "") if kp_id else ""
+    if kp_id == objective_id and objective_name:
+        name = objective_name
+    target = f" 「{name}」 (knowledge_point_id={kp_id})" if name and kp_id else " this objective"
+    if getattr(control, "state_id", "") == "outline":
+        return _OUTLINE
+    if action == "ack_summary" and ROUTE_COMPLETE in (getattr(control, "blockers", ()) or ()):
+        return _ROUTE_COMPLETE
+    if action != "quiz":
+        return _ACTIONS.get(action, "").format(target=target)
+    if getattr(control, "state_id", "") == "chapter_test":
+        return (
+            "Every objective of this module is mastered. One question on"
+            f"{target} closes it: {_POSE}"
+        )
+    return f"The next question is on{target}: {_POSE}"
+
+
+__all__ = ["next_action"]

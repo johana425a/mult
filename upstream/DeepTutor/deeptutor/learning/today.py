@@ -25,6 +25,8 @@ _MISTAKE_RESULTS = ("incorrect", "partial")
 
 def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
     from deeptutor.learning import policy
+    from deeptutor.learning.control_plane import next_step
+from deeptutor.learning.control_plane import next_step
 
     deferred = set(progress.deferred_objectives)
     name = policy.path_display_name(progress)
@@ -50,7 +52,7 @@ def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
                 "question_ids": [],
             }
         )
-    step = policy.next_objective(progress, now=now, include_reviews=False)
+    step = next_step(progress, now=now, include_reviews=False)
     learn = None
     if step.action != "complete" and step.knowledge_point_id:
         points = [kp for module in progress.modules for kp in module.knowledge_points]

@@ -38,7 +38,9 @@ from deeptutor.capabilities.mastery.choices import (
     resolve_choice_submission,
     strip_echoed_options,
 )
+from deeptutor.capabilities.mastery.guidance import next_action
 from deeptutor.capabilities.mastery.mode import (
+    MODE_BUTTONS,
     MODES,
     REVIEW,
     admission_error,
@@ -77,6 +79,7 @@ from deeptutor.learning.control_plane import (
     apply_quiz_result as apply_control_quiz_result,
     apply_transition as apply_control_transition,
     build_state as build_control_state,
+    next_step,
     pin_explanation,
 )
 from deeptutor.learning.policy import (
@@ -88,7 +91,6 @@ from deeptutor.learning.policy import (
     is_mastered,
     learning_stage,
     map_summary,
-    next_objective,
     path_display_name,
     visual_achievements,
 )
@@ -780,19 +782,15 @@ def _default_fallback_objective(kwargs: dict[str, Any]) -> str:
     progress = _load_path(_new_service(), path_id)
     if progress is None:
         return ""
-    focus = str(getattr(progress, "focus_objective_id", "") or "").strip()
-    if focus:
-        return focus
+    mode = normalize_mode(kwargs.get("_mastery_session_mode"))
     try:
-        control = build_control_state(
-            progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
-        )
+        control = build_control_state(progress, mode=mode)
         if control.objective_id:
             return str(control.objective_id)
     except Exception:
         logger.debug("fallback objective: control state unavailable", exc_info=True)
-    candidate = next_objective(progress)
-    return str(getattr(candidate, "knowledge_point_id", "") or getattr(candidate, "id", "") or "")
+    focus = str(getattr(progress, "focus_objective_id", "") or "").strip()
+    return focus or next_step(progress, mode=mode).knowledge_point_id
 
 
 def _fallback_quiz_candidates(kwargs: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -1303,40 +1301,6 @@ def _unreadable_choice_result(answer: str, options: dict[str, str]) -> ToolResul
     )
 
 
-def _remediation_gate_file(workspace_root: str, path_id: str, kp_id: str) -> Path | None:
-    root = str(workspace_root or "").strip()
-    if not root or not path_id or not kp_id:
-        return None
-    digest = hashlib.sha256(f"{path_id}|{kp_id}".encode("utf-8")).hexdigest()[:20]
-    return Path(root) / ".deeptutor" / "mastery-gate" / f"{digest}.json"
-
-
-def _mark_remediation_required(workspace_root: str, path_id: str, kp_id: str) -> None:
-    target = _remediation_gate_file(workspace_root, path_id, kp_id)
-    if target is None:
-        return
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps({"path_id": path_id, "knowledge_point_id": kp_id}), "utf-8")
-    except OSError:
-        logging.warning("mastery remediation gate could not be written", exc_info=True)
-
-
-def _clear_remediation_required(workspace_root: str, path_id: str, kp_id: str) -> None:
-    target = _remediation_gate_file(workspace_root, path_id, kp_id)
-    if target is None:
-        return
-    try:
-        target.unlink(missing_ok=True)
-    except OSError:
-        logging.warning("mastery remediation gate could not be cleared", exc_info=True)
-
-
-def _remediation_required(workspace_root: str, path_id: str, kp_id: str) -> bool:
-    target = _remediation_gate_file(workspace_root, path_id, kp_id)
-    return bool(target and target.is_file())
-
-
 MASTERY_CARD_TOOL_NAMES = CARD_TOOL_NAMES
 
 
@@ -1429,6 +1393,70 @@ async def _semantic_review(
         except Exception:
             pass
         return ""
+
+
+def _answer_misses_the_excerpts(
+    kwargs: dict[str, Any],
+    progress: LearningProgress | None,
+    kp_id: str,
+    options: list[dict[str, str]],
+    expected: str,
+) -> bool:
+    """Whether to send a choice question back once for ignoring the textbook.
+
+    Once per turn and never for the server's own card: comparing words cannot
+    tell a wrong key from a correct one the excerpts phrase differently, so it
+    may ask for a second look but must not leave the learner without a card. A
+    procedure's answer is worked out, not quoted, and is not compared at all.
+    """
+    excerpts = str(kwargs.get("_mastery_lesson_excerpts") or "")
+    state = kwargs.get("_mastery_loop_state")
+    if (
+        not excerpts
+        or kwargs.get("_mastery_fallback")
+        or not isinstance(state, dict)
+        or state.get("excerpt_check_used")
+    ):
+        return False
+    kp = find_knowledge_point(progress, kp_id)[0] if progress is not None else None
+    if kp is not None and kp.type == KnowledgeType.PROCEDURE:
+        return False
+    from deeptutor.learning.lesson_brief import answer_is_worded, answer_supported_by_brief
+
+    body = next((str(o.get("body") or "") for o in options if o.get("label") == expected), "")
+    if not answer_is_worded(body, excerpts) or answer_supported_by_brief(body, excerpts):
+        return False
+    state["excerpt_check_used"] = True
+    return True
+
+
+def _follow_path(kwargs: dict[str, Any], progress: LearningProgress) -> tuple[Any, str]:
+    """Point the rest of the turn at the step *progress* is on now.
+
+    For every tool that moves the path. Returns the next step and what to tell
+    the tutor to do about it.
+    """
+    refresh = kwargs.get("_refresh_turn_policy")
+    if callable(refresh):
+        control = refresh(progress)
+    else:
+        from deeptutor.learning.mastery_policy import resolve_mastery_policy
+
+        control = resolve_mastery_policy(progress, mode=_mode_of(kwargs))
+    step = next_step(progress, mode=control.mode)
+    return step, next_action(
+        control,
+        objective_id=step.knowledge_point_id,
+        objective_name=step.knowledge_point_name,
+    )
+
+
+def _not_this_step(what: str, control: Any) -> ToolResult:
+    """Refuse a card the current step does not ask for, naming the one it does."""
+    return ToolResult(
+        content=f"{what} is not the current step ({control.state_id}). {next_action(control)}",
+        success=False,
+    )
 
 
 def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
@@ -1767,13 +1795,19 @@ def _wrong_mode_result(tool_name: str, kwargs: dict[str, Any]) -> ToolResult | N
 def _no_built_path_result(tool: str) -> ToolResult:
     return ToolResult(
         content=(
-            f"This conversation is not on a built mastery path yet, so {tool} has "
-            "nothing to act on. Call mastery_paths to see the learner's existing "
-            "paths (mastery_switch to continue one), or mastery_build to design "
-            "one here."
+            f"This goal has no outline yet, so {tool} has nothing to act on. Design "
+            "the outline with the learner and create it with mastery_build. To "
+            f"continue a different goal, {OPEN_OTHER_GOAL}."
         ),
         success=False,
     )
+
+
+#: How the learner reaches another goal. No tool moves a running conversation
+#: onto one: its materials and its history belong to the goal it was opened for.
+OPEN_OTHER_GOAL = (
+    "the learner opens it from the Learning topics page (精通目标 in the Chinese interface)"
+)
 
 
 async def _unbuilt_status_message(
@@ -1827,16 +1861,14 @@ async def _unbuilt_status_message(
     if len(elsewhere) == 1:
         return (
             "This conversation is not on a built path, but the learner has one "
-            "built elsewhere. Call mastery_paths for its id and mastery_switch "
-            "to continue it — only call mastery_build if they want a new path "
-            "here."
+            f"built elsewhere. mastery_paths names it. To continue it, {OPEN_OTHER_GOAL}. "
+            "Only call mastery_build if they want a new path here."
         )
     return (
         f"This conversation is not on a built path, but the learner already has "
-        f"{len(elsewhere)} built elsewhere. Call mastery_paths, then ask the "
-        "learner which one they mean and mastery_switch to the one they name — "
-        "do not pick for them. Only call mastery_build if they want a new path "
-        "here."
+        f"{len(elsewhere)} built elsewhere. mastery_paths names them. Ask which one "
+        f"they mean — do not pick for them. To continue one, {OPEN_OTHER_GOAL}. Only "
+        "call mastery_build if they want a new path here."
     )
 
 
@@ -1903,7 +1935,7 @@ class MasteryStatusTool(BaseTool):
         from deeptutor.learning.token_ab import cohort_for, record_status
 
         cohort = cohort_for(str(kwargs.get("_session_id") or path_id))
-        next_item = next_objective(progress)
+        next_item = next_step(progress, mode=_mode_of(kwargs))
         next_kp_id = str(getattr(next_item, "knowledge_point_id", "") or "")
         if next_kp_id:
             loop_state = kwargs.get("_mastery_loop_state")
@@ -1938,6 +1970,11 @@ class MasteryStatusTool(BaseTool):
             "control": control.to_dict(),
             "mode": normalize_mode(kwargs.get("_mastery_session_mode")),
             "next": next_item.to_dict(),
+            "do_next": next_action(
+                control,
+                objective_id=next_kp_id,
+                objective_name=next_item.knowledge_point_name,
+            ),
             "map": _compact_status_map(
                 map_payload, next_item.knowledge_point_id
             ),
@@ -1986,12 +2023,9 @@ class MasteryStatusTool(BaseTool):
                     "anywhere in this conversation — on the card or in an ordinary "
                     "message — call mastery_grade with their answer and this "
                     "question_id. If they asked you something instead, answer that "
-                    "first and leave the question open; re-posing it over their "
-                    "question is how the same card came back four times while it "
-                    "went unanswered. Call mastery_quiz to put it back in front of "
-                    "them once they are ready — the engine holds the original and "
-                    "re-poses it verbatim, so what you pass is ignored, and that "
-                    "call ends the turn."
+                    "first and leave the question open: it stays on their card. "
+                    "Call mastery_quiz only when they want a different question; that "
+                    "drops this one ungraded and poses the one you pass."
                 )
             payload["pending_interaction"] = pending_interaction
         result = _json_result(payload, meta_key="mastery_status")
@@ -2251,11 +2285,6 @@ class MasteryQuizTool(BaseTool):
         ) if progress is not None else None
         if gate_error:
             return ToolResult(content=gate_error, success=False)
-        if _remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id):
-            return ToolResult(
-                content="This objective has an untaught wrong attempt; deliver mastery_reteach before posing another question.",
-                success=False,
-            )
         question = str(kwargs.get("question") or "").strip()
         expected = str(kwargs.get("expected_answer") or "").strip()
         if not kp_id or not question or not expected:
@@ -2319,26 +2348,15 @@ class MasteryQuizTool(BaseTool):
                     field="question" if not issue.code.startswith("choice") else "options",
                     recorded=True,
                 )
-            brief_text = str(kwargs.get("_mastery_lesson_brief") or "")
-            if brief_text:
-                from deeptutor.learning.lesson_brief import answer_supported_by_brief
-
-                body = next(
-                    (
-                        str(option.get("body") or "")
-                        for option in options
-                        if option.get("label") == expected
-                    ),
-                    "",
+            if _answer_misses_the_excerpts(kwargs, progress, kp_id, options, expected):
+                return await _quiz_contract_rejection(
+                    kwargs,
+                    "Nothing in the keyed answer appears in this turn's textbook "
+                    "excerpts. If the excerpts cover this objective, pose a question "
+                    "whose correct option comes from them. If they do not, call "
+                    "mastery_quiz again and say in 'explanation' that the answer is "
+                    "not from the textbook.",
                 )
-                if body and not answer_supported_by_brief(body, brief_text):
-                    return await _quiz_contract_rejection(
-                        kwargs,
-                        "The keyed answer is not supported by this turn's "
-                        "lesson brief. Pose a question whose correct option "
-                        "is grounded in the provided textbook excerpts, or "
-                        "redo the explanation first.",
-                    )
             record_validation(
                 str(kwargs.get("_workspace_root") or ""),
                 question_type="choice",
@@ -2425,14 +2443,7 @@ class MasteryQuizTool(BaseTool):
             mode=normalize_mode(kwargs.get("_mastery_session_mode")),
         )
         if control.pending_action != "quiz":
-            return ToolResult(
-                content=(
-                    f"Quiz is not the current action. Current state: "
-                    f"{control.state_id}. Do this instead: "
-                    f"{control.pending_action}."
-                ),
-                success=False,
-            )
+            return _not_this_step("A question card", control)
         open_interaction = service.store.get_active_interaction(path_id)
         if _holds_ungraded_answer(open_interaction):
             return ToolResult(
@@ -2638,11 +2649,8 @@ class MasteryQuizTool(BaseTool):
                 f"question on 「{card_objective_name}」, and this call re-presented "
                 "that same one. Its parameters were ignored. Do not claim the "
                 "learner is starting a different objective or lesson. Tell them "
-                "the open question is still waiting; they can answer it, or use "
-                "mastery_skip_question if they want to move on. The turn ends "
-                "here — their answer arrives as the next message. Posing a "
-                "question ends the turn, so do not call any further tools after "
-                "mastery_quiz in the same round; nothing you plan after it will run."
+                "the open question is still waiting on their card, then end the "
+                "turn — their answer arrives as the next message."
             )
         if echoed_options:
             # Said plainly so the next question is written correctly, rather
@@ -2697,7 +2705,7 @@ def _learning_next(progress: LearningProgress) -> Any:
     probe = progress.model_copy(deep=True)
     probe.pending_question = None
     probe.review_queue = []
-    return next_objective(probe)
+    return next_step(probe)
 
 
 def _next_gate_error(progress: LearningProgress, kp_id: str, mode: str = "") -> str | None:
@@ -2777,13 +2785,7 @@ class MasteryMicroDrillTool(BaseTool):
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
         if control.pending_action != "micro_drill":
-            return ToolResult(
-                content=(
-                    f"Micro drill is not the current action. Current state: "
-                    f"{control.state_id}. Do this instead: {control.pending_action}."
-                ),
-                success=False,
-            )
+            return _not_this_step("A micro drill", control)
         queue = list(getattr(progress, "micro_drill_queue", []) or [])
         point_id = str(kwargs.get("point_id") or "").strip()
         item = next(
@@ -2921,6 +2923,14 @@ class MasteryMicroDrillResultTool(BaseTool):
         item = next((row for row in (progress.micro_drill_queue or []) if row.get("point_id") == point_id), None)
         if item is None:
             return ToolResult(content="Unknown micro-drill point.", success=False)
+        if not str(item.get("question") or "") or not str(item.get("expected_answer") or ""):
+            return ToolResult(
+                content=(
+                    "No drill has been posed for this point yet, so there is no answer to "
+                    "record. Pose it with mastery_micro_drill."
+                ),
+                success=False,
+            )
         correct = answer == str(item.get("expected_answer") or "").upper()
 
         def store(tx):
@@ -2933,17 +2943,15 @@ class MasteryMicroDrillResultTool(BaseTool):
                 apply_control_transition(tx.progress, "micro_complete")
             tx.touch()
 
-        await asyncio.to_thread(service.store.mutate, path_id, store)
+        progress, _ = await asyncio.to_thread(service.store.mutate, path_id, store)
         remaining = sum(1 for row in (progress.micro_drill_queue or []) if not row.get("covered"))
-        remaining_after = max(0, remaining - 1)
-        if remains := max(0, remaining - 1):
-            summary = f" Remaining: {remains}"
-        else:
-            summary = " All queued points are covered."
+        summary = f" Remaining: {remaining}." if remaining else " All queued points are covered."
         detail = "" if correct else f" Correct: {item.get('expected_answer')}. Point: {item.get('point')}."
-        end_turn = kwargs.get("_end_turn_on_card")
-        if callable(end_turn):
-            end_turn()
+        # The card API shows this text to the learner as it is; only a tutor
+        # in the middle of a turn needs to hear what comes next.
+        _, do_next = _follow_path(kwargs, progress)
+        if callable(kwargs.get("_refresh_turn_policy")):
+            detail += f" Say briefly what the answer shows. {do_next}"
         return ToolResult(
             content=("Correct." if correct else "Not yet correct.") + summary + detail,
             metadata={"mastery_micro_drill": {"point_id": point_id, "correct": correct, "correct_answer": item.get("expected_answer"), "point": item.get("point")}},
@@ -2988,14 +2996,7 @@ class MasteryPracticeTool(BaseTool):
                 progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
             )
             if "practice" not in control.allowed_actions:
-                return ToolResult(
-                    content=(
-                        f"Practice is not the current action. Current state: "
-                        f"{control.state_id}. Do this instead: "
-                        f"{control.pending_action}."
-                    ),
-                    success=False,
-                )
+                return _not_this_step("A practice card", control)
             def mark_variant(tx):
                 tx.progress.control_state = "variant_practice"
                 tx.progress.control_revision += 1
@@ -3009,7 +3010,7 @@ class MasteryPracticeTool(BaseTool):
         if path_id and not kp_id:
             progress = _load_path(_new_service(), path_id)
             if progress is not None:
-                kp_id = str(getattr(next_objective(progress), "id", "") or "")
+                kp_id = next_step(progress).knowledge_point_id
         return ToolResult(
             content="练习卡已显示；这是练习，不计入掌握度。",
             metadata={
@@ -3114,35 +3115,6 @@ class MasteryExplainTool(BaseTool):
         if next_refusal is not None:
             return next_refusal
         loop_state = kwargs.get("_mastery_loop_state")
-        card_grade = kwargs.get("_mastery_card_grade")
-        mastered_now = bool(
-            (isinstance(loop_state, dict) and loop_state.get("grade_mastered"))
-            or (isinstance(card_grade, dict) and card_grade.get("mastered"))
-        )
-        wants_restate = str(kwargs.get("kind") or "").strip().lower() == "restate"
-        if mastered_now and not wants_restate:
-            if isinstance(loop_state, dict):
-                loop_state["review_handoff_explained"] = True
-                loop_state["review_handoff_pending"] = False
-            session_id = _resolve_session_id(kwargs)
-            if session_id:
-                try:
-                    from deeptutor.capabilities.mastery.binding import (
-                        remember_review_handoff,
-                    )
-
-                    await remember_review_handoff(session_id, False)
-                except Exception:
-                    pass
-            return ToolResult(
-                content=(
-                    "This objective is already mastered. Do not pose an "
-                    "explanation card now: call mastery_status, then immediately "
-                    "pose the next objective's question with mastery_quiz."
-                ),
-                success=False,
-            )
-        loop_state = kwargs.get("_mastery_loop_state")
         posted = (
             loop_state.get("mastery_explain_payload")
             if isinstance(loop_state, dict)
@@ -3165,17 +3137,11 @@ class MasteryExplainTool(BaseTool):
             # of failing the card and falling back to free prose.
             inferred = _load_path(_new_service(), path_id)
             if inferred is not None:
-                candidate = next_objective(inferred)
-                kp_id = str(getattr(candidate, "id", "") or "").strip()
+                kp_id = next_step(inferred).knowledge_point_id
         if not kp_id:
             # A card without an objective id is still a usable explanation
             # card; dropping it would fall back to a long assistant reply with            # no question at all. Keep the card and leave the id empty.
             logger.info("mastery_explain without knowledge_point_id; showing card unattributed")
-        if _remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id):
-            return ToolResult(
-                content="This objective has an untaught wrong attempt; deliver mastery_reteach before posing another question.",
-                success=False,
-            )
         prompt, prompt_error = _normalize_explain_prompt(kwargs.get("prompt"))
         if prompt_error:
             return ToolResult(content=prompt_error, success=False)
@@ -3248,6 +3214,10 @@ class MasteryExplainTool(BaseTool):
         control = kwargs.get("_mastery_policy") or build_control_state(
             progress, mode=normalize_mode(kwargs.get("_mastery_session_mode"))
         )
+        if not {"explain", "restate", "assess"}.intersection(control.allowed_actions):
+            return _not_this_step("An explanation card", control)
+        if control.objective_id and kp_id and kp_id != control.objective_id:
+            return _not_this_step(f"An explanation of {kp_id!r}", control)
         requested_kind = str(kwargs.get("kind") or "explain").strip().lower()
         if control.state_id == "study_restate" and requested_kind != "restate":
             return ToolResult(
@@ -3407,14 +3377,7 @@ class MasteryReteachTool(BaseTool):
                     mode=normalize_mode(kwargs.get("_mastery_session_mode")),
                 )
                 if control.pending_action != "reteach":
-                    return ToolResult(
-                        content=(
-                            f"Reteach is not the current action. Current state: "
-                            f"{control.state_id}. Do this instead: "
-                            f"{control.pending_action}."
-                        ),
-                        success=False,
-                    )
+                    return _not_this_step("A correction card", control)
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         source_footer = ""
         if workspace_root:
@@ -3440,7 +3403,6 @@ class MasteryReteachTool(BaseTool):
             payload["source_footer"] = source_footer
         path_id = _resolve_path_id(kwargs)
         if path_id:
-            _clear_remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id)
             service = _new_service()
 
             def mark_reteach(tx):
@@ -3621,7 +3583,10 @@ class MasteryGradeTool(BaseTool):
         is_correct = bool(interaction.result.get("is_correct"))
 
         def apply_grade_control(tx):
-            if not is_correct:
+            # The diagnostic asks about what has not been taught yet. A miss
+            # there means "teach this", not "drill it before the lesson".
+            diagnosing = tx.progress.diagnostic_state == "running"
+            if not is_correct and not diagnosing:
                 question = interaction.question
                 uncovered = [
                     row
@@ -3655,8 +3620,9 @@ class MasteryGradeTool(BaseTool):
             tx.touch()
 
         try:
-            # A replayed grade already moved the control state once.
-            if not replayed:
+            # A replayed grade already moved the control state once, and an
+            # ungraded answer is no evidence that a correction is owed.
+            if not replayed and interaction.result.get("result") != "ungraded":
                 await asyncio.to_thread(
                     service.store.mutate,
                     path_id,
@@ -3734,27 +3700,21 @@ class MasteryGradeTool(BaseTool):
         # question can clear. That loop is invisible from the chat, where the
         # tutor narrates progress it never actually recorded, and visible on
         # the outline rail, which correctly never moves.
+        # The verdict has moved the path on. The rest of the turn works from
+        # where it stands now, not from the question that was open when it began.
+        step, do_next = _follow_path(kwargs, _load_path(service, path_id) or progress)
         if mastered:
-            next_move = (
-                "going: this objective is mastered. Call mastery_status for "
-                "mastery_status.next, then immediately pose its question with "
-                "mastery_quiz. Do not stop at an explanation and do not end with "
-                "an offer to quiz later."
-            )
+            next_move = f"going: this objective is mastered. {do_next}"
         elif gate == "qualitative":
             next_move = (
                 "going on the same objective — but this one is gated "
                 "qualitatively, so more questions cannot clear it however many "
-                "the learner gets right. Teach the gap this attempt exposed, "
-                "then ask them to explain the idea in their own words and "
-                "record your judgement with mastery_assess. That call is the "
-                "only thing that opens this gate."
+                "the learner gets right. Only their own explanation, judged with "
+                f"mastery_assess once they have given it, opens this gate. {do_next}"
             )
         else:
             next_move = (
-                "going on the same objective — teach the gap this attempt "
-                "exposed, and when you pose the next question with "
-                "mastery_quiz put that call last, since it ends the turn. "
+                f"going on the same objective. {do_next} "
                 f"The gate needs {still_needed} more correct in a row, each on a "
                 "question that differs from the ones already answered."
             )
@@ -3780,7 +3740,7 @@ class MasteryGradeTool(BaseTool):
             "mastered": mastered,
             "counted": counted,
             "correct_still_needed": still_needed if gate == "quantitative" else None,
-            "next": next_objective(progress).to_dict(),
+            "next": step.to_dict(),
             # The answer key, released to the learner's card now that the gate
             # has ruled — see ``build_grade_result``.
             "result": build_grade_result(
@@ -3816,7 +3776,6 @@ class MasteryGradeTool(BaseTool):
         loop_state = kwargs.get("_mastery_loop_state")
         if isinstance(loop_state, dict):
             loop_state["grade_mastered"] = bool(mastered)
-            loop_state["grade_correct"] = bool(is_correct)
         return _json_result(payload, meta_key="mastery_grade")
 
 
@@ -4021,7 +3980,6 @@ class MasteryAssessTool(BaseTool):
             "passed": passed,
             "mastered": is_mastered(progress, kp),
             "mastery": round(display_mastery(progress, kp), 3),
-            "next": next_objective(progress).to_dict(),
             "feedback": feedback,
             "correct_answer": correct_answer,
             "reasoning_steps": reasoning_steps,
@@ -4040,10 +3998,6 @@ class MasteryAssessTool(BaseTool):
                 "learner it is mastered; teach what is missing, then ask them to explain it again."
             )
         metadata = {"mastery_assess": payload}
-        if not passed and not remediation:
-            _mark_remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id)
-        elif remediation:
-            _clear_remediation_required(str(kwargs.get("_workspace_root") or ""), path_id, kp_id)
         if remediation:
             rubric_rows = []
             for line in points.splitlines():
@@ -4101,7 +4055,7 @@ class MasteryAssessTool(BaseTool):
             tx.touch()
 
         try:
-            await asyncio.to_thread(
+            progress, _ = await asyncio.to_thread(
                 service.store.mutate,
                 path_id,
                 mark_assess,
@@ -4109,7 +4063,9 @@ class MasteryAssessTool(BaseTool):
         except Exception:
             logger.debug("control transition failed after assess", exc_info=True)
         end_turn = kwargs.get("_end_turn_on_card")
-        if callable(end_turn):
+        if remediation and callable(end_turn):
+            # The feedback card is this turn's artefact. A bare verdict has no
+            # card, so ending here would leave the learner with a blank turn.
             end_turn()
         session_id = _resolve_session_id(kwargs)
         if session_id:
@@ -4125,9 +4081,10 @@ class MasteryAssessTool(BaseTool):
             await get_session_store().update_session_preferences(
                 session_id, {"mastery_control_state": ""}
             )
-        loop_state = kwargs.get("_mastery_loop_state")
-        if isinstance(loop_state, dict):
-            loop_state.pop("next_kp_required", None)
+        step, do_next = _follow_path(kwargs, progress)
+        payload["next"] = step.to_dict()
+        if not remediation:
+            payload["do_next"] = f"Tell the learner the verdict and why. {do_next}"
         return ToolResult(content=json.dumps(payload, ensure_ascii=False), metadata=metadata)
 
 
@@ -4177,11 +4134,10 @@ class MasterySkipQuestionTool(BaseTool):
             "skipped": skipped,
             "path_revision": progress.version,
             "question_id": interaction.interaction_id if interaction is not None else "",
-            "next": next_objective(progress).to_dict(),
+            "next": next_step(progress, mode=_mode_of(kwargs)).to_dict(),
             "instruction": (
                 "The question was abandoned without an attempt or mastery credit. "
-                "Continue the objective from mastery_status.next and register a "
-                "different question with mastery_quiz."
+                "Continue from mastery_status.do_next, with a different question."
                 if skipped
                 else "No question was open; follow mastery_status.next."
             ),
@@ -4288,6 +4244,7 @@ class MasteryRepairQuestionTool(BaseTool):
                 correct_answer=details["expected_answer"],
                 section_title=section_title or (kp.name if kp is not None else ""),
             )
+        step, do_next = _follow_path(kwargs, progress)
         payload = {
             "status": "repaired",
             "action": details["action"],
@@ -4297,14 +4254,13 @@ class MasteryRepairQuestionTool(BaseTool):
             "is_correct": details["is_correct"],
             "mastery": round(display_mastery(progress, kp), 3) if kp is not None else 0.0,
             "mastered": is_mastered(progress, kp) if kp is not None else False,
-            "next": next_objective(progress).to_dict(),
+            "next": step.to_dict(),
             "instruction": (
                 "The invalid question no longer counts as learner error. "
-                "Continue from mastery_status.next."
                 if details["action"] == "void"
                 else "The answer key was corrected and the stored reply was re-graded. "
-                "Continue from mastery_status.next."
-            ),
+            )
+            + do_next,
         }
         return _json_result(payload, meta_key="mastery_repair_question")
 
@@ -4319,8 +4275,8 @@ class MasteryDeferObjectiveTool(BaseTool):
                 "Temporarily defer the current (or named) objective and continue "
                 "with the next eligible one. This does not mark the objective "
                 "mastered and does not write a learner override. Use it only when "
-                "the learner explicitly asks to move on for now. Skipping a "
-                "question is still mastery_skip_question."
+                "the learner explicitly asks to move on for now. To drop only a "
+                "question, pose a different one with mastery_quiz instead."
             ),
             parameters=[
                 ToolParameter(
@@ -4361,17 +4317,18 @@ class MasteryDeferObjectiveTool(BaseTool):
         except MasteryInteractionError as exc:
             return ToolResult(content=str(exc), success=False)
         kp, _, _ = find_knowledge_point(progress, details["knowledge_point_id"])
+        step, do_next = _follow_path(kwargs, progress)
         payload = {
             "status": "deferred",
             "knowledge_point_id": details["knowledge_point_id"],
             "path_revision": progress.version,
             "mastered": is_mastered(progress, kp) if kp is not None else False,
             "abandoned_question": details["abandoned_question"],
-            "next": next_objective(progress).to_dict(),
+            "next": step.to_dict(),
             "map": map_summary(progress),
             "instruction": (
-                "The objective is deferred, not mastered. Continue with "
-                "mastery_status.next. Do not treat this as clearing the gate."
+                "The objective is deferred, not mastered: do not treat this as "
+                f"clearing the gate. {do_next}"
             ),
         }
         return _json_result(payload, meta_key="mastery_defer_objective")
@@ -4519,6 +4476,7 @@ class MasteryBuildTool(BaseTool):
         except ObjectiveRelationError as exc:
             return ToolResult(content=str(exc), success=False)
         kp_count = sum(len(m.knowledge_points) for m in new_modules)
+        _, do_next = _follow_path(kwargs, progress)
         return _json_result(
             {
                 "status": "built",
@@ -4530,6 +4488,7 @@ class MasteryBuildTool(BaseTool):
                 "modules_added": len(new_modules),
                 "knowledge_points_added": kp_count,
                 "map": map_summary(progress),
+                "do_next": do_next,
             },
             meta_key="mastery_build",
         )
@@ -4959,6 +4918,7 @@ class MasteryReviseTool(BaseTool):
             )
         except ObjectiveRelationError as exc:
             return ToolResult(content=str(exc), success=False)
+        _, do_next = _follow_path(kwargs, progress)
         return _json_result(
             {
                 "status": "revised",
@@ -4980,6 +4940,7 @@ class MasteryReviseTool(BaseTool):
                 ],
                 "progress_reset": reset_names,
                 "map": map_summary(progress),
+                "do_next": do_next,
             },
             meta_key="mastery_revise",
         )
@@ -4995,8 +4956,7 @@ class MasteryPathsTool(BaseTool):
                 "List every mastery path this learner has — name, how many "
                 "objectives are mastered vs still being learned, reviews due, "
                 "and which one this conversation is currently on. Use it when "
-                "the learner asks what they are studying or what is finished, "
-                "or before mastery_switch, to find the id to switch to."
+                "the learner asks what they are studying or what is finished."
             ),
             parameters=[],
         )
@@ -5016,10 +4976,7 @@ class MasteryPathsTool(BaseTool):
             {
                 "active_path_id": active,
                 "paths": paths,
-                "instruction": (
-                    "Switch with mastery_switch(path_id=...) alone. In DeepSteam a "
-                    "path change ends this turn. Check mastery_status on the next turn."
-                ),
+                "instruction": f"This only lists them. To continue another one, {OPEN_OTHER_GOAL}.",
             },
             meta_key="mastery_paths",
         )

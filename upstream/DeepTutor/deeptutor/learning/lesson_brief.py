@@ -287,6 +287,22 @@ def expand_lesson_brief(
     )
 
 
+_HAN_RE = re.compile(r"[\u3400-\u9fff]")
+_LONG_LATIN_RE = re.compile(r"[^\W\d_]{5,}", re.ASCII)
+
+
+def answer_is_worded(answer: str, excerpts: str) -> bool:
+    """Whether comparing the answer's words with the excerpts can say anything.
+
+    A number with its unit is worked out rather than quoted, and an answer in
+    a language the excerpts are not written in never shares a word with them.
+    """
+    text = str(answer or "")
+    if len(_HAN_RE.findall(text)) >= 2:
+        return bool(_HAN_RE.search(excerpts))
+    return bool(_LONG_LATIN_RE.search(text) and _LONG_LATIN_RE.search(excerpts))
+
+
 def answer_supported_by_brief(answer: str, brief_text: str) -> bool:
     """A choice answer is grounded when a third of its terms are in the brief."""
     terms = [term for term in _terms(answer) if len(term) >= 2]

@@ -29,6 +29,7 @@ from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler, PromptBlock
 from deeptutor.capabilities.mastery.loop import NATIVE_LOOP_FLAG
 from deeptutor.capabilities.mastery.mode import normalize_mode
+from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
 from deeptutor.core.context import UnifiedContext
 
 
@@ -43,7 +44,11 @@ class MasteryPromptAssembler(LoopPromptAssembler):
     """
 
     def foundation_blocks(self, context: UnifiedContext) -> list[PromptBlock]:
-        kind = normalize_mode(context.metadata.get("mastery_session_mode"))
+        policy = context.metadata.get("mastery_policy")
+        # A path without an outline is an outline sitting, whatever was stored.
+        kind = getattr(policy, "mode", "") or normalize_mode(
+            context.metadata.get("mastery_session_mode")
+        )
         return [
             PromptBlock("mastery_tutor", self._t("general")),
             PromptBlock("mastery_session_mode", self._t(f"session.{kind}")),
@@ -87,17 +92,8 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
 
         path_id = str(context.metadata.get("mastery_path_id") or "")
         if path_id:
-            from deeptutor.learning.mastery_policy import resolve_mastery_policy
-            from deeptutor.learning.storage import LearningStore as PolicyStore
-
             context.metadata["mastery_mode"] = True
-            if context.metadata.get("mastery_policy") is None:
-                progress = await asyncio.to_thread(PolicyStore().load, path_id)
-                if progress is not None:
-                    context.metadata["mastery_policy"] = resolve_mastery_policy(
-                        progress,
-                        mode=str(context.metadata.get("mastery_session_mode") or "study"),
-                    )
+            await prepare_turn_policy(context)
         topic = await asyncio.to_thread(LearningStore().get_topic, path_id) if path_id else None
         refs = []
         for source in topic.sources if topic else []:

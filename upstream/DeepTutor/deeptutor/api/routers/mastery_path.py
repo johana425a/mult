@@ -15,7 +15,12 @@ from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
-from deeptutor.learning.control_plane import build_state
+from deeptutor.learning.control_plane import (
+    MODULE_REVIEW,
+    build_state,
+    next_step,
+    weakest_objective,
+)
 from deeptutor.learning.module_summary import build_module_summary
 from deeptutor.learning import prompts as learning_prompts
 from deeptutor.learning.models import (
@@ -415,7 +420,7 @@ def _next_step_from_interaction(
     progress: LearningProgress,
     interaction: MasteryInteraction | None,
 ) -> dict:
-    return learning_policy.next_objective(
+    return next_step(
         progress,
         pending_session_id=interaction.session_id if interaction is not None else "",
     ).to_dict()
@@ -437,8 +442,9 @@ def _topic_payload_from_snapshot(
         "metadata": topic.metadata.model_dump(mode="json"),
         "sources": [source.model_dump(mode="json") for source in topic.sources],
         "path_revision": progress.version,
-        "next": learning_policy.next_objective(
+        "next": next_step(
             projected,
+            mode=mode,
             now=moment,
             pending_session_id=active_interaction.session_id if active_interaction else "",
         ).to_dict(),
@@ -1114,7 +1120,7 @@ async def get_progress_map(book_id: str):
         "book_id": book_id,
         "name": learning_policy.path_display_name(progress),
         "path_revision": progress.version,
-        "next": learning_policy.next_objective(progress, now=moment).to_dict(),
+        "next": next_step(progress, now=moment).to_dict(),
         "map": learning_policy.map_summary(progress, now=moment),
         "score_projection": progress.score_projection(),
     }
@@ -1381,7 +1387,6 @@ async def clear_focus(book_id: str):
 @router.post("/progress/{book_id}/module-summary/action")
 async def module_summary_action(book_id: str, body: dict):
     """Deterministic close-out actions; never calls a model."""
-    from deeptutor.learning.models import LearningStage
     from deeptutor.services.session import get_session_store
 
     action = str(body.get("action") or "").strip()
@@ -1401,24 +1406,13 @@ async def module_summary_action(book_id: str, body: dict):
     if action == "continue":
         if next_module is None:
             raise HTTPException(status_code=409, detail="Route already complete")
-        def move(tx):
-            tx.progress.current_module_id = next_module.id
-            tx.progress.current_kp_index = 0
-            tx.progress.current_stage = LearningStage.EXPLAIN
-            tx.progress.focus_objective_id = ""
-            tx.progress.chapter_test_passed = False
-            tx.touch()
-        await asyncio.to_thread(store.mutate, book_id, move)
+        await asyncio.to_thread(LearningService(store).open_next_module, book_id, module.id)
     elif action == "review":
-        weak = sorted(
-            module.knowledge_points,
-            key=lambda kp: float(progress.mastery_levels.get(kp.id, 0.0)),
-        )
-        if weak:
-            focus_id = weak[0].id
+        focus_id = weakest_objective(progress, module)
+        if focus_id:
             def focus(tx):
                 tx.progress.focus_objective_id = focus_id
-                tx.progress.focus_reason = "module-close-review"
+                tx.progress.focus_reason = MODULE_REVIEW
                 tx.touch()
             await asyncio.to_thread(store.mutate, book_id, focus)
     if session_id:

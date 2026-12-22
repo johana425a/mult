@@ -397,7 +397,9 @@ async def dispatch_tool_calls(
             "tool_call_id": call["id"],
             "name": call["name"],
             "content": (
-                "Tool call not executed: this is a mastery turn and that tool is "
+                policy.refusal(str(call.get("name") or ""))
+                if policy is not None
+                else "Tool call not executed: this is a mastery turn and that tool is "
                 "not on its surface. Use mastery_status to see the current action."
             ),
         }
