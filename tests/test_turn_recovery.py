@@ -1116,6 +1116,32 @@ class ModelAdapterFailureTests(ProviderBaseTests):
         # The Host shortens the conversation when it reads exactly this phrase.
         self.assertIn("exceeds the context window", self.failures.failure_details(
             _HTTPError("prompt is too long", 400))["message"])
+        self.assertEqual(self.failures.failure_details(
+            _HTTPError("Request exceeds the maximum size", 413))["code"], "model_context_exceeded")
+
+    def test_the_host_learns_the_window_size_that_a_provider_names(self):
+        for text, limit in (
+            ("This model's maximum context length is 131072 tokens. However, you requested 140000 tokens "
+             "(135904 in the messages, 4096 in the completion).", 131072),
+            ("'max_tokens' or 'max_completion_tokens' is too large: 4096. This model's maximum context length "
+             "is 8192 tokens and your request has 5000 input tokens (4096 > 8192 - 5000).", 8192),
+            ("Input length (265330) exceeds model's maximum context length (262144).", 262144),
+            ("prompt is too long: 213462 tokens > 200000 maximum", 200000),
+            ("The input token count (1196265) exceeds the maximum number of tokens allowed (1048575). Too long.", 1048575),
+            ("This model's maximum prompt length is 131072 but the request contains 537812 tokens. Too long.", 131072),
+            ("The input (9000 tokens) is longer than the model's context length (8192 tokens).", 8192),
+            ("the request exceeds the available context size (4096 tokens), too long", 4096),
+            ('{"message":"exceeds the available context window","n_prompt_tokens":20345,"n_ctx":16384}', 16384),
+            ("too long: Range of input length should be [1, 129024]", 129024),
+            ("Prompt contains 40000 tokens, too large for model with 32768 maximum context length", 32768),
+            ("Your input exceeds the context window of this model.", None),
+            ("prompt too long; exceeded max context length by 500 tokens", None),
+        ):
+            with self.subTest(text=text):
+                message = self.failures.failure_details(_HTTPError(text, 400))["message"]
+                self.assertIn("exceeds the context window", message)
+                self.assertEqual(recovery.stated_context_limit(message), limit)
+                self.assertEqual(recovery.classify_failure(text=message, code="PI_AI_ERROR"), recovery.REJECTED)
 
     async def test_a_long_wait_is_not_repeated(self):
         count = 0

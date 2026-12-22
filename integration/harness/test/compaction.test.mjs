@@ -3,11 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHost } from '../host.mjs';
-import { contextBudget, denseTokens, digestMessages, keepFinishedAnswer, quoteMessages, writtenSummary } from '../compaction.mjs';
+import { contextBudget, denseTokens, digestMessages, evenLimit, keepFinishedAnswer, quoteMessages, readableStart, shortenMessages, statedWindow, writtenSummary } from '../compaction.mjs';
 import { requestCredential } from '../credentials.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,7 +20,7 @@ const words = message => typeof message?.content === 'string' ? message.content
   : (message?.content ?? []).map(part => part.text ?? '').join('\n');
 
 /** Every turn gets a model name of its own, as an own-key model does. */
-async function conversation({ window, declared = window, failSummaries = false } = {}) {
+async function conversation({ window, declared = window, failSummaries = false, calls = () => [], answer = ANSWER } = {}) {
   const root = await mkdtemp(join(process.env.DEEPSTEAM_HARNESS_TEST_ROOT, 'compaction-'));
   const profile = join(root, 'profile'), folder = join(root, 'folder');
   await Promise.all([mkdir(profile), mkdir(folder)]);
@@ -31,20 +31,23 @@ async function conversation({ window, declared = window, failSummaries = false }
     const input = JSON.parse(raw);
     const summary = words(input.messages.at(-1)).includes('compaction engine');
     const tokens = Math.ceil(raw.length / 4);
-    const request = { turn, model: input.model, summary, tokens, text: input.messages.map(words).join('\n') };
+    const request = { turn, model: input.model, summary, tokens, text: input.messages.map(words).join('\n'), tools: input.tools };
     requests.push(request);
     if (tokens + (input.max_tokens ?? input.max_completion_tokens) > limits.window || (summary && failSummaries)) {
       request.refused = true;
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: summary && failSummaries ? 'refused'
-        : `This model's maximum context length is ${limits.window} tokens.` } }));
+        : limits.silent ? 'Prompt too long' : `This model's maximum context length is ${limits.window} tokens.` } }));
       return;
     }
     const chunk = (delta, finish, usage) => 'data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk',
       created: 0, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) }) + '\n\n';
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    res.end(chunk({ content: summary ? SUMMARY : ANSWER }, null)
-      + chunk({}, 'stop', { prompt_tokens: tokens, completion_tokens: 2000, total_tokens: tokens + 2000 }) + 'data: [DONE]\n\n');
+    const step = requests.filter(item => item.turn === turn && !item.summary && !item.refused).length;
+    const wanted = summary ? [] : calls(turn, step);
+    res.end(chunk(wanted.length ? { tool_calls: wanted.map(([name, args], index) => ({ index, id: `call-${turn}-${step}-${index}`,
+      type: 'function', function: { name, arguments: JSON.stringify(args) } })) } : { content: summary ? SUMMARY : answer }, null)
+      + chunk({}, wanted.length ? 'tool_calls' : 'stop', { prompt_tokens: tokens, completion_tokens: 2000, total_tokens: tokens + 2000 }) + 'data: [DONE]\n\n');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const host = await createHost({ profile, sessions: join(profile, 'sessions'), permissionMode: 'authorized-task', port: 0, python,
@@ -55,7 +58,7 @@ async function conversation({ window, declared = window, failSummaries = false }
       runWithCredentials: callback => requestCredential.run({ apiKey: 'fixture-no-secret' }, callback) }),
     resolveWorkspaceMetadata: async () => null });
   const { workspace } = await host.workspaces.register({ path: folder, name: 'Fixture' });
-  return { requests, limits, async ask(text) {
+  return { requests, limits, folder, async ask(text) {
     turn += 1;
     const { task } = await host.tasks.create({ owner: 'fixture', source: 'chat', surface: 'chat', task_key: `turn-${turn}`,
       workspace_id: workspace.id, conversation_id: 'fixture', text,
@@ -116,6 +119,86 @@ test('a message that the model cannot read whole ends with that reason and is ne
     assert.equal(state.status, 'failed');
     assert.equal(state.error.code, 'CONTEXT_WINDOW_EXCEEDED');
   } finally { await f.close(); }
+});
+
+/** Numbered lines, so that a test sees which part of a text is missing. */
+const lines = (name, count = 750) => Array.from({ length: count }, (_, i) => `${name} ${String(i).padStart(5, '0')} ${'fact '.repeat(5)}`);
+const unseen = (text, name) => lines(name).filter(line => !text.includes(line)).length;
+const PARTS = ['alpha', 'beta', 'gamma', 'delta'];
+const readAll = f => Promise.all(PARTS.map(name => writeFile(join(f.folder, `${name}.txt`), lines(name).join('\n'))));
+const readPart = (f, name) => ['read', { file_path: join(f.folder, `${name}.txt`) }];
+
+test('a large tool result reaches the model whole, and is shortened only after that', { skip: !python, timeout: 120000 }, async () => {
+  const f = await conversation({ window: 32768, answer: 'All read.', calls: (turn, step) =>
+    turn === 2 && step <= PARTS.length ? [readPart(f, PARTS[step - 1])] : [] });
+  try {
+    await readAll(f); await f.ask(FACT);
+    const { state, sent } = await f.ask('Read all four files.');
+    assert.equal(state.status, 'completed', JSON.stringify(state.error));
+    PARTS.forEach((name, index) => assert.equal(unseen(sent[index + 1].text, name), 0, `the model saw all of ${name}`));
+    const last = sent.at(-1).text;
+    assert.ok(unseen(last, 'alpha') > 0 && last.includes('removed after you had read it'));
+    assert.ok(!last.includes('You have NOT read'));
+    assert.ok(sent.every(item => !item.refused));
+  } finally { await f.close(); }
+});
+
+test('results that cannot fit together say what the model has not read', { skip: !python, timeout: 120000 }, async () => {
+  const f = await conversation({ window: 24576, answer: 'Read.', calls: (turn, step) =>
+    step > 1 ? [] : turn === 1 ? [readPart(f, 'alpha')] : turn === 2 ? [...PARTS.slice(1).map(name => readPart(f, name)), ['glob', { pattern: '*.txt' }]] : [] });
+  try {
+    await readAll(f); await f.ask(FACT);
+    const { state, sent } = await f.ask('Read the other files at once.');
+    assert.equal(state.status, 'completed', JSON.stringify(state.error));
+    const { text, refused } = sent.at(-1);
+    assert.ok(!refused && text.includes(FACT));
+    // The old result went first, the short one stays whole, and the start of each new one is there.
+    assert.ok(unseen(text, 'alpha') > 500 && text.includes('alpha.txt'));
+    for (const name of PARTS.slice(1)) assert.ok(unseen(text, name) > 0 && unseen(text, name) < 700, name);
+    assert.equal(text.split('You have NOT read').length - 1, 3);
+  } finally { await f.close(); }
+});
+
+const sizes = sent => JSON.stringify(sent.map(item => [item.summary ? 'summary' : 'answer', item.tokens, Boolean(item.refused)]));
+for (const [name, declared, silent, refused] of [['declared', 20480, false, 0], ['undeclared', 1000000, false, 1], ['unstated', 1000000, true, 6]]) {
+  test(`a switch to a much smaller model takes few steps, its size being ${name}`, { skip: !python, timeout: 120000 }, async () => {
+    const f = await conversation({ window: 1000000 });
+    try {
+      for (let i = 1; i <= 30; i += 1) await f.ask(i === 1 ? FACT : `Question ${i}: go on.`);
+      Object.assign(f.limits, { window: 20480, declared, silent });
+      const { state, sent } = await f.ask('Question 31: go on.');
+      assert.equal(state.status, 'completed', JSON.stringify(state.error));
+      assert.ok(sent.at(-1).text.includes(FACT) && !sent.at(-1).refused);
+      assert.ok(sent.filter(item => item.summary && !item.refused).length <= 4, sizes(sent));
+      assert.ok(sent.filter(item => item.refused).length <= refused, sizes(sent));
+      if (silent) return;
+      // What the provider said also holds for the next turn.
+      const next = await f.ask('Question 32: go on.');
+      assert.equal(next.state.status, 'completed');
+      assert.ok(next.sent.every(item => !item.refused), sizes(next.sent));
+    } finally { await f.close(); }
+  });
+}
+
+test('space is shared evenly and a cut text says how much is missing', () => {
+  assert.equal(evenLimit([10, 20], 100), Infinity);
+  assert.equal(evenLimit([10, 100, 100], 110), 50);
+  assert.equal(readableStart([{ type: 'text', text: 'short' }], 100), null);
+  const cut = readableStart([{ type: 'text', text: 'ab\u{1F600}'.repeat(100) }, { type: 'image' }], 7);
+  assert.equal(cut[0].text, 'ab\u{1F600}ab');
+  assert.equal(cut[1].type, 'image');
+  assert.match(cut[2].text, /has 400 characters.*first 6 are above\. You have NOT read the other 394/s);
+  const long = shortenMessages([{ role: 'system', content: [{ type: 'text', text: 'x'.repeat(5000) }] },
+    { role: 'user', content: [{ type: 'text', text: 'keep this' }] }, { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(9000) }] }], 0.5);
+  assert.deepEqual(long.map(message => message.content[0].text.length > 4600), [true, false, false]);
+  assert.equal(long[1].content[0].text, 'keep this');
+  const [{ content: [call] }] = shortenMessages([{ role: 'assistant', content: [{ type: 'tool-call', id: 'a', name: 'write', arguments: JSON.stringify({ text: 'z'.repeat(9000) }) }] }], 0.1);
+  assert.ok(call.arguments.length < 1200 && JSON.parse(call.arguments).shortened);
+});
+
+test('a refusal that names the size of the window is understood', () => {
+  assert.equal(statedWindow("This model's maximum context length is 131072 tokens. However, you requested 140000 tokens."), 131072);
+  for (const message of ['Prompt too long', '', undefined]) assert.equal(statedWindow(message), Infinity);
 });
 
 test('budgets leave room for the answer, also in a small window', () => {

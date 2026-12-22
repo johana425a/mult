@@ -954,6 +954,31 @@ def is_oversized_request(text: str) -> bool:
     return "context" in hints and "image" not in hints
 
 
+# The wording differs per provider, and most messages also give the size of the
+# request. The first pattern that matches decides, so the exact ones come first.
+_CONTEXT_LIMITS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"maximum context length(?: of| is)?\s*\(?([\d,]+)",
+        r"\bn_ctx\W{1,5}([\d,]+)",
+        r"(?:maximum prompt length|maximum allowed input length|maximum number of tokens allowed"
+        r"|context (?:length|window|size)|token limit|exceeds the limit)(?: of| is|:)?\s*\(?([\d,]+)",
+        r"input length should be \[\d+,\s*([\d,]+)\]",
+        r"([\d,]+)(?: tokens?)? maximum\b",
+    )
+)
+
+
+def stated_context_limit(text: str) -> int | None:
+    """The window size that a provider names when it refuses an oversized request."""
+    for pattern in _CONTEXT_LIMITS:
+        found = pattern.search(text or "")
+        digits = found.group(1).replace(",", "") if found else ""
+        if digits:
+            return int(digits)
+    return None
+
+
 def request_hints(text: str) -> set[str]:
     words = (text or "").lower()
     hints: set[str] = set()
