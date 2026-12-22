@@ -272,7 +272,7 @@ export default function DiagnosticReporter() {
         type="button"
         data-diagnostic-ignore
         onClick={() => setOpen((value) => !value)}
-        className="fixed bottom-3 right-3 z-50 rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10px] font-medium leading-none text-[var(--muted-foreground)] shadow-md hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+        className="fixed bottom-3 right-3 z-50 [body:has([data-tour=tour-actions])_&]:bottom-20 rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10px] font-medium leading-none text-[var(--muted-foreground)] shadow-md hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
       >
         {t("Report issue")}
       </button>
