@@ -1668,6 +1668,8 @@ const QuestionBody = memo(function QuestionBody({
 }) {
   const { t } = useTranslation();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Without choices there is nothing "else" to pick: the box is the answer.
+  const writing = customSelected || question.options.length === 0;
 
   useEffect(() => {
     if (customSelected) {
@@ -1745,7 +1747,7 @@ const QuestionBody = memo(function QuestionBody({
           a band of its own behind a second rule. */}
       {question.allow_free_text ? (
         <div className={question.options.length > 0 ? "" : "mt-1.5"}>
-          {customSelected ? (
+          {writing ? (
             <div className="flex min-w-0 items-start gap-2.5 px-0 py-1">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--primary)] text-[var(--primary-foreground)]">
                 <Pencil size={13} strokeWidth={2} />
