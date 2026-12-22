@@ -36,10 +36,12 @@ from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.context import UnifiedContext
+from deeptutor.learning.document_pieces import text_pieces
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.llm.types import StreamOutcome
 
+from ..evidence import balanced_slice, excerpt_of
 from ..models import (
     BookInputs,
     BookProposal,
@@ -54,37 +56,12 @@ logger = logging.getLogger(__name__)
 # eight KBs against a dozen queries fired ~100 concurrent provider calls.
 RETRIEVAL_CONCURRENCY = 6
 MAX_RETRIEVAL_CALLS = 48
-
-
-def _balanced_slice(chunks: list[SourceChunk], *, limit: int) -> list[SourceChunk]:
-    """Pick ``limit`` chunks with every source represented.
-
-    Ranking is only meaningful *within* one engine, so we rank inside each
-    source and then take round-robin across them. A global sort by ``score``
-    handed the whole slice to whichever backend happened to emit the largest
-    numbers, which silently dropped notebooks, chat excerpts and any KB on a
-    different scoring scale out of the synthesis input entirely.
-    """
-    if len(chunks) <= limit:
-        return list(chunks)
-
-    by_source: dict[str, list[SourceChunk]] = {}
-    for chunk in chunks:
-        by_source.setdefault(f"{chunk.source}/{chunk.kb_name or ''}", []).append(chunk)
-    for group in by_source.values():
-        group.sort(key=lambda c: -c.score)
-
-    picked: list[SourceChunk] = []
-    groups = list(by_source.values())
-    depth = 0
-    while len(picked) < limit and any(depth < len(g) for g in groups):
-        for group in groups:
-            if depth < len(group):
-                picked.append(group[depth])
-                if len(picked) == limit:
-                    break
-        depth += 1
-    return picked
+#: Kept for the whole life of a book: every chapter looks for its evidence here.
+#: A cap of 96 left 4 of 5 pages of a long file out of reach.
+MAX_CHUNKS = 600
+_PICTURE_ONLY = "[Visual source; interpret the attached image, not an empty OCR result.]"
+#: Tables and formulas of the summary prompt as data, next to their text.
+_MAX_STRUCTURED_CHARS = 40_000
 
 
 # Retrieval queries should follow the *sources*, not the book. Say so explicitly
@@ -175,6 +152,7 @@ class SourceExplorer(BaseAgent):
         )
         self.max_queries = max_queries
         self.skipped_knowledge_bases: list[str] = []
+        self.failed_knowledge_bases: dict[str, Exception] = {}
         self.chunks_per_query = chunks_per_query
 
     # ------------------------------------------------------------------ #
@@ -220,11 +198,17 @@ class SourceExplorer(BaseAgent):
             queries = list(_DEFAULT_QUERIES)
         queries = queries[: self.max_queries]
 
+        self.failed_knowledge_bases = {}
         chunks: list[SourceChunk] = []
         if kb_list:
             chunks.extend(await self._retrieve_kb_chunks(queries, kb_list, stream=stream))
+        searched = bool(chunks)
 
         chunks.extend(self._collect_non_kb_chunks(inputs))
+        if self.failed_knowledge_bases and not searched and not chunks:
+            # Nothing was read at all. Reported as "no relevant content", a
+            # broken index produced a book that looked like it had sources.
+            raise next(iter(self.failed_knowledge_bases.values()))
 
         chunks = self._dedupe_and_clip(chunks)
 
@@ -249,6 +233,8 @@ class SourceExplorer(BaseAgent):
                 "Not swept (no local index — these need their own capability): "
                 + ", ".join(self.skipped_knowledge_bases),
             ]
+        if self.failed_knowledge_bases:
+            notes = [*notes, "Search failed: " + ", ".join(self.failed_knowledge_bases)]
 
         return ExplorationReport(
             book_id=book_id,
@@ -258,6 +244,7 @@ class SourceExplorer(BaseAgent):
             coverage=coverage,
             candidate_concepts=concepts,
             notes=notes,
+            unseen_pictures=visuals.unseen,
         )
 
     # ------------------------------------------------------------------ #
@@ -439,16 +426,17 @@ class SourceExplorer(BaseAgent):
             return pageindex_chunks
 
         try:
-            from deeptutor.tools.rag_tool import rag_search
+            from deeptutor.tools.rag_tool import retrieve_material
         except Exception as exc:  # pragma: no cover - import guard
             logger.warning(f"rag_tool unavailable: {exc}")
             return pageindex_chunks
 
         async def _one_query(kb: str, query: str) -> list[SourceChunk]:
             try:
-                result = await rag_search(query=query, kb_name=kb)
+                result = await retrieve_material(query=query, kb_name=kb)
             except Exception as exc:
-                logger.debug(f"rag_search({kb}, {query!r}) failed: {exc}")
+                logger.warning(f"rag_search({kb}, {query!r}) failed: {exc}")
+                self.failed_knowledge_bases[kb] = exc
                 return []
             if not isinstance(result, dict):
                 return []
@@ -613,7 +601,7 @@ class SourceExplorer(BaseAgent):
                             f"[{metadata.get('path')}; sha256={metadata.get('document_sha256')}; "
                             f"locator={json.dumps(unit.get('locator') or {}, ensure_ascii=False)}; "
                             f"partial={bool(metadata.get('partial'))}; extraction={unit.get('extraction', 'text')}]\n"
-                            + (unit.get("text") or "[Visual source; interpret the attached image, not an empty OCR result.]")
+                            + str(unit.get("text") or _PICTURE_ONLY)
                         ),
                         metadata={
                             "workspace_id": metadata.get("workspace_id"),
@@ -656,49 +644,46 @@ class SourceExplorer(BaseAgent):
                 records = notebook_manager.get_records_by_references(
                     [r.model_dump() for r in inputs.notebook_refs]
                 )
-                for rec in records[:24]:
+                for rec in records:
+                    # The note itself, not its summary: it is the material.
                     text = str(
-                        rec.get("summary")
-                        or rec.get("output")
-                        or rec.get("content")
-                        or rec.get("title")
-                        or ""
+                        rec.get("output") or rec.get("summary") or rec.get("title") or ""
                     ).strip()
-                    if not text:
-                        continue
                     rid = str(rec.get("id") or rec.get("title") or "notebook")
-                    chunks.append(
-                        SourceChunk(
-                            chunk_id=f"nb::{rid}",
-                            source="notebook",
-                            ref=rid[:200],
-                            text=_clip(text, 1200),
-                            metadata={
-                                "notebook_name": rec.get("notebook_name") or "",
-                                "title": rec.get("title") or "",
-                            },
+                    for index, piece in enumerate(text_pieces(text)):
+                        chunks.append(
+                            SourceChunk(
+                                chunk_id=f"nb::{rid}::{index}",
+                                source="notebook",
+                                ref=rid[:200],
+                                text=piece["text"].strip(),
+                                metadata={
+                                    "notebook_name": rec.get("notebook_name") or "",
+                                    "title": rec.get("title") or "",
+                                },
+                            )
                         )
-                    )
         except Exception as exc:
             logger.debug(f"Notebook chunk collection skipped: {exc}")
 
-        # Chat snapshots
-        for msg in (inputs.chat_history or [])[-24:]:
+        # The conversations the book was asked for, whole answers included.
+        for number, msg in enumerate(inputs.chat_history or []):
             text = (msg.content or "").strip()
             if len(text) < 20:
                 continue
-            chunks.append(
-                SourceChunk(
-                    chunk_id=f"chat::{int(msg.created_at) or len(chunks)}",
-                    source="chat",
-                    ref=msg.role or "chat",
-                    text=_clip(text, 1200),
-                    metadata={
-                        "role": msg.role,
-                        "capability": msg.capability or "",
-                    },
+            for index, piece in enumerate(text_pieces(text)):
+                chunks.append(
+                    SourceChunk(
+                        chunk_id=f"chat::{number}::{index}",
+                        source="chat",
+                        ref=msg.role or "chat",
+                        text=piece["text"].strip(),
+                        metadata={
+                            "role": msg.role,
+                            "capability": msg.capability or "",
+                        },
+                    )
                 )
-            )
 
         return chunks
 
@@ -725,13 +710,9 @@ class SourceExplorer(BaseAgent):
         # Source summaries may cap text chunks, but must retain a locator for
         # every selected image that was actually sent to the model.
         visual_chunks = [ch for ch in deduped if ch.source == "workspace_file" and ch.metadata.get("assets")]
-        if len(visual_chunks) > 96:
-            raise ValueError("The selected image location exceeds the summary scope. Select a smaller scope.")
-        kept = {id(ch) for ch in visual_chunks}
-        for ch in deduped:
-            if len(kept) >= 96:
-                break
-            kept.add(id(ch))
+        kept = {id(ch) for ch in visual_chunks[:MAX_CHUNKS]}
+        rest = [ch for ch in deduped if id(ch) not in kept]
+        kept.update(id(ch) for ch in balanced_slice(rest, limit=MAX_CHUNKS - len(kept)))
         return [ch for ch in deduped if id(ch) in kept]
 
     # ------------------------------------------------------------------ #
@@ -749,6 +730,8 @@ class SourceExplorer(BaseAgent):
     ) -> tuple[str, list[str], list[str]]:
         if not chunks:
             return ("", [], [])
+        if visuals is not None and visuals.unseen:
+            chunks[:] = [chunk for chunk in chunks if not _only_a_picture(chunk, visuals)]
 
         from ..blocks._language import language_directive
 
@@ -760,14 +743,10 @@ class SourceExplorer(BaseAgent):
         # per source, not by a global sort. Scores come from different engines
         # (cosine, BM25, a remote service's own scale) and are not comparable,
         # so ranking them together let one KB's numbers crowd out every other.
-        slice_chunks = _balanced_slice(chunks, limit=24)
+        slice_chunks = balanced_slice(chunks, limit=24)
         chunks_block = "\n".join(
-            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {_clip(c.text, 320)}"
-            + ("\nStructured source evidence: " + json.dumps(
-                {key: c.metadata[key] for key in ("locator", "document_sha256", "coverage", "equations", "table") if key in c.metadata},
-                ensure_ascii=False,
-            ) if c.source == "workspace_file" else "")
-            for c in slice_chunks
+            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {excerpt_of(c, limit=320)}{evidence}"
+            for c, evidence in zip(slice_chunks, _structured_evidence(slice_chunks))
         )
         if visuals is None:
             from deeptutor.learning.models import TopicSource
@@ -791,8 +770,6 @@ class SourceExplorer(BaseAgent):
             coverage_block=coverage_block,
             chunks_block=chunks_block,
         )
-        if len(user_prompt) > 80_000:
-            raise ValueError("The selected material, formulas and tables exceed the summary limit. Select a smaller scope; structured content has not been omitted.")
 
         async def _run(reasoning_effort: str | None) -> str:
             buf: list[str] = []
@@ -835,6 +812,8 @@ class SourceExplorer(BaseAgent):
         notes_raw = payload.get("notes")
         concepts = _coerce_str_list(concepts_raw, max_items=24, max_len=80)
         notes = _coerce_str_list(notes_raw, max_items=8, max_len=240)
+        if visuals.unseen:
+            notes.append(visuals.unseen_note())
         if visuals.manifest:
             # Persist source identity and the dispatch evidence, never base64.
             for chunk in chunks:
@@ -847,6 +826,37 @@ class SourceExplorer(BaseAgent):
                     ]
             notes.append(f"The vision model received {len(visuals.manifest)} selected source images. This covers only the current selection; it does not verify the whole book or perfect recognition.")
         return summary, concepts, notes
+
+
+def _only_a_picture(chunk: SourceChunk, visuals: Any) -> bool:
+    """Whether a chunk stands for a picture that no model has looked at."""
+    if chunk.source != "workspace_file" or not chunk.text.endswith(_PICTURE_ONLY):
+        return False
+    return not any(
+        item["path"] == chunk.ref and item["locator"] == chunk.metadata.get("locator")
+        for item in visuals.manifest
+    )
+
+
+def _structured_evidence(chunks: list[SourceChunk]) -> list[str]:
+    """Tables and formulas as data, for as many chunks as the prompt has room for.
+
+    Their text is in the excerpt already, so a large table is left out here
+    instead of ending the book.
+    """
+    room = _MAX_STRUCTURED_CHARS
+    evidence = []
+    for chunk in chunks:
+        data = {
+            key: chunk.metadata[key]
+            for key in ("locator", "equations", "table")
+            if chunk.source == "workspace_file" and chunk.metadata.get(key)
+        }
+        text = json.dumps(data, ensure_ascii=False) if len(data) > ("locator" in data) else ""
+        shown = bool(text) and len(text) <= room
+        room -= len(text) if shown else 0
+        evidence.append(f"\nStructured source evidence: {text}" if shown else "")
+    return evidence
 
 
 def _coerce_str_list(raw: Any, *, max_items: int, max_len: int) -> list[str]:

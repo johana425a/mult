@@ -26,7 +26,14 @@ MAX_ASSET_BYTES = 60 * 1024 * 1024
 
 
 class SharedDocumentError(RuntimeError):
-    """A source cannot be marked fully ingested; its original stays intact."""
+    """A source cannot be marked fully ingested; its original stays intact.
+
+    ``code`` is the document reader's own error code, when it gave one.
+    """
+
+    def __init__(self, message: str = '', code: str = ''):
+        super().__init__(message)
+        self.code = code
 
 
 def runtime_paths() -> tuple[Path, Path]:
@@ -91,7 +98,8 @@ def _request(source: Path, payload: dict[str, Any], timeout: float, *, cancelled
         raise SharedDocumentError('The local document reader returned no valid result. Import is incomplete.') from exc
     if not isinstance(value, dict) or value.get('ok') is not True:
         error = value.get('error', {}) if isinstance(value, dict) else {}
-        raise SharedDocumentError(str(error.get('message') or 'The document has not been read.'))
+        raise SharedDocumentError(str(error.get('message') or 'The document has not been read.'),
+                                  str(error.get('code') or ''))
     return value
 
 

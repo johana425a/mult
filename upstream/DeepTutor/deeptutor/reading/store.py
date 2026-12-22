@@ -321,7 +321,7 @@ class ReadingStore:
         except OSError as exc:
             raise ReadingError(f"{path.name}: could not be read ({exc})") from exc
         if not data:
-            raise ReadingError(f"{path.name} is empty")
+            raise ReadingError(f"{path.name} is empty", reason="no_text")
 
         source_data = data
         is_epub = path.suffix.lower() == ".epub"
@@ -334,7 +334,9 @@ class ReadingStore:
             try:
                 data = normalize_epub_archive(source_data, path.name)
             except DocumentExtractionError as exc:
-                raise ReadingError(f"{path.name}: failed to read EPUB ({exc})") from exc
+                raise ReadingError(
+                    f"{path.name}: failed to read EPUB ({exc})", reason="damaged"
+                ) from exc
 
         # Content identity and /raw describe the uploaded bytes. The repaired
         # archive is a separate browser view so an older import keeps its ID.
@@ -437,6 +439,8 @@ class ReadingStore:
                 has_raw_view=extraction.render_mode == "pdf",
                 render_mode=extraction.render_mode,
                 media_count=len(media_rows),
+                content_format=extraction.content_format,
+                notes=extraction.notes,
             )
             # Manifest last: its presence is the "this material is usable"
             # signal, so it must not appear before the units it describes.

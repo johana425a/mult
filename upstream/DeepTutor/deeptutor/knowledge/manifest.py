@@ -24,8 +24,12 @@ is no reader, or the call fails, does a KB fall back to being reported as
 non-enumerable. A remote listing may be bounded by a request budget, in which
 case the count is flagged as a lower bound rather than being presented as a total.
 
+Files a run could not read or did not finish are named with the reason, from the
+record in :mod:`deeptutor.knowledge.unread_files`; otherwise the learner is told
+that a file is there while no search can reach it.
+
 Deliberately NOT reported: how many documents made it into the *index*. Every
-per-file index record available is unreliable — LlamaIndex's ``docstore.json``
+other per-file index record available is unreliable — LlamaIndex's ``docstore.json``
 counts nodes (chunk-level, so it drifts with the chunking config and costs a
 multi-MB JSON parse to read), ``metadata.json``'s ``file_hashes`` is only
 written on the incremental-add path (KBs built by the create path have none),
@@ -49,6 +53,13 @@ from deeptutor.knowledge.kb_types import (
     LIGHTRAG_SERVER_KB_TYPE,
     SUBAGENT_KB_TYPE,
     external_root_of,
+)
+from deeptutor.knowledge.unread_files import (
+    NO_TEXT,
+    NOT_ADDED,
+    UNREADABLE,
+    UNSUPPORTED,
+    unread_files,
 )
 
 # Documents listed per KB in the system-prompt manifest. Bounded because the
@@ -133,6 +144,9 @@ class KbManifest:
 
     total_is_lower_bound: bool = False
     """True when a bounded remote listing stopped early — ``total`` is "at least"."""
+
+    unread: tuple[tuple[str, str], ...] = ()
+    """``(name, reason code)`` of the matching documents that no search can reach."""
 
     @property
     def enumerable(self) -> bool:
@@ -231,10 +245,12 @@ def build_manifest(
     all_names = [path.relative_to(root).as_posix() for path in iter_kb_documents(root)]
     matched_names = _filter_names(all_names, manifest_fields["pattern"])
     kept = matched_names[: max(0, limit)]
+    unread = {} if external_root_of(record) else unread_files(kb_dir)
     return KbManifest(
         **manifest_fields,
         total=len(all_names),
         matched=len(matched_names),
+        unread=tuple((name, unread[name]) for name in matched_names if name in unread),
         documents=tuple(KbDocument(name=rel, size=_size_of(root / rel)) for rel in kept),
     )
 
@@ -388,6 +404,38 @@ _REPORT_TEXT: dict[str, dict[str, str]] = {
 }
 
 
+_UNREAD_TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "lead": "Not in the index, so no search can reach them",
+        "more": "and {count} more",
+        NO_TEXT: "no readable text",
+        UNSUPPORTED: "file type cannot be read",
+        UNREADABLE: "could not be read, perhaps damaged or protected",
+        NOT_ADDED: "not added yet",
+    },
+    "zh": {
+        "lead": "以下文件没有收进索引，任何检索都查不到",
+        "more": "另有 {count} 个",
+        NO_TEXT: "没有可读的文字",
+        UNSUPPORTED: "不支持这种文件类型",
+        UNREADABLE: "读不出来，可能已损坏或受密码保护",
+        NOT_ADDED: "还没有收录完成",
+    },
+}
+# Named per knowledge base in the system prompt; the rest are counted.
+_UNREAD_LIMIT = 10
+
+
+def _unread_line(manifest: KbManifest, language: str) -> str:
+    if not manifest.unread:
+        return ""
+    text = _UNREAD_TEXT[language]
+    shown = [f"{name} ({text[reason]})" for name, reason in manifest.unread[:_UNREAD_LIMIT]]
+    if len(manifest.unread) > _UNREAD_LIMIT:
+        shown.append(text["more"].format(count=len(manifest.unread) - _UNREAD_LIMIT))
+    return f"{text['lead']}{_colon(language)}{'; '.join(shown)}"
+
+
 def _lang(language: str) -> str:
     return "zh" if str(language or "en").lower().startswith("zh") else "en"
 
@@ -443,7 +491,8 @@ def _note_line(manifest: KbManifest, language: str) -> str:
     if manifest.omitted:
         tail = text["omitted"].format(count=manifest.omitted)
         listed = f"{listed} ({tail})"
-    return f"{head}{_total_label(manifest, text)} — {listed}"
+    unread = _unread_line(manifest, language)
+    return f"{head}{_total_label(manifest, text)} — {listed}" + (f". {unread}" if unread else "")
 
 
 def render_manifest_report(manifest: KbManifest, *, language: str) -> str:
@@ -478,6 +527,8 @@ def render_manifest_report(manifest: KbManifest, *, language: str) -> str:
         f"{index}. {document.name}{_size_suffix(document.size)}"
         for index, document in enumerate(manifest.documents, start=1)
     )
+    if unread := _unread_line(manifest, language):
+        lines.append(unread)
     return "\n".join(lines)
 
 

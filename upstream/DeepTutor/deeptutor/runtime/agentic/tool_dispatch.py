@@ -1018,7 +1018,8 @@ async def _collect_outcome(
         model_messages=model_messages,
         tool_metadata_by_id=tool_metadata_by_id,
         succeeded_tools=tuple(
-            name
+            # A tool with several uses says which one its evidence is from.
+            str((result.get("metadata") or {}).get("evidence_tool") or name)
             for (_id, name, _args), result in zip(prepared, results, strict=False)
             if result.get("success")
         ),

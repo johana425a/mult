@@ -2234,6 +2234,7 @@ class ResearchPipeline:
                 has_sources=False,
                 has_memory=user_has_memory(),
                 has_notebooks=user_has_notebooks(),
+                can_save_notes=user_has_notebooks(),
                 has_exec=exec_capability_available(),
             ),
         )

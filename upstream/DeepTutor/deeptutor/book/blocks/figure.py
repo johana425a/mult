@@ -36,7 +36,7 @@ class FigureGenerator(BlockGenerator):
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
         variant = str(params.get("variant") or "diagram")
-        focus = str(params.get("focus") or "")
+        focus = str(params.get("focus") or params.get("topic") or "")
         prompts = load_book_prompts("figure", ctx.language)
 
         history_lines: list[str] = []
@@ -66,9 +66,7 @@ class FigureGenerator(BlockGenerator):
         )
 
         try:
-            from deeptutor.agents.visualize.models import ReviewResult
             from deeptutor.agents.visualize.pipeline import VisualizePipeline
-            from deeptutor.agents.visualize.utils import validate_visualization
             from deeptutor.services.llm.config import get_llm_config
 
             llm_config = get_llm_config()
@@ -78,39 +76,16 @@ class FigureGenerator(BlockGenerator):
                 api_version=llm_config.api_version,
                 language=ctx.language,
             )
-            analysis = await pipeline.run_analysis(
+            analysis, review = await pipeline.draw(
                 user_input=user_input,
                 history_context=history_context,
                 render_mode="figure",
             )
-            code = await pipeline.run_code_generation(
-                user_input=user_input,
-                history_context=history_context,
-                analysis=analysis,
-            )
-            ok, validation_error = validate_visualization(code, analysis.render_type)
-            if ok:
-                review = ReviewResult(
-                    optimized_code=code,
-                    changed=False,
-                    review_notes="Passed local validation.",
-                )
-            else:
-                review = await pipeline.run_repair(
-                    user_input=user_input,
-                    analysis=analysis,
-                    code=code,
-                    error=validation_error,
-                )
         except Exception as exc:
             logger.warning(f"FigureGenerator failed: {exc}", exc_info=True)
             raise GenerationFailure(f"figure generation failed: {exc}") from exc
 
-        final_code = review.optimized_code or code
         render_type = analysis.render_type
-        final_ok, residual_error = validate_visualization(final_code, render_type)
-        if not final_ok:
-            raise GenerationFailure(f"figure failed validation after repair: {residual_error}")
         lang_tag = {
             "svg": "svg",
             "mermaid": "mermaid",
@@ -120,7 +95,7 @@ class FigureGenerator(BlockGenerator):
         return (
             {
                 "render_type": render_type,
-                "code": {"language": lang_tag, "content": final_code},
+                "code": {"language": lang_tag, "content": review.optimized_code},
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },

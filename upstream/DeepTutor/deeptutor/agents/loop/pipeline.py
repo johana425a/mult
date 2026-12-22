@@ -902,6 +902,9 @@ class AgenticLoopPipeline:
                 has_sources=False,
                 has_memory=user_has_memory(),
                 has_notebooks=user_has_notebooks(),
+                # The first note makes the first notebook. A partner's would lie
+                # in its own workspace, where the learner never sees it.
+                can_save_notes=not is_partner or user_has_notebooks(),
                 # A partner turn mounts the bank even when it is still empty:
                 # the tool's record action must be available to file the FIRST
                 # wrong question the learner owns up to (#1244). Product chat
@@ -1682,6 +1685,9 @@ class AgenticLoopPipeline:
         elif tool_name == "write_note":
             kwargs["conversation_history"] = list(context.conversation_history or [])
             kwargs["current_user_message"] = context.user_message or ""
+            kwargs["session_id"] = context.session_id
+            kwargs["history_leaf"] = context.metadata.get("_history_leaf")
+            kwargs["language"] = context.language or "en"
         elif tool_name == "geogebra_analysis":
             first_image = next(
                 (

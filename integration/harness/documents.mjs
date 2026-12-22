@@ -65,6 +65,46 @@ export function readDocument(python, helper, root, action, input, signal) {
 /** True while a read job is still queued, reading, or waiting on local MinerU. */
 export const documentPending = value => Boolean(value?.ok && ['queued', 'running'].includes(value.status) && value.job_id && !Array.isArray(value.units));
 
+// Text, Word and Excel have no pages: a page budget from the model must not end
+// their read after a few lines. max_chars bounds them.
+const flowingFormats = new Set(['.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.rst', '.log', '.docx', '.xlsx']);
+export function withoutPageBudget(path, request) {
+  if (!flowingFormats.has(extname(String(path ?? '')).toLowerCase())) return request;
+  const { max_units: _pages, ...rest } = request;
+  return rest;
+}
+
+const unitRanges = { line: ['line_start', 'line_end'], paragraph: ['paragraph', 'paragraph_end'], worksheet_row: ['row', 'row_end'] };
+
+/**
+ * Neighbouring lines, paragraphs and rows as one unit with one range. One unit
+ * for each line of a note repeats the bookkeeping of a page for every line: the
+ * reply was ten times as long as the text in it.
+ */
+export function joinedUnits(units) {
+  const joined = []; const merged = new Set();
+  for (const unit of units) {
+    const [first, last] = unitRanges[unit?.kind] ?? [];
+    const locator = unit?.locator ?? {};
+    const plain = first && Number.isInteger(locator[first]) && !unit.assets?.length && !unit.table && !unit.equations?.length
+      && (unit.extraction ?? 'text') === 'text' && [undefined, null, 'ready', 'empty'].includes(unit.status)
+      && !unit.coverage?.unresolved?.length && !unit.char_start && !unit.truncated_unit;
+    if (!plain) { joined.push(unit); continue; }
+    const previous = joined.at(-1);
+    if (merged.has(previous) && previous.kind === unit.kind && previous.locator.sheet === locator.sheet
+      && previous.locator[last] + 1 === locator[first]) {
+      previous.text += (previous.text.endsWith('\n') ? '' : '\n') + (unit.text ?? '');
+      previous.locator = { ...previous.locator, [last]: locator[last] ?? locator[first] };
+      if (Number.isInteger(unit.unit_index)) previous.unit_index_end = unit.unit_index;
+      continue;
+    }
+    const start = { kind: unit.kind, text: unit.text ?? '', locator: { ...locator, [last]: locator[last] ?? locator[first] },
+      ...(unit.unit_index === undefined ? {} : { unit_index: unit.unit_index }), extraction: 'text' };
+    merged.add(start); joined.push(start);
+  }
+  return joined;
+}
+
 /**
  * Model-facing view of a read result. The full result stays in the session log
  * and task ledger; this view removes the duplicated top-level text and repeats
@@ -79,7 +119,9 @@ export function documentModelView(value) {
       + `To continue, call read_document again with the same arguments (it resumes job ${value.job_id}); document_queue shows progress.` };
   }
   if (!value || typeof value !== 'object' || !Array.isArray(value.units)) return value;
-  const { text: _duplicate, units, navigation, ...rest } = value;
+  const { text: _duplicate, units: everyUnit, navigation, ...rest } = value;
+  const units = joinedUnits(everyUnit);
+  if (units.length < everyUnit.length && rest.coverage) rest.coverage = { ...rest.coverage, returned_locators: units.map(unit => unit.locator ?? {}) };
   const nav = navigation ?? { next_cursor: value.next_cursor ?? null, next_start_unit: value.next_start_unit ?? null, done: !value.truncated };
   const next = nav.done ? (value.visual_pending || value.vision_pending?.length
     ? 'Text-layer extraction is complete, but visual content remains unread. Call read_document_image for each vision_pending asset using the selected, image-verified model; do not mark the document fully read.'

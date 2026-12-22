@@ -86,7 +86,9 @@ def grounding_context(
     return text[window_start:window_end]
 
 
-def grounded_prompt(context: ReadingContext) -> str:
+def grounded_prompt(
+    context: ReadingContext, *, max_chars: int = MAX_GROUNDING_CONTEXT_CHARS
+) -> str:
     """The user-turn payload every source-grounded reading extension sends.
 
     All four of them ask the same question of the same two fields — the
@@ -99,6 +101,7 @@ def grounded_prompt(context: ReadingContext) -> str:
             "surrounding_context": grounding_context(
                 context.visible_text,
                 context.selection,
+                max_chars=max_chars,
             ),
         },
         ensure_ascii=False,

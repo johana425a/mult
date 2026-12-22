@@ -3,6 +3,7 @@
 import { calmActionNotice } from "@/lib/learner-copy";
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { prepareMermaid, repairMermaid } from "@/lib/mermaid-repair";
 import { subscribeToThemeChanges } from "@/lib/theme";
 
 interface MermaidProps {
@@ -64,6 +65,23 @@ function applyMermaidTheme(mermaid: (typeof import("mermaid"))["default"]) {
   });
 }
 
+/** The diagram as written; once more with its quoting put right if that fails. */
+async function renderDiagram(
+  mermaid: (typeof import("mermaid"))["default"],
+  id: string,
+  chart: string,
+): Promise<string> {
+  const source = prepareMermaid(chart).trim();
+  try {
+    return (await mermaid.render(id, source)).svg;
+  } catch (err) {
+    cleanupMermaidOrphans(id);
+    const repaired = repairMermaid(chart).trim();
+    if (repaired === source) throw err;
+    return (await mermaid.render(id, repaired)).svg;
+  }
+}
+
 function cleanupMermaidOrphans(id: string) {
   try {
     document.getElementById(id)?.remove();
@@ -116,7 +134,7 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
         const mermaid = await loadMermaid();
         applyMermaidTheme(mermaid);
         cleanupMermaidOrphans(id);
-        const { svg: renderedSvg } = await mermaid.render(id, chart.trim());
+        const renderedSvg = await renderDiagram(mermaid, id, chart);
         if (!cancelled) {
           setSvg(renderedSvg);
           setError(null);

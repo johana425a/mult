@@ -89,6 +89,9 @@ def _source_payload(sources: list[TopicSource]) -> list[dict[str, Any]]:
             entry["structured_evidence"] = [
                 {key: unit[key] for key in ("locator", "coverage", "equations", "table") if key in unit}
                 for unit in metadata.get("units", [])
+                if unit.get("equations")
+                or unit.get("table")
+                or (unit.get("coverage") or {}).get("unresolved")
             ]
         # Retrieval answers "what does this library say about my goal?" and
         # cannot answer "what is in it?" — four passages from a twenty-PDF
@@ -164,7 +167,7 @@ def _inventory_metadata(inventory: tuple[list[str], int]) -> dict[str, Any]:
     }
 
 
-async def _ground_file_source(source: TopicSource) -> TopicSource:
+async def _ground_file_source(source: TopicSource, *, whole: bool = False) -> TopicSource:
     """Read one document the learner picked out of a knowledge base.
 
     Selecting a single lesson is the difference between "design a route over
@@ -180,6 +183,8 @@ async def _ground_file_source(source: TopicSource) -> TopicSource:
     kb_ref = str(metadata.get("kb_name") or metadata.get("knowledge_base") or "").strip()
     rel_path = str(metadata.get("path") or grounded.source_id or "").strip()
     try:
+        from deeptutor.learning.document_pieces import overview, text_pieces
+        from deeptutor.learning.workspace_sources import MAX_WHOLE_CHARS
         from deeptutor.multi_user.knowledge_access import resolve_kb_document_path
         from deeptutor.utils.document_extractor import extract_text_from_path_isolated
 
@@ -188,12 +193,23 @@ async def _ground_file_source(source: TopicSource) -> TopicSource:
             raise ValueError(f"{rel_path!r} is not a readable document in {kb_ref!r}")
         text = await extract_text_from_path_isolated(
             path,
-            max_chars=_MAX_SOURCE_EXCERPT,
+            # The library accepted the file, so its size is not a reason here.
+            max_bytes=None,
+            max_chars=MAX_WHOLE_CHARS,
             timeout=60.0,
         )
-        if not str(text or "").strip():
+        text = str(text or "").strip()
+        if not text:
             raise ValueError(f"{rel_path!r} yielded no extractable text")
-        grounded.excerpt = str(text)[:_MAX_SOURCE_EXCERPT]
+        if not whole and len(text) > _MAX_SOURCE_EXCERPT:
+            shown = overview(text_pieces(text), limit=_MAX_SOURCE_EXCERPT - 100)
+            text = "\n".join(
+                (
+                    "(Beginning, then one line about each later part.)",
+                    *(str(piece["text"]).strip() for piece in shown),
+                )
+            )[:_MAX_SOURCE_EXCERPT]
+        grounded.excerpt = text
         grounded.metadata = {
             **metadata,
             "grounded_for_route": True,
@@ -231,9 +247,14 @@ async def _ground_knowledge_base_source(
         return grounded
     inventory = await _knowledge_base_inventory(grounded.source_id)
     try:
-        from deeptutor.tools.rag_tool import rag_search
+        from deeptutor.tools.rag_tool import KnowledgeBaseUnavailable, retrieve_material
 
-        result = await rag_search(query, grounded.source_id, top_k=4)
+        try:
+            result = await retrieve_material(query, grounded.source_id, top_k=4)
+        except KnowledgeBaseUnavailable:
+            if not inventory[0]:
+                raise
+            result = {}  # The names of its files still say what the route can cover.
         context = _retrieved_context(result if isinstance(result, dict) else {})
         if not context and not inventory[0]:
             raise ValueError("knowledge base returned no retrievable context")
@@ -266,14 +287,25 @@ async def ground_topic_sources(
     name: str,
     goal: str,
     sources: list[TopicSource],
+    whole: bool = False,
 ) -> list[TopicSource]:
+    """Read the selected sources: an overview for a plan, all of it for *whole*."""
     query = f"{str(name or '').strip()}\n{str(goal or '').strip()}".strip()[:2_000]
 
     async def ground(source: TopicSource) -> TopicSource:
         if source.kind == TopicSourceKind.WORKSPACE_FILE:
-            from deeptutor.learning.workspace_sources import ground_workspace_source
+            from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+            from deeptutor.learning.workspace_sources import (
+                ground_workspace_source,
+                overview_of_source,
+            )
 
-            return await ground_workspace_source(source, max_chars=_MAX_SOURCE_EXCERPT)
+            # The whole document, cut down to an overview: a route planned from
+            # the first pages of a textbook covers its preface.
+            grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True)
+            if whole:
+                return grounded
+            return overview_of_source(grounded, limit=_MAX_SOURCE_EXCERPT)
         from deeptutor.services.workspace.knowledge import learning_source_access
 
         refs = (
@@ -286,7 +318,7 @@ async def ground_topic_sources(
 
     async def ground_one(source: TopicSource) -> TopicSource:
         if source.kind == TopicSourceKind.FILE:
-            return await _ground_file_source(source)
+            return await _ground_file_source(source, whole=whole)
         return await _ground_knowledge_base_source(source, query=query)
 
     return list(
@@ -638,8 +670,16 @@ async def _generate_topic_draft_impl(
         if inventory:
             payload.append(inventory)
     source_json = json.dumps(payload, ensure_ascii=False)
+    # The text of every table and formula is in the excerpts. Their data goes
+    # first when it does not fit; it used to end the route instead.
+    for entry in sorted(payload, key=lambda row: -len(json.dumps(row.get("structured_evidence") or []))):
+        if len(source_json) <= 80_000:
+            break
+        if entry.pop("structured_evidence", None):
+            entry["structured_evidence_omitted"] = True
+        source_json = json.dumps(payload, ensure_ascii=False)
     if len(source_json) > 80_000:
-        raise TopicGenerationError("The selected material, formulas and tables exceed this planning limit. Select a smaller scope; structured content has not been omitted.")
+        raise TopicGenerationError("The selected material exceeds this planning limit. Select fewer sources.")
     module_limit = module_limit_for(grounded_sources)
     system_prompt, prompt = learning_prompts.topic_generation_prompts(
         language,
@@ -654,6 +694,8 @@ async def _generate_topic_draft_impl(
     visuals = await collect_workspace_visuals([
         source for source in grounded_sources if source.kind == TopicSourceKind.WORKSPACE_FILE
     ])
+    if visuals.unseen:
+        system_prompt += "\n" + visuals.unseen_note()
     if visuals.formula_review:
         system_prompt += ('\nFormula review statuses are application quality metadata, not curriculum content. '
             'Keep unresolved formulas in source notes and original images. Do not turn retaining images, '

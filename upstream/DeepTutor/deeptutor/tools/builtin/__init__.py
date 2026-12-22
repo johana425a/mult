@@ -176,14 +176,12 @@ class RAGTool(_PromptHintsMixin, BaseTool):
         if any(
             kwargs.get(key) is not None and kwargs.get(key) != "" for key in exact_keys
         ) or figure_labels(query):
-            from deeptutor.multi_user.knowledge_access import resolve_for_rag
             from deeptutor.services.rag.kb_paths import resolve_kb_dir
+            from deeptutor.tools.rag_tool import missing_knowledge_base, selected_knowledge_base
 
-            resource = resolve_for_rag(kb_name)
+            resource = selected_knowledge_base(kb_name)
             if resource is None:
-                return ToolResult(
-                    content=f"Knowledge base '{kb_name}' is not accessible.", success=False
-                )
+                return ToolResult(content=missing_knowledge_base(kb_name), success=False)
             try:
                 evidence = await asyncio.to_thread(
                     retrieve_visual,
@@ -230,6 +228,8 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                 f"No matching content was found in knowledge base '{kb_name}'. "
                 "The search completed successfully."
             )
+        if result.get("note"):
+            content = f"{content}\n\n[{result['note']}]"
         visual_sources = [
             source
             for source in (result.get("sources") or [])
@@ -996,10 +996,23 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 ),
                 success=False,
             )
+        query = str(kwargs.get("query") or "").strip()
+        try:
+            offset = int(kwargs.get("offset") or 0)
+        except (TypeError, ValueError):
+            offset = 0
+
+        def shown(text: str) -> tuple[str, dict[str, Any]]:
+            if query and not offset:
+                return source_passages(text, query)
+            return source_page(text, offset)
+
         if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
             from integration.native_formula_review import mastery_source_evidence, present_mastery_source
             try:
-                grounded, visuals = await mastery_source_evidence(kwargs['_mastery_path_id'], source_id)
+                grounded, visuals = await mastery_source_evidence(
+                    kwargs['_mastery_path_id'], source_id, shown=shown
+                )
             except Exception:
                 return ToolResult(content='The selected source images could not be verified. The original document is retained; do not reconstruct its formulas from memory.',
                                   success=False, metadata={'source_id': source_id, 'visual_status': 'unavailable'})
@@ -1011,23 +1024,18 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 except Exception:
                     preview_note = ('\nOriginal source preview is unavailable. The original file is retained; '
                                     'do not present a raw relative path as a clickable link.')
-            return ToolResult(content=grounded.excerpt + preview_note,
+            content, details = shown(grounded.excerpt)
+            if visuals.unseen:
+                preview_note += '\n' + visuals.unseen_note()
+            return ToolResult(content=content + preview_note,
                 metadata={'source_id': source_id, 'requested_source_id': requested_source_id,
-                          'char_count': len(grounded.excerpt),
+                          **details,
                           'formula_review': visuals.formula_review, 'visual_evidence': visuals.manifest,
                           'workspace_items': workspace_items},
                 sources=[{'type': 'workspace_file', **entry} for entry in visuals.manifest]
                     + [{'type': 'workspace_item', **entry} for entry in workspace_items],
                 model_message={'role': 'user', 'content': visuals.content} if visuals.manifest else None)
-        text = str(full_text)
-        query = str(kwargs.get("query") or "").strip()
-        try:
-            offset = int(kwargs.get("offset") or 0)
-        except (TypeError, ValueError):
-            offset = 0
-        content, details = (
-            source_passages(text, query) if query and not offset else source_page(text, offset)
-        )
+        content, details = shown(str(full_text))
         return ToolResult(content=content, metadata={"source_id": source_id, **details})
 
 
@@ -1244,12 +1252,14 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
             name="list_notebook",
             description=(
                 "Discover the user's notebooks and the records inside "
-                "them. Call with no arguments to list every notebook "
+                "them, and read a record. Call with no arguments to list every notebook "
                 "the user owns (id + name + record count). Call with a "
                 "specific `notebook_id` to drill in and list its "
                 "records (record_id + title + summary + timestamp). "
-                "Use this BEFORE `write_note` in edit mode so you have "
-                "valid record ids."
+                "Call with a `record_id` to read that record's text: the "
+                "list only shows summaries. Use this BEFORE `write_note` in "
+                "edit mode: you need a valid record id, and new content "
+                "replaces the whole text."
             ),
             parameters=[
                 ToolParameter(
@@ -1258,9 +1268,21 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
                     description=(
                         "Optional. When omitted, returns the notebook "
                         "index. When supplied, returns the records in "
-                        "that notebook. Must be a valid id from the "
-                        "notebook index — do not invent ids."
+                        "that notebook. Must be a valid id or name from "
+                        "the notebook index — do not invent ids."
                     ),
+                    required=False,
+                ),
+                ToolParameter(
+                    name="record_id",
+                    type="string",
+                    description="Optional. Id of the record to read in full.",
+                    required=False,
+                ),
+                ToolParameter(
+                    name="page",
+                    type="integer",
+                    description="Optional. Page of a long record, from 1.",
                     required=False,
                 ),
             ],
@@ -1269,8 +1291,14 @@ class ListNotebookTool(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.list_notebook import list_notebooks_or_records
 
+        try:
+            page = int(kwargs.get("page") or 1)
+        except (TypeError, ValueError):
+            page = 1
         outcome = list_notebooks_or_records(
             notebook_id=str(kwargs.get("notebook_id") or ""),
+            record_id=str(kwargs.get("record_id") or ""),
+            page=page,
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
@@ -1459,8 +1487,8 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
     * ``edit`` — patch an existing record's title / body / summary.
       Requires a known ``record_id`` (obtained via ``list_notebook``).
 
-    Auto-mounted only when the user has at least one notebook. The
-    pipeline injects ``conversation_history`` + ``current_user_message``
+    Mounted in every chat; the first note of a user without a notebook makes
+    one. The pipeline injects ``conversation_history`` + ``current_user_message``
     so the model never has to fabricate the saved chat.
     """
 
@@ -1470,8 +1498,10 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
             description=(
                 "Save or edit a notebook record. mode='append' creates "
                 "a NEW record (default body = the actual recent chat "
-                "transcript built by the tool; pass `content` instead "
-                "to save an agent-authored markdown body). "
+                "transcript built by the tool, up to the last finished "
+                "answer; pass `content` instead to save an agent-authored "
+                "markdown body, or anything from the answer you are writing "
+                "now). "
                 "mode='edit' patches an existing record's title / body "
                 "/ summary — `record_id` is required (call `list_notebook` "
                 "first to discover valid ids)."
@@ -1487,8 +1517,20 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
                     name="notebook_id",
                     type="string",
                     description=(
-                        "Id of the target notebook from the schema enum (do not invent ids)."
+                        "Id of the target notebook, or its exact name. Leave empty when the "
+                        "user has one notebook or none: the only one is used, or a first one "
+                        "is created. Do not invent ids."
                     ),
+                    required=False,
+                ),
+                ToolParameter(
+                    name="new_notebook",
+                    type="string",
+                    description=(
+                        "Append mode only. Name of a notebook to create for this record, when "
+                        "the user asks for a new one."
+                    ),
+                    required=False,
                 ),
                 ToolParameter(
                     name="record_id",
@@ -1544,22 +1586,35 @@ class WriteNoteTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.write_note import write_note
+        from deeptutor.tools.write_note import whole_conversation, write_note
 
+        history = kwargs.get("conversation_history") or []
+        if kwargs.get("session_id") and not str(kwargs.get("content") or "").strip():
+            try:
+                stored = await whole_conversation(
+                    str(kwargs["session_id"]), kwargs.get("history_leaf")
+                )
+                history = stored or history
+            except Exception:
+                logger.warning("write_note: the stored conversation is unreadable", exc_info=True)
         outcome = write_note(
-            mode=str(kwargs.get("mode") or ""),
+            mode=str(kwargs.get("mode") or "append"),
             notebook_id=str(kwargs.get("notebook_id") or ""),
+            new_notebook=str(kwargs.get("new_notebook") or ""),
             record_id=str(kwargs.get("record_id") or ""),
             title=str(kwargs.get("title") or ""),
             content=str(kwargs.get("content") or ""),
             turns_to_include=kwargs.get("turns_to_include") or 3,
             note=str(kwargs.get("note") or ""),
-            conversation_history=kwargs.get("conversation_history") or [],
+            conversation_history=history,
             current_user_message=str(kwargs.get("current_user_message") or ""),
+            language=str(kwargs.get("language") or "en"),
         )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
         action = "Saved new record" if outcome.mode == "append" else "Updated record"
+        if outcome.created_notebook:
+            action = "Created the notebook and saved new record"
         return ToolResult(
             content=(
                 f"{action} in notebook {outcome.notebook_name!r} (record id: {outcome.record_id})."

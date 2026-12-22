@@ -41,7 +41,7 @@ class AnimationGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
-        focus = str(params.get("focus") or "")
+        focus = str(params.get("focus") or params.get("topic") or "")
         quality = str(params.get("quality") or "medium")
         style_hint = str(params.get("style_hint") or "")
         prompts = load_book_prompts("animation", ctx.language)

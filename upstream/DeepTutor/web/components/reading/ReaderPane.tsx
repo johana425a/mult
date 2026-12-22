@@ -31,6 +31,7 @@ import {
 import { citationTargetFromHref } from "@/lib/reading-citations";
 import {
   fetchExport,
+  findCurrentLocator,
   getMaterial,
   getReadingPosition,
   saveReadingPosition,
@@ -585,19 +586,34 @@ export function ReaderPane({
     async (href: string | null | undefined) => {
       const target = citationTargetFromHref(href);
       if (!target) return false;
+      let locator = target.locator;
+      // The material changed since the answer was written: follow the text.
+      const follow = async (candidate: MaterialDetail | null) => {
+        if (
+          !candidate ||
+          !target.materialRevision ||
+          candidate.revision === target.materialRevision
+        )
+          return true;
+        try {
+          locator = await findCurrentLocator(
+            candidate.material_id,
+            target.materialRevision,
+            target.locator,
+          );
+          return true;
+        } catch {
+          setError(
+            t("This passage comes from an earlier version of the material and is no longer in it."),
+          );
+          return false;
+        }
+      };
       if (target.materialId && target.materialId !== material?.material_id) {
         try {
           const candidate = await getMaterial(target.materialId);
-          if (
-            target.materialRevision &&
-            candidate.revision !== target.materialRevision
-          ) {
-            setError(
-              "This citation points to an older material revision that is not available in the reader.",
-            );
-            return true;
-          }
-          const entry = locationEntry(candidate, target.locator);
+          if (!(await follow(candidate))) return true;
+          const entry = locationEntry(candidate, locator);
           await openHistoryEntry(entry, "push", false, candidate);
         } catch (caught) {
           setError(
@@ -605,26 +621,20 @@ export function ReaderPane({
           );
           return true;
         }
-      } else if (
-        target.materialRevision &&
-        material?.revision !== target.materialRevision
-      ) {
-        setError(
-          "This citation points to an older material revision that is not available in the reader.",
-        );
+      } else if (!(await follow(material))) {
         return true;
       }
-      rememberExplicitLocation(target.locator);
-      requestJump(target.locator);
+      rememberExplicitLocation(locator);
+      requestJump(locator);
       return true;
     },
     [
-      material?.material_id,
-      material?.revision,
+      material,
       openHistoryEntry,
       rememberExplicitLocation,
       requestJump,
       setError,
+      t,
     ],
   );
 
@@ -1266,6 +1276,7 @@ export function ReaderPane({
               unit={material.unit}
               unitCount={material.unit_count}
               contentFormat={material.content_format}
+              notes={material.notes}
               annotations={annotations}
               jump={materialJump}
               highlightedAnnotationId={activeAnnotationId}

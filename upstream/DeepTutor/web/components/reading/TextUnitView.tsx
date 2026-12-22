@@ -41,13 +41,16 @@ import {
   activeReaderHeading,
   extractReaderHeadings,
   readerLinesWithHeadings,
+  type ReaderDisplayLine,
   type ReaderHeading,
 } from "@/lib/reading-outline";
 import { cleanQuote } from "@/lib/reading-selection";
 import {
   imageMarkerNames,
   MarkdownLine,
+  TableLines,
 } from "@/lib/reading-inline-markdown";
+import { readingViewNotes } from "@/lib/reading-notes";
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
@@ -70,6 +73,8 @@ export interface TextUnitViewProps {
   unit: UnitKind;
   unitCount: number;
   contentFormat?: "plain_text" | "web_markdown";
+  /** Codes for what this text view leaves out; see lib/reading-notes.ts. */
+  notes?: string[];
   annotations: AnnotationItem[];
   jump: JumpRequest | null;
   highlightedAnnotationId?: string | null;
@@ -95,6 +100,7 @@ export function TextUnitView({
   unit,
   unitCount,
   contentFormat = "plain_text",
+  notes,
   annotations,
   jump,
   highlightedAnnotationId,
@@ -130,6 +136,7 @@ export function TextUnitView({
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>("auto");
   const [spreadMode, setSpreadMode] = useState<EpubSpreadMode>("none");
   const isWebMarkdown = contentFormat === "web_markdown";
+  const viewNotes = readingViewNotes(notes);
   // Sepia and Night are whole-surface paper: a sheet drawn on top of them
   // would be a second, differently coloured page inside the first.
   const paperSheet = readerTheme === "auto";
@@ -540,6 +547,14 @@ export function TextUnitView({
           <p className="text-[12px] text-[var(--muted-foreground)]">{error}</p>
         ) : (
           <>
+          {viewNotes.length > 0 && (
+            <p
+              className="mx-auto mb-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]"
+              style={{ maxWidth: `${lineWidth}ch` }}
+            >
+              {viewNotes.map((note) => t(note)).join(" ")}
+            </p>
+          )}
           <article
             ref={articleRef}
             // The sheet. Text used to run edge to edge on the same white as
@@ -627,6 +642,18 @@ export function TextUnitView({
   );
 }
 
+/** The lines to draw, with a run of tab-separated lines taken as one table. */
+function readerBlocks(lines: ReaderDisplayLine[]) {
+  const blocks: { line: ReaderDisplayLine; lineIndex: number; table: string[] }[] = [];
+  lines.forEach((line, lineIndex) => {
+    const cells = !line.heading && !line.fence && line.text.includes("\t");
+    const table = blocks.at(-1)?.table;
+    if (cells && table?.length) table.push(line.text);
+    else blocks.push({ line, lineIndex, table: cells ? [line.text] : [] });
+  });
+  return blocks;
+}
+
 function TextWithHeadings({
   text,
   headings,
@@ -638,8 +665,8 @@ function TextWithHeadings({
   media: MaterialMediaItem[];
   materialId: string;
 }) {
-  const lines = useMemo(
-    () => readerLinesWithHeadings(text, headings),
+  const blocks = useMemo(
+    () => readerBlocks(readerLinesWithHeadings(text, headings)),
     [headings, text],
   );
 
@@ -676,8 +703,16 @@ function TextWithHeadings({
 
   return (
     <>
-      {lines.map((line, lineIndex) => {
+      {blocks.map(({ line, lineIndex, table }) => {
         const key = `line-${lineIndex}`;
+        if (table.length > 1) {
+          return (
+            <Fragment key={key}>
+              {lineIndex > 0 && "\n"}
+              <TableLines lines={table} />
+            </Fragment>
+          );
+        }
         if (line.heading) {
           const Heading = `h${line.heading.level}` as
             | "h1"

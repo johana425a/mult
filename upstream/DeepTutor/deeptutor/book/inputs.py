@@ -30,6 +30,21 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+#: All selected files of a book together, about 250 pages of a textbook.
+_MAX_WORKSPACE_CHARS = 600_000
+#: One file in the prompt that proposes the book.
+_MAX_BRIEF_CHARS = 6_000
+
+
+def _brief_text(text: str) -> str:
+    """One extracted file, cut down to what a proposal needs."""
+    if len(text) <= _MAX_BRIEF_CHARS:
+        return text
+    from deeptutor.learning.document_pieces import overview, text_pieces
+
+    shown = overview(text_pieces(text), limit=_MAX_BRIEF_CHARS)
+    return "\n".join(str(piece["text"]).strip() for piece in shown)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Output container
@@ -202,22 +217,10 @@ async def _resolve_notebook_context(
     if not records:
         return "", 0
 
-    try:
-        from deeptutor.agents.notebook import NotebookAnalysisAgent
+    from deeptutor.agents.notebook import NotebookAnalysisAgent
 
-        agent = NotebookAnalysisAgent(language=language)
-        context = await agent.analyze(user_question=user_intent, records=records)
-    except Exception as exc:
-        logger.warning(f"NotebookAnalysisAgent failed: {exc}; using raw record summary fallback")
-        # Fallback: list titles/summaries so we still inject *something*
-        lines = []
-        for record in records[:8]:
-            title = str(record.get("title") or record.get("id") or "(untitled)")
-            summary = _clip_text(str(record.get("summary") or record.get("output") or ""), 400)
-            notebook = str(record.get("notebook_name") or "")
-            lines.append(f"- [{notebook}] {title}: {summary}")
-        context = "\n".join(lines)
-
+    agent = NotebookAnalysisAgent(language=language)
+    context = await agent.analyze(user_question=user_intent, records=records)
     return context, len(records)
 
 
@@ -362,21 +365,26 @@ async def build_book_inputs(
         from deeptutor.learning.models import TopicSource, TopicSourceKind
         from deeptutor.learning.topic_generation import ground_topic_sources
         from deeptutor.learning.topic_materials import build_topic_materials
-        from deeptutor.learning.workspace_sources import ground_workspace_source
+        from deeptutor.learning.workspace_sources import (
+            ground_workspace_source,
+            overview_of_source,
+        )
 
         sources = [
             TopicSource.model_validate({**row, "id": row.get("id") or f"book-source-{i}"})
             for i, row in enumerate(source_refs[:32])
         ]
         # Read selected workspace files once, with per-file and total bounds.
-        # Persist reader-supplied version/locators, not client excerpts.
-        workspace_budget = 24_000
+        # Persist reader-supplied version/locators, not client excerpts. A book
+        # needs the whole file: 4,000 characters are two pages of a textbook.
+        workspace_files = [s for s in sources if s.kind == TopicSourceKind.WORKSPACE_FILE]
+        budget = _MAX_WORKSPACE_CHARS
         for index, source in enumerate(sources):
             if source.kind == TopicSourceKind.WORKSPACE_FILE:
-                sources[index] = await ground_workspace_source(
-                    source, max_chars=min(4_000, workspace_budget)
-                )
-                workspace_budget -= len(sources[index].excerpt)
+                share = max(512, budget // len(workspace_files))
+                sources[index] = await ground_workspace_source(source, max_chars=share, whole=True)
+                workspace_files.pop()
+                budget -= len(sources[index].excerpt)
         captured_source_refs = [source.model_dump(mode="json") for source in sources]
         materials = await asyncio.to_thread(
             build_topic_materials,
@@ -386,7 +394,10 @@ async def build_book_inputs(
             name="",
             goal=intent,
             sources=[source for source in sources if source.kind == TopicSourceKind.FILE],
+            whole=True,
         )
+        brief = [overview_of_source(source, limit=_MAX_BRIEF_CHARS) for source in sources]
+        brief_files = [_brief_text(source.excerpt) for source in files]
         usable = (
             any(
                 source.available
@@ -404,7 +415,7 @@ async def build_book_inputs(
         grounded_source_context = "\n\n".join(
             [f"## {item.name}\n{item.full_text}" for item in materials.materials if item.readable]
             + [f"## {source.label}\n{source.excerpt}" for source in files if source.available]
-        )[:80_000]
+        )[:_MAX_WORKSPACE_CHARS]
         source_context = "\n\n".join(
             f"## {item.name}\n{item.full_text or item.outline or item.note}"
             for item in materials.materials
@@ -414,13 +425,13 @@ async def build_book_inputs(
             source_context += (
                 "\n\n"
                 + "\n\n".join(
-                    f"## {source.label}\n{source.excerpt if source.available else 'Selected document is unavailable.'}"
-                    for source in files
+                    f"## {source.label}\n{text if source.available else 'Selected document is unavailable.'}"
+                    for source, text in zip(files, brief_files)
                 )[:80_000]
             )
         workspace_context = "\n\n".join(
             f"## {source.label}\n{source.excerpt if source.available else 'Workspace document unavailable: ' + source.metadata.get('read_error', 'not read')}"
-            for source in sources
+            for source in brief
             if source.kind == TopicSourceKind.WORKSPACE_FILE
         )
         if workspace_context:

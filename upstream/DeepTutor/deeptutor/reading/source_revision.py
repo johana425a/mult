@@ -36,6 +36,23 @@ _PLACEHOLDER_EXTRACTORS = {
 }
 
 
+def _after_new_layout(store, current, requested, viewport):
+    """Follow an old question into a document whose text was only laid out again."""
+    if not isinstance(requested, int) or not 1 <= requested < current.revision:
+        return requested, viewport, None
+    from deeptutor.reading.moved_units import placed_locator
+
+    locator = placed_locator(store, current.material_id, requested, int(viewport.get("locator") or 1))
+    if locator is None:
+        return requested, viewport, None
+    if viewport.get("locator"):
+        viewport["locator"] = locator
+    return current.revision, viewport, {
+        "material_id": current.material_id, "requested_revision": requested,
+        "resolved_revision": current.revision, "reason": "new_layout",
+    }
+
+
 def resolve_media_revision(store, material_id, requested, viewport, *, replay=False, language="en"):
     """Return the admitted revision, viewport and an auditable refresh record.
 
@@ -46,7 +63,7 @@ def resolve_media_revision(store, material_id, requested, viewport, *, replay=Fa
     viewport = dict(viewport or {})
     current = store.manifest(material_id)
     if current.render_mode not in {"video", "audio"}:
-        return requested, viewport, None
+        return _after_new_layout(store, current, requested, viewport)
     if requested is None or requested == current.revision:
         return current.revision, viewport, None
     if not isinstance(requested, int) or not 1 <= requested < current.revision:

@@ -8,6 +8,7 @@ from deeptutor.reading.extensions import (
     ReadingExtensionManifest,
     ReadingExtensionResult,
 )
+from deeptutor.reading.page_words import spoken_language, spoken_text
 
 
 class ReadAloudExtension:
@@ -24,9 +25,10 @@ class ReadAloudExtension:
     def run_action(self, action: str, context: ReadingContext) -> ReadingExtensionResult:
         if action != "read":
             raise ValueError(f"Unsupported read-aloud action: {action}")
+        text = spoken_text(context.visible_text)
         return ReadingExtensionResult(
             type="browser_speech",
-            payload={"text": context.visible_text, "locale": context.locale},
+            payload={"text": text, "locale": spoken_language(text, context.locale)},
         )
 
 

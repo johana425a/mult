@@ -218,7 +218,8 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
         return None
     source = matches[0]
     validate_workspace_source(source)
-    grounded = await ground_workspace_source(source, max_chars=24000)
+    # Only the version of the file is needed here, not its text.
+    grounded = await ground_workspace_source(source, max_chars=2000)
     if not grounded.available:
         return None
     identity = validate_workspace_source(grounded)
@@ -227,10 +228,15 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
     return expected if source_index.get(expected) else None
 
 
-async def mastery_source_evidence(path_id, source_id):
-    """Resolve a source id from this topic; callers cannot supply paths/bytes."""
+async def mastery_source_evidence(path_id, source_id, *, shown=None):
+    """Resolve a source id from this topic; callers cannot supply paths/bytes.
+
+    ``shown`` turns the text of the document into the part that the tutor gets.
+    Only the pictures of that part are fetched.
+    """
     from deeptutor.learning.storage import LearningStore
-    from deeptutor.learning.workspace_sources import ground_workspace_source, validate_workspace_source
+    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+    from deeptutor.learning.workspace_sources import ground_workspace_source, unit_header, validate_workspace_source
     from deeptutor.learning.workspace_visuals import collect_workspace_visuals
 
     topic = LearningStore().get_topic(path_id)
@@ -243,7 +249,7 @@ async def mastery_source_evidence(path_id, source_id):
         # The manifest derives its wf-id from the grounded file hash, so use
         # that same validated snapshot here rather than hashing a missing hash.
         validate_workspace_source(source)
-        grounded = await ground_workspace_source(source, max_chars=24000)
+        grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True)
         if not grounded.available:
             continue
         identity = validate_workspace_source(grounded)
@@ -251,5 +257,9 @@ async def mastery_source_evidence(path_id, source_id):
         expected = 'wf-' + hashlib.sha256(key.encode()).hexdigest()[:24]
         if expected != source_id:
             continue
-        return grounded, await collect_workspace_visuals([grounded])
+        part = shown(grounded.excerpt)[0] if shown else grounded.excerpt
+        near = grounded.model_copy(deep=True)
+        near.metadata['units'] = [unit for unit in grounded.metadata.get('units') or []
+                                  if unit_header(unit) in part]
+        return grounded, await collect_workspace_visuals([near])
     raise ValueError('This source is not attached to the active learning topic')

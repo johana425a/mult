@@ -1,0 +1,343 @@
+"""Books: what the model may write, and what a reader never loses (ADR 0043).
+
+The engine, the compiler and the storage are real. Only the model is replaced:
+by its replies where reading them is the subject, and by whole blocks where the
+page around them is.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import nullcontext
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
+
+from deeptutor.book import engine as engine_module  # noqa: E402
+from deeptutor.book.agents import spine_synthesizer  # noqa: E402
+from deeptutor.book.agents.page_planner import _named_block_type  # noqa: E402
+from deeptutor.book.blocks import base, callout, flash_cards, timeline  # noqa: E402
+from deeptutor.book.compiler import CompilerOptions, is_planned  # noqa: E402
+from deeptutor.book.engine import BookEngine, _source_limits  # noqa: E402
+from deeptutor.book.errors import OutlineUnavailable  # noqa: E402
+from deeptutor.book.evidence import balanced_slice, best_passage, excerpt_of  # noqa: E402
+from deeptutor.book.inputs import BookInputs  # noqa: E402
+from deeptutor.book.models import (  # noqa: E402
+    Block, BlockStatus, BlockType, Book, BookProposal, Chapter, ExplorationReport, Page, PageStatus,
+    SourceChunk, Spine)
+from deeptutor.book.overview_copy import overview_copy  # noqa: E402
+from deeptutor.book.storage import BookStorage  # noqa: E402
+
+
+class Paths:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def get_book_dir(self) -> Path:
+        return self.root
+
+    def get_book_root(self, book_id: str) -> Path:
+        return self.root / f'book_{book_id}'
+
+    def ensure_book_root(self, book_id: str) -> Path:
+        root = self.get_book_root(book_id)
+        for name in ('pages', 'assets'):
+            (root / name).mkdir(parents=True, exist_ok=True)
+        return root
+
+    def __getattr__(self, name: str):
+        files = {'get_book_manifest_file': 'manifest.json', 'get_book_spine_file': 'spine.json',
+                 'get_book_progress_file': 'progress.json', 'get_book_inputs_file': 'inputs.json',
+                 'get_book_log_file': 'log.md', 'get_book_pages_dir': 'pages',
+                 'get_book_learning_captures_file': 'learning_captures.json', 'get_book_assets_dir': 'assets'}
+        if name == 'get_book_page_file':
+            return lambda book_id, page_id: self.get_book_root(book_id) / 'pages' / f'{page_id}.json'
+        if name in files:
+            return lambda book_id: self.get_book_root(book_id) / files[name]
+        raise AttributeError(name)
+
+
+class Writer(base.BlockGenerator):
+    """Stands in for the model: writes a block, or fails, or lets the reader act first."""
+
+    def __init__(self, block_type: BlockType) -> None:
+        self.block_type = block_type
+        self.written: list[base.BlockContext] = []
+        self.fail = False
+        self.meanwhile = None
+
+    async def _generate(self, ctx):
+        self.written.append(ctx)
+        if self.meanwhile:
+            act, self.meanwhile = self.meanwhile, None
+            await act()
+        if self.fail:
+            raise base.GenerationFailure('Connection error')
+        return {'body': f'{self.block_type.value} v{len(self.written)}'}, [], {}
+
+
+class ABook(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='book-generation-')
+        self.addCleanup(temporary.cleanup)
+        self.storage = BookStorage(path_service=Paths(Path(temporary.name)))
+        scope = mock.patch.object(engine_module, 'book_model_scope', lambda *_a, **_k: nullcontext(None))
+        scope.start()
+        self.addCleanup(scope.stop)
+        self.engine = BookEngine(
+            storage=self.storage, compiler_options=CompilerOptions(phase=1, architect_llm_enabled=False))
+        registry = base.BlockGeneratorRegistry()
+        self.writers = {kind: Writer(kind) for kind in BlockType if kind != BlockType.USER_NOTE}
+        for writer in self.writers.values():
+            registry.register(writer)
+        self.engine.compiler.registry = registry
+        self.engine.compiler.attach_bridge_text = mock.AsyncMock()
+        chapter = Chapter(id='c1', title='酶', summary='酶的作用', learning_objectives=['解释活化能'], order=0)
+        self.storage.save_book(Book(id='b1', title='生化', language='zh', knowledge_bases=[]))
+        self.storage.save_spine(Spine(book_id='b1', chapters=[chapter]))
+        self.storage.save_page(Page(id='p1', book_id='b1', chapter_id='c1', title='酶'))
+        self.storage.save_exploration('b1', ExplorationReport(chunks=[
+            SourceChunk(chunk_id='k1', source='notebook', ref='n', text='酶降低反应的活化能')]))
+
+    def page(self) -> Page:
+        return self.storage.load_page('b1', 'p1')
+
+    async def compiled(self) -> Page:
+        return await self.engine.compile_page(book_id='b1', page_id='p1')
+
+    def first(self, kind: BlockType) -> Block:
+        return next(block for block in self.page().blocks if block.type == kind)
+
+
+class WhatTheReaderDoesMeanwhile(ABook):
+    async def test_a_note_written_during_generation_is_still_there(self):
+        async def add_note():
+            await self.engine.insert_block(
+                book_id='b1', page_id='p1', block_type=BlockType.USER_NOTE, params={'body': '我的笔记'})
+
+        self.writers[BlockType.TEXT].meanwhile = add_note
+        self.writers[BlockType.SECTION].meanwhile = add_note
+        page = await self.compiled()
+        self.assertEqual(page.status, PageStatus.READY)
+        kinds = [block.type for block in self.page().blocks]
+        self.assertIn(BlockType.USER_NOTE, kinds)
+        self.assertTrue(all(block.status == BlockStatus.READY for block in self.page().blocks))
+
+    async def test_a_removed_block_does_not_come_back(self):
+        await self.compiled()
+        gone = self.first(BlockType.QUIZ)
+
+        async def remove():
+            await self.engine.delete_block(book_id='b1', page_id='p1', block_id=gone.id)
+
+        for writer in self.writers.values():
+            writer.meanwhile = None
+        first_writer = self.writers[self.page().blocks[0].type]
+        first_writer.meanwhile = remove
+        await self.engine.compile_page(book_id='b1', page_id='p1', force=True)
+        self.assertIsNone(self.page().block_by_id(gone.id))
+
+    async def test_a_note_on_an_unwritten_chapter_does_not_count_as_the_chapter(self):
+        await self.engine.insert_block(
+            book_id='b1', page_id='p1', block_type=BlockType.USER_NOTE, params={'body': '先记一句'})
+        self.assertFalse(is_planned(self.page()))
+        await self.compiled()
+        kinds = {block.type for block in self.page().blocks}
+        self.assertIn(BlockType.USER_NOTE, kinds)
+        self.assertGreater(len(kinds), 1)
+
+
+class WritingAgain(ABook):
+    async def test_a_block_that_cannot_be_written_again_keeps_its_text(self):
+        await self.compiled()
+        quiz = self.first(BlockType.QUIZ)
+        self.writers[BlockType.QUIZ].fail = True
+        with mock.patch('asyncio.sleep', mock.AsyncMock()):
+            await self.engine.regenerate_block(book_id='b1', page_id='p1', block_id=quiz.id)
+        after = self.page().block_by_id(quiz.id)
+        self.assertEqual((after.status, after.payload), (BlockStatus.READY, quiz.payload))
+        self.assertIn('failure', after.metadata)
+        self.assertNotIn('kept_version', after.metadata)
+        self.writers[BlockType.QUIZ].fail = False
+        await self.engine.regenerate_block(book_id='b1', page_id='p1', block_id=quiz.id)
+        after = self.page().block_by_id(quiz.id)
+        self.assertNotEqual(after.payload, quiz.payload)
+        self.assertNotIn('failure', after.metadata)
+
+    async def test_a_whole_page_written_again_without_a_model_is_still_readable(self):
+        await self.compiled()
+        before = {block.id: block.payload for block in self.page().blocks}
+        for writer in self.writers.values():
+            writer.fail = True
+        with mock.patch('asyncio.sleep', mock.AsyncMock()):
+            await self.engine.compile_page(book_id='b1', page_id='p1', force=True)
+        self.assertEqual({block.id: block.payload for block in self.page().blocks}, before)
+
+    async def test_a_type_that_cannot_be_written_goes_back_to_the_old_one(self):
+        await self.compiled()
+        quiz = self.first(BlockType.QUIZ)
+        self.writers[BlockType.FLASH_CARDS].fail = True
+        with mock.patch('asyncio.sleep', mock.AsyncMock()):
+            await self.engine.change_block_type(
+                book_id='b1', page_id='p1', block_id=quiz.id, new_type=BlockType.FLASH_CARDS)
+        after = self.page().block_by_id(quiz.id)
+        self.assertEqual((after.type, after.payload), (BlockType.QUIZ, quiz.payload))
+
+    async def test_a_block_written_again_still_has_the_sources_of_the_book(self):
+        await self.compiled()
+        quiz = self.first(BlockType.QUIZ)
+        await self.engine.regenerate_block(book_id='b1', page_id='p1', block_id=quiz.id)
+        added = await self.engine.insert_block(
+            book_id='b1', page_id='p1', block_type=BlockType.FLASH_CARDS, params={})
+        self.assertEqual(added.status, BlockStatus.READY)
+        for kind in (BlockType.QUIZ, BlockType.FLASH_CARDS):
+            context = self.writers[kind].written[-1]
+            self.assertEqual([chunk.chunk_id for chunk in context.exploration.chunks], ['k1'])
+
+
+class MorePractice(ABook):
+    async def asyncSetUp(self):
+        await self.compiled()
+        page = self.page()
+        quiz = next(block for block in page.blocks if block.type == BlockType.QUIZ)
+        quiz.payload = {'questions': [
+            {'question_id': 'q1', 'question': '酶改变平衡吗?', 'correct_answer': '不改变'},
+            {'question_id': 'q2', 'question': '酶是什么?', 'correct_answer': '催化剂'}]}
+        self.storage.save_page(page)
+        self.quiz = quiz.id
+
+    async def answer(self, question: str, right: bool):
+        await self.engine.record_quiz_attempt(
+            book_id='b1', page_id='p1', block_id=self.quiz, question_id=question, user_answer='x', is_correct=right)
+
+    async def test_it_is_about_the_questions_that_went_wrong(self):
+        await self.answer('q1', False)
+        await self.answer('q2', True)
+        await self.engine.supplement_for_weakness(book_id='b1', page_id='p1', topic='酶', block_id=self.quiz)
+        ids = [block.id for block in self.page().blocks]
+        added = self.page().blocks[ids.index(self.quiz) + 1:][:3]
+        self.assertEqual([block.type for block in added], [BlockType.CALLOUT, BlockType.TEXT, BlockType.QUIZ])
+        self.assertEqual(added[2].params['missed_questions'], ['酶改变平衡吗? → 不改变'])
+        self.assertIn('酶改变平衡吗?', self.writers[BlockType.QUIZ].written[-1].emphasis())
+
+    async def test_asking_twice_adds_nothing_but_a_new_mistake_does(self):
+        await self.answer('q1', False)
+        first = await self.engine.supplement_for_weakness(
+            book_id='b1', page_id='p1', topic='酶', block_id=self.quiz)
+        count = len(self.page().blocks)
+        again = await self.engine.supplement_for_weakness(
+            book_id='b1', page_id='p1', topic='酶', block_id=self.quiz)
+        self.assertEqual((again.id, len(self.page().blocks)), (first.id, count))
+        await self.answer('q2', False)
+        await self.engine.supplement_for_weakness(book_id='b1', page_id='p1', topic='酶', block_id=self.quiz)
+        self.assertEqual(len(self.page().blocks), count + 3)
+
+
+class WhatModelsWrite(unittest.TestCase):
+    def test_an_outline_in_any_usable_form(self):
+        read = spine_synthesizer.read_outline
+        for reply in (
+            '{"chapters":[{"title":"酶"},{"title":"代谢"}]}',
+            '```json\n{"outline":[{"name":"第1章 酶"},{"name":"第2章 代谢"}]}\n```',
+            '{"spine":{"chapters":[{"title":"1. 酶"},{"title":"2. 代谢"}]},"concept_graph":{}}',
+            '["酶","代谢"]',
+            '好的,大纲如下:\n第1章 酶\n第2章 代谢',
+        ):
+            titles = [spine_synthesizer._title_of(row) for row in read(reply)['chapters']]
+            self.assertEqual(titles, ['酶', '代谢'], reply)
+        for reply in ('', '抱歉,我无法完成。', '["抱歉,我无法完成。"]'):
+            self.assertEqual(read(reply)['chapters'], [], reply)
+
+    def test_no_outline_is_an_error_and_not_a_book_of_one_made_up_chapter(self):
+        class Silent(spine_synthesizer.SpineSynthesizer):
+            def __init__(self):
+                self.language, self.max_rounds, self.critique_enabled = 'zh', 1, False
+
+            async def _ask(self, *_args, **_kwargs):
+                return ''
+
+            async def _draft(self, *_args, **_kwargs):
+                raise OutlineUnavailable('no outline')
+
+        with self.assertRaises(OutlineUnavailable):
+            asyncio.run(Silent().synthesize(book_id='b1', proposal=BookProposal(title='酶'), exploration=None))
+
+    def test_cards_and_events_with_other_field_names(self):
+        self.assertEqual(flash_cards.read_card({'question': '酶?', 'answer': '催化剂'})['back'], '催化剂')
+        self.assertEqual(flash_cards.read_card({'酶': '催化剂'})['front'], '酶')
+        self.assertEqual(flash_cards.read_card(['酶', '催化剂'])['front'], '酶')
+        self.assertIsNone(flash_cards.read_card({'front': '酶'}))
+        self.assertEqual(timeline.read_event({'year': 1913, 'event': '米氏方程'}),
+                         {'date': '1913', 'title': '米氏方程', 'description': ''})
+        self.assertIsNone(timeline.read_event({}))
+
+    def test_a_planned_block_type_in_other_words(self):
+        for value, kind in (('Flash Cards', BlockType.FLASH_CARDS), ('flash-cards', BlockType.FLASH_CARDS),
+                            ('QUIZ', BlockType.QUIZ)):
+            self.assertEqual(_named_block_type(value), kind, value)
+        self.assertIsNone(_named_block_type('poem'))
+
+    def test_each_block_is_told_what_it_alone_is_about(self):
+        asked: list[str] = []
+
+        async def prose(*, user_prompt, **_kwargs):
+            asked.append(user_prompt)
+            return '酶不改变平衡。'
+
+        block = Block(type=BlockType.CALLOUT, params={'focus': '活化能', 'missed_questions': ['酶改变平衡吗?']})
+        context = base.BlockContext(book_id='b1', chapter=Chapter(id='c1', title='酶'), page=Page(book_id='b1'),
+                                    block=block, language='zh')
+        with mock.patch.object(callout, 'llm_prose', prose):
+            asyncio.run(callout.CalloutGenerator().generate(context))
+        self.assertIn('本块只讲：活化能', asked[0])
+        self.assertIn('酶改变平衡吗?', asked[0])
+
+
+class WhatAPromptSeesOfTheSources(unittest.TestCase):
+    @staticmethod
+    def page(number: int, file: str = 'a.pdf', text: str = '') -> SourceChunk:
+        return SourceChunk(
+            chunk_id=f'{file}-{number}', source='workspace_file', ref=file,
+            text=f'[{file}; sha256={"a" * 64}; locator={{"page": {number}}}; partial=False]\n' + (text or f'第 {number} 页'),
+            metadata={'path': file, 'locator': {'page': number}})
+
+    def test_pages_from_all_over_every_file(self):
+        chunks = [self.page(number) for number in range(1, 301)] + [self.page(number, 'b.md') for number in range(1, 5)]
+        chosen = balanced_slice(chunks, limit=20)
+        self.assertEqual(len(chosen), 20)
+        pages = [chunk.metadata['locator']['page'] for chunk in chosen if chunk.ref == 'a.pdf']
+        self.assertGreater(max(pages), 200)
+        self.assertEqual(sum(chunk.ref == 'b.md' for chunk in chosen), 4)
+
+    def test_the_passage_about_the_question_and_where_it_stands(self):
+        text = '前言。' * 200 + '\n米氏常数等于最大速度一半时的底物浓度。\n' + '附录。' * 200
+        shown = best_passage(text, '米氏常数是什么', 120)
+        self.assertIn('米氏常数等于', shown)
+        self.assertLessEqual(len(shown), 122)
+        excerpt = excerpt_of(self.page(7, text='酶降低活化能'), limit=100, query='活化能')
+        self.assertEqual(excerpt, '[a.pdf, page 7] 酶降低活化能')
+
+
+class WhatTheOverviewAdmits(unittest.TestCase):
+    def test_a_material_read_in_part_or_not_at_all_is_named(self):
+        inputs = BookInputs(source_refs=[
+            {'kind': 'workspace_file', 'label': '教材.pdf', 'available': True, 'metadata': {'partial': True}},
+            {'kind': 'workspace_file', 'label': '坏.pdf', 'available': False, 'metadata': {}},
+            {'kind': 'workspace_file', 'label': '好.md', 'available': True, 'metadata': {'partial': False}},
+            {'kind': 'workspace_file', 'label': '选段.pdf', 'available': True,
+             'metadata': {'partial': True, 'locator': {'page': 3}}}])
+        lines = _source_limits(inputs, ExplorationReport(unseen_pictures=4), overview_copy('zh'))
+        self.assertEqual(len(lines), 3)
+        self.assertIn('教材.pdf', lines[0])
+        self.assertIn('坏.pdf', lines[1])
+        self.assertIn('4 张图片', lines[2])
+        self.assertNotIn('好.md', ''.join(lines))
+        self.assertNotIn('选段.pdf', ''.join(lines))
+
+
+if __name__ == '__main__':
+    unittest.main()

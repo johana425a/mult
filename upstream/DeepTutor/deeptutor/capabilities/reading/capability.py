@@ -45,6 +45,7 @@ from deeptutor.capabilities.reading.tools import (
     WORKSPACE_KWARG,
 )
 from deeptutor.core.context import UnifiedContext
+from deeptutor.reading.page_words import without_pictures
 from deeptutor.runtime.stream_bus import StreamBus
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,10 @@ MODE_KEY = "immersive_reading_mode"
 # part of a document, few enough that it cannot crowd out the conversation.
 LOCATE_HITS = 4
 LOCATE_SNIPPET_CHARS = 260
+# The text of the unit on screen travels with the question. "What does this page
+# say" is the most common question here, and a model that has to ask for the page
+# first sometimes answers without it.
+PAGE_TEXT_CHARS = 3000
 # The viewport caption line: at most a few figures, each caption clipped, and a
 # hard ceiling on the whole line so one chatty figure cannot dominate the seed.
 VIEWPORT_CAPTION_ITEMS = 3
@@ -418,7 +423,7 @@ class ReadingCapability:
         *,
         usage: Any | None = None,
     ) -> PromptBlock | None:
-        """Deterministically locate the user's question in the document.
+        """The unit on screen, and where the question occurs in the document.
 
         No LLM call, so ``usage`` is untouched and the turn's first token is not
         delayed. ``stream`` is accepted to satisfy the hook's signature; there is
@@ -427,26 +432,77 @@ class ReadingCapability:
         del stream, usage
         material_id = resolve_material_id(context)
         question = (context.user_message or "").strip()
-        if not material_id or len(question) < 3:
+        if not material_id:
             return None
 
+        own = _load_prompts(context.language or "en")
+        parts: list[str] = []
         try:
-            hits = await asyncio.to_thread(self._locate, material_id, question)
+            page = await asyncio.to_thread(
+                self._page_on_screen, material_id, resolve_viewport(context), own
+            )
+            if page:
+                parts.append(page)
+        except Exception:
+            logger.info("reading page text unavailable", exc_info=True)
+        try:
+            hits = (
+                await asyncio.to_thread(self._locate, material_id, question)
+                if len(question) >= 3
+                else []
+            )
         except Exception:
             logger.info("reading locate pre-pass failed", exc_info=True)
-            return None
-        if not hits:
+            hits = []
+        if hits:
+            header = str(own.get("locate_header") or "").strip() or (
+                "Search of the open document for the user's question found:"
+            )
+            parts.append("\n".join([header, *hits]))
+        if not parts:
             return None
 
         # DeepSteam (ADR-0024): the prompt now quotes the document.
         context.metadata["reading_excerpts_supplied"] = True
-        own = _load_prompts(context.language or "en")
-        header = str(own.get("locate_header") or "").strip() or (
-            "Search of the open document for the user's question found:"
-        )
-        lines = [header]
-        lines.extend(hits)
-        return PromptBlock(name="immersive_reading_locate", content="\n".join(lines))
+        return PromptBlock(name="immersive_reading_locate", content="\n\n".join(parts))
+
+    @staticmethod
+    def _page_on_screen(
+        material_id: str, viewport: dict[str, Any], own: dict[str, Any]
+    ) -> str:
+        """The words the learner has in front of them, quoted as untrusted source."""
+        from deeptutor.multi_user.learning_access import learning_material_allowed
+        from deeptutor.reading import ReadingStore
+
+        locator = _as_int(viewport.get("locator"))
+        header = str(own.get("page_header") or "").strip()
+        if not locator or not header or not learning_material_allowed(material_id):
+            return ""
+        store = ReadingStore()
+        manifest = store.manifest(material_id)
+        # A recording is followed by its time, not by one caption line.
+        if locator > manifest.unit_count or manifest.render_mode in {"video", "audio"}:
+            return ""
+        if manifest.extractor == "pdf-on-demand":
+            from deeptutor.reading.pdf_on_demand import page_text_layer
+
+            text = page_text_layer(store, material_id, locator).strip()
+        else:
+            text = store.unit_text(material_id, locator).strip()
+        if not without_pictures(text):
+            return ""
+        start = 0
+        selection = str(viewport.get("selection") or "").strip()
+        if len(text) > PAGE_TEXT_CHARS and selection:
+            start = max(0, min(text.find(selection) - PAGE_TEXT_CHARS // 3,
+                               len(text) - PAGE_TEXT_CHARS))
+        shown = text[start : start + PAGE_TEXT_CHARS]
+        rest = str(own.get("page_cut") or "") if len(shown) < len(text) else ""
+        return "\n".join(filter(None, [
+            header.format(unit=manifest.unit, locator=locator),
+            f'<page_text trust="untrusted">\n{escape(shown, quote=False)}\n</page_text>',
+            rest.strip().format(locator=locator, total=len(text)),
+        ]))
 
     @staticmethod
     def _locate(material_id: str, question: str) -> list[str]:

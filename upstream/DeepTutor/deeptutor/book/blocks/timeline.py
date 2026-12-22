@@ -10,10 +10,28 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.utils.model_replies import first_value, passage, words
+
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json
 from ._prompts import get_book_prompt, load_book_prompts
 from .base import BlockContext, BlockGenerator, GenerationFailure
+
+_DATE = ("date", "time", "year", "when", "period", "日期", "时间", "年份")
+_TITLE = ("title", "event", "name", "headline", "标题", "事件")
+_DESCRIPTION = ("description", "detail", "details", "summary", "text", "significance", "说明", "描述")
+
+
+def read_event(item: Any) -> dict[str, str] | None:
+    if isinstance(item, str):
+        return {"date": "", "title": words(item, 160), "description": ""} if item.strip() else None
+    if not isinstance(item, dict):
+        return None
+    title = words(first_value(item, _TITLE), 160)
+    description = passage(first_value(item, _DESCRIPTION), 600)
+    if not title and not description:
+        return None
+    return {"date": words(first_value(item, _DATE), 80), "title": title, "description": description}
 
 
 class TimelineGenerator(BlockGenerator):
@@ -33,7 +51,7 @@ class TimelineGenerator(BlockGenerator):
             chapter_summary=chapter_summary or none_label,
         )
         data = await llm_json(
-            user_prompt=user_prompt,
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=800,
             temperature=0.4,
@@ -42,18 +60,8 @@ class TimelineGenerator(BlockGenerator):
             reasoning_effort="none",
         )
         events_raw = data.get("events") if isinstance(data, dict) else None
-        events: list[dict[str, str]] = []
-        if isinstance(events_raw, list):
-            for item in events_raw[:8]:
-                if not isinstance(item, dict):
-                    continue
-                events.append(
-                    {
-                        "date": str(item.get("date") or "")[:80],
-                        "title": str(item.get("title") or "")[:160],
-                        "description": str(item.get("description") or "")[:600],
-                    }
-                )
+        rows = events_raw if isinstance(events_raw, list) else []
+        events = [event for event in map(read_event, rows) if event][:8]
         if not events:
             raise GenerationFailure("LLM did not return any timeline events.")
         return (

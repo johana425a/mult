@@ -262,11 +262,22 @@ export default function BlockRenderer({
     (block.payload as Record<string, unknown> | undefined)?.bridge_text ?? "",
   ).trim();
   const showBridge = bridgeText.length > 0;
+  // Written again without success: this is still the earlier version.
+  const keptEarlierVersion = Boolean(block.metadata?.failure);
 
   return (
     <div className="group relative" data-block-id={block.id}>
       {block.type !== "user_note" && block.type !== "concept_graph" && (
         <ResolvedModelBadge value={block.metadata?.resolved_model} className="mb-2" />
+      )}
+      {keptEarlierVersion && (
+        <div
+          data-block-kept="true"
+          className="mb-2 flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
+        >
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          {t("It could not be written again, so this is still the earlier version.")}
+        </div>
       )}
       {showBridge && (
         <div className="mb-3 text-[var(--foreground)]">

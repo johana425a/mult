@@ -28,7 +28,7 @@ _NOTED = 'noted:'  # a part of the learner's record that this turn wrote
 # subagent) may have read anything, so it is accepted for every claim.
 _MATERIAL_TOOLS = frozenset({
     'read', 'grep', 'read_image', 'read_document', 'read_document_image', 'read_file', 'read_source',
-    'read_material', 'search_material', 'view_figure', 'rag', 'kb_files', 'obsidian_read',
+    'read_note', 'read_material', 'search_material', 'view_figure', 'rag', 'kb_files', 'obsidian_read',
     'obsidian_search', 'marginnote_read', 'marginnote_search', 'ima_read', 'ima_note_search',
     'workspace_read', 'workspace_search', 'workspace_document_read', 'workspace_document_image',
     # classroom (OpenMAIC)

@@ -117,13 +117,12 @@ class NotebookManager:
     @contextmanager
     def _locked(self, notebook_id: str) -> Iterator[None]:
         """Hold the per-notebook lock for one read-modify-write cycle."""
-        with self._locks_guard:
-            lock = self._notebook_locks.get(notebook_id)
-            if lock is None:
-                lock = threading.RLock()
-                self._notebook_locks[notebook_id] = lock
-        with lock:
+        with self._lock_of(notebook_id):
             yield
+
+    def _lock_of(self, notebook_id: str) -> threading.RLock:
+        with self._locks_guard:
+            return self._notebook_locks.setdefault(notebook_id, threading.RLock())
 
     def _ensure_index(self) -> None:
         if not self.index_file.exists():
@@ -224,11 +223,27 @@ class NotebookManager:
             logger.error("notebook %s failed to load from %s: %s", notebook_id, filepath, exc)
             raise NotebookCorruptedError(notebook_id, filepath, exc) from exc
         if self._sanitize_loaded_notebook(notebook) and not read_only:
-            try:
-                self._save_notebook(notebook_id, notebook)
-            except Exception:
-                logger.warning("could not persist sanitized notebook %s", notebook_id)
+            self._persist_sanitized(notebook_id)
         return notebook
+
+    def _persist_sanitized(self, notebook_id: str) -> None:
+        """Clean the stored summaries too, from the file as it is now.
+
+        Readers hold no lock, so writing back the copy they loaded could undo a
+        save that landed in between. A busy lock means someone is writing the
+        notebook, and that write cleans it.
+        """
+        lock = self._lock_of(notebook_id)
+        if not lock.acquire(blocking=False):
+            return
+        try:
+            current = self._load_notebook(notebook_id, read_only=True)
+            if current is not None:
+                self._save_notebook(notebook_id, current)
+        except Exception:
+            logger.warning("could not persist sanitized notebook %s", notebook_id)
+        finally:
+            lock.release()
 
     def _sanitize_loaded_notebook(self, notebook: dict) -> bool:
         changed = False

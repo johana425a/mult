@@ -200,10 +200,16 @@ def image_index_from_name(name: str) -> int:
 
 def build_marker(image: EmbeddedImage) -> str:
     """The canonical in-text marker for one image."""
-    return f"[图片 {image_index_from_name(image.name)}: {image.name}]"
+    return marker_text(image_index_from_name(image.name), image.name)
 
 
-_MARKER_PATTERN = re.compile(r"\[图片 (\d+): ([^\]\s]+)\]")
+def marker_text(number: int, name: str) -> str:
+    """The marker the reader draws a stored picture in place of."""
+    return f"[图片 {number}: {name}]"
+
+
+# Materials imported by earlier versions carry the English word.
+_MARKER_PATTERN = re.compile(r"\[(?:图片|Image) (\d+): ([^\]\s]+)\]")
 
 
 def find_markers(text: str) -> list[tuple[int, str]]:
@@ -640,6 +646,7 @@ __all__ = [
     "SUPPORTED_IMAGE_EXTENSIONS",
     "build_marker",
     "find_markers",
+    "marker_text",
     "image_index_from_name",
     "reading_image_budget",
     "extract_docx_rich",
