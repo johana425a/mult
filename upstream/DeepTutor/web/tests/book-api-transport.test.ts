@@ -21,3 +21,23 @@ test("long-running Book operations use the streaming WebSocket transport", () =>
   assert.match(source, /type:\s*["']compile_page["']/);
   assert.match(source, /["']compile_page_result["']/);
 });
+
+test("every book address the page asks for exists on the server", () => {
+  // The estimate was asked for outside /books and answered 404 every time;
+  // the page hides that failure on purpose, so nobody saw it.
+  const router = readFileSync(
+    path.resolve(process.cwd(), "../deeptutor/api/routers/book.py"),
+    "utf8",
+  );
+  const shape = (address: string) =>
+    address.replace(/\$\{[^}]*\}|\{[^}]*\}/g, "*").replace(/\?.*$/, "");
+  const known = new Set(
+    [...router.matchAll(/@router\.\w+\(\s*"([^"]+)"/g)].map((match) => shape(match[1])),
+  );
+  const asked = [...source.matchAll(/[`"](\/[a-z-]+[^`"\s]*)[`"]/g)]
+    .map((match) => match[1])
+    .filter((address) => !address.startsWith("/ws") && !address.startsWith("/api"))
+    .map(shape);
+  assert.ok(asked.length > 10);
+  assert.deepEqual(asked.filter((address) => !known.has(address)), []);
+});

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import type { Block } from "@/lib/book-types";
 
 interface Card {
@@ -35,9 +36,9 @@ export default function FlashCardsBlock({ block }: FlashCardsBlockProps) {
       </div>
       <button
         onClick={() => setShowBack((v) => !v)}
-        className="mt-3 flex h-40 w-full flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-6 text-center transition hover:border-[var(--primary)]/40"
+        className="mt-3 flex min-h-40 w-full flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-6 py-3 text-center transition hover:border-[var(--primary)]/40"
       >
-        <span
+        <div
           key={showBack ? "back" : `front-${idx}`}
           data-anim={showBack ? "flip" : "view"}
           className="flex flex-col items-center gap-2"
@@ -45,15 +46,19 @@ export default function FlashCardsBlock({ block }: FlashCardsBlockProps) {
           <span className="text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
             {showBack ? t("Answer") : t("Question")}
           </span>
-          <span className="text-base font-medium text-[var(--foreground)]">
-            {showBack ? card.back : card.front}
-          </span>
+          <MarkdownRenderer
+            content={(showBack ? card.back : card.front) || ""}
+            variant="compact"
+            className="text-base font-medium text-[var(--foreground)]"
+          />
           {!showBack && card.hint && (
-            <span className="text-xs italic text-[var(--muted-foreground)]">
-              {t("Hint")}: {card.hint}
-            </span>
+            <MarkdownRenderer
+              content={`${t("Hint")}: ${card.hint}`}
+              variant="compact"
+              className="text-xs italic text-[var(--muted-foreground)]"
+            />
           )}
-        </span>
+        </div>
       </button>
       <div className="mt-3 flex items-center justify-between">
         <button
@@ -80,7 +85,7 @@ export default function FlashCardsBlock({ block }: FlashCardsBlockProps) {
           disabled={idx >= cards.length - 1}
           className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-xs disabled:opacity-30"
         >
-          {t("Next")} <ChevronRight className="h-3.5 w-3.5" />
+          {t("Next card")} <ChevronRight className="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

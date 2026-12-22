@@ -6,6 +6,7 @@ import {
   BookmarkCheck,
   Sparkles,
 } from "lucide-react";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import type { Block } from "@/lib/book-types";
 
 const VARIANT_STYLES: Record<
@@ -59,7 +60,7 @@ export default function CalloutBlock({ block }: CalloutBlockProps) {
         >
           {label}
         </div>
-        <div className="text-[14.5px] leading-relaxed">{body}</div>
+        <MarkdownRenderer content={body} variant="compact" className="text-[14.5px] leading-relaxed" />
       </div>
     </aside>
   );
