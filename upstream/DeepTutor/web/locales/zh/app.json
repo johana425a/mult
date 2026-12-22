@@ -2875,7 +2875,7 @@
   "Unread": "未读",
   "Bookmark this chapter": "收藏本章",
   "Remove bookmark": "取消收藏",
-  "← / → to turn pages": "← / → 先阅读再翻页",
+  "← / → to turn pages": "← / → 逐屏翻页",
   "Chapter progress: {{percent}}%": "本章进度：{{percent}}%",
   "Edit text": "编辑正文",
   "Edit note": "编辑笔记",
@@ -5960,5 +5960,8 @@
   "Connection": "联系",
   "Tip": "小提示",
   "Diagram": "示意图",
-  "Illustration": "插图"
+  "Illustration": "插图",
+  "Answer again": "重新作答",
+  "Check answer": "检查答案",
+  "Not finished": "未完成"
 }

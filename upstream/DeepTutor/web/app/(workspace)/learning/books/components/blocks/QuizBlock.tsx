@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
+  RotateCcw,
   Sparkles,
   XCircle,
 } from "lucide-react";
@@ -15,8 +17,10 @@ import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import type { Block, QuizAttempt } from "@/lib/book-types";
 import {
   isChoiceQuizQuestion,
+  isConceptQuizQuestion,
   normalizeQuizQuestionType,
   resolveChoiceAnswerKey,
+  resolveConceptAnswer,
 } from "@/lib/quiz-question-type";
 
 export interface QuizAttemptArgs {
@@ -35,6 +39,12 @@ interface QuizQuestion {
   explanation?: string;
   difficulty?: string;
 }
+
+const DIFFICULTY_LABELS: Record<string, string> = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+};
 
 export interface QuizBlockProps {
   block: Block;
@@ -146,47 +156,55 @@ function QuizQuestionCard({
 }) {
   const { t } = useTranslation();
   const normalizedType = normalizeQuizQuestionType(question.question_type);
-  const options = question.options || {};
-  const isChoice = isChoiceQuizQuestion(normalizedType);
   const correct = String(question.correct_answer || "").trim();
-  const correctChoiceKey = resolveChoiceAnswerKey(correct, options);
+  const isTrueFalse = isConceptQuizQuestion(normalizedType);
+  const options: Record<string, string> = isTrueFalse
+    ? { true: t("True"), false: t("False") }
+    : isChoiceQuizQuestion(normalizedType)
+      ? Object.fromEntries(
+          Object.entries(question.options || {}).map(([key, label]) => [
+            key.toUpperCase(),
+            label,
+          ]),
+        )
+      : {};
+  const picks = Object.keys(options).length > 0;
+  const correctKey = isTrueFalse
+    ? resolveConceptAnswer(correct)
+    : resolveChoiceAnswerKey(correct, options);
 
   // Restore what the reader last did, so leaving and coming back doesn't wipe
   // their answers — the attempts were always persisted, just never read back.
   const [selected, setSelected] = useState<string | null>(
-    previous && isChoice ? previous.user_answer || null : null,
+    (previous && picks && previous.user_answer) || null,
   );
   const [revealed, setRevealed] = useState(!!previous);
   const [selfGraded, setSelfGraded] = useState<boolean | null>(
-    previous && !isChoice ? previous.is_correct : null,
+    previous && !picks ? previous.is_correct : null,
   );
+  // The solution was shown before any answer: what is picked after it says
+  // nothing about what the reader knows.
+  const [peeked, setPeeked] = useState(false);
 
-  const reportedRef = useRef<string | null>(
-    previous
-      ? `${question.question_id || index}:${previous.user_answer || ""}`
-      : null,
-  );
+  const reveal = () => {
+    setRevealed(true);
+    if (!picks) return;
+    if (!selected) {
+      setPeeked(true);
+    } else if (!peeked) {
+      onAttempt?.({
+        questionId,
+        userAnswer: selected,
+        // A key that names none of the options cannot say who is right.
+        isCorrect: correctKey in options ? selected === correctKey : undefined,
+      });
+    }
+  };
 
-  // Choice questions grade themselves the moment the answer is revealed.
-  useEffect(() => {
-    if (!isChoice || !revealed || !selected || !onAttempt) return;
-    const reportKey = `${questionId}:${selected}`;
-    if (reportedRef.current === reportKey) return;
-    reportedRef.current = reportKey;
-    onAttempt({
-      questionId,
-      userAnswer: selected,
-      isCorrect: selected.toUpperCase() === correctChoiceKey,
-    });
-  }, [
-    isChoice,
-    revealed,
-    selected,
-    onAttempt,
-    questionId,
-    correctChoiceKey,
-    index,
-  ]);
+  const hide = () => {
+    setRevealed(false);
+    setSelected(null);
+  };
 
   const recordSelfGrade = (isCorrect: boolean) => {
     setSelfGraded(isCorrect);
@@ -215,23 +233,28 @@ function QuizQuestionCard({
         </div>
         {question.difficulty && (
           <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
-            {question.difficulty}
+            {t(
+              DIFFICULTY_LABELS[question.difficulty.toLowerCase()] ||
+                question.difficulty,
+            )}
           </span>
         )}
       </div>
 
-      {isChoice && Object.keys(options).length > 0 ? (
+      {picks ? (
         <div className="mt-3 space-y-1.5">
           {Object.entries(options).map(([key, label]) => {
-            const upperKey = key.toUpperCase();
-            const isSelected = selected === upperKey;
-            const isCorrect = revealed && upperKey === correctChoiceKey;
+            const isSelected = selected === key;
+            const isCorrect = revealed && key === correctKey;
             const isWrongPick =
-              revealed && isSelected && upperKey !== correctChoiceKey;
+              revealed && isSelected && correctKey in options && !isCorrect;
             return (
               <button
                 key={key}
-                onClick={() => setSelected(upperKey)}
+                type="button"
+                aria-pressed={isSelected}
+                disabled={revealed}
+                onClick={() => setSelected(key)}
                 className={`flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
                   isCorrect
                     ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-100"
@@ -239,12 +262,14 @@ function QuizQuestionCard({
                       ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100"
                       : isSelected
                         ? "border-[var(--primary)] bg-[var(--primary)]/8 text-[var(--foreground)]"
-                        : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]/40"
+                        : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] enabled:hover:border-[var(--primary)]/40"
                 }`}
               >
-                <span className="font-mono text-xs uppercase text-[var(--muted-foreground)]">
-                  {upperKey}.
-                </span>
+                {!isTrueFalse && (
+                  <span className="font-mono text-xs uppercase text-[var(--muted-foreground)]">
+                    {key}.
+                  </span>
+                )}
                 <div className="min-w-0 flex-1 break-words">
                   <MarkdownRenderer
                     content={label}
@@ -269,27 +294,38 @@ function QuizQuestionCard({
 
       <div className="mt-3 flex items-center justify-between gap-2">
         <button
-          onClick={() => setRevealed((v) => !v)}
+          type="button"
+          onClick={revealed ? hide : reveal}
           className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs font-medium text-[var(--muted-foreground)] hover:border-[var(--primary)]/40 hover:text-[var(--primary)]"
         >
-          {revealed ? (
+          {revealed && picks ? (
+            <RotateCcw className="h-3.5 w-3.5" />
+          ) : revealed ? (
             <EyeOff className="h-3.5 w-3.5" />
+          ) : selected ? (
+            <Check className="h-3.5 w-3.5" />
           ) : (
             <Eye className="h-3.5 w-3.5" />
           )}
-          {revealed ? t("Hide answer") : t("Reveal answer")}
+          {revealed
+            ? picks
+              ? t("Answer again")
+              : t("Hide answer")
+            : selected
+              ? t("Check answer")
+              : t("Reveal answer")}
         </button>
-        {revealed && correct && isChoice && (
+        {revealed && correct && picks && (
           <span className="text-xs text-[var(--muted-foreground)]">
             {t("Answer")}:{" "}
             <span className="font-mono text-[var(--foreground)]">
-              {correctChoiceKey || correct}
+              {isTrueFalse ? options[correctKey] || correct : correctKey}
             </span>
           </span>
         )}
       </div>
 
-      {revealed && correct && !isChoice && (
+      {revealed && correct && !picks && (
         <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--card)]/70 p-2">
           <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--muted-foreground)]">
             {t("Answer")}
@@ -305,7 +341,7 @@ function QuizQuestionCard({
 
       {/* Written answers can only be graded by the reader. Without this they
           were invisible to progress entirely — practice chapters scored zero. */}
-      {revealed && !isChoice && (
+      {revealed && !picks && (
         <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[var(--muted)]/30 px-2.5 py-1.5">
           <span className="text-xs text-[var(--muted-foreground)]">
             {t("How did you do?")}

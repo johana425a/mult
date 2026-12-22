@@ -166,7 +166,7 @@ export default function BookLibrary({
           />
           <StatCard
             icon={<Loader2 size={14} />}
-            label={t('In progress')}
+            label={t('Not finished')}
             value={stats.inProgress}
             accent="text-violet-600 dark:text-violet-400"
           />
