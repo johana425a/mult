@@ -14,16 +14,26 @@ _CHAT_TOKEN_LIMIT_ALIASES = ("max_completion_tokens", "max_tokens")
 
 
 def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Convert Chat Completions messages to Responses API input items."""
-    system_prompt = ""
+    """Convert Chat Completions messages to ``(instructions, input items)``.
+
+    Every rule in front of the conversation goes into the instructions, in
+    order. What the app says to the model later on keeps its place.
+    """
+    rules: list[str] = []
     input_items: list[dict[str, Any]] = []
 
     for idx, msg in enumerate(messages):
         role = msg.get("role")
         content = msg.get("content")
 
-        if role == "system":
-            system_prompt = content if isinstance(content, str) else ""
+        if role in {"system", "developer"}:
+            text = _plain_text(content)
+            if text and input_items:
+                input_items.append(
+                    {"role": "developer", "content": [{"type": "input_text", "text": text}]}
+                )
+            elif text:
+                rules.append(text)
             continue
 
         if role == "user":
@@ -76,7 +86,20 @@ def convert_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str
                 {"type": "function_call_output", "call_id": call_id, "output": output_text}
             )
 
-    return system_prompt, input_items
+    return "\n\n".join(rules), input_items
+
+
+def _plain_text(content: Any) -> str:
+    """The text of a message that is a string or a list of text parts."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(
+        part["text"]
+        for part in content
+        if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]
+    )
 
 
 def convert_user_message(content: Any) -> dict[str, Any]:

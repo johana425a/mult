@@ -254,10 +254,15 @@ class UnifiedModelRuntime:
             cap = getattr(config, 'max_output_tokens', None)
             if cap:
                 maximum = min(maximum, cap)
+            # The Host's library names its rules `developer` as soon as a model
+            # has a strength to choose. Here they are `system`: the route to
+            # OpenAI used to leave a `developer` message out without a word,
+            # and most other providers refuse the name.
+            messages = [{**item, 'role': 'system'} if item['role'] == 'developer' else item for item in body['messages']]
             from integration.model_failures import invoke_with_recovery
             async def request(content, reasoning):
                 return await provider.chat_stream_with_retry(
-                    messages=body['messages'], tools=body.get('tools'), model=config.model,
+                    messages=messages, tools=body.get('tools'), model=config.model,
                     max_tokens=maximum, temperature=body.get('temperature', 0.7),
                     reasoning_effort=config.reasoning_effort, tool_choice=body.get('tool_choice'),
                     on_content_delta=content, on_reasoning_delta=reasoning,

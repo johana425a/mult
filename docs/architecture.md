@@ -190,3 +190,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
 | 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |
 | 0083 | [スキャンの文字は、紙面での位置も使って読む](adr-0083-scanned-pages-by-place.md) |
+| 0084 | [アプリの決まりを、どのモデルにも必ず届ける](adr-0084-rules-reach-every-model.md) |

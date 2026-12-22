@@ -209,6 +209,16 @@ async def test_stream_preserves_tools_reasoning_usage_images_and_frozen_scope(ru
 
 
 @pytest.mark.anyio
+async def test_the_rules_of_the_host_reach_every_adapter_as_system_text(runtime):
+    broker, provider, _ = runtime
+    execution = broker.freeze()
+    sent = [{'role': 'developer', 'content': 'fixture rules'}, {'role': 'user', 'content': 'fixture'}]
+    await broker.completion(body(execution, messages=sent), authorization(execution))
+    assert provider.calls[0]['messages'] == [{'role': 'system', 'content': 'fixture rules'}, sent[1]]
+    assert sent[0]['role'] == 'developer'
+
+
+@pytest.mark.anyio
 async def test_cancelling_consumer_cancels_provider(runtime):
     broker, provider, _ = runtime
     provider.mode = 'cancel'

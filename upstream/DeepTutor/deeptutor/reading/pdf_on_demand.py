@@ -149,6 +149,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
     from .directory_commit import publish
     from .models import MaterialManifest, ReadingError
     from .store import MANIFEST_NAME, OUTLINE_NAME, RAW_DIR, _ID_LENGTH, _atomic_write, _safe_filename
+    from .titles import own_title
 
     with source.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -169,7 +170,7 @@ def ingest_pdf(store, source: Path, filename: str | None = None):
                 if not count:
                     raise ReadingError('The PDF has no pages.', reason='damaged')
                 outline = _pdf_outline(document, page_count=count)
-                title = str((document.metadata or {}).get('title') or '').strip()
+                title = own_title((document.metadata or {}).get('title'))
         except ReadingError:
             raise
         except Exception as exc:
