@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from deeptutor.services.cron.started import current_account, started_since
 from deeptutor.services.task_board import (
     CreateCard,
     LinkStatus,
@@ -31,18 +33,26 @@ def get_board() -> TaskBoard:
 async def board_events(request: Request):
     # Resolve once before streaming; each connection retains its account identity.
     store = await asyncio.to_thread(get_task_board_store)
+    account = current_account()
 
     async def events():
         revision = -1
         heartbeat = 0
+        started = None
         while not await request.is_disconnected():
+            # The one account-level stream of the page also names the turns
+            # that the scheduler started (ADR 0041).
+            started, turns = started_since(account, started)
+            for turn in turns:
+                yield f"event: scheduled-turn\ndata: {json.dumps(turn, ensure_ascii=False)}\n\n"
             current_revision = await asyncio.to_thread(store.revision)
             if current_revision != revision:
                 board = await asyncio.to_thread(store.read)
                 revision = board.revision
                 yield f"id: {revision}\ndata: {board.model_dump_json()}\n\n"
-            elif heartbeat % 30 == 0:
-                yield ": heartbeat\n\n"
+            elif heartbeat % 10 == 0:
+                # A named event, not a comment: the page must be able to see it.
+                yield "event: alive\ndata: 1\n\n"
             heartbeat += 1
             await asyncio.sleep(0.5)
 

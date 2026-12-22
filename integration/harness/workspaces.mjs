@@ -963,11 +963,17 @@ export async function createWorkspaceAdapter(ctx, options) {
       },
     })));
   }
+  // A conversation on a teaching page shows the turns that the application
+  // starts. A wake of this scheduler is not one of them: the model would run,
+  // and be paid for, without anything appearing in the chat (ADR 0041). Such a
+  // conversation schedules with the application's own cron tool.
+  const pageOwnsTurns = sessionId => Boolean(modelStates[ledgerId(sessionId)]?.task_context?.interaction);
   // Schedule's official runtime only needs this host seam to resume its bound
   // session. Using our adapter preserves selection and grants on cold delivery.
   class TaskSessionController extends Service {
     constructor(scope) { super(scope, 'sessionController'); }
     async resolveAgent(sessionId) {
+      if (pageOwnsTurns(sessionId)) return { error: new Error('scheduled_wake_has_no_page') };
       try { return { agent: await obtain(sessionId) }; }
       catch (error) { return { error }; }
     }
@@ -997,6 +1003,9 @@ export async function createWorkspaceAdapter(ctx, options) {
     async execute(args, exec) {
       if (args.capability === 'computer' && !allowDesktop(exec.agent)) {
         return {capability:'computer',status:'unavailable',tools:[],reason:'Desktop tools require a full-access root task with interactive consent outside plan mode.'};
+      }
+      if (args.capability === 'schedule' && pageOwnsTurns(exec.agent.id)) {
+        return {capability:'schedule',status:'unavailable',tools:[],reason:'In this conversation, schedule, list and cancel tasks with the teaching tool cron, called through invoke_surface_tool. If surface_tools does not list cron, tell the user that reminders are not available here. Never promise a reminder that no tool confirmed.'};
       }
       // The pre-execute card already approved this exact load (ADR-0017).
       if (args.capability === 'mcp' && accessLevel(exec.agent.id) !== 'full') {
@@ -1134,6 +1143,7 @@ export async function createWorkspaceAdapter(ctx, options) {
     for (const capability of modelStates[agent.id]?.capabilities ?? []) {
       // Earlier versions persisted the computer provider. A prior conversation
       // must not acquire the desktop on resume or on creation of a child agent.
+      if (capability === 'schedule' && pageOwnsTurns(agent.id)) continue;
       if (capability !== 'computer') await capabilities.enable(agent, capability);
     }
   }

@@ -1436,6 +1436,7 @@ class TurnExecutor:
                     "_summary_covers": getattr(history_result, "summary_covers", None),
                     "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
+                    "cron_job_id": str(payload.get("scheduled_task_id") or ""),
                     "question_followup_context": followup_question_context or {},
                     "selection_tutor_context": selection_tutor_context or {},
                     "notebook_references": notebook_references,

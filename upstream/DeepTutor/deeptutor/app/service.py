@@ -131,6 +131,8 @@ class TurnApplicationService:
             if not session_id or not await self._reclaim_unowned_active_turn(session_id):
                 raise
             session, turn = await runtime.start_turn(payload)
+        if request.preserve_session_preferences:
+            return session, turn
         await store.update_session_preferences(
             session["id"],
             {

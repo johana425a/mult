@@ -1814,6 +1814,203 @@ class RestartTests(JourneyCase):
         await self.assertNextSendWorks()
 
 
+class ScheduledTaskTests(JourneyCase):
+    """A task the learner scheduled runs as a turn of its conversation (ADR 0041)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from deeptutor.services.cron import executor, service, started
+
+        self.started = started
+        started._started.clear()
+        account = NS(id="fixture", is_admin=True, scope=NS(user_id="fixture"))
+        for target, value in (
+            ("deeptutor.multi_user.paths.user_context", lambda _user: nullcontext()),
+            ("deeptutor.multi_user.context.get_current_user", lambda: account),
+            ("deeptutor.services.workspace.context.workspace_context", lambda _id: nullcontext()),
+            ("deeptutor.services.workspace.context.data_workspace_ids", lambda: [""]),
+            ("deeptutor.app.container.get_application_container", lambda: NS(
+                store_provider=NS(get=lambda: self.app.store), turns=self.app.service)),
+            ("deeptutor.services.cron.service._STARTUP_GRACE_MS", 0),
+            ("deeptutor.services.cron.service._BUSY_RETRY_MS", 0),
+            ("deeptutor.services.cron.service._RETRY_DELAYS_MS", (0, 0, 0)),
+        ):
+            self.enterContext(patch(target, value))
+        self.service, self.execute = service, executor.execute_job
+        self.cron = self.scheduler()
+
+    def scheduler(self, on_job=None):
+        """The scheduler of one run of the app, on the same stored jobs."""
+        return self.service.CronService(self.dir / "jobs.sqlite3", on_job=on_job or self.execute)
+
+    def schedule(self, message="提醒我复习细胞膜", *, due_in=-1, **owner):
+        job = self.cron.add_job(
+            name="复习", message=message,
+            schedule=self.service.CronSchedule(kind="at", at_ms=self.service._now_ms() + 60_000),
+            owner=self.service.CronOwner(kind="chat", session_id="s", language="en", **owner),
+        )
+        job.state.next_run_at_ms = job.schedule.at_ms = self.service._now_ms() + due_in * 1000
+        self.cron.repository.upsert(self.service.asdict(job))
+        return job
+
+    async def rows(self, role="user", session_id="s"):
+        return [m for m in await self.app.store.get_messages(session_id) if m["role"] == role]
+
+    async def test_a_due_task_is_a_turn_of_its_conversation_and_changes_no_setting(self):
+        kept = {"knowledge_bases": ["细胞"], "capability": "deep_solve", "notebook_references": [{"n": 1}]}
+        await self.app.store.update_session_preferences("s", kept)
+        before = (await self.app.store.get_session("s"))["preferences"]
+        self.cap.script(say("该复习细胞膜了。"))
+        job = self.schedule()
+        seen, _ = self.started.started_since("fixture", None)
+        await self.cron._tick()
+
+        (question,) = await self.rows()
+        self.assertIn("提醒我复习细胞膜", question["content"])
+        self.assertIn("约定时间", question["content"])
+        self.assertLearnerSafe(question["content"].replace(job.message, ""), "the question of a due task")
+        # The page of this account hears of it, and finds the question there.
+        _, news = self.started.started_since("fixture", seen)
+        self.assertEqual([("s", "复习")], [(item["session_id"], item["name"]) for item in news])
+        self.assertEqual([], self.started.started_since("somebody-else", None)[1])
+        await self.assertJourneyHealthy(news[0]["turn_id"], status="completed", answer="该复习细胞膜了。")
+
+        self.assertEqual([], self.scheduler().list_jobs())
+        context = self.cap.contexts[-1]
+        self.assertEqual(job.id, context.metadata["cron_job_id"])
+        self.assertEqual("workspace", context.metadata["_harness_workspace_access"])
+        self.assertEqual(["细胞"], context.knowledge_bases)
+        after = (await self.app.store.get_session("s"))["preferences"]
+        self.assertEqual({k: before[k] for k in kept}, {k: after[k] for k in kept})
+        await self.assertNextSendWorks()
+
+    async def test_the_account_stream_names_the_turn_and_is_never_silent(self):
+        try:
+            from deeptutor.api.routers import task_board
+        except Exception as exc:  # no fastapi in this environment
+            self.skipTest(str(exc))
+        board = NS(revision=lambda: 0, read=lambda: NS(revision=0, model_dump_json=lambda: "{}"))
+        sleep = asyncio.sleep
+        for target, value in (
+            ("get_task_board_store", lambda: board),
+            ("asyncio", NS(to_thread=asyncio.to_thread, sleep=lambda _seconds: sleep(0))),
+        ):
+            self.enterContext(patch.object(task_board, target, value))
+        response = await task_board.board_events(NS(is_disconnected=AsyncMock(return_value=False)))
+        chunks = response.body_iterator
+        self.assertIn("data: {}", await anext(chunks))
+        # The page takes a stream that says nothing for dead, so it must hear this.
+        self.assertEqual("event: alive\ndata: 1\n\n", await anext(chunks))
+        self.schedule()
+        await self.cron._tick()
+        while "scheduled-turn" not in (chunk := await anext(chunks)):
+            pass
+        name, data = chunk.strip().split("\n")
+        self.assertEqual("event: scheduled-turn", name)
+        self.assertEqual("s", json.loads(data.removeprefix("data: "))["session_id"])
+        await chunks.aclose()
+
+    async def test_only_a_turn_with_the_current_default_passes_it_on(self):
+        self.schedule(file_access="default")
+        await self.cron._tick()
+        self.assertIsNone(self.cap.contexts[-1].metadata["_harness_workspace_access"])
+
+    async def test_a_task_due_during_an_answer_waits_for_it(self):
+        gate = asyncio.Event()
+        self.cap.script(hang("还在写", gate=gate), say("到时间了。"))
+        turn = await self.app.send("一个长问题")
+        await self.streamed(turn["id"], "还在写")
+        self.schedule()
+        for _ in range(3):
+            await self.cron._tick()
+        (waiting,) = self.scheduler().list_jobs()
+        self.assertEqual([], waiting.state.run_history)
+        self.assertEqual(1, len(await self.rows()))
+        gate.set()
+        await self.app.settle(turn["id"])
+        await self.cron._tick()
+        self.assertEqual(2, len(await self.rows()))
+        self.assertEqual([], self.scheduler().list_jobs())
+
+    async def test_a_task_due_while_a_question_waits_for_the_learner_says_so_once(self):
+        turn = await self.app.send("问题")
+        await self.app.settle(turn["id"])
+        busy = AsyncMock(side_effect=RuntimeError("Session already has an active turn: t"))
+        self.enterContext(patch.object(self.app.service, "start_turn", busy))
+        self.enterContext(patch.object(
+            self.app.store, "get_active_turn", AsyncMock(return_value={"status": "waiting_input"})))
+        self.schedule()
+        for _ in range(3):
+            await self.cron._tick()
+        self.assertEqual(3, busy.await_count)
+        _, news = self.started.started_since("fixture", None)
+        self.assertEqual([True], [item["waiting"] for item in news])
+        self.assertEqual(1, len(self.scheduler().list_jobs()))
+
+    async def test_a_task_missed_while_the_app_was_closed_runs_after_the_next_start(self):
+        self.schedule(due_in=-3600)
+        self.cron = self.scheduler()
+        await self.cron.start()
+        self.addAsyncCleanup(self.cron.stop)
+
+        async def delivered():
+            return bool(await self.rows()) and not self.scheduler().list_jobs()
+
+        await self.wait_until(delivered, "the missed task runs")
+        self.assertEqual(1, len(await self.rows()))
+
+    async def test_a_stop_between_the_start_and_the_removal_does_not_run_a_task_twice(self):
+        job = self.schedule()
+        self.assertEqual(("ok", None), await self.execute(job))
+        self.cron = self.scheduler()
+        await self.cron._tick()
+        self.assertEqual(1, len(await self.rows()))
+        self.assertEqual([], self.scheduler().list_jobs())
+
+    async def test_an_undelivered_reminder_stays_and_a_deleted_conversation_ends_it(self):
+        answers = iter([("error", "no model"), ("skipped", "not running"), ("ok", None)])
+
+        async def on_job(_job):
+            return next(answers)
+
+        self.schedule()
+        self.cron = self.scheduler(on_job)
+        for left in (1, 1, 0):
+            await self.cron._tick()
+            self.assertEqual(left, len(self.scheduler().list_jobs()))
+
+        # Nothing is tried for ever.
+        async def refuse(_job):
+            return "error", "no model"
+
+        self.schedule()
+        for start in range(self.service._MAX_RUN_HISTORY):
+            self.assertEqual(1, len(self.scheduler().list_jobs()), start)
+            self.cron = self.scheduler(refuse)
+            await self.cron._tick()
+        self.assertEqual([], self.scheduler().list_jobs())
+
+        self.cron = self.scheduler()
+        self.schedule()
+        await self.app.store.delete_session("s")
+        await self.cron._tick()
+        self.assertEqual([], self.scheduler().list_jobs())
+        self.assertEqual(0, self.cap.calls)
+
+    async def test_the_tool_counts_from_now_and_a_due_task_schedules_no_other(self):
+        from deeptutor.tools.cron_tool import run_cron_action
+
+        owner = {"_cron_owner": {"kind": "chat", "session_id": "s"}, "action": "schedule", "message": "喝水"}
+        self.enterContext(patch("deeptutor.tools.cron_tool.get_cron_service", lambda: self.cron))
+        self.assertTrue(run_cron_action({**owner, "after_seconds": 1200}).ok)
+        (job,) = self.cron.list_jobs()
+        self.assertAlmostEqual(1200, job.schedule.at_ms / 1000 - time.time(), delta=5)
+        late = run_cron_action({**owner, "at": "2020-01-01T09:00"})
+        self.assertFalse(late.ok)
+        self.assertIn(f"It is now {time.strftime('%Y-%m-%d')}", late.text)
+        self.assertFalse(run_cron_action({**owner, "after_seconds": 60, "_cron_in_context": True}).ok)
+
+
 class LegacyRowTests(JourneyCase):
     async def test_old_rows_with_raw_provider_text_replay_calmly(self):
         raw = ("Traceback (most recent call last): openai.BadRequestError: Error code: 400 - "

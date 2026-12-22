@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import time
 from typing import Any
 
 from deeptutor.services.cron import (
@@ -58,14 +59,20 @@ def _parse_at(value: str) -> int:
 
 def _build_schedule(kwargs: dict[str, Any]) -> CronSchedule:
     at_raw = str(kwargs.get("at") or "").strip()
+    after_raw = kwargs.get("after_seconds")
     every_raw = kwargs.get("every_seconds")
     expr = str(kwargs.get("cron_expr") or "").strip()
-    chosen = [bool(at_raw), every_raw is not None, bool(expr)]
+    chosen = [bool(at_raw), after_raw is not None, every_raw is not None, bool(expr)]
     if sum(chosen) != 1:
         raise ValueError(
-            "provide exactly one of: at (one-shot), every_seconds (interval), "
-            "or cron_expr (cron expression)"
+            "provide exactly one of: after_seconds (one-shot, from now), at (one-shot), "
+            "every_seconds (interval), or cron_expr (cron expression)"
         )
+    if after_raw is not None:
+        seconds = int(after_raw)
+        if seconds <= 0:
+            raise ValueError("'after_seconds' must be greater than 0")
+        return CronSchedule(kind="at", at_ms=int((time.time() + seconds) * 1000))
     if at_raw:
         return CronSchedule(kind="at", at_ms=_parse_at(at_raw))
     if every_raw is not None:
@@ -125,7 +132,11 @@ def run_cron_action(kwargs: dict[str, Any]) -> CronActionOutcome:
                 delete_after_run=(bool(delete_after_run) if delete_after_run is not None else None),
             )
         except (ValueError, TypeError) as exc:
-            return CronActionOutcome(ok=False, text=f"Could not schedule: {exc}")
+            # The model knows the date of the turn but not the time of day.
+            return CronActionOutcome(
+                ok=False,
+                text=f"Could not schedule: {exc}. It is now {_fmt_ms(int(time.time() * 1000))}.",
+            )
         return CronActionOutcome(
             ok=True,
             text=(

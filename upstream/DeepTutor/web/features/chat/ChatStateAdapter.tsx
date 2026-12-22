@@ -95,6 +95,9 @@ import {
 } from "@/lib/stream";
 import { hasPendingAskUserInMessages, pendingAskUserKeyInMessages } from "@/lib/ask-user-state";
 import { notify } from "@/lib/notifications";
+import { subscribeScheduledTurns } from "@/lib/scheduled-turns";
+import { displaySessionTitle } from "@/lib/session-title";
+import { notifySessionsChanged } from "@/lib/session-events";
 import { publicResolvedModel, saveSessionModel, type ResolvedModel } from "@/lib/resolved-model";
 import { forwardReaderAction } from "@/lib/reading-reader-action";
 import {
@@ -2390,6 +2393,26 @@ export function ChatStateAdapterProvider({
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [scheduleAutoRetry]);
+
+  // A due task started a turn of its own (ADR 0041). A conversation that is
+  // open here shows it as if it had been sent here; the list is read again
+  // either way, and a learner who is elsewhere gets a short line.
+  useEffect(() => subscribeScheduledTurns((turn) => {
+    const inView = !document.hidden && window.location.href.includes(turn.session_id);
+    const names = { name: turn.name, title: displaySessionTitle(turn.title, i18n.t("New conversation")) };
+    if (turn.waiting) {
+      notify(i18n.t("Your scheduled task “{{name}}” is due. It starts once you have answered the question in “{{title}}”.", names), { durationMs: 12_000 });
+      return;
+    }
+    if (turn.workspace_id === activeWorkspaceId() && stateRef.current.sessions[turn.session_id]) {
+      loadSessionRef.current?.(turn.session_id, { revalidate: true }).catch(() => {
+        /* non-fatal: the turn is there when the conversation is opened */
+      });
+    }
+    notifySessionsChanged();
+    if (inView) return;
+    notify(i18n.t("Your scheduled task “{{name}}” has started in “{{title}}”.", names), { durationMs: 12_000 });
+  }), []);
 
   /** End a regeneration that brought no answer: the reply it was to replace
    *  goes back to its place. False when the attempt replaced nothing. */
