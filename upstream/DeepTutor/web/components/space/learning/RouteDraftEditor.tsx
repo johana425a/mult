@@ -134,13 +134,14 @@ export function RouteDraftEditor({
           {t("Keep at least one module.")}
         </p>
       )}
-      <div className="mt-5 space-y-3">
+      <div data-reorder="" className="mt-5 space-y-3">
         {draft.modules.map((module, moduleIndex) => {
           const blankRegion = moduleHasIssue(moduleIndex, "blank_region");
           const emptyRegion = moduleHasIssue(moduleIndex, "no_waypoints");
           return (
             <div
               key={module.id}
+              data-anim="fold"
               className={`rounded-lg border bg-[var(--background)] p-3.5 ${
                 blankRegion || emptyRegion
                   ? "border-red-500/45"
@@ -194,7 +195,7 @@ export function RouteDraftEditor({
                   {t("Module name cannot be blank.")}
                 </p>
               )}
-              <div className="mt-2 space-y-1.5 sm:pl-8">
+              <div data-reorder="" className="mt-2 space-y-1.5 sm:pl-8">
                 {module.knowledge_points.map((point, pointIndex) => {
                   const blankWaypoint = waypointHasIssue(
                     moduleIndex,
@@ -203,6 +204,7 @@ export function RouteDraftEditor({
                   return (
                     <div
                       key={point.id}
+                      data-anim="fold"
                       className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2"
                     >
                       <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[var(--primary)]/60" />

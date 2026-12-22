@@ -185,7 +185,7 @@
 [data-settings-shell] > main {
   animation: ds-fade-in var(--ds-dur-3) var(--ds-ease-out);
 }
-:where([role="alert"]) {
+:where([role="alert"]:not([data-anim])) {
   animation: ds-fade-in var(--motion-base) var(--ds-ease-out);
 }
 /* Theme change: one cross-fade of the whole window (lib/theme.ts). */

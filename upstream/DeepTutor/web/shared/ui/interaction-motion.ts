@@ -14,6 +14,9 @@
  *   flip     the other face of a card, turning into view; entry only
  *   drawer   side panels; slide a short way from their edge
  *
+ * Children of a `data-reorder` list glide to their new places when a control in
+ * the page changes their order.
+ *
  * Only the element at the root of an insertion moves, so a page that mounts
  * with a section already open draws the finished state. Nothing moves before
  * the first press or key, or under reduced motion.
@@ -60,6 +63,8 @@ export function startInteractionMotion(doc: Document = document): () => void {
   const scrolls = new WeakMap<Element, number>();
   const leaving = new Set<Leaving>();
   const origins = new WeakMap<Element, string>();
+  /** Where the children of each reorderable list stood at the last press. */
+  const places = new WeakMap<Node, Map<Element, number>>();
   let armed = false;
   let origin: { x: number; y: number } | null = null;
 
@@ -70,6 +75,24 @@ export function startInteractionMotion(doc: Document = document): () => void {
   const onKey = () => {
     armed = true;
     origin = null;
+  };
+  const placesIn = (list: Element) => {
+    const top = list.getBoundingClientRect().top;
+    return new Map([...list.children].map((child) => [child, child.getBoundingClientRect().top - top] as const));
+  };
+  const onPress = () => {
+    for (const list of doc.querySelectorAll("[data-reorder]")) places.set(list, placesIn(list));
+  };
+  const reorder = (list: Element) => {
+    const before = places.get(list);
+    if (!before) return;
+    const after = placesIn(list);
+    places.set(list, after);
+    for (const [child, top] of after) {
+      const shift = (before.get(child) ?? top) - top;
+      if (Math.abs(shift) < 1) continue;
+      child.animate([{ translate: `0 ${shift}px` }, { translate: "0 0" }], { duration: 280, easing: EASE });
+    }
   };
   // A removed element forgets its scroll offset, so a scrolled menu would
   // jump to its top while closing.
@@ -285,6 +308,7 @@ export function startInteractionMotion(doc: Document = document): () => void {
     const exits: [HTMLElement, InteractionMotion, MutationRecord][] = [];
     const icons = new Map<Node, { removed: Element[]; added: Element[] }>();
     const folds = new Map<Node, number>();
+    const moved = new Set<Element>();
     const count = (parent: Node, kind: InteractionMotion) => {
       if (kind === "fold") folds.set(parent, (folds.get(parent) ?? 0) + 1);
     };
@@ -299,6 +323,9 @@ export function startInteractionMotion(doc: Document = document): () => void {
         if (node instanceof SVGSVGElement) icon(record, "removed", node);
         const kind = kindOf(node);
         // Still connected means React moved it.
+        if (node.isConnected && node.parentNode === record.target && (record.target as HTMLElement).dataset?.reorder !== undefined) {
+          moved.add(record.target as Element);
+        }
         if (!kind || node.isConnected || !record.target.isConnected) continue;
         if ((node as HTMLElement).dataset.animLeaving !== undefined) continue;
         exits.push([node as HTMLElement, kind, record]);
@@ -324,6 +351,7 @@ export function startInteractionMotion(doc: Document = document): () => void {
       if (kind === "pop" && entries.some(([, other, parent]) => other === kind && parent === record.target)) continue;
       leave(element, kind, record.target, record.previousSibling, record.nextSibling);
     }
+    moved.forEach(reorder);
     const reloaded = new Set(exits.map(([, , record]) => record.target as Node));
     const cascaded = new Map<Node, number>();
     for (const [element, kind, parent] of entries) {
@@ -354,11 +382,13 @@ export function startInteractionMotion(doc: Document = document): () => void {
   const passive = { capture: true, passive: true } as const;
   doc.addEventListener("pointerdown", onPointer, passive);
   doc.addEventListener("keydown", onKey, passive);
+  doc.addEventListener("click", onPress, passive);
   doc.addEventListener("scroll", onScroll, passive);
   return () => {
     observer.disconnect();
     doc.removeEventListener("pointerdown", onPointer, passive);
     doc.removeEventListener("keydown", onKey, passive);
+    doc.removeEventListener("click", onPress, passive);
     doc.removeEventListener("scroll", onScroll, passive);
     for (const ghost of leaving) ghost.remove();
   };

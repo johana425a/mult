@@ -23,6 +23,8 @@
 | テーマの切り替え | `lib/theme.ts`（View Transition） |
 | サイドバーのグループの開閉 | `shared/ui/Disclosure.tsx`（ADR 0026 のまま） |
 
+並べ替えられる一覧には `data-reorder` を付けます。順番が変わると、各行が元の位置から新しい位置へ滑ります。
+
 `data-anim` の値と動きは次のとおりです。
 
 | 値 | 使う場所 | 動き |

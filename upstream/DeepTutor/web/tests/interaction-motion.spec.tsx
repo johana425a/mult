@@ -154,6 +154,30 @@ describe("interaction motion", () => {
     expect(view.getByTestId("panel").hasAttribute("data-anim-moving")).toBe(false);
   });
 
+  it("glides rows to their new places when their order changes", async () => {
+    const List = ({ order }: { order: string[] }) => (
+      <ul data-reorder="">
+        {order.map((id) => (
+          <li key={id} data-testid={id} />
+        ))}
+      </ul>
+    );
+    // jsdom has no layout, so each row is 40px tall by its position.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement?.matches("[data-reorder]") ? [...this.parentElement.children].indexOf(this) : 0;
+      return { top: index * 40 } as DOMRect;
+    });
+    const view = render(<List order={["a", "b", "c"]} />);
+    press();
+    document.body.click();
+    view.rerender(<List order={["b", "a", "c"]} />);
+    await flush();
+    vi.restoreAllMocks();
+    expect(playedOn("a")[0].frames[0]).toEqual({ translate: "0 -40px" });
+    expect(playedOn("b")[0].frames[0]).toEqual({ translate: "0 40px" });
+    expect(playedOn("c")).toHaveLength(0);
+  });
+
   it("turns a card's other face into view without keeping the old one", async () => {
     press();
     const Card = ({ side }: { side: string }) => (

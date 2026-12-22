@@ -581,6 +581,7 @@ export function EducationStudio() {
       </nav>
       {error && (
         <div
+          data-anim="fold"
           role="alert"
           className="mb-5 flex gap-3 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 p-4 text-sm leading-relaxed"
         >

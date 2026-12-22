@@ -382,6 +382,7 @@ export default function NotebookConsole({
               return (
                 <form
                   key={notebook.id}
+                  data-anim="view"
                   aria-label={t("Edit notebook")}
                   className="mb-0.5 flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2"
                   onSubmit={(event) => {

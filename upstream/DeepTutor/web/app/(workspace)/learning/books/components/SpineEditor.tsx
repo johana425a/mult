@@ -303,10 +303,11 @@ export default function SpineEditor({
       </header>
 
       <div className="flex-1 overflow-y-auto px-6 py-4">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+        <div data-reorder="" className="mx-auto flex w-full max-w-3xl flex-col gap-3">
           {chapters.map((chapter, idx) => (
             <div
               key={chapter.id}
+              data-anim="fold"
               className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm"
             >
               <div className="flex items-start justify-between gap-2">

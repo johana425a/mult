@@ -305,7 +305,7 @@ function ObjectiveDrawer({
                   </button>
                 </div>
               ) : noteOpen ? (
-                <div data-anim="fold">
+                <div key="note" data-anim="fold">
                   <label className="text-xs font-medium text-[var(--foreground)]">
                     {t("Optional: why are you skipping this?")}
                     <textarea

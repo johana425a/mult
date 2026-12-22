@@ -120,7 +120,7 @@ export default function McpStoreSection() {
                 />
 
                 {mcp.editingKey === "" ? (
-                  <div data-anim="fold" className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/40 px-5 py-5">
+                  <div key="add" data-anim="fold" className="rounded-xl border border-[var(--border)]/60 bg-[var(--card)]/40 px-5 py-5">
                     <div className="mb-4 text-[13px] font-semibold text-[var(--foreground)]">
                       {t("Add a server by URL")}
                     </div>
