@@ -89,7 +89,15 @@ build frontend
 
 `.github/workflows/backend-tests.yml` は、`main` へのプッシュとプルリクエストで、インストーラーと同じ Python 実行環境を使って Windows でテストを実行します。テストはファイルごとに別のプロセスで動かし、結果を `backend-test-results` に 7 日間保存します。手動実行では `paths` で対象を絞れます。
 
-同じワークフローの `Chat page suites` は、会話画面の型検査、部品とライブラリのテスト、画面とバックエンドの対応を確かめる `tests/*.test.mjs` を Linux で実行します。Harness の実行環境が必要な `.test.mjs` は対象に含めません。
+同じワークフローのほかのジョブは次のとおりです。
+
+| ジョブ | 内容 |
+| --- | --- |
+| `Host and desktop suites` | `integration/harness`、`desktop`、`tests` の `.test.mjs` と `.test.cjs` を、インストーラーと同じ Python と Harness を使って Windows で実行します。結果は `host-test-results` に 7 日間保存します |
+| `Classroom suites` | OpenMAIC の `pnpm test` を Linux で実行します |
+| `Chat page suites` | 会話画面の型検査、部品とライブラリのテスト、画面とバックエンドの対応を確かめる `tests/*.test.mjs` の 7 ファイルを Linux で実行します |
+
+`tests`、`integration`、`desktop`、`installer`、`scripts`、`reports`、`upstream/DeepTutor/deeptutor` に置いた新しいテストは、ファイル名が `test_*.py`、`*.test.mjs`、`*.test.cjs` の形なら自動的に対象になります。`tests/*.test.cjs` の 8 ファイルは、初期のビルド済み画面をファイル名のハッシュで読むため、今のビルドでは動きません。対象から外したファイルの一覧は `.github/ci/backend_tests.py` にあります。DeepSeekHarness の公式版に付属するテストは実行していません。
 
 ## 自動確認の対象外
 

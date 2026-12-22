@@ -1,8 +1,9 @@
 name: backend-tests
 
-# Runs every Python test file of DeepSteam on GitHub's Windows runner, against the same
-# portable Python runtime the installer ships (staged into runtime/ of the checkout, which
-# is the installation layout), and the tests of the chat page on Linux.
+# Runs every Python test file of DeepSteam, and the tests of the Host, its tools and the
+# desktop shell, on GitHub's Windows runner, against the same portable Python runtime the
+# installer ships (staged into runtime/ of the checkout, which is the installation layout).
+# The tests of the chat page and of the classroom run on Linux.
 # No artifacts are published and nothing is released.
 on:
   push:
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       paths:
-        description: 'Optional space-separated test files or folders (default: all suites)'
+        description: 'Optional space-separated Python test files or folders (default: all suites)'
         required: false
         default: ''
 
@@ -74,6 +75,73 @@ jobs:
           path: D:\ci\test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  host:
+    name: Host and desktop suites (Windows runtime)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: D:\ci\cache
+          key: dl-py-${{ hashFiles('installer/python-runtime-manifest.json', 'installer/vendor-runtime-manifest.json', 'installer/document-runtime-requirements.txt', 'requirements-demo.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\npm-cache
+          key: npm-harness-${{ hashFiles('integration/harness/package-lock.json') }}
+      - name: Pinned Node.js
+        run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
+      - name: Portable Python in the checkout
+        run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage .
+      - name: Harness, rebuilt from its pinned source
+        run: |
+          $env:PATH = "D:\ci\tools\node;$env:PATH"
+          Push-Location integration/harness
+          npm ci --no-audit --no-fund --registry=https://registry.npmjs.org/
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node compile_pinned_source.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          runtime\python\python.exe -I -B integration/harness/build_runtime.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run test files
+        run: >-
+          python .github/ci/backend_tests.py node --python runtime\python\python.exe
+          --node D:\ci\tools\node\node.exe --out D:\ci\test-results
+          --browser "C:\Program Files\Google\Chrome\Application\chrome.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: host-test-results
+          path: D:\ci\test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  classroom:
+    name: Classroom suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'  # the runtime of installer/vendor-runtime-manifest.json
+      - name: Classroom dependencies
+        working-directory: upstream/OpenMAIC
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+      - name: Tests
+        working-directory: upstream/OpenMAIC
+        run: pnpm test
 
   web:
     name: Chat page suites
