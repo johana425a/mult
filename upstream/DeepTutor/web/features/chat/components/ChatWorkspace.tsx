@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -109,13 +110,14 @@ import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
 import { useContextBudget } from "@/hooks/useContextBudget";
 import { sameLLMSelection } from "@/lib/llm-options";
 import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
+import { useNextLine } from "@/hooks/useNextLine";
 import { useOwnSurface } from "@/hooks/useOwnSurface";
+import { useReturnToChat } from "@/hooks/useReturnToChat";
 import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
   SESSION_TITLE_MAX,
-  fetchSessionAskHint,
   updateSessionOrganization,
 } from "@/lib/session-api";
 import {
@@ -772,26 +774,12 @@ export default function ChatWorkspace() {
     () => selectAttachmentProcessing(state.messages, state.isStreaming),
     [state.isStreaming, state.messages],
   );
-  // A line the user might type next, written by the task model against the
-  // conversation's own tail — general prediction, not a question to ask,
-  // unlike the mastery/reading composers' hint. Empty conversations already
-  // get their own richer suggestions from StarterSuggestions below, so this
-  // only ever runs once there is something to continue. Cleared on session
-  // switch so a prior chat's guess never lingers as this one's placeholder.
-  const [askHint, setAskHint] = useState("");
-  useEffect(() => {
-    setAskHint("");
-  }, [state.sessionId]);
-  useEffect(() => {
-    if (state.isStreaming || !hasMessages || !state.sessionId) return;
-    let cancelled = false;
-    void fetchSessionAskHint(state.sessionId).then((hint) => {
-      if (!cancelled) setAskHint(hint);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [state.isStreaming, hasMessages, state.sessionId, state.messages.length]);
+  const nextLine = useNextLine({
+    sessionId: state.sessionId,
+    messages: state.messages,
+    selectedBranches: state.selectedBranches,
+    isStreaming: state.isStreaming,
+  });
   // Time-of-day greeting: seeded once on mount from the user's local clock so
   // the heading stays stable while they're on the page. State (not useMemo)
   // because the random pick would otherwise mismatch SSR ↔ client hydration.
@@ -1240,6 +1228,26 @@ export default function ChatWorkspace() {
   useEffect(() => {
     setActiveSessionId(state.sessionId || sessionIdParam || null);
   }, [state.sessionId, sessionIdParam, setActiveSessionId]);
+
+  const returnToChat = useCallback(() => {
+    configureSession({
+      workspaceMode: null,
+      masteryPathId: null,
+      masterySessionMode: null,
+      ...(state.activeCapability === "mastery_path" ? { capability: null } : {}),
+    }, state.sessionKey);
+  }, [configureSession, state.activeCapability, state.sessionKey]);
+  useReturnToChat({
+    opened: Boolean(sessionIdParam && state.sessionKey) &&
+      !sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed),
+    studying: state.workspaceMode === "mastery_path" ||
+      (!state.workspaceMode &&
+        Boolean(state.masteryPathId || state.activeCapability === "mastery_path")),
+    isStreaming: state.isStreaming,
+    messages: state.messages,
+    selectedBranches: state.selectedBranches,
+    returnToChat,
+  });
 
   const refreshKnowledgeBases = useCallback(
     async (options?: { force?: boolean }) => {
@@ -2875,8 +2883,8 @@ export default function ChatWorkspace() {
                 onSelectCapability={handleSelectCapability}
                 onCancelStreaming={cancelStreamingTurn}
                 prefillInputRef={prefillInputRef}
-                inputPlaceholder={askHint || undefined}
-                inputPlaceholderCompletion={askHint}
+                inputPlaceholder={nextLine || undefined}
+                inputPlaceholderCompletion={nextLine}
               />
               {/* Starter chips sit between the composer and the spacer, so they
                 ride up with the composer on the empty screen and disappear the

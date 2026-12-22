@@ -1861,3 +1861,12 @@ div.animate-pulse:empty:not(.rounded-full)::after {
     translate: none !important;
   }
 }
+
+/* Ordinary reply paragraphs keep the model's line breaks (ADR 0070). Tables,
+   code, explicit breaks and display formulas are laid out as before. */
+[data-chat-message-role="assistant"]
+  [role="article"][aria-live="polite"]
+  > .md-renderer.prose
+  > p:not(:has(br, .katex-display)) {
+  white-space-collapse: preserve-breaks;
+}

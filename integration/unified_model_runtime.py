@@ -31,6 +31,33 @@ class ExecutionLease:
     surface: str = 'chat'
 
 
+def _completion_usage(usage):
+    """Expose canonical cache counts without adding them to the inclusive prompt total."""
+    if not isinstance(usage, dict):
+        return usage
+    prompt = usage.get('prompt_tokens')
+    details = usage.get('prompt_tokens_details')
+    if type(prompt) is not int or prompt < 0 or (details is not None and not isinstance(details, dict)):
+        return usage
+    details = dict(details or {})
+    read = details.get('cached_tokens')
+    if read is None:
+        read = usage.get('cache_read_input_tokens')
+    write = details.get('cache_write_tokens')
+    if write is None:
+        write = usage.get('cache_creation_input_tokens')
+    if read is None and write is None:
+        return usage
+    counts = [v for v in (read, write) if v is not None]
+    if any(type(v) is not int or v < 0 for v in counts) or sum(counts) > prompt:
+        return usage
+    if read is not None:
+        details['cached_tokens'] = read
+    if write is not None:
+        details['cache_write_tokens'] = write
+    return {**usage, 'prompt_tokens_details': details}
+
+
 class UnifiedModelRuntime:
     def __init__(self, *, resolver=None, provider_factory=None, user_loader=None, image_registry=None):
         self.resolver = resolver
@@ -274,7 +301,7 @@ class UnifiedModelRuntime:
                 **({'tool_calls': tools(response)} if response.tool_calls else {}),
                 **({'reasoning_content': reasoning_content} if reasoning_content else {})}
             return JSONResponse({**base, 'object': 'chat.completion', 'choices': [
-                {'index': 0, 'message': message, 'finish_reason': response.finish_reason}], 'usage': response.usage})
+                {'index': 0, 'message': message, 'finish_reason': response.finish_reason}], 'usage': _completion_usage(response.usage)})
 
         async def events():
             queue = asyncio.Queue(maxsize=256)
@@ -311,7 +338,7 @@ class UnifiedModelRuntime:
                     else:
                         if value.tool_calls:
                             yield frame({'tool_calls': [{'index': index, **call} for index, call in enumerate(tools(value))]})
-                        yield frame({}, value.finish_reason, value.usage)
+                        yield frame({}, value.finish_reason, _completion_usage(value.usage))
                         break
                 yield 'data: [DONE]\n\n'
             finally:
