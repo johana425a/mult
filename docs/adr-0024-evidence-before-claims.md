@@ -2,19 +2,20 @@
 
 - 状態：提案（PR のマージをもって承認）
 - 日付：2026-12-22
-- 対象：`integration/evidence_guard.py`（判定の唯一の担当）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
+- 対象：`integration/evidence_guard.py`（判定の唯一の入口）、`integration/learner_record.py`（学習者の記録についての判定）、`integration/evidence_text.py`（文の分け方と字体の統一）、`integration/harness_turn.py`（チャット・読書・Partner のやり直しと注記）、`deeptutor/agents/loop/agent_loop.py`（個別学習のやり直しと注記）、`deeptutor/runtime/agentic/tool_dispatch.py`（成功したツールの報告）、`portal/app.py` と OpenMAIC の `lib/agent/runtime/harness-agent.ts`（授業の注記）
 
 ## 背景
 
 - モデルは、ツールを一度も呼ばずに「確認しました」「資料によると」と書くことがありました。
 - プロンプトには推測より根拠を優先する指示がありましたが、守られたかどうかを誰も検査していませんでした。
 - 検索が失敗した後の回答も、成功した場合と同じ見た目でした。
+- 追記（2026-12-22）：最終テストの 13 回目で、学習状態を調べるよう頼まれたモデルが、使えるツールを呼ばずに「学習状態は空です」と答えました。空の記録と、誰も開いていない記録は、回答の見た目では区別できません。
 
 ## 決定
 
 ### 1. 根拠の台帳はツールの結果だけから作る
 
-ターンごとに、成功したツールの結果から「資料を読んだ」「ウェブを調べた」「何かを調べた」を記録します。モデルの文章は台帳に入りません。失敗した呼び出しと、計画・書き込み・質問・読み込み用のツールは数えません。ファイル名の一覧だけでは、資料を読んだことになりません。種類の分からない拡張ツールは、調べたものとして扱います。
+ターンごとに、成功したツールの結果から「資料を読んだ」「ウェブを調べた」「コードやツールを実行した」「何かを調べた」「学習者の記録を読んだ」を記録します。モデルの文章は台帳に入りません。失敗した呼び出しと、計画・書き込み・質問・読み込み用のツールは数えません。ファイル名の一覧だけでは、資料を読んだことになりません。種類の分からない拡張ツールは、調べたものとして扱います。
 
 ### 2. 回答を台帳と照合する
 
@@ -28,13 +29,33 @@ request  the learner asked for a lookup or for what a file says, and the answer
 
 質問に添付された本文や画像は、資料の根拠として認めます。同じ会話で以前に読んだ資料も、資料についての記述の根拠になります。ただし「確認しました」「検索しました」という主張には、そのターンの根拠が必要です。
 
-### 3. 一度だけやり直し、それでも根拠がなければサーバーが注記する
+質問に貼り付けられた文章、選択中の段落、全文が載った短い添付ファイルも、資料の根拠として認めます。開いている資料の検索結果は引用の根拠になりますが、「この資料を要約して」と頼まれた場合に読む代わりにはなりません。
+
+「見つかりませんでした」は、調べた結果の報告です。調べていない場合の言い訳としては認めません。認めるのは「調べられなかった」「読めなかった」と書いた回答だけです。
+
+### 3. 学習者の記録は、そのターンに読んでから答える
+
+学習状態、進度と習得度、間違えた問題は、回ごとに変わります。学習者がこれらを尋ねた場合と、回答がその中身を述べる場合は、対応するツールをそのターンに読む必要があります。別の種類のツールは代わりになりません。
+
+```text
+learning state   learning_status, mastery_status, mastery_topics, mastery_paths, course_overview
+mastery          mastery_status, mastery_topics, mastery_paths, course_overview
+wrong answers    question_bank, course_overview
+```
+
+- プロンプトに入っている学習日誌や記憶は、尋ねられていない一言の根拠にはなりますが、質問への答えの根拠にはなりません。最新とは限らないためです。
+- 個別学習とコース学習では、サーバーがモデルの前に記録を読みます。その読み取りが成功した場合は、そのターンの根拠として数えます（`server_read_tools`）。
+- 個別学習では、書き込みもできる `question_bank` を渡しません。間違えた問題を尋ねられた場合だけ、サーバーが読んで一覧をプロンプトに入れます。カードに回答待ちの問題がある間は、一覧に正解を載せません。同じ問題が出題し直されている場合があるためです。
+- 記録について尋ねられた場合は、記録が空でも読み取りツールを渡します。これがないと、「空です」を確かめる方法がありません。
+- `learning_status` の説明から「文脈にあれば読み直さない」という指示を外し、ほかの記録があればその読み方を結果に書きます。
+
+### 4. 一度だけやり直し、それでも根拠がなければサーバーが注記する
 
 不合格の回答は取り下げ、実際に調べるよう一度だけ求めます（既存のやり直しの仕組みを使います）。二度目も根拠がない場合は会話を止めず、未確認であることを回答の末尾にサーバーが書きます。注記の文面をモデルには書かせません（ADR 0006 と同じ考え方です）。
 
 個別学習では、問題カードの不足によるやり直しと、根拠の不足によるやり直しを別々に数えます。授業の資料の抜粋がプロンプトに入っている場合は、資料の根拠として認めます。
 
-### 4. 授業では注記だけを付ける
+### 5. 授業では注記だけを付ける
 
 授業（OpenMAIC）の文章は、表示や読み上げの後に取り下げられません。そのためやり直しは行わず、根拠のない主張に注記だけを付けます。進行役が書いた指示は学習者の質問ではないので、「頼まれたのに調べていない」の判定もしません。
 
@@ -42,14 +63,17 @@ request  the learner asked for a lookup or for what a file says, and the answer
 
 ## 影響
 
-- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
+- 取り決めのテスト：`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
 - 不合格の場合だけ、モデルの呼び出しが一回分増えます。授業では増えません。
 - 対象は、チャット、読書、Partner、個別学習、授業、授業の作業台です。
 
 ## 制約
 
-- 主張の判定は中国語と英語の言い回しに基づきます。ほかの言語にはプロンプトの規則だけが効きます。言い回しによっては見逃しがあります。
+- 主張の判定は中国語と英語の言い回しに基づきます。ほかの言語にはプロンプトの規則だけが効きます。言い回しによっては見逃しがあります。実際の会話で見つけた言い回しは `tests/test_evidence_wording.py` に足してから、規則を直します。
 - 授業では、根拠のない主張も一度は表示されます。注記はその後に付きます。
+- かなを含む文は判定しません。日本語の漢字が中国語の言い回しと重なり、誤判定になるためです。
+- 「前回の続きから」のような頼み方は、プロンプトに入っている学習日誌から答えてよいものとします。
+- 受講中のコースの一覧を返すツールはないため、「どのコースを取っているか」という質問は判定しません。
 - 個別学習でカードを出してターンが終わる場合、カードの前に書かれた文章は判定しません。
 - 確認を主張していない一般知識の回答には注記を付けません。内容の誤りそのものは検出しません。
 - ツールを呼んだことは確かめますが、結果と回答の内容が一致するかは確かめません。
