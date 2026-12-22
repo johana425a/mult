@@ -117,6 +117,55 @@ async def get_learning_index():
     return {"sources": result, "failed": failed}
 
 
+@router.get("/today")
+async def get_today(timezone: str = "UTC"):
+    """Today's reviews, next objectives and recent mistakes across workspaces.
+
+    Read-only (ADR 0020). One offline workspace is reported, not fatal.
+    """
+    import asyncio
+    import time
+
+    from deeptutor.learning.today import build_today
+    from deeptutor.services.practice.scheduler import day_bounds
+    from deeptutor.services.workspace.navigation import read_workspace_indexes
+
+    now = time.time()
+    try:
+        day_start, day_end = day_bounds(timezone, now)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    async def read():
+        return [await asyncio.to_thread(build_today, timezone=timezone, now=now)]
+
+    rows, unavailable = await read_workspace_indexes(read)
+    result: dict[str, Any] = {
+        "generated_at": now,
+        "day_start": day_start,
+        "day_end": day_end,
+        "timezone": timezone,
+        "reviews": [],
+        "learn_next": [],
+        "recent_mistakes": [],
+        "answered_today": 0,
+        "unavailable_workspaces": unavailable,
+    }
+    for row in rows:
+        workspace = {
+            "content_workspace_id": row.get("content_workspace_id", ""),
+            "content_workspace_name": row.get("content_workspace_name", ""),
+        }
+        for key in ("reviews", "learn_next", "recent_mistakes"):
+            result[key].extend({**item, **workspace} for item in row[key])
+        result["answered_today"] += row["answered_today"]
+    result["reviews"].sort(key=lambda item: (-item["forgetting_risk"], item["due_at"]))
+    result["learn_next"].sort(key=lambda item: -item["updated_at"])
+    result["recent_mistakes"].sort(key=lambda item: -item["occurred_at"])
+    del result["recent_mistakes"][20:]
+    return result
+
+
 @router.get("/source-library/{kind}")
 async def get_source_library(kind: str):
     """Read account-owned source indexes; preserve the workspace on every row."""
