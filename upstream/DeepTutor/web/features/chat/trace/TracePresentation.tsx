@@ -1,5 +1,6 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
+import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
 import {
@@ -351,13 +352,23 @@ function humanizeQuestionId(
   );
 }
 
+/** The server names its own steps in English; the reader gets their language. */
+function stepLabel(
+  label: string,
+  t?: (key: string, opts?: Record<string, unknown>) => string,
+) {
+  if (!t) return label;
+  const retry = /^Code retry #(\d+)$/.exec(label);
+  return retry ? t("Code retry {{n}}", { n: retry[1] }) : t(label);
+}
+
 function getTraceLabel(
   events: StreamEvent[],
   t?: (key: string, opts?: Record<string, unknown>) => string,
 ) {
   for (const event of events) {
     const meta = getTraceMeta(event);
-    if (meta.label) return humanizeQuestionId(String(meta.label), t);
+    if (meta.label) return humanizeQuestionId(stepLabel(String(meta.label), t), t);
   }
   const fallback = events[0]?.stage || "trace";
   return humanizeQuestionId(titleCase(fallback), t);
@@ -1027,7 +1038,8 @@ function TraceRowItem({
   const expandable = hasExpandableContent(callEvents, group, role);
   if (!expandable && !active) return null;
 
-  const isToolRow = kind === "tool_planning" || group === "tool_call";
+  const isToolRow =
+    kind === "tool_planning" || kind === "tool_call" || group === "tool_call";
   const isChatRound = kind === "agent_loop_round";
   const isRetrieve = role === "retrieve";
   const retracted = isRetractedRound(callEvents);
@@ -1505,7 +1517,8 @@ function getExploreContextStatusLabel(
   return null;
 }
 
-function getReasoningProgressStatusLabel(
+/** What a model is doing while it writes neither an answer nor a tool call. */
+function getQuietPhaseStatusLabel(
   events: StreamEvent[],
   t: (key: string, opts?: Record<string, unknown>) => string,
   isStreaming: boolean,
@@ -1516,6 +1529,11 @@ function getReasoningProgressStatusLabel(
     const meta = getTraceMeta(event);
     if (meta.trace_kind === "reasoning_progress") {
       return t("Still reasoning before acting…");
+    }
+    if (meta.trace_kind === "context_condensing") {
+      return meta.call_state === "running"
+        ? t("Condensing the earlier conversation…")
+        : null;
     }
     if (
       meta.trace_kind === "call_status" &&
@@ -1627,11 +1645,13 @@ export function StreamingStatus({
     }
   }
 
+  const waiting = isWaitingForAnswer(events);
   const label =
     terminalLabel ??
+    (waiting ? t("Waiting for your answer") : null) ??
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
-    getReasoningProgressStatusLabel(events, t, Boolean(isStreaming)) ??
+    getQuietPhaseStatusLabel(events, t, Boolean(isStreaming)) ??
     modeLabel;
 
   // Single turn-level clock. Ticks every second while the turn is in
@@ -1645,7 +1665,7 @@ export function StreamingStatus({
     traceBounds,
   );
   const durationLabel =
-    turnSeconds != null ? formatTurnDuration(turnSeconds) : null;
+    turnSeconds != null && !waiting ? formatTurnDuration(turnSeconds) : null;
   // Static label after the answer is done — no breathing animation. Every
   // other state is live, so the label breathes to signal ongoing work while
   // the orb beside it runs its own motion.

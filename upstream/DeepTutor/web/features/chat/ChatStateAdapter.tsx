@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import {
   clearFailedSubmission,
   moveFailedSubmissions,
+  noteFailedSubmissionRefusal,
   readFailedSubmissions,
   serverContainsFailedSubmission,
   storeFailedSubmission,
@@ -51,6 +52,7 @@ import {
   type MessageTracePage,
   type SessionMessage,
   type OrphanedFailedTurn,
+  type UnfinishedReplacement,
 } from "@/lib/session-api";
 import {
   TraceCache,
@@ -79,7 +81,13 @@ import {
   SUBMIT_CONNECT_RETRY_LIMIT,
 } from "@/lib/send-retry";
 import { reconcileTurnIds } from "@/lib/turn-reconcile";
-import { decideFailedTurnReplay, isFailedTurnVisible } from "@/lib/chat-resend";
+import {
+  decideFailedTurnReplay,
+  isFailedTurnVisible,
+  isFinishedAnswer,
+  resendSnapshot,
+  withoutUnsentTail,
+} from "@/lib/chat-resend";
 import {
   isRetractionMarker,
   recomputeAnswerContent,
@@ -313,6 +321,8 @@ export interface MessageAttachment {
   /** Plain-text rendering of office docs, populated by the backend extractor.
    *  Used by the preview drawer to show "what the LLM saw" for binary docs. */
   extracted_text?: string;
+  /** The server took this picture out of an attached document or the open page. */
+  embedded?: boolean;
   /** Set on files the assistant produced this turn (exec
    *  artifacts) rather than files the user uploaded. Rendered as openable
    *  cards under the assistant message. */
@@ -401,6 +411,8 @@ export interface MessageItem {
   failedSubmissionCode?: string;
   /** A backend failure with a saved user row and no assistant reply (#1570). */
   orphanedFailedTurn?: OrphanedFailedTurn;
+  /** The last regeneration of this answer ended without a new one. */
+  unfinishedReplacement?: UnfinishedReplacement;
 }
 
 interface SessionEntry extends Omit<ChatState, "sessionKey"> {
@@ -549,6 +561,7 @@ type Action =
       key?: string;
       configuration: SessionConfiguration;
     }
+  | { type: "DISCARD_UNSENT"; key: string; submissionId: string }
   | { type: "ENSURE_DRAFT_SESSION"; key: string; failedRecords?: FailedSubmissionRecord[] }
   | {
       type: "SET_SELECTED_BRANCH";
@@ -656,6 +669,7 @@ function restoredFailedMessage(
     failedSubmission: true,
     failedSubmissionNeedsReview: record.retryRequiresReview,
     failedSubmissionId: record.submissionId,
+    ...(record.refusalCode ? { failedSubmissionCode: record.refusalCode } : {}),
   };
 }
 
@@ -907,6 +921,24 @@ function reducer(state: ProviderState, action: Action): ProviderState {
               message.failedSubmissionId === action.submissionId
                 ? { ...message, failedSubmissionNotSaved: !action.saved }
                 : message),
+          },
+        },
+      };
+    }
+    case "DISCARD_UNSENT": {
+      const session = state.sessions[action.key];
+      const tail = session?.messages.at(-1);
+      if (!session || session.isStreaming || !tail?.failedSubmission ||
+          tail.failedSubmissionId !== action.submissionId) return state;
+      const rest = withoutUnsentTail(session.messages);
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: {
+            ...session,
+            messages: rest.messages,
+            status: rest.failed ? "failed" : "idle",
           },
         },
       };
@@ -1544,6 +1576,12 @@ function reducer(state: ProviderState, action: Action): ProviderState {
       const toRemove = new Set<number>();
       toRemove.add(idx);
       if (msg.role === "user") {
+        // Every version of its answer goes with the question.
+        session.messages.forEach((row, at) => {
+          if (row.role === "assistant" && row.parentMessageId === action.messageId) toRemove.add(at);
+        });
+      }
+      if (msg.role === "user") {
         if (
           idx + 1 < session.messages.length &&
           session.messages[idx + 1].role === "assistant"
@@ -1718,6 +1756,8 @@ interface ChatContextValue {
    *  original request snapshot (attachments, capability, tools, KB, etc.)
    *  so the new turn runs with the same context as the failed one. */
   resendLastMessage: () => void;
+  /** Remove the unsent message at the end of the conversation. */
+  discardUnsentMessage: () => void;
   deleteTurn: (messageId: number) => Promise<void>;
   /** Re-send a user message under a new branch (sibling of the original).
    *  Uses the composer's current capability / refs 鈥?only the text is
@@ -1768,6 +1808,7 @@ export function hydrateMessageAttachments(
         mime_type: item.mime_type,
         id: item.id,
         extracted_text: item.extracted_text,
+        ...(item.embedded ? { embedded: true } : {}),
         generated: item.generated,
         size_bytes: item.size_bytes,
         origin: item.origin,
@@ -2259,6 +2300,9 @@ export function ChatStateAdapterProvider({
             ...(message.role === "user" && message.metadata?.orphaned_failed_turn
               ? { orphanedFailedTurn: message.metadata.orphaned_failed_turn }
               : {}),
+            ...(message.role === "assistant" && message.metadata?.unfinished_replacement
+              ? { unfinishedReplacement: message.metadata.unfinished_replacement }
+              : {}),
           };
         });
     },
@@ -2341,6 +2385,37 @@ export function ChatStateAdapterProvider({
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [scheduleAutoRetry]);
+
+  /** End a regeneration that brought no answer: the reply it was to replace
+   *  goes back to its place. False when the attempt replaced nothing. */
+  const giveBackAnswer = useCallback((key: string, attempt?: UnfinishedReplacement): boolean => {
+    const stash = pendingRegenerateRef.current.get(key);
+    if (!stash) return false;
+    const placement = displacedPlacementRef.current.get(key);
+    pendingRegenerateRef.current.delete(key);
+    displacedPlacementRef.current.delete(key);
+    const failed = (stash.events ?? []).some(
+      (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
+    );
+    dispatch({ type: "STREAM_END", key, status: failed ? "failed" : "completed" });
+    dispatch({
+      type: "RESTORE_ASSISTANT",
+      key,
+      message: attempt ? { ...stash, unfinishedReplacement: attempt } : stash,
+      ...(placement ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice } : {}),
+    });
+    return true;
+  }, [dispatch]);
+
+  /** Read the transcript again once the server has settled the turn. */
+  const refreshSettled = useCallback((key: string, sessionId: string) => {
+    window.setTimeout(() => {
+      if (runnersRef.current.has(key)) return;
+      loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
+        /* non-fatal: what is on screen stays usable */
+      });
+    }, SETTLED_REFRESH_DELAY_MS);
+  }, []);
 
   const handleRunnerEvent = useCallback(
     (record: TurnRunner, event: StreamEvent) => {
@@ -2507,14 +2582,29 @@ export function ChatStateAdapterProvider({
           ...(doneMetadata.auto_retry === false ? { auto_retry: false as const } : {}),
           ...(doneMetadata.side_effects === true ? { side_effects: true as const } : {}),
         };
-        dispatch({
-          type: "STREAM_END",
-          key: effectiveKey,
-          status: (status as SessionRuntimeStatus) || "completed",
-          turnId: event.turn_id || null,
-          ...(Object.keys(recovery).length ? { recovery } : {}),
-        });
-        if (status === "failed") scheduleAutoRetry(effectiveKey);
+        // A finished answer is only replaced by a finished one. The server
+        // gave it back; show it, with what happened, instead of the attempt.
+        const replaced = pendingRegenerateRef.current.get(effectiveKey);
+        const unanswered = status !== "completed" || doneMetadata.kept_answer_id != null;
+        const kept = unanswered && replaced !== undefined && isFinishedAnswer(replaced) &&
+          giveBackAnswer(effectiveKey, {
+            turn_id: event.turn_id || "",
+            status,
+            failure_code: String(doneMetadata.error_code ?? ""),
+            cause_code: String(doneMetadata.cause_code ?? ""),
+            retryable: doneMetadata.retryable !== false,
+          });
+        if (!kept) {
+          dispatch({
+            type: "STREAM_END",
+            key: effectiveKey,
+            status: (status as SessionRuntimeStatus) || "completed",
+            turnId: event.turn_id || null,
+            ...(Object.keys(recovery).length ? { recovery } : {}),
+          });
+        }
+        if (kept) markAutoRetry(effectiveKey, "retried", false);
+        else if (status === "failed") scheduleAutoRetry(effectiveKey);
         else if (status === "completed") markAutoRetry(effectiveKey, "retried", false);
         // A regenerated answer became the question's selected branch; keep
         // that choice on the server too, so a reload shows the same answer.
@@ -2569,6 +2659,12 @@ export function ChatStateAdapterProvider({
           user_message_id?: number;
           assistant_message_id?: number;
         } | null;
+        const settledSessionId = stateRef.current.sessions[effectiveKey]?.sessionId;
+        if (unanswered && settledSessionId && (kept || doneMetadata.kept_answer_id != null)) {
+          // What the attempt wrote is saved as another version of the answer.
+          refreshSettled(effectiveKey, settledSessionId);
+        }
+        if (kept) return;
         const userMessageId = doneMeta?.user_message_id ?? null;
         const assistantMessageId = doneMeta?.assistant_message_id ?? null;
         // A failed turn can still have persisted its user row. Reconcile its
@@ -2596,15 +2692,7 @@ export function ChatStateAdapterProvider({
           // Older backend without ids on ``done`` 鈥?fall back to a refetch.
           // A background refresh: it must not take focus from a chat the
           // learner opened meanwhile, nor undo a control changed since.
-          const finishedSession = stateRef.current.sessions[effectiveKey];
-          const sessionId = finishedSession?.sessionId;
-          if (sessionId) {
-            window.setTimeout(() => {
-              loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
-                /* non-fatal 鈥?local state remains usable */
-              });
-            }, SETTLED_REFRESH_DELAY_MS);
-          }
+          if (settledSessionId) refreshSettled(effectiveKey, settledSessionId);
         }
         return;
       }
@@ -2627,6 +2715,11 @@ export function ChatStateAdapterProvider({
       if (!submissionRejected) {
         dispatch({ type: "STREAM_EVENT", key: effectiveKey, event });
       }
+      // The turn was regenerating a finished answer. Its DONE, right behind
+      // this error, decides which of the two stays.
+      const regenerating = pendingRegenerateRef.current.get(effectiveKey);
+      if (terminalError && !reason && event.source !== "transport" &&
+          regenerating && isFinishedAnswer(regenerating)) return;
       if (terminalError) {
         let restoredStatus: SessionRuntimeStatus | null = null;
         // Pre-flight regenerate rejections never mutate server state, so we
@@ -2670,7 +2763,19 @@ export function ChatStateAdapterProvider({
         // user row. Other terminal errors are not causal proof that the user
         // row was persisted either; transcript reconciliation uses the
         // client_submission_id stored on that row.
+        const pendingSubmission = pendingSubmissionIdsRef.current.get(effectiveKey);
         pendingSubmissionIdsRef.current.delete(effectiveKey);
+        // An admission rejection only says "start_turn_rejected"; the
+        // cause (changed source, changed binding) is in its prose. Keep
+        // the specific code when there is one, so the learner is not told
+        // to resend something that cannot succeed unchanged.
+        const cause = classifyTurnFailure(failureInputFromEvent(event));
+        const specificCause = isSpecificSubmissionKind(cause.kind);
+        if (submissionRejected && specificCause && pendingSubmission) {
+          noteFailedSubmissionRefusal(
+            pendingSubmission.storageKey, pendingSubmission.submissionId, cause.code,
+          );
+        }
         const status = restoredStatus ?? String(
           (event.metadata as { status?: string } | undefined)?.status ||
             "failed",
@@ -2681,14 +2786,7 @@ export function ChatStateAdapterProvider({
           status: status as SessionRuntimeStatus,
           turnId: event.turn_id || null,
           submissionFailed: submissionRejected,
-          failureCode: (() => {
-            // An admission rejection only says "start_turn_rejected"; the
-            // cause (changed source, changed binding) is in its prose. Keep
-            // the specific code when there is one, so the learner is not told
-            // to resend something that cannot succeed unchanged.
-            const cause = classifyTurnFailure(failureInputFromEvent(event));
-            return isSpecificSubmissionKind(cause.kind) ? cause.code : reason || undefined;
-          })(),
+          failureCode: specificCause ? cause.code : reason || undefined,
         });
         displacedPlacementRef.current.delete(effectiveKey);
         if (event.source === "transport") {
@@ -2704,7 +2802,7 @@ export function ChatStateAdapterProvider({
         }
       }
     },
-    [moveRunner, scheduleAutoRetry, markAutoRetry, dispatch],
+    [moveRunner, scheduleAutoRetry, markAutoRetry, giveBackAnswer, refreshSettled, dispatch],
   );
 
   const ensureRunner = useCallback(
@@ -2823,25 +2921,11 @@ export function ChatStateAdapterProvider({
     runnersRef.current.delete(key);
     clearStartWatches(record);
     record.client.disconnect();
-    const stash = pendingRegenerateRef.current.get(key);
-    const placement = displacedPlacementRef.current.get(key);
-    pendingRegenerateRef.current.delete(key);
     pendingResendRef.current.delete(key);
-    displacedPlacementRef.current.delete(key);
-    const unsent = !stash && pendingSubmissionIdsRef.current.has(key);
+    const unsent = pendingSubmissionIdsRef.current.has(key);
     pendingSubmissionIdsRef.current.delete(key);
-    if (stash) {
-      const stashFailed = (stash.events ?? []).some(
-        (item) => item.type === "error" && Boolean(item.metadata?.turn_terminal),
-      );
-      dispatch({ type: "STREAM_END", key, status: stashFailed ? "failed" : "completed" });
-      dispatch({
-        type: "RESTORE_ASSISTANT",
-        key,
-        message: stash,
-        ...(placement ? { restoreAt: placement.restoreAt, priorChoice: placement.priorChoice } : {}),
-      });
-    } else {
+    if (!giveBackAnswer(key)) {
+      displacedPlacementRef.current.delete(key);
       dispatch({
         type: "STREAM_END",
         key,
@@ -2854,13 +2938,8 @@ export function ChatStateAdapterProvider({
         }),
       });
     }
-    if (sessionId) {
-      window.setTimeout(() => {
-        if (runnersRef.current.has(key)) return;
-        loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => undefined);
-      }, SETTLED_REFRESH_DELAY_MS);
-    }
-  }, [dispatch]);
+    if (sessionId) refreshSettled(key, sessionId);
+  }, [giveBackAnswer, refreshSettled, dispatch]);
   recoverInterruptedRef.current = recoverInterrupted;
 
   /** Take a start the server has not named off this conversation. Its
@@ -3175,6 +3254,7 @@ export function ChatStateAdapterProvider({
           total: page.total,
           last_seq: page.last_seq,
           truncated: false,
+          tool_calls: message.trace.tool_calls,
           // The turn's span is measured over the whole stream and the trace
           // pages do not carry it, so dropping it here left the duration to be
           // re-derived from whatever events came back 鈥?and a turn that read
@@ -4088,6 +4168,7 @@ export function ChatStateAdapterProvider({
         // its pending connection retries.
         runner.client.disconnect();
         runnersRef.current.delete(key);
+        if (giveBackAnswer(key)) return;
       }
     }
     if (session.isStreaming) {
@@ -4103,7 +4184,7 @@ export function ChatStateAdapterProvider({
         submissionFailed: Boolean(pendingSubmission && !turnId),
       });
     }
-  }, [requestStop]);
+  }, [requestStop, giveBackAnswer]);
 
   const submitUserReply = useCallback(
     async (
@@ -4229,14 +4310,16 @@ export function ChatStateAdapterProvider({
     pendingSendRef.current = {
       key, fingerprint: REGENERATE_FINGERPRINT, at: regenerateNow, frame: currentState,
     };
-    // A fresh regeneration answers with the conversation's current language
-    // and model selector (null included); a replay uses the saved request.
-    const overrides: Record<string, unknown> = replaySnapshot
-      ? { replay_snapshot: true }
-      : {
-          language: session.replyLanguageOverride ?? readStoredResponseLanguage(),
-          llm_selection: session.llmSelection ?? null,
-        };
+    // Both answer with the model the conversation has now (null included):
+    // after a failure the learner is asked to choose another one and retry. A
+    // replay takes everything else from the saved request, a fresh regeneration
+    // the current language.
+    const overrides: Record<string, unknown> = {
+      llm_selection: session.llmSelection ?? null,
+      ...(replaySnapshot
+        ? { replay_snapshot: true }
+        : { language: session.replyLanguageOverride ?? readStoredResponseLanguage() }),
+    };
     const question = typeof target.question.id === "number" ? target.question.id : null;
     if (target.answer) {
       // The server replaces exactly this answer (never a newer sibling).
@@ -4357,7 +4440,9 @@ export function ChatStateAdapterProvider({
       // Remove the trailing failed assistant bubble so the new turn's
       // STREAM_START placeholder replaces it rather than stacking below.
       dispatch({ type: "POP_LAST_ASSISTANT", key });
-      const snapshot = liveLastUser.requestSnapshot;
+      const snapshot = resendSnapshot(
+        liveLastUser.requestSnapshot, liveLastUser.failedSubmissionCode, liveSession.llmSelection,
+      );
       void sendMessage(
         snapshot.content,
         undefined,
@@ -4474,6 +4559,18 @@ export function ChatStateAdapterProvider({
     retryUnsavedTail();
   }, [regenerateLastMessage, sendMessage, markAutoRetry, scheduleResendRecheck]);
   resendRef.current = resendLastMessage;
+
+  const discardUnsentMessage = useCallback(() => {
+    const key = stateRef.current.selectedKey;
+    const session = key ? stateRef.current.sessions[key] : undefined;
+    const tail = session?.messages.at(-1);
+    if (!key || !session || session.isStreaming || !tail?.failedSubmission ||
+        !tail.failedSubmissionId) return;
+    clearFailedSubmission(
+      session.sessionId ?? draftFailedSubmissionKey(session.workspaceId), tail.failedSubmissionId,
+    );
+    dispatch({ type: "DISCARD_UNSENT", key, submissionId: tail.failedSubmissionId });
+  }, []);
 
   const derivedState = useMemo<ChatState>(() => {
     const current = ensureSelectedSession(state);
@@ -4714,17 +4811,25 @@ export function ChatStateAdapterProvider({
       if (!original || generation !== runtimeGeneration.current) return;
       // The learner may have opened another conversation meanwhile.
       if (stateRef.current.selectedKey !== key) return;
-      const parentId = original.parentMessageId ?? null;
+      // Only the words are edited: the files and references of the question stay.
+      // The server takes the embedded pictures out of its documents again.
+      const asked = original.requestSnapshot;
       sendMessage(
         trimmed,
+        original.attachments?.filter((item) => !item.embedded),
+        (asked?.capability || "chat") === (session.activeCapability || "chat")
+          ? asked?.config
+          : undefined,
+        asked?.notebookReferences,
+        asked?.historyReferences,
+        {
+          parentMessageId: original.parentMessageId ?? null,
+          bookReferences: asked?.bookReferences,
+          readingReferences: asked?.readingReferences,
+        },
+        asked?.questionNotebookReferences,
         undefined,
-        undefined,
-        undefined,
-        undefined,
-        { parentMessageId: parentId },
-        undefined,
-        undefined,
-        undefined,
+        asked?.memoryReferences,
       );
     },
     [loadSession, sendMessage],
@@ -4826,6 +4931,7 @@ export function ChatStateAdapterProvider({
       takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
+      discardUnsentMessage,
       deleteTurn,
       editMessage,
       switchBranch,
@@ -4859,6 +4965,7 @@ export function ChatStateAdapterProvider({
       takeReplyRefusal,
       regenerateLastMessage,
       resendLastMessage,
+      discardUnsentMessage,
       deleteTurn,
       editMessage,
       switchBranch,

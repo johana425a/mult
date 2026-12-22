@@ -34,7 +34,7 @@ import os
 from pathlib import Path
 import shutil
 from typing import Protocol, runtime_checkable
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 from uuid import uuid4
 
 from deeptutor.partners.helpers import safe_filename
@@ -49,6 +49,8 @@ _LEGACY_SUBPATH = ("workspace", "chat", "attachments")
 _VISIBLE_SUBPATH = ("chat", "attachments")
 # Public route prefix served by deeptutor.api.routers.attachments
 _PUBLIC_URL_PREFIX = "/files/attachments"
+# Messages saved by earlier versions name the same files under the old prefix.
+_READABLE_URL_PREFIXES = (_PUBLIC_URL_PREFIX, "/api/attachments")
 
 
 def _coerce_filename(filename: str) -> str:
@@ -348,6 +350,43 @@ def get_attachment_store() -> AttachmentStore:
     if key not in _stores:
         _stores[key] = LocalDiskAttachmentStore(root=root, legacy_root=legacy_root)
     return _stores[key]
+
+
+def parse_attachment_url(url: str) -> tuple[str, str, str] | None:
+    """``(session_id, attachment_id, filename)`` of an attachment-store URL."""
+    path = urlparse(url or "").path
+    prefix = next((p for p in _READABLE_URL_PREFIXES if path.startswith(f"{p}/")), None)
+    if prefix is None:
+        return None
+    parts = path[len(prefix) + 1 :].split("/")
+    if len(parts) != 3:
+        return None
+    session_id, attachment_id, filename = (unquote(part) for part in parts)
+    return session_id, attachment_id, filename
+
+
+def read_attachment(url: str) -> bytes | None:
+    """The stored bytes behind an attachment-store URL, or ``None``.
+
+    This is the one place that turns such a URL into bytes. It never fetches an
+    external address: that would be network access on behalf of a message.
+    """
+    parts = parse_attachment_url(url)
+    if parts is None:
+        return None
+    session_id, attachment_id, filename = parts
+    try:
+        # Through the package, which is where callers and tests replace the store.
+        from deeptutor.services import storage
+
+        resolve = getattr(storage.get_attachment_store(), "resolve_path", None)
+        if resolve is None:
+            return None
+        target = resolve(session_id=session_id, attachment_id=attachment_id, filename=filename)
+        return Path(target).read_bytes() if target else None
+    except Exception as exc:
+        logger.warning("failed to read attachment %s: %s", url, exc)
+        return None
 
 
 def attachment_workspace_root() -> Path | None:

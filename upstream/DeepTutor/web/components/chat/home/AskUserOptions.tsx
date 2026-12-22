@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { useCardSubmission } from "@/hooks/use-card-submission";
-import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
+import { endsTurnUnfinished, REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
 import { decodeEscapedUnicodeForDisplay } from "@/lib/markdown-display";
 import {
   readPosedQuestion,
@@ -269,6 +269,9 @@ export function extractAskUserPayload(
             ]
           : [];
     return { payload: latest.payload, answers, resolved: true };
+  }
+  if (!streaming && events.some(endsTurnUnfinished)) {
+    return { payload: latest.payload, answers: [], resolved: true };
   }
 
   return {
@@ -748,9 +751,16 @@ export function extractMessageSegments(
   //
   // Dropping either shifts the indices ``answerOffsets`` is keyed by, so the
   // offsets are rebuilt alongside.
+  // The open question of a stopped or failed turn is history: nothing is left
+  // that could take its answer.
+  const closed = !streaming && events.some(endsTurnUnfinished);
   const kept: MessageSegment[] = [];
   const keptOffsets = new Map<number, number>();
-  segments.forEach((segment, idx) => {
+  segments.forEach((source, idx) => {
+    const segment: MessageSegment =
+      closed && source.kind === "ask_user" && !source.data.resolved && !source.data.streaming
+        ? { ...source, data: { payload: source.data.payload, answers: [], resolved: true } }
+        : source;
     if (segment.kind === "trace" && !hasRenderableCallTrace(segment.events)) {
       return;
     }

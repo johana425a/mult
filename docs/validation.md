@@ -6,9 +6,11 @@
 
 ## r11.7 の公開後の `main`（2026 年 12 月 22 日）
 
-PR 17 までを含む `main` の `e7c6b493` で実行した [`backend-tests`](https://github.com/johana425a/mult/actions/runs/50958685919) は、152 ファイル、1,397 件で失敗とエラーが 0、スキップが 7 件でした。インストーラーと同じ Python 実行環境を GitHub の Windows ランナーに用意し、模擬の提供元と一時データで実行しています。
+PR 32 の統合前のコミット `23413752` は、統合後の `main`（`dd71ebf9`）とファイルの内容が同じです。このコミットで実行した [`backend-tests`](https://github.com/johana425a/mult/actions/runs/50986756434) は、167 ファイル、1,669 件で失敗とエラーが 0、スキップが 7 件でした。インストーラーと同じ Python 実行環境を GitHub の Windows ランナーに用意し、模擬の提供元と一時データで実行しています。
 
-次の結果は、各 PR に記録された統合前の確認です。`main` 全体をまとめて確認し直したものではありません。
+同じコミットの [`windows-installer`](https://github.com/johana425a/mult/actions/runs/50986759182) も合格しました。新しい Windows 環境での導入、起動、停止、再起動、アンインストールと、r11.6.8 からの移行を確認しています。導入したアプリでは、教室のデータベース、PowerPoint の取り込み、ローカルの PageIndex、端末、デスクトップ操作のドライバー、エージェントのブラウザー、音声付き動画の書き出しも動かしました。モデルの応答は固定データです。
+
+次の結果は、各 PR に記録された統合前の確認です。統合後に一つずつ確認し直したものではありません。
 
 | 対象 | 記録された結果 | 未確認の範囲 |
 | --- | --- | --- |
@@ -19,6 +21,20 @@ PR 17 までを含む `main` の `e7c6b493` で実行した [`backend-tests`](ht
 | コード署名（[PR 13](https://github.com/johana425a/mult/pull/13)） | 使い捨ての証明書で署名したインストーラーの導入から削除まで合格 | 正式な証明書、SmartScreen の表示 |
 | 12 言語のインストーラー（[PR 17](https://github.com/johana425a/mult/pull/17)） | [`windows-installer`](https://github.com/johana425a/mult/actions/runs/50945426644) の全ジョブが合格 | 実機での目視確認 |
 | 旧版からの引き継ぎ（[PR 18](https://github.com/johana425a/mult/pull/18)） | [r11.6.8 からの移行ジョブ](https://github.com/johana425a/mult/actions/runs/50955846224)で 19 項目が合格し、旧版のファイルは変化なし。学習データは合成 | 実機の起動画面、Windows での自動再起動の経路、実際の学習者のデータ、r11.6.8 より古い版 |
+| 根拠の検査（[PR 20](https://github.com/johana425a/mult/pull/20)） | Windows の Python テスト 1,451 件で失敗 0、授業の単体テスト 16 件が合格。模擬の回答を使用 | 実際のモデル、インストール済みのアプリ |
+| インストーラーのマーク（[PR 21](https://github.com/johana425a/mult/pull/21)） | Windows でのコンパイルと 286 項目の表示検査、12 言語の描画が合格 | 描画した画像の目視、実機でのインストール |
+| Harness の復旧（[PR 22](https://github.com/johana425a/mult/pull/22)） | 新しいテスト 22 件が合格。Linux の実プロセスで、終了後の復旧は 0.7 秒、応答停止からの復旧は 95 秒 | Windows のアプリ、Electron、実際のモデル、実際のファイルロック |
+| サイドバー（[PR 23](https://github.com/johana425a/mult/pull/23)） | 本番ビルドを Chromium でフレームごとに測定し、画面を移っても幅は 340px のまま。単体テスト 684 件と 902 件が合格 | Windows、Electron、実際のバックエンド |
+| 起動画面とアンインストーラーのマーク（[PR 24](https://github.com/johana425a/mult/pull/24)） | Chromium の 6 時点で変更前後を比較し、Mono で模擬の進捗による開始から完了までを録画。[Windows でのビルド、マークの検査、導入から削除まで](https://github.com/johana425a/mult/actions/runs/50969885258)が合格。デスクトップのテスト 48 件が合格、4 件は未実施 | 描画した画像の目視、実機での表示 |
+| 学習者の記録（[PR 30](https://github.com/johana425a/mult/pull/30)） | Windows の Python テスト 1,485 件で失敗 0。拒否すべき言い回し 420 件と、認めるべき言い回し 314 件をすべて正しく判定。模擬の回答を使用 | 実際のモデル、インストール済みのアプリ |
+| 同梱ファイルの整理と欠けていた部品（[PR 26](https://github.com/johana425a/mult/pull/26)） | 新旧のインストーラーを同じランナーで 3 回ずつ導入し、中央値は 56.9 秒から 46.8 秒。起動の時間は変化なし | 家庭の PC、実際のモデル |
+| 中国語のプロンプトと入力（[PR 27](https://github.com/johana425a/mult/pull/27)） | 新しいテスト 9 件と、画面の単体テスト 677 件が合格 | 実際のモデル、インストール済みのアプリ、画面での表示 |
+| 習得済みの判定（[PR 28](https://github.com/johana425a/mult/pull/28)） | 新しいテスト 24 件が合格。実際の保存形式を使用 | 実際のモデル、画面での操作 |
+| 学習者の指示（[PR 29](https://github.com/johana425a/mult/pull/29)） | 60 往復の会話、書き直した分岐、授業の作業台を、模擬の回答と実際の SQLite で確認 | 実際のモデル、インストール済みのアプリ |
+| 操作に合わせた動き（[PR 31](https://github.com/johana425a/mult/pull/31)） | 本番ビルドを Chromium と実際のバックエンドで開き、約 50 画面、230 回のクリックで画面のエラーなし。単体テスト 699 件と 902 件が合格 | Windows の Electron |
+| アプリ全体の通し確認（[PR 32](https://github.com/johana425a/mult/pull/32)） | Linux の実際のアプリと模擬のモデルで、起動、モデルの設定、チャット、授業の作成から復習、個別学習の最初のモジュールまでを確認。単体テスト 728 件と 910 件が合格 | 実際のモデル、利用者の Windows パソコン。個別学習は章末テスト以降が未確認 |
+| 長い会話（[PR 33](https://github.com/johana425a/mult/pull/33)） | 実際の Host とバックエンドを模擬のモデルで動かし、長い回答が続く 15 往復の後も最初の条件に回答 | Windows のアプリ、Electron、実際のモデル |
+| 根拠の検査の誤判定（[PR 34](https://github.com/johana425a/mult/pull/34)） | Windows の Python テスト 1,508 件で失敗 0。ツールを使った回答 221 件を誤って取り下げず、根拠のない回答 120 件をすべて検出 | 実際のモデル、実際の会話での誤判定の割合 |
 
 ## r11.7 のインストーラー（2026 年 12 月 21 日～22 日）
 

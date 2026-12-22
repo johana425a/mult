@@ -53,7 +53,7 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.object(socket.socket, "connect", side_effect=AssertionError("Offline only")))
         from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
-        from deeptutor.capabilities.mastery import binding, loop
+        from deeptutor.capabilities.mastery import binding, loop, turn_policy
         from deeptutor.capabilities.mastery.tools import MasteryLeaveTool, MasterySwitchTool
         from deeptutor.core.context import UnifiedContext, WorkspaceRuntimeContext
         from deeptutor.learning import storage
@@ -83,9 +83,11 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.store = Mock()
         self.store.exists.return_value = True
         self.store.release_leases_for_turn.return_value = "A"
-        # No saved progress: these turns resolve no mastery policy, so every
-        # surface tool stays available. Policy gating has its own suite.
+        # These turns resolve no mastery policy, so every surface tool stays
+        # available. Policy gating has its own suite, and offers no step the
+        # tools that change the course: the learner opens another one.
         self.store.load.return_value = None
+        self.enterContext(patch.object(turn_policy, "prepare_turn_policy", AsyncMock()))
         self.enterContext(patch.object(storage, "LearningStore", return_value=self.store))
         self.saved = self.enterContext(patch.object(binding, "_remember_on_session", AsyncMock()))
         self.enterContext(patch.object(execution_workspace_binding, "owner_workspace_binding", return_value={"scope": "fixture"}))

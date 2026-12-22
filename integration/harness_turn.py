@@ -25,6 +25,8 @@ _health = (0.0, False, '')
 logger = logging.getLogger(__name__)
 
 
+#: MODEL_QUESTION_TOOLS in integration/harness/permission_policy.mjs.
+_QUESTION_TOOLS = frozenset({'ask_user_question', 'exit_plan_mode'})
 _READ_LIKE_TOOLS = frozenset({
     'read', 'grep', 'glob', 'workspace_read', 'workspace_search',
     'workspace_list', 'workspace_document_read', 'workspace_document_prepare',
@@ -96,6 +98,21 @@ def _needs_visible_finish(entry):
     if entry.get('last_tool_name') not in _READ_LIKE_TOOLS:
         return False
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
+
+
+_WORKS = r'(?:去|来|來)?(?:看|查|读|讀|翻(?![译譯])|核|确认|確認|打开|打開|检|檢|找|搜|整理|改|重|把|用|换|換|精简|精簡|压缩|壓縮|缩短|縮短|写|寫|给|給|取|调|調)'
+_ANNOUNCES = re.compile(
+    r'[：:]\W*$|^\W*(?:好的?|明白|收到|没问题|沒問題|嗯|抱歉|对不起|對不起)?\W*$|(?:^|[，,、：:])\s*(?:好的?|那|我|现在|現在|这就|這就|马上|馬上|需要|想|得|要|应该|應該|首先|正在)*(?:先|正在|这就|這就|马上|馬上|来|來|去|再|会|會)' + _WORKS + '|'
+    r'重新(?:讲|講|说|說|写|寫|整理|组织|組織|回答|给|給|来|來|排|用|做)|改成|换成|換成|我(?:去|来|來|会|會|这就|這就|先|再|查|看)|让我|讓我|稍等|容我|已(?:读取|讀取|打开|打開|查到|找到)|^\W*(?:打开|打開|读取|讀取|查看|翻阅|翻閱)|[换換]一?[种種个個](?:方式|说法|說法|写法|寫法|讲法|講法)?\W*$|下面(?:用|改|重|是)|以下是|如下|这次(?:不|改|用)|這次(?:不|改|用)|(?:精简|精簡|缩短|縮短|压缩|壓縮|整理|简化|簡化)一下|'
+    r'^\W*(?:sure|okay|ok|right|got it|understood|sorry|of course)?\W*$|\b(?:let me(?! know)|I[\'’]?ll|I will|I(?: am|[\'’]m) going to|I (?:first )?(?:need|have|want) to|one moment|just a (?:moment|second)|this time|here(?:[\'’]s| is| are) (?:the|a|an|your))\b|'
+    r'^\W*(?:(?:sure|okay|ok|first)\W+)?(?:now )?(?:checking|looking|searching|opening|rewriting|fetching|shortening|reading (?:the|your|through|it))\b', re.IGNORECASE)
+
+
+def _only_announces(text):
+    """Nothing but "let me check your notes first": every sentence says what
+    comes next, and none answers."""
+    sentences = [part for part in re.split(r'[。！？!?…\n]+|\.(?=\s|$)', text) if part.strip()]
+    return len(text) <= 160 and all(_ANNOUNCES.search(part) for part in sentences)
 
 
 def _structured_card_posted(entry):
@@ -609,12 +626,9 @@ async def _dispatch_surface_tool(entry, name, args, call_id):
         raise RuntimeError('MASTERY_BINDING_CHANGED: ' + entry['terminal_override'])
     initial_path = context.metadata.get('mastery_path_id') if name in {'mastery_switch', 'mastery_leave'} else None
     policy = context.metadata.get('mastery_policy')
-    if policy is not None and name not in set(getattr(policy, 'allowed_tools', ()) or ()):
+    if policy is not None and not policy.allows_tool(name):
         return {
-            'content': (
-                f"Tool {name!r} is not allowed in mastery state "
-                f"{getattr(policy, 'state_id', '')}; use mastery_status."
-            ),
+            'content': policy.refusal(name),
             'sources': [],
             'model_messages': [],
             'metadata': {},
@@ -1069,16 +1083,8 @@ async def run_pipeline(pipeline, context, stream):
         # path, otherwise the schema falls back to the full chat surface.
         context.metadata['mastery_mode'] = True
         if context.metadata.get('mastery_policy') is None:
-            # Never re-import asyncio here: a local import would make the name
-            # local to the whole function and break the health check above.
-            from deeptutor.learning.mastery_policy import resolve_mastery_policy
-            from deeptutor.learning.storage import LearningStore
-            progress = await asyncio.to_thread(LearningStore().load, path_id)
-            if progress is not None:
-                context.metadata['mastery_policy'] = resolve_mastery_policy(
-                    progress,
-                    mode=str(context.metadata.get('mastery_session_mode') or 'study'),
-                )
+            from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
+            await prepare_turn_policy(context)
     await pipeline._prepare_deferred_tools(context)
     await pipeline._prepare_kb_manifests(context)
     catalog, deferred, disabled = _surface_catalog(pipeline, context)
@@ -1166,6 +1172,9 @@ async def run_pipeline(pipeline, context, stream):
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
             'runtime_context': paged, **({'history_summary': summary} if summary else {})}, ensure_ascii=False),
         'history_summary': '' if inline else summary,
+        # Where the summary ends, counted in the learner's own messages (passGap).
+        'history_position': {'learner_messages': len(context.metadata.get(learner_requirements.MESSAGES_KEY) or []),
+                             'summarised': context.metadata.get('_summary_covers')},
         'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
@@ -1487,12 +1496,15 @@ async def run_pipeline(pipeline, context, stream):
         if typ == 'deliverables/presented' and entry.get('mastery_changed'):
             return
         if typ.startswith('compaction/'):
-            entry['compaction_seen'] = True
-            if typ == 'compaction/start':
-                compacting = True
-            elif typ in {'compaction/end', 'compaction/summary'}:
-                compacting = False
+            if typ in {'compaction/start', 'compaction/end'}:
+                # The model writes nothing for the learner meanwhile, so say what it does.
+                compacting = typ == 'compaction/start'
+                await stream.progress('', source=pipeline.event_source, stage='responding',
+                    metadata={'trace_kind': 'context_condensing', 'call_state': 'running' if compacting else 'complete',
+                              'execution_engine': 'harness'})
             if typ == 'compaction/summary':
+                compacting = False
+                entry['compaction_seen'] = True
                 data = event.get('data') or event
                 summary = data.get('summary') or data.get('text') or data.get('content') or ''
                 if isinstance(summary, list):
@@ -1507,6 +1519,8 @@ async def run_pipeline(pipeline, context, stream):
             unproven_streams.discard(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
+        if typ == 'tool/result':
+            entry['unanswered_tool'] = True
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
             task_id = (entry.get('harness_task') or {}).get('id')
             call_seq = event.get('call_seq', event.get('seq'))
@@ -1527,9 +1541,12 @@ async def run_pipeline(pipeline, context, stream):
             trace = {'call_id': 'harness-tool-' + trace_id, 'tool_call_id': call_id, 'tool_name': name,
                 'call_kind': 'tool_planning', 'trace_role': 'tool', 'trace_group': 'tool_call',
                 'execution_engine': 'harness'}
+            # The question card is this call's own row, with its own result.
+            shown = name not in _QUESTION_TOOLS
             if typ == 'tool/call':
-                await stream.tool_call(name, event.get('arguments') or {}, source=pipeline.event_source,
-                    stage='executing', metadata={**trace, 'trace_kind': 'tool_call', 'call_state': 'running'})
+                if shown:
+                    await stream.tool_call(name, event.get('arguments') or {}, source=pipeline.event_source,
+                        stage='executing', metadata={**trace, 'trace_kind': 'tool_call', 'call_state': 'running'})
             else:
                 entry['tool_result_pending'] = True
                 entry['assistant_after_tool'] = False
@@ -1538,11 +1555,12 @@ async def run_pipeline(pipeline, context, stream):
                 state = 'error' if event.get('is_error') else 'complete'
                 if state == 'complete':
                     entry['evidence'] |= evidence_guard.evidence_of(name, event.get('text') or event.get('result'))
-                await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
-                    source=pipeline.event_source, stage='executing',
-                    metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
-                await stream.progress('', source=pipeline.event_source, stage='executing',
-                    metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
+                if shown:
+                    await stream.tool_result(name, str(event.get('text') or event.get('result') or ''),
+                        source=pipeline.event_source, stage='executing',
+                        metadata={**trace, 'trace_kind': 'tool_result', 'call_state': state})
+                    await stream.progress('', source=pipeline.event_source, stage='executing',
+                        metadata={**trace, 'trace_kind': 'call_status', 'call_state': state})
         elif typ == 'assistant/attempt':
             # The Host's own record of a failed attempt. It may retry it.
             if event.get('stream_id'):
@@ -1569,6 +1587,7 @@ async def run_pipeline(pipeline, context, stream):
             # to the same counters when the Host reports both.
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
+            entry['unanswered_tool'] = entry.get('unanswered_tool') and not raw.strip()
             if entry.get('tool_result_pending'):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
@@ -1670,12 +1689,14 @@ async def run_pipeline(pipeline, context, stream):
     try:
         previous = None  # The last completed round: (task, final, why another round ran).
         complete_answer = ''  # A rejected answer is still better than none.
+        form_only = False
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
             live_texts.clear()
             unproven_streams.clear()
             entry.pop('harness_task', None)
+            entry['unanswered_tool'] = False
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
             try:
@@ -1774,11 +1795,16 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
-            restored = bool(correction and complete_answer and not final.strip() and not _structured_card_posted(entry))
+            # "Let me look first", a tool call and then nothing is no answer either.
+            # A rewrite for the form alone is never much shorter than the answer.
+            restored = bool(correction and complete_answer and not _structured_card_posted(entry)
+                            and (not final.strip() or entry.get('unanswered_tool') and (
+                                _only_announces(final) or form_only and len(final) <= 40 and len(final) * 5 < len(complete_answer))))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
                 final = complete_answer
+                entry['tool_result_pending'] = False
                 await restore_answer()
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.
@@ -1819,6 +1845,7 @@ async def run_pipeline(pipeline, context, stream):
                     evidence_guard.correction_prompt(entry['evidence_missing'], language)]))
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
+                form_only = bool(broken) and not (text or learner_requirements.allows_less(broken))
                 if broken:
                     logger.info('Answer breaks %d learner instruction(s); asking for a rewrite (session=%s turn=%s)',
                                 len(broken), context.session_id, turn_id)

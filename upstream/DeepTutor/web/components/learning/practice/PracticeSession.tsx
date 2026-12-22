@@ -2,7 +2,7 @@
 
 import { calmActionError } from "@/lib/learner-copy";
 import Markdown from '@/components/common/MarkdownRenderer'
-import { practiceMarkdown } from '@/lib/practice-content'
+import { practiceAnswerText, practiceMarkdown, practiceOptionText } from '@/lib/practice-content'
 import { randomUuid } from '@/lib/random-uuid'
 import { WorkspaceLabel } from '../LibraryWorkspace'
 import { useEffect, useRef, useState } from 'react'
@@ -166,7 +166,7 @@ function PracticeTurn({
         if (active) setQuestion(result)
       })
       .catch(err => {
-        if (active) setError(String(err.message || err))
+        if (active) setError(calmActionError(err, "load"))
       })
     return () => {
       active = false
@@ -305,7 +305,10 @@ function PracticeTurn({
                     />
                     <span className="font-semibold">{key}</span>
                     <div className="min-w-0">
-                      <Markdown content={practiceMarkdown(text)} allowHtml={false} />
+                      <Markdown
+                        content={practiceMarkdown(practiceOptionText(entry.question_type, text, t))}
+                        allowHtml={false}
+                      />
                     </div>
                   </label>
                 )
@@ -365,7 +368,7 @@ function PracticeTurn({
                 <div className="text-sm">
                   <Markdown
                     content={
-                      entry.correct_answer ||
+                      practiceAnswerText(entry, t) ||
                       t(
                         'No reference answer was saved. Use the original source to check your work.'
                       )

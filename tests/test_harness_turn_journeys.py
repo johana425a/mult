@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import importlib
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -485,6 +486,9 @@ class CompactionJourneys(JourneyCase):
         outcome = await self.run_turn(Host(round_one))
         self.assertEqual(self.stream.shown(), 'Checking.\nKm is half-saturation.')
         self.assertEqual(outcome.final_text, 'Checking.\nKm is half-saturation.')
+        # The learner is told what happens while nothing is written.
+        self.assertEqual([meta['call_state'] for _, _, meta in self.stream.events
+                          if meta.get('trace_kind') == 'context_condensing'], ['running', 'complete'])
         self.assertNoProtocolLeak('learner reviews enzyme kinetics')
 
     async def test_untagged_checkpoint_only_turn_stays_quiet(self):
@@ -1002,6 +1006,27 @@ class QuestionJourneys(JourneyCase):
         self.assertEqual(await self.ask(waiter), {'answers': [{'id': 'level', 'selected': ['Exam']}]})
         self.assertEqual(self.pipeline.dispatched, ['ask_user'])
 
+    async def test_the_card_is_the_only_row_of_a_question(self):
+        async def waiter():
+            return {'answers': [{'questionId': 'level', 'text': 'Exam'}]}
+
+        async def round_one(kw):
+            asked = {'tool_name': 'ask_user_question', 'call_id': 'c1', 'call_seq': 3}
+            await kw['on_event']({'type': 'tool/call', **asked, 'arguments': self.QUESTION})
+            await kw['on_question'](self.QUESTION)
+            await kw['on_event']({'type': 'tool/result', **asked, 'text': 'Exam'})
+            await tool(kw, 'read', 'c2', 5)
+            await say(kw, 's1', 'Thanks.')
+            return task('t1', 'Thanks.')
+
+        await self.run_turn(Host(round_one), context=make_context('en', waiter=waiter))
+        self.assertEqual(self.pipeline.dispatched, ['ask_user'])
+        rows = [event for kind in ('tool_call', 'tool_result') for event in self.stream.of(kind)]
+        self.assertEqual([event[1] for event in rows], ['read', 'read'])
+        policy = (Path(turns.__file__).parent / 'harness/permission_policy.mjs').read_text(encoding='utf-8')
+        named = re.search(r'MODEL_QUESTION_TOOLS = Object\.freeze\(new Set\(\[(.*?)\]\)\)', policy)[1]
+        self.assertEqual({name.strip(" '") for name in named.split(',')}, turns._QUESTION_TOOLS)
+
     async def test_typed_answer_is_free_text(self):
         async def waiter():
             return '只讲考试重点'
@@ -1340,8 +1365,7 @@ class MasteryJourneys(JourneyCase):
             with self.subTest(language=language):
                 pipeline = self.mastery_pipeline()
                 context = make_context(language, mastery=True, metadata={'mastery_path_id': 'path-old'})
-                context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_switch', 'mastery_quiz'),
-                                                        state_id='study')
+                context.metadata['mastery_policy'] = NS(allows_tool=lambda name: True)
 
                 async def round_one(kw):
                     await say(kw, 's1', 'Switching you to the new course. Next: m2_kp1')
@@ -1365,13 +1389,14 @@ class MasteryJourneys(JourneyCase):
     async def test_policy_blocks_a_tool_without_breaking_the_turn(self):
         pipeline = self.mastery_pipeline()
         context = make_context('en', mastery=True)
-        context.metadata['mastery_policy'] = NS(allowed_tools=('mastery_status',), state_id='review')
+        context.metadata['mastery_policy'] = NS(allows_tool=lambda name: name == 'mastery_status',
+                                                refusal=lambda name: f'{name} is not part of this step')
 
         async def round_one(kw):
             entry = turns._contexts[kw['interaction']['context_ref']]
             result = await turns._invoke(entry, 'mastery_quiz', {}, 'quiz-blocked')
             self.assertFalse(result['terminate'])
-            self.assertIn('not allowed', result['content'])
+            self.assertEqual(result['content'], 'mastery_quiz is not part of this step')
             await say(kw, 's1', 'Let us check your status first.')
             return task('t1', 'Let us check your status first.')
 
@@ -1763,14 +1788,57 @@ class LearnerRequirementJourneys(JourneyCase):
         async def not_started(kw):
             raise RuntimeError('HOST_GONE')
 
+        async def lead_in_only(kw):
+            await say(kw, 't2-s', '好的，换一种。')
+            await tool(kw, 'workspace_present', 'c1', 1)
+            await say(kw, 't2-e', '', live=False)
+            return task('t2', '好的，换一种。')
+
         claim = '以上内容已核实。\n\n' + self.TABLE
         labelled = claim + '\n\n' + turns.evidence_guard.unverified_note('any', 'zh')
-        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed), ('not started', not_started)):
+        for name, second in (('empty', self.round('t2', '')), ('blank', self.round('t2', ' \n ')), ('failed', failed),
+                             ('not started', not_started), ('lead-in only', lead_in_only)):
             for first, expected in ((self.TABLE, self.TABLE), (claim, labelled)):
                 with self.subTest(second=name, first=first):
                     outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked())
                     self.assertEqual((outcome.completed, outcome.final_text), (True, expected))
                     self.assertEqual(self.stream.shown(), expected)
+
+    async def ends_after_a_tool(self, first, text, name='workspace_present', *, closing=True, **metadata):
+        async def second(kw):
+            await say(kw, 't2-s', text)
+            await tool(kw, name, 'c1', 1)
+            if closing:
+                await say(kw, 't2-e', '', live=False)
+            return task('t2', text)
+
+        outcome = await self.run_turn(Host(self.round('t1', first), second), context=self.asked(**metadata))
+        self.assertEqual(outcome.final_text, self.stream.shown())
+        return outcome.final_text
+
+    async def test_a_rewrite_that_stops_after_its_lead_in_is_no_answer(self):
+        first = '竞争性抑制与底物争夺活性中心，非竞争性抑制结合在别处。\n\n' + self.TABLE
+        for text in ('我先看看你的讲义。', '好的，先查一下讲义里的说法。', '正在查看你的讲义……', '好的，改成文字版。', '收到。', 'Checking your notes first.',
+                     'I need to check the chapter first.', 'Let me look at your notes.'):
+            for name in ('workspace_present', 'invoke_surface_tool'):  # a Host tool and a teaching tool
+                for closing in (True, False):
+                    with self.subTest(text=text, name=name, closing=closing):
+                        self.assertEqual(await self.ends_after_a_tool(first, text, name, closing=closing), first)
+
+    async def test_a_short_rewrite_followed_by_a_tool_call_is_kept(self):
+        for text in ('酶是生物催化剂，能降低活化能，不改变平衡点。需要的话我再举个例子。', '酶是生物催化剂，降低活化能。我会把它记进你的笔记。', '先转录，再翻译。', '会，Km 升高。',
+                     'Enzymes lower the activation energy. Let me know if you want an example.'):
+            with self.subTest(text=text):
+                self.assertEqual(await self.ends_after_a_tool('酶是生物催化剂，能降低活化能。' * 30, text, _learner_messages=['以后每个回答不超过100字']), text)
+        table = '| 抑制 | Km | Vmax |\n| --- | --- | --- |\n' + '| 竞争性抑制剂与底物争夺活性中心 | 升高 | 不变 |\n' * 20
+        prose = '竞争性抑制剂与底物争夺活性中心，使 Km 升高而 Vmax 不变；非竞争性抑制剂结合在别处，使 Vmax 降低。'
+        self.assertEqual(await self.ends_after_a_tool(table, prose), prose)
+
+    async def test_a_lead_in_is_no_short_answer_either(self):
+        for text in ('以下是精简版：', '好的，精简一下。', 'Here is the short version:', '我先压缩一下。'):
+            with self.subTest(text=text):
+                first = '酶是生物催化剂，能降低活化能。' * 30
+                self.assertEqual(await self.ends_after_a_tool(first, text, _learner_messages=['以后每个回答不超过100字']), first)
 
     async def test_stop_during_the_rewrite_leaves_the_first_answer_on_screen(self):
         async def stopped(kw):

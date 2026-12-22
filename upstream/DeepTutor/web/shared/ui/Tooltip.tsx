@@ -167,7 +167,11 @@ export function Tooltip({
     >
       {cloneElement(children, { "aria-describedby": describedBy })}
       {!renderedVisible || !layerMounted ? (
-        <span id={id} role="tooltip" className="sr-only">
+        // Out of layout on purpose. An absolutely placed (sr-only) label inside a
+        // scrolling list hangs off an ancestor outside it, makes that ancestor
+        // taller than the page, and the whole page can then be scrolled away.
+        // `aria-describedby` still reads a hidden element.
+        <span id={id} role="tooltip" hidden>
           {tooltipText}
         </span>
       ) : null}

@@ -7,6 +7,7 @@ import {
   TraceCache,
   compactTracePreview,
   hasStoredTrace,
+  omittedToolCalls,
   settleMessageTrace,
   traceSettleAction,
 } from "../features/chat/trace/memory";
@@ -91,6 +92,21 @@ test("early file reads leave the card, the result and the ending alone", () => {
   );
   assert.ok(events[29].content.length > 10_000, "the newest step is shown");
   assert.ok(events[0].content.length < 300, "older steps keep an outline");
+});
+
+test("a long turn still knows how many tools it called", () => {
+  // The header counted the rows of the preview: 99 for a turn with 700 calls.
+  const steps = Array.from({ length: 700 }, (_, index) => [
+    event("tool_call", "", { tool_name: `read-${index}` }),
+    event("tool_result", "ok", { tool_name: `read-${index}` }),
+  ]).flat();
+  const settled = settleMessageTrace([...steps, event("done")], "turn-1");
+  const shown = settled.events.filter((item) => item.type === "tool_call").length;
+  assert.ok(shown < 200);
+  assert.equal(shown + omittedToolCalls(settled), 700);
+  // Opened, or saved by a version that kept no count: nothing to add.
+  assert.equal(omittedToolCalls({ events: steps, trace: settled.trace }), 0);
+  assert.equal(omittedToolCalls({ events: settled.events, trace: { total: 1401 } }), 0);
 });
 
 test("a recovered error never displaces how the turn ended", () => {
@@ -258,6 +274,7 @@ test("settling a message keeps its card and stamps where the answer was cut", ()
     total: 7,
     last_seq: 7,
     truncated: true,
+    tool_calls: 0,
     // Measured over the full stream, before the preview drops the events that
     // mark where the turn began — this fixture stamps every event at 1.
     started_at: 1,

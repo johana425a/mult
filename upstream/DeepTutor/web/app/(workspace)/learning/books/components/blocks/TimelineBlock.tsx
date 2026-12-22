@@ -1,5 +1,6 @@
 "use client";
 
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import type { Block } from "@/lib/book-types";
 
 interface TimelineEvent {
@@ -25,11 +26,19 @@ export default function TimelineBlock({ block }: TimelineBlockProps) {
               {ev.date || ""}
             </div>
             <div className="text-sm font-semibold text-[var(--foreground)]">
-              {ev.title}
+              <MarkdownRenderer
+                content={ev.title || ""}
+                variant="compact"
+                className="font-sans text-sm [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
+              />
             </div>
             {ev.description && (
               <div className="mt-0.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
-                {ev.description}
+                <MarkdownRenderer
+                  content={ev.description}
+                  variant="compact"
+                  className="font-sans text-xs [&_p:first-child]:mt-0 [&_p:last-child]:mb-0"
+                />
               </div>
             )}
           </li>

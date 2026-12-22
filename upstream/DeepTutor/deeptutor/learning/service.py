@@ -1458,6 +1458,34 @@ class LearningService:
         result = self._store.mutate(book_id, clear)
         return result[0] if isinstance(result, tuple) else result
 
+    def open_next_module(self, book_id: str, module_id: str = "") -> LearningProgress:
+        """Leave the finished module for the next one.
+
+        A repeated request for a module already left changes nothing, so a
+        double click neither skips a module nor reopens its chapter test.
+        """
+
+        def move(tx):
+            progress = tx.progress
+            index = next(
+                (i for i, m in enumerate(progress.modules) if m.id == progress.current_module_id),
+                None,
+            )
+            if index is None or index + 1 >= len(progress.modules):
+                return
+            if module_id and module_id != progress.current_module_id:
+                return
+            self.switch_module(progress, progress.modules[index + 1].id)
+            progress.focus_objective_id = ""
+            progress.focus_reason = ""
+            progress.chapter_test_passed = False
+            progress.control_state = ""
+            progress.control_revision += 1
+            tx.touch()
+
+        result = self._store.mutate(book_id, move)
+        return result[0] if isinstance(result, tuple) else result
+
     def set_review_focus(self, book_id: str, objective_id: str) -> LearningProgress:
         """Pin the next question to the review item the learner clicked."""
 
@@ -2053,7 +2081,9 @@ class LearningService:
         turn_id: str = "",
     ) -> bool:
         evidence_id = ""
-        if session_id or turn_id:
+        if turn_id:
+            # One verdict per turn. Without a turn there is nothing to tell a
+            # repeated call from a later explanation, so nothing is skipped.
             evidence_id = uuid.uuid5(
                 uuid.NAMESPACE_URL,
                 f"deeptutor:qualitative:{session_id}:{turn_id}:{kp_id}",

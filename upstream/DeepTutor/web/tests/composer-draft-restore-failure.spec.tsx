@@ -37,7 +37,17 @@ beforeEach(() => {
   drafts.save.mockReset();
 });
 
-function Harness({ onSend = () => {}, submissionBlocked = false }: { onSend?: (content: string) => void; submissionBlocked?: boolean }) {
+type HarnessProps = {
+  onSend?: (content: string) => void;
+  onStop?: () => void;
+  submissionBlocked?: boolean;
+  streaming?: boolean;
+  waiting?: boolean;
+};
+
+function Harness({
+  onSend = () => {}, onStop = () => {}, submissionBlocked = false, streaming = false, waiting = false,
+}: HarnessProps) {
   const composerRef = useRef<HTMLDivElement>(null);
   const capMenuRef = useRef<HTMLDivElement>(null);
   const capBtnRef = useRef<HTMLButtonElement>(null);
@@ -74,7 +84,8 @@ function Harness({ onSend = () => {}, submissionBlocked = false }: { onSend?: (c
       selectedPersona={null}
       selectedMemoryFiles={[]}
       selectedKnowledgeBases={[]}
-      isStreaming={false}
+      isStreaming={streaming}
+      awaitingUserReply={waiting}
       submissionBlocked={submissionBlocked}
       isVisualizeMode={false}
       capabilityNeedsConfig={false}
@@ -108,7 +119,7 @@ function Harness({ onSend = () => {}, submissionBlocked = false }: { onSend?: (c
       onPaste={() => {}}
       onAddFiles={() => {}}
       onSelectCapability={() => {}}
-      onCancelStreaming={() => {}}
+      onCancelStreaming={onStop}
     />
   );
 }
@@ -280,4 +291,22 @@ it("still saves the composer content on workspace switch after a successful rest
     text: "saved on switch",
     attachments: [],
   });
+});
+
+it("lets a turn that waits for an answer be answered with Enter, or stopped", async () => {
+  drafts.read.mockResolvedValue(undefined);
+  drafts.save.mockResolvedValue(undefined);
+  const onSend = vi.fn();
+  const onStop = vi.fn();
+  render(<Harness onSend={onSend} onStop={onStop} streaming waiting />);
+  await act(async () => {});
+
+  fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+  expect(onStop).toHaveBeenCalledTimes(1);
+
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "Start with transport" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onSend).toHaveBeenCalledWith("Start with transport");
+  expect(onStop).toHaveBeenCalledTimes(1);
 });

@@ -52,8 +52,12 @@ export type LearnerFailureKind =
   | "setup_needed"
   /** The provider does not know the selected model (its name or address is wrong). */
   | "model_missing"
+  /** No model was chosen, or the chosen one was removed or is not allowed. */
+  | "model_needed"
   /** The message itself is longer than the selected model can read. */
   | "too_long"
+  /** The selected model reads text only and the message has a picture. */
+  | "image_unsupported"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -190,7 +194,16 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   context_window_exceeded: "too_long",
   model_context_exceeded: "too_long",
   content_too_long: "too_long",
+  image_input_unsupported: "image_unsupported",
+  model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
+  model_selection_required: "model_needed",
+  model_selection_unavailable: "model_needed",
+  model_not_allowed: "model_needed",
+  model_tools_unsupported: "model_needed",
+  model_json_unsupported: "rejected",
+  model_execution_capacity: "busy",
+  model_execution_expired: "incomplete",
   model_authentication_required: "setup_needed",
   provider_auth_required: "setup_needed",
   authentication_error: "setup_needed",
@@ -246,7 +259,9 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "source_changed",
   "setup_needed",
   "model_missing",
+  "model_needed",
   "too_long",
+  "image_unsupported",
   "usage_limit",
   "input_required",
 ]);
@@ -261,7 +276,9 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "setup_changed",
   "setup_needed",
   "model_missing",
+  "model_needed",
   "too_long",
+  "image_unsupported",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -480,9 +497,17 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     zh: "服务商那边找不到所选的模型。在「设置」里检查模型名称和接口地址，或者换一个模型后再继续，你的问题已经保留。",
     en: "The provider doesn't offer the selected model. Check its name and address in Settings, or pick another model; your question is kept.",
   },
+  model_needed: {
+    zh: "这个对话还没有可用的模型。先选择一个模型，或者在「设置」里连接一个，再重新发送就好，你的消息已经保留。",
+    en: "No model is ready for this conversation. Choose a model or connect one in Settings, then send again; your message is kept.",
+  },
   too_long: {
     zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
     en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
+  },
+  image_unsupported: {
+    zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",
+    en: "The current model reads text only and can't see images. Pick a model that supports images, or ask without the image; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",
@@ -530,6 +555,12 @@ export function continueCommand(language: unknown): string {
   return CONTINUE_COMMAND[learnerLanguage(language)];
 }
 const SEND_AGAIN: Pair = { zh: "重新发送", en: "Send again" };
+const DISCARD: Pair = { zh: "不发了", en: "Discard" };
+
+/** Label of the action that removes a message that was never sent. */
+export function discardUnsentLabel(language: unknown): string {
+  return DISCARD[learnerLanguage(language)];
+}
 
 export interface LearnerFailureCopyInput {
   kind: LearnerFailureKind;
@@ -600,6 +631,36 @@ export function learnerFailureCopy(input: LearnerFailureCopyInput): LearnerFailu
 
 export function learnerStoppedText(language: unknown): string {
   return STOPPED[learnerLanguage(language)];
+}
+
+const KEPT: Record<"failed" | "stopped" | "version", Pair> = {
+  failed: {
+    zh: "重新生成没有完成，原来的回答还在。",
+    en: "The new answer didn't finish, so your earlier one is still here.",
+  },
+  stopped: {
+    zh: "已停止重新生成，原来的回答还在。",
+    en: "Regenerating was stopped; your earlier answer is still here.",
+  },
+  version: {
+    zh: "没写完的那一版也留着，可以用箭头切换查看。",
+    en: "The unfinished version is kept too; use the arrows to see it.",
+  },
+};
+
+/** The line under an answer that a regeneration was to replace and did not. */
+export function learnerKeptAnswerText(input: {
+  kind: LearnerFailureKind;
+  language: unknown;
+  stopped: boolean;
+  /** What the unfinished attempt wrote is there as another version. */
+  hasUnfinishedVersion: boolean;
+}): string {
+  const lang = learnerLanguage(input.language);
+  const parts = [KEPT[input.stopped ? "stopped" : "failed"][lang]];
+  if (!input.stopped && SELF_EXPLAINED_KINDS.has(input.kind)) parts.push(LEAD[input.kind][lang]);
+  if (input.hasUnfinishedVersion) parts.push(KEPT.version[lang]);
+  return parts.join(lang === "zh" ? "" : " ");
 }
 
 /**

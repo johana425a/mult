@@ -4,6 +4,7 @@ import {
   hasPendingAskUser,
   hasPendingAskUserInMessages,
   hasPendingUserCard,
+  isWaitingForAnswer,
 } from "../lib/ask-user-state";
 import type { StreamEvent } from "../features/chat/model/protocol";
 
@@ -139,4 +140,26 @@ test("a mastery card does not mask a real pause in the same turn", () => {
   ];
 
   assert.equal(hasPendingAskUser(events, "turn-1"), true);
+});
+
+test("a question waits until it is answered or its turn ends", () => {
+  const asked = event("tool_result", {
+    tool_call_id: "call-1",
+    tool_metadata: { ask_user: { questions: [{ id: "scope", prompt: "Scope?" }] } },
+  });
+  assert.equal(isWaitingForAnswer([asked]), true);
+  assert.equal(isWaitingForAnswer([asked, event("progress", { ask_user_resolved: true, ask_user_tool_call_id: "call-1" })]), false);
+  for (const status of ["cancelled", "failed"]) {
+    for (const end of [event("done", { status }), event("error", { turn_terminal: true, status })]) {
+      assert.equal(hasPendingAskUser([asked, end]), false);
+    }
+  }
+  // An unanswered card can outlive a completed turn: its reply still finds the server's waiter.
+  assert.equal(hasPendingAskUser([asked, event("done", { status: "completed" })]), true);
+  assert.equal(isWaitingForAnswer([asked, event("done", { status: "completed" })]), false);
+  // A posed mastery question is answered by the next message, whatever ended its turn.
+  const posed = event("tool_result", {
+    tool_metadata: { ask_user: { kind: "mastery_question", questions: [{ id: "q", prompt: "?" }] } },
+  });
+  assert.equal(hasPendingUserCard([posed]), true);
 });

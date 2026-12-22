@@ -327,6 +327,7 @@ class FinishSettlementTests(unittest.TestCase):
     def test_non_card_requirement_is_waived_not_failed(self):
         extensions: dict = {}
         context = self.context(extensions, mastery_control_state="assess", mastery_session_mode="study")
+        context.user_message = "胆固醇在高温时限制磷脂运动，低温时防止磷脂紧密堆积。"
         cap = MasteryLoopCapability()
         self.assertIn("mastery_assess", cap.finish_instruction(context, "prose"))
         self.assertIn("mastery_assess", cap.finish_instruction(context, "prose"))

@@ -86,7 +86,7 @@ const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   },
   {
     value: "history",
-    label: "History",
+    label: "Historical account",
     description: "Narrative + timeline + period image, ends with a recap quiz.",
   },
   {
@@ -313,6 +313,7 @@ export default function SpineEditor({
               <div className="flex items-start justify-between gap-2">
                 <input
                   value={chapter.title}
+                  aria-label={t("Chapter title")}
                   onChange={(e) =>
                     updateChapter(idx, { title: e.target.value })
                   }
@@ -321,6 +322,7 @@ export default function SpineEditor({
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => move(idx, -1)}
+                    aria-label={t("Move chapter up")}
                     disabled={idx === 0}
                     className="rounded-md border border-[var(--border)] p-1 text-[var(--muted-foreground)] disabled:opacity-30"
                   >
@@ -328,6 +330,7 @@ export default function SpineEditor({
                   </button>
                   <button
                     onClick={() => move(idx, 1)}
+                    aria-label={t("Move chapter down")}
                     disabled={idx === chapters.length - 1}
                     className="rounded-md border border-[var(--border)] p-1 text-[var(--muted-foreground)] disabled:opacity-30"
                   >
@@ -335,6 +338,7 @@ export default function SpineEditor({
                   </button>
                   <button
                     onClick={() => remove(idx)}
+                    aria-label={t("Remove chapter")}
                     className="rounded-md border border-rose-300/60 p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -385,7 +389,7 @@ export default function SpineEditor({
                   </span>
                 </label>
                 <label className="text-xs text-[var(--muted-foreground)]">
-                  {t("Summary")}
+                  {t("Chapter summary")}
                   <input
                     value={chapter.summary}
                     onChange={(e) =>

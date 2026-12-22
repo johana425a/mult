@@ -11,14 +11,21 @@
  * - which model writes the summary;
  * - what happens when no summary can be written. A summary request that is too
  *   large is split. If the turn cannot continue without one, a shortened copy
- *   of the old messages takes its place, so the conversation is never stuck.
+ *   of the old messages takes its place, so the conversation is never stuck;
+ * - which tool results are shortened. The model has already used the ones
+ *   before its last message, so they go first, the oldest ones first. A result
+ *   that it has not read yet stays whole unless the request cannot fit without
+ *   cutting it, and then it says what was not read;
+ * - how large the window really is. The declared size may only be a default, so
+ *   what a provider refused is remembered for the next requests to that model.
  *
  * Each summary also carries the learner's own messages word for word, so a
  * requirement from the first turn does not depend on the summary (ADR 0036).
  */
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
-import { CONTEXT_WINDOW_EXCEEDED_CODE, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm';
+import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
+import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
 
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
@@ -28,6 +35,17 @@ const SUMMARY_TIMEOUT_MS = 120000;
 // Not worth a model call: the fixed instructions alone may exceed a small window.
 const MIN_REGION_TOKENS = 2048;
 const MAX_PASSES = 12;
+// The learner waits for each summary. A longer history is summarized from
+// shortened messages instead of in more steps.
+const MAX_SUMMARIES = 3;
+// Shortening old results down to this part of the limit leaves room for the
+// next steps, so that they do not each have to shorten again.
+const RELIEF_RATIO = 0.7;
+// Part of a refused size to aim at when the provider does not say its limit.
+const GUESS_RATIO = 0.7;
+const USED_RESULT_MARKER = '\n\n[... The middle of this tool result was removed after you had read it, to make room. '
+  + 'Call the tool again if you need that part. ...]\n\n';
+const MIN_RESULT_CHARS = 1000;
 const QUOTE_CHARS = 8000;
 const QUOTE_MESSAGE_CHARS = 800;
 const DIGEST_CHARS = 24000;
@@ -47,13 +65,49 @@ export function denseTokens(text) {
   return Math.ceil(dense * 0.35);
 }
 
+/** The largest limit for which these lengths, each cut to it, fit in `space`. */
+export function evenLimit(lengths, space) {
+  let left = space;
+  for (const [index, length] of lengths.toSorted((a, b) => a - b).entries()) {
+    const share = Math.floor(left / (lengths.length - index));
+    if (length > share) return Math.max(0, share);
+    left -= length;
+  }
+  return Infinity;
+}
+
+/** The start of a tool result that is too long to be read at once. */
+export function readableStart(content, limit) {
+  const size = textOf(content).length;
+  let left = Math.max(0, limit), cut = false;
+  const kept = [];
+  for (const block of content) {
+    if (block?.type !== 'text') { kept.push(block); continue; }
+    let text = block.text.slice(0, left);
+    if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
+    cut ||= text.length < block.text.length;
+    left -= text.length;
+    if (text) kept.push({ ...block, text });
+  }
+  if (!cut) return null;
+  const shown = textOf(kept).length;
+  kept.push({ type: 'text', text: `\n\n[This tool result has ${size} characters, more than fits in one request. Only the first ${shown} `
+    + `are above. You have NOT read the other ${size - shown}. Do not answer as if you had: call the tool again for the next part `
+    + '(a later offset or cursor, a narrower range or query), or say which part was not read.]' });
+  return kept;
+}
+
 /** Token budgets of one request to a model with this window. */
 export function contextBudget(window, output) {
   if (!Number.isInteger(window) || window <= 0) return null;
   const hard = window - Math.min(output || 0, Math.floor(window / 2));
   const threshold = Math.floor(Math.max(hard / 2, Math.min(window * THRESHOLD_RATIO, hard - HEADROOM_TOKENS)));
-  return { hard, threshold, retain: Math.floor(hard * RETAIN_RATIO), summary: Math.min(SUMMARY_TOKENS, Math.floor(window / 8)) };
+  return { window, hard, threshold, retain: Math.floor(hard * RETAIN_RATIO), summary: Math.min(SUMMARY_TOKENS, Math.floor(window / 8)) };
 }
+
+/** The size of the window, if a refusal names it. Our model service puts the
+ * wording of every provider into this one (integration/model_failures.py). */
+export const statedWindow = message => Number(/maximum context length is (\d+) tokens/i.exec(message)?.[1]) || Infinity;
 
 /** The messages the user sent, word for word. The first ones usually hold the
  * lasting requirements and the newest ones the current subject, so a long
@@ -118,6 +172,10 @@ export function keepFinishedAnswer(chunk, delivered) {
  * @param userText - (agent, event) => what the user wrote in one user message, or ''.
  */
 export function sessionCompaction({ routeFor, outputTokens, userText }) {
+  /** Agent -> why its last request failed. */
+  const failures = new WeakMap();
+  /** Model -> the smallest window that its provider showed by refusing a request. */
+  const windows = new Map();
   return class SessionCompaction extends BasicCompaction {
     /** Agent -> state of the compaction that is running for it. */
     work = new WeakMap();
@@ -125,28 +183,50 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
     failedAt = new WeakMap();
     corrections = new WeakMap();
 
+    constructor(ctx, config) {
+      // Before the official recovery, which does not pass the reason on.
+      ctx.on('agent/request-error', ({ agent, failure }, next) => { failures.set(agent, failure.message); return next(); });
+      super(ctx, config);
+    }
+
+    /** Budgets of the next request on a route. A request of `size` tokens that
+     * the provider refused for its size, with the reason, corrects them. */
+    async budgetFor(route, signal, size = Infinity, reason = '') {
+      const info = await this.ctx.llm.resolveModelInfo(route.provider, route.model, signal);
+      const declared = info.context?.contextWindow ?? Infinity;
+      // Every turn has an alias of its own, so the alias does not name the model.
+      const { provider, model } = route.resolved_model ?? route;
+      const key = JSON.stringify([provider, model, declared]);
+      const output = outputTokens(route) ?? info.defaultMaxTokens;
+      const stated = statedWindow(reason);
+      const window = Math.min(declared, windows.get(key) ?? Infinity, stated, size);
+      if (Number.isFinite(size)) windows.set(key, window);
+      const budget = contextBudget(window, output);
+      // Without a stated size, the window may be much smaller than what was refused.
+      return budget && { ...budget, output, guessed: Number.isFinite(size) && stated >= size };
+    }
+
     async compactIfNeeded(agent, trigger, signal) {
       const route = await routeFor(agent, signal);
       if (!route) return super.compactIfNeeded(agent, trigger, signal);
       const { session } = agent;
-      const info = await this.ctx.llm.resolveModelInfo(route.provider, route.model, signal);
       const forced = trigger === 'context-overflow';
-      const sizes = this.price(session);
-      const budget = contextBudget(info.context?.contextWindow, outputTokens(route) ?? info.defaultMaxTokens)
-        ?? (forced ? contextBudget(sizes.total, 0) : null);
+      let sizes = this.price(session);
+      const budget = await this.budgetFor(route, signal, ...(forced ? [sizes.total + outputTokens(route), failures.get(agent)] : []));
       if (!budget || (!forced && sizes.total < budget.threshold)) return null;
       // Without room for the next request, a failed summary must not end the turn.
       const urgent = forced || sizes.total >= budget.hard;
-      if (!urgent && sizes.total < (this.failedAt.get(agent) ?? 0) + budget.hard * 0.05) return null;
-      this.ctx.get('toolResultPruner')?.pruneSession(session);
       let goal = budget.threshold, { retain } = budget;
       if (forced) {
-        // The provider refused this size, so its window may be smaller than
-        // declared. A second refusal leaves only what cannot be left out.
+        // A second refusal leaves only what cannot be left out.
         const again = Boolean(this.overflowRetries.get(agent));
-        goal = Math.min(goal, sizes.total * (again ? 0.4 : 0.7));
+        goal = Math.min(goal, sizes.total * (again ? 0.4 : budget.guessed ? GUESS_RATIO : 1));
         retain = again ? 0 : Math.min(retain, sizes.total * RETAIN_RATIO);
       }
+      this.shortenUsedResults(session, sizes, goal * RELIEF_RATIO);
+      sizes = this.price(session);
+      if (sizes.total < goal) return null;
+      if (!urgent && sizes.total < (this.failedAt.get(agent) ?? 0) + budget.hard * 0.05) return null;
       const state = { route, budget, digest: false };
       this.work.set(agent, state);
       try {
@@ -156,29 +236,84 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       } catch (error) {
         if (!signal?.aborted) this.failedAt.set(agent, sizes.total);
         throw error;
-      } finally { this.work.delete(agent); }
+      } finally {
+        this.work.delete(agent);
+        if (!signal?.aborted) this.shortenNewResults(session, forced ? goal : budget.hard, goal);
+      }
+    }
+
+    /** Replace the text of one tool result in the session. */
+    replaceResult(session, node, content) {
+      const original = session.deriveEventMessage(node.event);
+      session.append('compaction/prune', { shadowedRange: { start: node.seq, end: node.seq }, shadowedSeqs: [node.seq],
+        shadowedTokenCount: this.ctx.tokenMeter.estimateMessage(original) });
+      session.append('tool/result', { ...node.event.data, message: freezeMessage({ ...original, content }) },
+        { surfaceOp: { op: 'replace', startSeq: node.seq, endSeq: node.seq }, sourceEventSeqs: [node.seq] });
+    }
+
+    /** Shorten results that the model has already used, the oldest ones first,
+     * until the request is expected to be smaller than `goal`. */
+    shortenUsedResults(session, { nodes, scale, total: size }, goal) {
+      const pruner = this.ctx.get('toolResultPruner');
+      if (!pruner) return;
+      for (const node of nodes.slice(0, unreadFrom(nodes))) {
+        if (size < goal) return;
+        if (node.event.type !== 'tool/result') continue;
+        const { content } = session.deriveEventMessage(node.event);
+        const pruned = pruner.pruneContent(content);
+        if (!pruned) continue;
+        size -= node.tokens * scale * (1 - textOf(pruned).length / textOf(content).length);
+        this.replaceResult(session, node, pruned.map(block => block.type === 'text'
+          ? { ...block, text: block.text.replace(PRUNE_MARKER, USED_RESULT_MARKER) } : block));
+      }
+    }
+
+    /** Cut results that the model has not read yet, only if a request larger than
+     * `limit` would be the alternative. Short ones stay whole. */
+    shortenNewResults(session, limit, goal) {
+      const { nodes, scale, total: size } = this.price(session);
+      if (size < limit) return;
+      const results = nodes.slice(unreadFrom(nodes)).filter(node => node.event.type === 'tool/result')
+        .map(node => ({ node, content: session.deriveEventMessage(node.event).content }))
+        .map(item => ({ ...item, chars: textOf(item.content).length })).filter(item => item.chars > MIN_RESULT_CHARS);
+      const chars = results.reduce((sum, item) => sum + item.chars, 0);
+      if (!chars) return;
+      const perChar = results.reduce((sum, item) => sum + item.node.tokens * scale, 0) / chars;
+      const most = Math.max(MIN_RESULT_CHARS, evenLimit(results.map(item => item.chars), chars - (size - goal) / perChar));
+      for (const { node, content } of results) {
+        const start = readableStart(content, most);
+        if (start) this.replaceResult(session, node, start);
+      }
     }
 
     /** Replace old messages until the next request is smaller than `goal`. */
     async reduce(agent, state, { sizes, goal, retain, urgent }, signal) {
       const { session } = agent;
       const { fixed, scale } = sizes;
-      let room = Math.max(MIN_REGION_TOKENS, state.budget.hard - state.budget.summary - HEADROOM_TOKENS - fixed);
-      let splits = 0, result = null;
+      // Tokens that one summary request has for the messages it reads.
+      const space = () => Math.max(MIN_REGION_TOKENS, state.budget.window - state.budget.summary - HEADROOM_TOKENS - fixed);
+      let readable = space(), room = readable, splits = 0, result = null;
       for (let pass = 0; pass < MAX_PASSES; pass += 1) {
         const nodes = this.price(session).nodes.map(node => ({ ...node, tokens: node.tokens * scale }));
         if (pass && fixed + total(nodes) < goal) return result;
+        if (!pass) room = Math.max(readable, Math.ceil((total(nodes) - retain) / MAX_SUMMARIES));
         const range = selectRange(session, nodes, { retain, room, least: urgent ? MIN_REGION_TOKENS / 4 : MIN_REGION_TOKENS });
         if (!range) return result;
-        Object.assign(state, { end: range.end, question: range.question, chars: range.heuristic * 4 });
+        Object.assign(state, { end: range.end, question: range.question, chars: range.heuristic * 4,
+          readable, region: range.tokens });
         try {
           result = await this.compactRegion(range.start, range.end, agent, signal);
           state.digest = false;
         } catch (error) {
           if (signal?.aborted) throw error;
           if (state.digest) { if (result) return result; throw error; }
-          if (error?.code === CONTEXT_WINDOW_EXCEEDED_CODE && splits < 3 && range.count > 1) {
-            splits += 1; room = Math.floor(Math.min(room, range.tokens) / 2);
+          if (error?.code === CONTEXT_WINDOW_EXCEEDED_CODE && splits < 3) {
+            splits += 1;
+            const read = Math.min(readable, range.tokens);
+            state.budget = await this.budgetFor(state.route, signal, fixed + read + state.budget.summary, error.message);
+            const { guessed, threshold } = state.budget;
+            readable = Math.min(space(), guessed ? Math.floor(read / 2 ** splits) : read);
+            goal = Math.min(goal, threshold * (guessed ? GUESS_RATIO : 1));
           } else if (urgent) state.digest = true;
           else throw error;
         }
@@ -203,6 +338,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
         const at = input.messages[0]?.role === 'system' ? 1 : 0;
         input = { ...input, messages: input.messages.toSpliced(at, 0, agent.session.deriveEventMessage(question)) };
       }
+      if (state?.region > state?.readable) input = { ...input, messages: shortenMessages(input.messages, state.readable / state.region) };
       const limit = AbortSignal.timeout(SUMMARY_TIMEOUT_MS);
       const view = !route ? this : Object.create(this, { config: { value: { ...this.config,
         summarizationProvider: route.provider, summarizationModel: route.model,
@@ -244,6 +380,24 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
 }
 
 const total = nodes => nodes.reduce((sum, node) => sum + node.tokens, 0);
+
+/** Index of the first message that no model has answered yet. */
+const unreadFrom = nodes => nodes.findLastIndex(node => node.event.type === 'assistant/message') + 1;
+
+/** The same messages with the long texts and tool arguments cut, so that
+ * together they keep about `ratio` of their size. The system prompt stays. */
+export function shortenMessages(messages, ratio) {
+  const own = message => message.role !== 'system';
+  const long = block => block?.type === 'tool-call' ? block.arguments : ['text', 'reasoning'].includes(block?.type) ? block.text : '';
+  const lengths = messages.filter(own).flatMap(message => message.content ?? []).map(block => long(block).length);
+  const most = evenLimit(lengths, lengths.reduce((sum, length) => sum + length, 0) * ratio * 0.95);
+  const cut = block => long(block).length <= most ? block
+    // The arguments must stay valid JSON.
+    : block.type === 'tool-call' ? { ...block, arguments: JSON.stringify({ shortened: clip(block.arguments, most) }) }
+      : { ...block, text: clip(block.text, most) };
+  return messages.map(message => own(message) ? freezeMessage({ ...message, content: (message.content ?? []).map(cut) }) : message);
+}
+
 const isCheckpoint = node => textOf(node.event.data.content).includes(CHECKPOINT_OPEN);
 
 /** The next messages to replace: the oldest ones, but not the newest `retain`
@@ -253,6 +407,9 @@ const isCheckpoint = node => textOf(node.event.data.content).includes(CHECKPOINT
 function selectRange(session, nodes, { retain, room, least }) {
   let keep = nodes.length, kept = 0;
   while (keep > 0 && (keep === nodes.length || kept + nodes[keep - 1].tokens <= retain)) kept += nodes[--keep].tokens;
+  // Results that no model has read yet stay, with the message that asked for them.
+  const unread = unreadFrom(nodes);
+  if (nodes.slice(unread).some(node => node.event.type === 'tool/result')) keep = Math.min(keep, Math.max(0, unread - 1));
   const asked = nodes.findLastIndex(node => node.event.type === 'user/message' && node.event.data.source?.kind === 'user');
   const spans = asked < 0 || asked >= keep ? [[0, keep]] : [[0, asked], [asked + 1, keep]];
   for (const [first, last] of spans) {

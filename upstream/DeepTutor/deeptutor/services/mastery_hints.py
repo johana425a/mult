@@ -128,13 +128,14 @@ def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, int, str
     at it.
     """
     from deeptutor.learning import policy as learning_policy
+    from deeptutor.learning.control_plane import next_step
     from deeptutor.learning.storage import LearningStore
 
     store = LearningStore()
     progress = store.load(path_id)
     if progress is None:
         return ("", "", "", "", "", "", 0, "")
-    step = learning_policy.next_objective(progress)
+    step = next_step(progress)
     kp, _module_id, module_name = learning_policy.find_knowledge_point(
         progress, step.knowledge_point_id
     )

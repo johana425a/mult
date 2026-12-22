@@ -25,6 +25,9 @@ function loadJsdom() {
   return null;
 }
 const JSDOM = loadJsdom();
+// The main process answers the startup page's own question with the learner's wording.
+const { splashCopy } = require('./startup-copy.cjs');
+const chineseWording = channel => (channel === 'deepsteam:startup-copy-now' ? { language: 'zh', ...splashCopy('zh') } : null);
 const domTest = JSDOM ? {} : { skip: 'jsdom is not installed in this checkout' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const offline = async () => { throw Object.assign(new Error('fixture: no portal'), { code: 'ECONNREFUSED' }); };
@@ -116,11 +119,16 @@ async function desktopFixture(options = {}) {
     clearTimeout: options.fakeTimers ? id => timers.delete(id) : clearTimeout,
     URL, AbortController, AbortSignal, setInterval: () => 1, clearInterval() {},
     require(module) {
-      if (module === 'node:net') return { connect: () => {
+      if (module === 'node:net') return { connect: ({ port }) => {
         const socket = Object.assign(new EventEmitter(), { destroy() {}, setTimeout() {} });
-        queueMicrotask(() => socket.emit('timeout'));
+        queueMicrotask(() => (options.ended?.has(port)
+          ? socket.emit('error', Object.assign(new Error('fixture'), { code: 'ECONNREFUSED' })) : socket.emit('timeout')));
         return socket;
       }};
+      if (module === './service-watch.cjs') {
+        const real = require('./service-watch.cjs');
+        return { ...real, createServiceWatch: config => real.createServiceWatch({ ...config, checkMs: 2 }) };
+      }
       if (module === 'electron') return {
         app, BrowserWindow: TestWindow, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { cookies: options.cookies || new EventEmitter(), clearCache: options.clearCache || (async () => {}), protocol: { handle() {}, unhandle() {} }, webRequest: { onBeforeRequest() {}, onBeforeSendHeaders() {} } } }, net: { fetch() {} },
         dialog: { showErrorBox: (...args) => alerts.push(args), showMessageBox: async (_owner, value) => { dialogs.push(value); return { response: options.closeResponse ?? 0 }; } },
@@ -185,6 +193,29 @@ test('startup waits for the actual service result, works from app.asar, and inhe
   assert.equal(fixture.window.navigations[0], 'deepsteam://app/connect');
   assert.equal(fixture.alerts.length, 0);
   assert.equal(fixture.events.some(entry => entry.phase === 'page_loaded' && entry.port === 3792 && entry.code === 'OK'), true);
+});
+
+test('a service that ends while a page is open is started again, and quitting waits for it', async () => {
+  const ended = new Set();
+  const fixture = await desktopFixture({ ended });
+  await startServices(fixture);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 60));
+  await settle();
+  assert.equal(fixture.children.length, 1, 'nothing is started while every service answers');
+  ended.add(8011);
+  await settle();
+  assert.equal(fixture.children.length, 2, 'one restart at a time');
+  assert.equal(fixture.children[1].args.includes('ensure-owned'), true);
+  assert.equal(fixture.window.navigations.length, 1, 'the open page stays');
+  fixture.app.emit('before-quit', { preventDefault() {} });
+  await flush();
+  assert.equal(fixture.children.length, 2);
+  ended.clear();
+  fixture.children[1].emit('exit', 0);
+  await flush(); await flush();
+  assert.equal(fixture.children[2].args.includes('stop-owned'), true);
+  assert.deepEqual(fixture.events.filter(entry => entry.services).map(entry => [entry.phase, ...entry.services, entry.code]),
+    [['service_lost', 'engine', 'OK'], ['service_restarted', 'engine', 'OK']]);
 });
 
 test('a failed service start is separate from a failed page and diagnostics contain only fixed fields', async () => {
@@ -425,7 +456,7 @@ test('preload distinguishes error phases and exposes no retry/log capability to 
   let receive; let exposed;
   vm.runInNewContext(preload, { window: dom.window, document: dom.window.document, require: () => ({
     contextBridge: { exposeInMainWorld: (_name, value) => { exposed = value; } },
-    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false },
+    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false, sendSync: chineseWording },
   }) });
   dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   receive({}, 'error-page');
@@ -460,7 +491,7 @@ function startupDisplayFixture(options = {}) {
   dom.window.clearInterval = id => timers.delete(id);
   vm.runInNewContext(preload, { window: dom.window, document: dom.window.document, require: () => ({
     contextBridge: { exposeInMainWorld() {} },
-    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false },
+    ipcRenderer: { on: (_event, handler) => { receive = handler; }, invoke: async () => false, sendSync: chineseWording },
   }) });
   dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   return {

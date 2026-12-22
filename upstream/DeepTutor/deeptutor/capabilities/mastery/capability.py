@@ -29,6 +29,7 @@ import uuid
 
 from deeptutor.capabilities.mastery.pipeline import MasteryLoopPipeline
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
+from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
 from deeptutor.core.capability_protocol import (
     CapabilityManifest,
     StreamBusProtocol,
@@ -74,15 +75,7 @@ class MasteryPathCapability(TurnCapability):
         )
         context.metadata["mastery_mode"] = True
         context.metadata["mastery_path_id"] = binding.path_id
-        from deeptutor.learning.mastery_policy import resolve_mastery_policy
-        from deeptutor.learning.storage import LearningStore as PolicyStore
-
-        progress = await asyncio.to_thread(PolicyStore().load, binding.path_id)
-        if progress is not None:
-            context.metadata["mastery_policy"] = resolve_mastery_policy(
-                progress,
-                mode=str(context.metadata.get("mastery_session_mode") or "study"),
-            )
+        await prepare_turn_policy(context)
         pipeline = MasteryLoopPipeline(language=context.language)
         concrete_stream = cast(StreamBus, stream)
         if context.metadata.get("mastery_path_lease_managed"):

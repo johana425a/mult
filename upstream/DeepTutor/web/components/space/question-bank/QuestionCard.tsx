@@ -17,7 +17,7 @@ import type { NotebookCategory, NotebookEntry } from "@/lib/notebook-api";
 import { optionIsAnswer } from "@/lib/question-bank-answers";
 import { bookRoute, masterySessionRoute } from "@/lib/learning-routes";
 import CategoryMenu from "./CategoryMenu";
-import { practiceMarkdown } from "@/lib/practice-content";
+import { practiceMarkdown, practiceOptionText } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 import { interfaceLocale } from "@/lib/datetime";
 
@@ -391,7 +391,7 @@ export default function QuestionCard({
                     }`}
                   >
                     <MarkdownRenderer
-                      content={practiceMarkdown(text)}
+                      content={practiceMarkdown(practiceOptionText(entry.question_type, text, t))}
                       variant="compact"
                       className="font-sans text-[13px] [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-0"
                       allowHtml={false}
