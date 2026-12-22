@@ -742,7 +742,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   ) => void | boolean | Promise<void | boolean>;
   onChallengeMasteryQuestion?: (questionId: string) => void | boolean | Promise<void | boolean>;
   /** The open question of the server's snapshot; null when none is open, and
-   *  undefined on a surface that has no snapshot (ADR 0013, ADR 0033). */
+   *  undefined on a surface that has no snapshot (ADR 0013, ADR 0034). */
   openMasteryQuestion?: MasteryQuestion | null;
   /** This message is the last one that posed the open question. */
   hostsOpenQuestion?: boolean;

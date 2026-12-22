@@ -1,4 +1,4 @@
-"""The page gets the whole open question, and never its answer (ADR 0033)."""
+"""The page gets the whole open question, and never its answer (ADR 0034)."""
 
 from __future__ import annotations
 
