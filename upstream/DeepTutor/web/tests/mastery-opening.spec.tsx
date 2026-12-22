@@ -136,6 +136,7 @@ function Harness({
       </span>
       <span data-testid="error">{session.sessionError}</span>
       <span data-testid="server-id">{state.sessionId ?? "none"}</span>
+      <span data-testid="mastered">{session.topic?.map.counts.mastered}</span>
     </>
   );
 }
@@ -287,6 +288,29 @@ describe("mastery opening binding", () => {
     );
     expect(mocks.getSession).toHaveBeenCalledTimes(loads);
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
+  });
+
+  it("reads the learning map again when one read of it fails", async () => {
+    mocks.topic.mockResolvedValue(topic("topic_created"));
+    const rendered = render(view("topic_created"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mastered")).toHaveTextContent("0"),
+    );
+
+    const moved = topic("topic_created");
+    moved.map.counts.mastered = 1;
+    mocks.topic.mockReset();
+    mocks.topic
+      .mockRejectedValueOnce(new Error("HTTP 500"))
+      .mockResolvedValue(moved);
+    // The chapter moved on, and this is the only announcement of it.
+    mocks.revision++;
+    rendered.rerender(view("topic_created"));
+
+    await waitFor(
+      () => expect(screen.getByTestId("mastered")).toHaveTextContent("1"),
+      { timeout: 3000 },
+    );
   });
 
   it("discards an in-flight session snapshot after switching paths", async () => {
