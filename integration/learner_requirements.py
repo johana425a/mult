@@ -27,6 +27,7 @@ _QUOTE_CHARS = 300
 _WHOLE_CHARS = 500
 _BODY_CHARS = 400
 _EDGE_CHARS = 200
+_LISTS = 5  # how many lists are looked for on one line
 _OPENING = 2  # how many first messages usually say what the conversation is for
 
 _LANGUAGE = (r'(?:中文|汉语|漢語|普通话|普通話|英文|英语|英語|日文|日语|日語|韩语|韓語|法语|法語|德语|德語|简体|簡體|繁体|繁體|'
@@ -155,7 +156,15 @@ _BARE_HEAD = re.compile(r'[\W_]*(?:我的|回答|以下|具体|具體|输出|輸
 _WISH_HEAD = re.compile(r'这样|這樣|这几|這幾|顺序|順序|步骤|步驟|方式|注意|请你|請你|(?:以后|以後|之后|之後|[时時候])[：:]\s*$|\bplease\b|\b(?:when(?:ever)?|after|before) (?:you|I)\b|\bfor every\b', re.IGNORECASE)
 _TEXT_FOLLOWS = re.compile(r'(?:下面|以下|下列|[这這]一?)的?(?:[一几幾]?[段篇句]|个?(?:句子|段落)|内容|內容|文|材料|邮件|郵件|题|題)|\b(?:this|following) (?:passage|text|paragraph|sentence|email|essay|question)', re.IGNORECASE)
 _LIST_INLINE = re.compile(r'(?:^|[，,。])\s*(?:我的|回答|以下|格式|输出|輸出|具体|具體|my )?(?:要求|规则|規則|requirements?|rules?)\s*(?:如下|是)?\s*[：:]\s*\S', re.IGNORECASE)
-_BULLET = re.compile(r'(?:[-*•·]|[(（]?\d{1,2}[.)）、．](?!\d)|[①-⑳]|[一二三四五六七八九十][、.．])\s*')
+_BULLET = re.compile(r'(?:[-*•·]|[(（]?\d{1,2}[.)）、．](?!\d)|[①-⑳]|[(（][一二三四五六七八九十][)）]|[一二三四五六七八九十][、.．])\s*')
+# The same markers inside a line. Only a run that counts up from one is a list.
+_MARK = re.compile(
+    r'[(（](?P<round>\d{1,2})[)）]|(?:(?<![\w.(（])|(?<=[\u3400-\u9fff])(?<![第图圖表题題式例约約到至和及或]))(?P<digit>\d{1,2})[.)）、．](?!\d)|(?P<ring>[①-⑳])|'
+    r'[(（](?P<hans>[一二三四五六七八九十])[)）]|(?<![\w(（])(?P<han>[一二三四五六七八九十])[、.．]|第(?P<nth>[一二三四五六七八九十])[条條点點步]?[，,、：:]|'
+    r'\b(?P<word>first|second|third|fourth|fifth|sixth)(?:ly)?[,:]', re.IGNORECASE)
+_COUNT = {name: at for names in ('一二三四五六七八九十', '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳', ('first', 'second', 'third', 'fourth', 'fifth', 'sixth'))
+          for at, name in enumerate(names, 1)}
+_LONG_SENTENCE = re.compile(r'(?:[^。！？!?.]|\.(?!\s|$))+[。！？!?.]*')
 # One line of a plan: a short label and a short rule.
 _LABEL = re.compile(r'\s*' + _BULLET.pattern[:-3] + r'?\s*[^：:\s][^：:。！？!?]{0,23}[：:]\s*\S[^\n]{0,160}$')
 _ANSWERED = re.compile(r'\s*(?:选项|選項|答案|解析|[A-Da-d][.、．)）])')
@@ -179,6 +188,7 @@ _FENCE = re.compile(r'^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)', re.DOTALL | r
 _QUOTED = re.compile(r'“([^”\n]*)”|「([^」\n]*)」|『([^』\n]*)』|"([^"\n]*)"')
 _CUT = '\ufffc'  # stands where a long passage was left out
 _FROM_HERE = '\ufffb'  # what follows was probably written by somebody else
+_LISTED = '\ufffa'  # ends the opening of a list that was typed on one line
 _MASK = 0xE000  # private-use characters stand in for quoted text while matching
 _SENTENCE = re.compile(r'(?:[^。！？!?；;\n.]|[.;](?!\s|$))+[。！？!?；;.]*')
 # What the app adds to a message: the notes of the workbench composer (selected
@@ -232,18 +242,19 @@ class _Own:
 
     def full(self, text) -> str:
         """The exact words again: a wish is never shown with a hole in it."""
-        return re.sub('[\ue000-\uf8ff]', lambda m: self.quotes[ord(m.group()) - _MASK], text.replace(_CUT, '[…]').replace(_FROM_HERE, ''))
+        return re.sub('[\ue000-\uf8ff]', lambda m: self.quotes[ord(m.group()) - _MASK], text.replace(_CUT, '[…]').replace(_FROM_HERE, '').replace(_LISTED, ''))
 
 
 def _own_words(message) -> _Own:
     text = str(message or '').rpartition('[User Question]\n')[2]
     if text.startswith(_REMINDER):
         return _Own()
-    text = _APP_NOTES.sub('', _FENCE.sub('\n', re.sub('[\ue000-\uf8ff]', '', text)))
+    text = _APP_NOTES.sub('', _FENCE.sub('\n', re.sub('[\ue000-\uf8ff\ufffa-\ufffc]', '', text)))
     lines = [line for line in text.splitlines() if not line.lstrip().startswith('>')]
     # A message that is nothing but one bracketed line was typed by the learner.
     text = '\n'.join([line for line in lines if not _APP_LINE.fullmatch(line)] or lines).strip()
-    partial, lines = False, text.split('\n')
+    partial, lines = False, [part for line in text.split('\n') for part in _unfold(line)]
+    text = '\n'.join(lines)
     at, start = _paste_begins(lines)
     before = '\n'.join([*lines[:at], lines[at][:start]]) if at is not None else ''
     # Far inside a long text such a heading is a part of that text.
@@ -280,6 +291,80 @@ def _own_words(message) -> _Own:
     return _Own(text, tuple(quotes), partial)
 
 
+def _unfold(line) -> list[str]:
+    """The lines that a list of wishes typed on one line would have had.
+
+    "以后都按这几条来：1. …；2. …。先讲酶。" gives the opening, its items and
+    the rest. A line without such a list stays as it is.
+    """
+    if len(line) > _PASTED_CHARS:
+        return [line]
+    runs, open_runs = [], {}
+    for mark in _MARK.finditer(line):
+        style = mark.lastgroup
+        number = _COUNT.get(mark[style].lower()) or int(mark[style])
+        if number == 1:
+            runs.append([mark])
+            open_runs[style] = runs[-1]
+        elif style in open_runs and number == len(open_runs[style]) + 1:
+            open_runs[style].append(mark)
+    found, at, since = [], 0, 0
+    for run in [run for run in runs if len(run) > 1][:_LISTS]:
+        if run[0].start() < at:
+            continue
+        # The last item ends with its sentence; what follows is no part of the list.
+        last = _SENTENCE.match(line, run[-1].end())
+        end = last.end() if last else len(line)
+        marks = [*(mark.start() for mark in run), end]
+        items = [line[one:two].strip() for one, two in zip(marks, marks[1:])]
+        start = _last_sentence(line, since, marks[0])
+        head = line[start:marks[0]].strip()
+        if _opens_items(head, [_BULLET.sub('', item, count=1) for item in items], counted=True):
+            found += [*_by_semicolon(line[at:start]), *([head + _LISTED] if head else []), *items, '']
+            at = end
+        since = max(end if at == end else marks[0], since)
+    return [*found, *_by_semicolon(line[at:])] if at else _by_semicolon(line)
+
+
+def _by_semicolon(text) -> list[str]:
+    """:func:`_unfold` for "以后都这样：…；…；…。", where nothing is counted."""
+    if not re.search('[：:].*[；;]', text) or _LIST_INLINE.search(text):
+        return [text]
+    found, at = [], 0
+    for sentence in _LONG_SENTENCE.finditer(text):
+        colon = re.search('[：:]', sentence.group())
+        if not colon:
+            continue
+        colon = sentence.start() + colon.end()
+        items = [item.strip() for item in re.findall('[^；;]+[；;]*', text[colon:sentence.end()]) if item.strip()]
+        start = _last_sentence(text, sentence.start(), colon)
+        if len(items) > 1 and _opens_items(text[start:colon].strip(), items, counted=False):
+            found += [text[at:start], text[start:colon].strip() + _LISTED, *items, '']
+            at = sentence.end()
+    return [*found, text[at:]] if at else [text]
+
+
+def _last_sentence(text, start, end) -> int:
+    """Where the last sentence of ``text[start:end]`` begins."""
+    while end > start and text[end - 1] in ' \t。！？!?；;.':
+        end -= 1
+    return max(start, *(text.rfind(mark, start, end) + 1 for mark in '。！？!?；;'))
+
+
+def _opens_items(head, items, counted) -> bool:
+    """Whether these are the learner's wishes, and not facts or an exercise."""
+    if len(head) > 120:
+        return False
+    if _STANDING.search(head) and (counted or _WISH_HEAD.search(head)):
+        return True
+    if not _STANDING.search(head) and any(rule.search(head) for rule in (_TASK, _EXERCISE, _THIS_ONE, _TEXT_FOLLOWS, _TEXT_HEAD)):
+        return False
+    lasting = _STANDING.search(head) or _FOR_GOOD.search(head) or _WISH_HEAD.search(head) or _LIST_HEAD.search(head.rstrip(' ，,：:') + '：')
+    if counted and _BARE_HEAD.fullmatch(head) and head or lasting and _ADDRESSED.search(head):
+        return True
+    return bool((lasting or _ADDRESSED.search(head) or not head and counted) and any(_is_instruction(item[:120]) for item in items))
+
+
 def _edge(lines, longest=_EDGE_CHARS) -> list[str]:
     """The lines from the start, up to a longer one, that fit into ``_EDGE_CHARS``."""
     kept, size = [], 0
@@ -300,6 +385,9 @@ def _paste_begins(lines):
     for index, at in enumerate(written):
         line, follows = lines[at], index + 1 < len(written)
         bullet = _BULLET.match(line.strip())
+        if line.endswith(_LISTED):
+            listed, bulleted = True, follows and bool(_BULLET.match(lines[written[index + 1]]))
+            continue
         # A kind of work in a list of rules, or among several such lines, is the
         # learner's plan: "1. 题目：每次一道 / 2. 翻译：逐句对照".
         inside = listed and (bool(bullet) or not bulleted)
@@ -330,7 +418,7 @@ def _paste_begins(lines):
 
 def _opens_list(line) -> bool:
     """Whether the lines after this one are the learner's own list of wishes."""
-    return bool(_LIST_HEAD.search(line)) or bool(
+    return bool(line.endswith(_LISTED) or _LIST_HEAD.search(line)) or bool(
         line.rstrip().endswith((':', '：')) and not _TEXT_FOLLOWS.search(line)
         and (_WISH_HEAD.search(line) or _STANDING.search(line) or _FOR_GOOD.search(line)))
 
