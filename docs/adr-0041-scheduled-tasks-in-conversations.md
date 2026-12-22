@@ -9,6 +9,7 @@
 - **アプリを閉じている間に時刻を過ぎた予約。** 次に起動したときに、知らせのないまま削除しました。
 - **「20 分後」の計算。** モデルは今日の日付を知っていますが、現在の時刻は知りません。ツールは時刻の指定だけを受け付けていました。
 - **画面の更新の停止。** バックエンドが再起動すると、間にある Web サーバーが画面との接続を開いたまま沈黙しました。エラーが起きないため、ブラウザーはつなぎ直しませんでした。タスクボードも、ページを読み込み直すまで更新されませんでした。
+- **Harness 標準の目標（`goals`）。** モデルが大きな依頼に「目標」を設定すると、Harness Host は回答の終了後も、最大 256 回まで自動で作業を続けました。会話には「完了」と表示され、続きの作業は見えず、モデルの利用料金だけが増えました。その間に送った次の質問は `workspace_session_busy` で失敗しました。
 
 ## 決定
 
@@ -18,7 +19,7 @@
 | 時刻になった予約の実行 | `deeptutor/services/cron/executor.py` |
 | 実行を始めたことの通知 | `deeptutor/services/cron/started.py`。画面へは、アカウントごとに一つある `/api/task-board/events` で送る |
 | 画面側の接続の維持 | `web/lib/task-board-store.ts` |
-| 会話の画面では Harness 標準の予約を使わない判断 | `integration/harness/workspaces.mjs` の `pageOwnsTurns` |
+| 会話の画面では Harness 標準の予約と目標を使わない判断 | `integration/harness/workspaces.mjs` の `RUNS_WITHOUT_PAGE` と `withoutPage` |
 
 ### 実行
 
@@ -42,11 +43,14 @@
 - 別の画面にいる場合は、予約の名前と会話の題名を短く知らせ、会話の一覧を更新します。
 - サーバーは 5 秒ごとに合図を送ります。画面は、16 秒間何も届かなければ接続し直します。直近 60 秒の通知は、接続し直した画面にもう一度送ります。
 
-### Harness 標準の予約
+### Harness 標準の予約と目標
 
-- 会話、読書、学習の画面では、`load_harness_tools` の `schedule` は使えないことを返し、`cron` ツールを案内します。
-- 以前の版で保存した予約が残っていても、画面に出ない実行は始めません。
-- ワークスペースのエージェント画面は実行の記録を自分で表示するため、これまでどおり標準の予約を使います。
+会話、読書、学習の画面は、アプリが始めた質問だけを表示します。Harness Host が自分で始める実行は、画面に出ません。そのため、次のように扱います。
+
+- `load_harness_tools` の `schedule` は使えないことを返し、`cron` ツールを案内します。
+- `load_harness_tools` の `goals` は使えないことを返し、依頼全体を今の回答の中で進めるよう案内します。残った作業がある場合は、済んだことと残りを利用者に伝えます。利用者は、いつもどおり続きを頼めます。
+- 以前の版で保存した予約や目標が残っていても、画面に出ない実行は始めません。会話を再開したときも、この二つのツールは読み込みません。
+- ワークスペースのエージェント画面は実行の記録を自分で表示するため、これまでどおり標準の予約と目標を使います。
 
 ## 制限
 
@@ -56,5 +60,5 @@
 ## 確認方法
 
 - `tests/test_user_journeys_backend.py` の `ScheduledTaskTests`
-- `integration/harness/test/scheduled_wakes.test.mjs`
+- `integration/harness/test/page_owned_turns.test.mjs`
 - `upstream/DeepTutor/web/tests/scheduled-turns.spec.tsx`

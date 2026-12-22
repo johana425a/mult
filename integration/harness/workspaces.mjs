@@ -964,10 +964,16 @@ export async function createWorkspaceAdapter(ctx, options) {
     })));
   }
   // A conversation on a teaching page shows the turns that the application
-  // starts. A wake of this scheduler is not one of them: the model would run,
-  // and be paid for, without anything appearing in the chat (ADR 0041). Such a
-  // conversation schedules with the application's own cron tool.
+  // starts. A scheduled wake or a goal round is not one of them: the model
+  // would run, and be paid for, without anything appearing in the chat, and the
+  // next question would find the session busy (ADR 0041). So such a
+  // conversation does not get these groups, neither on request nor on resume.
   const pageOwnsTurns = sessionId => Boolean(modelStates[ledgerId(sessionId)]?.task_context?.interaction);
+  const RUNS_WITHOUT_PAGE = {
+    schedule: 'In this conversation, schedule, list and cancel tasks with the teaching tool cron, called through invoke_surface_tool. If surface_tools does not list cron, tell the user that reminders are not available here. Never promise a reminder that no tool confirmed.',
+    goals: 'In this conversation, work continues only while you are answering. Nothing goes on after your answer ends. Keep working on the whole request now, in as many steps as it needs. If something is left at the end, tell the user what is done and what is left, so that they can ask you to continue. Never say that you will continue in the background.',
+  };
+  const withoutPage = (sessionId, group) => pageOwnsTurns(sessionId) ? RUNS_WITHOUT_PAGE[group] : undefined;
   // Schedule's official runtime only needs this host seam to resume its bound
   // session. Using our adapter preserves selection and grants on cold delivery.
   class TaskSessionController extends Service {
@@ -1004,9 +1010,8 @@ export async function createWorkspaceAdapter(ctx, options) {
       if (args.capability === 'computer' && !allowDesktop(exec.agent)) {
         return {capability:'computer',status:'unavailable',tools:[],reason:'Desktop tools require a full-access root task with interactive consent outside plan mode.'};
       }
-      if (args.capability === 'schedule' && pageOwnsTurns(exec.agent.id)) {
-        return {capability:'schedule',status:'unavailable',tools:[],reason:'In this conversation, schedule, list and cancel tasks with the teaching tool cron, called through invoke_surface_tool. If surface_tools does not list cron, tell the user that reminders are not available here. Never promise a reminder that no tool confirmed.'};
-      }
+      const reason = withoutPage(exec.agent.id, args.capability);
+      if (reason) return {capability:args.capability,status:'unavailable',tools:[],reason};
       // The pre-execute card already approved this exact load (ADR-0017).
       if (args.capability === 'mcp' && accessLevel(exec.agent.id) !== 'full') {
         return {capability:'mcp',status:'unavailable',tools:[],reason:'MCP services require Full computer access and the user\'s approval for this task.'};
@@ -1141,9 +1146,9 @@ export async function createWorkspaceAdapter(ctx, options) {
         String(interaction.learner_requirements || '');
     } });
     for (const capability of modelStates[agent.id]?.capabilities ?? []) {
+      if (withoutPage(agent.id, capability)) continue;
       // Earlier versions persisted the computer provider. A prior conversation
       // must not acquire the desktop on resume or on creation of a child agent.
-      if (capability === 'schedule' && pageOwnsTurns(agent.id)) continue;
       if (capability !== 'computer') await capabilities.enable(agent, capability);
     }
   }
