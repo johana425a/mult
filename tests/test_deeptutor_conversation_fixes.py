@@ -1,4 +1,4 @@
-"""Conversation faults inside DeepTutor that must stay fixed (ADR 0031).
+"""Conversation faults inside DeepTutor that must stay fixed (ADR 0034).
 
 Most fixes come from DeepTutor releases after v1.6.14, the version DeepSteam is
 built on; a few are DeepSteam's own. Each test states the outcome a learner

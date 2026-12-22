@@ -1,4 +1,4 @@
-# ADR 0031 DeepTutor の修正を選んで取り込む方針
+# ADR 0034 DeepTutor の修正を選んで取り込む方針
 
 ## 背景
 

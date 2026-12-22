@@ -1,4 +1,4 @@
-"""A choice whose package is not in this build is never offered as usable (ADR 0031)."""
+"""A choice whose package is not in this build is never offered as usable (ADR 0034)."""
 from __future__ import annotations
 
 import importlib.util
