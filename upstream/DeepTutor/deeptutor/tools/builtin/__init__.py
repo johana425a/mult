@@ -2048,7 +2048,7 @@ class CronTool(_PromptHintsMixin, BaseTool):
                     type="string",
                     description=(
                         "schedule (one-shot): ISO 8601 time, e.g. "
-                        "'2026-06-12T09:00' or with offset '…+08:00'."
+                        "'2026-06-12T09:00' or with offset '2026-06-12T09:00+09:00'."
                     ),
                     required=False,
                 ),
@@ -2067,7 +2067,7 @@ class CronTool(_PromptHintsMixin, BaseTool):
                 ToolParameter(
                     name="tz",
                     type="string",
-                    description="schedule (cron): IANA timezone for cron_expr, e.g. 'Asia/Hong_Kong'.",
+                    description="schedule (cron): IANA timezone for cron_expr, e.g. 'Asia/Tokyo'.",
                     required=False,
                 ),
                 ToolParameter(
