@@ -98,6 +98,20 @@ def _needs_visible_finish(entry):
     return (not entry.get('assistant_after_tool')) or bool(entry.get('last_assistant_empty'))
 
 
+_ANNOUNCES = re.compile(
+    r'^\W*(?:好的?|明白|收到|没问题|沒問題|嗯|抱歉|对不起|對不起)?\W*$|(?:^|[，,、：:])\s*(?:好的?|那|我|现在|現在|这就|這就|马上|馬上|需要|想|得|要|应该|應該|首先)*(?:先|正在|这就|這就|马上|馬上|重新|改成|换成|換成|来|來|去|会|會|再)|'
+    r'让我|讓我|我(?:来|來|查|看|去|这就|這就)|稍等|[换換]一?[种種个個]|下面(?:用|改|重)|这次(?:不|改|用)|這次(?:不|改|用)|'
+    r'^\W*(?:sure|okay|ok|right|got it|understood|sorry|of course)?\W*$|\b(?:let me(?! know)|I[\'’]?ll|I will|I(?: am|[\'’]m) going to|I (?:first )?(?:need|have|want) to|one moment|just a (?:moment|second)|this time)\b|'
+    r'^\W*(?:(?:sure|okay|ok|first)\W+)?(?:now )?(?:checking|looking|reading|searching|opening|rewriting|fetching)\b', re.IGNORECASE)
+
+
+def _only_announces(text):
+    """Nothing but "let me check your notes first": every sentence says what
+    comes next, and none answers."""
+    sentences = [part for part in re.split(r'[。！？!?…\n]+|\.(?=\s|$)', text) if part.strip()]
+    return len(text) <= 160 and all(_ANNOUNCES.search(part) for part in sentences)
+
+
 def _structured_card_posted(entry):
     """True when a mastery turn produced a structured card instead of prose.
 
@@ -1162,6 +1176,9 @@ async def run_pipeline(pipeline, context, stream):
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
             'runtime_context': paged, **({'history_summary': summary} if summary else {})}, ensure_ascii=False),
         'history_summary': '' if inline else summary,
+        # Where the summary ends, counted in the learner's own messages (passGap).
+        'history_position': {'learner_messages': len(context.metadata.get(learner_requirements.MESSAGES_KEY) or []),
+                             'summarised': context.metadata.get('_summary_covers')},
         'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
@@ -1506,6 +1523,8 @@ async def run_pipeline(pipeline, context, stream):
             unproven_streams.discard(last_live['key'])
         # Domain operations already emit native tool cards; core operations use
         # the same event protocol so each entry retains live execution progress.
+        if typ == 'tool/result':
+            entry['unanswered_tool'] = True
         if typ in {'tool/call', 'tool/result'} and event.get('tool_name') == 'invoke_surface_tool':
             task_id = (entry.get('harness_task') or {}).get('id')
             call_seq = event.get('call_seq', event.get('seq'))
@@ -1568,6 +1587,7 @@ async def run_pipeline(pipeline, context, stream):
             # to the same counters when the Host reports both.
             if usage_totals:
                 context.metadata['usage_summary'] = context.runtime.usage_summary = dict(usage_totals)
+            entry['unanswered_tool'] = entry.get('unanswered_tool') and not raw.strip()
             if entry.get('tool_result_pending'):
                 entry['assistant_after_tool'] = True
                 entry['last_assistant_empty'] = not bool(raw.strip())
@@ -1669,12 +1689,14 @@ async def run_pipeline(pipeline, context, stream):
     try:
         previous = None  # The last completed round: (task, final, why another round ran).
         complete_answer = ''  # A rejected answer is still better than none.
+        form_only = False
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
             live_texts.clear()
             unproven_streams.clear()
             entry.pop('harness_task', None)
+            entry['unanswered_tool'] = False
             messages_in_task = []
             prior_calls = usage_totals.get('total_calls', 0)
             try:
@@ -1773,11 +1795,16 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
-            restored = bool(correction and complete_answer and not final.strip() and not _structured_card_posted(entry))
+            # "Let me look first", a tool call and then nothing is no answer either.
+            # A rewrite for the form alone is about as long as the first answer.
+            restored = bool(correction and complete_answer and not _structured_card_posted(entry)
+                            and (not final.strip() or entry.get('unanswered_tool') and (
+                                _only_announces(final) or form_only and len(final) * 5 < len(complete_answer))))
             if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
                 final = complete_answer
+                entry['tool_result_pending'] = False
                 await restore_answer()
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.
@@ -1818,6 +1845,7 @@ async def run_pipeline(pipeline, context, stream):
                     evidence_guard.correction_prompt(entry['evidence_missing'], language)]))
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
+                form_only = bool(broken) and not (text or learner_requirements.allows_less(broken))
                 if broken:
                     logger.info('Answer breaks %d learner instruction(s); asking for a rewrite (session=%s turn=%s)',
                                 len(broken), context.session_id, turn_id)

@@ -182,6 +182,8 @@ class ContextBuildResult:
     previous_model_turn: dict[str, Any] | None = None
     # DeepSteam: every learner message on this branch, before any summary or cut.
     learner_messages: list[str] | None = None
+    # How many of those messages the stored summary really covers.
+    summary_covers: int | None = None
 
 
 class _ContextSummaryAgent(BaseAgent):
@@ -247,6 +249,13 @@ class ContextBuilder:
         # beyond it we degrade to fold-in (existing summary + new turns).
         ratio_budget = max(1024, self._effective_context_window(llm_config) // 2)
         return min(ratio_budget, MAX_RAW_REBUILD_TOKENS)
+
+    @staticmethod
+    def _covered(messages: list[dict[str, Any]], up_to_msg_id: int) -> int:
+        return sum(
+            item.get("role") == "user" and int(item.get("id", 0) or 0) <= up_to_msg_id
+            for item in messages
+        )
 
     def _build_history(self, summary: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         history: list[dict[str, Any]] = []
@@ -568,6 +577,7 @@ class ContextBuilder:
                 model_history=replay_history(unsummarized, stored_summary, route),
                 previous_model_turn=previous_model_turn,
                 learner_messages=learner_messages,
+                summary_covers=self._covered(messages, summary_up_to_msg_id),
             )
 
         older_unsummarized, recent_messages = self._select_recent_messages(
@@ -638,6 +648,7 @@ class ContextBuilder:
                 up_to_msg_id = max(summary_up_to_msg_id, int(prefix_messages[-1].get("id", 0) or 0))
             await self.store.update_summary(session_id, new_summary, up_to_msg_id)
             stored_summary = new_summary
+            summary_up_to_msg_id = up_to_msg_id
             retained_rows = recent_messages
         else:
             # Degrade for this turn only: keep the stale summary and as many
@@ -663,6 +674,7 @@ class ContextBuilder:
             model_history=replay_history(retained_rows, stored_summary, route),
             previous_model_turn=previous_model_turn,
             learner_messages=learner_messages,
+            summary_covers=self._covered(messages, summary_up_to_msg_id),
         )
 
 
