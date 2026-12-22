@@ -26,7 +26,15 @@ if TYPE_CHECKING:
 OPTION_PREFIX_RE = re.compile(r"^\s*([A-Z])\s*[.:\uff1a\u3001)\uff09-]\s*(.+)$", re.IGNORECASE | re.DOTALL)
 
 
+# What a tutor once wrote in place of the answer. Nothing can be graded with it.
+_ELSEWHERE = ("沿用原题", "原题答案", "同上", "见原题", "原题的标准答案")
+
 _GENOTYPE_RE = re.compile(r"(?:([a-z])\1)+", re.IGNORECASE)
+
+
+def answer_key_is_elsewhere(expected: object) -> bool:
+    """Whether the stored answer only points at the answer of another question."""
+    return any(marker in str(expected or "") for marker in _ELSEWHERE)
 
 
 def positional_label(index: int) -> str:

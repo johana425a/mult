@@ -1945,7 +1945,10 @@ export const UserMessage = memo(function UserMessage({
           never disagree about which bubble a tick means. */}
       <div
         data-turn-key={turnAnchorKey(msg, index)}
-        className="flex max-w-[75%] flex-col items-end gap-1.5"
+        className={`flex flex-col items-end gap-1.5 ${
+          // Editing takes the width of the column, also beside an open panel.
+          editing ? "w-full max-w-[620px]" : "max-w-[75%]"
+        }`}
       >
         {showModeBadge && msg.capability && msg.capability !== "chat" && (
           <div className="flex justify-end pr-1">
@@ -1955,7 +1958,7 @@ export const UserMessage = memo(function UserMessage({
           </div>
         )}
         {editing ? (
-          <div className="w-[min(620px,75vw)] rounded-2xl border border-[var(--primary)]/40 bg-[var(--secondary)] px-3 py-2.5 text-[14px] leading-relaxed text-[var(--foreground)] shadow-sm">
+          <div className="w-full rounded-2xl border border-[var(--primary)]/40 bg-[var(--secondary)] px-3 py-2.5 text-[14px] leading-relaxed text-[var(--foreground)] shadow-sm">
             <textarea
               autoFocus
               value={draft}

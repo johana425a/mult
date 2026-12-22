@@ -160,6 +160,21 @@ describe("useCourseScroll", () => {
     expect(view().scrollTop).toBe(1460 + 60 - VIEW);
   });
 
+  it("keeps the reply in place while formulas and pictures still arrive", () => {
+    const rows: Row[] = [question, answer, { role: "assistant", height: 100 }];
+    render(<Course rows={rows} />);
+    expect(view().scrollTop).toBe(660 - VIEW);
+    act(() => void vi.advanceTimersByTime(1500));
+    (view().children[0] as HTMLElement).dataset.height = "900";
+    act(() => void vi.advanceTimersByTime(300));
+    expect(view().scrollTop).toBe(1060 - VIEW);
+    // What a click unfolds is not moved, and neither is anything much later.
+    fireEvent.pointerDown(view().children[2]);
+    (view().children[2] as HTMLElement).dataset.height = "700";
+    settle();
+    expect(view().scrollTop).toBe(1060 - VIEW);
+  });
+
   it("goes to the end when asked, and stays there", () => {
     const rows: Row[] = [question, answer, { role: "assistant", height: 900 }];
     render(<Course rows={rows} />);

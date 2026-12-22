@@ -74,6 +74,7 @@ from deeptutor.learning.objective_relations import (
     normalize_refs,
 )
 from deeptutor.learning.pending import (
+    answer_key_is_elsewhere,
     is_typed_choice,
     option_key,
     positional_label,
@@ -290,11 +291,7 @@ def review_card_contract_error(
     question_type: str, expected: str, mode: str
 ) -> str | None:
     """Review cards must be real choices with a real key."""
-    placeholder = any(
-        marker in expected
-        for marker in ("沿用原题", "原题答案", "同上", "见原题", "原题的标准答案")
-    )
-    if placeholder:
+    if answer_key_is_elsewhere(expected):
         return (
             "mastery_quiz expected_answer is a placeholder. Supply the actual "
             "correct option label and its body; do not reuse an old question "
