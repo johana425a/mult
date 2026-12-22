@@ -72,7 +72,28 @@ const BOOK_REFRESH_DEBOUNCE_MS = 300
 
 /** A page fetched as a summary has its blocks stripped; hydrate before reading. */
 function needsHydration(page: Page | null): boolean {
-  return !!page && page.blocks.length === 0 && (page.block_count ?? 0) > 0
+  return !!page && (!!page.outdated || (page.blocks.length === 0 && (page.block_count ?? 0) > 0))
+}
+
+/**
+ * A refreshed book with the pages that were already loaded.
+ *
+ * The summary has no blocks. Taking it as it is emptied the chapter on screen
+ * for a moment, and the reader was back at its top whenever a book was
+ * finished or the connection came back.
+ */
+function withLoadedPages(next: BookDetail, current: BookDetail | null): BookDetail {
+  if (current?.book.id !== next.book.id) return next
+  const loaded = new Map(current.pages.map(page => [page.id, page]))
+  return {
+    ...next,
+    pages: next.pages.map(page => {
+      const before = loaded.get(page.id)
+      if (!before?.blocks.length || !needsHydration(page)) return page
+      const outdated = before.outdated || before.updated_at !== page.updated_at
+      return { ...page, blocks: before.blocks, outdated }
+    }),
+  }
 }
 
 /** Events that only change one chapter — refetch that page alone. */
@@ -210,7 +231,7 @@ function BookPageInner() {
           void bookApi.get(selectedBookId, { includeBlocks: false }).then(
             latest => {
               revisionRef.current = latest.book.revision
-              setDetail(latest)
+              setDetail(current => withLoadedPages(latest, current))
             },
             () => {
               // Keep the original conflict as the actionable error.
@@ -252,7 +273,7 @@ function BookPageInner() {
     const data = await bookApi.get(id, { includeBlocks: false })
     if (shouldApply()) {
       revisionRef.current = data.book.revision
-      setDetail(data)
+      setDetail(current => withLoadedPages(data, current))
     }
     return data
   }, [])

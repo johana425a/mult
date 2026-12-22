@@ -108,6 +108,8 @@ export interface Page {
   blocks: Block[];
   /** Present on summaries so callers can show a count without the payloads. */
   block_count?: number;
+  /** Set in the page only: these blocks are older than the summary around them. */
+  outdated?: boolean;
   links: Array<{ target_page_id: string; relation: string; label: string }>;
   parent_page_id: string;
   error: string;
