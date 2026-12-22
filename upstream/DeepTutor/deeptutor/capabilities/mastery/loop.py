@@ -1143,7 +1143,8 @@ class MasteryLoopCapability:
             return ""
         skipped = self._skip_seed(context)
         graded = self._grade_seed(context)
-        return "\n\n".join(part for part in (skipped, graded) if part)
+        drilled = self._drill_seed(context)
+        return "\n\n".join(part for part in (skipped, graded, drilled) if part)
 
     def skip_kb_seed(self, context: UnifiedContext) -> bool:
         """Don't pre-search the knowledge base with a card answer.
@@ -1160,6 +1161,7 @@ class MasteryLoopCapability:
         skip = meta.get("mastery_card_skip")
         return bool(
             meta.get("mastery_card_answered")
+            or meta.get("mastery_drill_check")
             or (isinstance(grade, dict) and grade)
             or (isinstance(skip, dict) and skip.get("skipped"))
         )
@@ -1179,6 +1181,19 @@ class MasteryLoopCapability:
             "is exactly where it was. Answer whatever they asked, then continue "
             "from mastery_status.do_next, with a different question when the next "
             "step is one."
+        )
+
+    def _drill_seed(self, context: UnifiedContext) -> str:
+        """State that the drill the learner just answered has been checked."""
+        check = context.metadata.get("mastery_drill_check")
+        if not isinstance(check, dict) or not check.get("ruling"):
+            return ""
+        do_next = next_action(context.metadata.get("mastery_policy"))
+        return (
+            "[Mastery] The learner answered the practice drill in the conversation and the "
+            f"program has checked it. {check['ruling']} It gives no mastery credit. Do not call "
+            "mastery_micro_drill_result for it. Say briefly what the answer shows. "
+            + (do_next or "Continue from mastery_status.do_next.")
         )
 
     def _grade_seed(self, context: UnifiedContext) -> str:

@@ -90,6 +90,9 @@ ROUTE_COMPLETE = "route-complete"
 #: Blocker on a review question nothing asked for: no review is due today.
 REVIEW_EARLY = "review-early"
 
+#: ``focus_reason`` of the review the learner clicked.
+CHOSEN_REVIEW = "review_selected"
+
 #: ``focus_reason`` of an objective pinned by "review this module".
 MODULE_REVIEW = "module-close-review"
 #: The learner said this is enough for now, so the turn asks nothing of them.
@@ -409,6 +412,45 @@ def pin_explanation(progress: LearningProgress, kp_id: str) -> None:
         progress.focus_reason = "explanation"
 
 
+def _drill_owner(row: dict[str, Any], default: str) -> str:
+    """The objective a queued mistake was made on."""
+    owner, _, kind = str(row.get("point_id") or "").rpartition(":")
+    return str(row.get("knowledge_point_id") or (owner if kind in {"micro", "chapter"} else default))
+
+
+def drop_remediation(progress: LearningProgress, kp_id: str = "") -> None:
+    """Forget the correction, drill or explanation still owed for *kp_id*, or any at all.
+
+    Called when the learner leaves the objective. Only its focus used to be
+    released. The step stayed behind with no objective to it, and since the path
+    accepts nothing before an owed step, the tutor went on correcting what the
+    learner had put aside.
+    """
+    focus = progress.focus_objective_id
+    progress.micro_drill_queue = [
+        row
+        for row in progress.micro_drill_queue or []
+        if row.get("covered") or kp_id and _drill_owner(row, focus or kp_id) != kp_id
+    ]
+    if kp_id and focus not in {"", kp_id}:
+        return
+    progress.focus_objective_id = ""
+    progress.focus_reason = ""
+    if progress.control_state in _OWED_STATES:
+        # A mistake on another objective has had its correction; its drill has not.
+        owed = any(not row.get("covered") for row in progress.micro_drill_queue)
+        progress.control_state = "micro_drill" if owed else ""
+        progress.control_revision += 1
+
+
+def _chosen_review(progress: LearningProgress) -> str:
+    """The objective of the review the learner clicked, until it is answered."""
+    if progress.focus_reason != CHOSEN_REVIEW:
+        return ""
+    kp, _, _ = learning_policy.find_knowledge_point(progress, progress.focus_objective_id)
+    return kp.id if kp is not None else ""
+
+
 def awaits_explanation(progress: LearningProgress) -> bool:
     """Whether an explanation card is out and its answer has not been judged."""
     return (
@@ -588,6 +630,18 @@ def build_state(
                 STATE_ACTIONS[persisted],
                 objective_name=_objective_name(progress, owed),
             )
+
+    chosen = _chosen_review(progress) if mode == "review" else ""
+    if chosen:
+        # Neither a reached target nor a later date is a reason to refuse it.
+        return ControlState(
+            "review_due",
+            mode,
+            chosen,
+            "quiz",
+            STATE_ACTIONS["review_due"],
+            objective_name=_objective_name(progress, chosen),
+        )
 
     if mode == "review" and not progress.extra_questions:
         # A correction still owed came first, above: the target is a sum over
@@ -839,7 +893,9 @@ def apply_quiz_result(
                     "expected_answer": str(
                         getattr(pending, "expected_answer", "") or ""
                     ),
+                    "knowledge_point_id": kp_id,
                     "covered": False,
+                    "posed": False,
                 }
             ]
         progress.control_state = "wrong_reteach"

@@ -31,9 +31,6 @@ def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None
     policy = resolve_mastery_policy(
         progress,
         mode=normalize_mode(metadata.get("mastery_session_mode")),
-        has_materials=bool(
-            metadata.get("mastery_topic_source_index") or metadata.get("source_index")
-        ),
     )
     finished = policy.pending_action in ("ack_review", "ack_summary")
     if policy.state_id != "outline" and not finished and just_stops(_request(context)):

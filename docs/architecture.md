@@ -138,6 +138,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
 | 0033 | [操作に伴う動きの担当](adr-0033-interaction-motion.md) |
 | 0034 | [DeepTutor の修正を選んで取り込む方針](adr-0034-deeptutor-upstream-fixes.md) |
+| 0035 | [個別学習の行程は、学習者が選んだとおりに進める](adr-0035-mastery-course-flow.md) |
 | 0036 | [長い会話、途中の失敗、過去の回答の表示を担当するモジュール](adr-0036-long-conversations-and-turn-continuity.md) |
 | 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |

@@ -338,6 +338,12 @@ class TurnExecutor:
             event: StreamEvent,
         ) -> dict[str, Any]: ...
 
+        async def _typed_card_answer(
+            self, *, path_id: str, session_id: str, message: str
+        ) -> dict[str, str]: ...
+
+        async def _check_typed_drill(self, *, path_id: str, message: str) -> dict[str, Any]: ...
+
         async def _grade_submitted_card_answer(
             self,
             execution: _TurnExecution,
@@ -1244,11 +1250,27 @@ class TurnExecutor:
             # verdict it is waiting for is already server-side.
             mastery_card_grade: dict[str, Any] | None = None
             mastery_card_skip: dict[str, Any] | None = None
+            mastery_drill_check: dict[str, Any] = {}
+            card_answer: dict[str, Any] = {}
             if workspace_mode == WORKSPACE_MODE_MASTERY:
+                card_answer = payload.get("mastery_answer") or {}
+                # A message said again on Regenerate answered an earlier question,
+                # not the one that is open now.
+                if not (card_answer or payload.get("mastery_skip") or payload.get("regenerate")):
+                    typed_path_id = _mastery_path_id(payload.get("mastery_path_id"))
+                    card_answer = await self._typed_card_answer(
+                        path_id=typed_path_id,
+                        session_id=execution.session_id,
+                        message=raw_user_content,
+                    )
+                    if not card_answer:
+                        mastery_drill_check = await self._check_typed_drill(
+                            path_id=typed_path_id, message=raw_user_content
+                        )
                 mastery_card_grade = await self._grade_submitted_card_answer(
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
-                    answer=payload.get("mastery_answer") or {},
+                    answer=card_answer,
                     session_mode=str(payload.get("mastery_session_mode") or ""),
                 )
                 # And its counterpart: a question the learner declined instead
@@ -1259,7 +1281,7 @@ class TurnExecutor:
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     skip=payload.get("mastery_skip") or {},
-                    message="" if payload.get("mastery_answer") else raw_user_content,
+                    message="" if card_answer else raw_user_content,
                 )
 
             # Agentic actions receive workspace behavior through loop
@@ -1440,10 +1462,11 @@ class TurnExecutor:
                     "learner_message": raw_user_content,
                     # The question this turn opened by dropping, if it did.
                     "mastery_card_skip": mastery_card_skip or {},
+                    # The practice drill this message answered, already checked.
+                    "mastery_drill_check": mastery_drill_check,
                     # Whether the message is a pick on the open card at all,
                     # graded or not: "A" is an answer, not something to search.
-                    "mastery_card_answered": workspace_mode == WORKSPACE_MODE_MASTERY
-                    and bool(payload.get("mastery_answer")),
+                    "mastery_card_answered": bool(card_answer),
                     "mastery_path_lease_managed": mastery_lease_managed,
                     # Immersive reading: the open material activates the reading
                     # capability and binds its tools; the viewport tells the
