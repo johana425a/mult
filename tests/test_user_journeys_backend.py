@@ -403,6 +403,16 @@ class Journey:
                                      + "\n".join(sorted(filter(None, steps))))
         return await self.store.get_turn(turn_id)
 
+    async def lease_after_end(self, turn_id, timeout=PATIENCE):
+        """The lease that a finished turn kept. Its worker gives it back as its last
+        step, after everybody who waits for the answer has heard of the end."""
+        deadline = time.monotonic() + timeout
+        while (lease := await self.coordinator.get_lease(turn_id)) is not None:
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.01)
+        return lease
+
     def expire_lease(self, turn_id):
         """End the turn's lease, unless the stopping worker already gave it back."""
         leases = self.coordinator._turn_leases
@@ -495,7 +505,7 @@ class JourneyCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, turn["status"], turn)
         self.assertIsNone(await app.store.get_active_turn(session_id))
         self.assertFalse(await app.runtime.has_live_executions())
-        self.assertIsNone(await app.coordinator.get_lease(turn_id))
+        self.assertIsNone(await app.lease_after_end(turn_id))
         if events is None:
             events = await app.stream(turn_id)
         dones = [e for e in events if e.get("type") == "done"]
