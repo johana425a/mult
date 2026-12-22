@@ -32,7 +32,7 @@
 | 表の描画 | `web/lib/reading-inline-markdown.tsx`（`TableLines`） |
 | 組み直す前の引用の行き先 | `deeptutor/reading/moved_units.py` |
 | 今のページの本文を質問に添える | `deeptutor/capabilities/reading/capability.py`（`_page_on_screen`） |
-| ツールバーの返答の読み取り | `deeptutor/reading/model_replies.py` |
+| ツールバーの返答の読み取り | `deeptutor/utils/model_replies.py` |
 | 図の印を除いた本文、読み上げる文とその言語 | `deeptutor/reading/page_words.py` |
 
 - Word は、見出しの下の段落をまとめて一つの単位にします。長い節は約 2,800 字で分けます。続けて並ぶ見出しは、下の本文と同じ単位に入れます。目次は、文書の見出しとその段です。Excel はシートごと、PowerPoint はスライドごとです。

@@ -94,18 +94,8 @@ export default function BookHealthBanner({
   if (!bookId || dismissed) return null;
 
   const hasDrift = !!kbDrift?.has_drift;
-  // Filter out repeated failures that are already represented elsewhere
-  // (kb_health drift logs are surfaced via the kb-drift section above).
-  const repeated = (logHealth?.repeated_failures || [])
-    .filter((r) => {
-      const sig = (r.signature || "").toLowerCase();
-      if (sig.includes("kb_health")) return false;
-      if (sig.includes("kb drift")) return false;
-      return true;
-    })
-    .slice(0, 3);
   const blockFailures = logHealth?.block_failures || 0;
-  const hasLogIssues = blockFailures >= 3 || repeated.length > 0;
+  const hasLogIssues = blockFailures >= 3;
   const sourceQuality = generation?.source_quality;
   const hasSourceIssues =
     !!sourceQuality &&
@@ -152,13 +142,6 @@ export default function BookHealthBanner({
   )
     return null;
 
-  // Convert technical signatures into a short human label.
-  const humanizeSignature = (sig: string): string => {
-    if (!sig) return t("unknown failure");
-    const stripped = sig.replace(/^[a-z_]+:/i, "").trim();
-    return stripped.length > 80 ? `${stripped.slice(0, 80)}…` : stripped;
-  };
-
   const acknowledge = async (force = false) => {
     if (!bookId) return;
     setBusy(true);
@@ -200,18 +183,18 @@ export default function BookHealthBanner({
               </span>
             </div>
           )}
-          {hasSourceIssues && (
+          {hasSourceIssues && !explorationFailed && (
             <div>
               <strong>
                 {t("Some selected sources were not fully covered.")}
               </strong>{" "}
               <span className="opacity-90">
+                {/* The server's warnings are English log lines. */}
                 {sourceQuality?.missing_kbs.length
                   ? t("Missing: {{sources}}.", {
                       sources: sourceQuality.missing_kbs.join(", "),
                     })
-                  : null}{" "}
-                {sourceQuality?.warnings.join(" ")}
+                  : t("Nothing usable was found in the selected sources.")}
               </span>
             </div>
           )}
@@ -309,20 +292,6 @@ export default function BookHealthBanner({
                     : t("{{count}} block generation failures recorded.", {
                         count: blockFailures,
                       })}
-                </span>
-              )}
-              {repeated.length > 0 && (
-                <span>
-                  {repeated.length === 1
-                    ? t("Recurring issue")
-                    : t("Recurring issues")}
-                  :{" "}
-                  {repeated
-                    .map(
-                      (r) => `${humanizeSignature(r.signature)} (×${r.count})`,
-                    )
-                    .join("; ")}
-                  .
                 </span>
               )}
             </div>

@@ -5920,5 +5920,7 @@
   "The model's reply could not be used here. Please try again.": "The model's reply could not be used here. Please try again.",
   "Audio Overview": "Audio Overview",
   "Create a grounded two-voice audio overview and transcript from a knowledge base.": "Create a grounded two-voice audio overview and transcript from a knowledge base.",
-  "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim."
+  "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim.",
+  "It could not be written again, so this is still the earlier version.": "It could not be written again, so this is still the earlier version.",
+  "Nothing usable was found in the selected sources.": "Nothing usable was found in the selected sources."
 }

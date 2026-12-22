@@ -56,7 +56,8 @@ class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_tool_alias_still_delivers_original_visual_evidence(self):
         stack, _, grounded, sid, _ = self.fixture()
         visuals = NS(content=[{'type': 'text', 'text': 'Retained original pixels'}],
-                     formula_review={'status': 'source_only'}, manifest=[{'path': 'formula.png'}])
+                     formula_review={'status': 'source_only'}, manifest=[{'path': 'formula.png'}],
+                     unseen=2, unseen_note=lambda: '2 picture(s) were not looked at')
         with stack, patch('integration.native_formula_review.resolve_mastery_source_id',
                            new=native.resolve_mastery_source_id, create=True), \
              patch('integration.native_formula_review.present_mastery_source',
@@ -70,7 +71,9 @@ class SourceAliasTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.metadata['requested_source_id'], 'source_attached')
             self.assertEqual(result.model_message['content'], visuals.content)
             self.assertFalse(result.metadata['workspace_items'][0]['generated'])
-            evidence.assert_awaited_once_with('topic', sid)
+            evidence.assert_awaited_once()
+            self.assertEqual(evidence.await_args.args, ('topic', sid))
+            self.assertIn('2 picture(s) were not looked at', result.content)
 
     async def test_source_preview_reuses_verified_snapshot_without_recopying(self):
         stack, _, grounded, _, _ = self.fixture()

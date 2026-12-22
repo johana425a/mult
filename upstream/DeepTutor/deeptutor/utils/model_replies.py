@@ -1,9 +1,9 @@
-"""Reading what a model wrote for the reading toolbar (ADR 0042).
+"""Reading what a model wrote for the reading toolbar and for books (ADR 0042, 0043).
 
-The four toolbar actions used to accept one exact shape and to throw the whole
-reply away for the first thing that differed. Several of the limits counted
-characters for English, so ordinary Chinese failed: "什么是 Km？" was too short a
-question, "酶" too short a term, "对" too short a choice.
+These callers used to accept one exact shape and to throw the whole reply away
+for the first thing that differed. Several of the limits counted characters for
+English, so ordinary Chinese failed: "什么是 Km？" was too short a question, "酶"
+too short a term, "对" too short a choice.
 
 The rule here is the one ADR 0039 set for the other replies: what a reader can
 understand counts, an unusable part is left out instead of taking the rest with
@@ -26,6 +26,9 @@ _LIST_MARK = re.compile(
     r"^\s*(?:[-*•]\s+|\(?\d{1,2}[.)、）:：]\s*|(?:step|步骤|第)\s*[\d一二三四五]{1,2}\s*步?\s*[.:：、）)]\s*)",
     re.IGNORECASE,
 )
+_NUMBER = re.compile(r"\d{1,6}")
+_OUTER_FENCE = re.compile(r"\A```[\w+#.-]*[ \t]*\r?\n(?P<body>(?:(?!^```).*(?:\n|\Z))*?)```\s*\Z", re.M)
+_ANY_FENCE = re.compile(r"^```(?P<language>[\w+#.-]*)[^\n]*\n(?P<body>.*?)^```", re.M | re.S)
 
 
 async def ask_until_enough(
@@ -90,6 +93,43 @@ def words(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def passage(value: Any, limit: int) -> str:
+    """One text field that may hold several lines, at most *limit* characters."""
+    if isinstance(value, list):
+        value = "\n".join(filter(None, (passage(item, limit) for item in value)))
+    if isinstance(value, dict):
+        value = first_value(value, ("text", "content", "value", "label", "description"))
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    text = str(value).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def whole_number(value: Any, default: int, low: int, high: int) -> int:
+    """The number in *value* ("1500", "3-5", "约 300 字"), kept between two bounds."""
+    if isinstance(value, bool) or value is None:
+        number = default
+    elif isinstance(value, (int, float)):
+        number = round(value) if value == value and abs(value) < 1e9 else default
+    else:
+        found = _NUMBER.search(str(value).replace(",", ""))
+        number = int(found.group()) if found else default
+    return max(low, min(high, number))
+
+
+def unfenced(text: str) -> str:
+    """The body of a reply that is one code block and nothing else."""
+    body = (text or "").strip()
+    match = _OUTER_FENCE.match(body)
+    return match["body"].strip("\n").rstrip() if match else body
+
+
+def fenced_code(text: str) -> tuple[str, str]:
+    """The language and body of the longest code block in *text*."""
+    blocks = [(m["language"], m["body"].strip("\n").rstrip()) for m in _ANY_FENCE.finditer(text or "")]
+    return max(blocks, key=lambda block: len(block[1]), default=("", ""))
+
+
 def without_list_mark(text: str) -> str:
     """"1. Read the first line" without its number: the page numbers the rows."""
     return _LIST_MARK.sub("", text, count=1).strip() or text
@@ -125,11 +165,15 @@ def unique(texts: Iterable[str]) -> list[str]:
 
 __all__ = [
     "ask_until_enough",
+    "fenced_code",
     "first_value",
     "letters",
+    "passage",
     "reply_object",
     "rows_of",
+    "unfenced",
     "unique",
+    "whole_number",
     "without_list_mark",
     "words",
 ]

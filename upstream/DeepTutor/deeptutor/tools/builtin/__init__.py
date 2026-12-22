@@ -996,10 +996,23 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 ),
                 success=False,
             )
+        query = str(kwargs.get("query") or "").strip()
+        try:
+            offset = int(kwargs.get("offset") or 0)
+        except (TypeError, ValueError):
+            offset = 0
+
+        def shown(text: str) -> tuple[str, dict[str, Any]]:
+            if query and not offset:
+                return source_passages(text, query)
+            return source_page(text, offset)
+
         if source_id.startswith('wf-') and kwargs.get('_mastery_path_id'):
             from integration.native_formula_review import mastery_source_evidence, present_mastery_source
             try:
-                grounded, visuals = await mastery_source_evidence(kwargs['_mastery_path_id'], source_id)
+                grounded, visuals = await mastery_source_evidence(
+                    kwargs['_mastery_path_id'], source_id, shown=shown
+                )
             except Exception:
                 return ToolResult(content='The selected source images could not be verified. The original document is retained; do not reconstruct its formulas from memory.',
                                   success=False, metadata={'source_id': source_id, 'visual_status': 'unavailable'})
@@ -1011,23 +1024,18 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 except Exception:
                     preview_note = ('\nOriginal source preview is unavailable. The original file is retained; '
                                     'do not present a raw relative path as a clickable link.')
-            return ToolResult(content=grounded.excerpt + preview_note,
+            content, details = shown(grounded.excerpt)
+            if visuals.unseen:
+                preview_note += '\n' + visuals.unseen_note()
+            return ToolResult(content=content + preview_note,
                 metadata={'source_id': source_id, 'requested_source_id': requested_source_id,
-                          'char_count': len(grounded.excerpt),
+                          **details,
                           'formula_review': visuals.formula_review, 'visual_evidence': visuals.manifest,
                           'workspace_items': workspace_items},
                 sources=[{'type': 'workspace_file', **entry} for entry in visuals.manifest]
                     + [{'type': 'workspace_item', **entry} for entry in workspace_items],
                 model_message={'role': 'user', 'content': visuals.content} if visuals.manifest else None)
-        text = str(full_text)
-        query = str(kwargs.get("query") or "").strip()
-        try:
-            offset = int(kwargs.get("offset") or 0)
-        except (TypeError, ValueError):
-            offset = 0
-        content, details = (
-            source_passages(text, query) if query and not offset else source_page(text, offset)
-        )
+        content, details = shown(str(full_text))
         return ToolResult(content=content, metadata={"source_id": source_id, **details})
 
 

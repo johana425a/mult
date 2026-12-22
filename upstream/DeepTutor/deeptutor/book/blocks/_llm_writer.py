@@ -7,6 +7,7 @@ Avoids subclassing BaseAgent for these tiny calls; instead uses
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from typing import Any
 
@@ -26,6 +27,12 @@ from deeptutor.services.llm.structured_retry import json_payload_is_usable
 from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.utils.json_parser import parse_json_response
+from deeptutor.utils.model_replies import unfenced
+
+# Room for a model that thinks before it writes, also when it was asked not to.
+# How long a text gets is said in the prompt; a limit near that length only
+# leaves such a model without a single visible word.
+_REPLY_TOKEN_FLOOR = 2600
 
 
 async def llm_text(
@@ -77,9 +84,58 @@ async def llm_text(
     return clean_thinking_tags(response, binding, model).strip()
 
 
+async def llm_prose(
+    *,
+    user_prompt: str,
+    system_prompt: str,
+    max_tokens: int,
+    temperature: float,
+    language: str,
+) -> str:
+    """One finished text for the reader.
+
+    An empty reply, or one that stopped at the output limit, is asked for once
+    more with twice the room. The cut-off text is kept only when the second
+    reply is no better: half a sentence is a poor page, an empty one is worse.
+    """
+    budget = max(max_tokens, _REPLY_TOKEN_FLOOR)
+    kept = ""
+    for tokens in (budget, budget * 2):
+        outcome = StreamOutcome()
+        try:
+            text = unfenced(
+                await llm_text(
+                    user_prompt=user_prompt,
+                    system_prompt=system_prompt,
+                    max_tokens=tokens,
+                    temperature=temperature,
+                    language=language,
+                    reasoning_effort="none",
+                    outcome=outcome,
+                )
+            )
+        except Exception:
+            if kept:
+                return kept
+            raise
+        if text and not outcome.truncated:
+            return text
+        kept = max(kept, text, key=len)
+    return kept
+
+
 def _normalize_json_payload(data: Any, expected_key: str | None = None) -> dict[str, Any]:
     """Normalize common LLM JSON shapes into an object for block generators."""
     if isinstance(data, dict):
+        if expected_key and not data.get(expected_key):
+            # {"flashcards": [...]} where {"cards": [...]} was asked for, or the
+            # whole answer one level down: {"data": {"cards": [...]}}.
+            inner = [value for value in data.values() if isinstance(value, dict)]
+            if len(inner) == 1 and inner[0].get(expected_key):
+                return inner[0]
+            lists = [value for value in data.values() if isinstance(value, list) and value]
+            if len(lists) == 1:
+                return {**data, expected_key: lists[0]}
         return data
 
     if isinstance(data, list):
@@ -143,6 +199,7 @@ async def llm_json(
     language: str | None = None,
     expected_key: str | None = None,
     reasoning_effort: str | None = None,
+    read_text: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run a structured JSON LLM call with robust parsing and one safe retry.
 
@@ -156,19 +213,21 @@ async def llm_json(
 
     A caller that supplies an effort of its own (book reader-facing blocks pass
     ``"none"``) keeps that value on the retry, so a round that was deliberately
-    run without thinking cannot silently re-enable it.
+    run without thinking cannot silently re-enable it. The retry has twice the
+    room, because a reply that ended at the limit would end there again.
+
+    ``read_text`` reads a reply that holds no usable JSON at all.
 
     Also strips thinking/reasoning preamble text (common with local models)
     before JSON parsing.
     """
 
-    async def _once(reasoning_effort: str | None) -> dict[str, Any]:
+    async def _once(reasoning_effort: str | None, room: int = 1) -> dict[str, Any]:
         outcome = StreamOutcome()
         raw = await llm_text(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
-            # Floor of 2600: room for thinking + JSON, but let callers raise it.
-            max_tokens=max(max_tokens, 2600),
+            max_tokens=max(max_tokens, _REPLY_TOKEN_FLOOR) * room,
             temperature=temperature,
             language=language,
             reasoning_effort=reasoning_effort,
@@ -181,23 +240,25 @@ async def llm_json(
         # what remains via its json-repair fallback.
         cleaned = _strip_thinking_preamble(raw)
         parsed = parse_json_response(cleaned, fallback={})
-        if parsed:
-            return _normalize_json_payload(parsed, expected_key=expected_key)
         # Second pass: if stripping failed, feed the raw response to
         # parse_json_response — json-repair may extract JSON from mixed text.
-        recovered = parse_json_response(raw, fallback={})
-        return _normalize_json_payload(recovered, expected_key=expected_key)
+        payload = _normalize_json_payload(
+            parsed or parse_json_response(raw, fallback={}), expected_key=expected_key
+        )
+        if read_text is not None and not json_payload_is_usable(payload, expected_key):
+            return read_text(raw) or payload
+        return payload
 
     data = await _once(reasoning_effort)
     if json_payload_is_usable(data, expected_key):
         return data
 
     retry_effort = RETRY_REASONING_EFFORT if reasoning_effort is None else reasoning_effort
-    retry_data = await _once(retry_effort)
+    retry_data = await _once(retry_effort, room=2)
     if json_payload_is_usable(retry_data, expected_key):
         retry_data.setdefault("_metadata", {})["reasoning_retry"] = retry_effort
         return retry_data
     return data or retry_data
 
 
-__all__ = ["llm_json", "llm_text"]
+__all__ = ["llm_json", "llm_prose", "llm_text"]

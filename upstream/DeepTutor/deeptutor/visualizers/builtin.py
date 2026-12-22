@@ -6,8 +6,12 @@ import json
 from typing import Any
 
 from deeptutor.tools.vision.ggb_validator import validate_ggbscript
+from deeptutor.utils.json_parser import parse_json_response
 
 from .protocol import VisualizerManifest, VisualizerPlugin
+
+# DeepSteam: a page written in Chinese names its button in Chinese.
+_RESET_WORDS = ("reset", "restart", "重置", "复位", "重新开始", "重来", "清空", "还原", "恢复默认")
 
 _GENERAL = """
 Generate the visualization itself, not an essay about it. Keep labels concise,
@@ -17,11 +21,30 @@ Markdown fences around the payload passed to submit_visualization.
 """.strip()
 
 
-def _text_validator(render_type: str):
-    def validate(raw: str) -> tuple[bool, Any, str]:
+def _drawable(render_type: str):
+    """Whether the canvas can show the payload, after what can be put right was.
+
+    DeepSteam (ADR 0045): the validators below ask for more than that, for a
+    label on every control and the like. What they ask for is worth one more
+    round, never the whole drawing.
+    """
+
+    def check(raw: str) -> tuple[bool, Any, str]:
+        from deeptutor.agents.visualize.settling import settled
         from deeptutor.agents.visualize.utils import validate_visualization
 
-        ok, error = validate_visualization(raw, render_type)
+        code = settled(raw, render_type)
+        ok, error = validate_visualization(code, render_type)
+        if not ok:
+            return False, None, error
+        return True, json.loads(code) if render_type == "chartjs" else code, ""
+
+    return check
+
+
+def _text_validator(render_type: str):
+    def validate(raw: str) -> tuple[bool, Any, str]:
+        ok, raw, error = _drawable(render_type)(raw)
         if not ok:
             return False, None, error
         if render_type == "svg":
@@ -48,7 +71,7 @@ def _text_validator(render_type: str):
             has_control = any(token in lowered for token in ("<button", "<input", "<select"))
             if not has_control:
                 return False, None, "Interactive HTML must include a learner control"
-            if "reset" not in lowered:
+            if not any(word in lowered for word in _RESET_WORDS):
                 return False, None, "Interactive HTML must include a reset control"
             if "aria-label" not in lowered and "<label" not in lowered:
                 return False, None, "Interactive controls need labels or aria-labels"
@@ -57,59 +80,13 @@ def _text_validator(render_type: str):
     return validate
 
 
-def _json_visualization_validator(render_type: str):
-    def validate(raw: str) -> tuple[bool, Any, str]:
-        from deeptutor.agents.visualize.utils import validate_visualization
-
-        ok, error = validate_visualization(raw, render_type)
-        if not ok:
-            return False, None, error
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:  # defensive; validator is strict JSON
-            return False, None, str(exc)
-        if render_type == "chartjs":
-            supported = {
-                "bar",
-                "bubble",
-                "doughnut",
-                "line",
-                "pie",
-                "polarArea",
-                "radar",
-                "scatter",
-            }
-            chart_type = data.get("type") if isinstance(data, dict) else None
-            if chart_type not in supported:
-                return False, None, f"unsupported Chart.js type: {chart_type}"
-            chart_data = data.get("data")
-            if not isinstance(chart_data, dict):
-                return False, None, "Chart.js data must be an object"
-            datasets = chart_data.get("datasets")
-            if not isinstance(datasets, list) or not datasets:
-                return False, None, "Chart.js data.datasets must be a non-empty array"
-            for index, dataset in enumerate(datasets):
-                if not isinstance(dataset, dict):
-                    return False, None, f"Chart.js dataset {index} must be an object"
-                if not str(dataset.get("label") or "").strip():
-                    return False, None, f"Chart.js dataset {index} needs a label"
-                if not isinstance(dataset.get("data"), list) or not dataset["data"]:
-                    return False, None, f"Chart.js dataset {index} needs non-empty data"
-            if "options" in data and not isinstance(data["options"], dict):
-                return False, None, "Chart.js options must be an object"
-        return True, data, ""
-
-    return validate
-
-
 def _geogebra_validator(raw: str) -> tuple[bool, Any, str]:
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return False, None, f"GeoGebra payload must be strict JSON: {exc}"
+    data = parse_json_response(raw, fallback=None)
     if not isinstance(data, dict):
         return False, None, "GeoGebra payload must be a JSON object"
     commands = data.get("commands")
+    if isinstance(commands, str):
+        commands = commands.splitlines()
     if not isinstance(commands, list):
         return False, None, "GeoGebra payload.commands must be an array"
     clean_commands = [str(item).strip() for item in commands if str(item).strip()]
@@ -179,6 +156,7 @@ no labels, boxes or arrows may overlap or leave the viewBox.
             ),
             origin="core",
             validator=_text_validator("svg"),
+            drawable=_drawable("svg"),
         ),
         VisualizerPlugin(
             manifest=VisualizerManifest(
@@ -249,7 +227,7 @@ commas. Choose a chart type that matches the comparison and label every series.
 """,
             ),
             origin="core",
-            validator=_json_visualization_validator("chartjs"),
+            validator=_drawable("chartjs"),
         ),
         VisualizerPlugin(
             manifest=VisualizerManifest(
@@ -275,6 +253,7 @@ labels for interactive elements.
             ),
             origin="core",
             validator=_text_validator("html"),
+            drawable=_drawable("html"),
         ),
         VisualizerPlugin(
             manifest=VisualizerManifest(

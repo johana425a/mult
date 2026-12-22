@@ -52,8 +52,10 @@ async def _read_document(kwargs: dict[str, Any], *, image=False) -> ToolResult:
         # A read returns progress after a bounded wait instead of blocking the
         # turn while local MinerU parses; reading again resumes the same job.
         waiting = {'wait_seconds': _wait_seconds(kwargs.get('wait_seconds'))} if operation == 'read' else {}
+        from integration.workspace_documents import without_page_budget
+        request = {name: kwargs[name] for name in fields if kwargs.get(name) is not None}
         result = await document_request(binding.workspace_id, operation, path=path, **waiting,
-            **{name: kwargs[name] for name in fields if kwargs.get(name) is not None})
+            **without_page_budget(path, request))
     except WorkspaceError as exc:
         return _failure(exc)
     asset = result.get('asset') if image else None
@@ -75,10 +77,10 @@ async def _read_document(kwargs: dict[str, Any], *, image=False) -> ToolResult:
         message['content'], safe['formula_review'] = await review_native_visuals(message['content'], manifest)
     sha = (result.get('document') or {}).get('sha256') or result.get('document_sha256')
     sources = []
-    for unit in result.get('units') or ([{'locator': asset.get('locator', {})}] if asset else []):
+    from integration.workspace_documents import joined_units, model_view
+    for unit in joined_units(result.get('units') or []) or ([{'locator': asset.get('locator', {})}] if asset else []):
         sources.append({'type': 'workspace_file', 'workspace_id': binding.workspace_id, 'path': path,
             'document_sha256': sha, 'locator': unit.get('locator', {}), 'title': path})
-    from integration.workspace_documents import model_view
     content = json.dumps(model_view(safe), ensure_ascii=False) if result.get('ok') else str(result.get('error', {}).get('message') or 'The material is still being read. Continue shortly.')
     return ToolResult(content=content, success=bool(result.get('ok')),
         sources=sources, metadata={'workspace_document': safe}, model_message=message)
@@ -108,7 +110,7 @@ class WorkspaceDocumentReadTool(BaseTool):
                 ToolParameter(name='cursor', type='string', description='Exact navigation.next_cursor from the prior read. Omit it to start at the beginning.', required=False),
                 ToolParameter(name='start_unit', type='integer', description='One-based physical PDF page/PPT slide/text line; navigation.next_start_unit continues when no cursor is at hand.', required=False),
                 ToolParameter(name='max_chars', type='integer', description='Text budget, 256 to 100000; default 12000.', required=False),
-                ToolParameter(name='max_units', type='integer', description='Page/slide budget, 1 to 40; default 10.', required=False),
+                ToolParameter(name='max_units', type='integer', description='Page/slide budget, 1 to 40; default 10. Leave it out for text, Markdown, Word and Excel: they have no pages and are bounded by max_chars.', required=False),
                 ToolParameter(name='ocr', type='string', description='Reading mode owned by the application settings, not by this argument: image-only pages are transcribed locally by the bundled OCR engine, and every original page image stays available for checking. Leave unset.', required=False),
                 ToolParameter(name='engine', type='string', description='auto (default) and builtin directly extract text layers and expose image assets. mineru requires local MinerU enabled in Settings and an explicit local parsing request; never use it by default.', required=False),
                 ToolParameter(name='tier', type='string', description='MinerU tier, all local: adaptive (default; fast small models, local VLM only for pages with tables or display formulas), standard (local VLM on every page; slow for scans), advanced (local VLM with image analysis; slowest, for figures whose meaning matters) or basic (small models only). None guarantees formula accuracy.', required=False),

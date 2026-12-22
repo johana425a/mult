@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.utils.model_replies import first_value, words
+
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json
 from ._prompts import get_book_prompt, load_book_prompts
@@ -35,7 +37,7 @@ class DeepDiveGenerator(BlockGenerator):
             chapter_summary=chapter_summary or none_label,
         )
         data = await llm_json(
-            user_prompt=user_prompt,
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=500,
             temperature=0.4,
@@ -48,14 +50,17 @@ class DeepDiveGenerator(BlockGenerator):
         if isinstance(suggestions_raw, list):
             for item in suggestions_raw[:5]:
                 if not isinstance(item, dict):
-                    continue
-                topic = str(item.get("topic") or "").strip()
+                    item = {"topic": item}
+                topic = words(first_value(item, ("topic", "title", "name", "主题", "标题")), 160)
                 if not topic:
                     continue
                 suggestions.append(
                     {
-                        "topic": topic[:160],
-                        "rationale": str(item.get("rationale") or "").strip()[:300],
+                        "topic": topic,
+                        "rationale": words(
+                            first_value(item, ("rationale", "reason", "why", "description", "理由")),
+                            300,
+                        ),
                     }
                 )
         if not suggestions:

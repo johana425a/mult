@@ -9,7 +9,7 @@ import defusedxml.ElementTree as ET
 
 from deeptutor.agents._shared.json_output import extract_json_object
 
-_MERMAID_KEYWORDS = (
+MERMAID_KEYWORDS = (
     "graph",
     "flowchart",
     "sequenceDiagram",
@@ -29,6 +29,19 @@ _MERMAID_KEYWORDS = (
     "xychart-beta",
     "block-beta",
     "C4Context",
+    # DeepSteam: the names these diagrams have in the Mermaid the page carries.
+    "sankey",
+    "xychart",
+    "block",
+    "packet",
+    "kanban",
+    "architecture",
+    "radar",
+    "treemap",
+    "C4Container",
+    "C4Component",
+    "C4Dynamic",
+    "C4Deployment",
 )
 
 
@@ -102,6 +115,41 @@ def build_fallback_html(*, title: str, summary: str = "", note: str = "") -> str
 </html>"""
 
 
+def _ends_inside_a_script(html: str) -> bool:
+    """Whether the reply stopped before the page's code did."""
+    rest = html.lower()
+    while match := re.search(r"<script\b", rest):
+        end = rest.find("</script", match.end())
+        if end < 0:
+            return True
+        rest = rest[end + 8 :]
+    return False
+
+
+CHART_TYPES = frozenset(
+    {"bar", "bubble", "doughnut", "line", "pie", "polarArea", "radar", "scatter"}
+)
+
+
+def _check_chart(config: dict) -> tuple[bool, str]:
+    """What Chart.js needs to draw anything at all."""
+    if config["type"] not in CHART_TYPES:
+        return False, f"unsupported Chart.js type: {config['type']}"
+    if not isinstance(config["data"], dict):
+        return False, "Chart.js data must be an object"
+    datasets = config["data"].get("datasets")
+    if not isinstance(datasets, list) or not datasets:
+        return False, "Chart.js data.datasets must be a non-empty array"
+    for index, dataset in enumerate(datasets):
+        if not isinstance(dataset, dict):
+            return False, f"Chart.js dataset {index} must be an object"
+        if not isinstance(dataset.get("data"), list) or not dataset["data"]:
+            return False, f"Chart.js dataset {index} needs non-empty data"
+    if "options" in config and not isinstance(config["options"], dict):
+        return False, "Chart.js options must be an object"
+    return True, ""
+
+
 def _strip_outer_fence(text: str) -> str:
     """Drop a single wrapping triple-backtick fence, if present."""
     stripped = (text or "").strip()
@@ -156,13 +204,13 @@ def validate_visualization(code: str, render_type: str) -> tuple[bool, str]:
         missing = [field for field in ("type", "data") if field not in config]
         if missing:
             return False, f"Chart.js config is missing required field(s): {', '.join(missing)}."
-        return True, ""
+        return _check_chart(config)
 
     if render_type == "mermaid":
         first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         # `---` front-matter and `%%{init}` directives are valid lead-ins.
         if (
-            first_line.startswith(_MERMAID_KEYWORDS)
+            first_line.startswith(MERMAID_KEYWORDS)
             or first_line.startswith("%%")
             or first_line.startswith("---")
         ):
@@ -194,6 +242,11 @@ def validate_visualization(code: str, render_type: str) -> tuple[bool, str]:
 
     if render_type == "html":
         if is_valid_html_document(text):
+            if _ends_inside_a_script(text):
+                return False, (
+                    "The page is cut off inside a <script>, so nothing on it would work. "
+                    "Return a complete but shorter page."
+                )
             return True, ""
         return False, "Output does not look like a renderable HTML document."
 
@@ -202,6 +255,8 @@ def validate_visualization(code: str, render_type: str) -> tuple[bool, str]:
 
 
 __all__ = [
+    "CHART_TYPES",
+    "MERMAID_KEYWORDS",
     "build_fallback_html",
     "extract_code_block",
     "extract_json_object",

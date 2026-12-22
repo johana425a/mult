@@ -16,8 +16,9 @@ Pipeline (default ``max_rounds=2``):
    and returns ``{issues, verdict}``.
 3. **Revise** — third LLM call that incorporates the critique.
 
-If any LLM call fails, the synthesiser returns the last valid draft (or a
-minimal fallback) so the pipeline never blocks.
+If the critique or the revision fails, the draft stands. If the draft itself
+fails, the error is raised: DeepSteam does not hand the learner a book of one
+made-up "Overview" chapter as if it were the outline they asked for (ADR 0043).
 
 After the LLM rounds, deterministic post-processing applies:
 
@@ -32,12 +33,22 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 import logging
+import re
 from typing import Any
 
 from deeptutor.agents.base_agent import BaseAgent
-from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
+from deeptutor.reading.search import terms_of
 from deeptutor.services.llm.types import StreamOutcome
+from deeptutor.utils.model_replies import (
+    ask_until_enough,
+    first_value,
+    reply_object,
+    rows_of,
+    words,
+)
 
+from ..errors import OutlineUnavailable
+from ..evidence import balanced_slice, excerpt_of
 from ..models import (
     BookProposal,
     Chapter,
@@ -51,6 +62,48 @@ from ..models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The longest draft the critique and the revision get to see. They always see
+# all of it: a revision of half an outline is an outline without its last half.
+_WHOLE_DRAFT_CHARS = 24_000
+
+_CHAPTER_NUMBER = re.compile(
+    r"^\s*(?:第\s*[\d一二三四五六七八九十]{1,3}\s*[章节讲课]|chapter\s+\d{1,2}|\d{1,2}\s*[.、)）:：])\s*[:：.、\-–—]?\s*",
+    re.IGNORECASE,
+)
+
+
+def _chapter_title(value: Any) -> str:
+    """A title without its own number: the page numbers the chapters."""
+    title = words(value, 160)
+    return _CHAPTER_NUMBER.sub("", title, count=1).strip(" *#") or title
+
+
+def read_outline(raw: str) -> dict[str, Any]:
+    """The chapters and the concept graph of a reply, in any usable form."""
+    data = reply_object(raw)
+    names = ("chapters", "outline", "spine", "sections", "toc", "章节", "目录")
+    for inner in list(data.values()):
+        if isinstance(inner, dict) and not rows_of(data, "chapters"):
+            # {"spine": {"chapters": [...]}, "concept_graph": {...}}
+            if isinstance(inner.get("chapters"), list):
+                data = {**data, **inner}
+    rows = [row for row in rows_of(data, *names) if isinstance(row, (dict, str))]
+    if len(rows) == 1 and isinstance(rows[0], str):
+        # One sentence is an apology, not an outline.
+        rows = []
+    chapters = [row if isinstance(row, dict) else {"title": row} for row in rows]
+    if not chapters:
+        numbered = [line.strip(" *#\t") for line in raw.splitlines()]
+        titles = [line for line in numbered if _CHAPTER_NUMBER.match(line) and len(line) <= 120]
+        chapters = [{"title": line} for line in titles] if len(titles) >= 2 else []
+    return {**data, "chapters": [row for row in chapters if _title_of(row)]}
+
+
+def _title_of(row: dict[str, Any]) -> str:
+    return _chapter_title(
+        first_value(row, ("title", "name", "chapter_title", "heading", "chapter", "标题", "章节"))
+    )
 
 
 def _clip(text: str, limit: int) -> str:
@@ -140,6 +193,8 @@ class SpineSynthesizer(BaseAgent):
             candidate_concepts_text=candidate_concepts_text,
             chunks_block=chunks_block,
         )
+        if not draft.get("chapters"):
+            raise OutlineUnavailable("The model wrote no outline that could be read.")
         if on_round:
             await _maybe_await(on_round("draft", draft))
 
@@ -147,6 +202,8 @@ class SpineSynthesizer(BaseAgent):
 
         # ── Round 2+: Critique → Revise ───────────────────────────────
         for round_idx in range(1, self.max_rounds):
+            if len(_safe_json(current)) > _WHOLE_DRAFT_CHARS:
+                break
             critique = await self._critique(
                 proposal_block=proposal_block,
                 exploration_summary=exploration_summary,
@@ -165,7 +222,11 @@ class SpineSynthesizer(BaseAgent):
                 draft=current,
                 critique=critique,
             )
-            if revised:
+            # A revision may merge chapters. One that comes back with less than
+            # half of them lost its text on the way, and the draft is better.
+            if len(revised.get("chapters") or []) * 2 >= len(current["chapters"]):
+                if not isinstance(revised.get("concept_graph"), dict):
+                    revised["concept_graph"] = current.get("concept_graph")
                 current = revised
                 if on_round:
                     await _maybe_await(on_round(f"revise_{round_idx}", current))
@@ -198,11 +259,12 @@ class SpineSynthesizer(BaseAgent):
             candidate_concepts=candidate_concepts_text,
             chunks_block=chunks_block,
         )
-        return await self._call_json(
+        return await self._ask(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             stage="spine_draft",
-            expected_key="chapters",
+            read=read_outline,
+            size=lambda outline: len(outline["chapters"]),
         )
 
     async def _critique(
@@ -219,16 +281,19 @@ class SpineSynthesizer(BaseAgent):
         user_prompt = user_template.format(
             proposal_block=proposal_block,
             exploration_summary=exploration_summary,
-            draft_block=_clip(_safe_json(draft), 4500),
+            draft_block=_safe_json(draft),
         )
-        result = await self._call_json(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            stage="spine_critique",
-        )
-        if not isinstance(result, dict):
-            result = {"issues": [], "verdict": "ok"}
-        return result
+        try:
+            return await self._ask(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                stage="spine_critique",
+                read=reply_object,
+                size=len,
+            )
+        except Exception as exc:
+            logger.warning(f"SpineSynthesizer critique failed, the draft stands: {exc}")
+            return {"issues": [], "verdict": "ok"}
 
     async def _revise(
         self,
@@ -244,22 +309,28 @@ class SpineSynthesizer(BaseAgent):
         user_prompt = user_template.format(
             proposal_block=proposal_block,
             critique_block=_clip(_safe_json(critique), 2400),
-            draft_block=_clip(_safe_json(draft), 4500),
+            draft_block=_safe_json(draft),
         )
-        return await self._call_json(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            stage="spine_revise",
-            expected_key="chapters",
-        )
+        try:
+            return await self._ask(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                stage="spine_revise",
+                read=read_outline,
+                size=lambda outline: len(outline["chapters"]),
+            )
+        except Exception as exc:
+            logger.warning(f"SpineSynthesizer revision failed, the draft stands: {exc}")
+            return {}
 
-    async def _call_json(
+    async def _ask(
         self,
         *,
         system_prompt: str,
         user_prompt: str,
         stage: str,
-        expected_key: str | None = None,
+        read: Callable[[str], dict[str, Any]],
+        size: Callable[[dict[str, Any]], int],
     ) -> dict[str, Any]:
         from ..blocks._language import language_directive
 
@@ -284,19 +355,10 @@ class SpineSynthesizer(BaseAgent):
                 return ""
             return "".join(chunks)
 
-        try:
-            # A reasoning model can spend the whole budget thinking and return
-            # nothing to parse; the retry asks the same question with thinking
-            # turned down rather than letting the spine silently degrade to a
-            # single "Overview" chapter (#1316).
-            return await json_with_reasoning_retry(
-                _run,
-                expected_key=expected_key,
-                logger_instance=self.logger,
-            )
-        except Exception as exc:
-            logger.warning(f"SpineSynthesizer LLM call ({stage}) failed: {exc}")
-            return {}
+        # A reasoning model can spend the whole budget thinking and return
+        # nothing to parse; the second request asks the same question with
+        # thinking turned down (#1316).
+        return await ask_until_enough(_run, read, size=size)
 
     # ------------------------------------------------------------------ #
     # Materialise: payload → Spine + ConceptGraph (with validation)
@@ -315,18 +377,7 @@ class SpineSynthesizer(BaseAgent):
         chapters = self._coerce_chapters(chapters_raw, raw_graph)
 
         if not chapters:
-            chapters = [
-                Chapter(
-                    title=f"{proposal.title} – Overview",
-                    learning_objectives=[
-                        "Understand the scope of this book",
-                        "Identify the key topics it will cover",
-                    ],
-                    content_type=ContentType.THEORY,
-                    summary=proposal.description or "Overview chapter.",
-                    order=0,
-                )
-            ]
+            raise OutlineUnavailable("The model wrote no outline that could be read.")
 
         # ── Validation passes (uses the raw LLM concept graph) ────────
         raw_graph = _remove_cycles(raw_graph)
@@ -428,15 +479,16 @@ class SpineSynthesizer(BaseAgent):
         for item in raw:
             if not isinstance(item, dict):
                 continue
-            title = _clip(str(item.get("title") or ""), 160)
+            title = _title_of(item)
             if not title or title.lower() in seen_titles:
                 continue
             seen_titles.add(title.lower())
 
-            objectives_raw = item.get("learning_objectives") or []
-            if not isinstance(objectives_raw, list):
-                objectives_raw = []
-            objectives = [_clip(str(o), 200) for o in objectives_raw if str(o or "").strip()][:6]
+            objectives_raw = rows_of(
+                {"rows": first_value(item, ("learning_objectives", "objectives", "goals", "学习目标"))},
+                "rows",
+            )
+            objectives = [text for text in (words(o, 200) for o in objectives_raw) if text][:6]
 
             anchors_raw = item.get("source_anchors") or []
             anchors: list[SourceAnchor] = []
@@ -466,7 +518,7 @@ class SpineSynthesizer(BaseAgent):
 
             prereq_raw = item.get("prerequisites") or []
             prerequisites = (
-                [_clip(str(p), 160) for p in prereq_raw if str(p or "").strip()][:4]
+                [title for title in map(_chapter_title, prereq_raw) if title][:4]
                 if isinstance(prereq_raw, list)
                 else []
             )
@@ -485,7 +537,7 @@ class SpineSynthesizer(BaseAgent):
                 content_type=content_type,
                 source_anchors=anchors,
                 prerequisites=prerequisites,
-                summary=_clip(str(item.get("summary") or ""), 400),
+                summary=words(first_value(item, ("summary", "description", "摘要")), 400),
             )
             # Stash covered concept ids on the chapter (extra="allow" enabled).
             chapter.__pydantic_extra__ = chapter.__pydantic_extra__ or {}
@@ -512,12 +564,10 @@ class SpineSynthesizer(BaseAgent):
     def _render_chunks(exploration: ExplorationReport | None) -> str:
         if not exploration or not exploration.chunks:
             return "(no exploration evidence)"
-        slice_chunks = sorted(exploration.chunks, key=lambda c: -c.score)[:18]
-        lines = []
-        for ch in slice_chunks:
-            tag = ch.kb_name or ch.source
-            lines.append(f"- [{tag}] {_clip(ch.text, 280)}")
-        return "\n".join(lines)
+        return "\n".join(
+            f"- [{chunk.kb_name or chunk.source}] {excerpt_of(chunk, limit=280)}"
+            for chunk in balanced_slice(exploration.chunks, limit=18)
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -746,7 +796,7 @@ def _ensure_full_coverage(chapters: list[Chapter], graph: ConceptGraph) -> Conce
             covered.add(nid)
 
     def _tokenize(text: str) -> set[str]:
-        return {t for t in (text or "").lower().replace("_", " ").split() if len(t) > 1}
+        return set(terms_of((text or "").replace("_", " ")))
 
     chapter_tokens = [
         _tokenize(f"{ch.title} {ch.summary} {' '.join(ch.learning_objectives)}") for ch in chapters

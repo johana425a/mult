@@ -13,7 +13,7 @@ from deeptutor.reading.extensions import (
     ReadingExtensionManifest,
     ReadingExtensionResult,
 )
-from deeptutor.reading.model_replies import (
+from deeptutor.utils.model_replies import (
     ask_until_enough,
     first_value,
     reply_object,

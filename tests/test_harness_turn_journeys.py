@@ -398,6 +398,18 @@ class PlainAnswerJourneys(JourneyCase):
         self.assertEqual(self.stream.of('content')[0][2]['call_kind'], 'llm_final_response')
         self.assertTrue(outcome.completed)
 
+    async def test_a_capability_that_took_the_answer_gets_no_empty_answer_note(self):
+        # A drawing written into the answer goes to the canvas (ADR 0045).
+        pipeline = Pipeline(override=lambda _context, _final: '')
+        pipeline._capability_buffers_visible_output = lambda _context: True
+
+        async def round_one(kw):
+            await say(kw, 's1', '```mermaid\ngraph TD\n A-->B\n```')
+            return task('t1', '```mermaid\ngraph TD\n A-->B\n```')
+
+        outcome = await self.run_turn(Host(round_one), pipeline)
+        self.assertEqual((self.stream.shown(), outcome.final_text, outcome.completed), ('', '', True))
+
     async def test_multi_message_task_strips_each_echo(self):
         async def round_one(kw):
             await say(kw, 's1', 'First I check the notes.')

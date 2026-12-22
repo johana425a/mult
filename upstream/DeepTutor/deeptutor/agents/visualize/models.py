@@ -7,6 +7,8 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
+from deeptutor.utils.model_replies import passage, unique, words
+
 logger = logging.getLogger(__name__)
 
 RenderType = Literal[
@@ -30,6 +32,28 @@ VisualGenre = Literal[
     "mockup",
     "art",
 ]
+
+
+#: DeepSteam: other names models use for the same renderers (ADR 0045).
+_RENDER_NAMES = {
+    "chart": "chartjs",
+    "chartjs": "chartjs",
+    "plot": "chartjs",
+    "flowchart": "mermaid",
+    "sequencediagram": "mermaid",
+    "mindmap": "mindmap",
+    "webpage": "html",
+    "interactive": "html",
+    "interactivehtml": "html",
+    "manim": "manim_video",
+}
+
+
+def _render_type(value: Any) -> str | None:
+    name = str(value or "").strip().lower()
+    if name in get_args(RenderType):
+        return name
+    return _RENDER_NAMES.get("".join(filter(str.isalnum, name)))
 
 
 class VisualizationAnalysis(BaseModel):
@@ -93,15 +117,34 @@ class VisualizationAnalysis(BaseModel):
         """
         if not isinstance(data, dict):
             return data
-        genre = data.get("visual_genre")
-        if genre is not None and genre not in get_args(VisualGenre):
+        genre = str(data.get("visual_genre") or "").strip().lower()
+        if genre not in get_args(VisualGenre):
             logger.warning("Discarding unknown visual_genre %r", genre)
-            data = {**data, "visual_genre": ""}
-        render_type = data.get("render_type")
-        if render_type is not None and render_type not in get_args(RenderType):
-            logger.warning("Falling back to svg for unknown render_type %r", render_type)
-            data = {**data, "render_type": "svg"}
-        return data
+            genre = ""
+        render_type = _render_type(data.get("render_type"))
+        if render_type is None:
+            logger.warning(
+                "Falling back to svg for unknown render_type %r", data.get("render_type")
+            )
+            render_type = "svg"
+        # DeepSteam: the brief only guides the drawing. A field that is null, a
+        # list or an object used to end the whole drawing with a type error.
+        elements = data.get("visual_elements")
+        if isinstance(elements, dict):
+            elements = list(elements.values())
+        elif not isinstance(elements, list):
+            elements = passage(elements, 2000).splitlines()
+        texts = {
+            name: passage(data.get(name), 4000)
+            for name in ("description", "data_description", "chart_type", "rationale")
+        }
+        return {
+            **data,
+            **texts,
+            "render_type": render_type,
+            "visual_genre": genre,
+            "visual_elements": unique(words(item, 400) for item in elements),
+        }
 
 
 class ReviewResult(BaseModel):

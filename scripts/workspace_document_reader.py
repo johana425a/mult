@@ -87,6 +87,10 @@ _OCR_WATERMARK_CHARS = frozenset("严禁网上传播盗版版权所有未经许�
 TEXT_FORMATS = {".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log"}
 OFFICE_FORMATS = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
 IMAGE_FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+# These have no pages. Their units are lines, paragraphs and table rows, so a
+# budget of ten pages used to end a read after ten lines.
+FLOWING_FORMATS = TEXT_FORMATS | {".docx", ".xlsx"}
+MAX_FLOWING_UNITS = 1000
 SUPPORTED_FORMATS = TEXT_FORMATS | set(OFFICE_FORMATS) | IMAGE_FORMATS | {".pdf"}
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -1359,7 +1363,10 @@ def handle_request(request: Any) -> dict[str, Any]:
             asset = document.asset(asset_id, bounded_int(request.get("max_dimension"), 1600, 128, 2048))
             return {**common, "status": "ready", "asset": asset, "warnings": document.warnings}
         max_chars = bounded_int(request.get("max_chars"), 12000, 256, 100000)
-        max_units = bounded_int(request.get("max_units"), 10, 1, 40)
+        page_budget = max_units = bounded_int(request.get("max_units"), 10, 1, 40)
+        if suffix in FLOWING_FORMATS and (request.get("max_units") is None or max_units == 40):
+            # max_chars bounds the text; the page budget still bounds pictures.
+            max_units = MAX_FLOWING_UNITS
         index, offset = cursor_decode(request.get("cursor"), digest)
         if request.get("start_unit") is not None:
             if request.get("cursor") is not None:
@@ -1369,8 +1376,8 @@ def handle_request(request: Any) -> dict[str, Any]:
             fail("POSITION_OUT_OF_RANGE", f"The requested position is after the last unit. This document has {document.count} units; use start_unit between 1 and {max(1, document.count)}.")
         begins_document = index == 0 and offset == 0
         rows: list[dict[str, Any]] = []
-        remaining = max_chars
-        while index < document.count and len(rows) < max_units and remaining > 0:
+        remaining, pictured = max_chars, 0
+        while index < document.count and len(rows) < max_units and pictured < page_budget and remaining > 0:
             if rows:
                 remaining -= 2  # Joining units must also respect max_chars.
                 if remaining <= 0:
@@ -1404,6 +1411,7 @@ def handle_request(request: Any) -> dict[str, Any]:
                 row.pop("equations", None)
                 row["coverage"] = {**row.get("coverage", {}), "structured_content": "fragmented", "formulas_extracted": 0, "table_structure": "fragmented"}
             rows.append(row)
+            pictured += bool(row["assets"])
             remaining -= end - offset
             if end < len(text):
                 offset = end

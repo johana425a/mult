@@ -1904,7 +1904,7 @@ async def run_pipeline(pipeline, context, stream):
             final = (_planning_lead_in if entry.get('mastery_quiz_posted') else _planning_continue)(
                 getattr(context, 'language', 'en'))
         read_incomplete = _needs_visible_finish(entry) or entry.get('followup_failed') == 'continuation'
-        if ((read_incomplete or not (final.strip() or visible)) and 'terminal_override' not in entry
+        if ((read_incomplete or not (final.strip() or visible)) and override is None
                 and not entry.get('compaction_seen') and not card_posted):
             note = (_incomplete_finish_note if read_incomplete else _empty_final_note)(
                 getattr(context, 'language', 'en'))

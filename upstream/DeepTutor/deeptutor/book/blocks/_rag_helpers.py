@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import logging
 
+from ..evidence import excerpt_of, source_text
 from ..models import SourceAnchor
 
 logger = logging.getLogger(__name__)
@@ -69,18 +70,16 @@ async def optional_rag_lookup(*, query: str, ctx) -> RagLookup:
         local_chunks = []
 
     if local_chunks:
-        text = "\n\n".join(
-            f"- {(c.text or '').strip()}" for c in local_chunks if (c.text or "").strip()
-        )
+        local_chunks = [chunk for chunk in local_chunks if source_text(chunk)]
+        text = "\n\n".join(f"- {excerpt_of(c, limit=1200, query=query)}" for c in local_chunks)
         anchors = [
             SourceAnchor(
                 kind=c.source or "kb",
                 kb_name=str(c.kb_name or ctx.primary_kb or "")[:120],
                 ref=str(c.ref or c.chunk_id or "")[:200],
-                snippet=str(c.text or "")[:300],
+                snippet=excerpt_of(c, limit=300, query=query),
             )
             for c in local_chunks
-            if (c.text or "").strip()
         ]
         if text or anchors:
             return RagLookup(text=text, anchors=anchors, used=True)

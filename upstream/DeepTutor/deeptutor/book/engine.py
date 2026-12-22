@@ -56,7 +56,7 @@ from .agents.ideation_agent import IdeationAgent
 from .agents.page_planner import runnable_block
 from .agents.source_explorer import SourceExplorer
 from .agents.spine_synthesizer import SpineSynthesizer
-from .compiler import BookCompiler, CompilerOptions, systemic_failure_reason
+from .compiler import BookCompiler, CompilerOptions, keep_version, systemic_failure_reason
 from .errors import BookPausedError
 from .event_hub import close_book_bus, get_book_bus
 from .inputs import IdeationContext, build_book_inputs
@@ -221,6 +221,30 @@ def _source_quality_summary(
         "chunk_count": chunk_count,
         "warnings": warnings,
     }
+
+
+def _source_limits(
+    inputs: BookInputs | None, exploration: ExplorationReport | None, copy: dict[str, Any]
+) -> list[str]:
+    """What the reader has to know about the materials behind the book."""
+    partly, unread = [], []
+    for source in inputs.source_refs if inputs else []:
+        if source.get("kind") != "workspace_file":
+            continue
+        name = f"**{source.get('label') or source.get('source_id')}**"
+        metadata = source.get("metadata") or {}
+        if not source.get("available"):
+            unread.append(name)
+        elif metadata.get("partial") and not metadata.get("locator"):
+            partly.append(name)
+    lines = [
+        copy[key].format(names=", ".join(names))
+        for key, names in (("sources_partly", partly), ("sources_unread", unread))
+        if names
+    ]
+    if exploration and exploration.unseen_pictures:
+        lines.append(copy["sources_pictures"].format(count=exploration.unseen_pictures))
+    return lines
 
 
 def _generation_error_category(message: str) -> str:
@@ -560,8 +584,13 @@ class BookEngine:
             preserved_metadata = {
                 key: value
                 for key, value in (block.metadata or {}).items()
-                if key in {"transition_in", "deep_dive_page_id"}
+                if key
+                in {"transition_in", "deep_dive_page_id", "deep_dive_pages", "added_by_reader"}
             }
+            keep_version(block)
+            kept = (block.metadata or {}).get("kept_version")
+            if kept:
+                preserved_metadata["kept_version"] = kept
             block.status = BlockStatus.PENDING
             block.payload = {}
             block.error = ""
@@ -701,79 +730,7 @@ class BookEngine:
         )
 
         async with bstream.stage(STAGE_SPINE):
-            # ── Sub-stage 1: Source exploration ──────────────────────
-            exploration: ExplorationReport | None = None
-            try:
-                async with bstream.stage(STAGE_EXPLORATION):
-                    await bstream.progress(
-                        "Exploring your sources in parallel…",
-                        stage=STAGE_EXPLORATION,
-                    )
-                    explorer = SourceExplorer(language=book.language)
-                    exploration = await explorer.explore(
-                        book_id=book.id,
-                        proposal=proposal,
-                        inputs=inputs,
-                        stream=bus,
-                    )
-                    if inputs.source_mode == "materials" and not any(
-                        chunk.text.strip() for chunk in exploration.chunks
-                    ):
-                        raise ValueError("The selected materials yielded no readable evidence.")
-                    self.storage.save_exploration(book.id, exploration)
-                    book.metadata = {
-                        **(book.metadata or {}),
-                        "source_quality": _source_quality_summary(inputs, exploration),
-                    }
-                    if (book.metadata or {}).get("exploration_failed"):
-                        book.metadata = {
-                            k: v
-                            for k, v in book.metadata.items()
-                            if k not in ("exploration_failed", "exploration_error")
-                        }
-                    await bstream.book_event(
-                        "exploration_ready",
-                        {
-                            "book_id": book.id,
-                            "queries": exploration.queries,
-                            "coverage": exploration.coverage,
-                            "candidate_concepts": exploration.candidate_concepts,
-                            "summary": exploration.summary,
-                        },
-                        stage=STAGE_EXPLORATION,
-                    )
-            except Exception as exc:
-                logger.warning(f"SourceExplorer failed for {book.id}: {exc}")
-                exploration = None
-                book.metadata = {
-                    **(book.metadata or {}),
-                    "exploration_failed": True,
-                    "exploration_error": str(exc)[:400],
-                    "source_quality": _source_quality_summary(
-                        inputs,
-                        None,
-                        error=str(exc),
-                    ),
-                }
-                self.storage.save_book(book)
-                self.storage.append_log(
-                    book_id,
-                    (
-                        f"source exploration failed, material-based generation stopped: {exc}"
-                        if inputs.source_mode == "materials"
-                        else f"source exploration failed, spine built from the proposal alone: {exc}"
-                    ),
-                    op="exploration_failed",
-                )
-                await bstream.book_event(
-                    "exploration_failed",
-                    {"book_id": book.id, "reason": str(exc)[:400]},
-                    stage=STAGE_EXPLORATION,
-                )
-                if inputs.source_mode == "materials":
-                    raise ValueError(
-                        "Source exploration failed. Retry reading the selected materials before generating the book outline."
-                    ) from exc
+            exploration = await self._explore_sources(book, proposal, inputs, bstream)
 
             # ── Sub-stage 2: Synthesise spine + concept graph ────────
             synthesizer = SpineSynthesizer(language=book.language)
@@ -827,6 +784,96 @@ class BookEngine:
                 stage=STAGE_SPINE,
             )
         return book, spine
+
+    async def _explore_sources(
+        self, book: Book, proposal: BookProposal, inputs: BookInputs, bstream: BookStream
+    ) -> ExplorationReport | None:
+        """Read the sources of *book* once and keep what every chapter uses.
+
+        A failure is kept on the book, where the reader is told that it was
+        written without its sources. A book made from materials stops instead.
+        """
+        metadata = {
+            key: value
+            for key, value in (book.metadata or {}).items()
+            if key not in ("exploration_failed", "exploration_error")
+        }
+        try:
+            async with bstream.stage(STAGE_EXPLORATION):
+                await bstream.progress(
+                    "Exploring your sources in parallel…",
+                    stage=STAGE_EXPLORATION,
+                )
+                exploration = await SourceExplorer(language=book.language).explore(
+                    book_id=book.id,
+                    proposal=proposal,
+                    inputs=inputs,
+                    stream=bstream.bus,
+                )
+                if inputs.source_mode == "materials" and not any(
+                    chunk.text.strip() for chunk in exploration.chunks
+                ):
+                    raise ValueError("The selected materials yielded no readable evidence.")
+                self.storage.save_exploration(book.id, exploration)
+                book.metadata = {
+                    **metadata,
+                    "source_quality": _source_quality_summary(inputs, exploration),
+                }
+                await bstream.book_event(
+                    "exploration_ready",
+                    {
+                        "book_id": book.id,
+                        "queries": exploration.queries,
+                        "coverage": exploration.coverage,
+                        "candidate_concepts": exploration.candidate_concepts,
+                        "summary": exploration.summary,
+                    },
+                    stage=STAGE_EXPLORATION,
+                )
+                return exploration
+        except Exception as exc:
+            logger.warning(f"SourceExplorer failed for {book.id}: {exc}")
+            book.metadata = {
+                **metadata,
+                "exploration_failed": True,
+                "exploration_error": str(exc)[:400],
+                "source_quality": _source_quality_summary(inputs, None, error=str(exc)),
+            }
+            self.storage.save_book(book)
+            self.storage.append_log(
+                book.id,
+                (
+                    f"source exploration failed, material-based generation stopped: {exc}"
+                    if inputs.source_mode == "materials"
+                    else f"source exploration failed, spine built from the proposal alone: {exc}"
+                ),
+                op="exploration_failed",
+            )
+            await bstream.book_event(
+                "exploration_failed",
+                {"book_id": book.id, "reason": str(exc)[:400]},
+                stage=STAGE_EXPLORATION,
+            )
+            if inputs.source_mode == "materials":
+                raise ValueError(
+                    "Source exploration failed. Retry reading the selected materials before generating the book outline."
+                ) from exc
+            return None
+
+    @_with_book_sources
+    async def _explore_sources_again(self, *, book_id: str) -> None:
+        """What "rebuild" promises for a book written without its sources."""
+        book = self.storage.load_book(book_id)
+        inputs = self.storage.load_inputs(book_id)
+        if book is None or inputs is None:
+            return
+        await self._explore_sources(
+            book,
+            book.proposal or BookProposal(title=book.title),
+            inputs,
+            BookStream(get_book_bus(book_id)),
+        )
+        self.storage.save_book(book)
 
     # ── Stage 2.5: Overview chapter injection ───────────────────────────
 
@@ -920,6 +967,11 @@ class BookEngine:
             concepts=len(spine.concept_graph.nodes),
             chapters=len(chapter_index),
         )
+        limits = _source_limits(
+            self.storage.load_inputs(book.id), self.storage.load_exploration(book.id), copy
+        )
+        if limits:
+            intro_md += "\n\n" + "\n".join(f"> {line}" for line in limits)
         intro_block = Block(
             type=BlockType.TEXT,
             status=BlockStatus.READY,
@@ -1315,6 +1367,9 @@ class BookEngine:
             raise ValueError(f"Cannot rebuild book – missing book/spine ({book_id})")
 
         await self._halt_compilation(book_id)
+        if (book.metadata or {}).get("exploration_failed"):
+            await self._explore_sources_again(book_id=book_id)
+            book = self.storage.load_book(book_id) or book
 
         for page in self.storage.list_pages(book_id):
             self.storage.delete_page(book_id, page.id)
@@ -1536,8 +1591,9 @@ class BookEngine:
             return
         page.status = PageStatus.ERROR
         page.error = f"{prefix}: {exc}"
-        page.updated_at = time.time()
         try:
+            self.storage.refresh_page(page)
+            page.updated_at = time.time()
             self.storage.save_page(page)
         except Exception:
             logger.warning(f"Failed to persist ERROR status for page {page.id}", exc_info=True)
@@ -1618,6 +1674,7 @@ class BookEngine:
                 ):
                     page.status = PageStatus.PENDING
                     page.error = ""
+                    self.storage.refresh_page(page)
                     page.updated_at = time.time()
                     self.storage.save_page(page)
                 runtime.worker = None
@@ -1752,53 +1809,16 @@ class BookEngine:
             return None
         if params_override:
             block.params = {**block.params, **params_override}
+        keep_version(block)
         block.type, block.params = runnable_block(block.type, block.params)
 
-        bus = stream or get_book_bus(book_id)
-        bstream = BookStream(bus)
-
-        from .blocks.base import BlockContext, get_block_registry
-
-        registry = get_block_registry()
-        generator = registry.get(block.type)
-        if generator is None:
+        if self.compiler.registry.get(block.type) is None:
             block.error = f"No generator for {block.type.value}"
             self.storage.save_page(page)
             return block
 
-        ctx = BlockContext(
-            book_id=book_id,
-            chapter=chapter,
-            page=page,
-            block=block,
-            language=book.language,
-            knowledge_bases=book.knowledge_bases,
-        )
-        # Resolve previous block by planning order so the bridge text can be
-        # refreshed alongside the block itself.
-        prev_block: Block | None = None
-        for candidate in page.blocks:
-            if candidate.id == block.id:
-                break
-            prev_block = candidate
-
-        async with bstream.stage(STAGE_COMPILATION):
-            await generator.generate(ctx)
-            # The content is machine-written again, so the reader's edit is
-            # gone; leaving the flag set would make force-regenerate skip this
-            # block for the rest of the book's life.
-            if block.metadata:
-                block.metadata.pop("edited_by_user", None)
-            if block.status.value == "ready":
-                await self.compiler.attach_bridge_text(
-                    block,
-                    chapter=chapter,
-                    previous_block=prev_block,
-                    language=book.language,
-                )
-            self.storage.save_page(page)
-            self.compiler._finalize_page_status(page)
-            self.storage.save_page(page)
+        async with BookStream(stream or get_book_bus(book_id)).stage(STAGE_COMPILATION):
+            await self.compiler.write_block(book=book, chapter=chapter, page=page, block=block)
             await self._maybe_finalize_book(book_id)
         return block
 
@@ -1994,7 +2014,12 @@ class BookEngine:
             **(params or {}),
         }
         block_type, merged_params = runnable_block(block_type, merged_params)
-        block = Block(type=block_type, status=BlockStatus.PENDING, params=merged_params)
+        block = Block(
+            type=block_type,
+            status=BlockStatus.PENDING,
+            params=merged_params,
+            metadata={"added_by_reader": True},
+        )
         if position is None or position >= len(page.blocks) or position < 0:
             page.blocks.append(block)
         else:
@@ -2002,24 +2027,11 @@ class BookEngine:
         self.storage.save_page(page)
 
         if compile_now and block_type != BlockType.USER_NOTE:
-            from .blocks.base import BlockContext, get_block_registry
-
-            generator = get_block_registry().get(block_type)
-            if generator is not None:
-                ctx = BlockContext(
-                    book_id=book_id,
-                    chapter=chapter,
-                    page=page,
-                    block=block,
-                    language=book.language,
-                    knowledge_bases=book.knowledge_bases,
-                )
-                bus = stream or get_book_bus(book_id)
-                bstream = BookStream(bus)
-                async with bstream.stage(STAGE_COMPILATION):
-                    await generator.generate(ctx)
-                self.compiler._finalize_page_status(page)
-                self.storage.save_page(page)
+            if self.compiler.registry.get(block_type) is not None:
+                async with BookStream(stream or get_book_bus(book_id)).stage(STAGE_COMPILATION):
+                    await self.compiler.write_block(
+                        book=book, chapter=chapter, page=page, block=block
+                    )
         elif block_type == BlockType.USER_NOTE:
             block.status = BlockStatus.READY
             block.payload = {
@@ -2137,6 +2149,7 @@ class BookEngine:
         block = page.block_by_id(block_id)
         if block is None:
             return None
+        keep_version(block)
         block.type = new_type
         block.status = BlockStatus.PENDING
         block.payload = {}
@@ -2170,11 +2183,12 @@ class BookEngine:
         self._require_generation_allowed(book_id, book)
 
         # Add a synthetic chapter so the planner has a target
+        copy = overview_copy(book.language)
         chapter = Chapter(
-            title=f"{topic} (deep dive)",
-            learning_objectives=[f"Go deeper into {topic}"],
+            title=copy["deep_dive_title"].format(topic=topic),
+            learning_objectives=[copy["deep_dive_objective"].format(topic=topic)],
             content_type=content_type,
-            summary=f"Sub-chapter spawned from {parent.title}.",
+            summary=copy["deep_dive_summary"].format(parent=parent.title),
             order=len(spine.chapters),
         )
         # The compiler needs a chapter to plan against, but this one is not part
@@ -2279,11 +2293,14 @@ class BookEngine:
         book_id: str,
         page_id: str,
         topic: str,
+        block_id: str | None = None,
         stream: StreamBus | None = None,
     ) -> Block | None:
-        """Append a pitfall callout + worked explanation + an easier quiz.
+        """Add a pitfall callout + worked explanation + an easier quiz.
 
-        Idempotent per topic: asking twice returns the existing remediation
+        About the questions the reader got wrong, below the quiz they belong to.
+
+        Idempotent per mistake: asking twice returns the existing remediation
         rather than stacking a second copy onto the page. Three generated
         blocks per request is expensive enough that a double-click, a retry, or
         a second reader hitting the same wall must not pay for it twice.
@@ -2294,40 +2311,70 @@ class BookEngine:
             return None
 
         clean_topic = (topic or "").strip()
+        missed = self._missed_questions(book_id, page, block_id)
+        missed_ids = sorted(missed)
         existing = next(
             (
                 block
                 for block in page.blocks
                 if block.params.get("role") == "remediation"
                 and str(block.params.get("topic") or "").strip() == clean_topic
+                and list(block.params.get("missed_ids") or []) == missed_ids
             ),
             None,
         )
         if existing is not None:
             return existing
 
-        await self.insert_block(
-            book_id=book_id,
-            page_id=page_id,
-            block_type=BlockType.CALLOUT,
-            params={"variant": "common_pitfall", "topic": clean_topic},
-            stream=stream,
+        about = {
+            "topic": clean_topic,
+            "missed_ids": missed_ids,
+            "missed_questions": [missed[key] for key in missed_ids],
+        }
+        # The marker block the idempotency check above looks for is the text.
+        additions = (
+            (BlockType.CALLOUT, {"variant": "common_pitfall"}),
+            (BlockType.TEXT, {"role": "remediation"}),
+            (BlockType.QUIZ, {"num_questions": 2, "difficulty": "easy"}),
         )
-        # The marker block the idempotency check above looks for.
-        await self.insert_block(
-            book_id=book_id,
-            page_id=page_id,
-            block_type=BlockType.TEXT,
-            params={"role": "remediation", "topic": clean_topic},
-            stream=stream,
-        )
-        return await self.insert_block(
-            book_id=book_id,
-            page_id=page_id,
-            block_type=BlockType.QUIZ,
-            params={"num_questions": 2, "difficulty": "easy", "topic": clean_topic},
-            stream=stream,
-        )
+        explanation: Block | None = None
+        before = block_id
+        for block_type, params in additions:
+            current = self.storage.load_page(book_id, page_id)
+            ids = [block.id for block in current.blocks] if current is not None else []
+            added = await self.insert_block(
+                book_id=book_id,
+                page_id=page_id,
+                block_type=block_type,
+                params={**params, **about},
+                position=ids.index(before) + 1 if before in ids else None,
+                stream=stream,
+            )
+            if added is None:
+                return explanation
+            before = added.id if block_id else None
+            if block_type == BlockType.TEXT:
+                explanation = added
+        return explanation
+
+    def _missed_questions(
+        self, book_id: str, page: Page, block_id: str | None = None
+    ) -> dict[str, str]:
+        """The questions of *page* whose latest answer is wrong, by id."""
+        latest = {
+            (attempt.block_id, attempt.question_id): attempt.is_correct
+            for attempt in self.load_progress(book_id).quiz_attempts
+            if attempt.page_id == page.id and block_id in (None, attempt.block_id)
+        }
+        missed: dict[str, str] = {}
+        for block in page.blocks:
+            for index, row in enumerate(block.payload.get("questions") or [], 1):
+                key = str(row.get("question_id") or f"{block.id}:{index}")
+                if latest.get((block.id, key)) is False:
+                    answer = str(row.get("correct_answer") or "").strip()
+                    text = str(row.get("question") or "").strip()
+                    missed[f"{block.id}/{key}"] = f"{text} → {answer}" if answer else text
+        return missed
 
 
 # ─────────────────────────────────────────────────────────────────────────────

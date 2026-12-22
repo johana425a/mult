@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..models import BlockType, SourceAnchor
-from ._llm_writer import llm_text
+from ._llm_writer import llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
 from ._rag_helpers import optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
@@ -40,8 +40,9 @@ class TextGenerator(BlockGenerator):
         role: str = str(params.get("role") or "explanation")
         previous_block_summary: str = str(params.get("previous_block_summary") or "")
 
+        focus = str(params.get("focus") or params.get("topic") or "")
         rag = await optional_rag_lookup(
-            query=f"{chapter_title}: {role}. Objectives: {'; '.join(objectives)}",
+            query=f"{chapter_title}: {focus or role}. {'; '.join(objectives)}",
             ctx=ctx,
         )
 
@@ -61,13 +62,12 @@ class TextGenerator(BlockGenerator):
             previous_section=prev_section,
             rag_section=rag_section,
         )
-        body = await llm_text(
-            user_prompt=user_prompt,
+        body = await llm_prose(
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=1400,
             temperature=0.45,
             language=ctx.language,
-            reasoning_effort="none",
         )
         if not body.strip():
             raise GenerationFailure("LLM returned no visible text content.")
@@ -103,13 +103,12 @@ async def generate_bridge_text(
         previous_block_summary=previous_block_summary or none_label,
         next_block_hint=next_block_hint or none_label,
     )
-    body = await llm_text(
+    body = await llm_prose(
         user_prompt=user_prompt,
         system_prompt=get_book_prompt(prompts, "bridge_system"),
         max_tokens=300,
         temperature=0.5,
         language=language,
-        reasoning_effort="none",
     )
     return body.strip()
 

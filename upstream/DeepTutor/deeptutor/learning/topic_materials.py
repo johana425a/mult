@@ -440,7 +440,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             from deeptutor.learning.workspace_sources import ground_workspace_source
 
             grounded = _run_sync(
-                ground_workspace_source(source, max_chars=min(MAX_CHAPTER_CHARS, budget))
+                ground_workspace_source(source, max_chars=min(MAX_BOOK_CHARS, budget), whole=True)
             )
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
@@ -455,7 +455,7 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
                     full_text=text,
                     available=bool(text),
                     note=(
-                        "partial excerpt; remaining content has not been read"
+                        "partial excerpt; some of its content has not been read"
                         if metadata.get("partial")
                         else ""
                     )

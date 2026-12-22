@@ -25,7 +25,7 @@ from deeptutor.reading.extensions import (
     ReadingExtensionResult,
     get_reading_extension_registry,
 )
-from deeptutor.reading.model_replies import letters
+from deeptutor.utils.model_replies import letters
 from deeptutor.reading.page_words import spoken_text, without_pictures
 from deeptutor.services.llm.exceptions import LLMError
 from deeptutor.services.voice import VoiceProviderError, synthesize_speech
