@@ -1129,6 +1129,7 @@ function BookPageInner() {
               <BookCreator
                 back={<button type="button" onClick={() => void handleSelectBook(null)} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft size={14} />{t('All books')}</button>}
                 book={pendingBook}
+                inputs={detail && detail.book.id === pendingBook?.id ? detail.inputs : null}
                 onCreate={handleCreate}
                 loading={creating}
                 proposal={pendingProposal}

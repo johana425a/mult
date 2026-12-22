@@ -5929,5 +5929,14 @@
   "There are no words to read aloud here.": "There are no words to read aloud here.",
   "Connect a model first, then click again.": "Connect a model first, then click again.",
   "The model answered without a usable suggestion. Click to try again.": "The model answered without a usable suggestion. Click to try again.",
-  "Same as the replies in the app": "Same as the replies in the app"
+  "Same as the replies in the app": "Same as the replies in the app",
+  "Materials used": "Materials used",
+  "No materials selected. The book will rely on general knowledge.": "No materials selected. The book will rely on general knowledge.",
+  "Could not be read": "Could not be read",
+  "Only partly read": "Only partly read",
+  "Materials of this draft": "Materials of this draft",
+  "Remove {{name}}": "Remove {{name}}",
+  "Introductory": "Introductory",
+  "Intermediate": "Intermediate",
+  "Mixed levels": "Mixed levels"
 }

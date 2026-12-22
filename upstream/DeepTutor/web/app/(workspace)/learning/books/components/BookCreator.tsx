@@ -2,7 +2,7 @@
 
 import { PageContainer, PageHeader } from '@/components/layout/FeaturePage'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronUp, Database, Loader2, Pencil, Sparkles } from 'lucide-react'
+import { ChevronUp, Database, Loader2, Pencil, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
@@ -19,6 +19,7 @@ import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
 import type { LLMSelection } from '@/features/chat/model/protocol'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
+import { asSourceInput, draftSourceKey, isDraftSource, levelLabel, type BookDraftInputs } from '@/lib/book-draft-inputs'
 
 /**
  * Languages a book can be written in, plus the request-driven default.
@@ -83,6 +84,8 @@ export interface BookCreatorProps {
   loading?: boolean
   /** The draft being edited, when one was reopened from the library. */
   book?: Book | null
+  /** What that draft was created from: the form starts from it. */
+  inputs?: BookDraftInputs | null
   proposal?: BookProposal | null
   onConfirmProposal?: (edited: BookProposal) => void | Promise<void>
   confirmLoading?: boolean
@@ -93,17 +96,20 @@ export default function BookCreator({
   onCreate,
   loading = false,
   book = null,
+  inputs = null,
   proposal = null,
   onConfirmProposal,
   confirmLoading = false,
 }: BookCreatorProps) {
   const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
-  const [intent, setIntent] = useState('')
-  const [language, setLanguage] = useState<string>('auto')
-  const [depth, setDepth] = useState<BookDepth>('standard')
-  const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(null)
-  const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => (book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general')
+  const [intent, setIntent] = useState(inputs?.user_intent ?? '')
+  const [language, setLanguage] = useState<string>(() =>
+    BOOK_LANGUAGES.some(option => option.code === inputs?.language) ? inputs!.language : 'auto'
+  )
+  const [depth, setDepth] = useState<BookDepth>(book?.depth ?? 'standard')
+  const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(book?.llm_selection ?? null)
+  const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => inputs?.source_mode ?? (book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general')
   const {
     library,
     loading: libraryLoading,
@@ -111,14 +117,31 @@ export default function BookCreator({
     childLists,
     loadChildren,
   } = useTopicSourceLibrary(t, book?.content_workspace_id)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // Materials the draft already has. The picker loads folders only when they
+  // are opened, so a file chosen before is often not in its list.
+  const [saved] = useState(
+    () => new Map((inputs?.sources ?? []).map(source => [draftSourceKey(source), source] as const))
+  )
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(saved.keys()))
   const [sourceError, setSourceError] = useState('')
   const [preparing, setPreparing] = useState(false)
-  const selectedKbs = new Set(
-    candidates
-      .filter(item => selected.has(item.key) && item.kind === 'knowledge_base')
-      .map(item => item.sourceId)
+  const kept = [...saved].filter(([key]) => selected.has(key))
+  const picked = candidates.filter(
+    item => selected.has(item.key) && !kept.some(([, source]) => isDraftSource(source, item))
   )
+  // The proposal lists what its own draft was made from, not what the form
+  // above it is being changed to.
+  const materials: ProposalMaterial[] = inputs
+    ? [...saved].map(([key, source]) => ({
+        key,
+        label: source.label,
+        state: source.available === false ? 'unread' : source.partial ? 'partly' : 'read',
+      }))
+    : sourceMode === 'general' ? [] : picked.map(item => ({ key: item.key, label: item.label, state: 'read' }))
+  const selectedKbs = new Set([
+    ...kept.filter(([, source]) => source.kind === 'knowledge_base').map(([, source]) => source.source_id ?? ''),
+    ...picked.filter(item => item.kind === 'knowledge_base').map(item => item.sourceId),
+  ])
   const [editProposal, setEditProposal] = useState<BookProposal | null>(null)
   const [formCollapsed, setFormCollapsed] = useState(false)
   const lastSeenProposalIdRef = useRef<string | null>(null)
@@ -142,12 +165,13 @@ export default function BookCreator({
     setPreparing(true)
     setSourceError('')
     try {
-      if (sourceMode === 'materials' && !candidates.some(item => selected.has(item.key))) {
+      if (sourceMode === 'materials' && kept.length + picked.length === 0) {
         throw new LearnerFacingError(t('Choose at least one source below. Workspace files can be selected directly without uploading.'))
       }
-      const source_refs = sourceMode === 'general' ? [] : await Promise.all(
-        candidates.filter(item => selected.has(item.key)).map(hydrateTopicSource)
-      )
+      const source_refs = sourceMode === 'general' ? [] : [
+        ...kept.map(([, source]) => asSourceInput(source)),
+        ...await Promise.all(picked.map(hydrateTopicSource)),
+      ]
       await onCreate({
         user_intent: intent,
         source_refs,
@@ -254,6 +278,26 @@ export default function BookCreator({
               <label className="flex items-center gap-2"><input type="radio" name="book-source-mode" value="materials" checked={sourceMode === 'materials'} onChange={() => setSourceMode('materials')} />{t('Create from materials')}</label>
               <label className="flex items-center gap-2"><input type="radio" name="book-source-mode" value="general" checked={sourceMode === 'general'} onChange={() => setSourceMode('general')} />{t('Create from a topic')}</label>
             </fieldset>
+            {sourceMode === 'materials' && kept.length > 0 && (
+              <div>
+                <p className="text-xs text-muted-foreground">{t('Materials of this draft')}</p>
+                <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                  {kept.map(([key, source]) => (
+                    <li key={key} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted/40 py-0.5 pl-2.5 pr-1 text-[11px]">
+                      <span className="truncate">{source.label}</span>
+                      <button
+                        type="button"
+                        aria-label={t('Remove {{name}}', { name: source.label })}
+                        onClick={() => setSelected(previous => new Set([...previous].filter(item => item !== key)))}
+                        className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {sourceMode === 'general' ? <p className="text-xs leading-5 text-muted-foreground">{t('This mode uses general model knowledge. It does not claim to have read your workspace materials.')}</p> : <SourcesStep
               library={library}
               loading={libraryLoading}
@@ -349,8 +393,9 @@ export default function BookCreator({
           </div>
           <ProposalForm
             proposal={currentProposal}
+            proposedLevel={proposal?.target_level}
             onChange={setEditProposal}
-            selectedKbs={sourceMode === 'materials' ? Array.from(selectedKbs) : []}
+            materials={materials}
             savedKbs={book?.knowledge_bases}
           />
           <div className="flex justify-end">
@@ -358,7 +403,8 @@ export default function BookCreator({
               onClick={() =>
                 editProposal ? onConfirmProposal(editProposal) : onConfirmProposal(currentProposal)
               }
-              disabled={confirmLoading}
+              // While a new proposal is being written this one is out of date.
+              disabled={confirmLoading || loading || preparing}
               className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:opacity-50"
             >
               {confirmLoading && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -380,21 +426,32 @@ function clip(text: string, n: number): string {
   return t.length <= n ? t : t.slice(0, n) + '…'
 }
 
+interface ProposalMaterial {
+  key: string
+  label: string
+  state: 'read' | 'partly' | 'unread'
+}
+
 function ProposalForm({
   proposal,
+  proposedLevel,
   onChange,
-  selectedKbs,
+  materials,
   savedKbs,
 }: {
   proposal: BookProposal
+  /** The level as the model wrote it. What the learner types stays as typed. */
+  proposedLevel?: string
   onChange: (p: BookProposal) => void
-  selectedKbs: string[]
+  materials: ProposalMaterial[]
   /** KBs already recorded on the book. Reopening a draft restores no local
    *  picker state, so without this the form claims the book has no sources. */
   savedKbs?: string[]
 }) {
   const { t } = useTranslation()
-  const effectiveKbs = selectedKbs.length > 0 ? selectedKbs : (savedKbs ?? [])
+  const shown: ProposalMaterial[] = materials.length > 0
+    ? materials
+    : (savedKbs ?? []).map(kb => ({ key: kb, label: kb, state: 'read' }))
   const update = (patch: Partial<BookProposal>) => onChange({ ...proposal, ...patch })
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -434,7 +491,7 @@ function ProposalForm({
           {t('Target level')}
         </span>
         <input
-          value={proposal.target_level}
+          value={proposal.target_level === proposedLevel ? levelLabel(proposal.target_level, t) : proposal.target_level}
           onChange={e => update({ target_level: e.target.value })}
           className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--foreground)]"
         />
@@ -454,20 +511,25 @@ function ProposalForm({
       </label>
       <div className="block sm:col-span-2">
         <span className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
-          {t('Knowledge bases used')}
+          {t('Materials used')}
         </span>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {effectiveKbs.length === 0 ? (
+          {shown.length === 0 ? (
             <span className="text-xs italic text-[var(--muted-foreground)]">
-              {t('No knowledge bases selected. The book will rely on general knowledge.')}
+              {t('No materials selected. The book will rely on general knowledge.')}
             </span>
           ) : (
-            effectiveKbs.map(kb => (
+            shown.map(item => (
               <span
-                key={kb}
-                className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 py-0.5 text-[11px] text-[var(--foreground)]"
+                key={item.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--muted)]/40 px-2.5 py-0.5 text-[11px] text-[var(--foreground)]"
               >
-                {kb}
+                <span className="truncate">{item.label}</span>
+                {item.state !== 'read' && (
+                  <span className="shrink-0 text-[var(--muted-foreground)]">
+                    {item.state === 'unread' ? t('Could not be read') : t('Only partly read')}
+                  </span>
+                )}
               </span>
             ))
           )}

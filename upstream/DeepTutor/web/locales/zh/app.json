@@ -5929,5 +5929,14 @@
   "There are no words to read aloud here.": "这里没有可以朗读的文字。",
   "Connect a model first, then click again.": "先连接模型，再点一次即可。",
   "The model answered without a usable suggestion. Click to try again.": "模型这次没给出能用的方向，再点一次试试。",
-  "Same as the replies in the app": "与应用的回答语言相同"
+  "Same as the replies in the app": "与应用的回答语言相同",
+  "Materials used": "使用的资料",
+  "No materials selected. The book will rely on general knowledge.": "未选择资料。本书将依赖通用知识生成。",
+  "Could not be read": "未能读取",
+  "Only partly read": "只读到一部分",
+  "Materials of this draft": "这份草稿使用的资料",
+  "Remove {{name}}": "移除 {{name}}",
+  "Introductory": "入门",
+  "Intermediate": "中级",
+  "Mixed levels": "多种水平"
 }
