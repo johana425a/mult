@@ -2704,7 +2704,7 @@ class MasteryQuizTool(BaseTool):
             # A new quiz is a deliberate move to the next question. Drop the
             # stale card here instead of forcing the model to spend a round on
             # a failed quiz -> skip -> quiz sequence.
-            service.abandon_active_question(path_id)
+            service.abandon_active_question(path_id, replaced=True)
             progress = _load_path(service, path_id)
             if progress is None:
                 return _no_built_path_result("mastery_quiz")
