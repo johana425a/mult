@@ -26,6 +26,10 @@ module.exports = {
   ],
   theme: {
     extend: {
+      // Bare `transition-*` utilities share the app's motion tokens
+      // (app/globals.css) instead of Tailwind's own 150ms curve.
+      transitionDuration: { DEFAULT: 'var(--motion-fast)' },
+      transitionTimingFunction: { DEFAULT: 'var(--motion-ease)' },
       fontFamily: {
         // Use the product fonts with neutral platform fallbacks.
         sans: [

@@ -1,7 +1,7 @@
 "use client";
 import { calmActionError } from "@/lib/learner-copy";
 import * as React from 'react';
-import { useRetained } from '@/lib/sidebar-view-state.cjs';
+import { ACCOUNT_SCOPE, useRetained } from '@/lib/sidebar-view-state.cjs';
 
 import { useEffect, useState } from "react";
 
@@ -22,7 +22,7 @@ import {
  * each keeping its own idea of what exists.
  */
 export function useChatWorkspaces() {
-  const [workspaces, setWorkspaces] = useRetained<ChatWorkspaceRegistration[]>(React, 'workspaces', []);
+  const [workspaces, setWorkspaces] = useRetained<ChatWorkspaceRegistration[]>(React, 'workspaces', [], ACCOUNT_SCOPE);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function useChatWorkspaces() {
       alive = false;
       unsubscribe();
     };
-  }, []);
+  }, [setWorkspaces]);
 
   return { workspaces, error };
 }

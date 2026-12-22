@@ -1,35 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
+import { useHydratedState } from "@/hooks/useHydratedState";
 import { browserStorage } from "@/shared/storage";
+
+function readCollapsed(storageKey: string, fallback: boolean): boolean {
+  try {
+    const stored = browserStorage.readRaw(
+      "local",
+      `panel:${storageKey}:collapsed`,
+    );
+    return stored == null ? fallback : stored === "1";
+  } catch {
+    // localStorage unavailable; keep default
+    return fallback;
+  }
+}
 
 /**
  * Persisted, per-key collapsed/expanded state for side panels.
  *
- * Initial state is always `defaultCollapsed` so SSR and the first client
- * render match. After mount we hydrate from localStorage.
+ * Hydration starts from `defaultCollapsed` to match the server; any later
+ * mount starts from the stored choice, so navigating never replays it.
  */
 export function useCollapsiblePanel(
   storageKey: string,
   defaultCollapsed = false,
 ) {
-  const [collapsed, setCollapsedState] = useState(defaultCollapsed);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const stored = browserStorage.readRaw(
-        "local",
-        `panel:${storageKey}:collapsed`,
-      );
-      if (stored != null) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setCollapsedState(stored === "1");
-      }
-    } catch {
-      // localStorage unavailable; keep default
-    }
-  }, [storageKey]);
+  const [collapsed, setCollapsedState] = useHydratedState(
+    () => readCollapsed(storageKey, defaultCollapsed),
+    defaultCollapsed,
+  );
 
   const setCollapsed = useCallback(
     (value: boolean | ((prev: boolean) => boolean)) => {
@@ -49,7 +50,7 @@ export function useCollapsiblePanel(
         return next;
       });
     },
-    [storageKey],
+    [setCollapsedState, storageKey],
   );
 
   const toggle = useCallback(() => {
