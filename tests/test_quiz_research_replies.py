@@ -1,0 +1,419 @@
+"""A quiz or a report survives the ways in which models miss its reply form.
+
+A scripted model answers through the real loop, parser and report writer.
+"""
+import json
+import re
+import sys
+from types import SimpleNamespace as NS
+
+import pytest
+
+from deeptutor.agents.question import capability as quiz_capability
+from deeptutor.agents.question import pipeline as quiz
+from deeptutor.agents.question.plan_contract import QuizGenerationError, QuizPlanningError
+from deeptutor.agents.research import pipeline as research
+from deeptutor.agents.research.data_structures import DynamicTopicQueue
+from deeptutor.agents.research.request_config import (
+    DeepResearchRequestConfig,
+    build_research_execution_policy,
+)
+from deeptutor.agents.research.utils.citation_manager import CitationManager
+from deeptutor.core.context import UnifiedContext
+from deeptutor.core.tool_protocol import ToolResult
+from deeptutor.runtime.agentic import LABEL_UNKNOWN, LabeledStepResult
+from deeptutor.runtime.agentic.labels import classify_label
+from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
+from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.llm import turn_recovery
+
+pytestmark = pytest.mark.asyncio
+
+LLM = NS(binding='openai', model='gpt-x', api_key='k', base_url='u', api_version=None, extra_headers={},
+         reasoning_effort=None, max_output_tokens=None)
+
+
+class ProviderError(Exception):
+    def __init__(self, status):
+        super().__init__(f'Error code: {status} - refused')
+        self.status_code = status
+
+
+class Model:
+    """Answers each call with the next reply; an exception is raised, a callable is asked."""
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+        self.chat = NS(completions=NS(create=self.create))
+
+    async def create(self, **request):
+        self.requests.append(request)
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if callable(reply):
+            reply = reply(request)
+        if isinstance(reply, Exception):
+            raise reply
+        text, finish = reply if isinstance(reply, tuple) else (reply, 'stop')
+
+        async def chunks():
+            for start in range(0, len(text), 30):
+                yield NS(choices=[NS(delta=NS(content=text[start:start + 30], tool_calls=None), finish_reason=None)], usage=None)
+            yield NS(choices=[NS(delta=NS(content=None, tool_calls=None), finish_reason=finish)], usage=None)
+        return chunks()
+
+
+class Registry:
+    def __init__(self, **results):
+        self.results = results
+
+    def get(self, name):
+        return self.results.get(name)
+
+    def get_enabled(self, names):
+        return [name for name in names if name in self.results]
+
+    def names(self):
+        return list(self.results)
+
+    def build_openai_schemas(self, names):
+        return [{'type': 'function', 'function': {'name': name, 'parameters': {}}} for name in names]
+
+    def build_prompt_text(self, names, **_kwargs):
+        return '\n'.join(names)
+
+    async def execute(self, name, **_kwargs):
+        return self.results[name]
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+    monkeypatch.setattr(turn_recovery.asyncio, 'sleep', sleep)
+    for module in (quiz, research):
+        monkeypatch.setattr(module, 'get_llm_config', lambda: LLM)
+        monkeypatch.setattr(module, 'get_tool_registry', Registry)
+    return waits
+
+
+def quiz_pipeline():
+    return quiz.QuestionPipeline(language='zh')
+
+
+def template(kind='choice', number=1):
+    return quiz.QuizTemplate(question_id=f'q_{number}', topic='酶', question_type=kind, difficulty='easy')
+
+
+def question(**changes):
+    return {'question_type': 'choice', 'question': '酶的本质是？', 'options': {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'},
+            'correct_answer': 'A', 'explanation': '多数酶是蛋白质。', **changes}
+
+
+def text_of(stream):
+    return ''.join(event.content for event in stream._history if event.type.value == 'content')
+
+
+async def generate(*replies, kind='choice'):
+    model, stream = Model(*replies), StreamBus()
+    pair = await quiz_pipeline()._quiz_one(
+        template=template(kind), question_number=1, total_questions=1, exploration_trace='', plan=quiz.QuizPlan(analysis='', templates=[template(kind)]),
+        user_message='酶', previous_pairs=[], image_attachments=[], context=UnifiedContext(session_id='s', user_message='酶'), stream=stream, client=model)
+    return pair, model
+
+
+BODY = json.dumps(question(), ensure_ascii=False)
+
+
+@pytest.mark.parametrize('reply', ['``FINISH``\n' + BODY, BODY, '```json\n' + BODY + '\n```', '**FINISH**\n' + BODY, '题目如下：' + BODY])
+async def test_a_finished_question_is_taken_the_first_time(reply):
+    pair, model = await generate(reply)
+    assert (pair.question, pair.correct_answer, len(model.requests)) == ('酶的本质是？', 'A', 1)
+
+
+@pytest.mark.parametrize('answer', ['A', 'a', '(A)', 'A. 蛋白质', '选项 A', '答案：A', '蛋白质'])
+async def test_the_letter_of_a_choice_answer_is_found(answer):
+    pair, _ = await generate('``FINISH``\n' + json.dumps(question(correct_answer=answer), ensure_ascii=False))
+    assert pair.correct_answer == 'A'
+
+
+@pytest.mark.parametrize('options', [['A. 蛋白质', 'B. 糖', 'C. 脂', 'D. 盐'], [{'key': 'A', 'text': '蛋白质'}, {'key': 'B', 'text': '糖'}, {'key': 'C', 'text': '脂'}, {'key': 'D', 'text': '盐'}]])
+async def test_options_may_come_as_a_list(options):
+    pair, model = await generate('``FINISH``\n' + json.dumps(question(options=options), ensure_ascii=False))
+    assert pair.options == {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'} and len(model.requests) == 1
+
+
+@pytest.mark.parametrize('blank', ['____', '__', '\\_\\_\\_', '（　　）', '(    )', '$\\underline{\\hspace{2cm}}$'])
+async def test_a_blank_is_recognised_however_it_is_drawn(blank):
+    body = question(question_type='fill_in_blank', question=f'酶的本质是{blank}。', options=None, correct_answer='蛋白质')
+    pair, _ = await generate('``FINISH``\n' + json.dumps(body, ensure_ascii=False), kind='fill_in_blank')
+    assert pair.question == '酶的本质是____。'
+
+
+async def run_quiz(monkeypatch, *pairs):
+    pipeline, stream, pairs = quiz_pipeline(), StreamBus(), iter(pairs)
+
+    async def one(**_kwargs):
+        return next(pairs)
+    monkeypatch.setattr(pipeline, '_quiz_one', one)
+    result = await pipeline.run(context=UnifiedContext(session_id='s', user_message='酶'), stream=stream, user_message='酶', num_questions=2,
+                                templates_override=[template(number=1), template(number=2)])
+    return result, stream
+
+
+def pair(body, issues=()):
+    return quiz.QuizPair(question_id='q', question=body['question'], question_type='choice', correct_answer=body['correct_answer'],
+                         explanation='', options=body['options'], topic='酶', difficulty='easy', metadata={'issues': list(issues)})
+
+
+@pytest.mark.parametrize('broken', [question(question=''), question(correct_answer=''), question(correct_answer='Z'), question(options={'A': '一'})])
+async def test_a_question_nobody_can_answer_is_left_out(monkeypatch, broken):
+    issues = ['missing_question'] * (not broken['question']) + ['missing_correct_answer'] * (not broken['correct_answer'])
+    result, _ = await run_quiz(monkeypatch, pair(broken, issues), pair(question()))
+    assert [item['qa_pair']['question'] for item in result['summary']['results']] == ['酶的本质是？']
+    assert (result['summary']['success'], result['summary']['failed']) == (False, 1)
+    assert '1' in result['response'] and 'N/A' not in result['response'] and 'Generation failed' not in result['response']
+
+
+async def test_a_quiz_without_one_usable_question_says_so(monkeypatch):
+    broken = pair(question(question=''), ['missing_question'])
+    with pytest.raises(QuizGenerationError) as failure:
+        await run_quiz(monkeypatch, broken, broken)
+    assert re.search('[一-鿿]', str(failure.value))
+
+
+@pytest.mark.parametrize('pipeline,own', [(quiz_pipeline, QuizPlanningError('题目没有写成。')),
+                                          (lambda: report_pipeline(), research.IncompleteReportError('报告没有写完。'))])
+async def test_only_text_written_for_the_learner_reaches_the_answer(pipeline, own):
+    stream = StreamBus()
+    await pipeline()._emit_visible_failure(stream, ProviderError(500))
+    assert not stream._history  # the orchestrator reports it, and may still retry
+    await pipeline()._emit_visible_failure(stream, own)
+    assert str(own) in text_of(stream)
+
+
+@pytest.mark.parametrize('config,message,said', [
+    ({'mode': 'mimic'}, '照这份试卷出题', '试卷'),
+    ({'mode': 'mimic'}, '[Attached Documents]\n[File: 试卷.pdf - could not be read: EOF marker]\n\n[User Question]\n照这份试卷出题', '没能读出来'),
+    ({'mode': 'custom', 'topic': ''}, '', '想练习的内容')])
+async def test_a_request_to_change_first_is_answered_in_the_conversation(monkeypatch, config, message, said):
+    monkeypatch.setattr('deeptutor.services.llm.config.get_llm_config', lambda: LLM)
+    monkeypatch.setattr('deeptutor.services.config.load_config_with_main', lambda _name: {})
+    stream = StreamBus()
+    context = UnifiedContext(session_id='s', user_message=message, language='zh', config_overrides=config,
+                             runtime=NS(workspace=NS(output_dir='.', temp_dir='.')))
+    await quiz_capability.DeepQuestionCapability().run(context, stream)
+    assert said in text_of(stream)
+
+
+async def test_a_paper_that_was_partly_read_is_still_used():
+    unreadable = '[File: a.pdf — could not be read: password]'
+    assert quiz_capability._only_unreadable_documents(f'[Attached Documents]\n{unreadable}\n\n[User Question]\nx')
+    assert not quiz_capability._only_unreadable_documents(f'[Attached Documents]\n{unreadable}\n\n[File: b.pdf]\n第一题\n\n[User Question]\nx')
+
+
+# --- one refused call -------------------------------------------------------
+
+
+@pytest.mark.parametrize('status,least', [(500, 1), (429, 8)])
+async def test_one_refused_call_does_not_end_the_work(status, least, no_waiting):
+    pair, model = await generate(ProviderError(status), ProviderError(status), '``FINISH``\n' + BODY)
+    assert pair.correct_answer == 'A' and len(model.requests) == 3
+    assert len(no_waiting) == 2 and no_waiting[0] >= least
+
+
+async def test_a_failure_that_lasts_is_not_waited_for_twice(no_waiting):
+    with pytest.raises(ProviderError) as failure:
+        await quiz_pipeline()._run_labeled_step(client=Model(ProviderError(500)), messages=[], tool_schemas=None, protocol=quiz._PROTOCOL_PLAN,
+                                                stream=StreamBus(), stage='planning', iter_meta={})
+    assert failure.value.retries_spent and len(no_waiting) == 2
+
+
+async def test_text_that_was_shown_is_never_written_twice(no_waiting):
+    class Cut(Model):
+        async def create(self, **request):
+            self.requests.append(request)
+
+            async def chunks():
+                yield NS(choices=[NS(delta=NS(content='``FINISH``\n已经写出的回答', tool_calls=None), finish_reason=None)], usage=None)
+                raise ConnectionError('cut')
+            return chunks()
+    model, stream = Cut(), StreamBus()
+    with pytest.raises(ConnectionError):
+        await quiz_pipeline()._run_labeled_step(client=model, messages=[], tool_schemas=None, protocol=quiz._PROTOCOL_EXPLORE, stream=stream,
+                                                stage='exploring', iter_meta={}, final_meta={'call_id': 'x'})
+    assert len(model.requests) == 1 and text_of(stream).count('已经写出') == 1
+
+
+@pytest.mark.parametrize('written', ['**FINISH**\n正文', '## FINISH\n正文', '【FINISH】正文', '[FINISH]\n正文'])
+async def test_a_decorated_label_is_a_label(written):
+    expected = None if written.startswith('【') else ('FINISH', '正文')  # no separator: it may be the start of a sentence
+    assert classify_label(written, allowed_labels=('FINISH',)) == expected
+    assert classify_label('**FINISHED**\n正文', allowed_labels=('FINISH',)) is None
+
+
+# --- research ---------------------------------------------------------------
+
+
+def report_pipeline(**config):
+    return research.ResearchPipeline(language='zh', runtime_config=config)
+
+
+@pytest.mark.parametrize('mode', ['notes', 'report', 'comparison', 'learning_path'])
+@pytest.mark.parametrize('depth', ['quick', 'standard', 'deep', 'manual'])
+async def test_an_outline_as_long_as_planned_fits(mode, depth):
+    manual = {'manual_subtopics': 7, 'manual_max_iterations': 2} if depth == 'manual' else {}
+    policy = build_research_execution_policy(request_config=DeepResearchRequestConfig(mode=mode, depth=depth, **manual))
+    pipeline = report_pipeline(**policy)
+    assert pipeline.initial_subtopics <= pipeline.queue_max_length
+    if depth == 'manual':
+        assert pipeline.initial_subtopics == 7
+
+
+async def test_sub_topics_that_the_learner_added_are_researched(monkeypatch):
+    pipeline, seen = report_pipeline(queue={'max_length': 2}), []
+
+    async def drive(*, queue, **_kwargs):
+        seen.extend(block.sub_topic for block in queue.blocks)
+        return []
+
+    async def write(**_kwargs):
+        return '报告'
+    monkeypatch.setattr(pipeline, '_drive_queue', drive)
+    monkeypatch.setattr(pipeline, '_write_report', write)
+    outline = [research.SubTopicItem(title=f'主题{n}', overview='') for n in range(6)]
+    await pipeline._run_inner(context=UnifiedContext(session_id='s', user_message='酶', runtime=NS(workspace=None)), topic='酶',
+                              image_attachments=[], confirmed_outline=outline, stream=StreamBus(), client=None)
+    assert len(seen) == 6
+
+
+PROSE = '酶依靠活性中心结合底物，再经过过渡态转化为产物，因此降低反应的活化能，速率显著提高，并受温度和酸碱度的影响。' * 2
+
+
+async def write_part(*replies, title='引言'):
+    model, stream = Model(*replies), StreamBus()
+    body = await report_pipeline()._stream_report_step(
+        system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=stream, client=model, label='x',
+        call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title=title)
+    assert text_of(stream) == body
+    return body, model
+
+
+@pytest.mark.parametrize('heading', ['## 1. 引言\n\n', '## 引言\n\n', '# 1. 引言\n\n', '### 引言\n', '**1. 引言**\n\n', '1. 引言\n\n', '1、引言\n\n', '## 3. 引言\n\n', ''])
+async def test_the_program_puts_the_heading_of_a_part_right(heading):
+    body, model = await write_part('``INTRO``\n' + heading + PROSE)
+    assert body == '## 1. 引言\n\n' + PROSE and len(model.requests) == 1
+
+
+@pytest.mark.parametrize('reply,calls', [('## 引言\n\n' + PROSE, 1), ('```markdown\n## 1. 引言\n\n' + PROSE + '\n```', 1), (PROSE, 2)])
+async def test_a_part_without_its_label_is_recognised(reply, calls):
+    body, model = await write_part(reply)
+    assert body == '## 1. 引言\n\n' + PROSE and len(model.requests) == calls
+
+
+async def test_the_heading_of_another_part_is_no_answer():
+    with pytest.raises(research.ReportPartError):
+        await write_part('## 4. 别的章节\n\n' + PROSE)
+
+
+async def test_a_part_cut_at_the_limit_gets_more_room_and_is_kept():
+    cut = ('``INTRO``\n## 1. 引言\n\n' + PROSE + '\n\n' + PROSE[:30], 'length')
+    model = Model(cut)
+    with pytest.raises(research.ReportPartError) as failure:
+        await report_pipeline()._stream_report_step(
+            system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=StreamBus(), client=model, label='x',
+            call_id_root='x', max_tokens=1000, expected_section_number=1, expected_title='引言')
+    assert failure.value.body == '## 1. 引言\n\n' + PROSE  # whole paragraphs only
+    limits = [next(request[key] for key in ('max_tokens', 'max_completion_tokens') if key in request) for request in model.requests]
+    assert limits == [1000, 2000, 4000]
+
+
+async def write_report(tmp_path, *failing, error=None, cited=False):
+    pipeline, stream = report_pipeline(), StreamBus()
+    sections = tuple(research.ReportSectionPlan(f'S{n}', f'第{n}节', '', ()) for n in (1, 2))
+
+    async def outline(**_kwargs):
+        return research.ReportOutline(title='酶', sections=sections)
+
+    async def step(*, expected_section_number, expected_title, stream, **_kwargs):
+        if expected_section_number in failing:
+            raise error or research.ReportPartError('unusable')
+        body = f'## {expected_section_number}. {expected_title}\n\n{PROSE}'
+        await stream.content(body, source='x', stage='reporting')
+        return body
+    pipeline._gen_report_outline, pipeline._stream_report_step = outline, step
+    citations = CitationManager('r', cache_dir=tmp_path)
+    if cited:
+        citations.add_citation('CIT-1-01', 'web_search', NS(query='酶', summary='s', timestamp=''), '', {'citations': [{'title': '酶', 'url': 'https://example.org'}]})
+    text = await pipeline._write_report(topic='酶', blocks=[], citations=citations, stream=stream, client=None)
+    return text, text_of(stream), pipeline
+
+
+@pytest.mark.parametrize('part', [1, 2, 3, 4])
+async def test_one_part_that_fails_does_not_end_the_report(tmp_path, part):
+    text, shown, pipeline = await write_report(tmp_path, part)
+    assert re.findall(r'(?m)^## (\d)', text) == ['1', '2', '3', '4'] == re.findall(r'(?m)^## (\d)', shown)
+    assert text.count(PROSE) == 3 and '没能写出来' in text and len(pipeline._unwritten_parts) == 1
+
+
+async def test_a_model_that_writes_nothing_and_a_dead_provider_end_the_report(tmp_path):
+    for failing, error in (((1, 2, 3, 4), None), ((3,), ProviderError(500))):
+        with pytest.raises(research.IncompleteReportError):
+            await write_report(tmp_path, *failing, error=error)
+
+
+async def test_a_report_without_sources_says_so(tmp_path):
+    text, shown, _ = await write_report(tmp_path)
+    assert '未经查证' in text and shown.index('未经查证') < shown.index('## 1.')
+    assert '未经查证' not in (await write_report(tmp_path, cited=True))[0]
+
+
+SOURCE = [{'type': 'web', 'title': '酶', 'url': 'https://example.org'}]
+
+
+@pytest.mark.parametrize('name,result,cited', [
+    ('web_search', ToolResult(content='酶是蛋白质。', sources=SOURCE), True),
+    ('web_search', ToolResult(content='没有配置搜索服务。', success=False), False),
+    ('web_search', ToolResult(content='没有结果。'), False),
+    ('rag', ToolResult(content='No matching content was found.'), False),
+    ('exec', ToolResult(content='42'), True),
+    ('preprint', ToolResult(content='原文全文', sources=[{'type': 'paper', 'title': 'Enzymes', 'url': 'https://arxiv.org/abs/1'}]), True)])
+async def test_only_a_search_that_found_something_becomes_a_source(tmp_path, name, result, cited):
+    pipeline, stream = report_pipeline(), StreamBus()
+    queue = DynamicTopicQueue('t', max_length=5)
+    block = queue.add_block('酶', '')
+    citations = CitationManager('r', cache_dir=tmp_path)
+    context = UnifiedContext(session_id='s', user_message='酶')
+
+    async def summary(**_kwargs):
+        return '摘要'
+    pipeline._summarise_tool_result = summary
+    host = research._BlockLoopHost(pipeline=pipeline, block=block, queue=queue, citations=citations, topic='酶', stream=stream, context=context, client=None)
+    calls = [{'id': 'c1', 'name': name, 'arguments': '{"query": "酶", "paper": "2401.1"}'}]
+    outcome = await dispatch_tool_calls(tool_calls=calls, context=context, stream=stream, source='x', stage='researching', iteration_index=0,
+                                        registry=Registry(**{name: result}), kwarg_augmenter=lambda _name, args, _context=None: args)
+    await host._summarise_and_record(calls, outcome)
+    assert bool(citations.get_all_citations()) is cited
+    if name == 'preprint':  # the original text stays readable, and its page is linked
+        assert '原文全文' in outcome.tool_messages[0]['content']
+        assert 'https://arxiv.org/abs/1' in citations.format_citation_for_report('CIT-1-01')
+
+
+async def test_a_search_that_is_switched_off_is_no_lookup(monkeypatch):
+    import deeptutor.tools.web_search  # noqa: F401 - the package exports a function of the same name
+    from deeptutor.tools.builtin import WebSearchTool
+    monkeypatch.setattr(sys.modules['deeptutor.tools.web_search'], 'web_search', lambda **_kwargs: {'answer': '没有配置', 'citations': [], 'error_code': 'search_provider_not_configured'})
+    assert (await WebSearchTool().execute(query='酶')).success is False
+
+
+async def test_a_model_that_will_not_search_is_asked_once(monkeypatch):
+    pipeline = report_pipeline()
+    monkeypatch.setattr(pipeline, '_use_native_block_tools', lambda *_args: True)
+    host = research._BlockLoopHost(pipeline=pipeline, block=None, queue=None, citations=None, topic='', stream=None, context=None, client=None)
+    assert [await host.validate_terminal('FINISH', '文字') for _ in range(2)] == ['finish_without_tool', None]
+
+
+async def test_reasoning_only_and_empty_replies_are_not_answers():
+    assert research._recover_report_step_reply(LabeledStepResult(label=LABEL_UNKNOWN, text=''), expected_label='INTRO', expected_section_number=1,
+                                               expected_title='引言', repeated=True) == (LABEL_UNKNOWN, '')

@@ -156,8 +156,11 @@ def _replace_context(contexts: list[str], filename: str, text: str, error: str) 
         if not error
         else f"[File: {filename} - could not be read: {error}]"
     )
+    # The first reading may have left a note instead of text. Kept beside the
+    # parsed text, it told the model that a scan it can read is unreadable.
+    earlier = (f"[File: {filename}]", f"[File: {filename} — ", f"[File: {filename} - ")
     for index, context in enumerate(contexts):
-        if context.startswith(f"[File: {filename}]"):
+        if context.startswith(earlier):
             contexts[index] = replacement
             return
     contexts.append(replacement)

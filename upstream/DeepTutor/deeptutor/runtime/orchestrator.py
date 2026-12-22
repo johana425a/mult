@@ -638,6 +638,7 @@ class ChatOrchestrator:
                 None
                 if recovery.cause_blocks_retry(cause, failure_code)
                 or recovery.code_blocks_auto_retry(failure_code)
+                or getattr(failure, "retries_spent", False)
                 or held_meta.get("follow_up_round")
                 else recovery.plan_recovery(
                     kind,

@@ -25,7 +25,7 @@ itself stays capability-agnostic.
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from deeptutor.runtime.agentic.labeled_step import LabeledStepResult, run_labeled_step
@@ -118,6 +118,14 @@ class LoopHost(Protocol):
         the loop, or ``None`` to accept the terminal label.
         """
         return None
+
+    def accepts_unlabelled(self, text: str, repeated: bool) -> bool:
+        """Whether a complete reply without a label ends the loop as its answer.
+
+        ``repeated`` is true when the model was already asked for the label.
+        Optional: without it, only a repeated reply is accepted.
+        """
+        return repeated
 
     def protocol_retry_notice(self) -> str:
         """Notice text shown when a protocol violation triggers a retry."""
@@ -224,6 +232,7 @@ async def run_agentic_loop(
     completed = False
     iterations_run = 0
     max_iter = max(1, max_iterations)
+    unlabelled = False
 
     for iteration in range(max_iter):
         await host.guard_context_window(
@@ -260,7 +269,11 @@ async def run_agentic_loop(
         )
         iterations_run += 1
 
-        violation = _protocol_violation(step, protocol)
+        plain_label = _plain_label(step, protocol, host, repeated=unlabelled)
+        unlabelled = step.label == LABEL_UNKNOWN and bool(step.text.strip())
+        if plain_label:
+            step = replace(step, label=plain_label)
+        violation = None if plain_label else _protocol_violation(step, protocol)
         if violation:
             await _emit_retry_notice(
                 stream=stream,
@@ -296,10 +309,11 @@ async def run_agentic_loop(
                         host=host,
                     )
                     continue
-            if step.label in protocol.final and not stream_body_live:
+            if step.label in protocol.final and (not stream_body_live or plain_label):
                 # When body chunks have already been streamed live by
                 # ``run_labeled_step``, calling ``host.emit_final`` here
-                # would double-emit the text into the chat bubble.
+                # would double-emit the text into the chat bubble. A reply
+                # without its label went to the trace instead.
                 await host.emit_final(step.text, final_meta)
             final_text = step.text
             final_label_seen = step.label
@@ -400,6 +414,32 @@ async def run_agentic_loop(
         messages=messages,
         completed=completed,
     )
+
+
+def _plain_label(
+    step: LabeledStepResult,
+    protocol: LabelProtocol,
+    host: LoopHost,
+    *,
+    repeated: bool,
+) -> str | None:
+    """The label that a reply without a usable one plainly means.
+
+    DeepSteam: models trained on native tool calls send the calls and no label,
+    and many models finish with the bare answer. Every such round was thrown
+    away and asked for again, up to the iteration limit, and the answer was
+    then lost. Real tool calls and a finished answer say enough by themselves.
+    """
+    if step.tool_calls and protocol.tool_label is not None:
+        # ``THINK`` with calls is the same thing: the thought came first.
+        return protocol.tool_label if step.label in {LABEL_UNKNOWN, "THINK"} else None
+    if step.label != LABEL_UNKNOWN or not step.text.strip() or len(protocol.terminal) != 1:
+        return None
+    if find_inline_labels(step.text, allowed_labels=protocol.allowed):
+        return None
+    accepts = getattr(host, "accepts_unlabelled", None)
+    accepted = accepts(step.text, repeated) if accepts is not None else repeated
+    return next(iter(protocol.terminal)) if accepted else None
 
 
 def _protocol_violation(

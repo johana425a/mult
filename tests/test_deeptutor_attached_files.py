@@ -212,6 +212,18 @@ class ChatPdfTests(unittest.TestCase):
         self.assertNotIn("images/", records[0]["extracted_text"])
         self.assertIn("Vmax", records[0]["extracted_text"])
 
+    def test_the_parsed_text_takes_the_place_of_the_note_that_none_was_found(self):
+        from deeptutor.services.session import attachment_parsing
+
+        parse = mock.Mock(return_value=SimpleNamespace(markdown="识别出的正文"))
+        first_reading = [f"[File: 扫描.pdf {dash} could not be read: no text layer]" for dash in "—-"]
+        for note in first_reading:
+            with mock.patch.object(attachment_parsing, "get_parse_service", return_value=SimpleNamespace(parse=parse)):
+                _, texts = asyncio.run(attachment_parsing.parse_chat_pdf_attachments(
+                    [attachment("扫描.pdf")], session_id="s", document_texts=[note, "[File: b.txt]\n正文"],
+                    attachment_store=SimpleNamespace(resolve_path=lambda **_: Path("扫描.pdf"))))
+            self.assertEqual(texts, ["[File: 扫描.pdf]\n识别出的正文", "[File: b.txt]\n正文"])
+
     def test_the_text_only_parse_leaves_page_pictures_out_and_keeps_its_own_cache(self):
         from deeptutor.services.parsing.engines.text_only.engine import TextOnlyParser
         from deeptutor.services.parsing.service import ParseService

@@ -518,6 +518,9 @@ class WebSearchTool(_PromptHintsMixin, BaseTool):
                 for citation in citations
             ],
             metadata=result if isinstance(result, dict) else {"raw": answer},
+            # DeepSteam: a search that is switched off or has no provider is not
+            # a search. It used to count as one for the evidence rule.
+            success=not (isinstance(result, dict) and result.get("error_code")),
         )
 
 
@@ -606,6 +609,7 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
                 content="arXiv search is temporarily unavailable (rate-limited or network error). Please try again later.",
                 sources=[],
                 metadata={"provider": "arxiv", "papers": [], "error": True},
+                success=False,
             )
         if not papers:
             return ToolResult(

@@ -36,23 +36,26 @@ system:
   obsidian_kb_system_note: "用户已挂载知识库 {kb_name}，这是一个只读 Obsidian vault。请使用 obsidian_search、obsidian_list 和 obsidian_read 收集证据。不要调用 rag。"
 
 notices:
+  report_without_sources: "这次没有查到可以引用的资料。下面的内容来自模型已有的知识，未经查证，请自行核对。"
+  report_part_missing: "这一节没能写出来。其余部分不受影响；需要时可以重新生成这份报告。"
+  report_part_cut: "这一节太长，没有写完，上面保留了已经写好的部分。"
   report_incomplete: "报告未能完成，以下部分尚未写出：{parts}。请重试以生成完整报告。"
-  protocol_retry: "模型未遵循标签协议，正在重试。"
+  protocol_retry: "模型这一轮的回复格式不对，正在让它重写。"
   empty_tool_result: "工具未返回任何结果。"
   start_retrieval: "开始检索"
   tool_error: "{tool} 执行失败：{error}"
   too_many_tool_calls: "本轮请求 {requested} 次工具调用，已截断到上限 {limit}。"
-  max_iterations_reached: "当前研究块已达到迭代上限，强制 FINISH。"
+  max_iterations_reached: "这个子主题查找的次数已经用完，正在整理已有的内容。"
   partial_results: "{total} 个研究子主题中有 {failed} 个未能完成；报告基于其余已收集的证据生成。"
   rephrase_cap_reached: "ask_user 已达上限（{max_rounds} 轮）。请基于已有回答 FINISH 输出最优的精炼主题。"
   rephrase_only_ask_user: "在 rephrase 阶段仅允许调用 `ask_user`；本次 `{tool}` 被忽略。"
   append_rejected_empty: "APPEND 已拒绝：标签后第一行需提供新主题的标题。"
   append_rejected_full: "APPEND 已拒绝：主题队列已满。请继续当前研究块并 FINISH。"
-  append_rejected_full_progress: "队列已满；拒绝追加：{title}"
+  append_rejected_full_progress: "子主题已经够多，没有再加：{title}"
   append_rejected_duplicate: "APPEND 已拒绝：与已存在的研究块 {existing_id}（{existing_title!r}）过于相似。"
-  append_rejected_dup_progress: "APPEND 已拒绝：{title} 与已有研究块 {existing} 过于相似"
+  append_rejected_dup_progress: "和已有的子主题太接近，没有再加：{title}"
   append_accepted: "已追加研究块 {new_block_id}：{title}"
-  append_accepted_progress: "新增子主题：{title}（新研究块 {new_block_id}）"
+  append_accepted_progress: "新增子主题：{title}"
 
 protocol:
   missing_label: |

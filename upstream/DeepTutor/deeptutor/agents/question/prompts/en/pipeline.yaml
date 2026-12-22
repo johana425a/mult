@@ -313,7 +313,7 @@ protocol:
   force_finish_repair: |-
     Finalization protocol correction: the previous reply did not produce a valid ``FINISH``. Now output only the terminal payload: first line ``FINISH``, then the required content. Do not write ``THINK`` or ``TOOL``; do not call tools.
   fallback_final: |-
-    I reached the iteration limit without a valid ``FINISH``. The output may be incomplete.
+    Here are your questions.
 
 # ---------------------------------------------------------------------------
 # Notices (warnings emitted into the trace stream)
@@ -323,7 +323,7 @@ notices:
   empty_tool_result: "The tool completed without returning text output."
   too_many_tool_calls: "The model requested {requested} tools. At most {limit} can run in parallel in one iteration, so the list was truncated."
   tool_error: "{tool} failed: {error}"
-  protocol_retry: "The model violated the action-label protocol; retrying this iteration."
+  protocol_retry: "The model's reply had the wrong form; asking it to write the reply again."
   max_iterations_reached: "Reached the iteration ceiling. Producing the best output I can with what I have."
   context_window_guard: "Trimmed older tool results to keep within the model's context window."
   final_protocol_failed: "The model still did not produce a valid FINISH reply after the finalization prompt."
@@ -331,9 +331,12 @@ notices:
   plan_repair: "Checking and repairing the question plan while preserving your selected types and count."
   plan_unusable: "The model did not return a valid question plan after two repair attempts. Your selected question types and count have been preserved; no empty quiz was saved."
   plan_reasoning_retry: "The planner spent its whole budget reasoning and produced no plan; asking again with less thinking."
-  repair_attempted: "The previous question payload was invalid; repairing the schema once."
+  repair_attempted: "This question is incomplete; correcting it."
   repair_reasoning_retry: "The repair round produced no final question; retrying with a larger output budget and the same model settings."
-  repair_failed: "Repair did not fully fix the question; emitting the best-effort version."
+  repair_failed: "This question still has a small flaw; showing the best version."
+  question_skipped: "Question {number} could not be generated correctly and was left out."
+  questions_skipped: "{count} question(s) could not be generated correctly and were left out. Ask for more questions if you need them."
+  questions_unusable: "No question that can be answered was generated this time. Press Retry, or choose another model."
   tool_summarizer_failed: "Tool summarizer could not produce a summary ({error}); passing raw tool result forward."
 
 empty:

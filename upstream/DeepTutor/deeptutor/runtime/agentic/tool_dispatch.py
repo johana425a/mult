@@ -115,6 +115,10 @@ def tool_error_message_factory(
     return _message
 
 
+#: Tools whose result names its sources. Without one they found nothing.
+_SEARCH_TOOLS = frozenset({"rag", "web_search", "paper_search"})
+
+
 @dataclass(frozen=True)
 class DispatchOutcome:
     """Aggregated result of one iteration's tool dispatch.
@@ -135,6 +139,10 @@ class DispatchOutcome:
     # Names of the tools that ran and reported success. DeepSteam's evidence
     # guard counts only these: a failed, skipped or blocked call is no lookup.
     succeeded_tools: tuple[str, ...] = ()
+    # Ids of the calls whose result is no evidence: they failed, or searched and
+    # returned no source.
+    empty_call_ids: frozenset[str] = frozenset()
+    sources_by_id: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     terminate: bool = False
     terminate_payload: dict[str, Any] | None = None
     pause: bool = False
@@ -1011,6 +1019,16 @@ async def _collect_outcome(
             name
             for (_id, name, _args), result in zip(prepared, results, strict=False)
             if result.get("success")
+        ),
+        sources_by_id={
+            call_id: list(result["sources"])
+            for (call_id, _name, _args), result in zip(prepared, results, strict=False)
+            if result.get("sources")
+        },
+        empty_call_ids=frozenset(
+            call_id
+            for (call_id, name, _args), result in zip(prepared, results, strict=False)
+            if not result.get("success") or (name in _SEARCH_TOOLS and not result.get("sources"))
         ),
         terminate=terminate,
         terminate_payload=terminate_payload,

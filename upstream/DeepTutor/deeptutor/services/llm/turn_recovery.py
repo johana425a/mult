@@ -436,6 +436,40 @@ def plan_recovery(
     return None
 
 
+#: The longest wait that a provider may ask for before the learner is told.
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+async def wait_to_repeat_call(exc: Exception, budget: RecoveryBudget) -> bool:
+    """Wait after a failed model call that showed nothing; say if it may be repeated.
+
+    For work of many model calls, such as a report or a quiz. Starting the whole
+    turn again for one refused call costs all the calls before it. A failure that
+    outlasts the waits carries ``retries_spent``, so that nobody waits again.
+    """
+    from deeptutor.services.llm.error_mapping import retry_after_seconds
+
+    kind = classify_failure(exc)
+    if kind != TRANSIENT:
+        return False
+    limited = is_rate_limited(text=failure_text(exc)) or status_code_of(exc) == 429
+    plan = plan_recovery(
+        kind,
+        budget,
+        visible_output=False,
+        side_effects=False,
+        resumable=False,
+        rate_limited=limited,
+    )
+    asked = retry_after_seconds(exc) or 0.0
+    if plan is None or asked > MAX_RETRY_AFTER_SECONDS:
+        exc.retries_spent = True  # type: ignore[attr-defined]
+        return False
+    consume(budget, plan)
+    await asyncio.sleep(max(plan.delay, asked))
+    return True
+
+
 def retry_deadline_seconds() -> float:
     try:
         value = float(os.environ.get(RETRY_DEADLINE_ENV, "") or DEFAULT_RETRY_DEADLINE_SECONDS)
@@ -1271,6 +1305,7 @@ __all__ = [
     "AUTH",
     "CANCELLED",
     "MAX_ATTEMPTS",
+    "wait_to_repeat_call",
     "OTHER",
     "QUOTA",
     "REJECTED",
