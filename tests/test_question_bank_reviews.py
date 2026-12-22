@@ -224,6 +224,12 @@ class TestTheFirstReviewCountsFromTheAnswer:
         assert PracticeStore(bank.db_path).next_reviews([entry["id"]]) == due
 
 
+class TestAStoredReview:
+    def test_the_thoughts_saved_with_an_older_one_are_not_shown(self, bank):
+        change(answer(bank), ai_judgment="<think>漏减 1，所以错。</think>\n\n⚠️ 部分正确")
+        assert saved(bank)["ai_judgment"] == "⚠️ 部分正确"
+
+
 class TestWithdrawnQuestion:
     def test_it_is_no_mistake_and_never_comes_back(self, bank):
         answer(bank)

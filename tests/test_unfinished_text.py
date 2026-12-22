@@ -109,6 +109,11 @@ class CoWriterEdits(unittest.TestCase):
         # Somebody is waiting: a busy provider is reported within seconds.
         self.assertEqual({1}, {request['max_retries'] for request in self.asked})
 
+    def test_thoughts_are_not_shown_while_a_text_is_written(self):
+        self.text = '<think>先看语气</think>\n改好的全文。'
+        shown = [data.get('content') for name, data in self.streamed() if name == 'stream' and data.get('type') == 'content']
+        self.assertEqual('改好的全文。', ''.join(shown))
+
     def test_a_text_that_stopped_at_the_limit_is_refused(self):
         self.reason = 'length'
         self.assertRefused('The model stopped before the whole text was written. Your draft is unchanged. '
@@ -199,7 +204,7 @@ class BrokenStreams(unittest.TestCase):
         with self.assertRaisesRegex(Exception, 'connection reset'):
             prose()
 
-    def test_half_a_judgment_is_not_a_verdict(self):
+    def judged(self, *reply) -> list[dict]:
         with mock.patch('deeptutor.services.config.load_config_with_main', return_value={}):
             from deeptutor.api.routers import quiz_judge
 
@@ -221,10 +226,19 @@ class BrokenStreams(unittest.TestCase):
         async def allowed(_socket):
             return None
 
-        self.replies = [('✅ 正确', True)]
+        self.replies = [reply]
         with (mock.patch.object(factory, 'get_llm_config', config),
               mock.patch('deeptutor.api.routers.auth.ws_require_auth', allowed)):
             asyncio.run(quiz_judge.websocket_quiz_judge(Socket()))
+        return sent
+
+    def test_a_judgment_is_shown_without_the_thoughts_behind_it(self):
+        sent = self.judged('<think>漏减 1，所以错。</think>\n\n⚠️ 部分正确', False)
+        self.assertEqual([{'type': 'started'}, {'type': 'text', 'content': '⚠️ 部分正确'}, {'type': 'done'}], sent)
+        self.assertEqual(['started', 'error'], [frame['type'] for frame in self.judged('<think>还在想', False)])
+
+    def test_half_a_judgment_is_not_a_verdict(self):
+        sent = self.judged('✅ 正确', True)
         self.assertEqual(['started', 'text', 'error'], [frame['type'] for frame in sent])
         self.assertTrue(sent[-1]['content'].startswith('The model connection was interrupted.'))
 

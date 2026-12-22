@@ -587,13 +587,36 @@ async def test_the_plan_is_listed_and_its_json_is_not(label):
     assert activity_of(stream) == '两道选择题，由易到难。\n\n1. 酶的本质\n2. 活性部位'
 
 
-async def test_a_question_without_its_label_does_not_show_its_answer():
+async def test_what_is_thought_about_a_question_is_not_shown():
     stream = StreamBus()
     pair = await quiz_pipeline()._quiz_one(
         template=template(), question_number=1, total_questions=1, exploration_trace='', plan=quiz.QuizPlan(analysis='', templates=[template()]),
         user_message='酶', previous_pairs=[], image_attachments=[], context=UnifiedContext(session_id='s', user_message='酶'),
-        stream=stream, client=Model('``THINK``\n先想想考什么。', BODY))
-    assert pair.correct_answer == 'A' and activity_of(stream) == '先想想考什么。'
+        stream=stream, client=Model('``THINK``\n正确答案定为 A。', '<think>A 要写得和别的选项一样长。</think>' + BODY))
+    # Not the question without its label, and not the thoughts that name its answer.
+    assert pair.correct_answer == 'A' and activity_of(stream) == ''
+
+
+async def test_an_opening_that_is_written_again_is_shown_once():
+    from deeptutor.services.session import _turn_runtime_shared as shared
+
+    stream = StreamBus()
+    # A model that ends and goes on in one reply is asked again.
+    model = Model('``FINISH``\n题目依据第一讲。\n``THINK``\n还想再看一页。', '``FINISH``\n题目依据第一讲，共两道。')
+    opening, _trace = await quiz_pipeline()._explore(
+        context=UnifiedContext(session_id='s', user_message='出两道题'), user_message='出两道题', num_questions=2, difficulty='',
+        allowed_types=[], per_type_counts={}, conversation_context='', attachments=[], image_attachments=[], quiz_history=[],
+        stream=stream, client=model)
+    said = [(event.metadata.get('call_id'), event.content) for event in stream._history if shared._should_capture_assistant_content(event)]
+    taken_back = {shared._retracted_round_call_id(event) for event in stream._history} - {None}
+    assert len(model.requests) == 2 and len(taken_back) == 1 and '还想再看' in ''.join(text for _call, text in said)
+    assert shared._assemble_persisted_answer(said, taken_back).strip() == opening == '题目依据第一讲，共两道。'
+
+
+async def test_the_opening_of_a_quiz_must_not_give_answers_away():
+    for language in ('zh', 'en'):
+        rules = quiz.QuestionPipeline(language=language)._t('explore.system', kb_note='', tool_list='', num_questions=4)
+        assert {'zh': '还没有作答', 'en': 'not answered yet'}[language] in rules and '{num_questions}' not in rules
 
 
 async def test_an_outline_without_its_label_stays_out_of_the_activity_list():

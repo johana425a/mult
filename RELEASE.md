@@ -38,6 +38,9 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **添付資料の読み取り**　パスワード付き、破損、文字のないファイルは、それぞれの理由を伝えます。大きな PDF を読んでいる間に、ほかの会話が止まらなくなりました。200 ページの PDF で回答が始まるまで約 55 秒かかっていた、使わない画像の作成もなくしました（[ADR 0034](docs/adr-0034-deeptutor-upstream-fixes.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **問題と調査レポート**　問題や節の一部が作れなくても、できた部分を残し、足りない数や箇所を示します。必ず失敗していた簡易モードのレポートも動きます。失敗した検索や結果のない検索は、出典に並びません。まだ採点していない記述式の解答は、誤答として数えません（[ADR 0040](docs/adr-0040-quiz-and-research-replies.md)、[PR 35](https://github.com/johana425a/mult/pull/35)）。
 - **調査レポートのやり直し**　失敗したレポートや、書けなかった章のあるレポートは、調べ終えた内容を使って書き直せます（[ADR 0062](docs/adr-0062-research-report-retry.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
+- **自分の資料を出典にする調査レポート**　講義資料から書いたレポートに「出典が見つからない」という誤った注意が付き、出典の記号が文字のまま表示されていました。読んだ資料を番号とページで示し、長い資料も最後まで読みます。希望した長さは各章に割り振ります（[ADR 0087](docs/adr-0087-lectures-are-sources.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **書いた数だけの問題**　「4 問：選択問題 2 問、正誤問題 1 問、計算問題 1 問」のように全体と内訳を書くと、足し合わせて 8 問を作っていました。書いた数だけを作ります。選択肢のない質問では、記述欄が最初から開きます（[ADR 0050](docs/adr-0050-settings-and-surfaces-in-chat.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **答えとモデルの下書きを先に見せない**　問題の前置きや作業の一覧に、計算の答えや正解が出ていました。前置きは資料とページだけを示します。記述の答えの「AI 評価」と Co-Writer の途中の文章に出ていた、モデルが考えている途中の文も表示しません（[ADR 0040](docs/adr-0040-quiz-and-research-replies.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **GPT-6 への対応**　GPT-6 では、接続テストも会話もすべて失敗していました。モデルが受け付けない設定を、名前の版番号とサービスの返答から判断します（[ADR 0057](docs/adr-0057-what-openai-models-accept.md)、[PR 39](https://github.com/johana425a/mult/pull/39)）。
 - **アプリの決まりをどのモデルにも届ける**　思考の強さを選んだ OpenAI のモデルには、「資料を開いてから答える」「ページを示す」「調べていないことを調べたと書かない」といったアプリの決まりが届いていませんでした。チャット、読書、個別学習のすべてで届くようにしました（[ADR 0084](docs/adr-0084-rules-reach-every-model.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **本と読書の道具を OpenAI のモデルでも**　OpenAI の API キーを使うと、本、読書中の小テスト、翻訳、単語、図の作成が必ず失敗していました。JSON での回答を頼む設定を、OpenAI が今使っている形式で送ります（[ADR 0057](docs/adr-0057-what-openai-models-accept.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
@@ -51,7 +54,7 @@ PR 24、26～29、31、33、34 の変更は、まとめて確認したうえで 
 - **本の状態とモデルの一覧**　開いた章から書く本を「途中で止まった」と表示していました。今は待っている状態だとわかり、章と章の間でモデルを変えられます。本と作業スペースのアシスタントでは、モデルの一覧の名前が画面の端で隠れていました。空いている側に開きます（[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **操作できる図**　デスクトップ版では、操作できる図に「部品をダウンロードできない」という注意が必ず出て、Chart.js と d3 の図は空でした。アプリに入っている部品を読み込めるようにし、図を全画面でも開けます。授業の操作できるページも、数式をアプリの部品で描くので、ネットワークにつながらなくても表示できます（[ADR 0045](docs/adr-0045-drawings-as-models-write-them.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **作業スペースのアシスタント**　Enter で送信し、いちばん新しい回答まで画面が進みます。ツールの結果は折りたたみ、回答は見出しや表の形で表示します（[PR 47](https://github.com/johana425a/mult/pull/47)）。
-- **選んだ文の翻訳と Word への書き出し**　読書中の「翻訳」は、直前の回答ではなく、選んだ文を訳します。Co-Writer から Word に書き出した数式は、記号の並びではなく、読める文字になります（[PR 47](https://github.com/johana425a/mult/pull/47)）。
+- **選んだ文の翻訳と Word への書き出し**　読書中の「翻訳」は、直前の回答ではなく、選んだ文を訳します。Co-Writer では、モデルが書いた数式がプレビューで式として表示され、Word に書き出したときも読める文字になります（[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **途中で終わった文章を完成として扱わない**　Co-Writer は、最後まで書けた文章だけを原稿に入れます。回答の中のファイルへのリンクを押しても、会話から離れません（[ADR 0074](docs/adr-0074-unfinished-text.md)、[ADR 0077](docs/adr-0077-links-to-files-in-answers.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **モデルの接続を一つの画面で**　サービスの追加、接続の確認、モデルの選択を一つの画面で終えられます。サービスは「通义」「智谱」などの中国語の名前でも探せます（[ADR 0081](docs/adr-0081-settings-where-the-learner-is.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。
 - **問題集とノート**　問題ごとに、自分の答え、参考答案、講評を表示します。問題の表は、列の名前が中国語でも、シートが複数でも取り込みます。ノートに保存した授業と小テストには、問題と解説も残ります（[ADR 0065](docs/adr-0065-question-bank-answers-and-reviews.md)、[ADR 0068](docs/adr-0068-a-learners-walk.md)、[PR 47](https://github.com/johana425a/mult/pull/47)）。

@@ -137,6 +137,7 @@ _PROTOCOL_QUIZ = LabelProtocol(
     tool_label=LABEL_TOOL,
     # Without its label a question is still a question, with its answer in it.
     unshown=frozenset({LABEL_UNKNOWN}),
+    unshown_thoughts=True,
 )
 _PROTOCOL_REPAIR = LabelProtocol(
     allowed=(LABEL_FINISH,),
@@ -145,6 +146,7 @@ _PROTOCOL_REPAIR = LabelProtocol(
     final=frozenset({LABEL_FINISH}),
     tool_label=None,
     unshown=frozenset({LABEL_UNKNOWN}),
+    unshown_thoughts=True,
 )
 
 DEFAULT_MAX_EXPLORE_ITERATIONS = 8
@@ -1929,6 +1931,7 @@ class QuestionPipeline:
             final_meta=final_meta,
             eager_sub_trace=eager_sub_trace,
             unshown_labels=protocol.unshown,
+            unshown_thoughts=protocol.unshown_thoughts,
         )
 
     # ------------------------------------------------------------------

@@ -28,6 +28,7 @@ from collections.abc import Awaitable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
+from deeptutor.core.trace import merge_trace_metadata
 from deeptutor.runtime.agentic.labeled_step import LabeledStepResult, run_labeled_step
 from deeptutor.runtime.agentic.labels import LABEL_UNKNOWN, find_inline_labels
 from deeptutor.runtime.agentic.messages import (
@@ -63,6 +64,8 @@ class LabelProtocol:
     * ``unshown``      — labels whose text is data for the program (JSON with
       the plan, or a question with its answer). It is returned as usual and
       kept out of the activity list the learner reads.
+    * ``unshown_thoughts`` — the same for everything the model thinks: whoever
+      writes a question thinks about its answer.
     """
 
     allowed: tuple[str, ...]
@@ -71,6 +74,7 @@ class LabelProtocol:
     final: frozenset[str]
     tool_label: str | None
     unshown: frozenset[str] = frozenset()
+    unshown_thoughts: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,11 +275,14 @@ async def run_agentic_loop(
             eager_sub_trace=eager_sub_trace,
             implicit_think_label=implicit_think_label,
             unshown_labels=protocol.unshown,
+            unshown_thoughts=protocol.unshown_thoughts,
         )
         iterations_run += 1
 
         plain_label = _plain_label(step, protocol, host, repeated=unlabelled)
         unlabelled = step.label == LABEL_UNKNOWN and bool(step.text.strip())
+        # The body of this reply is on screen already, under this trace.
+        shown_meta = final_meta if stream_body_live and step.label in protocol.final else None
         if plain_label:
             step = replace(step, label=plain_label)
         violation = None if plain_label else _protocol_violation(step, protocol)
@@ -292,6 +299,9 @@ async def run_agentic_loop(
                 step=step,
                 violation=violation,
                 host=host,
+            )
+            await _take_back_body(
+                stream, source=source, stage=stage, step=step, final_meta=shown_meta
             )
             continue
 
@@ -312,6 +322,9 @@ async def run_agentic_loop(
                         step=step,
                         violation=violation,
                         host=host,
+                    )
+                    await _take_back_body(
+                        stream, source=source, stage=stage, step=step, final_meta=shown_meta
                     )
                     continue
             if step.label in protocol.final and (not stream_body_live or plain_label):
@@ -485,6 +498,32 @@ async def _emit_retry_notice(
         source=source,
         stage=stage,
         metadata={"trace_kind": "warning", "protocol_violation": violation},
+    )
+
+
+async def _take_back_body(
+    stream: StreamBus,
+    *,
+    source: str,
+    stage: str,
+    step: LabeledStepResult,
+    final_meta: dict[str, Any] | None,
+) -> None:
+    """Take a refused reply's streamed body back out of the answer.
+
+    DeepSteam: the corrected reply says the same once more, and the learner
+    read the opening of a quiz twice.
+    """
+    if final_meta is None or not step.text:
+        return
+    await stream.progress(
+        "",
+        source=source,
+        stage=stage,
+        metadata=merge_trace_metadata(
+            final_meta,
+            {"trace_kind": "call_status", "call_state": "complete", "answer_visible": False},
+        ),
     )
 
 

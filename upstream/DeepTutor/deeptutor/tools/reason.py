@@ -64,7 +64,7 @@ async def reason(
         dict with keys ``query``, ``answer``, ``model``.
     """
     from deeptutor.services.config import get_agent_params
-    from deeptutor.services.llm import get_token_limit_kwargs
+    from deeptutor.services.llm import clean_thinking_tags, get_token_limit_kwargs
     from deeptutor.services.llm import stream as llm_stream
     from deeptutor.services.llm.config import get_llm_config
 
@@ -110,7 +110,7 @@ async def reason(
         **kwargs,
     ):
         _chunks.append(_c)
-    answer = "".join(_chunks)
+    answer = clean_thinking_tags("".join(_chunks))
 
     return {
         "query": query,

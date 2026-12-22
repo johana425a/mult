@@ -4392,10 +4392,21 @@ class SQLiteSessionStore:
             "resolved": bool(row["resolved"]) if "resolved" in keys else is_correct,
             "bookmarked": bool(row["bookmarked"]),
             "followup_session_id": row["followup_session_id"] or "",
-            "ai_judgment": (row["ai_judgment"] or "") if "ai_judgment" in keys else "",
+            "ai_judgment": SQLiteSessionStore._judgment(row["ai_judgment"] or "")
+            if "ai_judgment" in keys
+            else "",
             "created_at": float(row["created_at"]),
             "updated_at": float(row["updated_at"]),
         }
+
+    @staticmethod
+    def _judgment(text: str) -> str:
+        """Reviews stored before 2026-12-22 can open with the model's own thoughts."""
+        if "<think" not in text:
+            return text
+        from deeptutor.services.llm.utils import clean_thinking_tags
+
+        return clean_thinking_tags(text)
 
     # ---- question bank (notebook_entries) queries -----------------------
 

@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
@@ -414,6 +415,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 len(image_records),
             )
 
+    answer, said = AnswerOnly(), False
     try:
         async with asyncio.timeout(2 * 60):
             async for chunk in llm_stream(
@@ -422,11 +424,17 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 max_retries=WAITED_FOR_RETRIES,
                 **stream_kwargs,
             ):
-                if not chunk:
-                    continue
-                if not await safe_send({"type": "text", "content": chunk}):
-                    break
-        await safe_send({"type": "done"})
+                text = answer.feed(chunk or "")
+                if text and not await safe_send({"type": "text", "content": text}):
+                    return
+                said = said or bool(text)
+            if text := answer.flush():
+                said = True
+                await safe_send({"type": "text", "content": text})
+        # Thoughts without a verdict are no verdict.
+        await safe_send(
+            {"type": "done"} if said else {"type": "error", "content": "AI judge failed."}
+        )
     except TimeoutError:
         await safe_send({"type": "error", "content": "AI judge timed out. Please try again."})
     except WebSocketDisconnect:

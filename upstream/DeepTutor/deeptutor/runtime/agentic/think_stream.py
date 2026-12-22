@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 
 __all__ = [
+    "AnswerOnly",
     "THINK_CLOSE_RE",
     "THINK_OPEN_RE",
     "InlineThinkFilter",
@@ -81,6 +82,33 @@ class InlineThinkFilter:
 
     def _kind(self) -> str:
         return "thinking" if self._in_think else "content"
+
+
+class AnswerOnly:
+    """What a person may read of a raw model stream: the answer, not the thoughts.
+
+    DeepSteam: ``llm.stream`` hands over a thinking model's reasoning between
+    ``<think>`` tags. The review of a written answer opened with the model's
+    own notes, and so did a text that the writing assistant was still writing.
+    """
+
+    def __init__(self) -> None:
+        self._inline = InlineThinkFilter()
+        self._started = False
+
+    def feed(self, chunk: str) -> str:
+        return self._answer(self._inline.feed(chunk))
+
+    def flush(self) -> str:
+        """Release whatever is still held back (stream ended)."""
+        return self._answer(self._inline.flush())
+
+    def _answer(self, segments: list[tuple[str, str]]) -> str:
+        text = "".join(text for kind, text in segments if kind == "content")
+        if not self._started:
+            text = text.lstrip()
+            self._started = bool(text)
+        return text
 
 
 def split_inline_think(text: str) -> list[tuple[str, str]]:

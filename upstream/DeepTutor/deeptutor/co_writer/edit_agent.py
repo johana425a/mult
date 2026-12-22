@@ -11,6 +11,7 @@ import uuid
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.co_writer.storage import _atomic_write_json
+from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.services.llm import StreamOutcome, clean_thinking_tags, get_llm_config
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
@@ -166,6 +167,7 @@ class EditAgent(BaseAgent):
         room = max(self.get_max_tokens(), min(needed, limit) if limit else needed)
         outcome = StreamOutcome()
         chunks: list[str] = []
+        answer = AnswerOnly()
         async for chunk in self.stream_llm(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
@@ -176,8 +178,10 @@ class EditAgent(BaseAgent):
             if not chunk:
                 continue
             chunks.append(chunk)
-            if on_chunk is not None:
-                await on_chunk(chunk)
+            if on_chunk is not None and (text := answer.feed(chunk)):
+                await on_chunk(text)
+        if on_chunk is not None and (text := answer.flush()):
+            await on_chunk(text)
         if outcome.error is not None:
             raise outcome.error
         if outcome.truncated:
