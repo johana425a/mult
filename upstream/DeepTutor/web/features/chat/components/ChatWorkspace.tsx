@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
+import { draftFromUnsent } from "@/features/chat/model/unsent-draft";
 import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-language-save";
 
 import {
@@ -1853,6 +1854,15 @@ export default function ChatWorkspace() {
       .catch(() => undefined);
   }, []);
 
+  const handleDiscardUnsent = useCallback(() => {
+    const draft = draftFromUnsent(
+      state.messages.at(-1),
+      composerRef.current?.querySelector("textarea")?.value,
+    );
+    discardUnsentMessage();
+    if (draft) prefillInputRef.current?.(draft);
+  }, [composerRef, discardUnsentMessage, state.messages]);
+
   const handleSend = useCallback(
     async (content: string) => {
       if (sessionSubmissionBlocked(sessionIdParam, state.sessionId, sessionLoading, sessionLoadFailed)) {
@@ -2732,7 +2742,7 @@ export default function ChatWorkspace() {
                       ) : null}
                       <button
                         type="button"
-                        onClick={discardUnsentMessage}
+                        onClick={handleDiscardUnsent}
                         className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
                       >
                         {discardUnsentLabel(i18n?.language)}
