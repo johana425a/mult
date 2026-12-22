@@ -1548,12 +1548,19 @@ class LearningService:
         result = self._store.mutate(book_id, set_focus)
         return result[0] if isinstance(result, tuple) else result
 
-    def note_question_help(self, book_id: str) -> None:
-        """Remember that the learner asked for help with the open question."""
+    def note_question_help(self, book_id: str, message: str) -> None:
+        """Remember it when *message* asks for help with the open question."""
+        from deeptutor.learning.grading import asks_for_help
+        from deeptutor.learning.pending import asks_about_options, is_typed_choice
 
         def note(tx):
             interaction = tx.active_interaction()
             pending = tx.progress.pending_question
+            options = getattr(interaction and interaction.question or pending, "choice_map", {})
+            if options and is_typed_choice(message, options):
+                return
+            if not (asks_for_help(message) or options and asks_about_options(message, options)):
+                return
             if interaction is not None:
                 interaction.question.hints_used += 1
                 tx.put_interaction(interaction)

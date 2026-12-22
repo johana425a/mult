@@ -309,7 +309,9 @@ def next_objective(
     # then is waited for, or its card could not be posed again.
     if focus_id and (focus_id not in deferred_ids or progress.focus_reason == "explanation"):
         focus_kp, focus_module_id, focus_module_name = find_knowledge_point(progress, focus_id)
-        if focus_kp is not None and not is_mastered(progress, focus_kp):
+        # A mistake is corrected first, also on what the learner says they know.
+        owed = progress.control_state in {"wrong_reteach", "micro_drill"}
+        if focus_kp is not None and (owed or not is_mastered(progress, focus_kp)):
             return NextStep(
                 action="learn",
                 module_id=focus_module_id,

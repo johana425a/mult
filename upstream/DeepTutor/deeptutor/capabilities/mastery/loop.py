@@ -996,17 +996,16 @@ class MasteryLoopCapability:
 
     async def _note_help_request(self, context: UnifiedContext, status: dict[str, Any]) -> None:
         """Record help asked for while a question is open, before it is given."""
-        from deeptutor.learning.grading import asks_for_help
         from deeptutor.learning.service import LearningService
         from deeptutor.learning.storage import LearningStore
 
         if not status.get("pending_interaction") or context.metadata.get("mastery_card_answered"):
             return
-        if not asks_for_help(_learner_message(context) or ""):
-            return
         try:
             await asyncio.to_thread(
-                LearningService(LearningStore()).note_question_help, str(status["path_id"])
+                LearningService(LearningStore()).note_question_help,
+                str(status["path_id"]),
+                _learner_message(context) or "",
             )
         except Exception:
             logger.warning("Failed to note help on the open question", exc_info=True)

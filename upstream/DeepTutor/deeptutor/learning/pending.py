@@ -168,6 +168,10 @@ _PICK_WORDS = (
 )
 
 
+def _clauses(text: str) -> list[str]:
+    return re.split(r"[，。,.；;!！\n]|但是?|\bbut\b", text, flags=re.IGNORECASE)
+
+
 def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
     """Labels the learner says they pick, clause by clause.
 
@@ -176,7 +180,7 @@ def _picked_labels(text: str, labels: Iterable[str]) -> list[str]:
     """
     clauses = [
         clause
-        for clause in re.split(r"[，。,.；;!！\n]|但是?|\bbut\b", text, flags=re.IGNORECASE)
+        for clause in _clauses(text)
         if not re.search(
             r"(?:不|没|别)[^选]{0,4}选|"
             r"(?:n't|\bnot|\bnever)\s+(?:\w+\s+)?(?:choose|pick|select|go\s+with)\b",
@@ -230,6 +234,48 @@ def resolve_choice_submission(answer: str, options: dict[str, str]) -> str:
     return mentioned[0] if len(mentioned) == 1 else ""
 
 
+#: "..., right?" after a pick. It asks for the verdict that grading gives.
+_CONFIRM_RE = re.compile(
+    r"(?:这样)?(?:(?:对|是|行|可以|正确)(?:不对|不是|不行|[吗么吧])\s*[?？]*|"
+    r"\b(?:right|correct)\s*[?？]+)$",
+    re.IGNORECASE,
+)
+#: Words after "B:" that ask about the option or reject it.
+_DISCUSSES_RE = re.compile(
+    r"[?？吗]|么\s*$|什么|为何|怎么|怎样|如何|哪|区别|意思|讲|解释|说说|提示|"
+    r"不懂|没懂|不明白|不知道|我不会|是不是|能不能|"
+    r"\b(?:why|what|how|which|can|could|would|explain|mean|hint|help)\b|"
+    r"^(?:选项|项|是|就是|肯定|应该|明显|is|\s)*(?:不对|不是|错|排除|wrong\b|not\b)",
+    re.IGNORECASE,
+)
+#: A clause that wonders about a pick, or tells of an earlier one.
+_NO_COMMITMENT_RE = re.compile(
+    r"吗|么\s*$|是不是|是否|能不能|可不可以|要不要|该不该|怎样|哪|如果|假如|要是|"
+    r"上一?[题次]|刚才|刚刚|之前|昨天|\b(?:if|earlier|last\s+(?:time|one|question))\b",
+    re.IGNORECASE,
+)
+#: "a" as the article: "I pick a harder one" names no option.
+_ARTICLE_RE = re.compile(
+    r"(?<![0-9A-Za-z])a\s+(?!(?:because|since|as|and|but|or|is|for|then|please)\b)[A-Za-z]"
+)
+
+
+def _labels_an_answer(match: re.Match[str], body: str, options: dict[str, str]) -> bool:
+    """Whether "B: ..." gives option B, and does not ask about it.
+
+    Everything that began with a letter and a mark was an answer once, so
+    "D-氨基酸是什么" was graded as option D.
+    """
+    said, wanted = _squeezed(match.group(2)), _squeezed(body)
+    if wanted.startswith(said) or len(said) > 1 and said in wanted:
+        return True
+    if match.string[match.end(1) : match.start(2)].strip() == "-":
+        return False
+    return not _DISCUSSES_RE.search(match.group(2)) and not _mentioned_labels(
+        match.group(2), options
+    )
+
+
 def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) -> bool:
     """Whether *answer* identifies exactly one option on a choice question.
 
@@ -240,6 +286,12 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
     if not option_map:
         return False
     candidate = str(answer or "").strip()
+    confirm = _CONFIRM_RE.search(candidate)
+    stated = candidate[: confirm.start()].rstrip(" ,，、。") if confirm else ""
+    if stated and not _CONFIRM_RE.search(stated) and is_readable_choice_answer(stated, option_map):
+        # "B 对吗" only asks. "我选 B 对吗" and "B，对吗" pick.
+        picked = resolve_choice_submission(stated, option_map)
+        return bool(_picked_labels(stated, [picked])) or candidate[len(stated)] in ",，、。"
     resolved = resolve_choice_submission(candidate, option_map)
     if not resolved:
         return False
@@ -249,9 +301,14 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
     if re.fullmatch(rf"{re.escape(resolved)}[\u3002.!\uff01]?", candidate, re.IGNORECASE):
         return True
     prefix_match = OPTION_PREFIX_RE.match(candidate)
-    if prefix_match and prefix_match.group(1).upper() == resolved:
+    if (
+        prefix_match
+        and prefix_match.group(1).upper() == resolved
+        and _labels_an_answer(prefix_match, option_map[resolved], option_map)
+    ):
         return True
-    if _squeezed(candidate) == _squeezed(option_map[resolved]):
+    body = _squeezed(option_map[resolved])
+    if body and _squeezed(candidate) in (body, resolved.casefold() + body):
         return True
 
     # The label and the reason for it: "B, because it makes protein". The reason
@@ -272,7 +329,19 @@ def is_readable_choice_answer(answer: str, options: list[str] | dict[str, str]) 
         re.IGNORECASE,
     ):
         return False
-    return _picked_labels(candidate, [resolved]) == [resolved]
+    if resolved == "A" and _ARTICLE_RE.search(candidate):
+        return False
+    said = "\n".join(c for c in _clauses(candidate) if not _NO_COMMITMENT_RE.search(c))
+    return _picked_labels(said, [resolved]) == [resolved]
+
+
+_BRACKETS = str.maketrans(dict.fromkeys("()（）[]【】", " "))
+#: What turns an option into a question about it.
+_QUESTION_FRAME_RE = re.compile(
+    r"^(?:那|就|答案|应该|难道|会|不|是)+|(?:对|是)?[吗吧么呢啊]?[\s?？。!！]*$|"
+    r"^(?:so\s+)?(?:is|isn't)\s+(?:it|this|the\s+answer)\s+",
+    re.IGNORECASE,
+)
 
 
 def is_typed_choice(message: str, options: dict[str, str]) -> bool:
@@ -284,10 +353,28 @@ def is_typed_choice(message: str, options: dict[str, str]) -> bool:
         re.fullmatch(
             rf"\s*(?:我|那|应该|觉得|认为|答案|正确|是|就|选项?|选择|的|为|[:：,，\s])*{re.escape(label)}"
             r"(?:选项|吧|啊|呢|了|项|[。.!！\s])*",
-            message,
+            message.translate(_BRACKETS),
             re.IGNORECASE,
         )
     )
+
+
+def asks_about_options(message: str, options: dict[str, str]) -> bool:
+    """Whether a message that picks nothing puts an option to the tutor: "是 B 吗".
+
+    The reply may rule that option in or out, so what the learner picks next
+    does not show what they knew.
+    """
+    if is_typed_choice(message, options):
+        return False
+    text = re.sub(r"(?<![0-9A-Za-z])a(?=\s+[a-z])", " ", message)
+    if _mentioned_labels(text, options):
+        return True
+    if not re.search(r"[?？吗]|[么吧]\s*$|是不是|还是|\bor\b", message, re.IGNORECASE):
+        return False
+    named = _squeezed(_QUESTION_FRAME_RE.sub("", message))
+    bodies = [body for body in map(_squeezed, options.values()) if len(body) > 1]
+    return any(body in named or len(named) > 1 and named in body for body in bodies)
 
 
 @dataclass(frozen=True, slots=True)

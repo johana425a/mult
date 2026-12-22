@@ -38,7 +38,7 @@ from deeptutor.learning.models import (  # noqa: E402
     KnowledgeType,
     LearningModule,
 )
-from deeptutor.learning.pending import is_typed_choice  # noqa: E402
+from deeptutor.learning.pending import asks_about_options, is_typed_choice  # noqa: E402
 from deeptutor.learning.service import LearningService  # noqa: E402
 from deeptutor.learning.storage import LearningStore  # noqa: E402
 from deeptutor.services.session.turns.learning_adapter import LearningTurnAdapter  # noqa: E402
@@ -240,6 +240,23 @@ class QuantitativeGate(MasteryCase):
         self.assertTrue(payload["is_correct"])
         self.assertFalse(payload["counted"])
         self.assertTrue((await self.answer())["counted"])
+
+    async def test_asking_whether_an_option_is_right_is_help(self):
+        # "是 B 吗" got a reply, and the next pick counted as if nothing had been said.
+        for message, hints in (("是 B 吗", 1), ("B or C?", 1), ("我选 B，对吗？", 0), ("谢谢", 0)):
+            self.build(MEMORY)
+            await self.quiz()
+            context = UnifiedContext(
+                session_id="session",
+                user_message=message,
+                metadata={
+                    "mastery_mode": True,
+                    "mastery_path_id": PATH,
+                    "learner_message": message,
+                },
+            )
+            await MasteryLoopCapability().pre_loop(context, None)
+            self.assertEqual(self.progress.pending_question.hints_used, hints, message)
 
     async def test_a_correct_answer_never_lowers_recorded_progress(self):
         self.build(MEMORY)
@@ -512,6 +529,29 @@ class Wording(unittest.TestCase):
             self.assertTrue(is_typed_choice(message, options), message)
         for message in ("C为什么错", "不选C", "我不会选C", "应该别选 C", "I wouldn't pick C", "A和C", "讲讲C"):
             self.assertFalse(is_typed_choice(message, options), message)
+
+    def test_a_letter_that_begins_a_question_is_no_answer(self):
+        options = {o["label"]: o["body"] for o in OPTIONS}
+        for message in (
+            "C. 磷脂无法侧向扩散", "C、因为磷脂不会动", "C：它不是蛋白质", "C 磷脂无法侧向扩散", "(C)",
+            "我选C，对吗？", "选C对吗", "C，对吧？", "I pick C, right?", "选C，再讲讲", "之前没学过，选C",
+        ):
+            self.assertTrue(is_typed_choice(message, options), message)
+            self.assertFalse(asks_about_options(message, options), message)
+        for message in (
+            "D-氨基酸是什么", "D-氨基酸", "C. 是什么意思", "C：讲一下", "B、C 有什么区别", "C、不对",
+            "是C吗", "答案是C吗", "应该选C吗", "C对吗", "如果选C会怎样", "上一题选C", "C?", "C or D?",
+            "磷脂无法侧向扩散对吗", "是膜蛋白完全固定不动吗？",
+        ):
+            self.assertFalse(is_typed_choice(message, options), message)
+            self.assertTrue(asks_about_options(message, options), message)
+        for message in ("I pick a harder question", "give me a break", "今天天气怎么样？", "是吗", "继续"):
+            self.assertFalse(is_typed_choice(message, options), message)
+            self.assertFalse(asks_about_options(message, options), message)
+        started = time.perf_counter()
+        for message in ("对吗" * 3000, "，" * 6000 + "x", "选C" * 2000, "是" * 6000 + "吗", " " * 6000 + "x"):
+            asks_about_options(message, options)
+        self.assertLess(time.perf_counter() - started, 5)
 
     def test_a_choice_inside_a_sentence_is_read_and_a_ruled_out_one_is_not(self):
         from deeptutor.learning.pending import is_readable_choice_answer, resolve_choice_submission
