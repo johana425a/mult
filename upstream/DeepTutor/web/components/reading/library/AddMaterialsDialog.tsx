@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -69,6 +70,18 @@ export type PendingItem = {
 
 export type AddMaterialsMode = "create" | "add" | "upload";
 
+/** Rows for files the learner chose or dropped, after `before` others. */
+export function pendingFiles(files: File[], before = 0): PendingItem[] {
+  return files.map((file, index) => ({
+    key: `file:${file.name}:${file.size}:${before + index}`,
+    kind: "file",
+    label: file.name,
+    file,
+    sizeBytes: file.size,
+    decision: "reuse",
+  }));
+}
+
 /**
  * One dialog for every way material enters Immersive Reading: a new
  * collection, an existing collection, or the library on its own. Files and
@@ -81,6 +94,7 @@ export function AddMaterialsDialog({
   onClose,
   onDone,
   initialItems,
+  destination,
 }: {
   mode: AddMaterialsMode;
   workspaceId?: string;
@@ -88,6 +102,8 @@ export function AddMaterialsDialog({
   onDone: (result: { workspace?: ReadingWorkspace }) => void;
   /** Items already chosen when the dialog opens, e.g. the library row a new collection starts from. */
   initialItems?: PendingItem[];
+  /** Names the workspace the materials go to, where the learner can choose it. */
+  destination?: ReactNode;
 }) {
   const { t } = useTranslation();
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -110,17 +126,7 @@ export function AddMaterialsDialog({
 
   const addFiles = useCallback((files: File[]) => {
     if (!files.length) return;
-    setItems((current) => [
-      ...current,
-      ...files.map((file) => ({
-        key: `file:${file.name}:${file.size}:${current.length}`,
-        kind: "file" as const,
-        label: file.name,
-        file,
-        sizeBytes: file.size,
-        decision: "reuse" as const,
-      })),
-    ]);
+    setItems((current) => [...current, ...pendingFiles(files, current.length)]);
   }, []);
 
   const addLink = useCallback(() => {
@@ -415,6 +421,7 @@ export function AddMaterialsDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {destination}
           {mode === "create" && (
             <label className="block text-[11px] text-[var(--muted-foreground)]">
               {t("Collection name")}

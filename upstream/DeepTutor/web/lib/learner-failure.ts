@@ -470,7 +470,7 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
     en: "The learning setup changed just now, so this reply didn't finish.",
   },
   topic_changed: {
-    zh: "学习主题刚刚换了，再问一次就会按新的主题回答。",
+    zh: "学习目标刚刚换了，再问一次就会按新的目标回答。",
     en: "The learning topic just changed; asking again will use the new topic.",
   },
   tool_unavailable: {

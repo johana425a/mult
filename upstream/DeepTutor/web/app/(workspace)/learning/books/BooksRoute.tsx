@@ -1118,7 +1118,6 @@ function BookPageInner() {
             </div>
           )}
 
-          {creation.dialog}
           {displayView === 'list' && (
             <BookLibrary
               books={books}

@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 
+import { SaveDestination } from "@/components/learning/LibraryWorkspace";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import {
   hydrateTopicSource,
@@ -55,7 +57,7 @@ export function CreateTopicWizard({
 }) {
   const { t } = useTranslation();
   const [step, setStep] = useState(1);
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal, forgetGoal] = useFormDraft("learning-goal");
   const [emoji, setEmoji] = useState("🧭");
   const {
     library,
@@ -96,7 +98,9 @@ export function CreateTopicWizard({
         // No outline yet: the first session designs it with the tutor.
         modules: [],
       };
-      onCreated(await createMasteryTopic(payload));
+      const topic = await createMasteryTopic(payload);
+      forgetGoal();
+      onCreated(topic);
     } catch (reason) {
       setError(
         calmActionError(reason, "create"),
@@ -182,7 +186,10 @@ export function CreateTopicWizard({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
-          <div className="mb-4"><WorkspaceSourceStatus /></div>
+          <div className="mb-4 space-y-3">
+            <SaveDestination disabled={busy} />
+            <WorkspaceSourceStatus />
+          </div>
           {step === 1 && (
             <GoalStep
               goal={goal}

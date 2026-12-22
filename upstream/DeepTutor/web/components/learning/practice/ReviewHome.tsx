@@ -14,7 +14,7 @@ import {
   type PracticeSummary,
 } from '@/lib/practice-api'
 import { LearningShell, LearningErrorState } from '../LearningShell'
-import { useLearningCreation } from '../LibraryWorkspace'
+import { SaveDestination, useLearningCreation } from '../LibraryWorkspace'
 import { PracticeSession } from './PracticeSession'
 import { PracticeImport } from './PracticeImport'
 import { PracticeInsights } from './PracticeInsights'
@@ -104,7 +104,6 @@ export function ReviewHome() {
         )
       }
     >
-      {creation.dialog}
       {session ? (
         <div className="mt-8">
           <PracticeSession questions={session} onClose={completed} />
@@ -121,7 +120,7 @@ export function ReviewHome() {
           {importing && (
             <PracticeImport
               initialTarget="bank"
-              courseId=""
+              destination={<SaveDestination />}
               onClose={() => setImporting(false)}
               onImported={message => {
                 setNotice(message)

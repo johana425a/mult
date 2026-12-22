@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import Modal from '@/components/common/Modal'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 import type { LearningOrigin } from '@/lib/learning-library'
+import type { ChatWorkspaceRegistration } from '@/lib/workspaces-api'
+import { browserStorage } from '@/shared/storage'
 
 export function workspaceName(row: LearningOrigin, t: TFunction) {
   // An internal id tells the learner nothing, so a missing name is said as such.
@@ -69,40 +70,58 @@ export function useCreateRequest(open: () => void) {
   }, [pathname, query, router])
 }
 
-/** Pick a destination only when creating; URL scopes all ensuing uploads and writes. */
+/** Where the learner last chose to save new content; null until there was a choice. */
+const SAVE_TO = 'deeptutor.learning.save-to'
+
+const canHold = (row: ChatWorkspaceRegistration) => !row.archived && row.status === 'ready'
+
+/** The same page with its creation form open, in the workspace all writes should go to. */
+function creationUrl(pathname: string, query: URLSearchParams, destination: string) {
+  const next = new URLSearchParams(query.toString())
+  next.delete('dt_workspace'); next.delete('workspace'); next.set('create', '1')
+  return scopedUrl(`${pathname}?${next}`, destination)
+}
+
+/**
+ * Starts new content where the learner last saved some, else in the workspace
+ * of this page. Nothing is asked first: the form that opens names the place and
+ * lets it be changed (`SaveDestination`).
+ */
 export function useLearningCreation(open: () => void) {
   const router = useRouter()
   const pathname = usePathname()
   const query = useSearchParams()
   useCreateRequest(open)
+  const { workspaces } = useChatWorkspaces()
+  const begin = () => {
+    const kept = browserStorage.readRaw('local', SAVE_TO)
+    const usable = kept === '' || workspaces.some(row => row.workspace_id === kept && canHold(row))
+    // Course-created content inherits the course store so its references stay valid.
+    if (kept === null || !usable || query.has('course') || kept === activeWorkspaceId()) open()
+    else router.push(creationUrl(pathname, query, kept))
+  }
+  return { begin }
+}
+
+/** Where the content of this form goes. Not shown while there is only one place. */
+export function SaveDestination({ disabled = false }: { disabled?: boolean }) {
   const { t } = useTranslation()
-  const { workspaces, error } = useChatWorkspaces()
-  const [choosing, setChoosing] = useState(false)
-  const [destination, setDestination] = useState(activeWorkspaceId)
-  const dialog = <Modal isOpen={choosing} onClose={() => setChoosing(false)} title={t('Save new content to')} width="sm">
-    <div className="p-5">
-      <p className="text-[12.5px] leading-relaxed text-muted-foreground">{t('Only new content is saved here. Your existing materials remain visible in all workspaces.')}</p>
-      <select aria-label={t('Save to workspace')} value={destination} onChange={event => setDestination(event.target.value)} className="mt-3 h-9 w-full rounded-lg border border-border bg-background px-2.5 text-[13px] outline-none focus:border-ring">
-        <option value="">{t('Default workspace')}</option>
-        {workspaces.filter(row => !row.archived && row.status === 'ready').map(row => <option key={row.workspace_id} value={row.workspace_id}>{row.display_name}</option>)}
-      </select>
-      {error && <p role="alert" className="mt-3 text-[11.5px] text-destructive">{error}</p>}
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" className="h-8 rounded-lg px-3 text-[12px] text-muted-foreground hover:bg-muted" onClick={() => setChoosing(false)}>{t('Cancel')}</button>
-        <button type="button" className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-semibold text-primary-foreground hover:opacity-90" onClick={() => {
-          setChoosing(false)
-          if (destination === activeWorkspaceId()) open()
-          else {
-            const next = new URLSearchParams(query.toString())
-            next.delete('dt_workspace'); next.delete('workspace'); next.set('create', '1')
-            router.push(scopedUrl(`${pathname}?${next}`, destination))
-          }
-        }}>{t('Continue')}</button>
-      </div>
-    </div>
-  </Modal>
-  // Course-created content inherits the course store so its references stay valid.
-  return { begin: () => query.has("course") ? open() : setChoosing(true), dialog }
+  const router = useRouter()
+  const pathname = usePathname()
+  const query = useSearchParams()
+  const { workspaces } = useChatWorkspaces()
+  const places = workspaces.filter(canHold)
+  if (!places.length || query.has('course')) return null
+  return <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+    <span className="shrink-0">{t('Save to workspace')}</span>
+    <select disabled={disabled} value={query.get('dt_workspace') ?? query.get('workspace') ?? ''} onChange={event => {
+      browserStorage.writeRaw('local', SAVE_TO, event.target.value)
+      router.push(creationUrl(pathname, query, event.target.value))
+    }} className="h-8 min-w-0 max-w-64 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring disabled:opacity-50">
+      <option value="">{t('Default workspace')}</option>
+      {places.map(row => <option key={row.workspace_id} value={row.workspace_id}>{row.display_name}</option>)}
+    </select>
+  </label>
 }
 
 export function requestedLearningCreation() {

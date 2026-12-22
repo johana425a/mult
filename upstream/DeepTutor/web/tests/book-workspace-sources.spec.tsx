@@ -1,9 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { initI18n } from '@/i18n/init'
 import BookCreator from '@/app/(workspace)/learning/books/components/BookCreator'
 
 initI18n('en')
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }), usePathname: () => '/learning/books', useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('@/hooks/useChatWorkspaces', () => ({ useChatWorkspaces: () => ({ workspaces: [], error: '' }) }))
 vi.mock('@/context/AppShellContext', () => ({ useAppShell: () => ({ language: 'en' }) }))
 vi.mock('@/components/workspaces/WorkspaceSourceStatus', () => ({ WorkspaceSourceStatus: () => <span>Bound workspace</span> }))
 vi.mock('@/components/common/UnifiedModelControl', () => ({ UnifiedModelControl: () => <span>Model</span> }))
@@ -13,6 +17,8 @@ vi.mock('@/hooks/useTopicSourceLibrary', () => ({
   hydrateTopicSource: async () => ({ kind: 'workspace_file', source_id: 'lesson.docx', label: 'lesson.docx', metadata: { workspace_id: 'lesson', path: 'lesson.docx' } }),
 }))
 vi.mock('@/components/space/learning/TopicWizardSteps', () => ({ SourcesStep: ({ onToggle, automaticDiscovery }: { onToggle: (key: string) => void; automaticDiscovery: boolean }) => <div><button onClick={() => onToggle('file')}>Select workspace document</button><span>{String(automaticDiscovery)}</span></div> }))
+
+beforeEach(() => sessionStorage.clear())
 
 it('requires a selected source for a workspace-based book instead of silently generating without materials', async () => {
   window.history.replaceState(null, '', '/learning/books?dt_workspace=lesson')
@@ -66,6 +72,30 @@ it('shows what a draft was made from and creates a new proposal from the same ma
 it('does not start the old proposal while a new one is being written', () => {
   render(<BookCreator loading onCreate={vi.fn()} onConfirmProposal={vi.fn()} book={draft} proposal={proposal} />)
   expect(screen.getByText('Confirm proposal & build spine').closest('button')).toBeDisabled()
+})
+
+it('opens a draft made from a topic as one made from a topic', () => {
+  window.history.replaceState(null, '', '/learning/books?dt_workspace=lesson')
+  render(<BookCreator onCreate={vi.fn()} book={draft} inputs={{ user_intent: 'x', source_mode: 'general', language: 'en', sources: [] }} />)
+  expect(screen.getByLabelText('Create from a topic')).toBeChecked()
+})
+
+it('keeps the wish for a new book when the page is left, until the proposal is there', async () => {
+  const create = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+  const first = render(<BookCreator onCreate={create} />)
+  fireEvent.click(screen.getByLabelText('Create from a topic'))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Learn enzymes' } })
+  fireEvent.click(screen.getByText('Generate proposal'))
+  await screen.findByRole('alert')
+  first.unmount()
+  const second = render(<BookCreator onCreate={create} />)
+  expect(screen.getByRole('textbox')).toHaveValue('Learn enzymes')
+  fireEvent.click(screen.getByLabelText('Create from a topic'))
+  fireEvent.click(screen.getByText('Generate proposal'))
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+  second.unmount()
+  render(<BookCreator onCreate={create} />)
+  expect(screen.getByRole('textbox')).toHaveValue('')
 })
 
 it('keeps the level a learner types as typed', () => {

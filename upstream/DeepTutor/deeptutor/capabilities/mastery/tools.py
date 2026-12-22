@@ -2083,7 +2083,7 @@ def _no_built_path_result(tool: str) -> ToolResult:
 #: How the learner reaches another goal. No tool moves a running conversation
 #: onto one: its materials and its history belong to the goal it was opened for.
 OPEN_OTHER_GOAL = (
-    "the learner opens it from the Learning topics page (精通目标 in the Chinese interface)"
+    "the learner opens it from the Learning goals page (学习目标 in the Chinese interface)"
 )
 
 

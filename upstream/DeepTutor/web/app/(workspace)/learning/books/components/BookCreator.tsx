@@ -6,6 +6,8 @@ import { ChevronUp, Database, Loader2, Pencil, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { LearnerFacingError, learnerActionErrorText } from '@/lib/learner-failure'
 import { useAppShell } from '@/context/AppShellContext'
+import { useFormDraft } from '@/hooks/useFormDraft'
+import { SaveDestination } from '@/components/learning/LibraryWorkspace'
 import type { Book, BookDepth, BookProposal } from '@/lib/book-types'
 import type { TopicSourceInput } from '@/lib/learning-api'
 import {
@@ -103,13 +105,13 @@ export default function BookCreator({
 }: BookCreatorProps) {
   const { t, i18n } = useTranslation()
   const { language: appLanguage } = useAppShell()
-  const [intent, setIntent] = useState(inputs?.user_intent ?? '')
+  const [intent, setIntent, forgetIntent] = useFormDraft('new-book', book ? (inputs?.user_intent ?? '') : undefined)
   const [language, setLanguage] = useState<string>(() =>
     BOOK_LANGUAGES.some(option => option.code === inputs?.language) ? inputs!.language : 'auto'
   )
   const [depth, setDepth] = useState<BookDepth>(book?.depth ?? 'standard')
   const [llmSelection, setLLMSelection] = useState<LLMSelection | null>(book?.llm_selection ?? null)
-  const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => inputs?.source_mode ?? (book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general')
+  const [sourceMode, setSourceMode] = useState<'materials' | 'general'>(() => inputs?.source_mode ?? ((book?.content_workspace_id ?? activeWorkspaceId()) ? 'materials' : 'general'))
   const {
     library,
     loading: libraryLoading,
@@ -187,6 +189,7 @@ export default function BookCreator({
         language,
         fallback_language: appLanguage,
       })
+      forgetIntent()
     } catch (err) {
       setSourceError(learnerActionErrorText(err, 'create', i18n?.language))
     } finally {
@@ -205,6 +208,7 @@ export default function BookCreator({
       {back && <div className="mb-5">{back}</div>}
       <PageHeader title={t('Create a new book')} description={t('Describe what you want to learn, then pick the knowledge sources to fuse into a structured, interactive book.')} />
       <div className="space-y-5">
+      {!book && <SaveDestination disabled={loading || preparing} />}
       <WorkspaceSourceStatus workspaceId={book?.content_workspace_id} />
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm">

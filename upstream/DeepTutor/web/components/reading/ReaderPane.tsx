@@ -48,6 +48,7 @@ import {
   type JumpRequest,
   type SelectionPayload,
 } from "./PdfDocumentView";
+import { PlaceInput } from "./PlaceInput";
 import { ReadingExtensionBar } from "./ReadingExtensionBar";
 import {
   useReadingActions,
@@ -1039,10 +1040,18 @@ export function ReaderPane({
                   {epubProgress !== null && <span>{` · ${epubProgress}%`}</span>}
                 </>
               ) : (
-                t("{{place}} / {{total}}", {
-                  place: unitPlace(t, material.unit, currentLocator),
-                  total: material.unit_count,
-                })
+                <PlaceInput
+                  label={t("{{place}} / {{total}}", {
+                    place: unitPlace(t, material.unit, currentLocator),
+                    total: material.unit_count,
+                  })}
+                  current={currentLocator}
+                  total={material.unit_count}
+                  onGo={(locator) => {
+                    rememberExplicitLocation(locator);
+                    requestJump(locator);
+                  }}
+                />
               )}
             </span>
             {onToggleBookmark && (
