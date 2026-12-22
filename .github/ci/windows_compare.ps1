@@ -28,6 +28,13 @@ function Measure-Service([string]$Name, [string[]]$Extra = @()) {
 
 # Both installers are read once first, so neither gains from being in the file cache.
 foreach ($setup in $Before, $After) { Write-Host ("{0} {1}" -f (Get-FileHash -LiteralPath $setup).Hash, (Get-Item -LiteralPath $setup).Length) }
+# Hosted runners switch Windows Defender's scanning off; home computers have it on.
+try {
+    $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+    if ($excluded.Count) { Remove-MpPreference -ExclusionPath $excluded }
+    Set-MpPreference -DisableRealtimeMonitoring $false
+    Start-Sleep -Seconds 10
+} catch { Write-Host "Defender settings unchanged: $($_.Exception.Message)" }
 Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List | Out-String | Write-Host
 
 foreach ($round in 1..$Rounds) {

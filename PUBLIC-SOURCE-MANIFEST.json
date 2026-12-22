@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_compare.ps1",
-      "bytes": 3871,
-      "sha256": "28a7d6a9953cccefda73265fb03aa7ad83aaa06890a887d3b684ad2a98da2fd2",
-      "git_blob_sha": "a732d3547c3655328405b14ac1393e647930f656"
+      "bytes": 4270,
+      "sha256": "46d9431ad16d14b8080c90ae5281ab8191d1452e586bd179708563efd510faba",
+      "git_blob_sha": "82a3d26714eb6e27d6a79c123f111ae96c63a713"
     },
     {
       "path": ".github/ci/windows_sign.ps1",
@@ -712,9 +712,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 7401,
-      "sha256": "41657bb81aae376af0a5099f597078f63cdd25506acd366baa145e7ec9ff8bce",
-      "git_blob_sha": "12dd514c7e77946143a57e93fa33f2af005ac31f"
+      "bytes": 7540,
+      "sha256": "3040dccc8ab5815758b7d2ae388ed774ae552d25e94e24a301e004c3cf7dd253",
+      "git_blob_sha": "539971fdd532ebd6d6454ba41074f9568ebf34f8"
     },
     {
       "path": "docs/review-guide.md",
