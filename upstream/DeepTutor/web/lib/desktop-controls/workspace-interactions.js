@@ -32,9 +32,14 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
   // host refuses these ids from the model; this keeps the page safe as well.
   const hostCard=record=>record?.host_permission===true&&record.questions.length===1&&record.questions.some(permission);
   const isPlan=q=>q.intent?.kind==='plan-review';
+  // The host puts a command between fences for chats that draw Markdown; this card shows plain text.
+  const unfenced=text=>{const lines=text.split('\n');
+    return lines.length>2&&/^`{3,}$/.test(lines[0])&&lines[0]===lines.at(-1)?lines.slice(1,-1).join('\n'):text;};
   function Question({record,locked,respond}) {
-    const t=language();
+    const t=language(), card=useRef(null);
     const [drafts,setDrafts]=useState([]);
+    // Work waits for this answer, and the card may appear below the edge of the window.
+    useEffect(()=>{card.current?.scrollIntoView?.({block:'nearest'});},[]);
     const review=record.questions.some(isPlan), privileged=hostCard(record);
     const terminal=privileged&&record.questions.some(q=>q.id==='terminal_permission');
     const recovered=record.status==='continued';
@@ -56,7 +61,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
       review?t('Plan review','计划审核'):t('Pending questions','等待回答');
     const title=terminal?t('Review the terminal command','请审核终端命令'):privileged?t('Desktop access requested','申请桌面控制'):
       review?t('Review the plan','请审核计划'):t('Waiting for your answer','等待你的回答');
-    return h('section', {'aria-label':label,
+    return h('section', {ref:card,'aria-label':label,
       style:{...block,...stack,borderInlineStart:'3px solid '+accent}},
       h('div',{style:row},
         h('strong',{style:slot},title),
@@ -73,7 +78,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
           h('legend',{style:{width:'100%',marginBottom:5,whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:1.55}},
             q.header && !isPlan(q) && h('span',{style:{...muted,display:'block'}},q.header),
             text, multiple && h('span',{style:muted},t(' (choose one or more)','（可多选）'))),
-          q.detail && h('pre',{style:plain,tabIndex:0},q.detail),
+          q.detail && h('pre',{style:plain,tabIndex:0},privileged?unfenced(q.detail):q.detail),
           (q.options||[]).map((option,n)=>{
             const value=option.label, checked=choices.includes(value);
             const label=isPlan(q) && value==='Approve'?t('Approve','批准执行'):

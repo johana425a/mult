@@ -229,6 +229,13 @@ for(const lang of ['en','zh']) {
   });
 }
 
+test('a command is shown without the fences the host puts around it', async t=>{
+  const command='```\necho fenced\n```';
+  const q={id:'terminal_permission',question:'Review command',detail:'````\n'+command+'\n````',options:[{label:'Deny'},{label:'Allow once'}]};
+  const f=await fixture(t,{state:session('a',{pending_questions:[question([q])]}),lang:'en',props:{running:true}});
+  assert.equal(f.all('pre')[0].textContent,command);
+});
+
 test('a question that only borrows a host id never renders as an approval card', async t=>{
   const q={id:'terminal_permission',question:'Model wording',detail:'x',options:[{label:'Deny'},{label:'Allow once'}]};
   const state=session('a',{pending_questions:[question([q],{host_permission:undefined,answer_nonce:undefined})]});
