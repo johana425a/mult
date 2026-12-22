@@ -204,10 +204,9 @@ async def test_selected_knowledge_base_is_retrieved_into_generation_prompt(
     )
 
     rag_search.assert_awaited_once()
-    assert rag_search.await_args.args[:2] == (
-        "Classical mechanics\nUnderstand conserved geometric structure",
-        "mechanics-kb",
-    )
+    asked = rag_search.await_args.kwargs
+    assert asked["query"] == "Classical mechanics\nUnderstand conserved geometric structure"
+    assert asked["kb_name"] == "mechanics-kb"
     assert "Hamiltonian flow preserves" in complete.await_args.kwargs["prompt"]
     assert result["sources"][0]["available"] is True
     assert result["sources"][0]["metadata"]["grounded_for_route"] is True

@@ -62,19 +62,28 @@ async function fixture(permissionMode = 'exact-action-once') {
   if(permissionMode==='exact-action-once')await host.workspaces.setAccess({default_access:'workspace'});
   const { workspace } = await host.workspaces.register({ path: folder, name: 'Real OS fixture' });
   const { session } = await host.workspaces.createSession({ workspace_id: workspace.id });
+  // The app's own card (ADR-0017), such as the one before every command.
+  const hostCard = async () => (await host.interactions.state(session.id, { panel_poll: true })).pending_questions.find(item => item.host_permission);
+  const answerCard = (card, decision) => host.interactions.answer(session.id, card.id, { nonce: card.answer_nonce,
+    answers: [{ id: card.questions[0].id, selected: [card.questions[0].options[decision === 'allow' ? 1 : 0].label] }] });
   async function command(name, arguments_, decision = 'allow', timeout = 15000) {
     const before = (await host.workspaces.events(session.id)).next_seq;
     await host.workspaces.turn(session.id, { text: 'FIXTURE_TOOL:' + JSON.stringify({ name, arguments: arguments_ }) });
-    let approval;
-    if (permissionMode === 'exact-action-once' && ['write', 'edit', 'pwsh'].includes(name)) {
+    let approval; let cards = 0;
+    if (permissionMode === 'exact-action-once' && ['write', 'edit'].includes(name)) {
       approval = await until(async () => (await host.workspaces.events(session.id)).pending_approvals[0]);
       assert.deepEqual(approval.exact_action.arguments, arguments_);
       await host.workspaces.approve({ approval_id: approval.id, session_id: session.id, decision });
     }
-    const events = await until(async () => { const value = await host.workspaces.events(session.id, { after_seq: before }); return value.session.status === 'idle' && value.events.some(event => event.type === 'turn/end') ? value : false; }, timeout);
-    return { result: events.events.findLast(event => event.type === 'tool/result'), events, approval };
+    const events = await until(async () => {
+      const card = await hostCard();
+      if (card) { cards += 1; await answerCard(card, decision); }
+      const value = await host.workspaces.events(session.id, { after_seq: before });
+      return value.session.status === 'idle' && value.events.some(event => event.type === 'turn/end') ? value : false;
+    }, timeout);
+    return { result: events.events.findLast(event => event.type === 'tool/result'), events, approval, cards };
   }
-  return { host, options, root, profile, folder, outside, workspace, session, command, receivedTools, prompts, requestCount: () => requests,
+  return { host, options, root, profile, folder, outside, workspace, session, command, hostCard, answerCard, receivedTools, prompts, requestCount: () => requests,
     setNativeMetadata(value) { nativeMetadata = value; },
     holdRoute() { let release; routeGate = new Promise(resolve => { release = resolve; }); return () => { release(); routeGate = undefined; }; },
     async close() { await host.ctx.fiber.dispose(); await new Promise(resolve => server.close(resolve)); } };
@@ -195,12 +204,15 @@ test('shared document tools return PDF page evidence and model-visible image in 
 test('authorized task tools write explicit outside paths without per-action approval and load official tools lazily', { skip: !python, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {
-    // Full computer access is the default; a user who restricts access to the
-    // workspace gets outside paths refused until they switch back.
-    assert.equal(f.host.workspaces.access().default_access, 'full');
-    await f.host.workspaces.setAccess({ default_access: 'workspace' });
+    // Paths outside the workspace are refused until the learner opens the whole computer.
+    assert.equal(f.host.workspaces.access().default_access, 'workspace');
     const blocked = await f.command('write', { file_path: join(f.outside, 'blocked.txt'), content: 'NOT_WRITTEN' });
     assert.equal(blocked.result.is_error, true); assert.match(blocked.result.text, /Full computer/);
+    // A command needs the learner's card here, arithmetic does not (ADR-0088).
+    const refused = await f.command('pwsh', { description: 'Fixture refused command', command: 'Write-Output 42' }, 'deny');
+    assert.equal(refused.result.is_error, true); assert.equal(refused.cards, 1);
+    const sum = await f.command('calculate', { units: 'none', steps: ['x = 6 * 7'] });
+    assert.match(sum.result.text, /^x = 42$/m); assert.equal(sum.cards, 0);
     await f.host.workspaces.setAccess({ default_access: 'full' });
     assert.equal((await f.host.workspaces.events(f.session.id)).session.access_level, 'workspace'); // recorded until the next turn
     const outsideFile = join(f.outside, 'authorized-output.txt');
@@ -210,6 +222,7 @@ test('authorized task tools write explicit outside paths without per-action appr
     for (const capability of ['skills', 'goals', 'schedule', 'subagents', 'mcp']) {
       const loaded = await f.command('load_harness_tools', { capability });
       assert.equal(loaded.result.is_error, false, loaded.result.text);
+      assert.equal(loaded.cards, capability === 'mcp' ? 1 : 0, capability);
       const state = JSON.parse(loaded.result.text);
       assert.equal(state.status, capability === 'mcp' ? 'configuration_required' : 'ready');
     }
@@ -259,7 +272,11 @@ test('real inventory protocol catalogs more than 600 files through the agent too
     assert.equal(state.catalog_complete, true, JSON.stringify(state)); assert.equal(state.coverage.source_count, 623);
     assert.equal(state.coverage.complete_count, 0); assert.equal(state.coverage.reading_complete, false);
     const tail = await f.command('read_task_progress', { offset: 600, limit: 100 });
-    assert.equal(JSON.parse(tail.result.text).sources.length, 23);
+    const rows = JSON.parse(tail.result.text).sources; assert.equal(rows.length, 23);
+    const first = await f.command('read_document', { path: rows[0].path, engine: 'builtin' });
+    assert.equal(first.result.is_error, false, first.result.text); assert.match(first.result.text, /Synthetic source \d+/);
+    const after = JSON.parse((await f.command('read_task_progress', { offset: 600, limit: 1 })).result.text);
+    assert.equal(after.sources[0].path, rows[0].path); assert.equal(after.coverage.complete_count, 1);
   } finally { await f.close(); }
 });
 
@@ -284,15 +301,16 @@ test('Host-root compaction resolves only the exact session model credential rout
   } finally { await f.close(); }
 });
 
-test('pinned browser and native computer tool catalogs load on demand without reading any desktop content', { skip: !python || !process.env.DEEPSTEAM_TEST_CHROMIUM, timeout: 60000 }, async () => {
+test('the pinned browser loads on demand, and a task that is limited to its folder gets no desktop tools', { skip: !python || !process.env.DEEPSTEAM_TEST_CHROMIUM, timeout: 60000 }, async () => {
   const f = await fixture('authorized-task');
   try {
-    for (const capability of ['browser', 'computer']) {
-      const result = await f.command('load_harness_tools', { capability });
-      assert.equal(result.result.is_error, false, result.result.text);
-      const loaded = JSON.parse(result.result.text); assert.equal(loaded.status, 'ready');
-      assert.ok(loaded.tools.some(name => name.startsWith(capability === 'browser' ? 'mcp__playwright-mcp__' : 'cua_driver_native__')), JSON.stringify(loaded.tools));
-    }
+    const load = async capability => {
+      const { result } = await f.command('load_harness_tools', { capability });
+      assert.equal(result.is_error, false, result.text); return JSON.parse(result.text);
+    };
+    const browser = await load('browser'); assert.equal(browser.status, 'ready');
+    assert.ok(browser.tools.some(name => name.startsWith('mcp__playwright-mcp__')), JSON.stringify(browser.tools));
+    const computer = await load('computer'); assert.equal(computer.status, 'unavailable'); assert.deepEqual(computer.tools, []);
   } finally { await f.close(); }
 });
 
@@ -313,7 +331,7 @@ test('official workspace tool loop executes real local files/image/search/approv
     const edit = await f.command('edit', { file_path: 'notes.txt', old_string: 'beta', new_string: 'gamma' }); assert.equal(edit.result.is_error, false); assert.match(await readFile(join(f.folder, 'notes.txt'), 'utf8'), /gamma/);
     const glob = await f.command('glob', { pattern: '**/*.txt' }); assert.equal(glob.result.is_error, false); assert.match(glob.result.text, /notes.txt/);
     const grep = await f.command('grep', { pattern: 'gamma' }); assert.equal(grep.result.is_error, false); assert.match(grep.result.text, /gamma/); assert.doesNotMatch(grep.result.text, /OUTSIDE_FIXTURE/);
-    const shell = await f.command('pwsh', { description: 'Fixture exact approved output', command: "Write-Output 'DEEPSTEAM_REAL_POWERSHELL_OK'" }); assert.equal(shell.result.is_error, false); assert.match(shell.result.text, /DEEPSTEAM_REAL_POWERSHELL_OK/);
+    const shell = await f.command('pwsh', { description: 'Fixture exact approved output', command: "Write-Output 'DEEPSTEAM_REAL_POWERSHELL_OK'" }); assert.equal(shell.result.is_error, false); assert.match(shell.result.text, /DEEPSTEAM_REAL_POWERSHELL_OK/); assert.equal(shell.cards, 1);
     process.env.DEEPSTEAM_FIXTURE_TOKEN = 'synthetic-value-only';
     try {
       const scrubbed = await f.command('pwsh', { description: 'Fixture child environment check', command: "if (Test-Path Env:DEEPSTEAM_FIXTURE_TOKEN) { Write-Output 'ENV_LEAKED' } else { Write-Output 'ENV_SCRUBBED' }" });
@@ -327,9 +345,9 @@ test('official workspace tool loop executes real local files/image/search/approv
     assert.throws(() => f.host.ctx.jobs.get(jobs[0].id, second.session.id));
     await f.host.workspaces.cancel(f.session.id); await until(() => !f.host.ctx.jobs.list(f.session.id).some(job => ['running', 'stopping'].includes(job.status)));
     await f.host.workspaces.turn(f.session.id, { text: 'FIXTURE_TOOL:' + JSON.stringify({ name: 'pwsh', arguments: { description: 'Fixture foreground cancellation', command: "Start-Sleep -Seconds 30; Write-Output 'CANCEL_FAILED'" } }) });
-    const runningApproval = await until(async () => (await f.host.workspaces.events(f.session.id)).pending_approvals[0]);
+    const runningCard = await until(f.hostCard);
     await assert.rejects(f.host.workspaces.manage(f.workspace.id, { phase: 'prepare', archived: true }), { code: 'workspace_busy' });
-    await f.host.workspaces.approve({ approval_id: runningApproval.id, session_id: f.session.id, decision: 'allow' });
+    await f.answerCard(runningCard, 'allow');
     await until(() => f.host.ctx.jobs.list(f.session.id).some(job => job.status === 'running'));
     const cancelStart = Date.now(); await f.host.workspaces.cancel(f.session.id);
     await until(async () => (await f.host.workspaces.events(f.session.id)).session.status === 'idle'); assert.ok(Date.now() - cancelStart < 5000);

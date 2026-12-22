@@ -71,7 +71,8 @@ def _module(mod_id: str, points: list[KnowledgePoint], order: int = 0) -> Learni
 
 def _seed_objective_evidence(tx, kp_id: str, module_id: str, *, mastery: float = 1.0) -> None:
     tx.progress.mastery_levels[kp_id] = mastery
-    tx.progress.qualitative_mastery[kp_id] = True
+    # A qualitative pass always reads as 1.0, so a lower level has none.
+    tx.progress.qualitative_mastery[kp_id] = mastery >= 1.0
     tx.progress.quiz_attempts.append(
         QuizAttempt(
             question_id=f"q-{kp_id}",
