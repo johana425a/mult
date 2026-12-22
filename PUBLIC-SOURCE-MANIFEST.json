@@ -586,9 +586,9 @@
     },
     {
       "path": "docs/adr-0027-unused-payload.md",
-      "bytes": 5473,
-      "sha256": "cdd9711575c0f6a54922fdf29f5fa9de23ec3d119e21dc8d22005a9638fc2768",
-      "git_blob_sha": "f7dc9e108f06b2f95f21ac5b3922ef284126ce03"
+      "bytes": 7177,
+      "sha256": "920ecd60dfc20ee321290ca8344e837241287f2b3c1537b82007a671b9d3e95b",
+      "git_blob_sha": "54730faae7bb4495ab9b56bb3bd75322ee366c7f"
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
@@ -772,9 +772,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 7546,
-      "sha256": "f4f6885c3033a4673672520256a594c1ae706468afd6a8f08da8c4c0ae3c1a0d",
-      "git_blob_sha": "f50f34ce6bf1c09ec291c580c6dcc9cc42ea935e"
+      "bytes": 7636,
+      "sha256": "fee51aaedcb638a87d4a18e85567dc5879ebdcce4128856e5408253ef389ca4a",
+      "git_blob_sha": "eb8b22c8f6fb83f8d7d01846b98edea81076f256"
     },
     {
       "path": "docs/review-guide.md",
@@ -832,9 +832,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 293127,
-      "sha256": "f22f3b57056e53e1f47fbcb21bdb82777dd4752ec77e51ea1c0a1ce25c5c2ea7",
-      "git_blob_sha": "3c313e78a5968d80f06a5c7af7707ddb74ce76dc"
+      "bytes": 300510,
+      "sha256": "17472621931d1f29b41249873cdda5cbc3eecd9e29b109b2bb5a16d1d3852941",
+      "git_blob_sha": "b2d813fa9583861677d0f8a42ead79cf2bdd55d8"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -6880,9 +6880,9 @@
     },
     {
       "path": "tests/release/InstallerExtractTests.cs",
-      "bytes": 4010,
-      "sha256": "65fdf86fe8790f98e2d92575113b0f6154f42cc5d97530cf070ac2e3bfc73ded",
-      "git_blob_sha": "e26f3ae052377809bc985244627059e262095fb7"
+      "bytes": 5546,
+      "sha256": "c02ba255de4f0a8c68b4643ef8f3cdfd50afe699e5f70fc1ac052fa06c0ab255",
+      "git_blob_sha": "6a41fa72065242238c5e679bd7092f2bd94a3a41"
     },
     {
       "path": "tests/release/InstallerFinalizationTests.cs",
@@ -7042,9 +7042,9 @@
     },
     {
       "path": "tests/release/test_installer_extract.py",
-      "bytes": 3958,
-      "sha256": "ae532f6f4b629b5f833789ad6d3947106f402b8ea8f0bbff598f7f4650f2d027",
-      "git_blob_sha": "14b058a5f79a2b161bce61dbb295d19e91d06812"
+      "bytes": 4601,
+      "sha256": "782d4701594820c4df6f15f0859475da52e5f5be6a8d9183df64922d51440611",
+      "git_blob_sha": "3c00f0c7b326356c98dffce7c3894deff342e497"
     },
     {
       "path": "tests/release/test_installer_finalization.py",

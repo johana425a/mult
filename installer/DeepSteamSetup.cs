@@ -90,6 +90,7 @@ namespace DeepSteamInstaller
         {
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
             AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+            if (args.Length == 3 && args[0] == SeparateUnpack.Argument) return SeparateUnpack.RunCopy(args[1], args[2]);
             if (args.Length == 5 && (args[0] == "--refresh-uninstall" || args[0] == "--check-uninstall-update"))
             {
                 try
@@ -148,7 +149,7 @@ namespace DeepSteamInstaller
                     Package.EnsureDiskSpace(root, summary.Bytes);
                     Directory.CreateDirectory(root);
                     File.WriteAllText(Path.Combine(root, InstallingMarker), "DeepSteam " + Version, new UTF8Encoding(false));
-                    Package.Extract(root, Console.WriteLine, delegate(int value) { }, delegate { return false; });
+                    Package.Unpack(root, Console.WriteLine, delegate(int value) { }, delegate { return false; });
                     string installedExe = Path.Combine(root, "DeepSteam.exe");
                     if (!File.Exists(installedExe) && !String.Equals(installedExe, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
                         Package.WriteBootstrap(Application.ExecutablePath, installedExe);
@@ -235,7 +236,7 @@ namespace DeepSteamInstaller
         // the DeepSteam.exe and Uninstall-DeepSteam.exe written from it keep a signature.
         private static readonly byte[] BootMagic = Encoding.ASCII.GetBytes("DeepSteamBoot001");
         private static bool payloadHashVerified;
-        // Tests point this at a built package; the installer always reads itself.
+        // The small copy that unpacks, and tests, point this at a package; the installer reads itself.
         internal static string PackagePath;
         private static PayloadSummary validatedSummary;
         private static readonly string[] Required = {
@@ -602,6 +603,24 @@ namespace DeepSteamInstaller
             File.Delete(path);
         }
 
+        // Extracts through a small copy of this program when this one carries the package (see
+        // SeparateUnpack), and in this process otherwise.
+        internal static void Unpack(string root, Action<string> log, Action<int> progress, Func<bool> cancelled)
+        {
+            Validate();
+            string package = PackagePath ?? Application.ExecutablePath;
+            if (new FileInfo(package).Length <= 4 * 1024 * 1024 || !SeparateUnpack.Run(package, root, log, progress, cancelled))
+                Extract(root, log, progress, cancelled);
+        }
+
+        // For the small copy only: the program that started it has checked the whole package and
+        // keeps it open. Each file is still compared with the manifest while it is unpacked.
+        internal static void UseCheckedPackage(string path)
+        {
+            PackagePath = path;
+            payloadHashVerified = true;
+        }
+
         internal static void Extract(string root, Action<string> log, Action<int> progress, Func<bool> cancelled)
         {
             PayloadSummary summary = Validate();
@@ -856,6 +875,131 @@ namespace DeepSteamInstaller
             abandoned = true;
             Stop();
             waiting.Dispose();
+        }
+    }
+
+    // Unpacks in a small copy of this program. While script files are written, Windows Defender
+    // scans the program that writes them again and again. When that was the installer itself, with
+    // its package of about 1 GB, each time took 4 seconds and an installation did not finish within
+    // 40 minutes. The unpacked files are scanned exactly as before.
+    internal static class SeparateUnpack
+    {
+        internal const string Argument = "--unpack";
+        private const int Cancelled = 2;
+        private static volatile bool stopped;
+
+        // False when the copy could not be started; nothing has been unpacked then.
+        internal static bool Run(string package, string root, Action<string> log, Action<int> progress, Func<bool> cancelled)
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Temp", "DeepSteam-Setup-" + Guid.NewGuid().ToString("N"));
+            string program = Path.Combine(folder, "DeepSteam-Setup.exe");
+            StringBuilder failure = new StringBuilder();
+            try
+            {
+                using (new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (Process process = new Process())
+                {
+                    ProcessStartInfo info = process.StartInfo;
+                    info.FileName = program;
+                    info.Arguments = Argument + " " + InstallerForm.Quote(package) + " " + InstallerForm.Quote(root);
+                    info.UseShellExecute = false;
+                    info.CreateNoWindow = true;
+                    info.RedirectStandardInput = info.RedirectStandardOutput = info.RedirectStandardError = true;
+                    info.StandardOutputEncoding = info.StandardErrorEncoding = Encoding.UTF8;
+                    info.EnvironmentVariables["DEEPSTEAM_LANGUAGE"] = SetupText.Language;
+                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        int percent;
+                        if (String.IsNullOrEmpty(e.Data)) return;
+                        if (e.Data[0] != '%') log(e.Data);
+                        else if (Int32.TryParse(e.Data.Substring(1), out percent)) progress(percent);
+                    };
+                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) lock (failure) failure.AppendLine(e.Data);
+                    };
+                    string reason = null;
+                    try
+                    {
+                        Directory.CreateDirectory(folder);
+                        Package.WriteBootstrap(package, program);
+                        process.Start();
+                    }
+                    catch (Win32Exception ex) { reason = ex.Message; }
+                    catch (IOException ex) { reason = ex.Message; }
+                    catch (UnauthorizedAccessException ex) { reason = ex.Message; }
+                    if (reason != null)
+                    {
+                        log("Unpacking in the installer itself: " + reason);
+                        return false;
+                    }
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+                    // Closing its input asks the copy to stop, so it can remove unfinished files.
+                    // It also stops by itself if this program ends.
+                    bool stopping = false;
+                    do
+                    {
+                        if (stopping || !cancelled()) continue;
+                        stopping = true;
+                        process.StandardInput.Close();
+                    }
+                    while (!process.WaitForExit(100));
+                    process.WaitForExit();
+                    if (process.ExitCode == Cancelled) throw new OperationCanceledException();
+                    if (process.ExitCode != 0)
+                    {
+                        string message;
+                        lock (failure) message = failure.ToString().Trim();
+                        throw new IOException(message.Length > 0 ? message : SetupText.F("err.operationExitCode", process.ExitCode));
+                    }
+                    return true;
+                }
+            }
+            finally { Remove(folder); }
+        }
+
+        // The copy: reports percentages as "%n", everything else as log lines.
+        internal static int RunCopy(string package, string root)
+        {
+            using (StreamWriter output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true })
+            using (StreamWriter errors = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true })
+            {
+                try
+                {
+                    new Thread(WaitForEndOfInput) { IsBackground = true }.Start();
+                    Package.UseCheckedPackage(package);
+                    Package.Extract(root, output.WriteLine, delegate(int value) { output.WriteLine("%" + value); }, delegate { return stopped; });
+                    return 0;
+                }
+                catch (OperationCanceledException) { return Cancelled; }
+                catch (Exception ex)
+                {
+                    try { errors.WriteLine(ex.Message); } catch (IOException) { }
+                    return 1;
+                }
+            }
+        }
+
+        private static void WaitForEndOfInput()
+        {
+            try { using (Stream input = Console.OpenStandardInput()) while (input.ReadByte() >= 0) { } }
+            catch (IOException) { }
+            stopped = true;
+        }
+
+        // A scanner may hold the program for a moment after it ends. What cannot be removed is one
+        // small file in the user's temporary folder.
+        private static void Remove(string folder)
+        {
+            for (int attempt = 0; Directory.Exists(folder) && attempt < 10; attempt++)
+            {
+                if (attempt > 0) Thread.Sleep(200);
+                try { Directory.Delete(folder, true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 
@@ -2236,7 +2380,7 @@ namespace DeepSteamInstaller
                 Directory.CreateDirectory(op.Root);
                 File.WriteAllText(Path.Combine(op.Root, Program.InstallingMarker), "DeepSteam " + Program.Version, new UTF8Encoding(false));
                 SetStatus(SetupText.T("state.extracting"), false);
-                Package.Extract(op.Root, Log, SetProgress, delegate { return cancelled; });
+                Package.Unpack(op.Root, Log, SetProgress, delegate { return cancelled; });
                 if (cancelled) throw new OperationCanceledException();
                 CopyLauncher(op.Root);
                 SetStatus(SetupText.T("state.verifyingFiles"), true);

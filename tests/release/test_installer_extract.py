@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -17,12 +16,12 @@ CSC = Path('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 MANIFEST = 'installer/payload-manifest.json'
 
 
-def build_package(work: Path, *, damaged: str = '') -> tuple[Path, Path]:
-    """A payload of many small files and one large one, with its manifest and trailer."""
-    from build_standalone_release import TRAILER_MAGIC
+def build_package(work: Path, *, damaged: str = '', bootstrap: bytes = bytes(64)) -> tuple[Path, Path]:
+    """A payload of many small files and one large one, appended the way a release does it."""
+    from build_standalone_release import append_payload
     contents = {f'installer/{name}-DeepSteam.ps1': b'# fixture\r\n' for name in ('Install', 'Start', 'Stop')}
     contents |= {f'many/{index}.txt': f'file {index}\n'.encode() * (index % 50) for index in range(400)}
-    contents['runtime/blob.bin'] = os.urandom(3 * 1024 * 1024 + 17)
+    contents['runtime/blob.bin'] = os.urandom(5 * 1024 * 1024 + 17)
     rows = [{'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()} for name, data in contents.items()]
     contents[MANIFEST] = json.dumps({'files': rows}).encode()
     if damaged:
@@ -35,9 +34,8 @@ def build_package(work: Path, *, damaged: str = '') -> tuple[Path, Path]:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
     payload = archive.read_bytes()
-    program = b'MZ' + bytes(4094)
-    package.write_bytes(program + payload + struct.pack('<16sQQ32s', TRAILER_MAGIC, len(program), len(payload),
-                                                        hashlib.sha256(payload).digest()))
+    package.write_bytes(b'MZ' + bytes(4094))
+    append_payload(package, bootstrap, archive, len(payload), hashlib.sha256(payload).hexdigest())
     return package, source
 
 
@@ -47,16 +45,21 @@ class InstallerExtractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.work = Path(tempfile.mkdtemp(prefix='DS extract fixture '))
         cls.addClassCleanup(shutil.rmtree, cls.work, ignore_errors=True)
-        cls.harness = cls.work / 'extract-harness.exe'
-        compiled = subprocess.run([str(CSC), '/nologo', '/target:exe', '/platform:x64', '/codepage:65001',
-            '/main:DeepSteamInstaller.InstallerExtractTests', '/out:' + str(cls.harness),
+        cls.harness = cls.compile('InstallerExtractTests', 'exe', ROOT / 'tests/release/InstallerExtractTests.cs')
+        cls.program = cls.compile('Program', 'winexe').read_bytes()
+
+    @classmethod
+    def compile(cls, main: str, target: str, *sources: Path) -> Path:
+        output = cls.work / (main + '.exe')
+        compiled = subprocess.run([str(CSC), '/nologo', '/target:' + target, '/platform:x64', '/codepage:65001',
+            '/main:DeepSteamInstaller.' + main, '/out:' + str(output),
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
             '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
             '/reference:System.Runtime.Serialization.dll', str(ROOT / 'installer/DeepSteamSetup.cs'),
-            str(ROOT / 'installer/SetupText.cs'), str(ROOT / 'tests/release/InstallerExtractTests.cs')],
-            capture_output=True, timeout=120)
+            str(ROOT / 'installer/SetupText.cs'), *map(str, sources)], capture_output=True, timeout=120)
         if compiled.returncode:
             raise AssertionError(compiled.stdout.decode('utf-8', 'replace'))
+        return output
 
     def unpack(self, mode: str, **options) -> None:
         work = self.work / mode
@@ -79,6 +82,18 @@ class InstallerExtractTests(unittest.TestCase):
 
     def test_cancelling_leaves_no_unfinished_file(self):
         self.unpack('cancel')
+
+    def test_the_small_copy_in_the_package_unpacks(self):
+        self.unpack('copy', bootstrap=self.program)
+
+    def test_a_copy_that_cannot_be_started_is_not_needed(self):
+        self.unpack('copy-unusable', bootstrap=b'MZ' + bytes(4094))
+
+    def test_a_failure_in_the_copy_is_reported(self):
+        self.unpack('copy-damaged', bootstrap=self.program, damaged='many/201.txt')
+
+    def test_cancelling_reaches_the_copy(self):
+        self.unpack('copy-cancel', bootstrap=self.program)
 
 
 if __name__ == '__main__':
