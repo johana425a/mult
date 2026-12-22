@@ -931,7 +931,7 @@ function ToggleField({
         }`}
       >
         <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white ds-switch-thumb ${
             checked ? "translate-x-4" : "translate-x-0.5"
           }`}
         />
@@ -1797,7 +1797,7 @@ function EnvRequirements({
         />
       </button>
       {open && (
-        <div className="mt-3 space-y-3 rounded-2xl border border-[var(--border)] p-4">
+        <div data-anim="fold" className="mt-3 space-y-3 rounded-2xl border border-[var(--border)] p-4">
           {prereq && (
             <p className="text-[12px] leading-relaxed text-[var(--muted-foreground)]">
               {t(prereq)}

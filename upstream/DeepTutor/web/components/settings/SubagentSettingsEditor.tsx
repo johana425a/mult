@@ -727,6 +727,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   </select>
                   {showCustomModel && (
                     <input
+                      data-anim="fold"
                       aria-label={tr({ zh: "自定义模型", en: "Custom model" })}
                       className={inputClass}
                       disabled={busy}

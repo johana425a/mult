@@ -388,7 +388,7 @@ export default function OrganizedSessionList({
     );
 
     return (
-      <div key={session.session_id} className="relative">
+      <div data-anim="fold" key={session.session_id} className="relative">
         <div
           role="button"
           tabIndex={0}
@@ -527,6 +527,7 @@ export default function OrganizedSessionList({
         {menuOpen && menuPosition && typeof document !== "undefined"
           ? createPortal(
               <div
+                data-anim="pop"
                 ref={menuRootRef}
                 role="menu"
                 style={{

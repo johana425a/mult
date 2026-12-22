@@ -66,7 +66,10 @@ export default function BankScopeRail({
     }`;
 
   return (
-    <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+    <div
+      data-slide="fill"
+      className="flex items-center gap-1 overflow-x-auto pb-0.5 [--slide-bg:var(--foreground)] [--slide-radius:0.5rem]"
+    >
       {STATUS_SCOPES.filter(
         item => !collectionMode || !["wrong", "unresolved"].includes(item.kind),
       ).map(({ kind, label, icon: Icon, count }) => {

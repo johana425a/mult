@@ -156,7 +156,7 @@ export default function CourseSyllabus({
       ) : null}
 
       {editing ? (
-        <div className="mt-3">
+        <div data-anim="fold" className="mt-3">
           <textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -188,7 +188,7 @@ export default function CourseSyllabus({
           {units.map((unit) => {
             const isNext = syllabus.next?.id === unit.id;
             return (
-              <li key={unit.id}>
+              <li data-anim="fold" key={unit.id}>
                 <label
                   className={`flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--muted)]/40 ${
                     isNext ? "bg-[var(--muted)]/30" : ""

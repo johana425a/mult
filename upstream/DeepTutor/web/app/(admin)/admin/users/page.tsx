@@ -795,6 +795,7 @@ export default function AdminUsersPage() {
 
       {showCreateDialog && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4"
           role="dialog"
           aria-modal="true"
@@ -919,6 +920,7 @@ export default function AdminUsersPage() {
 
       {showImportDialog && (
         <div
+          data-anim="overlay"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] px-4"
           role="dialog"
           aria-modal="true"

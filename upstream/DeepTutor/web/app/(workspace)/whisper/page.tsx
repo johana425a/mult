@@ -338,8 +338,9 @@ export default function WhisperPage() {
           </button>
           <div
             role="tablist"
+            data-slide="fill"
             aria-label={t("Seat")}
-            className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--background)] p-0.5"
+            className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--background)] p-0.5 [--slide-bg:var(--primary)] [--slide-radius:10px]"
           >
             {(["visitor", "trainee"] as const).map((value) => {
               const active = seat === value;

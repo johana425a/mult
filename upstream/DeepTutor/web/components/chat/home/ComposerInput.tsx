@@ -547,6 +547,7 @@ export const ComposerInput = memo(
       <div className="px-4 pt-3.5 pb-2">
         {showAtPopup && agentMentionMode && (
           <div
+            data-anim="pop"
             ref={popupRef}
             className="absolute bottom-full left-0 z-[70] mb-2"
           >
@@ -603,6 +604,7 @@ export const ComposerInput = memo(
         )}
         {showAtPopup && !agentMentionMode && (
           <div
+            data-anim="pop"
             ref={popupRef}
             className="absolute bottom-full left-0 z-[70] mb-2"
           >
@@ -619,6 +621,7 @@ export const ComposerInput = memo(
         )}
         {showSlashPopup && (
           <div
+            data-anim="pop"
             ref={slashPopupRef}
             className="absolute bottom-full left-0 z-[70] mb-2"
           >
@@ -667,6 +670,7 @@ export const ComposerInput = memo(
         )}
         {showLanguagePopup && (
           <div
+            data-anim="pop"
             ref={languagePopupRef}
             className={`absolute left-0 z-[70] ${
               languagePickerBelow ? "top-full mt-2" : "bottom-full mb-2"

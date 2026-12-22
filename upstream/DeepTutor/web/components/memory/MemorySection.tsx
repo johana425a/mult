@@ -470,7 +470,7 @@ export default function MemorySection({
       )}
 
       {!forcedTab && showArchivedBanner && latestBackup && (
-        <div className="relative flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)] px-4 py-3 pr-10 text-[13px]">
+        <div data-anim="fold" className="relative flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--muted)] px-4 py-3 pr-10 text-[13px]">
           <Archive className="mt-0.5 h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
           <div>
             <p className="font-medium text-[var(--foreground)]">

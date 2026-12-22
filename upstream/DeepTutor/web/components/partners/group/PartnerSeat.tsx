@@ -170,6 +170,7 @@ export default function PartnerSeat({
                 </button>
                 {askOpen ? (
                   <div
+                    data-anim="pop"
                     className="absolute bottom-full left-0 z-30 mb-1 w-[210px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-xl"
                     onMouseLeave={() => setAskOpen(false)}
                   >

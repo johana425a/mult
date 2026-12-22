@@ -80,7 +80,7 @@ export default function SettingsNav({ onNavigate }: { onNavigate?: () => void })
           </button>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
+      <div data-slide="fill" className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
         {groups
           .filter(group => group.pages.length)
           .map(group => (

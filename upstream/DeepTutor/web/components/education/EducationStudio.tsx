@@ -595,6 +595,7 @@ export function EducationStudio() {
       </nav>
       {error && (
         <div
+          data-anim="fold"
           role="alert"
           className="mb-5 flex gap-3 rounded-lg border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 p-4 text-sm leading-relaxed"
         >
@@ -1027,7 +1028,7 @@ export function EducationStudio() {
           </ConfirmDialog>
           {materials.length ? (
             materials.map(item => (
-              <article key={item.id} className={`${panelClass} p-4`}>
+              <article data-anim="fold" key={item.id} className={`${panelClass} p-4`}>
                 <div className="flex items-start gap-3">
                   <input type="checkbox" className="mt-1.5 shrink-0" aria-label={standaloneCopy('Select material: {{title}}', { title: item.title })}
                     checked={selectedMaterialIds.has(item.id)} disabled={Boolean(busy)}
