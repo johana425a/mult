@@ -22,6 +22,7 @@ from portal.storage import Store, identifier, now
 from portal import material_sources
 from portal.desktop_auth import DesktopUiGuard
 from integration.harness_bridge import HarnessBridge, HarnessError, GUIDE
+from integration.harness_recovery import HostRecovery
 from integration.workspace_management import WorkspaceManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,10 @@ DT_URL = 'http://127.0.0.1:8011'
 OM_URL = 'http://127.0.0.1:3793'
 EXECUTION_TIMEOUT = 300
 HARNESS_BRIDGES = {}
+HOST_RECOVERY = HostRecovery(ROOT)
+# A new or resumed task carries the images of its turn (integration/turn_images.py
+# keeps them within half of this). The Host applies the same limit (sidecar.mjs).
+TASK_BODY_LIMIT = 48 * 1024 * 1024
 WORKSPACE_MANAGERS = {}
 # A desktop-launched portal accepts writes only from the app's own renderer.
 DESKTOP_UI = DesktopUiGuard.from_environment(ROOT)
@@ -648,6 +653,35 @@ async def harness_workspace_search_status(request: Request):
     return await harness_bridge().workspace_search_status(**body)
 
 
+async def ensure_execution_host():
+    bridge = harness_bridge()
+    if not await HOST_RECOVERY.ensure(bridge.transport):
+        return False
+    try:
+        await bridge.restore_host_routes()
+    except HarnessError:
+        pass  # A model without a route reports its own reason when it is used.
+    return True
+
+
+async def execution_host(method, path, body=None):
+    """A Host request of a conversation. A Host whose process ended is started once."""
+    transport = harness_bridge().transport
+    try:
+        return await transport.host(method, path, body)
+    except HarnessError as exc:
+        # Every execution-task request is idempotent, so it can be sent again.
+        if exc.code != 'host_unavailable' or not await ensure_execution_host():
+            raise
+    return await transport.host(method, path, body)
+
+
+@app.post('/api/harness/internal/host/ensure')
+async def internal_execution_host_ensure(request: Request):
+    authenticate_service(request)
+    return {'healthy': await ensure_execution_host()}
+
+
 _execution_binding_lock = asyncio.Lock()
 
 
@@ -670,7 +704,7 @@ async def _execution_workspace_binding(owner, native_workspace_id):
             or native.get('kind') not in {'workspace', 'general'} or not native.get('ready')
             or native.get('archived') or not isinstance(native.get('path'), str)):
         raise HarnessError('workspace_binding_invalid', 'Choose a workspace accessible to the current account.', 403)
-    result = await harness_bridge().transport.host('GET', '/workspaces')
+    result = await execution_host('GET', '/workspaces')
     canonical = os.path.normcase(os.path.abspath(native['path']))
     item = next((row for row in result.get('workspaces', [])
                  if isinstance(row, dict) and isinstance(row.get('path'), str)
@@ -690,7 +724,8 @@ async def internal_execution_task_create(request: Request):
     authenticate_service(request)
     body = await workspace_input(request, {'owner', 'native_workspace_id', 'source', 'task_key',
         'text', 'llm_selection', 'source_references', 'parent_task_id', 'continuation_task_id',
-        'conversation_id', 'surface', 'interaction', 'expected_model', 'provider_call_budget', 'workspace_access'})
+        'conversation_id', 'surface', 'interaction', 'expected_model', 'provider_call_budget', 'workspace_access'},
+        limit=TASK_BODY_LIMIT)
     if 'workspace_access' in body and body['workspace_access'] not in ('workspace', 'full'):
         raise HarnessError('workspace_access_invalid', 'Choose Workspace only or Full computer access.', 422)
     if (not isinstance(body.get('owner'), str) or not isinstance(body.get('native_workspace_id'), str)
@@ -700,7 +735,7 @@ async def internal_execution_task_create(request: Request):
             or not isinstance(body.get('source_references', []), list)):
         raise HarnessError('workspace_input_invalid', 'Invalid task request. Start again.', 422)
     body['workspace_id'] = await execution_workspace_binding(body['owner'], body['native_workspace_id'])
-    return await harness_bridge().transport.host('POST', '/execution-tasks', body)
+    return await execution_host('POST', '/execution-tasks', body)
 
 
 @app.post('/api/harness/internal/execution-tasks/cancel-admission')
@@ -742,7 +777,7 @@ async def internal_surface_binding(request: Request):
 @app.get('/api/harness/internal/execution-tasks')
 async def internal_execution_tasks(request: Request, owner: str):
     authenticate_service(request)
-    return await harness_bridge().transport.host('GET', '/execution-tasks?' + urlencode({'owner': workspace_identifier(owner)}))
+    return await execution_host('GET', '/execution-tasks?' + urlencode({'owner': workspace_identifier(owner)}))
 
 
 @app.get('/api/harness/internal/execution-tasks/{task_id}')
@@ -751,7 +786,7 @@ async def internal_execution_task(request: Request, task_id: str, owner: str, af
     if not -1 <= after_seq <= 1000000000:
         raise HarnessError('event_cursor_invalid', 'Invalid task event cursor.', 422)
     query = urlencode({'owner': workspace_identifier(owner), 'after_seq': after_seq})
-    return await harness_bridge().transport.host('GET', '/execution-tasks/' + workspace_identifier(task_id) + '?' + query)
+    return await execution_host('GET', '/execution-tasks/' + workspace_identifier(task_id) + '?' + query)
 
 
 @app.post('/api/harness/internal/execution-tasks/{task_id}/{action}')
@@ -760,7 +795,7 @@ async def internal_execution_task_action(request: Request, task_id: str, action:
     if action not in {'cancel', 'resume', 'rebind', 'answer'}:
         raise HarnessError('execution_action_invalid', 'Task operation not found.', 404)
     body = await workspace_input(request, {'owner', 'question_id', 'answers', 'cancel', 'run_id'}
-                                 if action == 'answer' else {'owner', 'interaction'})
+                                 if action == 'answer' else {'owner', 'interaction'}, limit=TASK_BODY_LIMIT)
     if not isinstance(body.get('owner'), str):
         raise HarnessError('workspace_input_invalid', 'Invalid task account.', 422)
     body['owner'] = workspace_identifier(body['owner'])
@@ -789,7 +824,7 @@ async def internal_execution_task_action(request: Request, task_id: str, action:
         return await harness_bridge().answer_question(session_id, question_id,
             answers=body.get('answers'), cancel=body.get('cancel') is True,
             nonce=nonce if isinstance(nonce, str) else None)
-    return await harness_bridge().transport.host('POST', '/execution-tasks/' + workspace_identifier(task_id) + '/' + action, body)
+    return await execution_host('POST', '/execution-tasks/' + workspace_identifier(task_id) + '/' + action, body)
 
 
 @app.post('/api/harness/internal/workspace-metadata')
@@ -850,12 +885,12 @@ def workspace_identifier(value):
     return value
 
 
-async def workspace_input(request, allowed):
+async def workspace_input(request, allowed, limit=8 * 1024 * 1024):
     try:
         # Bounded manual parsing does not reflect accidentally pasted keys in
         # Pydantic's validation error JSON.
         raw = await request.body()
-        if len(raw) > 8 * 1024 * 1024:
+        if len(raw) > limit:
             raise ValueError('too large')
         body = json.loads(raw or b'{}')
         if not isinstance(body, dict) or set(body) - set(allowed):

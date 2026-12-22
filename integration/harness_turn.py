@@ -16,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 from fastapi import Request, HTTPException
+from integration.turn_images import fit_images
 
 _contexts = {}
 _record_locks = {}
@@ -1022,7 +1023,7 @@ async def run_pipeline(pipeline, context, stream):
     from integration.harness_execution import (ExecutionClient, selection_for_config, stable_task_key, TERMINAL,
                                                _resume_command, _transport_failure)
     from deeptutor.services.model_selection.runtime import resolved_model_snapshot
-    if not await asyncio.to_thread(execution_available):
+    if not await asyncio.to_thread(execution_available) and not await ExecutionClient().ensure_host():
         raise RuntimeError('HARNESS_UNAVAILABLE: The shared execution service is not running. Start the DeepSteam runtime and retry this turn.')
     path_id = str(context.metadata.get('mastery_path_id') or '')
     # A session remembers its course after the learner leaves it. The
@@ -1120,7 +1121,7 @@ async def run_pipeline(pipeline, context, stream):
         'system_prompt': system, 'history': json.dumps(history, ensure_ascii=False),
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
             'runtime_context': paged}, ensure_ascii=False),
-        'images': images,
+        'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
     visible = {}

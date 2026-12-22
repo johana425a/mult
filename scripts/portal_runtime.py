@@ -534,7 +534,7 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['start', 'start-browser', 'stop', 'status', 'start-portal', 'stop-portal'])
+    parser.add_argument('action', choices=['start', 'start-browser', 'stop', 'status', 'start-portal', 'stop-portal', 'ensure-harness'])
     action = parser.parse_args(argv).action
     if action in ('start', 'start-browser'):
         try:
@@ -575,6 +575,12 @@ def _change_services(action):
             return 1
     elif action == 'stop-portal':
         stop_portal()
+    elif action == 'ensure-harness':
+        # The running portal asks for this when the Host has ended. Without its
+        # portal the app is closing, and a new Host would be left behind.
+        if not harness_installed() or _portal_process() is None:
+            return 1
+        return 0 if _start_upstream_service('harness_runtime.py', None, time.monotonic()).get('exit_code') == 0 else 1
     return 0
 
 

@@ -39,6 +39,8 @@ DEFAULT_JOB_STALL_SECONDS = 3600.0
 # admitted. This bounds the wait for the stopped task to settle.
 BUSY_SECONDS_ENV = 'DEEPSTEAM_HARNESS_BUSY_SECONDS'
 DEFAULT_BUSY_SECONDS = 20.0
+# Longer than the portal needs to start a Host (harness_recovery.py).
+ENSURE_HOST_SECONDS = 110
 # Statuses of a Host task that still occupies its conversation.
 OCCUPYING = frozenset({'queued', 'running', 'awaiting_input', 'cancelling'})
 # Asks the Host to end a task whose turn failed on the learning side as a
@@ -216,6 +218,16 @@ class ExecutionClient:
             pass
         raise HarnessError('execution_connection_interrupted',
             'The task service returned an invalid response. Reconnect to see its saved progress.', 503)
+
+    async def ensure_host(self):
+        """Ask the portal to bring the Host back if its process ended."""
+        try:
+            async with _internal_http_client(timeout=ENSURE_HOST_SECONDS) as client:
+                response = await client.post(PORTAL + '/api/harness/internal/host/ensure',
+                    headers={'Authorization': 'Bearer ' + self.transport.token()})
+            return response.status_code == 200 and response.json().get('healthy') is True
+        except (httpx.HTTPError, HarnessError, ValueError, AttributeError):
+            return False
 
     async def _request_stop(self, owner, source, key, run_id=None):
         try:

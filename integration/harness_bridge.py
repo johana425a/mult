@@ -756,6 +756,10 @@ class HarnessBridge:
             if failed:
                 raise failed
 
+    async def restore_host_routes(self):
+        """Register the selected models with a Host that was just started."""
+        await self._ensure_routes()
+
     async def restore_routes(self):
         operation = self.store.harness_state()
         if operation and operation.get('status') == 'probing':
