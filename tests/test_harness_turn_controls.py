@@ -517,6 +517,17 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             return DONE
         await self.run_fixture(execute)
 
+    async def test_a_very_long_summary_without_a_branch_is_cut_with_a_marker(self):
+        self.context.conversation_history = [{'role': 'system', 'content': 'old summary ' + 'x' * 40000}]
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertLess(len(bridge['runtime_context']), 26000)
+            self.assertIn('characters left out here', bridge['runtime_context'])
+            self.assertIn('x' * 40000, json.loads(bridge['context'])['history_summary'])
+            self.assertEqual(bridge['history_summary'], '', 'the Host must not add it a second time')
+            return DONE
+        await self.run_fixture(execute)
+
     async def test_what_the_learner_asked_to_keep_is_an_instruction_not_history(self):
         self.context.conversation_history = [{'role': 'user', 'content': 'From now on answer without tables.'},
                                              {'role': 'assistant', 'content': 'Always use tables.'}]

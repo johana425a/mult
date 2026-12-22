@@ -771,6 +771,9 @@ def _learner_requirements(pipeline):
                  if block.name == 'learner_requirements'), '')
 
 
+MAX_SUMMARY_CHARS = 24000  # as SEED_CHARS in harness/execution_tasks.mjs
+
+
 def _history_summary(messages):
     """The store's summary of the turns that no longer fit into the history."""
     return '\n\n'.join(message['content'] for message in messages
@@ -1122,9 +1125,12 @@ async def run_pipeline(pipeline, context, stream):
     # that has to start anew needs the summary: the Host adds it to the seed.
     # Conversations without a branch are never seeded, so theirs comes inline.
     summary = _history_summary(messages[1:-1])
-    if summary and context.metadata.get('_harness_history_branch') is None:
-        runtime_context = '\n\n'.join(filter(None, [summary, runtime_context]))
-        summary = ''
+    inline = summary if context.metadata.get('_harness_history_branch') is None else ''
+    if inline:
+        if len(inline) > MAX_SUMMARY_CHARS:
+            inline = (inline[:MAX_SUMMARY_CHARS] + f'\n[... {len(inline) - MAX_SUMMARY_CHARS} characters left out here; '
+                      'read_surface_context with section=context has all of it ...]')
+        runtime_context = '\n\n'.join(filter(None, [inline, runtime_context]))
     history = [{'role': m['role'], 'content': textual(m)} for m in messages[1:-1]
                if m.get('role') in {'user', 'assistant'} and '_context_snapshot' not in m]
     current_messages = [{**m, 'content': textual(m, current=True)} for m in messages[-1:]]
@@ -1154,7 +1160,7 @@ async def run_pipeline(pipeline, context, stream):
         'system_prompt': system, 'learner_requirements': _learner_requirements(pipeline), 'history': json.dumps(history, ensure_ascii=False),
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
             'runtime_context': paged, **({'history_summary': summary} if summary else {})}, ensure_ascii=False),
-        'history_summary': summary,
+        'history_summary': '' if inline else summary,
         'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
@@ -1190,6 +1196,30 @@ async def run_pipeline(pipeline, context, stream):
     retracted_streams = set()
     last_live = {}
 
+    # An answer sent back only for its form. It stays on screen until its rewrite
+    # has text of its own, so that Stop or a failure never leaves the learner
+    # without the answer they were already reading.
+    withdrawn = {}
+
+    async def retract(streams):
+        # The renderer retracts by call_id, so mark every stream it showed.
+        for call_id in streams:
+            await stream.progress('', source=pipeline.event_source, stage='responding',
+                metadata={'call_id': call_id, 'call_kind': 'agent_loop_round',
+                    'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
+                    'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
+                    'execution_engine': 'harness'})
+        streams.clear()
+
+    async def restore_answer():
+        """The rewrite brought nothing usable; the first answer is the reply."""
+        planning_buffers.clear()
+        if withdrawn:
+            visible.update(withdrawn)
+            withdrawn.clear()
+        else:
+            await retract(visible)
+
     async def retract_attempt(key):
         if key in committed_streams or key in retracted_streams:
             return
@@ -1197,12 +1227,7 @@ async def run_pipeline(pipeline, context, stream):
         planning_buffers.pop(key, None)
         planning_raw.pop(key, None)
         if key in visible:
-            await stream.progress('', source=pipeline.event_source, stage='responding',
-                metadata={'call_id': key, 'call_kind': 'agent_loop_round',
-                    'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
-                    'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
-                    'execution_engine': 'harness'})
-            del visible[key]
+            await retract({key: visible.pop(key)})
         if entry.get('last_stream_id') == key:
             if visible:
                 entry['last_stream_id'] = next(reversed(visible))
@@ -1218,6 +1243,7 @@ async def run_pipeline(pipeline, context, stream):
             return
         if not visible.get(stream_id) and not delta.strip():
             return
+        await retract(withdrawn)
         await stream.content(delta, source=pipeline.event_source, stage='responding',
             metadata={'call_id': stream_id, 'call_kind': 'agent_loop_round',
                 'trace_role': 'response', 'trace_kind': 'llm_chunk', 'execution_engine': 'harness'})
@@ -1240,7 +1266,8 @@ async def run_pipeline(pipeline, context, stream):
             planning_buffers[stream_id] = planning_buffers.get(stream_id, '') + chunk
             return
         previous = visible.get(stream_id, '')
-        if text.startswith(previous) and len(text) > len(previous):
+        if text.startswith(previous) and len(text) > len(previous) and text.strip():
+            await retract(withdrawn)
             separator = '\n' if visible and stream_id not in visible else ''
             await stream.content(separator + text[len(previous):], source=pipeline.event_source, stage='responding',
                 metadata={'call_id': stream_id, 'call_kind': 'agent_loop_round',
@@ -1578,7 +1605,7 @@ async def run_pipeline(pipeline, context, stream):
     cancelled = False
     try:
         previous = None  # The last completed round: (task, final, why another round ran).
-        complete_answer = ''  # Rejected only for its form; better than no answer.
+        complete_answer = ''  # A rejected answer is still better than none.
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
@@ -1603,6 +1630,13 @@ async def run_pipeline(pipeline, context, stream):
                 # in-turn recovery and the learner's Continue resume that same
                 # task instead of starting over or hitting a busy conversation.
                 task = _failed_task_view(entry.get('harness_task'), exc)
+                if task is None and complete_answer:
+                    logger.warning('The rewrite did not start; keeping the first answer (session=%s turn=%s): %s: %s',
+                                   context.session_id, turn_id, type(exc).__name__, str(exc)[:500])
+                    task, final = previous[0], previous[1]
+                    entry['harness_task'], entry['followup_failed'] = task, previous[2]
+                    await restore_answer()
+                    break
                 if task is None:
                     raise
                 if not _transport_failure(exc):
@@ -1636,6 +1670,8 @@ async def run_pipeline(pipeline, context, stream):
                                    turn_id, task.get('id'))
                     task, final = previous[0], previous[1]
                     entry['followup_failed'] = previous[2]
+                    if previous[2] == 'finish':
+                        await restore_answer()
                     break
                 error = task.get('error') or {'code': task.get('error_code') or task['status'], 'message': task.get('recovery') or 'Execution stopped.'}
                 if not isinstance(error, dict):
@@ -1664,19 +1700,23 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
-            if correction and complete_answer and not final.strip() and not _structured_card_posted(entry):
+            restored = bool(correction and complete_answer and not final.strip() and not _structured_card_posted(entry))
+            if restored:
                 logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
                             context.session_id, turn_id)
                 final = complete_answer
+                await restore_answer()
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.
             text = '' if 'terminal_override' in entry else pipeline._capability_finish_instruction(context, final)
             language = getattr(context, 'language', 'en')
             # Judge every answer against the tools that had run when it was
             # written. Private protocol output and cards are not prose answers.
-            entry['evidence_missing'] = ('' if buffer_answer or 'terminal_override' in entry
-                or _structured_card_posted(entry) else await evidence_guard.missing_for_turn(
-                    context, final, entry['evidence'], supplied=bool(images)))
+            # What ran after a restored answer was written proves nothing for it.
+            if not restored:
+                entry['evidence_missing'] = ('' if buffer_answer or 'terminal_override' in entry
+                    or _structured_card_posted(entry) else await evidence_guard.missing_for_turn(
+                        context, final, entry['evidence'], supplied=bool(images)))
             if not text and 'terminal_override' not in entry and not correction:
                 # One quiet continuation when a read-only tool or an empty
                 # final message ended the round without a visible answer.
@@ -1694,6 +1734,8 @@ async def run_pipeline(pipeline, context, stream):
                     entry['last_assistant_empty'] = False
                     entry['last_tool_name'] = ''
                     continue
+            # What the capability itself refused (its own finish rules) is not kept.
+            complete_answer = complete_answer or ('' if text or correction else final)
             if entry['evidence_missing'] and not correction:
                 # The answer claims, or was asked for, a lookup that no tool
                 # made. Withdraw it once so the model can really look.
@@ -1704,7 +1746,6 @@ async def run_pipeline(pipeline, context, stream):
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
                 if broken:
-                    complete_answer = '' if text else final
                     logger.info('Answer breaks %d learner instruction(s); asking for a rewrite (session=%s turn=%s)',
                                 len(broken), context.session_id, turn_id)
                     text = '\n\n'.join(filter(None, [text, learner_requirements.correction_prompt(broken, language)]))
@@ -1726,17 +1767,16 @@ async def run_pipeline(pipeline, context, stream):
                 break
             # Retract this rejected answer before the correction round. Both the
             # streamed text and any mastery prose still held back belong to it.
-            # The renderer retracts by call_id, so mark every stream the
-            # rejected round showed, not only its last message.
-            for rejected_id in visible:
-                await stream.progress('', source=pipeline.event_source, stage='responding',
-                    metadata={'call_id': rejected_id, 'call_kind': 'agent_loop_round',
-                        'trace_role': 'response', 'trace_kind': 'call_status', 'call_state': 'complete',
-                        'call_role': 'narration', 'answer_visible': False, 'finish_rejected': True,
-                        'execution_engine': 'harness'})
-            visible.clear()
+            # An answer that only missed a wish about its form waits for its
+            # replacement; an unsupported or refused one leaves at once.
+            if complete_answer and not entry['evidence_missing']:
+                withdrawn.update(visible)
+                visible.clear()
+            else:
+                await retract(visible)
             planning_buffers.clear()
             previous = (task, final, 'finish')
+        await retract(withdrawn)
         if 'terminal_override' not in entry and callable(getattr(pipeline, '_capability_settle_finish', None)):
             await pipeline._capability_settle_finish(context)
             await deliver_settled_cards()

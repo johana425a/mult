@@ -14,13 +14,16 @@ learner just asked for, so the check stays silent whenever it is not sure.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 import re
 
 MESSAGES_KEY = '_learner_messages'
 MAX_CHARS = 4000
-REMARK_CHARS = 1200
+REMARK_CHARS = 1600
 _PASTED_CHARS = 1500
+_QUOTE_CHARS = 300
+_WHOLE_CHARS = 500
 _OPENING = 2  # how many first messages usually say what the conversation is for
 
 _LANGUAGE = (r'(?:中文|汉语|漢語|普通话|普通話|英文|英语|英語|日文|日语|日語|韩语|韓語|法语|法語|德语|德語|简体|簡體|繁体|繁體|'
@@ -33,7 +36,7 @@ _STANDING = re.compile(
     r'(?:之后|之後)(?:的?(?:回答|回复|回覆|题目|題目)|请|請|不要|别|別|你)|'
     r'(?:^|[，,。])\s*(?:那么?|那麼?)?(?:以后|以後|今后|今後|往后|往後)(?!再说|再說)|从现在|從現在|(?:从今|從今)(?:以后|以後|往后|往後|开始|開始|起)|'
     r'(?:接下来|接下來)(?:都|的回答)|全程(?:用|都|要|不)|'
-    r'(?:所有|全部|任何)的?(?:回答|回复|回覆|答案|解释|解釋)|(?:^|[，,。])\s*(?:请|請|你要|要)?(?:记住|記住|记得|記得)|'
+    r'(?:所有|全部|任何)的?(?:回答|回复|回覆|答案|解释|解釋)|(?:^|[，,。])\s*(?:请|請|你要|要)?(?:记住|記住|记得|記得)(?![了没沒])|'
     r'\b(?:from now on|every (?:answer|reply|response)|each (?:answer|reply|response)|all (?:your |the )?(?:answers|replies|responses)|'
     r'remember (?:to|that)|going forward|in future|throughout (?:this|the|our))\b',
     re.IGNORECASE)
@@ -72,7 +75,7 @@ _MANNER = re.compile(
     r'第[一二三四五六七八九十\d]+[题題问問部步][^，,。？?]{0,3}(?:要|只(?:给|給|要|讲|講|写|寫|用)|用|不要|别|別)|(?:用|以)[^，,。？?]{1,6}(?:用语|用語|口吻|腔调|腔調)|'
     r'(?:漏了|忘了|没有?按|沒有?按|没做到|沒做到|不符合)[^。？?]{0,12}(?:要求|格式|规则|規則)|'
     r'(?:称呼我|稱呼我|叫我(?![去来來怎干幹做]))|扮演|(?:当|當|作为|作為)我的|'
-    r'(?:短|简短|簡短|简单|簡單|容易|简洁|簡潔|详细|詳細|具体|具體|清楚|通俗|易懂|生动|生動|有趣|轻松|輕鬆|正式|口语化|口語化)(?:一?点|一?點|一?些)|'
+    r'(?:短|慢|细|細|简短|簡短|简单|簡單|容易|简洁|簡潔|详细|詳細|具体|具體|清楚|通俗|易懂|生动|生動|有趣|轻松|輕鬆|正式|口语化|口語化)(?:一?点|一?點|一?些)|'
     r'\b(?:each|every) time\b|\b(?:explain|write|answer|talk|speak) (?:it |this |that )?(?:like|as if|as though)\b|'
     r'\b(?:shorter|simpler|briefer)\b', re.IGNORECASE)
 _LENGTH_WORDS = re.compile(r'(?<![有了共是约約到个個])(?<!\d)(?:\d+|[一二两兩三四五六七八九十百千]+)\s*(?:个|個)?(?:字|词|詞|句|行)(?:以内|以內|之内|之內|以下|左右)|'
@@ -99,14 +102,44 @@ _ALLOWS = re.compile(
     r'(?:可以|能)(?:再)?用了\s*[。！!]?$|\byou (?:can|may)\b[^.;\n?]{0,40}\b(?:again|now)\b|\b(?:is|are) (?:fine|ok|okay|allowed)(?: again| now)', re.IGNORECASE)
 # A whole message can be one word about the form of the answer.
 _BRIEF = re.compile(
-    r'(?:请|請)?(?:用|说|說|讲|講|加|带|帶|标|標|要|写|寫|给|給|少|多|只要?|改|换|換|切)?(?:成|回|个|個|些|点|點|上)?'
-    r'(?:' + _LANGUAGE + r'|人话|人話|大白话|大白話|白话|白話|比喻|例子|页码|頁碼|废话|廢話|分点|分點|口语|口語|简洁|簡潔|精简|精簡|简短|簡短|图|圖|公式|出处|出處)'
+    r'(?:请|請|再|还是|還是)?(?:用|说|說|讲|講|加|带|帶|标|標|要|写|寫|给|給|少|多|只要?|改|换|換|切)?(?:成|回|个|個|些|点|點|上|得)?'
+    r'(?:' + _LANGUAGE + r'|人话|人話|大白话|大白話|白话|白話|比喻|例子|页码|頁碼|废话|廢話|分点|分點|口语|口語|简洁|簡潔|精简|精簡|简短|簡短|图|圖|公式|出处|出處|'
+    r'举例|舉例|分步|画图|畫圖|口诀|口訣|双语|雙語|中英(?:双语|雙語|对照|對照)|(?:详细|詳細|具体|具體|通俗|简单|簡單|生动|生動|慢|细|細|短|长|長|快|多|少)(?:一?[点點些])?)'
     r'(?:吧|就行|就好|即可|回答)?|(?:in )?' + _LANGUAGE + r'(?: please| again)?', re.IGNORECASE)
+_BRIEF_LEAD = re.compile(r'(?:(?:好的?|嗯+|哦|对|對|行|可以|明白了?|懂了|知道了|谢谢|謝謝|继续|繼續|下一[题題个個]|不会|不會|ok(?:ay)?|next|continue|thanks|sure|yes|got it)[，,、。.!！\s]+)+', re.IGNORECASE)
+
+# Words about the form of an answer. In a question or a casual remark they are
+# the only sign that it may be a wish, so such a line is quoted, never dropped.
+_FORM = re.compile(
+    _LANGUAGE + r'|人话|人話|白话|白話|双语|雙語|表格|列表|emoji|表情|页码|頁碼|出处|出處|格式|排版|字数|字數|\d\s*字|篇幅|太[长長短难難快慢多少]|[长長短慢细細快]一?[点點些]|'
+    r'简单|簡單|简短|簡短|简洁|簡潔|详细|詳細|通俗|口诀|口訣|举例|舉例|例子|比喻|术语|術語|小题|小題|出[题題]|提示|答案|版本|标题|標題|小结|小結|总结|總結|公式|图|圖|代码|代碼|'
+    r'\b(?:answer|repl|short|simpl|long|slow|brief|format|table|bullet|quiz|hint|example|lines?\b|words?\b|headings?|summar|jargon|tone|step|emoji|latex)', re.IGNORECASE)
+# No pattern here reads these languages, so what they say is quoted as well.
+_OTHER_LANGUAGE = re.compile('[\u00e0-\u00ff\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\uac00-\ud7af]')
+# Words that change or take back something said before.
+_CHANGE = re.compile(
+    r'还是|還是|要不|不如|不用|不必|免了|算了|别|別|不要|停|取消|换|換|改|恢复|恢復|放宽|放寬|也可以|也行|就行|可以了|能.{0,4}了|其实|其實|可否|是否|怎么样|怎麼樣|好不好|[吧呗唄][？?。!！]*$|'
+    r'\b(?:back to|instead|anymore|any more|no more|again|skip|drop|stop|switch\w*|shall we|how about|what about|what if|why not|mind|actually|better|prefer|'
+    r'(?:could|can|may|should) (?:this|it|the|we|I|you)|no)\b', re.IGNORECASE)
+# A request for content. A limit said after it, or about "this passage", was
+# meant for that one answer.
+_TASK = re.compile(
+    r'(?:^|[，,。；;：:]|\b(?:and|then)\s)\s*(?:请|請|帮我|幫我|麻烦|麻煩|你|再|给我|給我|能不能|可以|现在|現在|(?:could|can|would|will) you|please|now|\s)*'
+    r'(?:(?:讲讲|講講|说说|說說|聊聊|谈谈|談談|介绍|介紹|(?:解释|解釋|讲|講|说|說)(?:一?下|明|这|這|那|什么|什麼)|翻译|翻譯|总结|總結|概括|归纳|歸納|分析|比较|比較|对比|對比|推导|推導|证明|證明|计算|計算|简述|簡述|'
+    r'写(?:[一个篇]|\d)|寫(?:[一個篇]|\d)|画[一个张]|畫[一個張]|列举|列舉|出(?:[一几两]|\d+)道|改写|改寫|润色|潤色|批改|下列|选哪|選哪)(?!的?[时時]|要|都|请|請|用|不|的)|'
+    r'(?:explain|describe|translate|summari[sz]e|compare|contrast|derive|prove|calculate|solve|draw|outline|walk me through|teach me|tell me|help me|show me|write|define|discuss|review|go over)\s+'
+    r'(?!(?:like|as|in|it|things|everything|concepts?|short\w*|only|simply|briefly|answers?|when|step)\b))', re.IGNORECASE)
+_THIS_ONE = re.compile(r'[这這]一?(?:段|题|題|句|道|篇|页|頁|章|节|節|张|張|个词|個詞|个单词|個單詞|个字|個字|次)|'
+                       r'\bthis (?:passage|question|sentence|paragraph|page|problem|word|chapter|text|time)\b', re.IGNORECASE)
 
 # "要求：" opens a list whose items are instructions whatever their wording.
 _LIST_HEAD = re.compile(
     r'(?:要求|规则|規則|规范|規範|注意(?:事项|事項)?|格式|requirements?|rules?|constraints?|format)'
-    r'(?:[^：:\n]{0,8}[：:]|\s*[】\])）]\s*[：:]?|(?:如下|有|包括))\s*$', re.IGNORECASE)
+    r'(?:[^：:\n]{0,8}[：:]|(?:如下|有|包括))\s*$|^\s*[【\[(（][^】\])）\n]{0,8}(?:要求|规则|規則|规范|規範|注意|格式|requirements?|rules?|format)[^】\])）\n]{0,4}[】\])）]\s*[：:]?\s*$', re.IGNORECASE)
+_BARE_HEAD = re.compile(r'[\W_]*(?:我的|回答|以下|具体|具體|输出|輸出|my|the)?\s*(?:要求|规则|規則|规范|規範|注意(?:事项|事項)?|格式|requirements?|rules?|constraints?|format)(?:如下|有|包括|是)?[\W_]*', re.IGNORECASE)
+# "以后每次讲解都这样：" opens such a list too, "把以下短文翻译成英文：" does not.
+_WISH_HEAD = re.compile(r'这样|這樣|这几|這幾|顺序|順序|步骤|步驟|方式|注意|请你|請你|(?:以后|以後|之后|之後|[时時候])[：:]\s*$|\bplease\b|\b(?:when(?:ever)?|after|before) (?:you|I)\b|\bfor every\b', re.IGNORECASE)
+_TEXT_FOLLOWS = re.compile(r'(?:下面|以下|下列|[这這]一?)的?(?:[一几幾]?[段篇句]|个?(?:句子|段落)|内容|內容|文|材料|邮件|郵件|题|題)|\b(?:this|following) (?:passage|text|paragraph|sentence|email|essay|question)', re.IGNORECASE)
 _LIST_INLINE = re.compile(r'(?:^|[，,。])\s*(?:我的|回答|以下|格式|输出|輸出|具体|具體|my )?(?:要求|规则|規則|requirements?|rules?)\s*(?:如下|是)?\s*[：:]\s*\S', re.IGNORECASE)
 _BULLET = re.compile(r'(?:[-*•·]|[(（]?\d{1,2}[.)）、．](?!\d)|[①-⑳]|[一二三四五六七八九十][、.．])\s*')
 _CLAUSE_END = re.compile(r'[，,。；;.!！]|\sand\s')
@@ -114,13 +147,15 @@ _CLAUSE_END = re.compile(r'[，,。；;.!！]|\sand\s')
 # "…好吗？" asks for agreement, not for an answer. "能不能…？" is a wish as well.
 _TAG = re.compile(r'[，,\s]*(?:好吗|好嗎|好么|好不好|行吗|行嗎|行不行|可以吗|可以嗎|可以么|成吗|成嗎|'
                   r'\b(?:ok|okay|alright|all right|right|please))\s*[？?]+$', re.IGNORECASE)
-_POLITE = re.compile(r'能不能|能否|可不可以|可以|麻烦|麻煩|(?:^|[，,])你?能[^？?]{0,12}(?:用|点|點|先|别|別|不)|你[^，,？?]{0,16}能|'
+_POLITE = re.compile(r'能不能|能否|是不是(?:应该|應該|可以|能)|可不可以|可以|麻烦|麻煩|(?:^|[，,])你?能[^？?]{0,12}(?:用|点|點|先|别|別|不)|你[^，,？?]{0,16}能|'
                      r'\b(?:could|can|would|will) (?:you|we)\b|\bplease\b|\bis it ok|\bpossible to\b', re.IGNORECASE)
-_SMALL_TALK = re.compile(r'(?:谢谢|謝謝|感谢|感謝|多谢|多謝|继续|繼續|好的?|嗯|明白|懂|知道|了解|收到|下一|接着|接著|开始|開始|是的|对的?|對的?|没有|沒有|没问题|不知道|不会|不會|'
-                         r'thanks|thankyou|ok|okay|goon|continue|next|yes|no|sure|gotit).{0,3}', re.IGNORECASE)
+_SMALL_TALK = re.compile(r'(?:谢谢|謝謝|感谢|感謝|多谢|多謝|继续|繼續|好|嗯|哦|明白|懂|知道|了解|收到|记住|記住|下一[题題个個步章节節]?|接着|接著|开始|開始|是的|对|對|没有|沒有|没问题|不知道|不会|不會|可以|行|'
+                         r'thanks|thankyou|okay|ok|goon|continue|next|yes|no|sure|gotit|please|我|你|您|老师|老師|了|的|吧|啊|呀|啦|呢|讲|講|说|說|那|就|very|so|much)+', re.IGNORECASE)
 
-_FENCE = re.compile(r'```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)', re.DOTALL)
-_QUOTED = re.compile(r'“[^”\n]{12,}”|「[^」\n]{12,}」|『[^』\n]{12,}』|"[^"\n]{12,}"')
+_FENCE = re.compile(r'^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)', re.DOTALL | re.MULTILINE)
+_QUOTED = re.compile(r'“([^”\n]*)”|「([^」\n]*)」|『([^』\n]*)』|"([^"\n]*)"')
+_CUT = '\ufffc'  # stands where pasted text was left out
+_MASK = 0xE000  # private-use characters stand in for quoted text while matching
 _SENTENCE = re.compile(r'(?:[^。！？!?；;\n.]|\.(?!\s|$))+[。！？!?；;.]*')
 # What the app adds to a message: the notes of the workbench composer (selected
 # page elements, attachments, named classrooms), other bracketed notes, and the
@@ -131,48 +166,90 @@ _REMINDER = 'The scheduled time has arrived. Deliver this reminder'
 # "把下面这段翻译成英文：" is followed by somebody else's text.
 _PASTE_HEAD = re.compile(
     r'(?:翻译|翻譯|润色|潤色|修改|批改|改写|改寫|改一?下|分析|总结|總結|概括|讲解|講解|解释|解釋|阅读|閱讀|看看?|原文|题目|題目|材料|课文|課文|短文|文章|作文|邮件|郵件|这段|這段|这篇|這篇|'
-    r'passage|paragraph|text|translate|proofread|polish|correct|summari[sz]e|read|explain|question|directions?|essay|email)[^\n]{0,30}[：:]\s*$', re.IGNORECASE)
+    r'passage|paragraph|text|translate|proofread|polish|correct|summari[sz]e|read|explain|question|directions?|essay|email)[^\n]{0,30}[：:]\s*$|'
+    r'^\s*(?:请|請|帮我|幫我|麻烦|麻煩|please )*(?:翻译|翻譯|润色|潤色|批改|改写|改寫|translate|proofread|polish)(?:一下|下|成' + _LANGUAGE + r'| this| it| into ' + _LANGUAGE + r')?[。.!！]?\s*$', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
 class Said:
-    """One sentence of the learner. An instruction says how to answer."""
+    """One line of the learner's words, as they are quoted."""
     text: str
-    instruction: bool
-    standing: bool
-    current: bool
-    opening: bool = False
+    instruction: bool  # says how to answer, and not only for one question
+    weight: int  # what stays longest: 4 said for good or takes something back, 3 another instruction, 2 may be one, 1 the rest
 
 
-def _own_words(message) -> tuple[str, bool]:
-    """The learner's typed text, and whether pasted text was left out of it."""
+@dataclass(frozen=True)
+class _Piece:
+    """One sentence; ``text`` has its quotations masked, for matching."""
+    text: str
+    kind: str  # 'wish', 'ask', 'remark', or 'cut' where pasted text was left out
+    standing: bool = False  # said for the whole conversation
+
+
+@dataclass(frozen=True)
+class _Own:
+    """The learner's typed text without quotations and pasted material."""
+    text: str = ''
+    quotes: tuple = ()
+    partial: bool = False
+
+    def full(self, text) -> str:
+        """The exact words again: a wish is never shown with a hole in it."""
+        return re.sub('[\ue000-\uf8ff]', lambda m: self.quotes[ord(m.group()) - _MASK], text.replace(_CUT, '[…]'))
+
+
+def _own_words(message) -> _Own:
     text = str(message or '').rpartition('[User Question]\n')[2]
     if text.startswith(_REMINDER):
-        return '', False
-    text = _APP_NOTES.sub('', _FENCE.sub('\n', text))
-    lines = [line for line in text.splitlines() if not line.lstrip().startswith('>') and not _APP_LINE.fullmatch(line)]
-    text = _QUOTED.sub('“…”', '\n'.join(lines)).strip()
-    # Pasted material must not give orders. The learner's own request stands
-    # before or after it.
-    lines = text.split('\n')
-    head = next((at for at, line in enumerate(lines[:-1]) if _PASTE_HEAD.search(line) and not _LIST_HEAD.search(line)), None)
+        return _Own()
+    text = _APP_NOTES.sub('', _FENCE.sub('\n', re.sub('[\ue000-\uf8ff]', '', text)))
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith('>')]
+    # A message that is nothing but one bracketed line was typed by the learner.
+    text = '\n'.join([line for line in lines if not _APP_LINE.fullmatch(line)] or lines).strip()
+    # What somebody else wrote must not give orders. The learner's own request
+    # stands before or after it.
+    partial, lines = False, text.split('\n')
+    head = next((at for at, line in enumerate(lines[:-1]) if _PASTE_HEAD.search(line) and not _opens_list(line)), None)
     if head is not None:
         parts = [part for part in re.split(r'\n\s*\n', '\n'.join(lines[head + 1:])) if part.strip()]
         last = parts[-1] if len(parts) > 1 and len(parts[-1]) <= 200 else ''
-        return '\n'.join(lines[:head + 1])[-_PASTED_CHARS:] + '\n\n' + last, True
-    if len(text) <= _PASTED_CHARS:
-        return text, False
-    parts = [part for part in re.split(r'\n\s*\n', text) if part.strip()]
-    if len(parts) < 2:
-        parts = [part for part in lines if part.strip()]
-    ends = parts[:1] + parts[-1:] if len(parts) > 1 else []
-    return '\n\n'.join(part for part in ends if len(part) <= _PASTED_CHARS), True
+        text, partial = '\n'.join(lines[:head + 1])[-_PASTED_CHARS:] + f'\n{_CUT}\n' + last, True
+    elif len(text) > _PASTED_CHARS:
+        parts = [part for part in re.split(r'\n\s*\n', text) if part.strip()]
+        if len(parts) < 2:
+            parts = [part for part in lines if part.strip()]
+        ends = parts[:1] + parts[-1:] if len(parts) > 1 else []
+        text, partial = '\n\n'.join(part for part in ends if len(part) <= _PASTED_CHARS), True
+    quotes = []
+
+    def mask(hit):
+        nonlocal partial
+        inner = next(group for group in hit.groups() if group is not None)
+        if len(inner) < 12 or len(quotes) >= 6000:
+            return hit.group()
+        partial = partial or len(inner) > _QUOTE_CHARS
+        quotes.append(inner if len(inner) <= _QUOTE_CHARS else f'{inner[:40]} [{len(inner) - 40} characters left out]')
+        return hit.group()[0] + chr(_MASK + len(quotes) - 1) + hit.group()[-1]
+
+    text = _QUOTED.sub(mask, text)
+    return _Own(text, tuple(quotes), partial)
+
+
+def _opens_list(line) -> bool:
+    """Whether the lines after this one are the learner's own list of wishes."""
+    return bool(_LIST_HEAD.search(line)) or bool(
+        line.rstrip().endswith((':', '：')) and not _TEXT_FOLLOWS.search(line)
+        and (_WISH_HEAD.search(line) or _STANDING.search(line) or _FOR_GOOD.search(line)))
 
 
 def _is_instruction(piece) -> bool:
     if (_STANDING.search(piece) or _LENGTH_WORDS.search(piece) or _LIST_INLINE.search(piece) or _WITHDRAWS.search(piece)
             or _ALLOWS.search(piece) or _BRIEF.fullmatch(piece.strip(' 。.！!~'))):
         return True
+    return _about_form(piece)
+
+
+def _about_form(piece) -> bool:
     for rule in (_CONSTRAINT, _MANNER):
         for hit in rule.finditer(piece):
             start = max((m.end() for m in _CLAUSE_END.finditer(piece, 0, hit.start())), default=0)
@@ -183,76 +260,138 @@ def _is_instruction(piece) -> bool:
     return False
 
 
-def _sentences(text, *, shortest=3):
-    """Yield (sentence, is it an instruction, said for the whole conversation)."""
-    # One line with its own "要求：" is kept whole: its parts belong together.
-    pieces = [text] if _LIST_INLINE.search(text) else [m.group().strip() for m in _SENTENCE.finditer(text)]
-    for piece in pieces:
-        wish = _TAG.sub('', piece)
-        if wish == piece and piece.endswith(('?', '？')) and not (
-                _POLITE.search(piece) or _STANDING.search(piece) or _BRIEF.fullmatch(piece.rstrip('?？'))):
-            continue  # a question, answered in its own turn
-        if not wish.strip():
-            continue
-        standing = bool(_STANDING.search(wish))
-        instruction = _is_instruction(wish.rstrip('?？'))
-        key = _key(piece)
-        if instruction or len(key) >= shortest and not _SMALL_TALK.fullmatch(key):
-            yield piece, instruction, standing or instruction and bool(_FOR_GOOD.search(wish))
+def _piece(text) -> _Piece | None:
+    wish = _BRIEF_LEAD.sub('', _TAG.sub('', text))
+    if not _key(wish) or _SMALL_TALK.fullmatch(_key(wish)):
+        return None
+    standing = bool(_STANDING.search(wish))
+    if wish.endswith(('?', '？')):
+        bare = wish.rstrip('?？')
+        # "以后考试会考这个吗？" asks; "以后能不能都用中文？" wishes.
+        if not (_BRIEF.fullmatch(bare) or (_POLITE.search(bare) or standing and _FORM.search(bare)) and _is_instruction(bare)
+                or standing and _about_form(bare)):
+            return _Piece(text, 'ask')
+    if _is_instruction(wish.rstrip('?？')):
+        return _Piece(text, 'wish', standing or bool(_FOR_GOOD.search(wish)))
+    return _Piece(text, 'ask' if _TASK.search(wish) else 'remark')
 
 
-def _statements(text):
+def _pieces(text) -> list[_Piece]:
     """The learner's sentences in order; the items of a list of wishes as one each."""
+    found = []
     in_list = standing = bulleted = blank = False
     for line in text.split('\n'):
         line = line.strip()
         if not line:
             blank = True
             continue
+        if line == _CUT:
+            found.append(_Piece(line, 'cut'))
+            in_list = False
+            continue
         bullet = _BULLET.match(line)
         item = line[bullet.end():] if bullet else line
-        if head := _LIST_HEAD.search(line):
-            in_list, standing, bulleted = True, bool(_STANDING.search(line)), False
-            # "以后都用中文回答，并遵守以下要求：" says something of its own first.
-            clauses = [m.end() for m in _CLAUSE_END.finditer(line, 0, head.start())]
-            if clauses:
-                yield from _sentences(re.sub(r'(?:[，,]|\sand\s)$', '', line[:clauses[-1]]))
+        if _opens_list(line):
+            # After "write an essay." the list belongs to that essay.
+            in_list, bulleted = True, False
+            standing = bool(_STANDING.search(line) or _FOR_GOOD.search(line)) or not any(piece.kind == 'ask' for piece in found)
+            if not _BARE_HEAD.fullmatch(line):
+                found.append(_Piece(line, 'wish', standing))
         elif in_list and item and (bullet or not bulleted and not blank and not item.endswith(('?', '？'))):
             bulleted = bulleted or bool(bullet)
-            yield item, True, standing or bool(_STANDING.search(item) or _FOR_GOOD.search(item))
-        else:
+            found.append(_Piece(item, 'wish', standing or bool(_STANDING.search(item) or _FOR_GOOD.search(item))))
+        elif item:
             in_list = False
-            if item:
-                yield from _sentences(item, shortest=2 if bullet else 3)
+            # One line with its own "要求：" is kept whole: its parts belong together.
+            sentences = [item] if _LIST_INLINE.search(item) else [m.group().strip() for m in _SENTENCE.finditer(item)]
+            found.extend(filter(None, map(_piece, sentences)))
         blank = False
+    return found
+
+
+@lru_cache(maxsize=1024)
+def _read_short(message) -> tuple[_Own, tuple[_Piece, ...]]:
+    own = _own_words(message)
+    return own, tuple(_pieces(own.text))
+
+
+def _read(message) -> tuple[_Own, tuple[_Piece, ...]]:
+    """A message and its sentences. Every turn reads the whole conversation again."""
+    message = str(message or '')
+    return (_read_short if len(message) <= 8000 else _read_short.__wrapped__)(message)
 
 
 def _key(text) -> str:
-    return re.sub(r'[\s\W_]+', '', text).lower()
+    # "+" and "#" stay: C++ and C# are not the same wish.
+    return re.sub(r'[^\w+#]+|_', '', text).lower()
 
 
-def _said(texts) -> list[Said]:
-    """What the learner stated, oldest first; the last text is current.
+def _changes(piece) -> bool:
+    return len(piece.text) <= 120 and not _THIS_ONE.search(piece.text) and bool(_CHANGE.search(piece.text)) and bool(_FORM.search(piece.text) or _ABOUT_ANSWERS.search(piece.text))
+
+
+def _lasts(pieces, at) -> bool:
+    """Whether a wish was meant for more than the question it came with."""
+    piece = pieces[at]
+    if any(before.kind == 'cut' for before in pieces[:at]):
+        return False  # it may be the end of the pasted text
+    return (piece.standing or bool(_WITHDRAWS.search(piece.text) or _ALLOWS.search(piece.text)) or not (
+        _THIS_ONE.search(piece.text) or _TASK.search(piece.text) or any(before.kind == 'ask' for before in pieces[:at])))
+
+
+def _rows(own, pieces, current):
+    """The lines that one message adds to the list."""
+    if current:
+        # The model is answering this message anyway; only its wishes are repeated.
+        return [Said(own.full(piece.text), True, 4) for piece in pieces if piece.kind == 'wish']
+    rows, tied = [], []
+    for at, piece in enumerate(pieces):
+        change = _changes(piece)
+        if piece.kind == 'wish' and _lasts(pieces, at):
+            rows.append(Said(own.full(piece.text), True, 4 if change or piece.standing else 3))
+        elif piece.kind == 'wish':
+            tied.append(piece)
+        elif piece.kind == 'remark' and len(_key(piece.text)) >= 2 or piece.kind == 'ask' and len(piece.text) <= 200 and (
+                change or _POLITE.search(piece.text) or _FORM.search(piece.text)):
+            form = _FORM.search(piece.text) or _OTHER_LANGUAGE.search(piece.text) or _ABOUT_ANSWERS.search(piece.text) and _ADDRESSED.search(piece.text)
+            rows.append(Said(own.full(piece.text), False, 4 if change else 2 if form and piece.kind == 'remark' else 1))
+    if tied:
+        # A limit without its question would read as a rule for every answer.
+        whole = ' '.join(own.text.split())
+        if len(whole) > _WHOLE_CHARS or own.partial:
+            first = next((piece for piece in pieces if piece.kind == 'ask'), None)
+            whole = f' {_CUT} '.join(piece.text for piece in ([first] if first and first not in tied else []) + tied)
+        rows = [row for row in rows if row.instruction or row.text not in own.full(whole)] + [Said(own.full(whole), False, 2)]
+    return rows
+
+
+def _said(messages, remarks=True) -> tuple[list[Said], int]:
+    """What the learner stated, oldest first, and how many messages were read in part.
 
     Patterns miss wordings and whole languages. A miss must not hide a request,
-    so statements that no pattern recognised are kept as well, except those of
-    the current message, which the model is answering anyway.
+    so statements that no pattern recognised are kept as well. Without
+    ``remarks`` only those that may say how to answer are.
     """
-    found = {}
-    for index, text in enumerate(texts):
-        current = index == len(texts) - 1
-        for sentence, instruction, standing in _statements(text):
-            key = _key(sentence)
-            if not key or current and not instruction:
-                continue
-            found.pop(key, None)  # a repeated sentence takes its newest place
-            found[key] = Said(sentence, instruction, standing, current, index < _OPENING)
-    return list(found.values())
+    found, partial = {}, 0
+    for index, message in enumerate(messages):
+        current = index == len(messages) - 1
+        own, pieces = _read(message)
+        partial += own.partial and not current
+        for row in _rows(own, pieces, current):
+            if row.weight == 1:
+                if not remarks:
+                    continue
+                row = replace(row, weight=2 if index < _OPENING else 1)
+            key = _key(row.text)
+            if key:
+                found.pop(key, None)  # a repeated sentence takes its newest place
+                found[key] = row
+    return list(found.values()), partial
 
 
 def collect(messages) -> list[Said]:
     """Every instruction in the learner's messages, oldest first."""
-    return [row for row in _said([_own_words(message)[0] for message in messages]) if row.instruction]
+    return [row for row in _said(messages)[0] if row.instruction]
 
 
 def _messages(context) -> list[str]:
@@ -268,15 +407,18 @@ def _messages(context) -> list[str]:
     return [*earlier, getattr(context, 'user_message', '') or '']
 
 
-def _within(rows, budget) -> set[int]:
-    """The rows that fit. Over budget, what was said for good, just now or at the
-    very beginning stays longest; otherwise older goes before newer."""
-    kept, used = set(), 0
-    order = sorted(enumerate(rows), key=lambda item: (item[1].standing or item[1].current or item[1].opening, item[0]), reverse=True)
-    for _, row in order:
-        if used + len(row.text) <= budget:
-            kept.add(id(row))
-            used += len(row.text)
+def _within(rows) -> set[int]:
+    """The rows that fit. Among those that decide how to answer, a newer one is
+    never left out before an older one: a wish must not outlive the line that
+    took it back."""
+    kept = set()
+    for weights, budget in (((4, 3), MAX_CHARS), ((2, 1), REMARK_CHARS)):
+        for weight in weights:
+            for row in reversed([row for row in rows if row.weight == weight]):
+                budget -= len(row.text)
+                if budget < 0:
+                    break
+                kept.add(id(row))
     return kept
 
 
@@ -288,23 +430,18 @@ def prompt_block(context) -> str:
 
 def _listing(messages, *, remarks) -> str:
     """The quoted lines, with a note for whatever was left out, or ''."""
-    own = [_own_words(message) for message in messages]
-    said = [row for row in _said([text for text, _ in own]) if row.instruction or remarks]
-    kept = (_within([row for row in said if row.instruction], MAX_CHARS)
-            | _within([row for row in said if not row.instruction], REMARK_CHARS))
+    said, partial = _said(messages, remarks)
+    kept = _within(said)
     lines, number = [], 0
     for row in said:
         if id(row) not in kept:
             continue
-        if row.instruction:
-            number += 1
-            lines.append(f'{number}. {row.text}')
-        else:
-            lines.append('- ' + row.text)
+        number += row.instruction
+        lines.append(f'{number}. {row.text}' if row.instruction else '- ' + row.text)
     # Never drop anything silently.
     if left := len(said) - len(kept):
-        lines.append(f'({left} more did not fit here. They are in the earlier conversation messages.)')
-    if partial := sum(cut for _, cut in own[:-1]):
+        lines.append(f'({left} more did not fit here. They are in the earlier conversation messages, and one of them may change a line above.)')
+    if partial:
         lines.append(f'({partial} earlier message(s) were long or contained pasted text. Only the learner\'s words around it '
                      'were read for this list; look in the conversation for instructions in the middle.)')
     return '\n'.join(lines)
@@ -327,8 +464,10 @@ def block_for(messages, *, remarks=True) -> str:
         'correct whatever your answer misses. If one cannot be met, say which and why. Do not recite the list.')
 
 
-_DASH_LINES = ('Lines with a dash are other things the learner said. Most are finished or only information, but one that says '
-               'how to answer, or what to include or leave out, counts as an instruction as well.\n')
+_DASH_LINES = ('Lines with a dash are other things the learner said. Most are finished or only information, and a limit that '
+               'stands beside one question was meant for that question. But one that says how to answer from then on, what to '
+               'include or leave out, or that changes or takes back an earlier line, counts as an instruction as well, even '
+               'when it is put as a question.\n')
 
 
 def with_requirements(history_text, earlier) -> str:
@@ -343,42 +482,73 @@ def with_requirements(history_text, earlier) -> str:
 
 
 # ---- the instructions that can be checked without a model -------------------
-# Only a plain ban without any condition counts. As soon as a later message
-# touches the topic in any other way, the check is off: a wrong rewrite takes
-# away what the learner just asked for, a missed one only leaves the list.
+# Only a plain ban counts, clause by clause: whatever else the message says must
+# leave the topic alone. As soon as a later message touches it in any other way
+# the check is off, because a wrong rewrite takes away what the learner just
+# asked for, and a missed one only leaves the list.
 
-# What may stand in the clause before a plain ban: nobody's scope, no task.
-_PLAIN_LEAD = (r'(?:' + _LEAD_WORDS + r'|我|那么?|那麼?|以后|以後|今后|今後|往后|往後|从现在开始|從現在開始|从现在起|從現在起|从今以后|從今以後|接下来|接下來|'
-               r'每次|每个|每個|每条|每條|所有的?|全部|任何|全程|一直|始终|始終|一定|千万|千萬|务必|務必|记住|記住|记得|記得|'
-               r'from now on|in future|going forward|all|your|every|each|keep|make sure|remember|to|the|and|but|also|so|i)*')
+# What may stand in a clause beside a plain ban: nobody's scope, no task.
+_PLAIN_WORD = re.compile(
+    r'从现在开始|從現在開始|从现在起|從現在起|从今以后|從今以後|接下来|接下來|的时候|的時候|能不能|可不可以|千万|千萬|(?:别|別|不要)忘了|'
+    r'(?:以后|以後|今后|今後|往后|往後|后面|後面)的?|[请請]你?|麻烦你?|麻煩你?|(?:每|所有|全部|任何|全程|一直|始终|始終|一定|务必|務必|记住|記住|记得|記得)[次个個条條]?的?|'
+    r'(?:回答|回复|回覆|答案|输出|輸出|讲解|講解|解释|解釋|内容|內容|格式)(?:时|時|里|裡|中)?|字数|字數|长度|長度|你|您|我|也|都|就|要|而且|并且?|並且?|同时|同時|另外|那么?|那麼?|'
+    r'\b(?:from now on|in future|going forward|I (?:already )?(?:said|told you|asked for)|(?:could|can|would|will) you|please|all|your|the|answers?|replies|reply|responses?|every|each|'
+    r'keep|make sure|be sure|remember|i|in|to|and|but|also|so|then|you|must|should|be|short)\b|\s', re.IGNORECASE)
 _BAN = (r'(?:(?:不要|别|別|不用|不需要|不许|不許|不准|禁止|避免)(?:再|给我|給我|在?回答(?:里|裡|中))*(?:用|使用|出现|出現|加|画|畫|列|做|有|输出|輸出|发|發)?(?:任何)?\s*|'
-        r'(?:no(?: more)?|without|avoid|do(?: not|n[\'’]t) (?:use|want|give me|include)|never use|stop using)\s+(?:any\s+|using\s+)*)')
-_BAN_END = (r'(?:形式|格式|符号|符號|输出|輸出|呈现|呈現|来?回答|來回答|了|啦|哦|哈|please|anymore|any more|again|at all|\s)*'
-            r'(?=$|[，,。；;.!！、）)])')
+        r'\b(?:no(?: more)?|without|avoid|do(?: not|n[\'’]t) (?:use|want|give me|include)|not to use|never use|stop using)\s+(?:any\s+|using\s+)*)')
+_BAN_END = (r'(?:形式|格式|符号|符號|输出|輸出|呈现|呈現|来?回答|來回答|了|啦|哦|哈|please|anymore|any more|again|at all|\s)*$')
+# "你怎么又用表格了？" and "不是说过不要用表格吗？" are about a ban and confirm it.
+_AGAIN = (r'^(?:你|怎么|怎麼|为什么|為什麼|为啥|為啥|\s)*(?:又|还在|還在)(?:给我|給我)?(?:用|出现|出現|有|画|畫|列|发|發|加)了?(?:一?[个個张張])?',
+          r'^(?:why (?:did|are|do) )?you(?:[\'’]re)? (?:still |again )?(?:us(?:e|ed|ing)|put|add(?:ed)?) (?:an? )?')
+_SAID_SO = re.compile(r'^(?:我)?(?:之前|前面|刚才|剛才)?不是(?:都|已经|已經)?(?:说|說|讲|講|告诉|告訴)(?:过|過|了|好|你)*(.+?)了?[吗嗎]$')
 # Anything here makes a wish conditional or partial, which is the model's to judge.
 _CONDITION = re.compile(r'除非|除了|除外|以外|之外|如果|若是|的时候|的時候|只有|仅|僅|部分|也行|也可以|都行|随你|隨你|看你|尽量|盡量|'
                         r'\b(?:unless|except|if|when|while|until|for|where|but use|prefer\w*|try)\b', re.IGNORECASE)
-_TOPICS = {
-    'table': (r'(?:markdown\s*)?表格|(?:markdown\s+)?tables?\b',
-              re.compile(r'列表格|(?<![代列周期外图圖])表(?![示达達现現面明述情皮型征徵观觀彰演])|\btab(?:le|ul)\w*', re.IGNORECASE)),
-    'emoji': (r'emojis?|表情(?:符号|符號)?', re.compile(r'emoji|表情', re.IGNORECASE)),
+_FREES = re.compile(
+    r'(?<!不)随[意便你]|(?<!不)隨[意便你]|你看着办|你看著辦|自[己由]?[定选選]|改主意|都行|都可以|怎么[^，,。]{0,6}怎么|怎麼[^，,。]{0,6}怎麼|不限|没有?(?:任何|什么|什麼)?[^，,。]{0,4}(?:要求|限制)|沒有?(?:任何|什麼)?[^，,。]{0,4}(?:要求|限制)|'
+    r'(?:之前|前面|上面|刚才|剛才|原来|原來)的?[^，,。]{0,6}(?:规矩|規矩|规则|規則|规定|規定|限制|要求|说的|說的)|'
+    r'\b(?:any (?:format|style|form|layout)|however you|never ?mind|scrap|forget|ignore|cancel|drop|lift|changed? my mind|up to you|whatever|your choice|earlier rules?)\b', re.IGNORECASE)
+# The newest message must be a plain question or request about the subject. Any
+# other wording ("左边写酶，右边写底物") may ask for the banned form by another name.
+_CONTENT = re.compile(
+    r'什么|什麼|怎么|怎麼|怎样|怎樣|如何|哪|谁|誰|多少|是否|[吗嗎]|区别|區別|不同|异同|異同|差别|差別|定义|定義|机制|機制|机理|機理|原理|作用|过程|過程|特点|特點|功能|意义|意義|结构|結構|关系|關係|例子|'
+    r'\b(?:what|why|how|which|who|when|where|is|are|does|do|did|differences?|mechanisms?|roles?|functions?|definitions?|structures?|examples?)\b', re.IGNORECASE)
+_KEEPS = re.compile(r'(?:不要|别|別)(?:再)?(?:忘|忽略)|\b(?:don[\'’]t|do not|stop|never) (?:forget|ignor)', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _Check:
+    words: str  # what a ban names
+    topic: re.Pattern  # any other mention switches the check off for good
+    shape: re.Pattern  # in the newest message, asks for the same thing by another name
+
+
+_CHECKS = {
+    'table': _Check(
+        r'(?:(?:markdown\s*)?表格|(?:markdown\s+)?tables?\b)',
+        re.compile(r'列表格|(?<![代列周期外图圖])表(?![示达達现現面明述情皮型征徵观觀彰演])|\btab(?:le|ul)\w*', re.IGNORECASE),
+        re.compile(r'表(?![示达達现現面明述情皮型征徵观觀彰演])|列[出一个個]|行列|[几幾两兩二三四五多\d][列栏欄]|分[栏欄]|[格栏欄]|矩阵|矩陣|棋盘|棋盤|[画畫绘繪]|排成|排一|并排|並排|并列|並列|整理成|对照|對照|[左右]边|[左右]邊|横|橫|竖|豎|样子|樣子|展示|呈现|呈現|'
+                   r'excel|csv|markdown|dataframe|[|]|\b(?:grid|columns?|rows?|square|matrix|charts?|draw|plot|layout|side by side|format)\b', re.IGNORECASE)),
+    'emoji': _Check(
+        r'(?:emojis?|表情(?:符号|符號)?)',
+        re.compile(r'emoji|表情', re.IGNORECASE),
+        re.compile('[\u2600-\u27bf\u2b00-\u2bff\U0001F000-\U0001FAFF]|符号|符號|图标|圖標|[勾叉星]|' r'\b(?:icons?|symbols?|ticks?|check ?marks?|cross(?:es)?|stars?|smil\w+)\b', re.IGNORECASE)),
 }
-_BANS = {kind: re.compile(r'(?:^|[，,。；;：:.!！]\s*)' + _PLAIN_LEAD + _BAN + '(?:' + words + ')' + _BAN_END, re.IGNORECASE)
-         for kind, (words, _) in _TOPICS.items()}
-_ANSWER_LENGTH = re.compile(
-    r'(?:^|[，,。；;：:.!！]\s*)' + _PLAIN_LEAD +
-    r'(?:(?<=回答)|(?<=回复)|(?<=回覆)|(?<=答案)|(?<=answers)|(?<=answer)|(?<=replies))\s*(?:都|要|请|請|的?(?:字数|字數|长度|長度))*'
-    r'(?:(?:不要?|别|別|不能|不得)?(?:超过|超過)|控制在|最多|限制在|不多于|不多於|(?:short, |short and )?(?:under|within|at most|to at most|no more than|below))\s*'
-    r'(?:\d+\s*[-–~～到至]\s*)?(\d{2,5})\s*(?:个|個)?(?:字|words)(?:以内|以內|之内|之內|左右|\s)*(?=$|[，,。；;.!！])', re.IGNORECASE)
-# The newest message may want more room than the limit allows.
+_BANS = {kind: re.compile(_BAN + check.words + _BAN_END, re.IGNORECASE) for kind, check in _CHECKS.items()}
+_REPEATS = {kind: re.compile('(?:' + '|'.join(start + check.words for start in _AGAIN) + r')(?:了|啊|呀|呢|吗|嗎|again|\s)*$', re.IGNORECASE)
+            for kind, check in _CHECKS.items()}
+_LIMIT = re.compile(
+    r'(?:(?:不要?|别|別|不能|不得)?(?:超过|超過)|控制在|最多|限制在|不多于|不多於|\b(?:under|within|at most|no more than|below)\b)\s*'
+    r'(?:\d+\s*[-–~～到至]\s*)?(\d{2,5})\s*(?:个|個)?(?:字|words)(?:以内|以內|之内|之內|左右|\s)*$', re.IGNORECASE)
+_THE_ANSWER = re.compile(r'回答|回复|回覆|答案|\b(?:answers?|repl(?:y|ies)|responses?)\b', re.IGNORECASE)
+# The learner wants more than the limit allows: from now on, or this time.
+_MORE_ROOM = re.compile(
+    r'太短|(?:别|別|不要)(?:这么|這麼|那么|那麼|太)?短|字数|字數|不限|不够|不夠|(?:讲|講|说|說|写|寫|答|再|更)得?(?:更|再)?(?:长|長|多|细|細|详|詳|全|深|透)|多(?:写|寫|说|說|讲|講|给|給)|'
+    r'详细|詳細|[长長细細]一?[点點些]|完整版|展开|展開|深入|不少于|不少於|\d\s*字|'
+    r'\b(?:too (?:short|brief)|longer|in detail|detailed|deeper|depth|elaborate|explain more|more words|word limit|length)\b', re.IGNORECASE)
 _ROOM = re.compile(
-    r'[长長细細详詳深]|字(?![母符典])|作文|文章|全文|翻译|翻譯|展开|展開|具体|具體|完整|全面|不少于|不少於|至少|逐|多(?:写|寫|说|說|讲|講|给|給)|出题|出題|\d\s*(?:道|个|個|条|條|题|題|篇|种|種)|'
-    r'\b(?:words?|long\w*|more|detail\w*|depth|elaborat\w*|essays?|expand|translate|full\w*|complete\w*|\d+)\b', re.IGNORECASE)
-_MORE_ROOM = re.compile(r'[长長细細详詳]|字数|字數|不限|完整|不少于|不少於|至少|展开|展開|深入|具体|具體|多(?:写|寫|说|說|讲|講)|'
-                        r'\b(?:in detail|detailed|longer|depth|elaborate|explain more|word limit)\b', re.IGNORECASE)
-# "你为什么又用表格？" is about a ban and confirms it.
-_COMPLAINT = re.compile(r'为什么|為什麼|怎么又|怎麼又|又用|又忽略|又忘|不要忘|别忘|別忘|不要忽略|别忽略|別忽略|不是说|不是說|说过|說過|'
-                        r'\bwhy did\b|\b(?:don[\'’]t|do not) (?:forget|ignore)\b|\bI (?:said|told|asked)\b', re.IGNORECASE)
+    r'[长長细細详詳深全透多]|字(?![母符典])|作文|文章|翻译|翻譯|具体|具體|完整|至少|逐|推导|推導|证明|證明|[过過]一遍|整理|扩写|擴寫|笔记|筆記|补|補|不懂|看不|代码|代碼|出题|出題|\d\s*(?:道|个|個|条|條|题|題|篇|种|種)|'
+    r'\b(?:words?|long\w*|more|detail\w*|essays?|expand|translate|full\w*|complete\w*|everything|all|deriv\w+|prove|code|notes|\d+)\b', re.IGNORECASE)
 _EMOJI_CHAR = re.compile('[\U0001F300-\U0001FAFF\u2705\u274C\u2728\u2B50\u26A0]')
 _LENGTH_SLACK = 1.3  # models cannot count; only a clear overrun is worth a second call
 
@@ -392,9 +562,58 @@ def _has_table(text) -> bool:
     return any('|' in head and '|' in rule and '--' in rule and not rule.strip(' \t\r|:-') for head, rule in zip(lines, lines[1:]))
 
 
-def _binds(row, start) -> bool:
-    """Whether a wish outlives its message: said for good, or not tied to a task."""
-    return row.current or row.standing or not row.text[:start].strip()
+def _plain(words) -> bool:
+    return not _PLAIN_WORD.sub('', words).strip()
+
+
+def _plain_rule(clause):
+    """``(kind, limit)`` when a clause is a ban or a limit and nothing else."""
+    if said := _SAID_SO.match(clause):
+        clause = said[1]
+    for kind, ban in _BANS.items():
+        if (hit := ban.search(clause)) and _plain(clause[:hit.start()]):
+            return kind, None
+    hit = _LIMIT.search(clause)
+    if hit and _plain(clause[:hit.start()]) and _THE_ANSWER.search(clause[:hit.start()]):
+        return 'length', int(hit[1])
+    return None
+
+
+def _in_force(messages) -> dict:
+    """``kind -> (its sentence, limit)`` for the plain rules that nothing later touched."""
+    found, read = {}, [_read(message) for message in messages]
+    # "继续" goes on with the request before it.
+    newest = max((index for index, (_, pieces) in enumerate(read) if pieces), default=0)
+    for index, (own, pieces) in enumerate(read):
+        current = index >= newest
+        rules, rest, about_subject = {}, [], True
+        for piece in pieces:
+            others = len(rest)
+            conditional = _CONDITION.search(piece.text) or _CUT in rest
+            for clause in filter(None, (part.strip(' \t，,。.;；！!？?、：:') for part in _CLAUSE_END.split(piece.text))):
+                rule = None if conditional else _plain_rule(clause)
+                if rule:
+                    rules[rule[0]] = (piece, rule[1])
+                elif not any(repeats.search(clause) for repeats in _REPEATS.values()):
+                    rest.append(clause)
+            about_subject &= len(rest) == others or bool(_TASK.search(piece.text) or _CONTENT.search(piece.text))
+        rest = '\n'.join(rest)
+        if (_FREES.search(rest) or _WITHDRAWS.search(rest)) and not _KEEPS.search(rest):
+            found.clear()  # which rule was meant is the model's to judge; force none
+        for kind, check in _CHECKS.items():
+            if check.topic.search(rest) or _CONDITION.search(rest) and kind in rules:
+                found.pop(kind, None)
+                rules.pop(kind, None)
+            elif current and kind not in rules and (not about_subject or check.shape.search(rest)):
+                found.pop(kind, None)
+        if _MORE_ROOM.search(rest) or current and (_ROOM.search(rest) or 'length' not in rules and not about_subject):
+            found.pop('length', None)
+            rules.pop('length', None)
+        for kind, (piece, limit) in rules.items():
+            # Said together with a task, it may have been meant for that task only.
+            if current or piece.standing or not rest:
+                found[kind] = (own.full(piece.text), limit)
+    return found
 
 
 def unmet(context, answer) -> list[str]:
@@ -403,37 +622,14 @@ def unmet(context, answer) -> list[str]:
     # Lessons have their own finish rules, and an answer may be a card's text.
     if not answer.strip() or (getattr(context, 'metadata', None) or {}).get('mastery_mode'):
         return []
-    in_force = {}
-    texts = [_own_words(message)[0] for message in _messages(context)]
-    for index, text in enumerate(texts):
-        current = index == len(texts) - 1
-        complaint = bool(_COMPLAINT.search(text))
-        rows = [Said(*sentence, current) for sentence in _statements(text)]
-        if not complaint and any(_WITHDRAWS.search(row.text) for row in rows):
-            in_force.clear()  # which one is the model's to judge; force none of them
-        for kind, (_, topic) in _TOPICS.items():
-            plain = [(row, hit) for row in rows if not _CONDITION.search(row.text) and (hit := _BANS[kind].search(row.text))]
-            if len(topic.findall(text)) > len(plain) and not (complaint and not plain):
-                in_force.pop(kind, None)
-            elif plain and _binds(plain[-1][0], plain[-1][1].start()):
-                in_force[kind] = plain[-1][0].text
-        limits = [(row, hit) for row in rows if not _CONDITION.search(row.text) and (hit := _ANSWER_LENGTH.search(row.text))]
-        if limits:
-            row, hit = limits[-1]
-            rest = text.replace(row.text, row.text[:hit.start()] + row.text[hit.end():], 1)
-            if not (current and _ROOM.search(rest) or _MORE_ROOM.search(rest)) and _binds(row, hit.start()):
-                in_force['length'] = (int(hit[1]), row.text)
-            else:
-                in_force.pop('length', None)
-        elif not complaint and (_MORE_ROOM.search(text) or current and _ROOM.search(text)):
-            in_force.pop('length', None)
+    in_force = _in_force(_messages(context))
     broken = []
     if 'table' in in_force and _has_table(answer):
-        broken.append(in_force['table'])
+        broken.append(in_force['table'][0])
     if 'emoji' in in_force and _EMOJI_CHAR.search(answer):
-        broken.append(in_force['emoji'])
-    if 'length' in in_force and _length(answer) > in_force['length'][0] * _LENGTH_SLACK:
-        broken.append(in_force['length'][1])
+        broken.append(in_force['emoji'][0])
+    if 'length' in in_force and _length(answer) > in_force['length'][1] * _LENGTH_SLACK:
+        broken.append(in_force['length'][0])
     return list(dict.fromkeys(broken))
 
 
@@ -441,8 +637,9 @@ def correction_prompt(broken, language) -> str:
     quoted = '\n'.join('- ' + text for text in broken)
     if str(language or '').lower().startswith('zh'):
         return ('你上一条回答没有遵守用户明确提出的要求，已经撤回：\n' + quoted +
-                '\n请重新完整回答原来的问题，并同时满足用户提过的所有要求。'
+                '\n请重新完整回答原来的问题，并同时满足用户提过的所有要求。如果用户最新的消息本身就要求了不同的形式或篇幅，以最新的消息为准。'
                 '不要重复已经完成的操作，不要道歉，也不要提及这条指令。')
     return ('Your last answer broke instructions the learner had given, so it was withdrawn:\n' + quoted +
-            '\nAnswer the original question again in full and meet every instruction the learner has given. '
+            '\nAnswer the original question again in full and meet every instruction the learner has given. If the newest message '
+            'itself asks for another form or length, the newest message wins. '
             'Do not repeat finished operations, do not apologise, and do not mention this instruction.')
