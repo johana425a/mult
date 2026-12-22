@@ -472,8 +472,10 @@ export default function SimpleMarkdownRenderer({
       ? "md-renderer prose max-w-none font-serif"
       : "md-renderer prose prose-sm max-w-none font-serif";
 
-  return (
-    <div className={`${rootClasses} ${className}`}>
+  // Reading Markdown is dear, and what is around an answer that is being
+  // written changes far more often than the text that is shown.
+  const drawn = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         components={components}
@@ -481,6 +483,9 @@ export default function SimpleMarkdownRenderer({
       >
         {normalizedContent}
       </ReactMarkdown>
-    </div>
+    ),
+    [components, normalizedContent, remarkPlugins],
   );
+
+  return <div className={`${rootClasses} ${className}`}>{drawn}</div>;
 }

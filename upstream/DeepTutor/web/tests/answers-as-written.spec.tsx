@@ -85,6 +85,14 @@ it("shows a code block that has no line yet as empty", () => {
   expect(container.textContent).not.toContain("undefined");
 });
 
+it("does not stand still on a model that repeats an open formula without end", () => {
+  // 9,000 open groups took 9 seconds at every step of the answer.
+  const endless = "\\ce{ ".repeat(9_000);
+  const start = performance.now();
+  expect(shown(endless)).toContain("\\ce{ \\ce{");
+  expect(performance.now() - start).toBeLessThan(3_000);
+});
+
 it("does not take a folder for a chemical formula", () => {
   expect(shown("The folder D:\\ce\\a.txt is empty.")).toBe("The folder D:\\ce\\a.txt is empty.");
 });

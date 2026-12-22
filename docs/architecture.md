@@ -188,6 +188,7 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0076 | [資料の状態で会話を止めない](adr-0076-documents-beside-a-conversation.md) |
 | 0077 | [回答の中のファイルへのリンクで、会話から離れない](adr-0077-links-to-files-in-answers.md) |
 | 0078 | [回答は、書かれたとおりに見せる](adr-0078-answers-as-written.md) |
+| 0079 | [長い回答を書いている間も、画面を使えるようにする](adr-0079-writing-while-an-answer-grows.md) |
 | 0080 | [エラーにならない使いにくさの担当](adr-0080-small-annoyances.md) |
 | 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
 | 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |

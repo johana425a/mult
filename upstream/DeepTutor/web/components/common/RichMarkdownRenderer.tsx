@@ -748,8 +748,10 @@ export default function RichMarkdownRenderer({
     return p;
   }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
 
-  return (
-    <div className={`${rootClasses} ${className}`}>
+  // Reading Markdown is dear, and what is around an answer that is being
+  // written changes far more often than the text that is shown.
+  const drawn = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
@@ -758,6 +760,9 @@ export default function RichMarkdownRenderer({
       >
         {processedContent}
       </ReactMarkdown>
-    </div>
+    ),
+    [components, processedContent, rehypePlugins, remarkPlugins],
   );
+
+  return <div className={`${rootClasses} ${className}`}>{drawn}</div>;
 }

@@ -328,6 +328,10 @@ function continuesAfterSpace(line: string, spaceIndex: number): boolean {
   return false;
 }
 
+// A group that is never closed would otherwise be read to the end of the line
+// again for every command after it.
+const LONGEST_BARE_FORMULA = 2000;
+
 function scanFragmentEnd(
   line: string,
   start: number,
@@ -336,7 +340,8 @@ function scanFragmentEnd(
   let i = start;
   let depth = 0;
 
-  while (i < line.length) {
+  const limit = Math.min(line.length, start + LONGEST_BARE_FORMULA);
+  while (i < limit) {
     const ch = line[i];
 
     if (ch === "\\") {
@@ -388,7 +393,7 @@ function scanFragmentEnd(
     break;
   }
 
-  if (depth !== 0) return start;
+  if (depth !== 0 || (i >= limit && limit < line.length)) return start;
   // Trailing sentence punctuation belongs to the prose, not the formula.
   while (i > start && " ,.;:!".includes(line[i - 1])) i -= 1;
   return i;
