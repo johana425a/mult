@@ -44,6 +44,8 @@ export function useComposerDraft({
   const conversationRef = useRef(conversationId || null);
   const pageRef = useRef<[workspaceId: string, pathname: string] | null>(null);
   const attachmentsRef = useRef(attachments);
+  // Files of a restored draft that the composer is still reading.
+  const arrivingRef = useRef<WorkspaceDraft["attachments"]>([]);
   const addFilesRef = useRef(onAddFiles);
   const mountedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,11 +60,9 @@ export function useComposerDraft({
   const collect = useCallback(
     (): WorkspaceDraft => ({
       text: inputHandleRef.current?.getValue() || "",
-      attachments: attachmentsRef.current.map(({ filename, base64, mimeType }) => ({
-        filename,
-        base64,
-        mimeType,
-      })),
+      attachments: [...attachmentsRef.current, ...arrivingRef.current].map(
+        ({ filename, base64, mimeType }) => ({ filename, base64, mimeType }),
+      ),
     }),
     [inputHandleRef],
   );
@@ -118,6 +118,7 @@ export function useComposerDraft({
   const draftSent = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
+    arrivingRef.current = [];
     hold(NOTHING, false);
     // A stored draft that could not be read was not sent either.
     if (readFailedRef.current && !rereadRef.current) return;
@@ -133,15 +134,19 @@ export function useComposerDraft({
         const whole = !current || `\n${draft.text}`.endsWith(`\n${current}`);
         inputHandleRef.current?.setValue(whole ? draft.text : `${draft.text}\n${current}`);
       }
-      const files = draft.attachments
-        .filter((item) => item.base64 && !alreadyThere.some((there) => there.base64 === item.base64))
-        .map((item) => {
+      const arriving = draft.attachments.filter(
+        (item) => item.base64 && !alreadyThere.some((there) => there.base64 === item.base64),
+      );
+      if (!arriving.length) return;
+      arrivingRef.current = [...arrivingRef.current, ...arriving];
+      addFilesRef.current(
+        arriving.map((item) => {
           const bytes = Uint8Array.from(atob(item.base64!), (char) => char.charCodeAt(0));
           return new File([bytes], item.filename, {
             type: item.mimeType || "application/octet-stream",
           });
-        });
-      if (files.length) addFilesRef.current(files);
+        }),
+      );
     };
     const held = conversationRef.current ? heldDrafts.get(conversationRef.current) : undefined;
     if (held) {
@@ -177,6 +182,9 @@ export function useComposerDraft({
   useEffect(() => {
     if (attachmentsRef.current === attachments) return;
     attachmentsRef.current = attachments;
+    arrivingRef.current = arrivingRef.current.filter(
+      (item) => !attachments.some((there) => there.filename === item.filename),
+    );
     draftChanged();
   }, [attachments, draftChanged]);
 

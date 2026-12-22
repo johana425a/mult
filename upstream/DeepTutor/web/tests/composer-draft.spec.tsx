@@ -48,11 +48,12 @@ type HarnessProps = {
   waiting?: boolean;
   capabilities?: CapabilityDef[];
   conversationId?: string | null;
+  onAddFiles?: (files: File[]) => void;
 };
 
 function Harness({
   onSend = () => {}, onStop = () => {}, submissionBlocked = false, streaming = false, waiting = false,
-  capabilities, conversationId,
+  capabilities, conversationId, onAddFiles = () => {},
 }: HarnessProps) {
   const composerRef = useRef<HTMLDivElement>(null);
   const capMenuRef = useRef<HTMLDivElement>(null);
@@ -120,7 +121,7 @@ function Harness({
       onDragOver={() => {}}
       onDrop={() => {}}
       onPaste={() => {}}
-      onAddFiles={() => {}}
+      onAddFiles={onAddFiles}
       onSelectCapability={() => {}}
       onCancelStreaming={onStop}
       conversationId={conversationId}
@@ -430,5 +431,27 @@ describe("the unsent message of a conversation", () => {
     await written();
     await opened("c1");
     expect(box()).toHaveValue("older\nnewer");
+  });
+
+  it("keeps a file that was still being read when the learner went on", async () => {
+    stored.set("/conversation/c1", {
+      text: "look at this",
+      attachments: [{ filename: "notes.txt", base64: "S20=", mimeType: "text/plain" }],
+    } as never);
+    const names: string[][] = [];
+    // The composer never finishes reading the file on the first visit.
+    const visit = async () => {
+      const view = render(
+        <Harness conversationId="c1" onAddFiles={(files) => names.push(files.map((file) => file.name))} />,
+      );
+      await written();
+      return view;
+    };
+    (await visit()).unmount();
+    await visit();
+    expect(names).toEqual([["notes.txt"], ["notes.txt"]]);
+    expect(stored.get("/conversation/c1")).toMatchObject({
+      text: "look at this", attachments: [{ filename: "notes.txt" }],
+    });
   });
 });
