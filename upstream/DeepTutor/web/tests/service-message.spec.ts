@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import i18n from "i18next";
 import { beforeEach, describe, expect, it } from "vitest";
 import en from "@/locales/en/standalone.json";
@@ -52,6 +54,19 @@ describe("messages from the desktop's own services", () => {
     expect(isKnownServiceMessage(failure)).toBe(true);
     expect(serviceMessage(failure)).toBe("这份资料对所选模型来说太长，一节课放不下。请缩小阅读范围，或者换一个上下文更大的模型。");
     expect(isKnownServiceMessage("Error: SOMETHING_ELSE: detail")).toBe(false);
+  });
+
+  it("says in the learner's language why the model service refused a lesson", () => {
+    const source = readFileSync(path.resolve(process.cwd(), "../../../integration/model_failures.py"), "utf8");
+    const sentences = [...source.matchAll(/(?:message=\(?|else\s+)'([A-Z][^']+\.)'/g)].map((match) => match[1]);
+    expect(sentences.length).toBeGreaterThanOrEqual(10);
+    for (const sentence of sentences) {
+      const failure = `AI_RetryError: Failed after 3 attempts. Last error: ${sentence}`;
+      expect(isKnownServiceMessage(failure), sentence).toBe(true);
+      expect(serviceMessage(failure), sentence).not.toMatch(/[A-Za-z]{3}/);
+    }
+    expect(serviceMessage("AI_APICallError: The request exceeds the context window of the selected model. Its maximum context length is 20000 tokens."))
+      .toContain("20000");
   });
 
   it("translates warnings that were joined, even when one holds a semicolon", () => {

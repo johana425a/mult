@@ -825,5 +825,16 @@
   "The answer must name existing option keys (multi-choice: A,C)": "The answer must name existing option keys (multi-choice: A,C)",
   "Use at most 20 tags, each up to 100 characters": "Use at most 20 tags, each up to 100 characters",
   "The file contains no questions": "The file contains no questions",
-  "This file could not be read. Check that it opens in a spreadsheet program, or start from the template.": "This file could not be read. Check that it opens in a spreadsheet program, or start from the template."
+  "This file could not be read. Check that it opens in a spreadsheet program, or start from the template.": "This file could not be read. Check that it opens in a spreadsheet program, or start from the template.",
+  "The model request did not complete. Retry once; if it persists, use the diagnostic reference.": "The model did not complete this request. Try again.",
+  "The selected model account needs authorization. Reconnect it in model settings.": "The selected model account needs authorization. Reconnect it in model settings.",
+  "The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.": "The secure connection to the model service could not be verified. Check the clock of this computer and your network or proxy.",
+  "The model service is busy. Wait a moment and try again.": "The model service is busy. Wait a moment and try again.",
+  "The selected provider reports a usage limit for this account. Check that account quota.": "The model service says that this account has no quota or balance left. Check the account, or choose another model.",
+  "The provider does not offer the selected model. Check its name and address in model settings.": "The provider does not offer the selected model. Check its name and address in model settings.",
+  "The request exceeds the context window of the selected model.": "The request is too long for the selected model. Choose a smaller part of the material, or a model with a larger context.",
+  "The model could not accept this request as sent. It was not retried unchanged.": "The model service did not accept this request. Choose another model, or check the model settings.",
+  "The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.": "The connection to the model service was interrupted. Check your network or proxy, then try again.",
+  "The saved model selection changed or expired. Select the intended model again.": "The saved model selection changed or expired. Select the intended model again.",
+  "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "The request is too long for the selected model, which reads at most {{count}} tokens at a time. Choose a smaller part of the material, or a model with a larger context."
 }
