@@ -590,6 +590,24 @@ class ReviewSittings(TurnCase):
         result = await self.pose(context, "k1")
         self.assertTrue(result.success, result.content)
 
+    async def test_a_mistake_on_what_the_learner_says_they_know_is_corrected_first(self):
+        self.service.open_next_module(PATH)
+        self.service.set_learner_mastery_override(PATH, "k0", mastered=True)
+        await self.quiz(kp_id="k0", mode="review")
+        await self.grade(self.pick(False))
+        self.due("k1", last_review_at=time.time() - 3 * 86400)
+        self.assertEqual((self.policy().state_id, self.policy().objective_id), ("wrong_reteach", "k0"))
+        self.assertEqual(next_step(self.progress).knowledge_point_id, "k0", "not the due review")
+
+    async def test_a_clicked_review_left_unanswered_does_not_block_the_lessons(self):
+        self.service.open_next_module(PATH)
+        self.service.set_review_focus(PATH, "k0")
+        context = await self.turn("继续")
+        self.assertEqual(context.metadata["mastery_policy"].objective_id, "later")
+        result = await self.pose(context, "later")
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(self.progress.focus_reason, "")
+
     async def test_the_board_calls_due_only_what_is_due(self):
         self.due("k1", last_review_at=time.time() - 3 * 86400)
         board = await get_progress_board(PATH)

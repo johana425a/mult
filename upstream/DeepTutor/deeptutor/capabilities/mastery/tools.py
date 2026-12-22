@@ -2720,19 +2720,18 @@ class MasteryQuizTool(BaseTool):
             if progress is None:
                 return _no_built_path_result("mastery_quiz")
         focus_id = str(getattr(progress, "focus_objective_id", "") or "")
+        focus_reason = str(getattr(progress, "focus_reason", "") or "")
+        reviewing = normalize_mode(kwargs.get("_mastery_session_mode")) == "review"
         if (
             focus_id
             and focus_id != kp_id
-            and getattr(progress, "focus_reason", "") == "wrong_answer"
+            and (focus_reason == "wrong_answer" or focus_reason == "review_selected" and not reviewing)
         ):
-            # The learner moved on to a different objective; the old failed one
-            # must not remain pinned as the next target.
+            # The learner moved on to a different objective, or went back to the
+            # lessons without answering the review they had clicked. Neither
+            # may remain pinned: a pinned review refused every later question.
             service.clear_focus(path_id)
-        if (
-            getattr(progress, "focus_reason", "") == "review_selected"
-            and focus_id
-            and kp_id != focus_id
-        ):
+        elif focus_reason == "review_selected" and focus_id and kp_id != focus_id:
             focus_kp, _, _ = find_knowledge_point(progress, focus_id)
             focus_name = getattr(focus_kp, "name", "") if focus_kp is not None else focus_id
             return ToolResult(
