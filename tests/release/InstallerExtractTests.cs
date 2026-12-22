@@ -9,6 +9,7 @@ namespace DeepSteamInstaller {
  //   damaged <package> <folder> -: contents that differ from the manifest are refused
  //   blocked <package> <folder> -: a file that cannot be moved into place stops the installation
  //   cancel  <package> <folder> -: cancelling halfway leaves no unfinished file
+ //   cut     <package> <folder> <text key>: a download that broke off is named as such
  //   copy    <package> <folder> <source>: the same as "all", through the small copy in the package
  //   copy-unusable <package> <folder> <source>: the same again when that copy cannot be started
  //   copy-damaged, copy-cancel <package> <folder> -: the copy's failure and cancellation arrive here
@@ -67,6 +68,10 @@ namespace DeepSteamInstaller {
     } else if (mode == "copy-cancel") {
      Fails<OperationCanceledException>(() => Package.Unpack(root, line => { }, progress, () => true));
      Check(!File.Exists(Path.Combine(root, Package.ExtractReceipt)), "no receipt after cancelling");
+    } else if (mode.StartsWith("cut")) {
+     InvalidDataException error = Fails<InvalidDataException>(() => Package.Unpack(root, line => { }, progress, () => false));
+     Check(error.Message == SetupText.T(args[3]), "message: " + error.Message);
+     Check(Files(root).Length == 0, "nothing is unpacked");
     } else if (mode == "blocked") {
      Directory.CreateDirectory(Path.Combine(root, "many", "200.txt"));
      Fails<IOException>(() => Package.Extract(root, line => { }, progress, () => false));

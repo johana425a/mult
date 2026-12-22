@@ -69,6 +69,8 @@ build frontend
 | Upgrade from r11.6.8 keeps learner data | 公開中の r11.6.8 をインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。合格しないと下書きのリリースは作成されません。 |
 | Time two installers on one runner | `reuse_run` と `compare_run` の両方に実行 ID を指定したときだけ、このジョブを動かします。2 つのインストーラーを同じランナーに交互に入れ、導入、起動、停止の時間を `.github/ci/windows_compare.ps1` で測ります。ランナーでは止まっている Windows Defender の監視を有効にした場合も、家庭の PC に近い条件として測ります。このときは、Defender が時間をかけたファイルの一覧も記録します。ランナーの速さは実行ごとに 2 倍ほど違うため、別々の実行の時間どうしは比べません。 |
 
+ビルドしたインストーラーを使うジョブは、すべて `.github/ci/installer_artifact.py` で受け取ります。GitHub が記録した SHA-256 と照合し、途中で切れていれば 3 回まで受け取り直し、それでもそろわなければ、その場で失敗します。壊れたダウンロードを、インストーラーの不具合と取り違えないためです。
+
 取得する依存物はすべて固定した公式の配布元から入手し、ハッシュを照合します。
 
 - Python 3.13 の埋め込み版、pip、各パッケージ: `installer/python-runtime-manifest.json` の URL と SHA-256

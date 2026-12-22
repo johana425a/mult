@@ -235,6 +235,8 @@ namespace DeepSteamInstaller
         // separate copy of this program. A code-signed build signs that copy on its own, so
         // the DeepSteam.exe and Uninstall-DeepSteam.exe written from it keep a signature.
         private static readonly byte[] BootMagic = Encoding.ASCII.GetBytes("DeepSteamBoot001");
+        // The program without a payload stays well below this; a file above it carries one.
+        private const long LargestProgram = 4 * 1024 * 1024;
         private static bool payloadHashVerified;
         // The small copy that unpacks, and tests, point this at a package; the installer reads itself.
         internal static string PackagePath;
@@ -255,6 +257,8 @@ namespace DeepSteamInstaller
                 bool embedded = trailerAt >= 0;
                 if (!embedded)
                 {
+                    // A download that broke off has lost the end of the payload.
+                    if (file.Length > LargestProgram) throw new InvalidDataException(SetupText.T("err.packageIncomplete"));
                     // Windows refuses PE files larger than 4 GiB. Such releases
                     // keep the exact same verified payload next to a small EXE.
                     string companion = Path.ChangeExtension(Application.ExecutablePath, ".payload.dat");
@@ -344,12 +348,12 @@ namespace DeepSteamInstaller
             {
                 long length = file.Length, start = 0;
                 byte[] expected = null;
-                if (length > 4 * 1024 * 1024)
+                if (length > LargestProgram)
                 {
                     byte[] trailer = new byte[64];
                     long trailerAt = FindTrailer(file, trailer);
                     long offset = BitConverter.ToInt64(trailer, 16), payloadLength = BitConverter.ToInt64(trailer, 24);
-                    if (trailerAt < 0 || offset < 64 || offset > 4 * 1024 * 1024 ||
+                    if (trailerAt < 0 || offset < 64 || offset > LargestProgram ||
                         payloadLength < 22 || payloadLength != trailerAt - offset)
                         throw new InvalidDataException(SetupText.T("err.uninstallerBoundary"));
                     // Older layouts carry no separate copy: the program is the PE prefix.
@@ -609,7 +613,7 @@ namespace DeepSteamInstaller
         {
             Validate();
             string package = PackagePath ?? Application.ExecutablePath;
-            if (new FileInfo(package).Length <= 4 * 1024 * 1024 || !SeparateUnpack.Run(package, root, log, progress, cancelled))
+            if (new FileInfo(package).Length <= LargestProgram || !SeparateUnpack.Run(package, root, log, progress, cancelled))
                 Extract(root, log, progress, cancelled);
         }
 

@@ -6,7 +6,7 @@
   "err.autoInstallEmptyOnly": "自動インストールでは空のフォルダーのみを使います。既存の内容が上書きされることはありません。",
   "err.scriptExitCode": "{0} が終了コード {1} で終了しました。",
   "err.packageIncomplete": "インストーラーが不完全です。完全なインストーラーをもう一度ダウンロードしてください。",
-  "err.payloadMissingCompanion": "インストーラーの内蔵データが見つかりません。EXE と payload.dat ファイルを同じフォルダーに置いてください。",
+  "err.payloadMissingCompanion": "インストーラーが不完全です。もう一度ダウンロードしてください。payload.dat ファイルが付いている場合は、両方を同じフォルダーに置いてください。",
   "err.payloadFileIncomplete": "データファイルが不完全です。",
   "err.payloadMissing": "インストーラーの内蔵データが見つかりません。完全なインストーラーをもう一度ダウンロードしてください。",
   "err.payloadLocation": "インストーラーのデータの位置または長さが正しくありません。完全なインストーラーをもう一度ダウンロードしてください。",
