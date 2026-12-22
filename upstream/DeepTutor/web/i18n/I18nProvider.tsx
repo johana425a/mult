@@ -6,6 +6,7 @@ import i18n from "i18next";
 import {
   ensureLanguage,
   initI18n,
+  isLanguageLoaded,
   normalizeLanguage,
   type AppLanguage,
 } from "./init";
@@ -32,7 +33,7 @@ export function I18nProvider({
   const [readyLanguage, setReadyLanguage] = useState<AppLanguage | null>(() =>
     enabled &&
     i18n.language === nextLang &&
-    i18n.hasResourceBundle(nextLang, "app")
+    isLanguageLoaded(nextLang)
       ? nextLang
       : null,
   );
@@ -53,6 +54,12 @@ export function I18nProvider({
     setLoadRequest({ enabled, nextLang, attempt });
     if (enabled) setLoadFailed(false);
   }
+
+  // Catalogs are lazy chunks: start fetching the expected language while the
+  // saved UI settings are still being read, so readiness does not wait twice.
+  useEffect(() => {
+    if (!enabled) void ensureLanguage(nextLang).catch(() => undefined);
+  }, [enabled, nextLang]);
 
   useEffect(() => {
     let cancelled = false;
