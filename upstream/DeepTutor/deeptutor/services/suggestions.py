@@ -752,11 +752,14 @@ async def get_suggestions() -> dict[str, Any]:
     language = _output_language()
     cached = _load()
     fresh = _is_fresh(cached, language, now=time.time())
-    # A cache in another language is not stale, it is unusable: the learner
-    # just changed the setting and is looking at an empty slot right now.
-    _schedule_probe(force=cached is not None and cached.language != language)
-
     failed_language, reason = _failures.get(_scope_key(), ("", ""))
+    # A cache in another language is not stale, it is unusable: the learner
+    # just changed the setting and is looking at an empty slot right now. Once:
+    # the page asks again every few seconds, and a model that failed would be
+    # called, and paid for, on each of them.
+    _schedule_probe(
+        force=cached is not None and cached.language != language and failed_language != language
+    )
     if cached is not None and cached.language == language:
         return {
             **cached.to_dict(),
