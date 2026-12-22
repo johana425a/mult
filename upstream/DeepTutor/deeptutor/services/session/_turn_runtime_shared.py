@@ -12,6 +12,7 @@ import re
 from typing import TYPE_CHECKING, Any, Literal
 import unicodedata
 
+from deeptutor.core.assessment import result_of
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.llm.utils import clean_thinking_tags
 from deeptutor.services.session.protocol import SessionStoreProtocol
@@ -1053,20 +1054,28 @@ def _request_snapshot_metadata(
     return metadata
 
 
+#: What a prompt says about an answer. One that nobody has judged is not wrong.
+_JUDGED_AS = {
+    "correct": "correct",
+    "incorrect": "incorrect",
+    "partial": "partly correct",
+    "ungraded": "not judged yet",
+    "voided": "withdrawn",
+}
+
+
 def _format_question_bank_entry(entry: dict[str, Any]) -> str:
     """Render a single Question Bank entry as a structured Markdown block."""
     lines: list[str] = []
     title = str(entry.get("session_title", "") or "Untitled session")
     difficulty = str(entry.get("difficulty", "") or "").strip()
     qtype = str(entry.get("question_type", "") or "").strip()
-    is_correct = bool(entry.get("is_correct"))
-
     badges: list[str] = []
     if qtype:
         badges.append(qtype)
     if difficulty:
         badges.append(difficulty)
-    badges.append("correct" if is_correct else "incorrect")
+    badges.append(_JUDGED_AS[result_of(entry)])
     badge_text = " · ".join(badges)
 
     lines.append(f"### Question (from {title}) [{badge_text}]")
@@ -1226,6 +1235,7 @@ def _extract_followup_question_context(
         "knowledge_context": _clip_text(str(raw.get("knowledge_context", "") or "").strip()),
         "user_answer": str(raw.get("user_answer", "") or "").strip(),
         "is_correct": raw.get("is_correct"),
+        "result": str(raw.get("result", "") or "").strip(),
         # Filenames of the learner's image answers, when any were attached.
         # The bytes are sent as regular WS attachments on the first
         # follow-up turn — we just record the filenames here so the system
@@ -1443,10 +1453,8 @@ def _format_followup_question_context(context: dict[str, Any], language: str = "
         for key, value in options.items():
             if value:
                 option_lines.append(f"{key}. {value}")
-    correctness = context.get("is_correct")
-    correctness_text = (
-        "correct" if correctness is True else "incorrect" if correctness is False else "unknown"
-    )
+    correctness = result_of(context)
+    correctness_text = "unknown" if correctness == "ungraded" else _JUDGED_AS[correctness]
 
     if str(language or "en").lower().startswith("zh"):
         lines = [
