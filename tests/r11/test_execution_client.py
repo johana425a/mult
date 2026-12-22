@@ -46,8 +46,10 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[-1],('POST','/cancel-admission',{'owner':'fixture','source':'chat','task_key':'stable'}))
     async def test_reconnect_uses_original_id_and_fresh_context(self):
         client=ExecutionClient(transport=object());calls=[]
+        # Resume adopts only a task of the same owner, source, surface,
+        # conversation and workspace; the Host lists all of them.
         task={'id':'task-existing','task_key':'original','surface':'chat','conversation_id':'conversation',
-            'native_workspace_id':'ws','status':'interrupted'}
+            'native_workspace_id':'ws','status':'interrupted','source':'chat','owner':'fixture'}
         async def request(method,path,body=None):
             calls.append((method,path,body))
             if path.startswith('?'):return {'tasks':[task]}
@@ -59,5 +61,11 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['id'],'task-existing')
         self.assertFalse(any(path=='' for _,path,_ in calls))
         self.assertEqual(calls[1][2]['interaction']['context_ref'],'fresh')
+        for changed in ({'owner':'someone-else'},{'source':'review'}):
+            calls.clear();task.update(changed)
+            await client.execute(text='继续',workspace_id='ws',source='chat',task_key='new',owner='fixture',
+                conversation_id='conversation',surface='chat',interaction={'context_ref':'fresh'})
+            self.assertTrue(any(path=='' for _,path,_ in calls),changed)
+            task.update({'owner':'fixture','source':'chat'})
 
 if __name__=='__main__':unittest.main()
