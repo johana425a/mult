@@ -133,6 +133,14 @@ class ReviewDraftTests(unittest.TestCase):
         # The page shows the warning itself; progress does not repeat it.
         self.assertEqual(ready['progress'], 'The classroom is ready to study. Create a video through its export menu.')
 
+    def test_a_ready_lesson_saved_by_an_earlier_version_shows_each_warning_once(self):
+        api.store.update('lessons', 'lesson', status='ready',
+                         progress=api.READY_PROGRESS + ' Note: ' + api.REVIEW_DRAFT_WARNING + '; TTS generation phase failed',
+                         warning=api.REVIEW_DRAFT_WARNING + '; TTS generation phase failed')
+        shown = self.client.get('/api/lessons/lesson').json()
+        self.assertEqual(shown['progress'], api.READY_PROGRESS)
+        self.assertEqual(shown['warning'], 'TTS generation phase failed')
+
     def test_schema_addition_preserves_all_old_fields_and_attempts(self):
         legacy = api.store.root / 'legacy'
         legacy.mkdir()

@@ -1249,8 +1249,23 @@ async def lessons(workspace_id: str | None = None):
                       if workspace_id is None or (item.get('workspace_id') or '') == workspace_id]}
 
 
+READY_PROGRESS = 'The classroom is ready to study. Create a video through its export menu.'
+REVIEW_DRAFT_WARNING = 'A review draft is not a completed classroom. Check the source and explanation before using it for study.'
+
+
+def lesson_warning(*parts):
+    # Warnings about the source stay with the lesson. The draft warning belongs
+    # to one rejected attempt, so callers add it again only for a new draft.
+    kept = [str(part).replace(REVIEW_DRAFT_WARNING, '').strip('; ') for part in parts if part]
+    return '; '.join(dict.fromkeys(part for part in kept if part)) or None
+
+
 def lesson_public(item):
     item = dict(item)
+    if item.get('status') == 'ready' and str(item.get('progress') or '').startswith(READY_PROGRESS):
+        # Lessons saved before ADR 0032 repeat their warnings in the progress
+        # text and keep the draft warning of a rejected attempt.
+        item.update(progress=READY_PROGRESS, warning=lesson_warning(item.get('warning')))
     for field in ('llm_selection', 'resolved_model'):
         if isinstance(item.get(field), str):
             try:
@@ -1366,16 +1381,6 @@ async def lesson(lesson_id: str):
     if not item:
         raise HTTPException(404, 'Lesson not found.')
     return lesson_public(item)
-
-
-REVIEW_DRAFT_WARNING = 'A review draft is not a completed classroom. Check the source and explanation before using it for study.'
-
-
-def lesson_warning(*parts):
-    # Warnings about the source stay with the lesson. The draft warning belongs
-    # to one rejected attempt, so callers add it again only for a new draft.
-    kept = [str(part).replace(REVIEW_DRAFT_WARNING, '').strip('; ') for part in parts if part]
-    return '; '.join(dict.fromkeys(part for part in kept if part)) or None
 
 
 async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_from=None):
@@ -1538,8 +1543,7 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 warning = result.get('warning') or native_result.get('warning')
                 coverage = result.get('ttsCoverage') or native_result.get('ttsCoverage')
                 warning_text = lesson_warning(store.get('lessons', lesson_id).get('warning'), warning)
-                progress = 'The classroom is ready to study. Create a video through its export menu.'
-                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=progress, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
+                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=READY_PROGRESS, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
                 return
             await asyncio.sleep(5)
         store.update('lessons', lesson_id, status='awaiting_reconnect', progress='This monitoring interval ended; failure has not been established. The job ID was preserved so the original task can be checked again.', updated_at=now())
