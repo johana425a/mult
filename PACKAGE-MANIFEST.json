@@ -7,13 +7,8 @@
   "default_timezone": "runtime_local",
   "scope": "source_tests_notices_and_sanitized_records",
   "file_manifest": "PUBLIC-SOURCE-MANIFEST.json",
-<<<<<<< HEAD
-  "source_files_hashed": 12215,
-  "source_manifest_sha256": "aee45714556cf1563adc86b2039ac9d3b7d02ecae8ca7e857844617bbdb030fe",
-=======
-  "source_files_hashed": 12238,
-  "source_manifest_sha256": "e419bbc35c381d551dee098f4df2eb0bad17db4ff1e08b8b1e559622c7aeee1f",
->>>>>>> origin/main
+  "source_files_hashed": 12231,
+  "source_manifest_sha256": "6c7df4d8b94bcca99d6f4b1087744ef332662c12913f1e59183af7132f1f1d6c",
   "runtime_binaries_included": false,
   "model_weights_included": false,
   "user_data_included": false,
