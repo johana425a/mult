@@ -14,6 +14,7 @@ from .._turn_runtime_shared import (
     _sanitize_session_title,
     _TurnExecution,
 )
+from ..naming import title_from_message
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +142,7 @@ class SessionTitleService:
             # Fallback: truncate the first user message so the sidebar
             # doesn't sit on "New conversation" indefinitely when the
             # title model errors out.
-            title = first_user[:50] + ("..." if len(first_user) > 50 else "")
+            title = title_from_message(first_user)
 
         if not title:
             return
