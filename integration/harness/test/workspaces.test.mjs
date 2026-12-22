@@ -124,7 +124,7 @@ test('review: provider-call budgets stop before the second actual transport', {s
   }finally{await f.close();}
 });
 
-test('fixed rules are sent once, and the learner instructions close every request (ADR 0028)', {skip:!python,timeout:60000},async()=>{
+test('fixed rules are sent once, and the learner instructions close every request (ADR 0031)', {skip:!python,timeout:60000},async()=>{
   const f=await fixture('authorized-task');
   try {
     let previous;

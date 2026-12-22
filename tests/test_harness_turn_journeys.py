@@ -1656,6 +1656,19 @@ class LearnerRequirementJourneys(JourneyCase):
         self.assertTrue(outcome.completed)
         self.assertEqual(self.stream.shown(), self.TABLE)
 
+    async def test_an_empty_rewrite_keeps_the_first_answer(self):
+        outcome = await self.run_turn(Host(self.round('t1', self.TABLE), self.round('t2', '')), context=self.asked())
+        self.assertEqual(outcome.final_text, self.TABLE)
+        self.assertEqual(self.stream.shown(), self.TABLE)
+
+    async def test_a_newer_request_a_condition_or_a_lesson_is_never_rewritten(self):
+        for context in (self.asked('把上面的内容总结成表格'), self.asked('再来一张对比表'), self.asked(mastery_mode=True),
+                        make_context('zh', message='比较两种抑制', metadata={'_learner_messages': ['以后不要用表格，除非是对比题']})):
+            with self.subTest(message=context.user_message):
+                host = Host(self.round('t1', self.TABLE))
+                outcome = await self.run_turn(host, context=context)
+                self.assertEqual((len(host.calls), outcome.final_text), (1, self.TABLE))
+
     async def test_an_answer_that_follows_the_wish_or_a_newer_one_costs_nothing(self):
         for message, answer in (('比较两种抑制', self.PROSE), ('用表格比较两种抑制', self.TABLE)):
             with self.subTest(message=message):

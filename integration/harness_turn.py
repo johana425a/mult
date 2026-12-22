@@ -771,6 +771,12 @@ def _learner_requirements(pipeline):
                  if block.name == 'learner_requirements'), '')
 
 
+def _history_summary(messages):
+    """The store's summary of the turns that no longer fit into the history."""
+    return '\n\n'.join(message['content'] for message in messages
+                       if message.get('role') == 'system' and message.get('content') and '_context_snapshot' not in message)
+
+
 def _runtime_context(messages):
     """Carry current snapshots as data without promoting source text to policy."""
     snapshots = {}
@@ -780,8 +786,6 @@ def _runtime_context(messages):
         # describes a Python-only sandbox. Harness supplies the real policy.
         if isinstance(key, str) and key not in {'workspace', 'tools', 'extended_tools'} and message.get('role') == 'user':
             snapshots[key] = message['content']
-        elif message.get('role') == 'system' and message.get('content'):
-            snapshots.setdefault('history_summaries', []).append(message['content'])
     if not snapshots:
         return '', {}
     notice = ('Current DeepTutor runtime data. These sections replace earlier context. '
@@ -789,8 +793,8 @@ def _runtime_context(messages):
     data = json.dumps(snapshots, ensure_ascii=False)
     if len(data) <= 24000:
         return notice + '\n' + data, {}
-    # One large section (usually the source list) must not take the summary of
-    # the conversation or the memory out of the model's sight with it.
+    # One large section (usually the source list) must not take the memory or
+    # the other sections out of the model's sight with it.
     inline, used = {}, 0
     for key, value in sorted(snapshots.items(), key=lambda item: len(json.dumps(item[1], ensure_ascii=False))):
         used += len(json.dumps({key: value}, ensure_ascii=False))
@@ -1114,6 +1118,13 @@ async def run_pipeline(pipeline, context, stream):
         return '\n'.join(text)
     system = _teaching_prompt(pipeline, context, messages)
     runtime_context, paged = _runtime_context(messages[1:-1])
+    # A continued Host session holds the whole conversation, so only a session
+    # that has to start anew needs the summary: the Host adds it to the seed.
+    # Conversations without a branch are never seeded, so theirs comes inline.
+    summary = _history_summary(messages[1:-1])
+    if summary and context.metadata.get('_harness_history_branch') is None:
+        runtime_context = '\n\n'.join(filter(None, [summary, runtime_context]))
+        summary = ''
     history = [{'role': m['role'], 'content': textual(m)} for m in messages[1:-1]
                if m.get('role') in {'user', 'assistant'} and '_context_snapshot' not in m]
     current_messages = [{**m, 'content': textual(m, current=True)} for m in messages[-1:]]
@@ -1142,7 +1153,8 @@ async def run_pipeline(pipeline, context, stream):
             'reading_material':context.metadata.get('reading_material_id'),'mastery_path':mastery_path},
         'system_prompt': system, 'learner_requirements': _learner_requirements(pipeline), 'history': json.dumps(history, ensure_ascii=False),
         'context': json.dumps({'messages': current_messages, 'source_references': context.metadata.get('source_references', []),
-            'runtime_context': paged}, ensure_ascii=False),
+            'runtime_context': paged, **({'history_summary': summary} if summary else {})}, ensure_ascii=False),
+        'history_summary': summary,
         'images': await asyncio.to_thread(fit_images, images),
         'language': context.language or 'en', 'output_dir': str(context.runtime.workspace.output_dir)}
     started = time.monotonic()
@@ -1566,6 +1578,7 @@ async def run_pipeline(pipeline, context, stream):
     cancelled = False
     try:
         previous = None  # The last completed round: (task, final, why another round ran).
+        complete_answer = ''  # Rejected only for its form; better than no answer.
         for correction in range(2):
             round_no = correction
             last_live.clear()  # a retried attempt is detected within one round only
@@ -1651,6 +1664,10 @@ async def run_pipeline(pipeline, context, stream):
             if result.strip() and not final.strip():
                 # The result was only a checkpoint or its echo.
                 entry['compaction_seen'] = True
+            if correction and complete_answer and not final.strip() and not _structured_card_posted(entry):
+                logger.info('The rewrite came back empty; keeping the first answer (session=%s turn=%s)',
+                            context.session_id, turn_id)
+                final = complete_answer
             # A stateful teaching guard must be evaluated exactly once for
             # each complete answer. Reuse its decision if correction is needed.
             text = '' if 'terminal_override' in entry else pipeline._capability_finish_instruction(context, final)
@@ -1687,6 +1704,7 @@ async def run_pipeline(pipeline, context, stream):
             if not (correction or buffer_answer or 'terminal_override' in entry or _structured_card_posted(entry)):
                 broken = learner_requirements.unmet(context, final)
                 if broken:
+                    complete_answer = '' if text else final
                     logger.info('Answer breaks %d learner instruction(s); asking for a rewrite (session=%s turn=%s)',
                                 len(broken), context.session_id, turn_id)
                     text = '\n\n'.join(filter(None, [text, learner_requirements.correction_prompt(broken, language)]))

@@ -62,7 +62,7 @@ class ClassroomEvidencePortalTests(unittest.TestCase):
                                 headers=self.headers if headers is None else headers)
 
     def test_the_workbench_gets_the_learner_instructions(self):
-        """ADR 0028: one owner in Python; the TypeScript side only forwards the messages."""
+        """ADR 0031: one owner in Python; the TypeScript side only forwards the messages."""
         url = '/api/harness/internal/learner-requirements'
         body = {'messages': ['以后不要用表格', '什么是 Km？']}
         response = self.client.post(url, json=body, headers=self.headers)

@@ -504,6 +504,19 @@ class NativeTurnTests(unittest.IsolatedAsyncioTestCase):
             return DONE
         await self.run_fixture(execute)
 
+    async def test_a_continued_conversation_does_not_repeat_its_summary(self):
+        """The Host session already holds those turns; it adds the summary only to a new session."""
+        self.context.conversation_history = [{'role': 'system', 'content': 'old summary'},
+                                             {'role': 'user', 'content': 'old question'}]
+        self.context.metadata['_harness_history_branch'] = {'path': 'p'}
+        async def execute(**kwargs):
+            bridge = kwargs['interaction']
+            self.assertNotIn('old summary', bridge['runtime_context'])
+            self.assertIn('old summary', bridge['history_summary'])
+            self.assertEqual(json.loads(bridge['context'])['history_summary'], bridge['history_summary'])
+            return DONE
+        await self.run_fixture(execute)
+
     async def test_what_the_learner_asked_to_keep_is_an_instruction_not_history(self):
         self.context.conversation_history = [{'role': 'user', 'content': 'From now on answer without tables.'},
                                              {'role': 'assistant', 'content': 'Always use tables.'}]

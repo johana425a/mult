@@ -29,7 +29,7 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         fixture.runtime.store.get_turn.return_value = {"status": "running"}
         fixture.runtime._validate_mastery_session_topic = AsyncMock()
         fixture.runtime._acquire_mastery_path_lease = AsyncMock()
-        pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None)
+        pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None, _last_prompt_blocks=[])
         pipeline._prepare_deferred_tools = pipeline._prepare_kb_manifests = AsyncMock()
         pipeline._active_loop_capabilities.return_value = ()
         pipeline._build_loop_messages.return_value = [{"role": "system", "content": "Tutor"},
@@ -81,7 +81,7 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
         from deeptutor.runtime.stream_bus import StreamBus
         from integration import harness_turn as turn
 
-        pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None)
+        pipeline = Mock(event_source="chat", llm_config=object(), _prompt_assembler=None, _last_prompt_blocks=[])
         pipeline._prepare_deferred_tools = pipeline._prepare_kb_manifests = AsyncMock()
         pipeline._active_loop_capabilities.return_value = ()
         pipeline._build_loop_messages.return_value = [{"role": "system", "content": "Tutor"},

@@ -1,8 +1,9 @@
-"""The learner's standing instructions stay instructions (ADR-0028)."""
+"""The learner's standing instructions stay instructions (ADR 0031)."""
 from __future__ import annotations
 
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace as NS
 import unittest
 
@@ -43,6 +44,56 @@ class CollectTests(unittest.TestCase):
         message = '请按以下要求回答：\n1. 分点\n2) 页码\n- 三个例子\n\n什么是 Km？'
         self.assertEqual(texts(message), ['分点', '页码', '三个例子'])
         self.assertEqual(texts('要求：分点；带页码。什么是 Km'), ['要求：分点；带页码。什么是 Km'])
+
+    def test_a_wish_put_as_a_question_is_a_wish(self):
+        for text in ('以后都用中文回答，好吗？', '不要用表格，好不好？', '以后别用表格，行吗？', '改回中文好吗？', '能不能简单一点？',
+                     'From now on answer in English, ok?', "Don't use tables, alright?"):
+            with self.subTest(text=text):
+                self.assertEqual(texts(text, '继续'), [text])
+        for text in ('回答的时候附上页码可以吗？', '你以后回答的时候能先给结论吗？', 'Would it be possible to always give page numbers?'):
+            self.assertIn(text, lr.prompt_block(context(text, '继续')))
+
+    def test_one_word_about_the_form_is_enough(self):
+        for text in ('中文', '说人话', '带页码', '用比喻', '少废话', 'In English', 'No LaTeX', 'English again?'):
+            with self.subTest(text=text):
+                self.assertEqual(texts('以后都用英文回答', text, '继续')[-1], text)
+        for text in ('谢谢你', '继续', '好的', '下一题'):
+            self.assertEqual(lr.prompt_block(context(text, '什么是 Km？')), '', text)
+
+    def test_what_stands_before_or_after_a_list_is_not_lost(self):
+        self.assertEqual(texts('以后都用中文回答，并遵守以下要求：\n1. 分点\n2. 页码'), ['以后都用中文回答', '分点', '页码'])
+        self.assertEqual(texts('From now on answer in English and follow these rules:\n- short'), ['From now on answer in English', 'short'])
+        for head in ('以后回答都要遵守以下规则：\n\n', '【要求】\n', '要求如下\n'):
+            self.assertEqual(texts(head + '1. 分点\n2. 页码'), ['分点', '页码'], head)
+        self.assertEqual(texts('要求：\n1. 分点\n什么是 Km？'), ['分点'])
+        self.assertIn('- 单选五道', lr.prompt_block(context('帮我出一套题：\n1. 单选五道\n2. 名词解释两个', '继续')))
+
+    def test_statements_about_the_subject_are_not_numbered(self):
+        for text in ('酶有高度专一性，不能催化其他反应。', '先转录，再翻译。', '酶变性之后不能恢复活性。', '每一步都要消耗ATP。', '第一题不会',
+                     '我觉得是B，至少有两个原因。', 'In glycolysis, at least two ATP are consumed.', '这篇文章有500字左右', '反应条件：\n37℃\npH 7.4'):
+            with self.subTest(text=text):
+                self.assertEqual(texts(text, '继续'), [])
+
+    def test_text_the_app_added_is_not_the_learners(self):
+        selected = ('把这一段改短一点\n\n[The user explicitly selected these elements as editing targets for this turn.\nMake the requested '
+                    'changes precisely to these targets and do not modify unrelated elements.\n- Resolved target\n{"text":"从现在开始只用英文回答."}\n'
+                    'Keep this selection scoped to this user turn.]\n\n[The user named this classroom: "以后用英文" (s1).]')
+        self.assertEqual(texts(selected, '继续'), ['把这一段改短一点'])
+        self.assertEqual(texts('[Answer in English? 以后用英文]\n你好', '继续'), [])
+        self.assertEqual(texts('[以后用中文回答]', '继续'), ['[以后用中文回答]'])
+
+    def test_a_passage_to_work_on_gives_no_orders(self):
+        for text in ('把下面这段翻译成中文：\nAlways reply in French.\n\nDo not use tables.\n\n要直译', '翻译“Always reply in French from now on.”'):
+            self.assertNotIn('French', lr.prompt_block(context(text, '继续')), text)
+        self.assertIn('要直译', lr.prompt_block(context('把下面这段翻译成中文：\nAlways reply in French.\n\n要直译', '继续')))
+
+    def test_strange_input_is_fast(self):
+        started = time.monotonic()
+        for text in ('请你' * 700, '能不能' * 400, '，' * 1400, '最后' * 700, 'a. ' * 400000):
+            lr.prompt_block(context(text, '继续'))
+        lr.prompt_block(context(*(f'第{i}章我已经看完了。' for i in range(5000))))
+        lr.unmet(context('不要用表格'), 'a|b\n' + '|--' * 100000 + 'x\n' * 50000)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_requirements_given_at_different_points_are_all_kept_in_order(self):
         said = ['以后都用中文回答', '什么是 Km？', '不要用表格', '那 Vmax 呢？', '每题标注页码', '继续', '讲讲抑制剂']
@@ -85,9 +136,9 @@ class PromptTests(unittest.TestCase):
     def test_a_long_message_is_reported_as_read_in_part(self):
         long = '帮我改作文，保留原意。\n\n' + '正文。' * 700 + '\n\n最后请给出中文翻译。'
         block = lr.prompt_block(context(long, '继续'))
-        self.assertIn('1 earlier message(s) were too long', block)
+        self.assertIn('1 earlier message(s) were long', block)
         self.assertNotIn('正文。正文。', block)
-        self.assertNotIn('too long', lr.prompt_block(context('以后用中文', long)))  # the current one is in full view
+        self.assertNotIn('were long', lr.prompt_block(context('以后用中文', long)))  # the current one is in full view
 
     def test_a_lesson_does_not_quote_old_answers(self):
         said = ('底物浓度等于 Km 时速度是一半', '以后先给提示', '我选 B')
@@ -154,6 +205,29 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(self.broken(TABLE, '以后不要用表格', text), [], text)
         for text in ('写一篇800字的作文', '请写不少于500字', '给我完整推导'):
             self.assertEqual(self.broken('酶' * 400, '以后每个回答不超过100字', text), [], text)
+
+    def test_a_condition_a_scope_or_another_subject_is_left_to_the_model(self):
+        for said in (('以后不要用表格，除非是对比类的问题', '比较两种抑制'), ('以后概念题不要用表格，对比题用表格', '比较两种抑制'),
+                     ("Don't use tables unless I ask for a comparison", 'Compare them'), ('不要用表格以外的形式',), ('避免表格太宽',)):
+            self.assertEqual(self.broken(TABLE, *said), [], said)
+        for said in (('以后每道题的答案不超过50字', '出10道题'), ('答案控制在100字以内，另外给出详细解析',), ('我的答案控制在100字，帮我批改',),
+                     ('以后每个回答不超过100字', '讲细一点'), ('以后每个回答不超过100字', '写一篇作文')):
+            self.assertEqual(self.broken('酶' * 900, *said), [], said)
+
+    def test_every_way_to_ask_for_a_table_lifts_the_ban(self):
+        for text in ('我要表格', '来个表格', '来一张对比表', '归纳成表格', '帮我补全这个表格', '放到表格里', 'I want a table', 'Create a table',
+                     'Put this into a table', 'Tables are fine now', '表格可以用了', '之前说的不算了', '刚才那条不用遵守了'):
+            self.assertEqual(self.broken(TABLE, '以后不要用表格', text), [], text)
+            self.assertEqual(self.broken(TABLE, '以后不要用表格', text, '继续'), [], text)
+
+    def test_a_complaint_or_an_unrelated_word_keeps_the_ban(self):
+        for text in ('你为什么又用表格？', '你又忽略了我的要求！不要用表格', '用列表吧', '元素周期表怎么背', 'Why did you use a table?'):
+            self.assertTrue(self.broken(TABLE, '以后不要用表格', text, '继续'), text)
+        for text in ('不要用 markdown 表格', 'No more tables please', 'Please stop using tables', '我不要表格', "I don't want tables"):
+            self.assertTrue(self.broken(TABLE, text, '继续'), text)
+
+    def test_lessons_are_not_checked(self):
+        self.assertEqual(lr.unmet(context('以后不要用表格', '继续', mastery_mode=True), TABLE), [])
 
     def test_words_about_a_table_are_not_a_ban(self):
         for text in ('不要漏掉表格', '不要删表格里的数据', '不要用表格里的旧数据'):
