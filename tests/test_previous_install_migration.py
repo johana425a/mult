@@ -182,7 +182,9 @@ def build_new_install(base: Path) -> Path:
 class PreviousInstallMigrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="previous-install-")
-        base = Path(self.temp.name)
+        # The app saves resolved paths (storage_paths resolves its roots), so
+        # the fixture does too; Windows' TEMP may be an 8.3 short name.
+        base = Path(self.temp.name).resolve()
         self.old = build_old_install(base)
         self.base = base
         self.new = build_new_install(base)
@@ -459,6 +461,12 @@ class PreviousInstallMigrationTests(unittest.TestCase):
     def test_version_order(self):
         self.assertLess(pim.version_key("2026.10.19-r11.6-settings"), pim.version_key("2026.12.21-r11.7"))
         self.assertLess(pim.version_key("2026.12.21-r11.7"), pim.version_key("2026.12.21-r11.7.1"))
+
+    def test_any_spelling_of_the_old_folder_is_moved(self):
+        short = str(self.old / "data").replace(os.sep, "/")
+        paths = pim.PathMap((spelling, str(self.new / "data")) for spelling in pim.spellings(self.old / "data"))
+        self.assertIn(str(self.old / "data"), pim.spellings(self.old / "data"))
+        self.assertEqual(Path(paths.path(short + "/materials/a.pdf")), self.new / "data" / "materials" / "a.pdf")
 
     def test_path_map_is_exact(self):
         paths = pim.PathMap([("D:\\DeepSteam\\data", "D:\\DeepSteam-r11.7\\data")])
