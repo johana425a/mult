@@ -15,11 +15,9 @@ import logging
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import unquote, urlparse
 
 logger = logging.getLogger(__name__)
 
-_LOCAL_ATTACHMENT_PREFIX = "/files/attachments/"
 _EXT_BY_MIME = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -62,32 +60,9 @@ def _image_bytes(att: Any) -> bytes | None:
         except Exception:
             logger.warning("failed to decode inline image base64", exc_info=True)
             return None
-    return _local_store_bytes((getattr(att, "url", "") or "").strip())
+    from deeptutor.services.storage import read_attachment
 
-
-def _local_store_bytes(url: str) -> bytes | None:
-    """Resolve a ``/files/attachments/<sid>/<aid>/<name>`` URL to its bytes."""
-    if not url:
-        return None
-    path = urlparse(url).path or url
-    if not path.startswith(_LOCAL_ATTACHMENT_PREFIX):
-        return None
-    parts = path[len(_LOCAL_ATTACHMENT_PREFIX) :].split("/")
-    if len(parts) != 3:
-        return None
-    sid, aid, name = (unquote(p) for p in parts)
-    try:
-        from deeptutor.services.storage import get_attachment_store
-
-        store = get_attachment_store()
-        resolve = getattr(store, "resolve_path", None)
-        if resolve is None:
-            return None
-        target = resolve(session_id=sid, attachment_id=aid, filename=name)
-        return Path(target).read_bytes() if target else None
-    except Exception:
-        logger.warning("failed to resolve attachment %s", url, exc_info=True)
-        return None
+    return read_attachment((getattr(att, "url", "") or "").strip())
 
 
 def _image_ext(att: Any) -> str:

@@ -169,16 +169,12 @@ async def _build_multimodal_user_content(
     For ``url``-only records we resolve local AttachmentStore paths to
     base64 here (most providers can fetch external URLs themselves, but
     locally-hosted ``/files/attachments/...`` is only reachable from the
-    browser). Falls back to passing the URL through when resolution is
-    not possible.
+    browser). An external URL is passed through; a stored picture that is gone
+    is left out, because its address means nothing to a provider.
     """
-    from urllib.parse import unquote, urlparse
-
-    from deeptutor.services.storage import get_attachment_store
+    from deeptutor.services.storage import parse_attachment_url, read_attachment
 
     content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-    attachment_store = get_attachment_store()
-    resolve = getattr(attachment_store, "resolve_path", None)
 
     for record in image_records:
         b64 = record.get("base64") or ""
@@ -186,25 +182,13 @@ async def _build_multimodal_user_content(
         filename = record.get("filename") or "answer.png"
         mime_type = record.get("mime_type") or _guess_image_mime(filename)
 
-        if not b64 and url and resolve is not None:
-            try:
-                parsed = urlparse(url)
-                parts = (parsed.path or url).strip("/").split("/")
-                # Expected shape: api/attachments/{sid}/{aid}/{name}
-                if len(parts) >= 5 and parts[0] == "api" and parts[1] == "attachments":
-                    sid = unquote(parts[2])
-                    aid = unquote(parts[3])
-                    name = unquote("/".join(parts[4:]))
-                    target = resolve(session_id=sid, attachment_id=aid, filename=name)
-                    if target is not None and target.exists():
-                        b64 = _b64.b64encode(target.read_bytes()).decode("ascii")
-            except Exception as exc:
-                logger.debug("Could not resolve %s to bytes: %s", url, exc)
+        if not b64 and (data := read_attachment(url)) is not None:
+            b64 = _b64.b64encode(data).decode("ascii")
 
         if b64:
             data_url = f"data:{mime_type};base64,{b64}"
             content.append({"type": "image_url", "image_url": {"url": data_url}})
-        elif url:
+        elif parse_attachment_url(url) is None and url:
             content.append({"type": "image_url", "image_url": {"url": url}})
 
     return content

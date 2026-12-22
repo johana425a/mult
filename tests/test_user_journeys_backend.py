@@ -29,6 +29,7 @@ Run:  python -m pytest tests/test_user_journeys_backend.py -q
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 import importlib.abc
@@ -682,16 +683,98 @@ class SendingTests(JourneyCase):
         self.cap.script(say("这是一张图片。"))
         turn = await self.app.send("", attachments=payload["attachments"])
         await self.assertJourneyHealthy(turn["id"], status="completed", answer="这是一张图片。")
-        # The same image to a text-only model: calm guidance, Retry cannot help,
-        # and the learner's question stays in the conversation.
+        # The same image to a text-only model: calm guidance, and the question stays in
+        # the conversation with its picture, ready to be retried with another model.
         verify.side_effect = ValueError("当前模型未声明支持图片")
         turn = await self.app.send("看看这张图", attachments=payload["attachments"])
-        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=False)
+        _, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
         error = [e for e in events if e["type"] == "error"][-1]
         self.assertEqual(recovery.learner_message("image_unsupported", "zh"), error["content"])
-        users = [m["content"] for m in await self.app.store.get_messages("s") if m["role"] == "user"]
-        self.assertEqual("看看这张图", users[-1])
+        saved = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"][-1]
+        self.assertEqual("看看这张图", saved["content"])
+        self.assertEqual(["/api/attachments/s/a.png"], [a["url"] for a in saved["attachments"]])
+        verify.side_effect = None
+        self.cap.script(say("现在看到了。"))
+        turn = await self.app.regenerate()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="现在看到了。")
+        self.assertEqual(["/api/attachments/s/a.png"], [a.url for a in self.cap.contexts[-1].attachments])
         await self.assertNextSendWorks()
+
+
+class AttachedDocumentTests(JourneyCase):
+    """The files of a question stay with it, whatever happens to its answer."""
+
+    TEXT = "暗号是蓝鲸四十二。"
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from deeptutor.services.storage import LocalDiskAttachmentStore
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.files = LocalDiskAttachmentStore(root)
+        self.enterContext(patch("deeptutor.services.storage.get_attachment_store", return_value=self.files))
+        self.document = {"type": "file", "filename": "笔记 1.md", "mime_type": "text/markdown",
+                         "base64": base64.b64encode(self.TEXT.encode()).decode()}
+
+    async def questions(self):
+        return [m for m in await self.app.store.get_messages("s") if m["role"] == "user"]
+
+    def assertModelHasTheDocument(self):
+        context = self.cap.contexts[-1]
+        self.assertEqual({self.TEXT}, set(context.metadata["source_index"].values()))
+        self.assertNotIn("cannot be quoted", context.source_manifest)
+
+    async def assertAnswersFromTheDocument(self, turn):
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的，我们继续。")
+        self.assertModelHasTheDocument()
+
+    async def test_regenerated_and_edited_questions_read_the_document_again(self):
+        turn = await self.app.send("暗号是什么", attachments=[self.document])
+        await self.assertAnswersFromTheDocument(turn)
+        await self.assertAnswersFromTheDocument(await self.app.regenerate())
+        original, = await self.questions()
+        stored, = original["attachments"]
+        # The composer edits a question with its stored files: an address, no id.
+        sent = {key: stored[key] for key in ("type", "url", "filename", "mime_type")}
+        turn = await self.app.send("暗号有几个字", attachments=[sent], parent_message_id=None)
+        await self.assertAnswersFromTheDocument(turn)
+        edited = (await self.questions())[-1]
+        self.assertEqual(self.TEXT, edited["attachments"][0]["extracted_text"])
+        # Both versions show one stored file; it goes with the last of them.
+        result = await self.app.store.delete_turn_by_message("s", original["id"])
+        self.assertEqual([], result["attachment_ids"])
+        result = await self.app.store.delete_turn_by_message("s", edited["id"])
+        self.assertEqual([stored["id"]], result["attachment_ids"])
+
+    async def test_a_turn_that_ends_early_keeps_the_document(self):
+        for early_end in ("reading", "context"):
+            with self.subTest(early_end):
+                if early_end == "reading":
+                    broken = patch.object(self.files, "materialize_session", side_effect=RuntimeError("x"))
+                else:
+                    broken = patch.object(self.app.runtime, "_create_context_builder", return_value=NS(
+                        build=AsyncMock(side_effect=OSError("[Errno 28] No space left on device"))))
+                with broken:
+                    turn = await self.app.send("暗号是什么", attachments=[self.document])
+                    await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+                stored, = (await self.questions())[-1]["attachments"]
+                self.assertEqual((self.TEXT, ""), (stored["extracted_text"], stored["base64"]))
+                await self.assertAnswersFromTheDocument(await self.app.regenerate())
+        turn = await self.app.send("再说一遍")
+        await self.assertAnswersFromTheDocument(turn)
+
+    async def test_pictures_inside_a_document_are_attached_once(self):
+        picture = NS(name="image1.png", mime_type="image/png", data=b"png")
+        self.enterContext(patch(
+            "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
+        self.enterContext(patch("integration.model_image_verification.require_verified_image_config"))
+        turn = await self.app.send("图里是什么", attachments=[self.document])
+        await self.assertJourneyHealthy(turn["id"], status="completed")
+        first = [(a.id, a.url) for a in self.cap.contexts[-1].attachments]
+        self.assertEqual(2, len(first))
+        turn = await self.app.regenerate()
+        await self.assertJourneyHealthy(turn["id"], status="completed")
+        self.assertEqual(first, [(a.id, a.url) for a in self.cap.contexts[-1].attachments])
 
 
 class StopAndRegenerateTests(JourneyCase):
@@ -711,6 +794,28 @@ class StopAndRegenerateTests(JourneyCase):
         users = [m for m in await self.app.store.get_messages("s") if m["role"] == "user"]
         self.assertEqual(1, len(users))
         await self.assertNextSendWorks()
+
+    async def test_question_stopped_before_its_answer_says_so_and_can_be_asked_again(self):
+        from deeptutor.api.routers.sessions import _attach_orphaned_failed_turns
+
+        async def shown():
+            messages = await self.app.store.get_messages("s")
+            _attach_orphaned_failed_turns(messages, await self.app.store.list_orphaned_failed_turns("s"))
+            return [(m.get("metadata") or {}).get("orphaned_failed_turn") for m in messages if m["role"] == "user"]
+
+        # Stopped while the context is built: there is no answer row to say it.
+        self.enterContext(patch.object(self.app.runtime, "_create_context_builder", side_effect=(
+            NS(build=lambda **_: asyncio.Event().wait()), self.app.runtime._create_context_builder())))
+        turn = await self.app.send("讲讲细胞")
+        await asyncio.sleep(0.05)
+        self.assertTrue(await self.app.service.cancel_turn(turn["id"], command_id="stop-1"))
+        await self.assertJourneyHealthy(turn["id"], status="cancelled")
+        stopped, = await shown()
+        self.assertEqual((turn["id"], "cancelled", False),
+                         (stopped["turn_id"], stopped["status"], stopped["retryable"]))
+        turn = await self.app.regenerate()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="好的，我们继续。")
+        self.assertEqual([None], await shown())
 
     async def test_stop_twice_and_stop_after_finish_are_harmless(self):
         self.cap.script(hang("开始"))

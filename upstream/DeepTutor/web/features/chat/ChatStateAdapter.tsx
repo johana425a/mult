@@ -321,6 +321,8 @@ export interface MessageAttachment {
   /** Plain-text rendering of office docs, populated by the backend extractor.
    *  Used by the preview drawer to show "what the LLM saw" for binary docs. */
   extracted_text?: string;
+  /** The server took this picture out of an attached document or the open page. */
+  embedded?: boolean;
   /** Set on files the assistant produced this turn (exec
    *  artifacts) rather than files the user uploaded. Rendered as openable
    *  cards under the assistant message. */
@@ -1806,6 +1808,7 @@ export function hydrateMessageAttachments(
         mime_type: item.mime_type,
         id: item.id,
         extracted_text: item.extracted_text,
+        ...(item.embedded ? { embedded: true } : {}),
         generated: item.generated,
         size_bytes: item.size_bytes,
         origin: item.origin,
@@ -4307,14 +4310,16 @@ export function ChatStateAdapterProvider({
     pendingSendRef.current = {
       key, fingerprint: REGENERATE_FINGERPRINT, at: regenerateNow, frame: currentState,
     };
-    // A fresh regeneration answers with the conversation's current language
-    // and model selector (null included); a replay uses the saved request.
-    const overrides: Record<string, unknown> = replaySnapshot
-      ? { replay_snapshot: true }
-      : {
-          language: session.replyLanguageOverride ?? readStoredResponseLanguage(),
-          llm_selection: session.llmSelection ?? null,
-        };
+    // Both answer with the model the conversation has now (null included):
+    // after a failure the learner is asked to choose another one and retry. A
+    // replay takes everything else from the saved request, a fresh regeneration
+    // the current language.
+    const overrides: Record<string, unknown> = {
+      llm_selection: session.llmSelection ?? null,
+      ...(replaySnapshot
+        ? { replay_snapshot: true }
+        : { language: session.replyLanguageOverride ?? readStoredResponseLanguage() }),
+    };
     const question = typeof target.question.id === "number" ? target.question.id : null;
     if (target.answer) {
       // The server replaces exactly this answer (never a newer sibling).
@@ -4806,17 +4811,25 @@ export function ChatStateAdapterProvider({
       if (!original || generation !== runtimeGeneration.current) return;
       // The learner may have opened another conversation meanwhile.
       if (stateRef.current.selectedKey !== key) return;
-      const parentId = original.parentMessageId ?? null;
+      // Only the words are edited: the files and references of the question stay.
+      // The server takes the embedded pictures out of its documents again.
+      const asked = original.requestSnapshot;
       sendMessage(
         trimmed,
+        original.attachments?.filter((item) => !item.embedded),
+        (asked?.capability || "chat") === (session.activeCapability || "chat")
+          ? asked?.config
+          : undefined,
+        asked?.notebookReferences,
+        asked?.historyReferences,
+        {
+          parentMessageId: original.parentMessageId ?? null,
+          bookReferences: asked?.bookReferences,
+          readingReferences: asked?.readingReferences,
+        },
+        asked?.questionNotebookReferences,
         undefined,
-        undefined,
-        undefined,
-        undefined,
-        { parentMessageId: parentId },
-        undefined,
-        undefined,
-        undefined,
+        asked?.memoryReferences,
       );
     },
     [loadSession, sendMessage],

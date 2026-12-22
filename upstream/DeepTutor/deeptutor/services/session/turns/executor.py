@@ -4,11 +4,13 @@ from __future__ import annotations
 from deeptutor.product_brand import PRODUCT_NAME
 
 import asyncio
+import base64
 from collections.abc import Callable
 import contextlib
 from contextvars import Token
 import logging
 from typing import TYPE_CHECKING, Any
+import uuid
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.session.artifact_attachments import (
@@ -118,7 +120,7 @@ def _learner_safe_terminal(event: StreamEvent, language: str, *, partial: bool) 
 
 
 class _ImageInputUnsupported(ValueError):
-    """The selected model cannot take this turn's images (Retry cannot help)."""
+    """The selected model cannot take this turn's images."""
 
 
 def _learner_failure(exc: BaseException, language: str, *, partial: bool) -> tuple[str, str]:
@@ -180,6 +182,100 @@ def _terminal_retry_flags(
         # a regenerate is safe, say it is not.
         logger.debug("Cannot derive retry flags", exc_info=True)
         return {"auto_retry": False, "side_effects": True}
+
+
+def _sent_attachments(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the learner attached, as records of this turn.
+
+    A regenerated or edited question names files that are already stored: by URL,
+    without their bytes and sometimes without their id. The stored id keeps such a
+    file the same file.
+    """
+    from deeptutor.services.storage import parse_attachment_url
+
+    records = []
+    for item in payload.get("attachments", []) or []:
+        stored = parse_attachment_url(item.get("url") or "")
+        records.append(
+            {
+                "type": item.get("type") or "file",
+                "url": item.get("url") or "",
+                "base64": item.get("base64") or "",
+                "filename": item.get("filename") or "",
+                "mime_type": item.get("mime_type") or "",
+                "id": item.get("id") or (stored[1] if stored else uuid.uuid4().hex[:12]),
+            }
+        )
+    return records
+
+
+async def _host_attachments(store, session_id: str, records: list[dict[str, Any]]) -> None:
+    """Give every record that has bytes but no address a URL in the attachment store.
+
+    A file that cannot be stored does not end the turn: it is still read from memory.
+    """
+    for record in records:
+        if record.get("url") or not record.get("base64"):
+            continue
+        try:
+            data = base64.b64decode(record["base64"], validate=False)
+        except Exception as exc:
+            logger.warning("skipping attachment %r: invalid base64 (%s)", record.get("filename"), exc)
+            continue
+        try:
+            record["url"] = await store.put(
+                session_id=session_id,
+                attachment_id=record.get("id") or uuid.uuid4().hex[:12],
+                filename=record.get("filename", "")
+                or ("image" if record.get("type") == "image" else "file"),
+                data=data,
+                mime_type=record.get("mime_type", "") or "",
+            )
+        except Exception as exc:
+            logger.warning("attachment store rejected %r: %s", record.get("filename"), exc)
+
+
+async def _read_attachments(
+    store, session_id: str, sent: list[dict[str, Any]]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Store what the learner attached and read its documents.
+
+    A document that is already stored is read from there again, so a regenerated or
+    edited question reaches the model with the same files as the first time. The
+    pictures that an earlier reading took out of it are taken out again.
+    """
+    from deeptutor.services.storage import read_attachment
+    from deeptutor.utils.document_extractor import (
+        embedded_image_source,
+        extract_documents_from_records,
+        is_document_extension,
+    )
+
+    await _host_attachments(store, session_id, sent)
+    records, read_again = [], set()
+    for record in sent:
+        if record["base64"] or not is_document_extension(record["filename"]):
+            records.append(record)
+            continue
+        data = await asyncio.to_thread(read_attachment, record["url"])
+        if data is None:
+            records.append(record)
+            continue
+        read_again.add(record["id"])
+        records.append({**record, "base64": base64.b64encode(data).decode("ascii")})
+    records = [
+        record
+        for record in records
+        if embedded_image_source(record["id"]) not in read_again
+    ]
+    texts, records = extract_documents_from_records(records)
+    await _host_attachments(store, session_id, records)
+    return texts, records
+
+
+def _saved_attachments(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The copy for the message row. The bytes are in the attachment store."""
+    return [{**record, "base64": ""} for record in records]
 
 
 async def _insert_turn_message(store, persisted_ids, **row):
@@ -378,6 +474,7 @@ class TurnExecutor:
         turn_id = execution.turn_id
         attachments = []
         attachment_records = []
+        sent_attachments = _sent_attachments(payload)
         assistant_events: list[dict[str, Any]] = []
         assistant_content = ""
         persisted_ids: dict[str, int | str] = {}
@@ -404,8 +501,9 @@ class TurnExecutor:
             """Keep the learner's question when the turn ends before saving it.
 
             Every terminal message says "your question is saved"; a failure or
-            Stop during context assembly happens before the normal insert, so
-            save the question here (without its derived context) instead.
+            Stop while files are read or the context is assembled happens
+            before the normal insert, so save the question here, with what the
+            learner attached but without its derived context.
             """
             if (
                 not bool(payload.get("persist_user_message", True))
@@ -414,6 +512,16 @@ class TurnExecutor:
             ):
                 return
             content = str(payload.get("content", "") or "")
+            records = attachment_records
+            if sent_attachments and not records:
+                from deeptutor.services.storage import get_attachment_store
+
+                # The turn ended before it had read the files. They are read
+                # now, or later questions would be told that they have no text.
+                _, records = await _read_attachments(
+                    get_attachment_store(), session_id, sent_attachments
+                )
+            saved_attachments = _saved_attachments(records)
             metadata: dict[str, Any] = {}
             try:
                 metadata.update(
@@ -422,7 +530,7 @@ class TurnExecutor:
                         content=content,
                         capability=capability_name,
                         config=dict(payload.get("config", {}) or {}),
-                        attachments=[],
+                        attachments=saved_attachments,
                         notebook_references=payload.get("notebook_references", []) or [],
                         history_references=payload.get("history_references", []) or [],
                         partner_group_references=_partner_group_references(
@@ -450,6 +558,7 @@ class TurnExecutor:
                 role="user",
                 content=content,
                 capability=capability_name,
+                attachments=saved_attachments,
                 metadata=metadata,
                 **parent_kwargs,
             )
@@ -652,27 +761,8 @@ class TurnExecutor:
             question_bank_context = ""
             book_context = book_context_result.text
 
-            import base64 as _b64
-            import uuid as _uuid
-
             from deeptutor.services.storage import get_attachment_store
 
-            for item in payload.get("attachments", []):
-                record = {
-                    "type": item.get("type", "file"),
-                    "url": item.get("url", ""),
-                    "base64": item.get("base64", ""),
-                    "filename": item.get("filename", ""),
-                    "mime_type": item.get("mime_type", ""),
-                    "id": item.get("id", "") or _uuid.uuid4().hex[:12],
-                }
-                attachment_records.append(record)
-
-            # Persist original bytes to the attachment store before extraction
-            # so the frontend preview drawer can fetch the file later. The
-            # extractor will clear base64 on documents to keep DB rows lean,
-            # but the URL we record here outlives that pruning. Upload errors
-            # are non-fatal — extraction still runs from the in-memory base64.
             attachment_store = get_attachment_store()
             materialize_session = getattr(attachment_store, "materialize_session", None)
             if callable(materialize_session):
@@ -680,43 +770,15 @@ class TurnExecutor:
                     await materialize_session(session_id)
                 except OSError as exc:
                     logger.warning("could not move previous attachments into workspace: %s", exc)
-            for record in attachment_records:
-                if record.get("url"):
-                    continue  # already hosted (e.g. legacy URL)
-                b64 = record.get("base64") or ""
-                if not b64:
-                    continue
-                try:
-                    raw_bytes = _b64.b64decode(b64, validate=False)
-                except Exception as exc:
-                    logger.warning(
-                        "skipping attachment upload for %r: invalid base64 (%s)",
-                        record.get("filename"),
-                        exc,
-                    )
-                    continue
-                try:
-                    record["url"] = await attachment_store.put(
-                        session_id=session_id,
-                        attachment_id=record["id"],
-                        filename=record.get("filename", "") or "file",
-                        data=raw_bytes,
-                        mime_type=record.get("mime_type", "") or "",
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "attachment store rejected %r: %s",
-                        record.get("filename"),
-                        exc,
-                    )
 
-            from deeptutor.utils.document_extractor import extract_documents_from_records
-
-            # Keep the built-in extractor as a graceful fallback, then replace
-            # every PDF's result with the configured parser output. Running the
-            # configured parser regardless of a native text layer is what lets
+            # The files are stored first, so that the preview drawer can fetch
+            # them later. Keep the built-in extractor as a graceful fallback, then
+            # replace every PDF's result with the configured parser output. Running
+            # the configured parser regardless of a native text layer is what lets
             # OCR/layout engines see scanned pages and figures.
-            document_texts, attachment_records = extract_documents_from_records(attachment_records)
+            document_texts, attachment_records = await _read_attachments(
+                attachment_store, session_id, sent_attachments
+            )
             pdf_records = [
                 record
                 for record in attachment_records
@@ -777,43 +839,20 @@ class TurnExecutor:
             # "immersive_reading", and the mode resolver falls back to the
             # capability name for direct callers, so both shapes land here.
             if workspace_mode == "immersive_reading":
+                # A regenerated question brings the pictures of its page along.
+                attached_ids = {record["id"] for record in attachment_records}
                 attachment_records.extend(
-                    _reading_viewport_image_attachments(
+                    record
+                    for record in _reading_viewport_image_attachments(
                         _reading_material_id(payload.get("reading_material_id")),
                         _reading_viewport(payload.get("reading_viewport")),
                     )
+                    if record["id"] not in attached_ids
                 )
 
-            # Embedded images harvested out of office documents during
-            # extraction arrive with base64 and no URL — host them too so
-            # message previews survive the base64 pruning below and the
-            # reader pane can display them.
-            for record in attachment_records:
-                if record.get("url") or not record.get("base64"):
-                    continue
-                try:
-                    raw_bytes = _b64.b64decode(record["base64"], validate=False)
-                except Exception as exc:
-                    logger.warning(
-                        "skipping embedded-image upload for %r: invalid base64 (%s)",
-                        record.get("filename"),
-                        exc,
-                    )
-                    continue
-                try:
-                    record["url"] = await attachment_store.put(
-                        session_id=session_id,
-                        attachment_id=record.get("id") or _uuid.uuid4().hex[:12],
-                        filename=record.get("filename", "") or "image",
-                        data=raw_bytes,
-                        mime_type=record.get("mime_type", "") or "",
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "attachment store rejected embedded image %r: %s",
-                        record.get("filename"),
-                        exc,
-                    )
+            # Pictures of the open page arrive with base64 and no URL — host
+            # them too so message previews survive the base64 pruning below.
+            await _host_attachments(attachment_store, session_id, attachment_records)
 
             attachments = [
                 Attachment(
@@ -831,13 +870,7 @@ class TurnExecutor:
             # original bytes live in the attachment store. Image attachments
             # used to keep base64 here (which bloated message rows); the URL
             # is now the stable source for previews.
-            persisted_attachment_records = [
-                {
-                    **{k: v for k, v in r.items() if k != "base64"},
-                    "base64": "",
-                }
-                for r in attachment_records
-            ]
+            persisted_attachment_records = _saved_attachments(attachment_records)
 
             # Images attached in earlier turns of this conversation stay
             # readable (#1438): re-attach them (URL-only; the multimodal layer

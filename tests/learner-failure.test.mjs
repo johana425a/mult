@@ -75,7 +75,7 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'AUTH', retryable: true }, 'setup_needed', false],
     [{ cause: 'model_selection_required', reason: 'start_turn_rejected', retryable: true }, 'model_needed', false],
     [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
-    [{ code: 'image_input_unsupported', retryable: false }, 'image_unsupported', false],
+    [{ code: 'image_input_unsupported', retryable: true }, 'image_unsupported', false],
     [{ code: 'model_vision_unsupported' }, 'image_unsupported', false],
   ];
   for (const [input, kind, autoRetry] of cases) {

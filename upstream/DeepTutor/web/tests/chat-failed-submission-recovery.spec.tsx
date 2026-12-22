@@ -68,6 +68,10 @@ vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
   },
 }));
 
+vi.mock("@/lib/resolved-model", async (original) => ({
+  ...await original<typeof import("@/lib/resolved-model")>(), saveSessionModel: async () => {},
+}));
+
 vi.mock("@/lib/session-api", () => ({
   getSession: async (sessionId: string) => {
     if (!fixture.session) throw new Error("no fixture session configured");
@@ -141,7 +145,7 @@ function seedUnsentSubmission(content = "Hello offline") {
 function Harness() {
   const { state, sendMessage, resendLastMessage, discardUnsentMessage, loadSession, cancelStreamingTurn,
     configureSession, setPersonaSelection, setLLMSelection,
-    setReplyLanguageOverride, newSession } =
+    setReplyLanguageOverride, newSession, editMessage } =
     useChatStateAdapter();
   return (
     <>
@@ -154,6 +158,7 @@ function Harness() {
       <button onClick={() => void resendLastMessage()}>Resend</button>
       <button onClick={() => discardUnsentMessage()}>Discard</button>
       <button onClick={() => setLLMSelection({ model_id: "chosen", profile_id: "p" })}>Choose model</button>
+      <button onClick={() => void editMessage(1, "What is Km?")}>Edit</button>
       <button onClick={cancelStreamingTurn}>Stop</button>
       <button onClick={() => {
         configureSession({
@@ -259,7 +264,34 @@ it("tracks attachment-only submissions with a stable identity for resend", async
   expect(snapshot.attachments[0].filename).toBe("figure.png");
 });
 
-it("restores a persisted worker loss and retries the same mastery answer snapshot", async () => {
+it("keeps the files and references of a question whose words are edited", async () => {
+  const session = completedServerSession();
+  const url = "/files/attachments/s1/a1/notes.docx";
+  const references = {
+    notebookReferences: [{ notebook_id: "n", record_ids: ["r"] }], historyReferences: ["h"],
+  };
+  Object.assign(session.messages[0], {
+    attachments: [
+      { type: "file", filename: "notes.docx", url, mime_type: "application/docx", id: "a1", base64: "" },
+      { type: "image", filename: "notes-image-1.png", url: "/files/attachments/s1/a1-e01/i.png", id: "a1-e01", embedded: true },
+    ],
+    metadata: { request_snapshot: { content: "hi", capability: "chat", ...references } },
+  });
+  fixture.session = session;
+  fixture.connected = true;
+  render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+  await act(async () => { fireEvent.click(screen.getByText("Load")); });
+  await act(async () => { fireEvent.click(screen.getByText("Edit")); });
+  const sent = fixture.sent.find((message) => message.type === "start_turn");
+  expect(sent).toMatchObject({
+    content: "What is Km?", parent_message_id: null, notebook_references: references.notebookReferences,
+    history_references: references.historyReferences,
+  });
+  expect(sent?.attachments).toHaveLength(1);
+  expect((sent?.attachments as unknown[])[0]).toMatchObject({ filename: "notes.docx", url });
+});
+
+it("restores a persisted worker loss and retries the same answer with the model chosen now", async () => {
   fixture.session = {
     ...completedServerSession(),
     status: "failed",
@@ -293,10 +325,14 @@ it("restores a persisted worker loss and retries the same mastery answer snapsho
   expect(readMessages()).toEqual([{ role: "user", content: "B", failed: false }]);
 
   await act(async () => {
+    fireEvent.click(screen.getByText("Choose model"));
+  });
+  await act(async () => {
     fireEvent.click(screen.getByText("Resend"));
   });
   expect(fixture.sent.at(-1)).toMatchObject({
-    type: "regenerate", session_id: "s1", overrides: { replay_snapshot: true },
+    type: "regenerate", session_id: "s1",
+    overrides: { replay_snapshot: true, llm_selection: { model_id: "chosen", profile_id: "p" } },
   });
 });
 

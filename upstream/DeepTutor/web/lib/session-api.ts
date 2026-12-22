@@ -20,6 +20,7 @@ export interface SessionMessage {
     mime_type?: string;
     id?: string;
     extracted_text?: string;
+    embedded?: boolean;
     generated?: boolean;
     size_bytes?: number;
     origin?: "workspace";
@@ -41,9 +42,11 @@ export interface SessionMessage {
   parent_message_id?: number | null;
 }
 
-/** A persisted failed turn with a saved user row but no assistant reply. */
+/** A persisted failed or stopped turn with a saved user row but no assistant reply. */
 export interface OrphanedFailedTurn {
   turn_id: string;
+  /** "cancelled" when the learner stopped it; absent from older servers. */
+  status?: string;
   error: string;
   failure_code: string;
   /** Explicit learner-facing cause (newer servers); see lib/learner-failure.ts. */

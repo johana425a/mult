@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { ChatMessageList } from "@/features/chat/messages";
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
@@ -40,4 +40,32 @@ it("says that the model cannot see the picture, without an offer to go on", () =
 it("still says when the model of an answer is unknown", () => {
   failedTurn("worker_lost", "写到一半的回答");
   expect(screen.getByText("未记录模型")).toBeInTheDocument();
+});
+
+it("offers to ask a question again that was stopped before its answer, also after a reload", () => {
+  const events = [{ type: "error", content: "", metadata: { turn_terminal: true, status: "cancelled" }, turn_id: "t", seq: 1 }];
+  const answered = [
+    { id: 1, role: "user", content: "第一问" }, { id: 2, role: "assistant", content: "答", parentMessageId: 1 },
+  ];
+  const stopped = { turn_id: "t", status: "cancelled", error: "Turn cancelled", failure_code: "", retryable: false, finished_at: 1 };
+  for (const tail of [
+    [{ id: 3, role: "user", content: "第二问", parentMessageId: 2 }, { id: 4, role: "assistant", content: "", parentMessageId: 3, events }],
+    [{ id: 3, role: "user", content: "第二问", parentMessageId: 2, orphanedFailedTurn: stopped }],
+  ]) {
+    const regenerate = vi.fn();
+    const view = render(
+      <ChatMessageList
+        messages={[...answered, ...tail] as unknown as MessageItem[]}
+        isStreaming={false}
+        sessionId="session"
+        onCopyAssistantMessage={async () => undefined}
+        onRegenerateMessage={regenerate}
+      />,
+    );
+    const line = screen.getByText("已停止。").closest("[role=status]") as HTMLElement;
+    expect(document.querySelector("[data-turn-failure]")).toBeNull();
+    fireEvent.click(within(line).getByText("重新生成"));
+    expect(regenerate).toHaveBeenCalledOnce();
+    view.unmount();
+  }
 });
