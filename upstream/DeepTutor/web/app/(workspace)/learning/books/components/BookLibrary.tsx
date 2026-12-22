@@ -68,6 +68,13 @@ const STATUS_STYLES: Record<BookStatus, { label: string; className: string; dot:
   },
 }
 
+/** Chapters are written as they are opened: nothing is at work in between. */
+const ON_DEMAND = {
+  label: 'Written as you read',
+  className: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300',
+  dot: 'bg-sky-500',
+}
+
 export interface BookLibraryProps {
   books: Book[]
   loading: boolean
@@ -203,7 +210,9 @@ export default function BookLibrary({
         ) : (
           <div className={pageGridClass(3)}>
             {filtered.map(book => {
-              const status = STATUS_STYLES[book.status] || STATUS_STYLES.draft
+              const status = book.generation?.on_demand
+                ? ON_DEMAND
+                : STATUS_STYLES[book.status] || STATUS_STYLES.draft
 
               return (
                 <PermanentDeleteMenu key={libraryItemKey(book, book.id)} title={book.title || t('Untitled book')} onOpen={() => onSelectBook(book.id, book.content_workspace_id ?? '')} onDelete={book.can_delete !== false ? () => onDeleteBook(book.id, book.content_workspace_id ?? '') : undefined} description={t('This permanently deletes this book, its generated chapters and exclusive files. Running generation will stop first. Original sources are kept. This cannot be undone.')}>

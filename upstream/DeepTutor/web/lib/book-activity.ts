@@ -45,6 +45,8 @@ export type BookPhase =
   | "paused"
   /** Says compiling, nothing is compiling it. */
   | "interrupted"
+  /** Resting: the next chapter is written when the learner opens it. */
+  | "on_demand"
   | "done";
 
 /** One line of the panel. */
@@ -120,6 +122,7 @@ const PHASE_ORB: Record<BookPhase, OrbState> = {
   compilation: "composing",
   paused: "breathing",
   interrupted: "breathing",
+  on_demand: "breathing",
   done: "breathing",
 };
 
@@ -401,9 +404,10 @@ export function buildBookActivity({
   // question a stored status cannot answer.
   const backendWorking = generation?.working;
   const interrupted = Boolean(generation?.interrupted);
+  const onDemand = Boolean(generation?.on_demand);
   const streamLive = Boolean(liveChapter || runningPrep);
   const live =
-    status === "paused" || interrupted
+    status === "paused" || interrupted || onDemand
       ? false
       : backendWorking === undefined
         ? streamLive || status === "compiling"
@@ -412,6 +416,7 @@ export function buildBookActivity({
   let phase: BookPhase;
   if (status === "paused") phase = "paused";
   else if (interrupted) phase = "interrupted";
+  else if (onDemand) phase = "on_demand";
   else if (liveChapter || status === "compiling") phase = "compilation";
   else if (runningPrep) phase = runningPrep.id as StageId;
   else if (status === "ready") phase = "done";
@@ -422,6 +427,8 @@ export function buildBookActivity({
     label = t("Generation paused");
   } else if (phase === "interrupted") {
     label = t("Generation stopped unexpectedly");
+  } else if (phase === "on_demand") {
+    label = t("Each chapter is written when you open it");
   } else if (phase === "done" || (!live && written >= chaptersTotal && chaptersTotal > 0)) {
     label = t("{{count}} chapters written", { count: written });
   } else if (liveChapter) {

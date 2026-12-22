@@ -187,7 +187,7 @@ def parse_rows(data: bytes, filename: str) -> tuple[list[tuple[str, int, dict]],
     return found, skipped
 
 
-def _listed_options(text: str) -> tuple[str, dict[str, str]]:
+def listed_options(text: str) -> tuple[str, dict[str, str]]:
     """What stands before the first option, and the options, of one piece of text."""
     before, *parts = _OPTION_MARK.split(text)
     options = {
@@ -210,7 +210,7 @@ def _options_cell(value: object) -> object:
         except ValueError:
             pass
     lines = [line.strip() for line in re.split(r"[\n|]", text) if line.strip()]
-    options = _listed_options(text)[1] or (lines if len(lines) > 1 else {})
+    options = listed_options(text)[1] or (lines if len(lines) > 1 else {})
     if not options:
         raise ValueError("The options could not be read. Give each one its own column: A, B, C")
     return options
@@ -250,7 +250,7 @@ def normalize_question(raw: dict) -> dict:
     stated = re.sub("题$", "", _name(_cell(fields["question_type"])))
     kind = TYPES.get(stated, "")
     if not options and (kind in {"single_choice", "multi_choice"} or stated == "选择"):
-        question, options = _listed_options(question)
+        question, options = listed_options(question)
     if kind == "true_false":
         truth, said = _truth(options, answer), _truth(options, user_answer)
         if truth is None:

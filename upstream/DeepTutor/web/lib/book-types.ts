@@ -182,6 +182,8 @@ export interface GenerationOverview {
    * reader or the failure breaker asked for.
    */
   interrupted?: boolean;
+  /** Nothing is being written because each chapter waits until it is opened. */
+  on_demand?: boolean;
   /**
    * Epoch seconds the current compile run began, stamped by the engine so
    * every viewer's clock agrees and survives a reload. 0 when none started.
@@ -189,7 +191,10 @@ export interface GenerationOverview {
   started_at?: number;
 }
 
-export type GenerationTiming = Pick<GenerationOverview, "working" | "interrupted" | "started_at">;
+export type GenerationTiming = Pick<
+  GenerationOverview,
+  "working" | "interrupted" | "on_demand" | "started_at"
+>;
 
 export interface GenerationSummary extends GenerationOverview {
   book_id: string;

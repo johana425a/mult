@@ -279,6 +279,36 @@ class MorePractice(ABook):
         self.assertEqual(len(self.page().blocks), count + 3)
 
 
+class ABookWrittenAsItIsRead(ABook):
+    """Chapters that wait to be opened are no failure of the book."""
+
+    def confirmed(self, on_demand: bool) -> Book:
+        book = self.storage.load_book('b1')
+        book.status = BookStatus.COMPILING
+        book.metadata = {'lazy_compile': on_demand}
+        self.storage.save_book(book)
+        return book
+
+    async def test_it_rests_between_two_chapters(self):
+        overview = self.engine.generation_overview(self.confirmed(on_demand=True))
+        self.assertTrue(overview['on_demand'])
+        self.assertFalse(overview['interrupted'])
+        self.assertFalse(overview['working'])
+
+    async def test_a_whole_book_without_a_worker_was_cut_off(self):
+        overview = self.engine.generation_overview(self.confirmed(on_demand=False))
+        self.assertTrue(overview['interrupted'])
+        self.assertFalse(overview['on_demand'])
+
+    async def test_an_open_chapter_hears_it_too(self):
+        self.confirmed(on_demand=True)
+        with mock.patch.object(
+                book_router, '_resolve_book_or_404', return_value=SimpleNamespace(engine=self.engine)):
+            answer = await book_router.get_page('b1', 'p1')
+        self.assertTrue(answer['generation']['on_demand'])
+        self.assertFalse(answer['generation']['interrupted'])
+
+
 class WhatModelsWrite(unittest.TestCase):
     def test_an_outline_in_any_usable_form(self):
         read = spine_synthesizer.read_outline

@@ -160,6 +160,16 @@ async def test_options_may_come_as_a_list(options):
     assert pair.options == {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'} and len(model.requests) == 1
 
 
+@pytest.mark.parametrize('written, shown', [
+    ('酶的本质是？\n\nA. 蛋白质\nB. 糖\nC. 脂\nD. 盐', '酶的本质是？'),
+    ('酶的本质是？ A、蛋白质； B、糖； C、脂； D、盐。', '酶的本质是？'),
+    # Other statements belong to the question: the choices speak about them.
+    ('下列说法：A. 酶都是蛋白质 B. 酶能重复使用。正确的是？', '下列说法：A. 酶都是蛋白质 B. 酶能重复使用。正确的是？')])
+async def test_choices_written_below_the_question_too_are_shown_once(written, shown):
+    pair, _ = await generate('``FINISH``\n' + json.dumps(question(question=written), ensure_ascii=False))
+    assert pair.question == shown and pair.options == {'A': '蛋白质', 'B': '糖', 'C': '脂', 'D': '盐'}
+
+
 @pytest.mark.parametrize('blank', ['____', '__', '\\_\\_\\_', '（　　）', '(    )', '$\\underline{\\hspace{2cm}}$'])
 async def test_a_blank_is_recognised_however_it_is_drawn(blank):
     body = question(question_type='fill_in_blank', question=f'酶的本质是{blank}。', options=None, correct_answer='蛋白质')

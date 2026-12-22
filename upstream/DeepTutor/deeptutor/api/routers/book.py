@@ -876,7 +876,7 @@ async def get_page(book_id: str, page_id: str) -> dict[str, Any]:
     return {
         "page": page.model_dump(mode="json"),
         "generation": (
-            {key: overview[key] for key in ("working", "interrupted", "started_at")}
+            {key: overview[key] for key in ("working", "interrupted", "on_demand", "started_at")}
             if overview is not None
             else None
         ),

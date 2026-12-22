@@ -563,7 +563,7 @@ export default function SpineEditor({
               />
               <ScopeOption
                 active={!autoCompile}
-                label={t("First chapter only")}
+                label={t("Each chapter when I open it")}
                 onClick={() => setAutoCompile(false)}
               />
             </div>

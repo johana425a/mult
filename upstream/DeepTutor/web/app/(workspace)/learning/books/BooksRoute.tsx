@@ -1086,6 +1086,7 @@ function BookPageInner() {
           onSelectPage={handleSelectPage}
           onRebuild={detail && canEditBook ? () => void handleRebuildBook() : undefined}
           rebuilding={rebuildingBook}
+          onDemand={Boolean(detail?.generation?.on_demand)}
           onDelete={detail && detail.book.can_delete !== false ? () => handleDeleteBook(detail.book.id, detail.book.content_workspace_id ?? activeWorkspaceId()) : undefined}
           visitedPageIds={detail?.progress.visited_page_ids}
           bookmarkedPageIds={detail?.progress.bookmarked_page_ids}
