@@ -46,6 +46,8 @@ from deeptutor.learning.requests import (
     asks_for_question,
     asks_to_start_studying,
     just_goes_on,
+    just_passes,
+    just_skips,
 )
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
 from deeptutor.tools.mastery_nav import MASTERY_NAV_TOOL_NAMES
@@ -92,6 +94,7 @@ _QUESTION_PROMISE_RE = re.compile(
     # 判别规则用起来" never says 题 at all, which is exactly how two real
     # turns slipped past this guard and left the learner staring at a colon.
     r"再(?:试|来|做)一(?:道|个)|来实战|练一?练|上手试|"
+    r"请(?:你|先|直接)*(?:作答|答题|复述)|请(?:选出|回答)[^。！？\n]{0,12}[。！!]?\s*$|"
     r"\bhere(?:\u2019s| is|'s) (?:a|the|this) question\b|"
     r"\btry (?:this|the following|a|another) (?:question|one)\b|"
     r"\blet(?:\u2019s|'s) (?:see|test|check) (?:if|whether|how|what) you\b",
@@ -221,10 +224,12 @@ _SETTLED_WITH = {
     "practice_request": "mastery_quiz",
     "unposed_question": "mastery_quiz",
     "prose_quiz": "mastery_quiz",
-    "quiz_sent_back": "mastery_quiz",
+    "quiz_owed": "mastery_quiz",
     "explain_request": "mastery_explain",
     "explain_step": "mastery_explain",
-    "explain_sent_back": "mastery_explain",
+    "explain_owed": "mastery_explain",
+    "reteach_owed": "mastery_reteach",
+    "micro_drill_owed": "mastery_micro_drill",
 }
 
 
@@ -343,6 +348,16 @@ def _explains_next(context: UnifiedContext) -> bool:
         "restate",
         "assess",
     }
+
+
+def _waiting_for_a_card(context: UnifiedContext) -> str:
+    """What the tutor is told when the learner was left with nothing to do."""
+    sent_back = context.extension("mastery").get("card_sent_back")
+    return (
+        ("The card you called was sent back, so none is shown. " if sent_back else "")
+        + "The learner is waiting for the next step, and it is a card. "
+        + next_action(context.metadata.get("mastery_policy"))
+    )
 
 
 _WRONG_ANSWERS_SHOWN = 30
@@ -713,15 +728,29 @@ class MasteryLoopCapability:
             # that was missing.
             state["unmet_requirement"] = "explain_step"
             return None
-        if (goes_on or (wants_question and not carded)) and any(
-            _next_card(context) == action and _offers(context, f"mastery_{action}")
-            for action in ("reteach", "micro_drill")
-        ):
-            state["unmet_requirement"] = "next_step"
-            return (
-                "The learner is waiting for the next step, and it is a card. "
-                + next_action(context.metadata.get("mastery_policy"))
+        teach_me = asks_for_explanation(message) or asks_for_lessons_first(message)
+        moves_on = teach_me or just_skips(message) or just_passes(message)
+        owed = _next_card(context)
+        if (
+            owed in {"reteach", "micro_drill"}
+            and _offers(context, f"mastery_{owed}")
+            and not carded
+            and (
+                goes_on
+                or wants_question
+                or moves_on
+                or _turn_has_graded(context)
+                or _announces_an_unposed_question(final_text)
             )
+            # "I don't know" under a drill may be answered in words: the drill stays open.
+            and not (owed == "micro_drill" and moves_on and lesson_in(final_text))
+        ):
+            # Only this card leads on from a mistake: every other one is refused
+            # until it was shown, so a correction in prose led nowhere.
+            state["unmet_requirement"] = f"{owed}_owed"
+            if owed == "reteach" and lesson_in(final_text):
+                return None
+            return _waiting_for_a_card(context)
         if (
             state.get("explain_posted_turn")
             and state.get("explain_posted_turn") != turn_id
@@ -736,12 +765,13 @@ class MasteryLoopCapability:
         if (
             asks_for_micro_drill(message)
             and _offers(context, "mastery_micro_drill")
+            and not carded
             and (
                 state.get("micro_drill_called_turn") != turn_id
                 or state.get("card_sent_back") == "mastery_micro_drill"
             )
         ):
-            state["unmet_requirement"] = "micro_request"
+            state["unmet_requirement"] = "micro_drill_owed"
             return (
                 "This is a queued micro-drill request. Call mastery_micro_drill; "
                 "mastery_practice is not a substitute."
@@ -825,33 +855,35 @@ class MasteryLoopCapability:
                 "Pose it with mastery_quiz; that call ends the turn. Keep your "
                 "teaching in 'teaching_text' or in the text before the call."
             )
-        teach_me = asks_for_explanation(message) or asks_for_lessons_first(message)
+        expects_a_card = (
+            moves_on
+            or wants_question
+            or goes_on
+            or asks_to_start_studying(message)
+            or _turn_has_graded(context)
+        )
         if (
-            state.get("card_sent_back")
-            and not carded
+            not carded
             and not keeps_open_question
-            # A question of their own is answered in words; those words stay.
-            and (
-                teach_me
-                or wants_question
-                or goes_on
-                or asks_to_start_studying(message)
-                or _turn_has_graded(context)
-            )
             and (_poses_next(context) or _explains_next(context))
+            # A question of their own is answered in words, and those words stay.
+            and (
+                (state.get("card_sent_back") and expects_a_card)
+                or ((moves_on or _turn_has_graded(context)) and not lesson_in(final_text))
+                or (_explains_next(context) and _announces_an_unposed_question(final_text))
+            )
         ):
-            owed = "mastery_quiz" if _poses_next(context) else "mastery_explain"
             state["unmet_requirement"] = (
-                "quiz_sent_back" if owed == "mastery_quiz" else "explain_sent_back"
+                # "Right." and no next question: ask for it once, but do not
+                # put the question they just answered in front of them again.
+                "next_question"
+                if _turn_has_graded(context) and not state.get("card_sent_back")
+                else "quiz_owed" if _poses_next(context) else "explain_owed"
             )
             if teach_me and lesson_in(final_text):
                 # The lesson is good: ``settle_finish`` puts it on the card.
                 return None
-            return (
-                f"The card you called was sent back, so the learner has nothing to answer. Call {owed} "
-                "now as the refusal says. Only the card is shown to them: a lesson goes in "
-                "'teaching_text'. That call ends the turn."
-            )
+            return _waiting_for_a_card(context)
         if keeps_open_question or not _offers(context, "mastery_quiz"):
             # Their question is on its card already; an outline sitting and a
             # finished module have none to pose. Either way there is nothing to
@@ -941,19 +973,25 @@ class MasteryLoopCapability:
                 post = {
                     "mastery_quiz": tools.post_fallback_quiz,
                     "mastery_explain": tools.post_fallback_explain,
+                    "mastery_reteach": tools.post_fallback_reteach,
+                    "mastery_micro_drill": tools.post_fallback_drill,
                 }[tool_name]
                 kwargs = self.augment_kwargs(tool_name, {}, context)
-                if tool_name == "mastery_explain":
-                    kwargs["teaching_text"] = state.pop("lesson_text", "")
+                lesson = str(state.pop("lesson_text", "") or "")
+                if tool_name in {"mastery_explain", "mastery_reteach"}:
+                    kwargs["teaching_text"] = lesson
                 elif kwargs["_mastery_wants_teaching"]:
-                    kwargs["teaching_text"] = _strip_prose_quiz(state.pop("lesson_text", ""))
+                    kwargs["teaching_text"] = lesson = _strip_prose_quiz(lesson)
                 posted = await post(kwargs, requirement=requirement)
                 if posted is not None:
                     shown = getattr(posted, "metadata", None) or {}
                     card = shown.get("mastery_explain") or shown.get("mastery_question") or {}
+                    on_card = str(
+                        card.get("prompt" if tool_name == "mastery_reteach" else "teaching_text") or ""
+                    )
                     # A question may bring an older lesson; the reply is not on it then.
-                    state["lesson_on_card"] = bool(card.get("teaching_text")) and (
-                        tool_name == "mastery_explain" or bool(kwargs.get("teaching_text"))
+                    state["lesson_on_card"] = bool(on_card) and (
+                        tool_name == "mastery_explain" or bool(lesson and lesson in on_card)
                     )
                     state["fallback_card_posted"] = True
                     _queue_settled_card(context, tool_name, posted)
@@ -1274,7 +1312,8 @@ def _keep_refused_cards(context: UnifiedContext) -> None:
                 continue
         # A lesson on another objective does not belong on this step's card.
         if isinstance(arguments, dict) and arguments.get("knowledge_point_id") in {None, "", objective}:
-            state["lesson_text"] = lesson_in(arguments.get("teaching_text")) or state.get("lesson_text", "")
+            lesson = arguments.get("teaching_text") or arguments.get("remediation_text")
+            state["lesson_text"] = lesson_in(lesson) or state.get("lesson_text", "")
 
 
 def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:

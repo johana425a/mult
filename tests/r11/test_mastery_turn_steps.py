@@ -1295,6 +1295,115 @@ class EveryStepEndsOnACard(TurnCase):
         self.assertIsNone(self.loop.finish_instruction(context, "因为它有羟基。"))
         self.assertFalse(await self.loop.settle_finish(context))
 
+    async def test_a_correction_in_words_moves_onto_its_card(self):
+        """A model that corrects in prose left the learner on this step for good."""
+        lesson = TheLessonIsOnTheCard.LESSON
+        for message, graded in (("继续", False), ("B", True)):
+            with self.subTest(message):
+                self.build(MEMORY)
+                self.change(control_state="", micro_drill_queue=[], teaching_cache={})
+                await self.quiz()
+                await self.grade(self.pick(False))
+                context = await self.turn(message)
+                context.extension("mastery")["quiz_graded"] = graded
+                self.assertIsNone(self.loop.finish_instruction(context, lesson), "the lesson is kept")
+                self.assertTrue(await self.loop.settle_finish(context))
+                tool, card = self.settled(context)
+                self.assertEqual((tool, card["kind"], card["prompt"]), ("mastery_reteach", "reteach", lesson))
+                self.assertEqual(self.loop.final_text_override(context, lesson), "", "not shown twice")
+                self.assertEqual(self.policy().pending_action, "micro_drill")
+
+    async def test_a_correction_nobody_wrote_comes_from_what_is_known(self):
+        lesson = TheLessonIsOnTheCard.LESSON
+        for cached, shown in (({"k0": {"source_key": "", "text": lesson}}, lesson), ({}, "胆固醇调节膜的流动性。")):
+            with self.subTest(shown):
+                self.build(MEMORY)
+                self.change(control_state="", micro_drill_queue=[], teaching_cache={})
+                await self.quiz(explanation="胆固醇调节膜的流动性。")
+                await self.grade(self.pick(False))
+                self.change(teaching_cache=cached)
+                context = await self.turn("继续")
+                for _ in range(2):
+                    self.assertIn("mastery_reteach", self.loop.finish_instruction(context, "好。"))
+                self.assertTrue(await self.loop.settle_finish(context))
+                self.assertEqual(self.settled(context)[1]["prompt"], shown)
+                self.assertIsNone(self.loop.final_text_override(context, "好。"))
+
+    async def test_a_drill_nobody_posed_is_posed_by_the_program(self):
+        for written in (None, {"question": "胆固醇在低温下做什么？", "options": "A. 防止堆积\nB. 促进凝固", "expected_answer": "C"}):
+            with self.subTest(written=written):
+                self.build(MEMORY)
+                self.change(control_state="", micro_drill_queue=[], teaching_cache={})
+                await self.quiz()
+                await self.grade(self.pick(False))
+                self.change(control_state="micro_drill")
+                context = await self.turn("只补这个错点")
+                if written:
+                    self.assertFalse((await self.call(context, T.MasteryMicroDrillTool(), **written)).success)
+                self.assertIn("mastery_micro_drill", self.loop.finish_instruction(context, "好。"))
+                self.assertTrue(await self.loop.settle_finish(context))
+                tool, card = self.settled(context)
+                self.assertEqual((tool, len(card["options"])), ("mastery_micro_drill", 4))
+                self.assertEqual(self.progress.pending_question, None)
+
+    async def test_a_drill_can_be_skipped_in_words(self):
+        self.build(MEMORY)
+        await self.quiz()
+        await self.grade(self.pick(False))
+        self.change(control_state="micro_drill")
+        before = self.progress.mastery_levels
+        context = await self.turn("跳过这题")
+        self.assertEqual(self.policy().pending_action, "quiz")
+        self.assertFalse([row for row in self.progress.micro_drill_queue if not row.get("covered")])
+        self.assertEqual(self.progress.mastery_levels, before)
+        self.assertTrue((await self.pose(context, "k0")).success)
+
+    async def test_an_explanation_is_not_replaced_by_the_drill(self):
+        self.build(MEMORY)
+        await self.quiz()
+        await self.grade(self.pick(False))
+        self.change(control_state="micro_drill")
+        lesson = TheLessonIsOnTheCard.LESSON
+        for message in ("不知道", "给我讲讲"):
+            context = await self.turn(message)
+            self.assertIsNone(self.loop.finish_instruction(context, lesson), message)
+            self.assertFalse(await self.loop.settle_finish(context), "the words stay")
+            self.assertIn("mastery_micro_drill", self.loop.finish_instruction(context, "好。"), message)
+
+    async def test_nothing_said_and_nothing_shown_is_no_turn(self):
+        for message in ("给我讲讲", "跳过这题", "不知道"):
+            with self.subTest(message):
+                self.build(MEMORY)
+                context = await self.turn(message)
+                self.assertIn("mastery_quiz", self.loop.finish_instruction(context, "我们继续。"))
+                self.assertIsNone(self.loop.finish_instruction(context, TheLessonIsOnTheCard.LESSON))
+        context = await self.turn("膜为什么是流动的？")
+        self.assertIsNone(self.loop.finish_instruction(context, "因为磷脂会移动。"))
+        self.assertIn("mastery_quiz", self.loop.finish_instruction(context, "请作答。"))
+        self.build(CONCEPT)
+        context = await self.turn("膜为什么是流动的？")
+        self.assertIsNone(self.loop.finish_instruction(context, "因为磷脂会移动。"))
+        self.assertIn("mastery_explain", self.loop.finish_instruction(context, "因为磷脂会移动。请复述。"))
+
+    async def test_a_right_answer_is_followed_by_the_next_question(self):
+        self.build(MEMORY)
+        await self.quiz()
+        await self.grade(self.pick(True))
+        context = await self.turn("A")
+        context.extension("mastery")["quiz_graded"] = True
+        self.assertIsNone(self.loop.finish_instruction(context, TheLessonIsOnTheCard.LESSON))
+        self.assertIn("mastery_quiz", self.loop.finish_instruction(context, "答得对。"))
+        self.assertTrue(await self.loop.settle_finish(context))
+        self.assertIsNone(self.settled(context)[0], "never the question they just answered")
+
+    async def test_a_card_for_another_objective_is_still_owed(self):
+        self.build(MEMORY, MEMORY)
+        context = await self.turn("继续")
+        context.metadata["mastery_next_kp_id"] = "k0"
+        self.assertFalse((await self.pose(context, "k1")).success)
+        self.assertIn("mastery_quiz", self.loop.finish_instruction(context, "请作答。"))
+        self.assertEqual(context.extension("mastery")["card_sent_back"], "mastery_quiz")
+
     async def test_a_practice_card_sent_back_is_still_owed_and_ends_the_turn(self):
         self.build(MEMORY)
         await self.finish_module()

@@ -1659,6 +1659,22 @@ class LearningService:
 
         return self._store.mutate(book_id, abandon)
 
+    def skip_drill(self, book_id: str) -> LearningProgress:
+        """Drop the drill the learner does not want. It never counted for mastery."""
+        from deeptutor.learning.control_plane import apply_transition
+
+        def skip(tx):
+            queue = list(tx.progress.micro_drill_queue or [])
+            row = next((row for row in queue if not row.get("covered")), None)
+            if row is None or tx.progress.control_state == "wrong_reteach":
+                return
+            tx.progress.micro_drill_queue = [other for other in queue if other is not row]
+            if not any(not other.get("covered") for other in tx.progress.micro_drill_queue):
+                apply_transition(tx.progress, "micro_complete")
+            tx.touch()
+
+        return self._store.mutate(book_id, skip)[0]
+
     def reset_path(self, book_id: str) -> LearningProgress:
         def reset(tx):
             progress = tx.progress

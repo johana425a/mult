@@ -208,6 +208,24 @@ def _duplicate_option_body(options: dict[str, str]) -> str:
     return ""
 
 
+def _options_from_text(raw_options: Any) -> Any:
+    """Options sent as one string, read as the list they are; others unchanged.
+
+    ``mastery_micro_drill`` takes one option per line, and some models write any
+    list as JSON text.
+    """
+    if not isinstance(raw_options, str):
+        return raw_options
+    try:
+        read = json.loads(raw_options)
+    except ValueError:
+        read = None
+    if isinstance(read, (list, dict)):
+        return read
+    lines = [line.strip() for line in raw_options.splitlines() if line.strip()]
+    return lines if len(lines) > 1 else raw_options
+
+
 def _read_choice_options(raw_options: Any) -> list[dict[str, str]]:
     """The options as sent, read into ``[{label, body}]`` order.
 
@@ -221,6 +239,7 @@ def _read_choice_options(raw_options: Any) -> list[dict[str, str]]:
     if raw_options is None:
         return []
 
+    raw_options = _options_from_text(raw_options)
     read = read_option_objects(raw_options)
     if read is not None:
         options, unreadable = read
@@ -457,6 +476,10 @@ _REJECTED_EXPLAIN_KEYS = ("knowledge_point_id", "prompt", "focus", "teaching_tex
 _REJECTED_PAYLOADS = {
     "mastery_quiz": ("quiz_rejected_payloads", _REJECTED_QUIZ_KEYS),
     "mastery_explain": ("explain_rejected_payloads", _REJECTED_EXPLAIN_KEYS),
+    "mastery_micro_drill": (
+        "drill_rejected_payloads",
+        ("point_id", "question", "options", "expected_answer"),
+    ),
 }
 
 
@@ -611,6 +634,7 @@ def _decorated_label(text: Any) -> str:
 
 def _raw_option_entries(raw_options: Any) -> list[tuple[str, str]]:
     """``(label_hint, text)`` per option, read as leniently as possible."""
+    raw_options = _options_from_text(raw_options)
     if isinstance(raw_options, dict):
         return [
             (_decorated_label(key) or str(key or "").strip(), str(value or "").strip())
@@ -1285,6 +1309,85 @@ async def post_fallback_explain(
     return None
 
 
+def _correction_at_hand(progress: LearningProgress, kp_id: str, kwargs: dict[str, Any]) -> list[tuple[str, str]]:
+    """What can stand on a correction card without the model, best first."""
+    known = [("reply", lesson_in(kwargs.get("teaching_text")))]
+    lesson = (getattr(progress, "teaching_cache", None) or {}).get(kp_id)
+    if isinstance(lesson, dict):
+        known.append(("lesson", _without_planning_notes(lesson.get("text"))))
+    for interaction in _new_service().store.list_interactions(_resolve_path_id(kwargs), limit=50):
+        question = interaction.question
+        if question.knowledge_point_id == kp_id and str(question.explanation or "").strip():
+            known.append(("explanation", _without_planning_notes(question.explanation)))
+            break
+    return [(source, text) for source, text in known if text]
+
+
+async def post_fallback_reteach(
+    kwargs: dict[str, Any], *, requirement: str = "reteach_owed"
+) -> ToolResult | None:
+    """Show the correction a mistake is owed, or return ``None``. Never raises.
+
+    No other card is allowed until this one was shown, so a model that corrects
+    in prose, or not at all, would hold the learner here for good.
+    """
+    from deeptutor.learning.question_contract import record_card_recovery
+
+    workspace = str(kwargs.get("_workspace_root") or "")
+    path_id = _resolve_path_id(kwargs)
+    try:
+        progress = await asyncio.to_thread(_load_path, _new_service(), path_id) if path_id else None
+        control = build_control_state(progress, mode=_mode_of(kwargs)) if progress else None
+        if control is None or control.pending_action != "reteach":
+            return None
+        kp_id = str(control.objective_id or "") or _default_fallback_objective(kwargs)
+        known = await asyncio.to_thread(_correction_at_hand, progress, kp_id, kwargs)
+        base = {key: value for key, value in kwargs.items() if key.startswith("_")}
+        base.pop("_mastery_policy", None)
+        for source, text in known:
+            result = await MasteryReteachTool().execute(
+                **base, knowledge_point_id=kp_id, remediation_text=text
+            )
+            if result.success and (result.metadata or {}).get("mastery_explain"):
+                record_card_recovery(
+                    workspace,
+                    outcome="fallback_posted",
+                    requirement=requirement,
+                    source=source,
+                    knowledge_point_id=kp_id,
+                )
+                return result
+    except Exception:
+        logger.warning("mastery fallback: no correction card", exc_info=True)
+    record_card_recovery(workspace, outcome="card_missing", requirement=requirement)
+    return None
+
+
+async def post_fallback_drill(
+    kwargs: dict[str, Any], *, requirement: str = "micro_drill_owed"
+) -> ToolResult | None:
+    """Pose the drill a mistake is owed, or return ``None``. Never raises.
+
+    ``MasteryMicroDrillTool`` repairs what the model wrote, else it takes the
+    question the mistake was made on. It only has to be told not to ask again.
+    """
+    state = kwargs.get("_mastery_loop_state")
+    if not isinstance(state, dict):
+        return None
+    written = (state.get("drill_rejected_payloads") or [{}])[-1]
+    state["question_contract_retry_used"] = True
+    try:
+        base = {key: value for key, value in kwargs.items() if key.startswith("_")}
+        base.pop("_mastery_policy", None)
+        result = await MasteryMicroDrillTool().execute(
+            **base, **{key: value for key, value in written.items() if key != "code" and value}
+        )
+    except Exception:
+        logger.warning("mastery fallback: no drill card (%s)", requirement, exc_info=True)
+        return None
+    return result if result.success and (result.metadata or {}).get("mastery_explain") else None
+
+
 def _first_rejection(kwargs: dict[str, Any]) -> bool:
     """Whether the model still has its one rewrite of an unregistered card.
 
@@ -1789,6 +1892,9 @@ def _next_kp_refusal(kwargs: dict[str, Any], tool: str) -> ToolResult | None:
     kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
     if not required or not kp_id or kp_id == required:
         return None
+    if isinstance(loop_state, dict):
+        # The step still wants its card; what is written on this one is no use to it.
+        loop_state["card_sent_back"] = tool
     return ToolResult(
         content=(
             f"{tool} targets {kp_id!r}, but mastery_status says the only next "
