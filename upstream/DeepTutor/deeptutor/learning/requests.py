@@ -93,6 +93,9 @@ _START_STUDYING_RE = re.compile(
     r"|\blet['’]?s\s+(?:start|begin|study|learn)\b(?!\s+(?:by|with)\s+(?:chang|edit|add|remov))",
     re.IGNORECASE,
 )
+_NEXT_MODULE_RE = re.compile(
+    r"下一个?(?:模块|章|节|课|单元)|\bnext\s+(?:module|chapter|lesson|unit)\b", re.IGNORECASE
+)
 _WHEN_OR_WHY_RE = re.compile(r"什么时候|何时|为什么|为何|\b(?:when|why|how)\b", re.IGNORECASE)
 _GO_ON_RE = re.compile(
     r"继续|下一|往下|接着学|开始|出发|学新"
@@ -146,6 +149,11 @@ def asks_for_another_question(message: str | None) -> bool:
 def asks_to_start_studying(message: str | None) -> bool:
     """Whether the learner says the outline is done and the lessons may begin."""
     return _asks(message, _START_STUDYING_RE, unless=_WHEN_OR_WHY_RE)
+
+
+def asks_for_the_next_module(message: str | None) -> bool:
+    """Whether the learner names the next module as where they want to go."""
+    return _asks(message, _NEXT_MODULE_RE, unless=_WHEN_OR_WHY_RE)
 
 
 def asks_for_practice(message: str | None) -> bool:
@@ -211,6 +219,7 @@ __all__ = [
     "asks_for_more_questions",
     "asks_for_practice",
     "asks_for_question",
+    "asks_for_the_next_module",
     "asks_to_go_on",
     "asks_to_start_studying",
     "asks_to_stop",

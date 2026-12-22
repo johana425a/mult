@@ -257,6 +257,9 @@ async def change_mode(
     transition = previous == "review" and requested == "study"
     if transition and path_id:
         await asyncio.to_thread(LearningService(store).abandon_active_question, path_id)
+    if previous and previous != requested and path_id:
+        # Extra practice belongs to the sitting it was asked for in.
+        await asyncio.to_thread(LearningService(store).ask_extra_questions, path_id, 0)
     await remember_mode_on_session(session_id, requested)
     await remember_review_handoff(session_id, transition)
     return transition

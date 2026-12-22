@@ -299,6 +299,15 @@ class StaleInteractionError(MasteryInteractionError):
         )
 
 
+def _unpin_module_review(progress: LearningProgress) -> bool:
+    """Let go of the objective picked for another look at a finished module."""
+    if progress.focus_reason != MODULE_REVIEW:
+        return False
+    progress.focus_objective_id = ""
+    progress.focus_reason = ""
+    return True
+
+
 class LearningService:
     def __init__(self, store: LearningStore | None = None) -> None:
         self._store = store or LearningStore()
@@ -1473,6 +1482,7 @@ class LearningService:
             progress.focus_objective_id = ""
             progress.focus_reason = ""
             progress.chapter_test_passed = False
+            progress.extra_questions = 0
             progress.control_state = ""
             progress.control_revision += 1
             tx.touch()
@@ -1480,8 +1490,10 @@ class LearningService:
         result = self._store.mutate(book_id, move)
         return result[0] if isinstance(result, tuple) else result
 
-    def review_module(self, book_id: str, module_id: str = "") -> tuple[LearningProgress, str]:
-        """Pin the weakest objective of a finished module for one more question."""
+    def review_module(
+        self, book_id: str, module_id: str = "", *, questions: int = 1
+    ) -> tuple[LearningProgress, str]:
+        """Ask about a finished module once more, its weakest objective first."""
 
         def pin(tx):
             progress = tx.progress
@@ -1491,17 +1503,20 @@ class LearningService:
             if focus_id:
                 progress.focus_objective_id = focus_id
                 progress.focus_reason = MODULE_REVIEW
+                progress.extra_questions = questions
                 tx.touch()
             return focus_id
 
         return self._store.mutate(book_id, pin)
 
     def ask_extra_questions(self, book_id: str, count: int) -> LearningProgress:
-        """Go on reviewing although the target is reached and nothing is due."""
+        """Go on asking although nothing is due, or stop with ``count`` 0."""
 
         def ask(tx):
-            tx.progress.extra_questions = count
-            tx.touch()
+            unpinned = not count and _unpin_module_review(tx.progress)
+            if unpinned or tx.progress.extra_questions != count:
+                tx.progress.extra_questions = count
+                tx.touch()
 
         progress, _ = self._store.mutate(book_id, ask)
         return progress
@@ -1560,6 +1575,7 @@ class LearningService:
                 return False
             if not replaced:
                 tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
+                _unpin_module_review(tx.progress)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
