@@ -4836,6 +4836,8 @@
   "deployment": "deployment",
   "admin": "admin",
   "Account library": "Account library",
+  "Admin workspace": "Account library",
+  "Created by you": "Created by you",
   "{{count}} resources selected_one": "{{count}} resource selected",
   "{{count}} resources selected_other": "{{count}} resources selected",
   "Partner private workspace": "Partner private workspace",

@@ -167,7 +167,7 @@ export default function KnowledgeSelector({
                         {kb.name}
                         {kb.provenance_label && (
                           <span className="ml-2 opacity-60">
-                            {kb.provenance_label}
+                            {t(kb.provenance_label)}
                           </span>
                         )}
                       </span>

@@ -225,6 +225,15 @@ export type ProviderConnectionStatus =
 export const providerUsesEmbeddingMetadata = (provider?: string): boolean =>
   provider !== "pageindex" && provider !== "pageindex-oss";
 
+/** "text-embedding-3-small · 1536d". A dimension that nobody chose is stored as 0. */
+export const embeddingLabel = (
+  { embedding_model: model, embedding_dim: dimension }: { embedding_model?: string; embedding_dim?: number },
+  t: (key: string) => string,
+): string => {
+  if (!model) return t("Default embedding");
+  return dimension ? `${model} · ${dimension}${t("d")}` : model;
+};
+
 export const providerConnectionStatus = (provider: {
   id: string;
   configured?: boolean;

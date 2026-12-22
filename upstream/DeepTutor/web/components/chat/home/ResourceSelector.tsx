@@ -174,8 +174,7 @@ export default function ResourceSelector({
                   kind === "skills"
                     ? option.description
                     : [
-                        option.provenance_label ||
-                          t(option.source || "account"),
+                        t(option.provenance_label || option.source || "account"),
                         unavailable ? t("Disabled") : "",
                       ]
                         .filter(Boolean)

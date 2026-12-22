@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  embeddingLabel,
   getFileExtension,
   isMarginNoteKb,
   kbCanReindex,
@@ -29,6 +30,16 @@ test("PageIndex providers do not expose embedding metadata", () => {
   assert.equal(providerUsesEmbeddingMetadata("pageindex-oss"), false);
   assert.equal(providerUsesEmbeddingMetadata("llamaindex"), true);
   assert.equal(providerUsesEmbeddingMetadata("graphrag"), true);
+});
+
+test("an embedding model is named without a dimension that nobody chose", () => {
+  const t = (key: string) => (key === "d" ? "维" : key);
+  const label = (dimension?: number) =>
+    embeddingLabel({ embedding_model: "text-embedding-3-small", embedding_dim: dimension }, t);
+  assert.equal(label(1536), "text-embedding-3-small · 1536维");
+  assert.equal(label(0), "text-embedding-3-small");
+  assert.equal(label(), "text-embedding-3-small");
+  assert.equal(embeddingLabel({}, t), "Default embedding");
 });
 
 test("PageIndex OSS upload policy accepts PDF only", () => {

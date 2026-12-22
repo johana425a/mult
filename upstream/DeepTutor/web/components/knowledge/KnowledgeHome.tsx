@@ -389,7 +389,7 @@ export default function KnowledgeHome({
                               />
                             )}
                           </div>
-                          {kb.provenance_label && <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">{kb.provenance_label}</p>}
+                          {kb.provenance_label && <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">{t(kb.provenance_label)}</p>}
                           <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
                             <span className="rounded-full border border-[var(--border)] px-1.5 py-0.5">
                               {providerName(kbProvider(kb))}

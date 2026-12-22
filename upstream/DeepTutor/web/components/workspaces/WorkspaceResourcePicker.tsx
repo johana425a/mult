@@ -136,7 +136,7 @@ export function WorkspaceResourcePicker({
                       <span className="min-w-0 text-xs">
                         <span className="break-words font-medium">{item.name}</span>
                         <span className="ml-2 text-[var(--muted-foreground)]">
-                          {item.provenance_label || t(item.source || 'account')}
+                          {t(item.provenance_label || item.source || 'account')}
                         </span>
                         {item.description && (
                           <span className="mt-0.5 block text-[var(--muted-foreground)]">

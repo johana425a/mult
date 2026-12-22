@@ -4836,6 +4836,8 @@
   "deployment": "部署共享",
   "admin": "管理员分配",
   "Account library": "账户资源库",
+  "Admin workspace": "账户资源库",
+  "Created by you": "由你创建",
   "{{count}} resources selected_one": "已选择 {{count}} 项资源",
   "{{count}} resources selected_other": "已选择 {{count}} 项资源",
   "Partner private workspace": "伙伴私有工作区",

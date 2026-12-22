@@ -132,7 +132,7 @@ export default function AssetPicker({
             .map((kb) => ({
               id: kb.id || kb.name,
               label: kb.name,
-              hint: kb.provenance_label,
+              hint: kb.provenance_label && t(kb.provenance_label),
             })),
         );
         setSkills(
