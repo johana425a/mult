@@ -108,12 +108,18 @@ export function VideoExportDialog({
   const currentSceneId = useStageStore(s => s.currentSceneId);
   const stageId = useStageStore(s => s.stage?.id);
   const scenes = useStageStore(s => s.scenes);
-  const [sceneIds, setSceneIds] = useState<string[] | undefined>(undefined);
   // Persist the actual selection, not merely an "all/current" UI preference:
   // the user may move to another scene while the accepted job is rendering.
-  useEffect(() => {
-    if (jobId && selection && selection.stageId === stageId) setSceneIds(selection.sceneIds ?? undefined);
-  }, [jobId,selection,stageId]);
+  // Adopted on mount and whenever the job, its selection or the course changes
+  // (adjusted during render rather than in an effect, so no extra pass).
+  const jobSceneIds = () =>
+    jobId && selection && selection.stageId === stageId ? (selection.sceneIds ?? undefined) : undefined;
+  const [sceneIds, setSceneIds] = useState<string[] | undefined>(jobSceneIds);
+  const [adoptedFrom, setAdoptedFrom] = useState({ jobId, selection, stageId });
+  if (adoptedFrom.jobId !== jobId || adoptedFrom.selection !== selection || adoptedFrom.stageId !== stageId) {
+    setAdoptedFrom({ jobId, selection, stageId });
+    if (jobId && selection && selection.stageId === stageId) setSceneIds(jobSceneIds());
+  }
   const scope = !sceneIds ? 'all' : sceneIds.length === 1 && sceneIds[0] === currentSceneId ? 'current' : 'saved';
   const selectedTitle = sceneIds?.map(id => scenes.find(scene => scene.id === id)?.title || id).join(', ');
   const { downloading, downloadSubtitles } = useDownloadSubtitles();

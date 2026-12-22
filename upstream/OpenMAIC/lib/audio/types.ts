@@ -166,6 +166,14 @@ export interface TTSModelConfig {
    */
   signal?: AbortSignal;
   /**
+   * DeepSteam modification: called once when the provider has produced audio,
+   * before a late caller cancellation drops that audio. Lets the caller record
+   * completed provider work (e.g. the local usage log) even when the result is
+   * never published. Not called for failures, timeouts or cancelled-before-
+   * completion requests.
+   */
+  onCompleted?: () => void;
+  /**
    * Server-side outbound address policy for this provider call. `true` marks a
    * client-supplied BYOK `baseUrl`: the request is pinned to the strict public
    * policy, so metadata, private, loopback and CGNAT targets are refused even
@@ -227,6 +235,13 @@ export interface ASRModelConfig {
   apiKey?: string;
   baseUrl?: string;
   language?: string;
+  /**
+   * DeepSteam modification: the caller's own lifetime (e.g. the API request).
+   * An already-cancelled caller never starts provider work, every provider
+   * request (raw fetch and AI SDK alike) is cancelled with it, and a result or
+   * failure that arrives after it fired settles as an `AbortError` instead.
+   */
+  signal?: AbortSignal;
   /**
    * Server-side outbound address policy (see {@link TTSModelConfig.publicOnly}).
    * A client-supplied BYOK `baseUrl` sets this so the strict public policy wins.
