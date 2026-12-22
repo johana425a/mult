@@ -119,6 +119,20 @@ class ReviewDraftTests(unittest.TestCase):
         self.assertEqual(lesson['review_required'], 0)
         self.assertIsNone(lesson['source_fidelity'])
 
+    def test_draft_warning_leaves_with_the_rejected_attempt_and_source_warning_stays(self):
+        source_warning = 'Parsing results were truncated. Complete source coverage has not been confirmed.'
+        api.store.update('lessons', 'lesson', warning=source_warning)
+        rejected = self.run_job(self.failed_result(), self.saved_draft())
+        self.assertIn(source_warning, rejected['warning'])
+        self.assertIn('not a completed classroom', rejected['warning'])
+        ready = self.run_job({'status': 'succeeded', 'result': {
+            'classroomId': 'success_draft', 'warning': 'TTS generation phase failed'}},
+            {'id': 'success_draft', 'scenes': []})
+        self.assertEqual(ready['status'], 'ready')
+        self.assertEqual(ready['warning'], source_warning + '; TTS generation phase failed')
+        # The page shows the warning itself; progress does not repeat it.
+        self.assertEqual(ready['progress'], 'The classroom is ready to study. Create a video through its export menu.')
+
     def test_schema_addition_preserves_all_old_fields_and_attempts(self):
         legacy = api.store.root / 'legacy'
         legacy.mkdir()

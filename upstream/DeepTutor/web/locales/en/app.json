@@ -5715,5 +5715,13 @@
   "Redo saved questions": "Redo saved questions",
   "{{mastered}} of {{total}} mastered": "{{mastered}} of {{total}} mastered",
   "Answer the open question": "Answer the open question",
-  "Make a classroom lesson": "Make a classroom lesson"
+  "Make a classroom lesson": "Make a classroom lesson",
+  "The app is missing time-zone data. Repair the app runtime and retry.": "The app is missing time-zone data. Repair the app runtime and retry.",
+  "The current time zone is not recognized. Check the system time zone and retry.": "The current time zone is not recognized. Check the system time zone and retry.",
+  "Sign in again to view usage statistics.": "Sign in again to view usage statistics.",
+  "Back to this year": "Back to this year",
+  "Showing the last successfully loaded data.": "Showing the last successfully loaded data.",
+  "— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.": "— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.",
+  "Totals include estimates for {{calls}} calls. Estimated amounts are approximate.": "Totals include estimates for {{calls}} calls. Estimated amounts are approximate.",
+  "{{calls}} estimated calls": "{{calls}} estimated calls"
 }

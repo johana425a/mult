@@ -5715,5 +5715,13 @@
   "Redo saved questions": "重做错题",
   "{{mastered}} of {{total}} mastered": "已掌握 {{mastered}}/{{total}}",
   "Answer the open question": "回答未完成的题",
-  "Make a classroom lesson": "生成课堂"
+  "Make a classroom lesson": "生成课堂",
+  "The app is missing time-zone data. Repair the app runtime and retry.": "应用缺少时区数据，请修复应用后重试。",
+  "The current time zone is not recognized. Check the system time zone and retry.": "无法识别当前时区，请检查系统时区后重试。",
+  "Sign in again to view usage statistics.": "请重新登录后查看用量统计。",
+  "Back to this year": "回到今年",
+  "Showing the last successfully loaded data.": "显示的是上次成功读取的数据。",
+  "— means the provider did not supply the metric. This page shows recorded usage, not remaining quota.": "“—”表示服务商没有提供这项数据。这里显示已记录的用量，不是剩余额度。",
+  "Totals include estimates for {{calls}} calls. Estimated amounts are approximate.": "合计中有 {{calls}} 次调用为估算值，仅供参考。",
+  "{{calls}} estimated calls": "{{calls}} 次为估算"
 }

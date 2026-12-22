@@ -1368,6 +1368,16 @@ async def lesson(lesson_id: str):
     return lesson_public(item)
 
 
+REVIEW_DRAFT_WARNING = 'A review draft is not a completed classroom. Check the source and explanation before using it for study.'
+
+
+def lesson_warning(*parts):
+    # Warnings about the source stay with the lesson. The draft warning belongs
+    # to one rejected attempt, so callers add it again only for a new draft.
+    kept = [str(part).replace(REVIEW_DRAFT_WARNING, '').strip('; ') for part in parts if part]
+    return '; '.join(dict.fromkeys(part for part in kept if part)) or None
+
+
 async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_from=None):
     if lesson_deleting(lesson_id):
         return
@@ -1383,7 +1393,7 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
         if retry_from:
             result = await bridge.retry(job_id, retry_from, frozen_provider)
             store.update('lessons', lesson_id, job_attempt_id=result.get('attemptId'),
-                         retryable=0, error=None, recovery_message=None,
+                         retryable=0, error=None, recovery_message=None, warning=lesson_warning(item.get('warning')),
                          progress='The original materials were resubmitted. Generating the classroom from the beginning.', updated_at=now())
         if not resume:
             config = store.settings(secret=True)
@@ -1504,7 +1514,7 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                                          review_required=1, source_fidelity='needs_review',
                                          error=safe_error(RuntimeError(str(result.get('error') or message))),
                                          progress='Classroom generation failed source verification. A review draft was preserved for inspection; narration and teaching video were not generated.',
-                                         warning='A review draft is not a completed classroom. Check the source and explanation before using it for study.',
+                                         warning='; '.join(filter(None, (lesson_warning(store.get('lessons', lesson_id).get('warning')), REVIEW_DRAFT_WARNING))),
                                          tts_coverage=None, updated_at=now())
                             return
                     except Exception:
@@ -1527,12 +1537,9 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
                 native_result = result.get('result') or {}
                 warning = result.get('warning') or native_result.get('warning')
                 coverage = result.get('ttsCoverage') or native_result.get('ttsCoverage')
-                previous_warning = store.get('lessons', lesson_id).get('warning')
-                warning_text = '; '.join(str(w) for w in (previous_warning, warning) if w)
+                warning_text = lesson_warning(store.get('lessons', lesson_id).get('warning'), warning)
                 progress = 'The classroom is ready to study. Create a video through its export menu.'
-                if warning_text:
-                    progress += ' Note: ' + warning_text
-                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=progress, warning=warning_text or None, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
+                store.update('lessons', lesson_id, status='ready', classroom_id=cid, classroom_url=OM_URL + '/classroom/' + cid, progress=progress, warning=warning_text, tts_coverage=json.dumps(coverage, ensure_ascii=False) if coverage is not None else None, review_required=0, source_fidelity=None, error=None, updated_at=now())
                 return
             await asyncio.sleep(5)
         store.update('lessons', lesson_id, status='awaiting_reconnect', progress='This monitoring interval ended; failure has not been established. The job ID was preserved so the original task can be checked again.', updated_at=now())
