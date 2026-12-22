@@ -210,6 +210,24 @@ export function providerAdapter(
     default_base_url: (override?.enabled && override.base_url) || target?.base_url || exact?.base_url || "",
   };
 }
+
+/**
+ * A relay or a self-hosted service has no address of its own, so a model can be
+ * added, saved and chosen before anyone typed one. Every call then fails.
+ */
+export function providerLacksAddress(
+  source: ProviderSource,
+  service: ServiceName,
+  targets: ConnectionTarget[],
+  providers: Record<ServiceName, ProviderOption[]>,
+): boolean {
+  // Signing in replaces the address, and hosted search engines have a fixed one.
+  if (source.provider === "codebuddy") return false;
+  if (service === "search" && source.provider !== "searxng") return false;
+  return !source.source.base_url?.trim()
+    && !providerAdapter(source, service, targets, providers).default_base_url;
+}
+
 export function providerProbeInput(source: ProviderSource, fallbackUrl = "") {
   const s = source.source;
   return {

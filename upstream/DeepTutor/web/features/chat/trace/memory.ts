@@ -34,6 +34,7 @@ const CARD_METADATA_KEYS = [
   "partner_draft",
   "course_handoff",
   "mastery_handoff",
+  "reading_evidence",
   "workspace_items",
   "artifacts",
 ] as const;
@@ -137,7 +138,8 @@ function boundPayload(event: StreamEvent): StreamEvent {
 function scalars(value: Fields): Fields {
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([, item]) => item === null || typeof item !== "object")
+      // The units a reading tool read are what its citations are linked by.
+      .filter(([key, item]) => item === null || typeof item !== "object" || key === "locators")
       .map(([key, item]) => [key, clip(item, MAX_SHORT_VALUE_CHARS)]),
   );
 }

@@ -172,7 +172,12 @@
    "micDeny": "Don't allow",
    "micAllow": "Allow",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "The local page could not open. Your records and model settings are kept. Please reopen the app."
+   "pageErrorBody": "The local page could not open. Your records and model settings are kept. Please reopen the app.",
+   "unsavedTitle": "Unsaved settings",
+   "unsavedMessage": "Some changes in Settings have not been applied and will be lost.",
+   "unsavedDetail": "Go back to Settings to apply them or save them as a draft.",
+   "unsavedLeave": "Discard changes",
+   "unsavedStay": "Back to Settings"
   }
  },
  "zh": {
@@ -348,7 +353,12 @@
    "micDeny": "不允许",
    "micAllow": "允许",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "本机页面未能打开。学习记录和模型设置都已保留，请重新打开应用。"
+   "pageErrorBody": "本机页面未能打开。学习记录和模型设置都已保留，请重新打开应用。",
+   "unsavedTitle": "设置还没有保存",
+   "unsavedMessage": "设置里有还没应用的更改，离开后会丢失。",
+   "unsavedDetail": "可以返回设置，点击“应用更改”或“存草稿”。",
+   "unsavedLeave": "放弃更改",
+   "unsavedStay": "返回设置"
   }
  },
  "zh-TW": {
@@ -524,7 +534,12 @@
    "micDeny": "不允許",
    "micAllow": "允許",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "無法開啟本機頁面。你的學習紀錄與模型設定都已保留。請重新開啟應用程式。"
+   "pageErrorBody": "無法開啟本機頁面。你的學習紀錄與模型設定都已保留。請重新開啟應用程式。",
+   "unsavedTitle": "設定尚未儲存",
+   "unsavedMessage": "設定中有尚未套用的變更，離開後會遺失。",
+   "unsavedDetail": "可以返回設定，套用變更或存成草稿。",
+   "unsavedLeave": "放棄變更",
+   "unsavedStay": "返回設定"
   }
  },
  "ja": {
@@ -700,7 +715,12 @@
    "micDeny": "許可しない",
    "micAllow": "許可する",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "画面を開けませんでした。学習記録とモデルの設定は残っています。アプリを開き直してください。"
+   "pageErrorBody": "画面を開けませんでした。学習記録とモデルの設定は残っています。アプリを開き直してください。",
+   "unsavedTitle": "設定が保存されていません",
+   "unsavedMessage": "設定にまだ適用していない変更があります。このまま進むと失われます。",
+   "unsavedDetail": "設定に戻って、変更を適用するか下書きとして保存できます。",
+   "unsavedLeave": "変更を破棄",
+   "unsavedStay": "設定に戻る"
   }
  },
  "ko": {
@@ -876,7 +896,12 @@
    "micDeny": "허용 안 함",
    "micAllow": "허용",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "로컬 페이지를 열 수 없습니다. 기록과 모델 설정은 그대로 유지됩니다. 앱을 다시 열어 주세요."
+   "pageErrorBody": "로컬 페이지를 열 수 없습니다. 기록과 모델 설정은 그대로 유지됩니다. 앱을 다시 열어 주세요.",
+   "unsavedTitle": "저장하지 않은 설정",
+   "unsavedMessage": "설정에 아직 적용하지 않은 변경 사항이 있으며, 계속하면 사라집니다.",
+   "unsavedDetail": "설정으로 돌아가 변경 사항을 적용하거나 초안으로 저장할 수 있습니다.",
+   "unsavedLeave": "변경 사항 버리기",
+   "unsavedStay": "설정으로 돌아가기"
   }
  },
  "de": {
@@ -1052,7 +1077,12 @@
    "micDeny": "Nicht zulassen",
    "micAllow": "Zulassen",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "Die lokale Seite konnte nicht geöffnet werden. Deine Lerndaten und Modelleinstellungen bleiben erhalten. Bitte öffne die App erneut."
+   "pageErrorBody": "Die lokale Seite konnte nicht geöffnet werden. Deine Lerndaten und Modelleinstellungen bleiben erhalten. Bitte öffne die App erneut.",
+   "unsavedTitle": "Einstellungen nicht gespeichert",
+   "unsavedMessage": "Einige Änderungen in den Einstellungen sind noch nicht übernommen und gehen verloren.",
+   "unsavedDetail": "Gehe zurück zu den Einstellungen, um sie zu übernehmen oder als Entwurf zu speichern.",
+   "unsavedLeave": "Änderungen verwerfen",
+   "unsavedStay": "Zurück zu den Einstellungen"
   }
  },
  "fr": {
@@ -1228,7 +1258,12 @@
    "micDeny": "Ne pas autoriser",
    "micAllow": "Autoriser",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "La page locale n’a pas pu s’ouvrir. Votre historique et vos paramètres de modèle sont conservés. Veuillez rouvrir l’application."
+   "pageErrorBody": "La page locale n’a pas pu s’ouvrir. Votre historique et vos paramètres de modèle sont conservés. Veuillez rouvrir l’application.",
+   "unsavedTitle": "Réglages non enregistrés",
+   "unsavedMessage": "Certaines modifications des réglages n’ont pas été appliquées et seront perdues.",
+   "unsavedDetail": "Revenez aux réglages pour les appliquer ou les enregistrer comme brouillon.",
+   "unsavedLeave": "Abandonner les modifications",
+   "unsavedStay": "Revenir aux réglages"
   }
  },
  "es": {
@@ -1404,7 +1439,12 @@
    "micDeny": "No permitir",
    "micAllow": "Permitir",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "No se pudo abrir la página local. Tus registros y la configuración del modelo se conservan. Vuelve a abrir la aplicación."
+   "pageErrorBody": "No se pudo abrir la página local. Tus registros y la configuración del modelo se conservan. Vuelve a abrir la aplicación.",
+   "unsavedTitle": "Ajustes sin guardar",
+   "unsavedMessage": "Hay cambios en los ajustes que no se han aplicado y se perderán.",
+   "unsavedDetail": "Vuelve a los ajustes para aplicarlos o guardarlos como borrador.",
+   "unsavedLeave": "Descartar los cambios",
+   "unsavedStay": "Volver a los ajustes"
   }
  },
  "pt": {
@@ -1580,7 +1620,12 @@
    "micDeny": "Não permitir",
    "micAllow": "Permitir",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "Não foi possível abrir a página local. Seus registros e as configurações do modelo são mantidos. Abra o aplicativo novamente."
+   "pageErrorBody": "Não foi possível abrir a página local. Seus registros e as configurações do modelo são mantidos. Abra o aplicativo novamente.",
+   "unsavedTitle": "Configurações não salvas",
+   "unsavedMessage": "Há alterações nas configurações que não foram aplicadas e serão perdidas.",
+   "unsavedDetail": "Volte às configurações para aplicá-las ou salvá-las como rascunho.",
+   "unsavedLeave": "Descartar alterações",
+   "unsavedStay": "Voltar às configurações"
   }
  },
  "ru": {
@@ -1756,7 +1801,12 @@
    "micDeny": "Не разрешать",
    "micAllow": "Разрешить",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "Не удалось открыть локальную страницу. Ваши записи и настройки моделей сохранены. Откройте приложение заново."
+   "pageErrorBody": "Не удалось открыть локальную страницу. Ваши записи и настройки моделей сохранены. Откройте приложение заново.",
+   "unsavedTitle": "Настройки не сохранены",
+   "unsavedMessage": "Некоторые изменения в настройках ещё не применены и будут потеряны.",
+   "unsavedDetail": "Вернитесь в настройки, чтобы применить их или сохранить как черновик.",
+   "unsavedLeave": "Отменить изменения",
+   "unsavedStay": "Вернуться в настройки"
   }
  },
  "vi": {
@@ -1932,7 +1982,12 @@
    "micDeny": "Không cho phép",
    "micAllow": "Cho phép",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "Không mở được trang cục bộ. Hồ sơ và cài đặt model của bạn vẫn được giữ nguyên. Vui lòng mở lại ứng dụng."
+   "pageErrorBody": "Không mở được trang cục bộ. Hồ sơ và cài đặt model của bạn vẫn được giữ nguyên. Vui lòng mở lại ứng dụng.",
+   "unsavedTitle": "Cài đặt chưa được lưu",
+   "unsavedMessage": "Một số thay đổi trong phần cài đặt chưa được áp dụng và sẽ bị mất.",
+   "unsavedDetail": "Hãy quay lại phần cài đặt để áp dụng hoặc lưu thành bản nháp.",
+   "unsavedLeave": "Bỏ các thay đổi",
+   "unsavedStay": "Quay lại cài đặt"
   }
  },
  "ar": {
@@ -2108,7 +2163,12 @@
    "micDeny": "عدم السماح",
    "micAllow": "سماح",
    "pageErrorTitle": "DeepSteam",
-   "pageErrorBody": "تعذّر فتح الصفحة المحلية. تم الاحتفاظ بسجلاتك وإعدادات النماذج. يُرجى إعادة فتح التطبيق."
+   "pageErrorBody": "تعذّر فتح الصفحة المحلية. تم الاحتفاظ بسجلاتك وإعدادات النماذج. يُرجى إعادة فتح التطبيق.",
+   "unsavedTitle": "إعدادات غير محفوظة",
+   "unsavedMessage": "توجد تغييرات في الإعدادات لم تُطبَّق بعد وستُفقد.",
+   "unsavedDetail": "ارجع إلى الإعدادات لتطبيقها أو حفظها كمسودة.",
+   "unsavedLeave": "تجاهل التغييرات",
+   "unsavedStay": "العودة إلى الإعدادات"
   }
  }
 }

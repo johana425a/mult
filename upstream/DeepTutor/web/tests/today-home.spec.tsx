@@ -118,7 +118,7 @@ it("shows due reviews first, then the next concept and recent mistakes", async (
 it("starts one review per press in the workspace that owns the path", async () => {
   render(<TodayPage />);
   const reviews = await screen.findByRole("region", { name: "Review first" });
-  const button = within(reviews).getByRole("button", { name: "Review" });
+  const button = within(reviews).getByRole("button", { name: "Start review" });
   fireEvent.click(button);
   fireEvent.click(button);
   expect(start.startMasteryReview).toHaveBeenCalledTimes(1);
@@ -152,6 +152,21 @@ it("continues the next concept of a path", async () => {
     objectiveName: "Allosteric regulation",
     workspaceId: "ws-848",
   });
+});
+
+it.each([
+  ["chapter_test", "Take the chapter test"],
+  ["review", "Start review"],
+  ["answer_pending", "Answer the open question"],
+])("says what a press leads to when it is not the next lesson: %s", async (action, name) => {
+  // A course with every objective mastered used to offer only "Continue".
+  const base = plan();
+  vi.mocked(today.getToday).mockResolvedValue(
+    plan({ learn_next: base.learn_next.map((item) => ({ ...item, action, mastered: 9 })) }),
+  );
+  render(<TodayPage />);
+  const learn = await screen.findByRole("region", { name: "Learn next" });
+  expect(within(learn).getByRole("button", { name })).toBeEnabled();
 });
 
 it("practises saved wrong questions in place and refreshes afterwards", async () => {

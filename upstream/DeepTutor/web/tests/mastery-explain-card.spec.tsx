@@ -118,21 +118,31 @@ describe("MasteryExplainCard structured feedback", () => {
       }));
       vi.stubGlobal("fetch", fetchMock);
       const onSubmit = vi.fn();
-      render(
+      const card = (disabled = false) => (
         <MasteryExplainCard
           prompt="Pick one"
           focus={[]}
           progress="1/6"
           pointId="point_1"
           options={["A. alpha", "B. beta", "C. gamma", "D. delta"]}
+          disabled={disabled}
           onSubmit={onSubmit}
-        />,
+        />
       );
-      return { fetchMock, onSubmit };
+      const { rerender } = render(card());
+      return { fetchMock, onSubmit, stream: (on: boolean) => rerender(card(on)) };
     };
     const open = { point_id: "point_1", covered: false, correct: false, answer: "", correct_answer: "" };
 
     afterEach(() => vi.unstubAllGlobals());
+
+    it("says once what to do, and nothing more after a choice", () => {
+      drill([open]);
+      expect(screen.getAllByText(/Choose/)).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "A" }));
+      expect(screen.queryByText(/Choose/)).toBeNull();
+      expect(screen.getByText(/^Selected/)).toBeTruthy();
+    });
 
     it("sends point_id, shows the result and waits for the learner to go on", async () => {
       const { fetchMock, onSubmit } = drill([open], {
@@ -168,6 +178,16 @@ describe("MasteryExplainCard structured feedback", () => {
     it("shows what was answered when the page is opened again", async () => {
       drill([{ ...open, covered: true, correct: true, answer: "C", correct_answer: "C" }]);
       expect(await screen.findByText("Correct")).toBeTruthy();
+      expect(screen.queryByText("Submit")).toBeNull();
+    });
+
+    it("shows an answer that was typed in the composer", async () => {
+      const points = [{ ...open }];
+      const { stream } = drill(points);
+      stream(true);
+      Object.assign(points[0], { covered: true, correct: false, answer: "A", correct_answer: "C" });
+      stream(false);
+      expect(await screen.findByText(/^Not quite/)).toBeTruthy();
       expect(screen.queryByText("Submit")).toBeNull();
     });
   });

@@ -103,13 +103,15 @@ class SessionTitleService:
                     f"[Assistant]\n{_clip_text(first_assistant, 1500)}"
                 )
 
+            from deeptutor.services.llm.reasoning_params import SHORT_REPLY
+
             async def _collect_title() -> str:
                 buf: list[str] = []
                 async for c in llm_stream(
                     prompt=user_prompt,
                     system_prompt=sys_prompt,
                     temperature=0.3,
-                    max_tokens=80,
+                    **SHORT_REPLY,
                 ):
                     buf.append(c)
                 return "".join(buf)

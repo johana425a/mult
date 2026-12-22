@@ -207,6 +207,7 @@ async def test_only_text_written_for_the_learner_reaches_the_answer(pipeline, ow
     assert not stream._history  # the orchestrator reports it, and may still retry
     await pipeline()._emit_visible_failure(stream, own)
     assert str(own) in text_of(stream)
+    assert text_of(stream).startswith('\n\n')  # never glued to what stood there before
 
 
 @pytest.mark.parametrize('config,message,said', [
@@ -463,6 +464,41 @@ async def test_a_model_that_will_not_search_is_asked_once(monkeypatch):
 async def test_reasoning_only_and_empty_replies_are_not_answers():
     assert research._recover_report_step_reply(LabeledStepResult(label=LABEL_UNKNOWN, text=''), expected_label='INTRO', expected_section_number=1,
                                                expected_title='引言', repeated=True) == (LABEL_UNKNOWN, '')
+
+
+def activity_of(stream):
+    return ''.join(event.content for event in stream._history if event.type.value == 'thinking')
+
+
+PLAN = {'analysis': '两道选择题，由易到难。', 'templates': [
+    {'topic': '酶的本质', 'question_type': 'choice', 'difficulty': 'easy'}, {'topic': '活性部位', 'question_type': 'choice', 'difficulty': 'medium'}]}
+
+
+@pytest.mark.parametrize('label', ['``PLAN``\n', ''])
+async def test_the_plan_is_listed_and_its_json_is_not(label):
+    stream = StreamBus()
+    plan = await quiz_pipeline()._plan(
+        user_message='出两道题', exploration_trace='', num_questions=2, difficulty='', allowed_types=['choice'],
+        per_type_counts={'choice': 2}, stream=stream, client=Model(label + json.dumps(PLAN, ensure_ascii=False)))
+    assert len(plan.templates) == 2
+    assert activity_of(stream) == '两道选择题，由易到难。\n\n1. 酶的本质\n2. 活性部位'
+
+
+async def test_a_question_without_its_label_does_not_show_its_answer():
+    stream = StreamBus()
+    pair = await quiz_pipeline()._quiz_one(
+        template=template(), question_number=1, total_questions=1, exploration_trace='', plan=quiz.QuizPlan(analysis='', templates=[template()]),
+        user_message='酶', previous_pairs=[], image_attachments=[], context=UnifiedContext(session_id='s', user_message='酶'),
+        stream=stream, client=Model('``THINK``\n先想想考什么。', BODY))
+    assert pair.correct_answer == 'A' and activity_of(stream) == '先想想考什么。'
+
+
+async def test_an_outline_without_its_label_stays_out_of_the_activity_list():
+    stream = StreamBus()
+    items = await report_pipeline()._decompose(
+        topic='酶', context=UnifiedContext(session_id='s', user_message='酶'), stream=stream,
+        client=Model(json.dumps([{'title': '酶的结构', 'overview': '从一级结构讲起'}], ensure_ascii=False)))
+    assert [item.title for item in items] == ['酶的结构'] and activity_of(stream) == ''
 
 
 _run_async_tests(globals())

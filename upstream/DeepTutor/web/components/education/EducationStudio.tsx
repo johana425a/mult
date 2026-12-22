@@ -9,6 +9,7 @@ import { LearnerFacingError } from "@/lib/learner-failure";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -29,7 +30,7 @@ import {
 } from 'lucide-react'
 import { FeaturePage, PageHeader, pageActionClass } from '@/components/layout/FeaturePage'
 import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
-import { serviceMessage } from '@/lib/service-message'
+import { isKnownServiceMessage, serviceMessage } from '@/lib/service-message'
 import { classroomForm, languageSettingsPatch, narrationSettingsPatch, type ClassroomSettings, type ModelConnection } from '@/lib/model-connection'
 import { ConnectionSummary } from './ConnectionSummary'
 import { UnifiedModelControl } from '@/components/common/UnifiedModelControl'
@@ -178,6 +179,12 @@ function ErrorDetails({ message }: { message: string }) {
   )
 }
 
+/** Why a lesson failed: the service's reason when it was written for the learner. */
+function lessonFailure(message: string): string {
+  if (isKnownServiceMessage(message)) return serviceMessage(message)
+  return calmActionError(new Error(message), 'action')
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response
   try {
@@ -192,13 +199,28 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     )
   }
   const body = await response.json().catch(() => ({}))
-  if (!response.ok)
-    throw new Error(
-      typeof body.detail === 'string'
-        ? serviceMessage(body.detail)
-        : standaloneCopy('Request failed ({{status}}). Try again later.', { status: response.status })
-    )
+  if (!response.ok) throw refusal(response.status, body.detail)
   return body as T
+}
+
+/** The service said no and gave a reason: the learner reads that reason. */
+class ServiceRefusal extends LearnerFacingError {
+  constructor(message: string, readonly code = '', readonly pictures = 0) {
+    super(message)
+  }
+}
+
+function refusal(status: number, detail: unknown): Error {
+  const { code, message, pictures } =
+    typeof detail === 'string' ? { code: '', message: detail, pictures: 0 } : ((detail || {}) as Record<string, unknown>)
+  // Only a sentence with a translation of its own was written for the learner.
+  if (typeof message === 'string' && isKnownServiceMessage(message))
+    return new ServiceRefusal(serviceMessage(message), String(code || ''), Number(pictures) || 0)
+  return new Error(
+    typeof message === 'string'
+      ? serviceMessage(message)
+      : standaloneCopy('Request failed ({{status}}). Try again later.', { status })
+  )
 }
 function json(value: unknown): RequestInit {
   return {
@@ -255,7 +277,10 @@ export function EducationStudio() {
   const [serviceOrigins, setServiceOrigins] = useState({ portal: 'deepsteam://portal', classroom: 'deepsteam://classroom' })
   useEffect(() => { setServiceOrigins({ portal: deepsteamService(3791), classroom: deepsteamService(3793) }) }, [])
   const API = `${serviceOrigins.portal}/api`
-  const OPENMAIC = serviceOrigins.classroom
+  // The classroom is an app of its own; it follows the language named here.
+  const { i18n } = useTranslation()
+  const classroomPage = (id = '') =>
+    `${serviceOrigins.classroom}/${id && `classroom/${encodeURIComponent(id)}`}?lang=${i18n.language}`
   const [tab, setTab] = useState<Tab>('classroom')
   const [materials, setMaterials] = useState<Material[]>([])
   const [selectedMaterialIds, setSelectedMaterialIds] = useState<Set<string>>(new Set())
@@ -283,6 +308,7 @@ export function EducationStudio() {
   const [preview, setPreview] = useState<Material | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [refused, setRefused] = useState<ServiceRefusal | null>(null)
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [showVideo, setShowVideo] = useState(false)
@@ -358,11 +384,13 @@ export function EducationStudio() {
     if (busy) return
     setBusy(name)
     setError('')
+    setRefused(null)
     setNotice('')
     try {
       await work()
     } catch (e) {
-      setError(calmActionError(e, "action"))
+      if (e instanceof ServiceRefusal) setRefused(e)
+      else setError(calmActionError(e, "action"))
     } finally {
       setBusy('')
     }
@@ -437,8 +465,7 @@ export function EducationStudio() {
       setRangeMaterialId(result.id); setSourcePicker('range')
     })
   }
-  const createLesson = (event: FormEvent) => {
-    event.preventDefault()
+  const createLesson = (pictures: 'read' | 'leave_out' = 'read') => {
     void act('generate', async () => {
       const item = await request<Lesson>(
         '/lessons',
@@ -446,6 +473,7 @@ export function EducationStudio() {
           material_id: materialId,
           title: title.trim() || selectedMaterial?.title || standaloneCopy("New interactive classroom"),
           goal: goal.trim(),
+          pictures,
           ...(unifiedClassroom ? { llm_selection: classroomSelection } : {}),
           ...(objectiveLink
             ? {
@@ -553,7 +581,7 @@ export function EducationStudio() {
               <RefreshCw size={14} className={busy === 'refresh' ? 'animate-spin' : ''} />
               {standaloneCopy("Refresh")}
             </button>
-            <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
+            <a href={classroomPage()} target="_blank" rel="noreferrer" className={secondary}>
               {standaloneCopy("Classroom center")} <ArrowUpRight size={14} />
             </a>
           </>
@@ -593,6 +621,35 @@ export function EducationStudio() {
           </button>
         ))}
       </nav>
+      {refused && (
+        <div
+          data-anim="fold"
+          role="alert"
+          className="mb-5 flex gap-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-surface)] p-4 text-sm leading-relaxed"
+        >
+          <div className="flex-1 space-y-3">
+            {refused.code === 'model_vision_not_verified' ? (
+              <>
+                <p className="font-medium">
+                  {standaloneCopy('This material has {{count}} pictures, and the selected model could not read a test picture.', { count: refused.pictures })}
+                </p>
+                <p className="text-[var(--muted-foreground)]">
+                  {standaloneCopy('Choose a model that accepts images at the top of this page and generate again. Or make the lesson from the text only: it then says that the pictures were not read.')}
+                </p>
+                <button type="button" className={secondary} disabled={!!busy} onClick={() => createLesson('leave_out')}>
+                  <FileText size={15} />
+                  {standaloneCopy('Use the text only')}
+                </button>
+              </>
+            ) : (
+              <p>{refused.message}</p>
+            )}
+          </div>
+          <button type="button" aria-label={standaloneCopy("Dismiss error")} onClick={() => setRefused(null)}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {error && (
         <div
           data-anim="fold"
@@ -668,9 +725,11 @@ export function EducationStudio() {
                 {selectedLesson.error && (
                   <div className="space-y-2">
                     {!retainedReview(selectedLesson) && (
-                      <p className="text-[var(--destructive)]">{standaloneCopy("The classroom task did not finish. Check the settings or try again later.")}</p>
+                      <p className="text-[var(--destructive)]">{lessonFailure(selectedLesson.error)}</p>
                     )}
-                    <ErrorDetails message={selectedLesson.error} />
+                    {(retainedReview(selectedLesson) || !isKnownServiceMessage(selectedLesson.error)) && (
+                      <ErrorDetails message={selectedLesson.error} />
+                    )}
                   </div>
                 )}
                 {selectedLesson.status === 'awaiting_reconnect' && (
@@ -707,7 +766,7 @@ export function EducationStudio() {
                     <iframe
                       key={selectedLesson.classroom_id}
                       title={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
-                      src={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id)}`}
+                      src={classroomPage(selectedLesson.classroom_id)}
                       className="h-[76vh] min-h-[540px] w-full bg-[var(--background)]"
                       allow="fullscreen; autoplay; microphone"
                       allowFullScreen
@@ -715,7 +774,7 @@ export function EducationStudio() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <a
-                      href={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id)}`}
+                      href={classroomPage(selectedLesson.classroom_id)}
                       target="_blank"
                       rel="noreferrer"
                       className={secondary}
@@ -744,7 +803,7 @@ export function EducationStudio() {
                     {standaloneCopy("The full draft was retained, but source verification has not passed. Compare its explanations, conditions and images with the original. This draft is not yet a completed classroom, and narration or video has not been generated automatically.")}
                   </p>
                   <a
-                    href={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id!)}`}
+                    href={classroomPage(selectedLesson.classroom_id!)}
                     target="_blank"
                     rel="noreferrer"
                     className={secondary}
@@ -775,7 +834,10 @@ export function EducationStudio() {
           ) : (
             <>
               <form
-                onSubmit={createLesson}
+                onSubmit={event => {
+                  event.preventDefault()
+                  createLesson()
+                }}
                 className={`${panelClass} mx-auto max-w-3xl p-5 sm:p-7`}
               >
                 <div className="mb-6 flex items-center gap-3">
@@ -1278,7 +1340,7 @@ export function EducationStudio() {
               <Link href="/settings" className={secondary}>
                 {standaloneCopy("Model settings")} <ArrowUpRight size={14} />
               </Link>
-              <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
+              <a href={classroomPage()} target="_blank" rel="noreferrer" className={secondary}>
                 {standaloneCopy("More classroom settings")} <ArrowUpRight size={14} />
               </a>
             </div>

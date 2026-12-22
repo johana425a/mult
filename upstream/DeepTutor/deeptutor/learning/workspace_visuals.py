@@ -43,6 +43,19 @@ class VisualEvidence:
     content: list[dict[str, Any]]
     manifest: list[dict[str, Any]]
     formula_review: dict[str, Any] | None = None
+    #: Pictures of the sources that no model has looked at.
+    unseen: int = 0
+    reason: str = ""
+
+    def unseen_note(self) -> str:
+        """What a prompt and a report must say about the pictures left out."""
+        if not self.unseen:
+            return ""
+        return (
+            f"{self.unseen} picture(s) in the selected sources were not looked at, because "
+            f"{self.reason}. Only the text of those places is known. Do not describe the pictures "
+            "or base a statement on them."
+        )
 
     def messages(self, system_prompt: str, prompt: str) -> list[dict[str, Any]]:
         return [
@@ -66,14 +79,29 @@ async def _read_asset(workspace_id: str, **request) -> dict[str, Any]:
 async def collect_workspace_visuals(
     sources: list[TopicSource], *, model: str | None = None, binding: str | None = None,
 ) -> VisualEvidence:
-    """Fetch every selected asset, or fail explicitly before any model call.
+    """Fetch the pictures of the sources that a model has to look at.
 
     Sources must be server-grounded snapshots in the active workspace. The
     asset reader additionally checks the selected document hash; MD image ids
     themselves bind the relative image content version.
+
+    When the sources have text too, a model that cannot read pictures, or more
+    pictures than one request holds, no longer stops the course or the book:
+    ``unseen`` counts what was left out and ``unseen_note`` says so. Without any
+    text there is nothing to work from, and the failure stays explicit.
     """
-    selected: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    groups: list[list[tuple[dict[str, Any], dict[str, Any]]]] = []
     seen: set[tuple[str, str, str, str]] = set()
+    has_text = any(
+        str(unit.get("text") or "").strip()
+        for source in sources
+        for unit in (source.metadata or {}).get("units") or []
+    )
+    unseen = sum(
+        int(unit.get("pictures_not_shown") or 0)
+        for source in sources
+        for unit in (source.metadata or {}).get("units") or []
+    )
     for source in sources:
         metadata = source.metadata or {}
         if str(metadata.get("read_error") or "").startswith("workspace_document_visual_limit"):
@@ -89,6 +117,8 @@ async def collect_workspace_visuals(
             raise WorkspaceVisualError("The image is outside the current workspace or its location has expired. Reselect the material in this workspace.") from exc
         if not identity.get("document_sha256"):
             raise WorkspaceVisualError("The material image has no file-version information. Reselect the material.")
+        selected: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        groups.append(selected)
         for unit in units:
             for asset in unit.get("assets") or []:
                 asset_id = asset.get("id")
@@ -99,13 +129,30 @@ async def collect_workspace_visuals(
                     continue
                 seen.add(key)
                 selected.append((identity, {**asset, "locator": asset.get("locator") or unit.get("locator") or {}}))
-    if not selected:
-        return VisualEvidence([], [])
-    if len(selected) > MAX_VISUAL_IMAGES:
+    # One picture of each source in turn, so the first file cannot use up the room.
+    ordered = [
+        group[place]
+        for place in range(max(map(len, groups), default=0))
+        for group in groups
+        if place < len(group)
+    ]
+    selected, spare = ordered[:MAX_VISUAL_IMAGES], ordered[MAX_VISUAL_IMAGES:]
+    unseen += len(spare)
+    if spare and not has_text:
         raise WorkspaceVisualError(
-            f"This selection contains {len(selected)} source images; one read supports {MAX_VISUAL_IMAGES}. Select fewer pages or sources; images have not been skipped."
+            f"This selection contains {len(ordered)} source images; one read supports {MAX_VISUAL_IMAGES}. Select fewer pages or sources; images have not been skipped."
         )
-    assert_visual_model(model=model, binding=binding)
+    limit_reason = f"one request holds {MAX_VISUAL_IMAGES}"
+    if not selected:
+        return VisualEvidence([], [], unseen=unseen, reason=limit_reason)
+    try:
+        assert_visual_model(model=model, binding=binding)
+    except WorkspaceVisualError:
+        if not has_text:
+            raise
+        return VisualEvidence(
+            [], [], unseen=unseen + len(selected), reason="the selected model does not read pictures"
+        )
     content: list[dict[str, Any]] = []
     manifest: list[dict[str, Any]] = []
     total = 0
@@ -146,4 +193,4 @@ async def collect_workspace_visuals(
     with formula_review_scope():
         content, review = await review_native_visuals(content, manifest,
             source_text='\n\n'.join(source.excerpt for source in sources))
-    return VisualEvidence(content, manifest, review)
+    return VisualEvidence(content, manifest, review, unseen=unseen, reason=limit_reason)

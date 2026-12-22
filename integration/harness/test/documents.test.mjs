@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readDocument, workspaceFileCatalog, runReaderProcess, packagedDependencies, documentModelView, documentPending } from '../documents.mjs';
+import { readDocument, workspaceFileCatalog, runReaderProcess, packagedDependencies, documentModelView, documentPending, joinedUnits, withoutPageBudget } from '../documents.mjs';
 import { checkedWorkspacePath } from '../workspaces.mjs';
 import { workspaceRequest } from '../workspace_http.mjs';
 
@@ -28,6 +28,24 @@ test('model view keeps the next position at both ends and drops duplicated text'
   assert.match(rendered.slice(0, 4096), /"next_cursor":"abc"/); assert.match(rendered.slice(-1024), /start_unit=2/);
   assert.equal(view.text, undefined); assert.equal(view.units[0].unit_text_sha256, undefined); assert.equal(view.units[0].text.length, 9000);
   assert.deepEqual(documentModelView({ ok: true, asset: {} }), { ok: true, asset: {} });
+});
+
+test('a note is one unit with one range, not one unit for each line', () => {
+  const line = (number, text, more = {}) => ({ kind: 'line', text, unit_index: number, extraction: 'text', status: 'ready', locator: { line_start: number, line_end: number }, ...more });
+  const figure = line(4, 'figure', { assets: [{ id: 'x' }] });
+  const units = [line(1, 'a\n'), line(2, 'b'), line(3, 'c\n'), figure, line(5, 'd'), line(7, 'e'), { kind: 'page', text: 'p', locator: { page: 1 } }];
+  const joined = joinedUnits(units);
+  assert.deepEqual(joined.map(unit => unit.text), ['a\nb\nc\n', 'figure', 'd', 'e', 'p']);
+  assert.deepEqual(joined[0].locator, { line_start: 1, line_end: 3 }); assert.equal(joined[0].unit_index_end, 3); assert.equal(joined[1], figure);
+  assert.equal(units[0].text, 'a\n', 'the logged result is not changed');
+  const lines = Array.from({ length: 300 }, (_, index) => line(index + 1, `Line ${index + 1} makes one point.\n`));
+  const view = documentModelView({ ok: true, units: lines, truncated: false, coverage: { returned_locators: lines.map(unit => unit.locator) } });
+  assert.equal(view.units.length, 1); assert.deepEqual(view.coverage.returned_locators, [{ line_start: 1, line_end: 300 }]);
+});
+
+test('a page budget from the model does not end the read of a format without pages', () => {
+  for (const path of ['a.md', 'A.TXT', 'b.docx', 'c.xlsx']) assert.deepEqual(withoutPageBudget(path, { path, max_units: 3 }), { path });
+  assert.deepEqual(withoutPageBudget('a.pdf', { max_units: 3 }), { max_units: 3 });
 });
 
 test('a read still waiting on local MinerU is shown as pending with how to come back', () => {

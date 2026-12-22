@@ -9,6 +9,7 @@ import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse, urlencode
 
 import httpx
@@ -679,6 +680,13 @@ async def harness_workspace_search_status(request: Request):
     return await harness_bridge().workspace_search_status(**body)
 
 
+@app.post('/api/harness/internal/web-search')
+async def harness_web_search(request: Request):
+    authenticate_service(request)
+    body = await workspace_input(request, {'query'})
+    return await harness_bridge().transport.native_service('POST', 'web-search', body)
+
+
 async def ensure_execution_host():
     bridge = harness_bridge()
     if not await HOST_RECOVERY.ensure(bridge.transport):
@@ -1233,6 +1241,8 @@ class LessonInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     goal: str = Field(min_length=1, max_length=6000)
     llm_selection: dict | None = None
+    # 'leave_out' is the learner's own choice for a model that cannot see.
+    pictures: Literal['read', 'leave_out'] = 'read'
     # Optional: the Mastery objective this lesson teaches. Its closing quiz
     # then counts toward that objective (ADR 0021).
     mastery_path_id: str = Field(default='', max_length=200, pattern=r'^[A-Za-z0-9_.:-]*$')
@@ -1313,6 +1323,31 @@ async def demo_lesson():
     return item
 
 
+PICTURES_LEFT_OUT = 'This lesson uses only the text of the material. The pictures in it were not read.'
+
+
+def sees_pictures(execution):
+    return ((execution.get('resolved_model') or {}).get('capabilities') or {}).get('vision_verified') is True
+
+
+async def lesson_model(value, pictures):
+    """The model of one lesson. Pictures go only to a model that has shown it can see (ADR 0052).
+
+    No screen asked for that proof, so a learner's own model could never give
+    it. The first lesson with pictures now asks, with one small generated image.
+    """
+    selection = {'llm_selection': value.llm_selection} if 'llm_selection' in value.model_fields_set else {}
+    execution = await harness_bridge().execution_config(**selection)
+    if not pictures or sees_pictures(execution):
+        return execution
+    if await harness_bridge().check_picture_input(value.llm_selection):
+        execution = await harness_bridge().execution_config(**selection)
+        if sees_pictures(execution):
+            return execution
+    raise HTTPException(409, {'code': 'model_vision_not_verified', 'pictures': pictures,
+        'message': 'The selected model could not read a test picture, and this material has pictures. Choose a model that accepts images, or use the text only.'})
+
+
 @app.post('/api/lessons', status_code=202)
 async def create_lesson(value: LessonInput):
     source = store.get('materials', value.material_id)
@@ -1324,12 +1359,13 @@ async def create_lesson(value: LessonInput):
             snapshot = await material_sources.classroom_snapshot(source, UPLOADS)
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(409, 'The material scope is not ready: ' + safe_error(exc)) from None
-    selection_args = {'llm_selection': value.llm_selection} if 'llm_selection' in value.model_fields_set else {}
-    execution = await harness_bridge().execution_config(**selection_args)
-    if (snapshot and snapshot.get('images')
-            and ((execution.get('resolved_model') or {}).get('capabilities') or {}).get('vision_verified') is not True):
-        raise HTTPException(409, {'code': 'model_vision_not_verified',
-            'message': 'The current model has not passed the image input check. Switch to a model that accepts images, such as V4.1-Flash.'})
+    if snapshot and snapshot.get('images') and value.pictures == 'leave_out':
+        if not snapshot['text'].strip():
+            raise HTTPException(409, {'code': 'material_only_pictures',
+                'message': 'This part of the material has only pictures. Choose a model that accepts images, or another part.'})
+        snapshot = {**snapshot, 'images': [], 'image_sources': [], 'pictures_left_out': len(snapshot['images']),
+                    'warning': '; '.join(filter(None, (PICTURES_LEFT_OUT, snapshot.get('warning'))))}
+    execution = await lesson_model(value, len((snapshot or {}).get('images') or []))
     config = {**execution['provider'], 'execution_id': execution.get('execution_id'), 'model_snapshot': execution.get('model_snapshot')}
     if not config.get('model') or not config.get('base_url'):
         raise HTTPException(409, 'Enter the model name and API address in Settings. Saving does not call a model; selected materials are sent only when you generate.')
@@ -1443,8 +1479,13 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
             if lesson_deleting(lesson_id):
                 return
             formula_report = parsed.get('formula_review') or {}
-            if ((formula_report.get('counts') or {}).get('source_only') or formula_report.get('unscanned_images')):
+            note = ''
+            if (formula_report.get('counts') or {}).get('source_only'):
                 note = 'Some formulas remain unverified. Their original images are retained; missing expressions are not reconstructed.'
+            elif formula_report.get('unscanned_images'):
+                # Nothing looked for formulas in these pictures, so none is known to be there.
+                note = 'The pictures were not checked for formulas. Compare any formula in them with the original.'
+            if note:
                 parsed['warning'] = '; '.join(filter(None, (parsed.get('warning'), note)))
             if parsed.get('truncated') or parsed.get('warning'):
                 store.update('lessons', lesson_id, warning=str(parsed.get('warning') or 'Parsing results were truncated. Complete source coverage has not been confirmed.'))
@@ -1455,6 +1496,9 @@ async def generate_lesson(lesson_id, resume=False, frozen_provider=None, retry_f
             image_scope = json.dumps([{'image_index': entry['image_index'], 'locator': entry['locator']}
                                       for entry in parsed.get('image_sources', [])], ensure_ascii=False)
             requirement = f"Lesson title: {item['title']}\nLearning goal: {item['goal']}\nSelected material: {source['filename']}\nMaterial version: {parsed.get('document', {}).get('sha256', '')}\nReading scope: {source_scope}\nAttached image order and source mapping: {image_scope}\nCover only the attached selected scope; do not claim full-book coverage. Generate a Chinese visual lesson (use another language only when explicitly requested) from the attached materials and preserve relevant source images. Distinguish source content from supplementary explanation and never invent source references. End with questions that check understanding."
+            if parsed.get('pictures_left_out'):
+                requirement += (f"\nThe selected scope also holds {parsed['pictures_left_out']} picture(s) that were not supplied, because the learner chose a text-only lesson. "
+                                "Say so once at the beginning. Never describe these pictures or claim to have seen them; where the text refers to one, name it and send the learner to the original material.")
             requirement += '\n' + teaching_notes(parsed)
             if config.get('tts_mode', 'local') == 'local':
                 tts = {'provider': 'windows-system-tts', 'model': 'system-speech', 'voice': 'auto'}

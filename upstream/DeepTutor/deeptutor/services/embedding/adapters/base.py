@@ -59,6 +59,9 @@ class EmbeddingRequest:
             Cohere v4) consume this directly; text-only adapters MUST raise
             ``ValueError`` if it is set so the caller can route differently.
             When ``contents`` is set, ``texts`` is ignored.
+        interactive: Somebody waits for this vector (a search question). An
+            adapter then gives up after seconds instead of sitting out a rate
+            limit that indexing in the background can wait for.
         enable_fusion: DashScope-specific. ``True`` fuses all multimodal items
             into one vector; ``False`` (or None) returns one vector per item.
     """
@@ -73,6 +76,7 @@ class EmbeddingRequest:
     late_chunking: Optional[bool] = False
     contents: Optional[List[Dict[str, Any]]] = None
     enable_fusion: Optional[bool] = None
+    interactive: bool = False
 
 
 @dataclass
@@ -139,6 +143,10 @@ class BaseEmbeddingAdapter(ABC):
     # provider returns for the same text: switching it on for a backend that
     # previously sent no role invalidates every index already built with it.
     SUPPORTS_INPUT_TYPE: bool = False
+
+    # The passing faults this adapter repeats itself ("server", "rate_limit",
+    # "transport"); ``EmbeddingClient`` repeats the others.
+    REPEATS: frozenset[str] = frozenset()
 
     def __init__(self, config: Dict[str, Any]):
         """

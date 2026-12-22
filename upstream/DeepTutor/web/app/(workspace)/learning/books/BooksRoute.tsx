@@ -163,22 +163,51 @@ function BookPageInner() {
 
   // ── Data loaders ───────────────────────────────────────────────────
 
+  /**
+   * Run a mutation; when only our revision is behind, catch up and run it again.
+   *
+   * Writing a chapter takes minutes and moves the revision at its very start,
+   * so in a personal book the "conflict" was the reader's own chapter: every
+   * note, edit or retry made meanwhile was refused once. A shared book still
+   * asks its reader to look at what somebody else changed first.
+   */
+  const withLatestRevision = useCallback(
+    async <T,>(run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run()
+      } catch (err) {
+        if (!(err instanceof BookApiError) || err.status !== 409 || !selectedBookId) throw err
+        let latest: BookDetail
+        try {
+          latest = await bookApi.get(selectedBookId, { includeBlocks: false })
+        } catch {
+          // The conflict is still the error the reader can act on.
+          throw err
+        }
+        revisionRef.current = latest.book.revision
+        if (err.code !== 'book_revision_conflict' || latest.book.source === 'shared') throw err
+        return await run()
+      }
+    },
+    [selectedBookId]
+  )
+
   /** Run a mutation, surfacing failures instead of dropping them. */
   const guard = useCallback(
     async (action: string, run: () => Promise<void>): Promise<void> => {
       try {
-        await run()
+        await withLatestRevision(run)
       } catch (err) {
         if (err instanceof BookApiError && err.status === 409 && selectedBookId) {
-          try {
-            const latest = await bookApi.get(selectedBookId, {
-              includeBlocks: false,
-            })
-            revisionRef.current = latest.book.revision
-            setDetail(latest)
-          } catch {
-            // Keep the original conflict as the actionable error.
-          }
+          void bookApi.get(selectedBookId, { includeBlocks: false }).then(
+            latest => {
+              revisionRef.current = latest.book.revision
+              setDetail(latest)
+            },
+            () => {
+              // Keep the original conflict as the actionable error.
+            }
+          )
         }
         notify(bookErrorMessage(err, t, i18n?.language), {
           tone: 'info',
@@ -187,7 +216,7 @@ function BookPageInner() {
         console.error(`${action} failed:`, err)
       }
     },
-    [selectedBookId, t]
+    [withLatestRevision, selectedBookId, t, i18n?.language]
   )
 
   const refreshBooks = useCallback(async () => {
@@ -239,8 +268,13 @@ function BookPageInner() {
   }, [])
 
   const applyBookRevision = useCallback((revision: number) => {
-    revisionRef.current = revision
-    setDetail(current => (current ? { ...current, book: { ...current.book, revision } } : current))
+    // A chapter that took minutes answers with the revision it started from.
+    // Later actions have moved on since; going back would refuse the next one.
+    const latest = Math.max(revision, revisionRef.current ?? 0)
+    revisionRef.current = latest
+    setDetail(current =>
+      current ? { ...current, book: { ...current.book, revision: latest } } : current
+    )
   }, [])
 
   const hydratePage = useCallback(
@@ -736,13 +770,15 @@ function BookPageInner() {
     if (!detail || !selectedPage) return
     const pageId = selectedPage.id
     try {
-      const { book_revision } = await bookApi.updateBlock({
-        book_id: detail.book.id,
-        page_id: pageId,
-        block_id: block.id,
-        body,
-        expected_revision: currentRevision(),
-      })
+      const { book_revision } = await withLatestRevision(() =>
+        bookApi.updateBlock({
+          book_id: detail.book.id,
+          page_id: pageId,
+          block_id: block.id,
+          body,
+          expected_revision: currentRevision(),
+        })
+      )
       applyBookRevision(book_revision)
       await hydratePage(pageId)
     } catch (err) {
@@ -772,12 +808,8 @@ function BookPageInner() {
     if (!detail || !selectedPage) return
     const pageId = selectedPage.id
     try {
-      const { book_revision } = await bookApi.regenerateBlock(
-        detail.book.id,
-        pageId,
-        block.id,
-        undefined,
-        currentRevision()
+      const { book_revision } = await withLatestRevision(() =>
+        bookApi.regenerateBlock(detail.book.id, pageId, block.id, undefined, currentRevision())
       )
       applyBookRevision(book_revision)
     } catch (err) {
@@ -914,14 +946,17 @@ function BookPageInner() {
     const topic = (block.params?.topic as string | undefined) || selectedPage.title || ''
     setSupplementingBlockId(block.id)
     try {
-      const { book_revision } = await bookApi.supplement(
-        detail.book.id,
-        pageId,
-        topic,
-        currentRevision()
+      const { block: added, book_revision } = await withLatestRevision(() =>
+        bookApi.supplement(detail.book.id, pageId, topic, currentRevision(), block.id)
       )
       applyBookRevision(book_revision)
       await hydratePage(pageId)
+      // Also when it was there already: the reader asked to see it.
+      requestAnimationFrame(() =>
+        document
+          .getElementById(`block-${added.id}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      )
     } catch (err) {
       console.warn('supplementBlock failed:', err)
       notify(bookErrorMessage(err, t, i18n?.language, 'generate'), {
@@ -1094,6 +1129,7 @@ function BookPageInner() {
               <BookCreator
                 back={<button type="button" onClick={() => void handleSelectBook(null)} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft size={14} />{t('All books')}</button>}
                 book={pendingBook}
+                inputs={detail && detail.book.id === pendingBook?.id ? detail.inputs : null}
                 onCreate={handleCreate}
                 loading={creating}
                 proposal={pendingProposal}

@@ -9,13 +9,7 @@
  * page; the visualize capability now reuses them for `render_mode=html`.
  */
 
-const KATEX_RESOURCES = [
-  '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">',
-  '<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"><' +
-    "/script>",
-  '<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"><' +
-    "/script>",
-].join("\n  ");
+import { katexTags, withLocalLibraries } from "./figure-kit";
 
 const KATEX_INIT_SCRIPT =
   "<script data-katex-init>" +
@@ -23,22 +17,30 @@ const KATEX_INIT_SCRIPT =
   "<" +
   "/script>";
 
-const KATEX_HEAD = KATEX_RESOURCES + "\n  " + KATEX_INIT_SCRIPT;
+/**
+ * Tells the host when a library or style sheet could not be downloaded. The
+ * figure is then empty or incomplete, and nothing in it would say why.
+ */
+const MISSING_SCRIPT =
+  "<script data-dt-missing>" +
+  'window.addEventListener("error",function(e){var t=e.target;if(t&&(t.tagName==="SCRIPT"||t.tagName==="LINK"))parent.postMessage({type:"dt:visualize-missing"},"*")},true);' +
+  "<" +
+  "/script>";
+
+/** Where the app's own files are. A frame opened from a blob has no address of its own. */
+const appOrigin = () =>
+  typeof window === "undefined" ? "" : window.location.origin;
 
 /**
  * Inject KaTeX (CSS + JS + auto-render init) into the document's `<head>`.
- * No-op if the document already references KaTeX.
+ * No-op if the document already renders formulas itself.
  */
-export function injectKaTeX(html: string): string {
-  const lower = html.toLowerCase();
-  const hasKaTeX =
-    lower.includes("katex.min.css") ||
-    lower.includes("katex.min.js") ||
-    lower.includes("katex@") ||
-    lower.includes("cdn.jsdelivr.net/npm/katex") ||
-    lower.includes("unpkg.com/katex");
-
-  if (hasKaTeX) return html;
+export function injectKaTeX(html: string, base = appOrigin()): string {
+  // A page that only links KaTeX still shows `$…$` as text.
+  if (/katex/i.test(html) && /renderMathInElement|katex\.render/i.test(html)) {
+    return html;
+  }
+  const KATEX_HEAD = katexTags(base) + "\n  " + KATEX_INIT_SCRIPT;
 
   if (html.includes("</head>")) {
     return html.replace("</head>", KATEX_HEAD + "\n</head>");
@@ -180,10 +182,16 @@ function injectBridge(html: string): string {
   return html + "\n" + BRIDGE_SCRIPT;
 }
 
+/** Before everything else in the head, so no failed download is missed. */
+function injectMissingNotice(html: string): string {
+  return html.replace(/<head\b[^>]*>/i, (head) => head + "\n" + MISSING_SCRIPT);
+}
+
 /**
- * Convenience: inject KaTeX, sanitize, then add the host bridge. Suitable for a
- * one-shot iframe `srcdoc` write.
+ * Convenience: use the app's own libraries, inject KaTeX, sanitize, then add
+ * the host bridge. Suitable for a one-shot iframe `srcdoc` write.
  */
-export function prepareIframeHtml(html: string): string {
-  return injectBridge(sanitizeIframeHtml(injectKaTeX(html)));
+export function prepareIframeHtml(html: string, base = appOrigin()): string {
+  const page = injectKaTeX(withLocalLibraries(html, base), base);
+  return injectBridge(injectMissingNotice(sanitizeIframeHtml(page)));
 }

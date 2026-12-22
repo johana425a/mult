@@ -29,7 +29,7 @@ const routes = new Map(); const controllers = new Set(); const loginOperations =
 const same = (left, right) => typeof left === 'string' && Buffer.byteLength(left) === Buffer.byteLength(right) && timingSafeEqual(Buffer.from(left), Buffer.from(right));
 const bearer = req => String(req.headers.authorization ?? '').replace(/^Bearer /, '');
 async function rpc(path, body, signal) {
-  const timeout = AbortSignal.timeout(path.includes('surface-tools') ? 86400000 : 30000);
+  const timeout = AbortSignal.timeout(path.includes('surface-tools') ? 86400000 : path.endsWith('/web-search') ? 100000 : 30000);
   const response = await fetch(portal + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -59,6 +59,9 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
   },
   async resolveWorkspaceSearchStatus(llm_selection = null) {
     return rpc('/api/harness/internal/workspace-search-status', { llm_selection });
+  },
+  async searchWeb(query, signal) {
+    return rpc('/api/harness/internal/web-search', { query }, signal);
   },
   async invokeSurfaceTool(body, signal) {
     return rpc('/api/harness/internal/surface-tools/invoke', body, signal);

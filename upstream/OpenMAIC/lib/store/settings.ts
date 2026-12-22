@@ -1757,7 +1757,7 @@ export const useSettingsStore = create<SettingsState>()(
             const res = await fetch('/api/server-providers');
             if (!res.ok) {
               if (requestId === serverProviderRequest) set({ deepsteamConnection: undefined,
-                deepsteamConnectionError: '暂时无法读取当前连接，请确认桌面服务已启动后重试。' });
+                deepsteamConnectionError: 'deepsteam.unavailable' });
               return;
             }
             // Managed providers expose only their allowed model list (LLM/image)
@@ -1834,11 +1834,11 @@ export const useSettingsStore = create<SettingsState>()(
                 const connection = data.deepsteam?.connection;
                 newProvidersConfig[DEEPSTEAM_SHARED_PROVIDER] = {
                   ...shared, apiKey: '', baseUrl: '', defaultBaseUrl: undefined,
-                  name: connection ? `${connection.provider_label}（跟随 DeepSteam）` : 'DeepSteam 当前模型',
+                  name: connection ? `${connection.provider_label} (DeepSteam)` : 'DeepSteam',
                   icon: connection ? PROVIDERS[connection.provider as ProviderId]?.icon || shared.icon : shared.icon,
                   models: [{
                     id: connection?.model || 'current',
-                    name: connection?.model || '连接后自动选择',
+                    name: connection?.model || 'DeepSteam',
                     contextWindow: connection?.context_window,
                     // Provider capacity is not the output reserve per request.
                     outputWindow: connection?.max_output_tokens
@@ -2312,7 +2312,7 @@ export const useSettingsStore = create<SettingsState>()(
             });
           } catch (e) {
             if (requestId === serverProviderRequest) set({ deepsteamConnection: undefined,
-              deepsteamConnectionError: '暂时无法读取当前连接，请确认桌面服务已启动后重试。' });
+              deepsteamConnectionError: 'deepsteam.unavailable' });
             // Silently fail — server providers are optional
             log.warn('Failed to fetch server providers:', e);
           }

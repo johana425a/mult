@@ -74,10 +74,14 @@ export function ProvidersWorkspace() {
       );
   };
   const [adding, setAdding] = useState(false);
+  const leftAdding = useRef(false);
   useEffect(() => {
-    if (adding)
+    // The form for adding a provider is longer than the page. Leaving it keeps
+    // that scroll position, which would open the new provider halfway down.
+    if (adding || (leftAdding.current && selected))
       requestAnimationFrame(() => scrollToSettingsElement(editorRef.current));
     else if (selected) revealDetail();
+    leftAdding.current = adding;
   }, [adding, selected]);
   const [vendor, setVendor] = useState("");
   const [query, setQuery] = useState("");

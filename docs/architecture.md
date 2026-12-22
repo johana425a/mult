@@ -142,8 +142,25 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
 | 0033 | [操作に伴う動きの担当](adr-0033-interaction-motion.md) |
 | 0034 | [DeepTutor の修正を選んで取り込む方針](adr-0034-deeptutor-upstream-fixes.md) |
+| 0035 | [個別学習の行程は、学習者が選んだとおりに進める](adr-0035-mastery-course-flow.md) |
 | 0036 | [長い会話、途中の失敗、過去の回答の表示を担当するモジュール](adr-0036-long-conversations-and-turn-continuity.md) |
 | 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
 | 0039 | [モデルが本文に書いた記法の読み取り](adr-0039-model-output-forms.md) |
 | 0040 | [出題と調査レポートで、モデルの返答の乱れに耐える](adr-0040-quiz-and-research-replies.md) |
+| 0042 | [読む形に組み直す教材ファイル](adr-0042-reading-file-layout.md) |
+| 0043 | [本を最後まで書き、読む人の手を消さない](adr-0043-book-generation.md) |
+| 0044 | [選んだ資料を最後まで読む](adr-0044-local-documents-read-in-full.md) |
+| 0045 | [モデルが書いたままの図を描く](adr-0045-drawings-as-models-write-them.md) |
+| 0046 | [読めない資料と、応答しないベクトルサービスに耐える知識ベース](adr-0046-knowledge-base-reliability.md) |
+| 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
+| 0050 | [チャット画面の設定、調査の終わり、会話が属する画面](adr-0050-settings-and-surfaces-in-chat.md) |
+| 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
+| 0052 | [授業を作る資料の図・範囲・容量](adr-0052-pictures-and-range-of-a-lesson.md) |
+| 0053 | [設定画面の言葉と状態](adr-0053-settings-in-the-learners-words.md) |
+| 0054 | [終了は必ず終わる](adr-0054-quitting-always-ends.md) |
+| 0055 | [生成した画像と動画はその場で表示する](adr-0055-generated-media-is-shown.md) |
+| 0056 | [チャットの Web 検索は、設定で選んだ検索サービスを使う](adr-0056-chat-web-search-with-the-learners-service.md) |
+| 0057 | [OpenAI のモデルが受け付ける設定は、名前の版番号で判断する](adr-0057-what-openai-models-accept.md) |
+| 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
+| 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |

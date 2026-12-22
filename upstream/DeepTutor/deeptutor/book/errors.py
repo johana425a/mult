@@ -5,4 +5,8 @@ class BookPausedError(RuntimeError):
     """Raised when a paused book rejects compilation work."""
 
 
-__all__ = ["BookPausedError"]
+class OutlineUnavailable(RuntimeError):
+    """The model wrote no outline a book could be made from."""
+
+
+__all__ = ["BookPausedError", "OutlineUnavailable"]

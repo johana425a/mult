@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.utils.model_replies import fenced_code, first_value, passage, unfenced
+
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json
 from ._prompts import get_book_prompt, load_book_prompts
@@ -42,6 +44,7 @@ def _check_json(code: str) -> str | None:
 # and the point is to catch truncation and malformed output, not to run it.
 _CHECKABLE = {
     "python": _check_python,
+    "python3": _check_python,
     "py": _check_python,
     "json": _check_json,
 }
@@ -56,6 +59,15 @@ def _syntax_error(code: str, language: str) -> str | None:
         return checker(code)
     except Exception:  # noqa: BLE001 - a checker must never break generation
         return None
+
+
+def _read_code_block(raw: str) -> dict[str, Any]:
+    """The answer of a model that wrote its code as Markdown, not as JSON."""
+    language, code = fenced_code(raw)
+    if not code:
+        return {}
+    explanation = raw[raw.rfind("```") + 3 :].strip() or raw[: raw.find("```")].strip()
+    return {"language": language, "code": code, "explanation": explanation[:600]}
 
 
 class CodeGenerator(BlockGenerator):
@@ -81,15 +93,17 @@ class CodeGenerator(BlockGenerator):
             language=language,
         )
         data = await llm_json(
-            user_prompt=user_prompt,
+            user_prompt=user_prompt + ctx.emphasis(),
             system_prompt=get_book_prompt(prompts, "system"),
             max_tokens=900,
             temperature=0.3,
             language=ctx.language,
+            expected_key="code",
             reasoning_effort="none",
+            read_text=_read_code_block,
         )
 
-        code = str(data.get("code") or "").strip()
+        code = unfenced(passage(data.get("code"), 20_000))
         if not code:
             raise GenerationFailure("LLM did not return any code.")
         if "<think" in code.lower() or "</think" in code.lower():
@@ -108,7 +122,9 @@ class CodeGenerator(BlockGenerator):
             {
                 "language": code_language,
                 "code": code,
-                "explanation": str(data.get("explanation") or "").strip(),
+                "explanation": passage(
+                    first_value(data, ("explanation", "description", "说明", "解释")), 2_000
+                ),
                 "intent": intent,
             },
             [],

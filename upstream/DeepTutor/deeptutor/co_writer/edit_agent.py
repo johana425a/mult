@@ -15,7 +15,7 @@ from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.services.llm import clean_thinking_tags
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.pipelines.pageindex import is_pageindex_kb
-from deeptutor.tools.rag_tool import rag_search
+from deeptutor.tools.rag_tool import retrieve_material
 from deeptutor.tools.web_search import web_search
 
 
@@ -268,7 +268,7 @@ class EditAgent(BaseAgent):
                 return "", None
             self.logger.info(f"Searching RAG in KB: {kb_name} for: {query}")
             try:
-                search_result = await rag_search(
+                search_result = await retrieve_material(
                     query=query, kb_name=kb_name, only_need_context=True
                 )
                 context = search_result.get("answer", "")

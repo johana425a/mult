@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any
+
+from deeptutor.utils.model_replies import whole_number
 
 from ..models import BlockType, SourceAnchor
 from .base import BlockContext, BlockGenerator, GenerationFailure
@@ -21,8 +24,11 @@ class QuizGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
-        num_questions = max(1, min(8, int(params.get("num_questions") or 3)))
-        difficulty = str(params.get("difficulty") or "medium")
+        num_questions = whole_number(params.get("num_questions"), 3, 1, 8)
+        difficulty = str(params.get("difficulty") or "medium").strip().lower()
+        if difficulty not in {"easy", "medium", "hard"}:
+            # "mixed" is in the planner's catalog: each question gets its own.
+            difficulty = ""
         question_type = str(params.get("question_type") or "")
 
         topic = chapter_title.strip() or ctx.book_id
@@ -31,6 +37,7 @@ class QuizGenerator(BlockGenerator):
         extra_context = "; ".join(filter(None, [chapter_summary, *objectives]))
         if extra_context:
             topic = f"{topic}\n\n[Chapter context: {extra_context}]"
+        topic += ctx.emphasis()
         question_types = [question_type] if question_type else []
 
         # Straight to QuestionPipeline. AgentCoordinator is a documented legacy
@@ -57,7 +64,7 @@ class QuizGenerator(BlockGenerator):
                     language=ctx.language,
                 ),
                 user_message=topic,
-                num_questions=max(1, int(num_questions or 1)),
+                num_questions=num_questions,
                 difficulty=difficulty,
                 question_types=question_types,
                 stream=get_book_bus(ctx.book_id),
@@ -103,10 +110,15 @@ class QuizGenerator(BlockGenerator):
             qa = item.get("qa_pair") or {}
             if not isinstance(qa, dict):
                 continue
+            question = str(qa.get("question") or "")
+            # The pipeline counts "q_1", "q_2" in every run. Answers are kept by
+            # block and question, so a quiz that was written again showed the
+            # reader's answer to the old question below the new one.
+            digest = hashlib.sha256(question.encode("utf-8")).hexdigest()[:8]
             out.append(
                 {
-                    "question_id": qa.get("question_id", ""),
-                    "question": qa.get("question", ""),
+                    "question_id": f"{qa.get('question_id') or 'q'}_{digest}",
+                    "question": question,
                     "question_type": qa.get("question_type", "written"),
                     "options": qa.get("options") or {},
                     "correct_answer": qa.get("correct_answer", ""),

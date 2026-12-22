@@ -1,9 +1,10 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import zh from '../locales/zh/app.json'
 import { ResolvedModelBadge } from '../components/common/ResolvedModelBadge'
 import { messageResolvedModel, publicResolvedModel } from '../lib/resolved-model'
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => (key.startsWith('Custom') && (zh as Record<string, string>)[key]) || key }) }))
 const model = { provider: 'deepseek', provider_label: 'DeepSeek', model: 'deepseek-flash', model_name: 'DeepSeek Flash', selection_source: 'override', context_window: 1_000_000 }
 
 describe('historical resolved model identity', () => {
@@ -25,5 +26,13 @@ describe('historical resolved model identity', () => {
   })
   it('reads the frozen model from a streamed turn without consulting the global default', () => {
     expect(messageResolvedModel({ events: [{ metadata: {} }, { metadata: { resolved_model: model } }] })?.context_window).toBe(1_000_000)
+  })
+  it('shows the name the learner gave a connection, and never the English word for its kind', () => {
+    const { container, rerender } = render(<ResolvedModelBadge value={{ ...model, provider: 'custom', provider_label: '硅基流动' }} />)
+    expect(container.textContent).toBe('硅基流动 · DeepSeek Flash')
+    rerender(<ResolvedModelBadge value={{ ...model, provider: 'custom', provider_label: 'Custom' }} />)
+    expect(container.textContent).toBe('自定义 · DeepSeek Flash')
+    rerender(<ResolvedModelBadge value={{ ...model, provider: 'custom_anthropic', provider_label: 'Custom (Anthropic API)' }} />)
+    expect(container.textContent).toBe('自定义（Anthropic 接口） · DeepSeek Flash')
   })
 })

@@ -13,6 +13,10 @@ import type {
   QuestionBankMaterial,
   ScoreTrend,
 } from "@/lib/notebook-api";
+import {
+  ASSESSMENT_SOURCE_LABELS,
+  FILTERABLE_SOURCES,
+} from "@/lib/assessment-sources";
 import type { BankSort, ReviewFilters } from "./useQuestionBank";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -103,12 +107,11 @@ export default function BankToolbar({
         className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] pl-2 text-[12px] text-[var(--foreground)] outline-none dt-select appearance-none"
       >
         <option value="">{t("All Sources")}</option>
-        <option value="deep_question">{t("Deep Question")}</option>
-        <option value="mastery_path">{t("Mastery Path")}</option>
-        <option value="immersive_reading">{t("Immersive Reading")}</option>
-        <option value="book">{t("Book")}</option>
-        <option value="partner_chat">{t("Partner Chat")}</option>
-        <option value="import">{t("Imported")}</option>
+        {FILTERABLE_SOURCES.map((source) => (
+          <option key={source} value={source}>
+            {t(ASSESSMENT_SOURCE_LABELS[source])}
+          </option>
+        ))}
       </select>
 
       <select

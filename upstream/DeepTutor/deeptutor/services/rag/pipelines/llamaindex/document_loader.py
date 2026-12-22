@@ -65,6 +65,16 @@ class _ImageSource:
     visual: VisualAssetCandidate | None = None
 
 
+def _ocr_fallback_ready() -> bool:
+    from deeptutor.services.parsing.engines.factory import get_parser
+
+    try:
+        parser = get_parser(_PDF_OCR_FALLBACK_ENGINE)
+        return bool(parser.is_ready(parser.resolve_config()).ready)
+    except Exception:
+        return False
+
+
 class LlamaIndexDocumentLoader:
     """Convert source files into LlamaIndex ``Document`` / ``ImageNode`` objects."""
 
@@ -99,7 +109,11 @@ class LlamaIndexDocumentLoader:
                 and not text.strip()
                 and parse_engine != _PDF_OCR_FALLBACK_ENGINE
             )
-            if scanned_pdf_needs_ocr:
+            if scanned_pdf_needs_ocr and not await asyncio.to_thread(_ocr_fallback_ready):
+                # Asking it anyway replaced the real reason in the journal by
+                # "LiteParse isn't installed".
+                self._log_scanned_pdf_without_ocr(file_path, parse_engine, len(extracted_images))
+            elif scanned_pdf_needs_ocr:
                 fallback = await asyncio.to_thread(
                     self._parse_document,
                     file_path,

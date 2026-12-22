@@ -54,7 +54,7 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "read_source": "has_sources",
     "read_memory": "has_memory",
     "list_notebook": "has_notebooks",
-    "write_note": "has_notebooks",
+    "write_note": "can_save_notes",
     "question_bank": "has_question_bank",
     "read_skill": "has_skills",
     "load_tools": "has_deferred_tools",
@@ -159,6 +159,8 @@ class ToolMountFlags:
     has_sources: bool = False
     has_memory: bool = False
     has_notebooks: bool = False
+    #: Saving needs no notebook to begin with, listing them does.
+    can_save_notes: bool = False
     has_question_bank: bool = False
     has_skills: bool = False
     has_deferred_tools: bool = False
@@ -323,7 +325,7 @@ def user_has_memory() -> bool:
 def user_has_notebooks() -> bool:
     """Whether the active user has at least one notebook.
 
-    Auto-mount gate for ``list_notebook`` + ``write_note``. Same
+    Auto-mount gate for ``list_notebook``. Same
     fail-closed posture as :func:`user_has_memory`.
     """
     try:

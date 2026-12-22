@@ -57,6 +57,35 @@ describe("MasteryQuestionCard", () => {
     rerender(<MasteryQuestionCard {...props} question={{ ...ask, teachingAfter: false }} grade={null} />);
     expect(screen.getByText(lesson)).toBeInTheDocument();
   });
+  it("lists the passages of a lesson, and says plainly when there are none", () => {
+    const props = { grade: null, answered: false, submittedAnswer: "", onSubmit: () => true };
+    const lesson = { teachingText: "Precision counts false positives." };
+    const { rerender } = render(
+      <MasteryQuestionCard {...props} question={question({ ...lesson, sourceFooter: "- book.pdf · page 4\n- notes.md\n(Matched by wording.)" })} />,
+    );
+    expect(screen.getByText("Source notes (2)")).toBeInTheDocument();
+    rerender(<MasteryQuestionCard {...props} question={question({ ...lesson, sourceFooter: "No passage of your materials matches this lesson." })} />);
+    expect(screen.queryByText(/Source notes/)).toBeNull();
+    expect(screen.getByText("No passage of your materials matches this lesson.")).toBeVisible();
+  });
+  it("tells why a written answer got its verdict and what the reference says", () => {
+    const props = { question: question({ questionType: "open" }), answered: true, submittedAnswer: "", onSubmit: () => true };
+    const grade = {
+      questionId: "q-free", isCorrect: false, result: "partial", learnerAnswer: "It is about hits.",
+      correctLabel: "Precision looks at what was found, recall at what there was to find.", correctBody: "",
+      explanation: "", note: "You are right about the hits, but you did not say what recall counts.",
+    };
+    const { rerender } = render(<MasteryQuestionCard {...props} grade={grade} />);
+    expect(screen.getByText("Partly right")).toBeInTheDocument();
+    expect(screen.queryByText("Not quite")).toBeNull();
+    expect(screen.getByText(grade.note)).toBeInTheDocument();
+    expect(screen.getByText(/^Reference answer: Precision looks/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Answer: /)).toBeNull();
+    // The reference stays readable beside a right answer in other words.
+    rerender(<MasteryQuestionCard {...props} grade={{ ...grade, isCorrect: true, result: "correct" }} />);
+    expect(screen.getByText("Correct")).toBeInTheDocument();
+    expect(screen.getByText(/^Reference answer: Precision looks/)).toBeInTheDocument();
+  });
   it("says when a correct answer does not count", () => {
     const grade = { questionId: "q-free", isCorrect: true, learnerAnswer: "", correctLabel: "", correctBody: "", explanation: "" };
     const props = { question: question(), answered: true, submittedAnswer: "", onSubmit: () => true };

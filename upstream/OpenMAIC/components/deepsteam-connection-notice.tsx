@@ -1,5 +1,6 @@
 'use client';
 
+import { useI18n } from '@/lib/hooks/use-i18n';
 import { useSettingsStore } from '@/lib/store/settings';
 import { DEEPSTEAM_SHARED_PROVIDER, deepsteamConnectionLabel } from '@/lib/config/deepsteam-connection';
 
@@ -11,18 +12,24 @@ export function DeepSteamConnectionNotice({ compact = false }: { compact?: boole
   const ttsEnabled = useSettingsStore(s => s.ttsEnabled);
   const ttsProviderId = useSettingsStore(s => s.ttsProviderId);
   const ttsConfig = useSettingsStore(s => s.ttsProvidersConfig);
+  const { t } = useI18n();
   if (providerId !== DEEPSTEAM_SHARED_PROVIDER) return null;
+  // The service sends a finished sentence; this app's own reason is a key.
+  const problem = error?.startsWith('deepsteam.') ? t(error) : error;
+  const vision = connection?.vision.verified ? 'visionVerified' : connection?.vision.configured ? 'visionConfigured' : 'visionPending';
+  const mode = !ttsEnabled ? 'narrationOff' : ttsProviderId === 'windows-system-tts' ? 'narrationWindows'
+    : ttsProviderId === 'browser-native-tts' ? 'narrationBrowser' : 'narrationOther';
   return <div className={compact ? 'max-w-72 text-[11px] text-muted-foreground' : 'px-4 pb-3 text-xs text-muted-foreground'} role="status">
-    <div>{connection ? deepsteamConnectionLabel(connection) : error || '正在读取 DeepSteam 当前模型…'}</div>
+    <div>{connection ? deepsteamConnectionLabel(connection, t) : problem || t('deepsteam.reading')}</div>
     {!compact && <div className="mt-1 flex flex-wrap items-center gap-2">
-      <span>{connection?.text.verified ? '文本连接已验证' : '文本连接待实际验证'} · {connection?.vision.verified ? '图片输入已验证' : connection?.vision.configured ? '图片输入已配置（待实测）' : '图片输入待验证'}</span>
-      <span>旁白：{ttsEnabled ? ttsProviderId === 'windows-system-tts' ? '本机 Windows 语音' : ttsProviderId === 'browser-native-tts' ? '浏览器语音（视频导出需独立配置）' : '独立语音接口' : '未启用'}</span>
+      <span>{t(connection?.text.verified ? 'deepsteam.textVerified' : 'deepsteam.textPending')} · {t(`deepsteam.${vision}`)}</span>
+      <span>{t('deepsteam.narration', { mode: t(`deepsteam.${mode}`) })}</span>
       {(!ttsEnabled || ttsProviderId === 'browser-native-tts') && ttsConfig['windows-system-tts']?.isServerConfigured &&
         <button type="button" className="underline underline-offset-2" onClick={() => {
           const settings = useSettingsStore.getState();
           settings.setTTSProvider('windows-system-tts'); settings.setTTSVoice('auto-zh'); settings.setTTSEnabled(true);
-        }}>启用本机旁白</button>}
-      <span>图像／视频生成接口可在设置中单独选择。</span>
+        }}>{t('deepsteam.enableNarration')}</button>}
+      <span>{t('deepsteam.mediaHint')}</span>
     </div>}
   </div>;
 }

@@ -97,6 +97,7 @@ class UnavailableChoiceTests(unittest.TestCase):
         compiler = BookCompiler.__new__(BookCompiler)
         asked = []
         compiler.registry = mock.Mock(get=lambda kind: asked.append(kind))
+        compiler.storage = mock.Mock(load_page=lambda _book, _page: None)
         compiler.options = mock.Mock(persist_after_each_block=False)
         block = Block(type=BlockType.ANIMATION, status=BlockStatus.PENDING, params={"focus": "f"})
         page = Page(book_id="b", chapter_id="c", title="t", blocks=[block])
@@ -138,6 +139,7 @@ class UnavailableChoiceTests(unittest.TestCase):
 
             async def run(self, context, _stream):
                 used.append(context.metadata[REQUESTED_VISUALIZER_KEY])
+                return {'completed': False}
 
         for asked in ("manim_video", "manim_image"):
             context = UnifiedContext(user_message="x", config_overrides={"render_mode": asked})
@@ -147,7 +149,6 @@ class UnavailableChoiceTests(unittest.TestCase):
                 mock.patch.object(
                     capability.VisualizeCapability, "_tool_calling_disabled_for", return_value=""
                 ),
-                self.assertRaisesRegex(RuntimeError, "visual"),
             ):
                 asyncio.run(capability.VisualizeCapability().run(context, StreamBus()))
         self.assertEqual(used, ["html", "svg"])

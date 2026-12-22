@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 VISUALIZE_MODE_KEY = "_visualizer_mode"
 VISUALIZATION_RESULT_KEY = "_visualizer_result"
+VISUALIZATION_DRAFT_KEY = "_visualizer_draft"
+# The model gets no tools in this turn and writes the payload into its answer.
+VISUALIZE_BY_TEXT_KEY = "_visualizer_by_text"
 REQUESTED_VISUALIZER_KEY = "_requested_visualizer"
 
 _VISUALIZER_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
@@ -132,6 +135,8 @@ class VisualizerPlugin:
     origin: Literal["core", "bundled", "user"]
     root: str = ""
     validator: PayloadValidator | None = None
+    #: DeepSteam: a laxer check for what can be shown although it could be better.
+    drawable: PayloadValidator | None = None
 
     def validate_payload(self, raw_payload: str) -> tuple[bool, Any, str]:
         raw = str(raw_payload or "").strip()
@@ -164,6 +169,13 @@ class VisualizerPlugin:
                     )
             return True, data, ""
         return True, raw, ""
+
+    def drawable_payload(self, raw_payload: str) -> tuple[bool, Any, str]:
+        """Whether a payload that ``validate_payload`` refuses can be shown at all."""
+        raw = str(raw_payload or "").strip()
+        if self.drawable is None or not raw or len(raw) > MAX_PAYLOAD_CHARS:
+            return False, None, ""
+        return self.drawable(raw)
 
     def serialize_payload(self, data: Any) -> str:
         if isinstance(data, str):
@@ -212,7 +224,9 @@ __all__ = [
     "MAX_PAYLOAD_CHARS",
     "MAX_MANIFEST_SCHEMA_CHARS",
     "REQUESTED_VISUALIZER_KEY",
+    "VISUALIZATION_DRAFT_KEY",
     "VISUALIZATION_RESULT_KEY",
+    "VISUALIZE_BY_TEXT_KEY",
     "VISUALIZE_MODE_KEY",
     "RendererRef",
     "VisualizationEnvelope",

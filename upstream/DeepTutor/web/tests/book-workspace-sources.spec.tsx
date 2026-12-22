@@ -28,6 +28,53 @@ it('requires a selected source for a workspace-based book instead of silently ge
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ source_mode: 'materials', source_refs: [expect.objectContaining({ kind: 'workspace_file' })] })))
 })
 
+const draft = {
+  id: 'bk_1', depth: 'deep', knowledge_bases: [], language: 'en', llm_selection: null,
+} as unknown as import('@/lib/book-types').Book
+const proposal = { title: 'Enzymes', description: '', scope: '', target_level: 'introductory', estimated_chapters: 3, rationale: '' }
+const source = (path: string, more = {}) => ({
+  kind: 'workspace_file' as const, source_id: path, label: path, available: true,
+  metadata: { workspace_id: 'lesson', path }, ...more,
+})
+
+it('shows what a draft was made from and creates a new proposal from the same materials', async () => {
+  window.history.replaceState(null, '', '/learning/books?dt_workspace=lesson')
+  const create = vi.fn()
+  const confirm = vi.fn()
+  render(<BookCreator
+    onCreate={create} onConfirmProposal={confirm} book={draft} proposal={proposal}
+    inputs={{ user_intent: 'Learn enzymes', source_mode: 'materials', language: 'en', sources: [source('unit/a.pdf', { partial: true }), source('b.pdf', { available: false }), source('c.md')] }}
+  />)
+  expect(screen.queryByText(/rely on general knowledge/)).toBeNull()
+  expect(screen.getByText('unit/a.pdf').parentElement).toHaveTextContent('Only partly read')
+  expect(screen.getByText('b.pdf').parentElement).toHaveTextContent('Could not be read')
+  expect(screen.getByText('3 selected')).toBeInTheDocument()
+  expect(screen.getByDisplayValue('Introductory')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('Edit'))
+  expect(screen.getByDisplayValue('Learn enzymes')).toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText('Remove b.pdf'))
+  fireEvent.click(screen.getByText('Generate proposal'))
+  await waitFor(() => expect(create).toHaveBeenCalled())
+  expect(create.mock.calls[0][0]).toMatchObject({ user_intent: 'Learn enzymes', source_mode: 'materials', depth: 'deep' })
+  expect(create.mock.calls[0][0].source_refs.map((row: { label: string }) => row.label)).toEqual(['unit/a.pdf', 'c.md'])
+  expect(create.mock.calls[0][0].source_refs[0]).not.toHaveProperty('partial')
+  // The level goes back as the model wrote it unless the learner changes it.
+  fireEvent.click(screen.getByText('Confirm proposal & build spine'))
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ target_level: 'introductory' }))
+})
+
+it('does not start the old proposal while a new one is being written', () => {
+  render(<BookCreator loading onCreate={vi.fn()} onConfirmProposal={vi.fn()} book={draft} proposal={proposal} />)
+  expect(screen.getByText('Confirm proposal & build spine').closest('button')).toBeDisabled()
+})
+
+it('keeps the level a learner types as typed', () => {
+  render(<BookCreator onCreate={vi.fn()} onConfirmProposal={vi.fn()} book={draft} proposal={proposal} inputs={{ user_intent: 'x', source_mode: 'general', language: 'en', sources: [] }} />)
+  expect(screen.getByText('No materials selected. The book will rely on general knowledge.')).toBeInTheDocument()
+  fireEvent.change(screen.getByDisplayValue('Introductory'), { target: { value: 'mixed' } })
+  expect(screen.getByDisplayValue('mixed')).toBeInTheDocument()
+})
+
 it('allows an explicit general-knowledge book without pretending to use workspace files', async () => {
   window.history.replaceState(null, '', '/learning/books?dt_workspace=lesson')
   const create = vi.fn()

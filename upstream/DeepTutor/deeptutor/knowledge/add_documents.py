@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from deeptutor.knowledge.staging import content_hash, stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
+from deeptutor.services.embedding.failures import explain_embedding_failure
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
@@ -24,6 +25,7 @@ from deeptutor.services.rag.factory import (
 from deeptutor.services.rag.file_routing import FileTypeRouter
 from deeptutor.services.rag.index_probe import provider_failure_summary
 from deeptutor.services.rag.index_versioning import list_kb_versions
+from deeptutor.services.rag.pipelines.llamaindex.source_changes import withdraw
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.rag.visual_assets import VisualAssetStore
@@ -47,6 +49,9 @@ class DocumentIndexFailure:
 
     file_path: Path
     error: str
+    unreadable: bool = False
+    """The file itself has nothing to index; trying again gives the same."""
+    cause: BaseException | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +134,28 @@ def hashes_for_indexed_files(file_paths: list[str], raw_dir: Path) -> dict[str, 
     }
 
 
+def record_indexed_hashes(kb_dir: Path, file_paths: list[str]) -> None:
+    """Remember what the index holds, so that the same content is not added twice."""
+    metadata = _read_metadata(kb_dir / "metadata.json")
+    metadata.setdefault("file_hashes", {}).update(
+        hashes_for_indexed_files(file_paths, kb_dir / "raw")
+    )
+    _write_metadata(kb_dir / "metadata.json", metadata)
+
+
+def move_indexed_hashes(kb_dir: Path, source: str, target: str) -> None:
+    """Follow a file or folder that was moved below raw/."""
+    metadata = _read_metadata(kb_dir / "metadata.json")
+    hashes = metadata.get("file_hashes")
+    if not isinstance(hashes, dict):
+        return
+    metadata["file_hashes"] = {
+        target + key.removeprefix(source) if f"{key}/".startswith(f"{source}/") else key: value
+        for key, value in hashes.items()
+    }
+    _write_metadata(kb_dir / "metadata.json", metadata)
+
+
 def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     """Delete one staged raw file and drop its indexed-hash record.
 
@@ -136,9 +163,9 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     requires a ready provider index): a KB stuck in an *error* state often has
     no index at all, yet its raw/ files must still be removable so the user can
     drop an unparseable document instead of deleting and rebuilding the whole
-    KB. Vectors are not touched here — the providers index whole KBs, so any
-    vectors from an already-indexed file are cleared by a subsequent re-index,
-    which the returned ``was_indexed`` flag lets the caller surface.
+    KB. Vectors are not touched here — the providers index whole KBs. Searches
+    of the built-in engine leave the file's passages out from now on; the other
+    engines need a re-index, which ``was_indexed`` lets the caller surface.
 
     Source figures are dropped here too, because the vector index does not own
     them: this is the single deletion layer shared by the HTTP route and the
@@ -163,6 +190,11 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
         VisualAssetStore(kb_dir).remove_source(hash_key)
     except Exception as exc:  # noqa: BLE001 - asset cleanup is never fatal
         logger.warning("Could not remove visual assets for %s: %s", hash_key, exc)
+
+    try:
+        withdraw(kb_dir, hash_key)
+    except Exception as exc:  # noqa: BLE001 - the file itself is gone already
+        logger.warning("Passages of %s stay searchable until a re-index: %s", hash_key, exc)
 
     metadata_file = kb_dir / "metadata.json"
     metadata = _read_metadata(metadata_file)
@@ -388,8 +420,8 @@ class DocumentAdder:
                             total=total_files,
                         )
                 else:
-                    error = "Provider returned failure without details."
-                    failures.append(DocumentIndexFailure(doc_file, error))
+                    error = "No readable content was found in this file."
+                    failures.append(DocumentIndexFailure(doc_file, error, unreadable=True))
                     logger.error(f"Failed to index: {doc_file.name}")
             except PermissionError as e:
                 logger.exception("Permission denied while indexing %s: %s", doc_file.name, e)
@@ -398,7 +430,13 @@ class DocumentAdder:
                 ) from e
             except Exception as e:
                 logger.exception(f"Failed {doc_file.name}: {e}")
-                failures.append(DocumentIndexFailure(doc_file, str(e)))
+                failures.append(DocumentIndexFailure(doc_file, str(e), cause=e))
+                if explain_embedding_failure(e) is not None:
+                    # Each further file would wait for the same service again.
+                    failures.extend(
+                        DocumentIndexFailure(path, str(e), cause=e) for path in new_files[idx:]
+                    )
+                    break
 
         return DocumentIndexResult(processed_files=processed_files, failures=failures)
 
@@ -649,7 +687,8 @@ async def add_documents(
             )
             return 0
         result = await adder.process_new_documents(new_files)
-        if result.has_failures:
+        # A file nobody can read is named in the file list; it must not undo the rest.
+        if any(not item.unreadable for item in result.failures) or not result.processed_count:
             raise RuntimeError(
                 f"Failed to index {result.failed_count}/{len(new_files)} file(s): "
                 f"{result.failure_summary()}"

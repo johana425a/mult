@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 
 from collections.abc import Callable
+from functools import partial
 import json
 import logging
 import re
@@ -24,6 +25,11 @@ from typing import Any
 
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES
 from deeptutor.capabilities.mastery.guidance import next_action
+from deeptutor.capabilities.mastery.lesson_sources import (
+    prepare_brief,
+    remember_reading,
+    source_note,
+)
 from deeptutor.capabilities.mastery.mode import OUTLINE
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
 from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
@@ -34,6 +40,7 @@ from deeptutor.learning.requests import (
     answers_micro_drill,
     asks_for_another_question,
     asks_for_explanation,
+    asks_for_lessons_first,
     asks_for_micro_drill,
     asks_for_practice,
     asks_for_question,
@@ -47,6 +54,11 @@ logger = logging.getLogger(__name__)
 # Tools that may move the turn onto a different path, and so need a handle on
 # the live binding rather than just the path id it started with.
 _PATH_BINDING_TOOLS = frozenset({"mastery_switch", "mastery_leave"})
+
+#: Steps whose question is compared once with the excerpts it should come from.
+_ANSWERS_FROM_THE_BOOK = frozenset(
+    {"study_explain", "wrong_reteach", "study_restate", "chapter_test"}
+)
 
 #: Set on the turn by :class:`~deeptutor.capabilities.mastery.pipeline.MasteryLoopPipeline`
 #: so this extension knows the playbook is already the foundation of the
@@ -481,8 +493,9 @@ class MasteryLoopCapability:
             updated["_mastery_loop_state"] = state
             updated["_mastery_card_skip"] = context.metadata.get("mastery_card_skip")
             # An explanation of theirs may well say "解释" too.
-            updated["_mastery_wants_teaching"] = asks_for_explanation(
-                _learner_message(context)
+            said = _learner_message(context)
+            updated["_mastery_wants_teaching"] = (
+                asks_for_explanation(said) or asks_for_lessons_first(said)
             ) and not (_next_card(context) == "assess" and _can_be_assessed(context))
             if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
                 updated["_mastery_card_already"] = True
@@ -490,7 +503,6 @@ class MasteryLoopCapability:
                 # MasteryQuizTool records the open question after registration.
                 # Marking it here would poison the turn when the call is refused.
                 updated["_end_turn_on_card"] = _card_end_marker(context)
-                updated["_mastery_source_footer"] = str(context.metadata.get("mastery_source_footer") or "")
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
             elif tool_name == "mastery_grade":
                 updated["_mastery_learner_message"] = _learner_message(context)
@@ -544,6 +556,7 @@ class MasteryLoopCapability:
             )
             updated["_mastery_policy"] = context.metadata.get("mastery_policy")
             updated["_refresh_turn_policy"] = _policy_refresher(context)
+            updated["_lesson_source_note"] = partial(source_note, context)
             updated["_mastery_llm_selection"] = (
                 context.metadata.get("_resolved_llm_selection")
                 or context.metadata.get("llm_selection")
@@ -994,17 +1007,16 @@ class MasteryLoopCapability:
 
     async def _note_help_request(self, context: UnifiedContext, status: dict[str, Any]) -> None:
         """Record help asked for while a question is open, before it is given."""
-        from deeptutor.learning.grading import asks_for_help
         from deeptutor.learning.service import LearningService
         from deeptutor.learning.storage import LearningStore
 
         if not status.get("pending_interaction") or context.metadata.get("mastery_card_answered"):
             return
-        if not asks_for_help(_learner_message(context) or ""):
-            return
         try:
             await asyncio.to_thread(
-                LearningService(LearningStore()).note_question_help, str(status["path_id"])
+                LearningService(LearningStore()).note_question_help,
+                str(status["path_id"]),
+                _learner_message(context) or "",
             )
         except Exception:
             logger.warning("Failed to note help on the open question", exc_info=True)
@@ -1052,61 +1064,19 @@ class MasteryLoopCapability:
             await self._note_help_request(context, payload)
         # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
         context.metadata.setdefault("server_read_tools", []).append("mastery_status")
-        brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
         if payload.get("pending_interaction") or control.get("has_pending_question"):
             wrong_answers = withheld
+        notes = []
         if control.get("has_pending_question"):
-            brief_text = (
+            notes.append(
                 "[A question is already on the learner's card] "
                 "Answer what they said and leave it open. If their message answers "
                 "it, call mastery_grade. Only when they ask for a different question, "
                 "pose one with mastery_quiz; it replaces the open one ungraded."
             )
-        state_id = str(control.get("state_id") or "")
-        if state_id in {"study_explain", "wrong_reteach", "study_restate", "chapter_test"}:
-            next_item = payload.get("next") if isinstance(payload.get("next"), dict) else {}
-            objective_id = str(
-                control.get("objective_id")
-                or next_item.get("knowledge_point_id")
-                or ""
-            )
-            objective_name = str(
-                control.get("objective_name")
-                or next_item.get("knowledge_point_name")
-                or ""
-            )
-            workspace_root = str(
-                getattr(getattr(context.runtime, "workspace", None), "root", "") or ""
-            )
-            if objective_id and objective_name and workspace_root:
-                try:
-                    from deeptutor.learning.corpus_index import build_corpus_manifest
-                    from deeptutor.learning.lesson_brief import (
-                        build_lesson_brief,
-                        expand_lesson_brief,
-                        render_lesson_brief,
-                    )
-
-                    manifest = await asyncio.to_thread(
-                        build_corpus_manifest, workspace_root
-                    )
-                    brief = build_lesson_brief(
-                        manifest,
-                        objective_id=objective_id,
-                        objective_name=objective_name,
-                    )
-                    if brief.coverage == "partial":
-                        brief = expand_lesson_brief(manifest, brief)
-                    brief_text = render_lesson_brief(brief)
-                    context.metadata["mastery_lesson_coverage"] = brief.coverage
-                    context.metadata["mastery_lesson_missing"] = list(brief.missing)
-                    context.metadata["mastery_lesson_brief"] = brief_text
-                    context.metadata["mastery_lesson_excerpts"] = "\n".join(
-                        excerpt.text for excerpt in brief.excerpts
-                    )
-                except Exception:
-                    logger.debug("lesson brief build failed", exc_info=True)
+        notes.append(await self._lesson_brief(context, payload, control))
+        notes.append(wrong_answers)
         return PromptBlock(
             "mastery_status_snapshot",
             "[Current-turn mastery_status snapshot]\n"
@@ -1114,10 +1084,46 @@ class MasteryLoopCapability:
             "Use this result directly; do not call mastery_status again just to begin. "
             "Refresh with mastery_status after changing the path, mode, outline, or progress "
             "when updated state is needed. Earlier turns' snapshots are historical only.\n"
-            + result.content
-            + (f"\n\n{brief_text}" if brief_text else "")
-            + (f"\n\n{wrong_answers}" if wrong_answers else ""),
+            + "\n\n".join([result.content, *filter(None, notes)]),
         )
+
+    async def _lesson_brief(
+        self, context: UnifiedContext, payload: dict[str, Any], control: dict[str, Any]
+    ) -> str:
+        """The textbook passages on the objective this turn is about, or ``""``."""
+        step = payload.get("next") if isinstance(payload.get("next"), dict) else {}
+        objective_id = str(control.get("objective_id") or step.get("knowledge_point_id") or "")
+        objective_name = str(
+            control.get("objective_name") or step.get("knowledge_point_name") or ""
+        )
+        if (
+            not objective_id
+            or not objective_name
+            or control.get("state_id") in {"outline", "module_summary"}
+        ):
+            return ""
+        same = objective_id == step.get("knowledge_point_id")
+        try:
+            brief, text = await prepare_brief(
+                context,
+                objective_id=objective_id,
+                objective_name=objective_name,
+                module_name=str(step.get("module_name") or "") if same else "",
+            )
+        except Exception:
+            logger.warning("The lesson brief could not be prepared", exc_info=True)
+            return ""
+        context.metadata["mastery_lesson_coverage"] = brief.coverage
+        context.metadata["mastery_lesson_brief"] = text
+        if control.get("state_id") in _ANSWERS_FROM_THE_BOOK:
+            context.metadata["mastery_lesson_excerpts"] = "\n".join(
+                excerpt.text for excerpt in brief.excerpts
+            )
+        return text
+
+    def after_tools(self, context: UnifiedContext, dispatch: Any) -> None:
+        """Keep what the tutor read: the card names its sources from it."""
+        remember_reading(context, dispatch)
 
     def pre_loop_seed(self, context: UnifiedContext) -> str:
         """Hand over whatever this turn already settled on the open card.
@@ -1136,7 +1142,8 @@ class MasteryLoopCapability:
             return ""
         skipped = self._skip_seed(context)
         graded = self._grade_seed(context)
-        return "\n\n".join(part for part in (skipped, graded) if part)
+        drilled = self._drill_seed(context)
+        return "\n\n".join(part for part in (skipped, graded, drilled) if part)
 
     def skip_kb_seed(self, context: UnifiedContext) -> bool:
         """Don't pre-search the knowledge base with a card answer.
@@ -1153,6 +1160,7 @@ class MasteryLoopCapability:
         skip = meta.get("mastery_card_skip")
         return bool(
             meta.get("mastery_card_answered")
+            or meta.get("mastery_drill_check")
             or (isinstance(grade, dict) and grade)
             or (isinstance(skip, dict) and skip.get("skipped"))
         )
@@ -1174,22 +1182,46 @@ class MasteryLoopCapability:
             "step is one."
         )
 
+    def _drill_seed(self, context: UnifiedContext) -> str:
+        """State that the drill the learner just answered has been checked."""
+        check = context.metadata.get("mastery_drill_check")
+        if not isinstance(check, dict) or not check.get("ruling"):
+            return ""
+        do_next = next_action(context.metadata.get("mastery_policy"))
+        return (
+            "[Mastery] The learner answered the practice drill in the conversation and the "
+            f"program has checked it. {check['ruling']} It gives no mastery credit. Do not call "
+            "mastery_micro_drill_result for it. Say briefly what the answer shows. "
+            + (do_next or "Continue from mastery_status.do_next.")
+        )
+
     def _grade_seed(self, context: UnifiedContext) -> str:
         grade = context.metadata.get("mastery_card_grade")
         if not isinstance(grade, dict) or not grade:
             return ""
         result = grade.get("result") if isinstance(grade.get("result"), dict) else {}
-        verdict = "correct" if grade.get("is_correct") else "incorrect"
+        outcome = str(result.get("result") or "")
+        verdict = {
+            "partial": "partly right",
+            "ungraded": "no verdict, because it could not be judged",
+        }.get(outcome, "correct" if grade.get("is_correct") else "incorrect")
         learner_answer = str(result.get("learner_answer") or "").strip()
+        note = str(result.get("note") or "").strip()
         lines = [
             "[Mastery] The learner answered the open question on its card and the "
             f"engine has already graded it: {verdict}"
             + (f' (they answered "{learner_answer}")' if learner_answer else "")
             + ".",
-            "Their card already shows the verdict, the correct option and the "
+            *([f"The reason, which their card shows as well: {note}"] if note else []),
+            "Their card already shows the verdict, the right answer and the "
             "explanation the question was registered with, so do not restate the "
             "answer key and do not call mastery_grade for it again.",
         ]
+        if outcome == "ungraded":
+            lines.append(
+                "Nothing was recorded against the learner. Say what you make of their "
+                "answer, and never call it wrong because it has no verdict."
+            )
         step = grade.get("next") if isinstance(grade.get("next"), dict) else {}
         do_next = next_action(
             context.metadata.get("mastery_policy"),

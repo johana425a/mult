@@ -1,5 +1,10 @@
 """Create or edit a single notebook record from the chat agent.
 
+DeepSteam: the target may be named the way the learner names it, and a learner
+without a notebook gets one with the first note. A transcript holds exchanges
+that are finished; it used to end with the request to save and "(assistant
+response in progress)", and with one turn it held nothing else.
+
 Replaces the older ``save_to_notebook`` tool. Two modes:
 
 * **append**: create a NEW record in the target notebook. The body is
@@ -45,6 +50,13 @@ ALL_TURNS_SENTINEL = "all"
 
 VALID_MODES = ("append", "edit")
 
+MAX_NOTEBOOK_NAME_CHARS = 80
+MAX_QUERY_CHARS = 2_000
+_WORDS = {
+    "en": {"notebook": "My notes", "user": "User", "assistant": "Assistant", "note": "Note"},
+    "zh": {"notebook": "我的笔记", "user": "提问", "assistant": "回答", "note": "备注"},
+}
+
 
 @dataclass(frozen=True)
 class WriteOutcome:
@@ -56,12 +68,14 @@ class WriteOutcome:
     notebook_id: str = ""
     notebook_name: str = ""
     error: str = ""
+    created_notebook: bool = False
 
 
 def write_note(
     *,
     mode: str,
-    notebook_id: str,
+    notebook_id: str = "",
+    new_notebook: str = "",
     record_id: str = "",
     title: str = "",
     content: str = "",
@@ -69,6 +83,7 @@ def write_note(
     note: str = "",
     conversation_history: Iterable[dict[str, Any]] | None = None,
     current_user_message: str = "",
+    language: str = "en",
     notebook_manager: Any = None,
 ) -> WriteOutcome:
     """Dispatch on ``mode`` and forward to the append / edit helpers.
@@ -88,53 +103,47 @@ def write_note(
             ),
         )
 
-    nid = (notebook_id or "").strip()
-    if not nid:
-        return WriteOutcome(ok=False, mode=cleaned_mode, error="notebook_id is required.")
-
     manager = notebook_manager
     if manager is None:
         from deeptutor.services.notebook import get_notebook_manager
 
         manager = get_notebook_manager()
-
-    notebooks = manager.list_notebooks()
-    if not isinstance(notebooks, list) or not notebooks:
-        return WriteOutcome(
-            ok=False,
-            mode=cleaned_mode,
-            error="No notebooks are available for this user.",
-        )
-    matched = next(
-        (nb for nb in notebooks if str(nb.get("id") or "").strip() == nid),
-        None,
-    )
-    if matched is None:
-        valid_ids = ", ".join(f"`{nb.get('id')}`" for nb in notebooks if nb.get("id"))
-        return WriteOutcome(
-            ok=False,
-            mode=cleaned_mode,
-            error=(f"Unknown notebook_id {nid!r}. Valid ids: {valid_ids or '(none)'}."),
-        )
-
-    notebook_name = str(matched.get("name") or matched.get("title") or nid)
+    words = _WORDS["zh" if str(language or "").lower().startswith("zh") else "en"]
+    asked = _asked(current_user_message)
 
     if cleaned_mode == "append":
-        return _do_append(
-            manager=manager,
-            notebook_id=nid,
-            notebook_name=notebook_name,
+        # Nothing may be created for a call that has nothing to save.
+        prepared = _prepare_append(
             title=title,
             content=content,
             turns_to_include=turns_to_include,
             note=note,
             conversation_history=list(conversation_history or []),
-            current_user_message=str(current_user_message or "").strip(),
+            asked=asked,
+            words=words,
         )
+        if isinstance(prepared, str):
+            return WriteOutcome(ok=False, mode="append", error=prepared)
+        target, created, error = _target_of_append(
+            manager, notebook_id, new_notebook, words["notebook"]
+        )
+        if target is None:
+            return WriteOutcome(ok=False, mode="append", error=error)
+        return _do_append(
+            manager=manager,
+            notebook_id=str(target["id"]),
+            notebook_name=_name_of(target),
+            created=created,
+            prepared=prepared,
+        )
+
+    target, error = _target_of_edit(manager, notebook_id, record_id)
+    if target is None:
+        return WriteOutcome(ok=False, mode="edit", error=error)
     return _do_edit(
         manager=manager,
-        notebook_id=nid,
-        notebook_name=notebook_name,
+        notebook_id=str(target["id"]),
+        notebook_name=_name_of(target),
         record_id=record_id,
         title=title,
         content=content,
@@ -143,31 +152,124 @@ def write_note(
 
 
 # ---------------------------------------------------------------------------
+# Which notebook
+# ---------------------------------------------------------------------------
+
+
+def _name_of(notebook: dict[str, Any]) -> str:
+    return str(notebook.get("name") or notebook.get("title") or notebook.get("id"))
+
+
+def _plain(text: str) -> str:
+    return " ".join(str(text or "").split()).strip("`'\"“”「」『』《》").casefold()
+
+
+def _notebooks(manager: Any) -> list[dict[str, Any]]:
+    rows = manager.list_notebooks()
+    return [row for row in rows if row.get("id")] if isinstance(rows, list) else []
+
+
+def _find(notebooks: list[dict[str, Any]], wanted: str) -> dict[str, Any] | None:
+    """By id, or by the name the learner and the model use for it."""
+    key = _plain(wanted)
+    return next((row for row in notebooks if str(row["id"]) == wanted.strip()), None) or next(
+        (row for row in notebooks if _plain(_name_of(row)) == key), None
+    )
+
+
+def _listed(notebooks: list[dict[str, Any]]) -> str:
+    return ", ".join(f"`{row['id']}` ({_name_of(row)})" for row in notebooks[:30]) or "(none)"
+
+
+def _target_of_append(
+    manager: Any, wanted: str, new_name: str, default_name: str
+) -> tuple[dict[str, Any] | None, bool, str]:
+    notebooks = _notebooks(manager)
+    usable = [row for row in notebooks if not row.get("unreadable")]
+    wanted, new_name = (wanted or "").strip(), " ".join((new_name or "").split())
+    if new_name:
+        found = _find(usable, new_name)
+        if found is not None:
+            return found, False, ""
+    elif wanted:
+        found = _find(notebooks, wanted)
+        if found is not None:
+            return found, False, ""
+        return (
+            None,
+            False,
+            f"Unknown notebook_id {wanted!r}. Valid ids: {_listed(notebooks)}. To put the record "
+            "into a notebook that does not exist yet, pass its name as `new_notebook`.",
+        )
+    elif len(usable) == 1:
+        return usable[0], False, ""
+    elif usable:
+        return (
+            None,
+            False,
+            "The user has several notebooks: "
+            f"{_listed(usable)}. Pass the notebook_id that fits what the user said; ask the user "
+            "when none clearly does.",
+        )
+    try:
+        name = new_name[:MAX_NOTEBOOK_NAME_CHARS] or default_name
+        return manager.create_notebook(name=name), True, ""
+    except Exception as exc:
+        logger.warning("write_note(append): create_notebook failed", exc_info=True)
+        return None, False, f"Save failed: no notebook could be created: {exc}"
+
+
+def _target_of_edit(
+    manager: Any, wanted: str, record_id: str
+) -> tuple[dict[str, Any] | None, str]:
+    notebooks = _notebooks(manager)
+    if (wanted or "").strip():
+        found = _find(notebooks, wanted)
+        if found is not None:
+            return found, ""
+        return None, f"Unknown notebook_id {wanted!r}. Valid ids: {_listed(notebooks)}."
+    if not notebooks:
+        return None, "No notebooks are available for this user."
+    for row in notebooks:
+        try:
+            if manager.get_record(str(row["id"]), (record_id or "").strip()) is not None:
+                return row, ""
+        except Exception:
+            logger.debug("write_note(edit): notebook %s is unreadable", row["id"])
+    return None, (
+        f"Record {record_id!r} not found in any notebook. Call `list_notebook` to discover "
+        "valid notebook ids and record ids."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Append mode
 # ---------------------------------------------------------------------------
 
 
-def _do_append(
+@dataclass(frozen=True)
+class _Prepared:
+    title: str
+    body: str
+    summary: str
+    user_query: str
+    metadata: dict[str, Any]
+
+
+def _prepare_append(
     *,
-    manager: Any,
-    notebook_id: str,
-    notebook_name: str,
     title: str,
     content: str,
     turns_to_include: Any,
     note: str,
     conversation_history: list[dict[str, Any]],
-    current_user_message: str,
-) -> WriteOutcome:
+    asked: str,
+    words: dict[str, str],
+) -> _Prepared | str:
+    """The record to store, or what the model has to send first."""
     cleaned_title = (title or "").strip()
     if not cleaned_title:
-        return WriteOutcome(
-            ok=False,
-            mode="append",
-            notebook_id=notebook_id,
-            notebook_name=notebook_name,
-            error="title must not be empty in append mode.",
-        )
+        return "title must not be empty in append mode."
     if len(cleaned_title) > MAX_TITLE_CHARS:
         cleaned_title = cleaned_title[:MAX_TITLE_CHARS].rstrip() + "…"
     cleaned_note = (note or "").strip()
@@ -175,58 +277,61 @@ def _do_append(
         cleaned_note = cleaned_note[:MAX_NOTE_CHARS].rstrip() + "…"
 
     explicit_content = (content or "").strip()
-    if explicit_content:
-        # Agent-authored body: trust it. This is for the
-        # "save a summary into the notebook" use case.
-        transcript = explicit_content
-    else:
+    query = asked
+    # Agent-authored body: trust it. This is for the "save a summary into the
+    # notebook" use case.
+    body = explicit_content
+    if not explicit_content:
         # Default: render the real conversation. Agent does not author.
-        transcript = _format_transcript(
-            conversation_history=conversation_history,
-            current_user_message=current_user_message,
-            turns_to_include=_coerce_turns(turns_to_include),
-        )
+        exchanges = _finished_exchanges(conversation_history, _coerce_turns(turns_to_include))
+        if not exchanges:
+            return (
+                "Nothing to save: this conversation has no finished answer before this "
+                "message, and what you are writing now is not part of the transcript. Pass "
+                "the text of the note as `content`."
+            )
+        body = _format_transcript(exchanges, words)
+        query = next((question for question, _ in exchanges if question), asked)
 
-    if not transcript.strip():
-        return WriteOutcome(
-            ok=False,
-            mode="append",
-            notebook_id=notebook_id,
-            notebook_name=notebook_name,
-            error=(
-                "Nothing to save: the chat history is empty and no "
-                "explicit content was provided. Either wait until "
-                "there's a user+assistant exchange, or pass `content` "
-                "directly."
-            ),
-        )
+    text = "\n\n---\n\n".join([f"**{words['note']}:** {cleaned_note}", body] if cleaned_note else [body])
+    if len(text) > MAX_CONTENT_CHARS:
+        text = text[:MAX_CONTENT_CHARS].rstrip() + "\n…[truncated]"
 
-    body_parts: list[str] = []
-    if cleaned_note:
-        body_parts.append(f"**Note:** {cleaned_note}")
-    body_parts.append(transcript)
-    cleaned_content = "\n\n---\n\n".join(body_parts).strip()
-    if len(cleaned_content) > MAX_CONTENT_CHARS:
-        cleaned_content = cleaned_content[:MAX_CONTENT_CHARS].rstrip() + "\n…[truncated]"
+    from deeptutor.services.notebook.record_text import plain_summary
 
+    return _Prepared(
+        title=cleaned_title,
+        body=text,
+        summary=cleaned_note or plain_summary(body),
+        user_query=query[:MAX_QUERY_CHARS],
+        metadata={
+            "source": "write_note_tool",
+            "mode": "append",
+            "note_provided": bool(cleaned_note),
+            "explicit_content": bool(explicit_content),
+        },
+    )
+
+
+def _do_append(
+    *,
+    manager: Any,
+    notebook_id: str,
+    notebook_name: str,
+    created: bool,
+    prepared: _Prepared,
+) -> WriteOutcome:
     from deeptutor.services.notebook.service import RecordType
-
-    user_query_for_record = current_user_message or _last_user_message(conversation_history)
 
     try:
         outcome = manager.add_record(
             notebook_ids=[notebook_id],
             record_type=RecordType.CHAT,
-            title=cleaned_title,
-            user_query=user_query_for_record,
-            output=cleaned_content,
-            summary=cleaned_note or _summary_from_transcript(transcript),
-            metadata={
-                "source": "write_note_tool",
-                "mode": "append",
-                "note_provided": bool(cleaned_note),
-                "explicit_content": bool(explicit_content),
-            },
+            title=prepared.title,
+            user_query=prepared.user_query,
+            output=prepared.body,
+            summary=prepared.summary,
+            metadata=prepared.metadata,
         )
     except Exception as exc:
         logger.warning("write_note(append): add_record failed", exc_info=True)
@@ -269,6 +374,7 @@ def _do_append(
         record_id=record_id,
         notebook_id=notebook_id,
         notebook_name=notebook_name,
+        created_notebook=created,
     )
 
 
@@ -358,8 +464,11 @@ def _do_edit(
         update_kwargs["title"] = cleaned_title
     if cleaned_content:
         update_kwargs["output"] = cleaned_content
-    if cleaned_note:
-        update_kwargs["summary"] = cleaned_note
+    if cleaned_note or cleaned_content:
+        from deeptutor.services.notebook.record_text import plain_summary
+
+        # The old summary would go on describing the text that was replaced.
+        update_kwargs["summary"] = cleaned_note or plain_summary(cleaned_content)
 
     try:
         updated = manager.update_record(notebook_id, rid, **update_kwargs)
@@ -395,57 +504,55 @@ def _do_edit(
 # ---------------------------------------------------------------------------
 
 
-def _format_transcript(
-    *,
-    conversation_history: list[dict[str, Any]],
-    current_user_message: str,
-    turns_to_include: int | None,
-) -> str:
-    """Render a slice of the chat as a markdown Q&A block.
+def _asked(current_user_message: str) -> str:
+    """The learner's own words, without the context the turn put around them."""
+    return str(current_user_message or "").rpartition("[User Question]\n")[2].strip()
 
-    ``turns_to_include=None`` means "every turn currently in scope" —
-    used when the agent passes ``turns_to_include='all'``. Otherwise
-    we slice the most-recent N user+assistant pairs.
 
-    The "current turn" (the one this tool is being called from)
-    appears LAST: the user's latest message + a placeholder marker
-    because the assistant's response isn't finalised yet.
+async def whole_conversation(session_id: str, leaf_message_id: int | None) -> list[dict[str, Any]]:
+    """The conversation as it was stored.
+
+    What the model is given of a long conversation begins with a summary, so
+    "save this whole conversation" kept only the last part of it.
+    """
+    from deeptutor.services.session import get_session_store
+    from deeptutor.services.session.context_builder import expand_message_context
+
+    rows = await get_session_store().get_messages_for_context(
+        session_id, leaf_message_id=leaf_message_id
+    )
+    return [part for row in rows for part in expand_message_context(row)]
+
+
+def _finished_exchanges(
+    conversation_history: list[dict[str, Any]], turns: int | None
+) -> list[tuple[str, str]]:
+    """The last *turns* questions that have an answer; all of them for ``None``.
+
+    The message this tool is called from has none yet. It is the request to
+    save, or its answer is what the model has to pass as ``content``.
     """
     pairs: list[tuple[str, str]] = []
-    pending_user: str | None = None
+    question = ""
     for entry in conversation_history:
         role = str(entry.get("role") or "").strip().lower()
-        content = entry.get("content")
-        text = _coerce_text(content)
+        text = _coerce_text(entry.get("content"))
         if not text:
             continue
         if role == "user":
-            if pending_user is not None:
-                pairs.append((pending_user, ""))
-            pending_user = text
-            continue
-        if role == "assistant":
-            pairs.append((pending_user or "", text))
-            pending_user = None
-            continue
-    if pending_user is not None:
-        pairs.append((pending_user, ""))
-    if current_user_message:
-        pairs.append((current_user_message, ""))
+            question = f"{question}\n\n{text}" if question else text
+        elif role == "assistant":
+            pairs.append((question, text))
+            question = ""
+    return pairs if turns is None else pairs[-turns:]
 
-    if turns_to_include is None:
-        selected = pairs
-    else:
-        selected = pairs[-turns_to_include:] if pairs else []
 
+def _format_transcript(exchanges: list[tuple[str, str]], words: dict[str, str]) -> str:
     blocks: list[str] = []
-    for user_text, assistant_text in selected:
-        if user_text:
-            blocks.append(f"### User\n\n{user_text}")
-        if assistant_text:
-            blocks.append(f"### Assistant\n\n{assistant_text}")
-        elif user_text:
-            blocks.append("### Assistant\n\n_(assistant response in progress)_")
+    for question, answer in exchanges:
+        if question:
+            blocks.append(f"### {words['user']}\n\n{question}")
+        blocks.append(f"### {words['assistant']}\n\n{answer}")
     return "\n\n---\n\n".join(blocks)
 
 
@@ -459,27 +566,6 @@ def _coerce_text(content: Any) -> str:
     return str(content or "").strip()
 
 
-def _last_user_message(conversation_history: list[dict[str, Any]]) -> str:
-    """Return the most-recent non-empty user message text, or ``""``."""
-    for entry in reversed(conversation_history):
-        if str(entry.get("role") or "").lower() != "user":
-            continue
-        text = _coerce_text(entry.get("content"))
-        if text:
-            return text
-    return ""
-
-
-def _summary_from_transcript(transcript: str, *, limit: int = 240) -> str:
-    """Pick a first non-heading, non-blank line to use as the summary."""
-    for line in transcript.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or line == "---":
-            continue
-        return line[:limit].rstrip() + ("…" if len(line) > limit else "")
-    return ""
-
-
 __all__ = [
     "ALL_TURNS_SENTINEL",
     "DEFAULT_TURNS_TO_INCLUDE",
@@ -488,5 +574,6 @@ __all__ = [
     "MAX_TITLE_CHARS",
     "VALID_MODES",
     "WriteOutcome",
+    "whole_conversation",
     "write_note",
 ]

@@ -38,6 +38,7 @@ import {
   modelTestFingerprint,
   type ModelTestState,
 } from "@/lib/model-settings";
+import { modelTestAdvice } from "@/lib/model-test-failure";
 import {
   reconcileRegistrySave,
   type RegistryEdit,
@@ -2017,7 +2018,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
               [key]: {
                 ...current[key],
                 logs: current[key].logs + line,
-                message: entry.message || current[key].message,
               },
             }));
             if (entry.type === "response" && entry.snippet)
@@ -2053,20 +2053,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             // A probe never replaces the catalog or the user's in-progress edits.
             // Metadata is offered to the addressed model for explicit adoption.
             if (entry.type === "completed") finish("success", entry.message);
-            if (entry.type === "failed") finish("failed", entry.message);
+            if (entry.type === "failed")
+              finish("failed", t(modelTestAdvice(entry.code, entry.message)));
           } catch {
             finish("failed", t("Could not read the model test result."));
           }
         };
         source.onerror = () =>
           finish("failed", t("Diagnostics stream disconnected."));
-      } catch (error) {
-        finish(
-          "failed",
-          error instanceof Error
-            ? error.message
-            : t("Could not start diagnostics."),
-        );
+      } catch {
+        finish("failed", t("Could not start diagnostics."));
       }
     },
     [catalogEditable, draft, t],

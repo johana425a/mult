@@ -15,9 +15,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 from deeptutor.runtime.home import get_runtime_data_root
 from deeptutor.services.embedding import get_embedding_config
+from deeptutor.services.embedding.failures import explain_embedding_failure
 from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
 from deeptutor.services.rag.index_versioning import (
     EmbeddingSignature,
+    drop_superseded_versions,
     resolve_storage_dir_for_read,
     resolve_storage_dir_for_rebuild,
     write_version_meta,
@@ -25,7 +27,7 @@ from deeptutor.services.rag.index_versioning import (
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 
-from . import storage
+from . import source_changes, storage
 from .config import default_top_k, should_show_progress
 from .document_loader import LlamaIndexDocumentLoader
 from .embedding_adapter import (
@@ -33,7 +35,7 @@ from .embedding_adapter import (
     set_progress_callback,
     verify_embedding_connectivity,
 )
-from .errors import search_error_result
+from .errors import IndexingStallError, no_index_result, search_error_result
 
 DEFAULT_KB_BASE_DIR = str(get_runtime_data_root() / "knowledge_bases")
 
@@ -46,10 +48,6 @@ _INDEX_WORKERS: dict[str, threading.Event] = {}
 _INDEX_WORKERS_LOCK = threading.Lock()
 
 SignatureProvider = Callable[[], EmbeddingSignature | None]
-
-
-class IndexingStallError(RuntimeError):
-    """Raised when an indexing operation makes no progress for too long."""
 
 
 def _worker_busy_error() -> IndexingStallError:
@@ -305,37 +303,34 @@ class LlamaIndexPipeline:
                 f"No matching index found for KB '{kb_name}' at signature "
                 f"{signature.hash() if signature else 'n/a'}"
             )
-            return {
-                "query": query,
-                "answer": (
-                    "This knowledge base has no index for its selected embedding "
-                    "model. Re-index it (or switch back to a previously-used "
-                    "embedding model) before querying."
-                ),
-                "content": "",
-                "provider": "llamaindex",
-                "needs_reindex": True,
-            }
+            return no_index_result(query, kb_dir, self._kb_entry(kb_name).get("status", ""))
+        changes = source_changes.load(kb_dir)
+        gone = source_changes.gone(changes)
 
         embedding_mismatch_warning = self._embedding_mismatch_warning(kb_name)
 
+        top_k = kwargs.get("top_k") or default_top_k()
         try:
             loop = asyncio.get_running_loop()
-            top_k = kwargs.get("top_k") or default_top_k()
             nodes = await loop.run_in_executor(
                 None,
                 copy_context().run,
-                lambda: storage.retrieve_nodes(storage_dir, query, top_k=top_k),
+                lambda: storage.retrieve_nodes(storage_dir, query, top_k=top_k, gone=gone),
             )
 
-            result = self._nodes_to_result(query, nodes)
+            if not nodes and gone and not any(p.is_file() for p in (kb_dir / "raw").rglob("*")):
+                return no_index_result(query, kb_dir, "")  # Every file has been deleted.
+            result = self._nodes_to_result(query, nodes, kb_dir, changes)
             if embedding_mismatch_warning:
                 result["warning"] = embedding_mismatch_warning
             return result
 
         except Exception as exc:
+            nodes, note = await self._search_by_words(storage_dir, query, top_k, gone, exc)
+            if nodes:
+                return self._nodes_to_result(query, nodes, kb_dir, changes) | {"note": note}
             result = search_error_result(query, exc)
-            if result.get("error_type"):
+            if result.get("error_type") != "retrieval_failed":
                 log_message = result.get("log_message") or str(exc)
                 self.logger.warning(f"Search failed ({result['error_type']}): {log_message}")
             else:
@@ -343,13 +338,37 @@ class LlamaIndexPipeline:
                 self.logger.error(traceback.format_exc())
             return result
 
+    async def _search_by_words(
+        self, storage_dir: Path, query: str, top_k: int, gone: frozenset[str], exc: Exception
+    ) -> tuple[list[Any], str]:
+        """The word half of the search, while the embedding service is out."""
+        failure = explain_embedding_failure(exc)
+        if failure is None:
+            return [], ""
+        try:
+            nodes = await asyncio.to_thread(
+                storage.retrieve_by_words, storage_dir, query, top_k=top_k, gone=gone
+            )
+        except Exception:
+            self.logger.warning("Search by words failed as well", exc_info=True)
+            return [], ""
+        self.logger.warning("Embedding request failed, searched by words only: %s", exc)
+        return nodes, (
+            f"{failure.message} These passages were found by their words alone, so relevant "
+            "ones with other wording can be missing. Tell the learner."
+        )
+
+    def _kb_entry(self, kb_name: str) -> dict[str, Any]:
+        try:
+            with open(Path(self.kb_base_dir) / "kb_config.json", encoding="utf-8") as handle:
+                entry = json.load(handle).get("knowledge_bases", {}).get(kb_name)
+        except (OSError, ValueError, AttributeError):
+            return {}
+        return entry if isinstance(entry, dict) else {}
+
     def _embedding_mismatch_warning(self, kb_name: str) -> str:
         try:
-            cfg_path = Path(self.kb_base_dir) / "kb_config.json"
-            if not cfg_path.exists():
-                return ""
-            with open(cfg_path, encoding="utf-8") as handle:
-                kb_entry = json.load(handle).get("knowledge_bases", {}).get(kb_name, {})
+            kb_entry = self._kb_entry(kb_name)
             if not kb_entry.get("embedding_mismatch"):
                 return ""
             stored = kb_entry.get("embedding_model", "unknown")
@@ -363,7 +382,13 @@ class LlamaIndexPipeline:
         except Exception:
             return ""
 
-    def _nodes_to_result(self, query: str, nodes: list[Any]) -> Dict[str, Any]:
+    def _nodes_to_result(
+        self,
+        query: str,
+        nodes: list[Any],
+        kb_dir: Path = Path(),
+        changes: dict[str, str] | None = None,
+    ) -> Dict[str, Any]:
         context_parts: list[str] = []
         sources: list[dict[str, Any]] = []
         for i, node in enumerate(nodes):
@@ -373,7 +398,8 @@ class LlamaIndexPipeline:
                 {
                     "title": meta.get("file_name", meta.get("title", f"Document {i + 1}")),
                     "content": node.node.text[:200],
-                    "source": meta.get("file_path", meta.get("file_name", "")),
+                    "source": source_changes.current_path(node.node, changes or {}, kb_dir)
+                    or meta.get("file_name", ""),
                     "page": meta.get("page_label", meta.get("page", "")),
                     "chunk_id": node.node.node_id or str(i),
                     "score": round(node.score, 4) if node.score is not None else "",
@@ -451,6 +477,10 @@ class LlamaIndexPipeline:
                 self.logger.info(f"Created new index with {num_added} documents")
 
             await self._publish_verified(kb_dir, plan.storage_dir, signature, documents)
+            try:
+                await asyncio.to_thread(source_changes.withdraw_replaced, kb_dir, documents)
+            except Exception:
+                self.logger.warning("Replaced passages stay searchable", exc_info=True)
             self.logger.info(f"Successfully added documents to KB '{kb_name}'")
             return True
 
@@ -487,6 +517,7 @@ class LlamaIndexPipeline:
                     "readiness_verified": True,
                 },
             )
+        await asyncio.to_thread(drop_superseded_versions, kb_dir, storage_dir)
         if run:
             run.data["usable_version"] = storage_dir.name
             for document in documents:

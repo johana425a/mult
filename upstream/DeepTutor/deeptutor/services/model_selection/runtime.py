@@ -12,6 +12,7 @@ from typing import Any
 from deeptutor.services.config.provider_runtime import ResolvedLLMConfig, resolve_llm_runtime_config
 from deeptutor.services.llm import config as llm_config_module
 from deeptutor.services.llm.config import LLMConfig
+from deeptutor.services.llm.openai_models import is_openai_reasoning_model
 
 
 def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
@@ -34,6 +35,7 @@ def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
         context_window_source=resolved.context_window_source,
         max_output_tokens=resolved.max_output_tokens,
         capabilities=resolved.capabilities,
+        profile_name=resolved.profile_name,
     )
 
 
@@ -79,8 +81,9 @@ def with_supported_reasoning_default(config: LLMConfig, selection: Any = None, *
     # choices alone; an explicit capability declaration/model family is needed.
     known_custom = ((metadata.get("capabilities") or {}).get("reasoning") is True
         or isinstance(metadata.get("codex_supported_reasoning_levels"), list)
-        or any(part in name for part in ("gpt-5", "gpt-6", "o1", "o3", "o4", "qwen3", "qwq",
-            "qwen-plus", "deepseek-reasoner", "deepseek-v4-pro", "claude-sonnet-4", "claude-opus-4")))
+        or is_openai_reasoning_model(name)
+        or any(part in name for part in ("qwen3", "qwq", "qwen-plus", "deepseek-reasoner",
+            "deepseek-v4-pro", "claude-sonnet-4", "claude-opus-4")))
     default_allowed = provider not in {"custom", "openai_compatible", "custom_anthropic"} or known_custom
     effort = ((explicit if explicit in choices else None) if explicit else
               ("high" if default_allowed and "high" in choices else None))
@@ -102,7 +105,7 @@ def reset_llm_selection(token: Token[LLMConfig | None] | None) -> None:
 def resolved_model_snapshot(config: LLMConfig, selection: Any = None) -> dict[str, Any]:
     """Public dispatch identity; never includes transport routes or credentials."""
     from deeptutor.services.llm.capabilities import supports_tools, supports_vision, supports_response_format
-    from deeptutor.services.provider_registry import find_by_name
+    from deeptutor.services.provider_registry import find_by_name, provider_display_name
 
     model = str(getattr(config, "display_model", None) or config.model or "")
     provider = str(config.provider_name or config.binding or "")
@@ -114,7 +117,9 @@ def resolved_model_snapshot(config: LLMConfig, selection: Any = None) -> dict[st
     declared = getattr(config, "capabilities", None) or {}
     value = {
         "provider": provider,
-        "provider_label": spec.label if spec else provider,
+        "provider_label": provider_display_name(
+            spec, provider, getattr(config, "profile_name", "") or ""
+        ),
         "model": model,
         "model_name": model,
         "selection_source": "override" if selection else "default",

@@ -19,6 +19,8 @@ import logging
 import re
 from typing import Any
 
+from deeptutor.reading.search import terms_of
+
 from ..models import (
     Block,
     BlockStatus,
@@ -110,22 +112,56 @@ class BlockContext:
         """Return ``SourceChunk`` objects from ``self.exploration`` that look
         relevant to *query* (cheap keyword overlap heuristic). Empty list when
         no exploration is attached."""
-        if self.exploration is None or not self.exploration.chunks:
+        if self.exploration is None:
             return []
-        tokens = {t for t in (query or "").lower().split() if len(t) > 2}
-        if not tokens:
-            return self.exploration.chunks[:limit]
+        return overlapping_chunks(self.exploration.chunks, query, limit=limit)
 
-        scored: list[tuple[float, Any]] = []
-        for ch in self.exploration.chunks:
-            text = (ch.text or "").lower()
-            q = (ch.query or "").lower()
-            hits = sum(1 for tok in tokens if tok in text or tok in q)
-            if hits == 0:
-                continue
-            scored.append((hits + 0.01 * (ch.score or 0.0), ch))
-        scored.sort(key=lambda pair: -pair[0])
-        return [ch for _, ch in scored[:limit]]
+    @property
+    def language_is_chinese(self) -> bool:
+        return str(self.language or "").lower().startswith("zh")
+
+    def emphasis(self) -> str:
+        """What this block alone is about, as lines for the end of a prompt.
+
+        The planner gives every block its own focus, and "extra practice" knows
+        which questions went wrong. The short blocks were written from the title
+        of the chapter instead, so two quizzes of one chapter asked the same.
+        """
+        params = self.block.params
+        focus = str(params.get("focus") or params.get("topic") or "").strip()
+        missed = [str(row).strip() for row in params.get("missed_questions") or [] if row]
+        lines: list[str] = []
+        if focus:
+            lines.append(f"本块只讲：{focus}" if self.language_is_chinese else f"This block covers only: {focus}")
+        if missed:
+            lines.append(
+                "读者刚刚答错了下面的题。请针对其中的误解来写，不要照抄原题："
+                if self.language_is_chinese
+                else "The reader just got these questions wrong. Address the "
+                "misunderstanding behind them, and do not repeat them word for word:"
+            )
+            lines.extend(f"- {row}" for row in missed)
+        return "\n\n" + "\n".join(lines) if lines else ""
+
+
+def overlapping_chunks(chunks: list[Any], query: str, *, limit: int) -> list[Any]:
+    """The *chunks* that share the most words with *query*, best first.
+
+    Chinese has no spaces, so its words are compared as pairs of characters;
+    split at spaces, a Chinese title never matched any passage and the book was
+    written without its own sources.
+    """
+    terms = terms_of(query)
+    if not terms:
+        return list(chunks[:limit])
+    scored: list[tuple[float, Any]] = []
+    for chunk in chunks:
+        text = f"{chunk.text or ''}\n{chunk.query or ''}".lower()
+        hits = sum(1 for term in terms if term in text)
+        if hits:
+            scored.append((hits + 0.01 * min(chunk.score or 0.0, 1.0), chunk))
+    scored.sort(key=lambda pair: -pair[0])
+    return [chunk for _, chunk in scored[:limit]]
 
 
 class BlockGenerator(ABC):
@@ -251,4 +287,5 @@ __all__ = [
     "BlockGeneratorRegistry",
     "GenerationFailure",
     "get_block_registry",
+    "overlapping_chunks",
 ]

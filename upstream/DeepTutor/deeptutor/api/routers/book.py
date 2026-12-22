@@ -9,6 +9,8 @@ create / confirm / compile / read / delete + a per-book event stream.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import hashlib
 import logging
 import time
@@ -24,6 +26,7 @@ from deeptutor.book.export import export_filename, render_book_markdown
 from deeptutor.book.models import (
     BlockType,
     BookProposal,
+    BookStatus,
     ContentType,
     LearningCapture,
     LearningCaptureStatus,
@@ -231,6 +234,8 @@ class SupplementRequest(BaseModel):
     book_id: str
     page_id: str
     topic: str
+    # The quiz the mistake was made in; the new blocks go below it.
+    block_id: str | None = None
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -316,6 +321,37 @@ def _book_payload(book: Any, resolved: ResolvedBook) -> dict[str, Any]:
     return data
 
 
+def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, Any] | None:
+    """What an unconfirmed book was created from, so its form can show it again.
+
+    DeepSteam: without this the form of a draft started empty and said the book
+    relied on general knowledge while the learner's files were behind it. The
+    text of a workspace file stays here: a new proposal reads the file again.
+    """
+    if resolved.is_shared or book.status != BookStatus.DRAFT:
+        return None
+    inputs = engine.storage.load_inputs(book.id)
+    if inputs is None:
+        return None
+    sources = []
+    for source in inputs.source_refs:
+        metadata = dict(source.get("metadata") or {})
+        row = {key: source.get(key) for key in ("kind", "source_id", "label", "excerpt")}
+        row["available"] = bool(source.get("available", True))
+        row["partial"] = bool(metadata.get("partial") and not metadata.get("locator"))
+        if row["kind"] == "workspace_file":
+            row["excerpt"] = ""
+            address = ("workspace_id", "content_workspace_id", "path", "locator")
+            metadata = {key: metadata[key] for key in address if key in metadata}
+        sources.append({**row, "metadata": metadata})
+    return {
+        "user_intent": inputs.user_intent,
+        "source_mode": inputs.source_mode,
+        "language": inputs.language,
+        "sources": sources,
+    }
+
+
 def _claim_content_mutation(
     resolved: ResolvedBook,
     book_id: str,
@@ -393,6 +429,25 @@ def _claim_content_mutation(
     elif get_current_user().is_admin:
         log_admin_action("book_edit", summary=summary)
     return book.revision
+
+
+@contextmanager
+def _claim_returned_on_failure(resolved: ResolvedBook, book_id: str, revision: int) -> Iterator[None]:
+    """Give a claimed revision back when the work it was claimed for failed.
+
+    The client learns the new revision from the answer. Without one it asked
+    again with the old number, and the second try was refused as a conflict:
+    a failed outline could never be asked for again without reloading the page.
+    """
+    try:
+        yield
+    except BaseException:
+        storage = getattr(resolved.engine, "storage", None)
+        book = storage.load_book(book_id) if storage is not None else None
+        if book is not None and book.revision == revision:
+            book.revision = revision - 1
+            storage.save_book(book)
+        raise
 
 
 def _normalize_block_types(values: list[str]) -> list[str]:
@@ -777,15 +832,16 @@ async def get_book(book_id: str, include_blocks: bool = True) -> dict[str, Any]:
         await engine.maybe_resume_on_open(book_id)
     book = engine.load_book(book_id) or book
 
-    def _read() -> tuple[Any, list[Any], Any]:
+    def _read() -> tuple[Any, list[Any], Any, Any]:
         return (
             engine.load_spine(book_id),
             engine.list_pages(book_id),
             resolved.load_progress(book_id),
+            _draft_inputs(engine, book, resolved),
         )
 
     # A compiled book is hundreds of KB across one file per page.
-    spine, pages, progress = await asyncio.to_thread(_read)
+    spine, pages, progress, inputs = await asyncio.to_thread(_read)
     return {
         "book": _book_payload(book, resolved),
         "spine": spine.model_dump(mode="json") if spine else None,
@@ -794,6 +850,7 @@ async def get_book(book_id: str, include_blocks: bool = True) -> dict[str, Any]:
         ],
         "progress": progress.model_dump(mode="json"),
         "generation": engine.generation_summary(book_id, book=book, pages=pages),
+        "inputs": inputs,
     }
 
 
@@ -915,7 +972,8 @@ async def confirm_proposal(req: ConfirmProposalRequest) -> dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid proposal: {exc}")
     try:
-        book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            book, spine = await engine.confirm_proposal(book_id=req.book_id, edited_proposal=edited)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -947,11 +1005,12 @@ async def confirm_spine(req: ConfirmSpineRequest) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=f"Invalid spine: {exc}")
     _persist_requested_block_types(resolved, req.book_id, req.block_types)
     try:
-        pages = await engine.confirm_spine(
-            book_id=req.book_id,
-            edited_spine=edited,
-            auto_compile=req.auto_compile,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            pages = await engine.confirm_spine(
+                book_id=req.book_id,
+                edited_spine=edited,
+                auto_compile=req.auto_compile,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -998,12 +1057,13 @@ async def regenerate_block(req: RegenerateBlockRequest) -> dict[str, Any]:
         extra={"page_id": req.page_id, "block_id": req.block_id},
     )
     try:
-        block = await engine.regenerate_block(
-            book_id=req.book_id,
-            page_id=req.page_id,
-            block_id=req.block_id,
-            params_override=req.params_override,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            block = await engine.regenerate_block(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                block_id=req.block_id,
+                params_override=req.params_override,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
@@ -1041,14 +1101,15 @@ async def insert_block(req: InsertBlockRequest) -> dict[str, Any]:
     )
     block_type = _coerce_block_type(req.block_type)
     try:
-        block = await engine.insert_block(
-            book_id=req.book_id,
-            page_id=req.page_id,
-            block_type=block_type,
-            params=req.params,
-            position=req.position,
-            compile_now=req.compile_now,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            block = await engine.insert_block(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                block_type=block_type,
+                params=req.params,
+                position=req.position,
+                compile_now=req.compile_now,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
@@ -1111,13 +1172,14 @@ async def change_block_type(req: ChangeBlockTypeRequest) -> dict[str, Any]:
     )
     new_type = _coerce_block_type(req.new_type)
     try:
-        block = await engine.change_block_type(
-            book_id=req.book_id,
-            page_id=req.page_id,
-            block_id=req.block_id,
-            new_type=new_type,
-            params_override=req.params_override,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            block = await engine.change_block_type(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                block_id=req.block_id,
+                new_type=new_type,
+                params_override=req.params_override,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
@@ -1141,13 +1203,14 @@ async def deep_dive(req: DeepDiveRequest) -> dict[str, Any]:
     )
     content_type = _coerce_content_type(req.content_type)
     try:
-        page = await engine.create_deep_dive_subpage(
-            book_id=req.book_id,
-            parent_page_id=req.parent_page_id,
-            topic=req.topic,
-            block_id=req.block_id,
-            content_type=content_type,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            page = await engine.create_deep_dive_subpage(
+                book_id=req.book_id,
+                parent_page_id=req.parent_page_id,
+                topic=req.topic,
+                block_id=req.block_id,
+                content_type=content_type,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
@@ -1424,11 +1487,13 @@ async def supplement(req: SupplementRequest) -> dict[str, Any]:
         extra={"page_id": req.page_id, "topic": req.topic},
     )
     try:
-        block = await engine.supplement_for_weakness(
-            book_id=req.book_id,
-            page_id=req.page_id,
-            topic=req.topic,
-        )
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            block = await engine.supplement_for_weakness(
+                book_id=req.book_id,
+                page_id=req.page_id,
+                topic=req.topic,
+                block_id=req.block_id,
+            )
     except BookPausedError as exc:
         raise _book_paused_http(exc)
     except Exception as exc:  # noqa: BLE001
@@ -1519,7 +1584,8 @@ async def rebuild_book(req: RebuildBookRequest) -> dict[str, Any]:
     )
     _persist_requested_block_types(resolved, req.book_id, req.block_types)
     try:
-        pages = await engine.rebuild_book(book_id=req.book_id, auto_compile=req.auto_compile)
+        with _claim_returned_on_failure(resolved, req.book_id, revision):
+            pages = await engine.rebuild_book(book_id=req.book_id, auto_compile=req.auto_compile)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:  # noqa: BLE001

@@ -134,6 +134,10 @@ class UnifiedConnectionTests(unittest.TestCase):
         self.assertEqual(body['targets'], {'learning': 'selected', 'classroom': 'selected'})
         self.assertEqual(body['context_window'], 131072)
         self.assertEqual(self.store.settings()['connection_mode'], 'unconfigured')
+        self.assertEqual(body['vision'], {'verified': False, 'configured': True})
+        # Once the model has read the test picture, the page says so.
+        self.transport.resolution['capabilities']['vision_verified'] = True
+        self.assertTrue(self.client.get('/api/models/connection', headers=self.headers).json()['vision']['verified'])
 
     def test_no_default_model_or_starting_service_stays_a_readable_state(self):
         for code in ('model_selection_unavailable', 'native_service_unavailable'):

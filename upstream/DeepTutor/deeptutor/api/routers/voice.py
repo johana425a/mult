@@ -20,6 +20,7 @@ from deeptutor.services.voice import (
 )
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
 from deeptutor.services.voice.base import VoiceProviderTimeout
+from deeptutor.services.voice.failure import RECOGNITION_FAILED, voice_failure_message
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,9 @@ async def text_to_speech(payload: TTSRequest) -> Response:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
     except VoiceProviderError as exc:
         logger.warning("TTS provider error: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=voice_failure_message(exc)
+        ) from exc
     pcm_info = _parse_pcm_content_type(content_type)
     if pcm_info:
         sample_rate, channels = pcm_info
@@ -63,6 +66,18 @@ async def text_to_speech(payload: TTSRequest) -> Response:
         media_type=content_type,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/stt/ready")
+async def speech_to_text_ready() -> dict[str, str | None]:
+    """Tell the learner about a missing model before they speak, not after."""
+    from deeptutor.services.config.provider_runtime import resolve_stt_runtime_config
+
+    try:
+        resolve_stt_runtime_config()
+    except ValueError as exc:
+        return {"problem": str(exc)}
+    return {"problem": None}
 
 
 @router.post("/stt")
@@ -90,5 +105,8 @@ async def speech_to_text(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except VoiceProviderError as exc:
         logger.warning("STT provider error: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=voice_failure_message(exc, RECOGNITION_FAILED),
+        ) from exc
     return {"text": text}

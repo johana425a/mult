@@ -201,6 +201,8 @@ export interface QuizResultItem {
   explanation?: string;
   difficulty?: string;
   is_correct: boolean;
+  /** "ungraded" when nobody has judged a written answer yet. */
+  result?: string;
 }
 
 async function expectJson<T>(response: Response): Promise<T> {
@@ -486,6 +488,6 @@ export async function updateBranchSelection(
   await expectJson<{ selected_branches: Record<string, number> }>(response);
 }
 
-export function sessionWorkspaceId(session?: SessionSummary): string {
+export function sessionWorkspaceId(session?: Partial<SessionSummary>): string {
   return session?.content_workspace_id ?? session?.preferences?.workspace_id ?? '';
 }

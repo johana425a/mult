@@ -12,6 +12,7 @@ import {
   type PracticeAnalytics,
   type PracticeMetric,
 } from "@/lib/practice-api";
+import { ASSESSMENT_SOURCE_LABELS } from "@/lib/assessment-sources";
 import { interfaceLocale } from "@/lib/datetime";
 
 const METRICS: { key: PracticeMetric; label: string; color: string }[] = [
@@ -19,14 +20,7 @@ const METRICS: { key: PracticeMetric; label: string; color: string }[] = [
   { key: "mistakes", label: "New mistakes", color: "#d08732" },
   { key: "reviews", label: "Review submissions", color: "#329080" },
 ];
-const SOURCES: Record<string, string> = {
-  mastery_path: "Mastery Path",
-  book: "Book",
-  deep_question: "Deep Question",
-  immersive_reading: "Immersive Reading",
-  partner_chat: "Partner Chat",
-  import: "Imported",
-};
+const SOURCES: Record<string, string> = ASSESSMENT_SOURCE_LABELS;
 const number = (value: number) => value.toLocaleString(interfaceLocale());
 const dateLabel = (date: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString(interfaceLocale(), { month: "short", day: "numeric" });

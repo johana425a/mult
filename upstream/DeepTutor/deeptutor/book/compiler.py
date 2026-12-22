@@ -33,10 +33,12 @@ from .models import (
     Block,
     BlockStatus,
     BlockType,
+    Book,
     Chapter,
     ExplorationReport,
     Page,
     PageStatus,
+    SourceAnchor,
 )
 from .storage import BookStorage, get_book_storage
 from .streaming import STAGE_BLOCK, STAGE_COMPILATION, STAGE_PAGE_PLAN, BookStream
@@ -66,6 +68,46 @@ def _parse_allowed_block_types(values: object) -> set[BlockType] | None:
         except ValueError:
             continue
     return parsed or None
+
+
+def is_planned(page: Page) -> bool:
+    """Whether the blocks of the chapter itself exist.
+
+    A note or an added block on a chapter that is not written yet is not the
+    chapter. Taken for it, one note kept the chapter from ever being written.
+    """
+    return any(
+        block.type != BlockType.USER_NOTE and not (block.metadata or {}).get("added_by_reader")
+        for block in page.blocks
+    )
+
+
+def keep_version(block: Block) -> None:
+    """Remember a readable block before it is written again."""
+    if block.status == BlockStatus.READY and block.payload:
+        block.metadata = {
+            **(block.metadata or {}),
+            "kept_version": {
+                "type": block.type.value,
+                "payload": block.payload,
+                "source_anchors": [anchor.model_dump() for anchor in block.source_anchors],
+            },
+        }
+
+
+def _settle_version(block: Block) -> None:
+    """Drop the old version once there is a new one, or put it back without one.
+
+    ``failure`` stays in the metadata, so the page can say that this is still
+    the earlier text.
+    """
+    kept = block.metadata.pop("kept_version", None)
+    if kept and block.status == BlockStatus.ERROR:
+        block.type = BlockType(kept["type"])
+        block.payload = kept["payload"]
+        block.source_anchors = [SourceAnchor.model_validate(row) for row in kept["source_anchors"]]
+        block.status = BlockStatus.READY
+        block.error = ""
 
 
 def systemic_failure_reason(page: Page) -> str:
@@ -193,8 +235,7 @@ class BookCompiler:
         )
 
         page.status = PageStatus.GENERATING
-        page.updated_at = time.time()
-        self.storage.save_page(page)
+        self._save(page)
 
         ctx_factory = lambda block: BlockContext(  # noqa: E731
             book_id=book_id,
@@ -225,11 +266,9 @@ class BookCompiler:
         # Sequential keeps streaming order; concurrent if requested.
         if self.options.block_concurrency <= 1:
             prev: Block | None = None
-            for block in page.blocks:
-                if block.status == BlockStatus.READY:
-                    prev = block
-                    continue
-                await _run(block, prev)
+            for block in list(page.blocks):
+                if block.status != BlockStatus.READY:
+                    await _run(block, prev)
                 prev = block
         else:
             # Concurrent path uses planning order to derive prev pointers.
@@ -241,9 +280,7 @@ class BookCompiler:
                 prev = block
             await asyncio.gather(*(_run(b, p) for b, p in pending))
 
-        self._finalize_page_status(page)
-        page.updated_at = time.time()
-        self.storage.save_page(page)
+        self._save(page, finalize=True)
         self.storage.append_log(
             book_id,
             f"page {page.id} → {page.status.value} "
@@ -268,6 +305,56 @@ class BookCompiler:
 
     # ── Block-level helpers ──────────────────────────────────────────────
 
+    def _save(self, page: Page, block: Block | None = None, *, finalize: bool = False) -> None:
+        self.storage.refresh_page(page, block)
+        if finalize:
+            self._finalize_page_status(page)
+        page.updated_at = time.time()
+        self.storage.save_page(page)
+
+    async def write_block(
+        self,
+        *,
+        book: Book,
+        chapter: Chapter,
+        page: Page,
+        block: Block,
+    ) -> None:
+        """Generate one block the reader asked for, as well as the page run does.
+
+        With the sources of the book and a second attempt. The buttons on a
+        block used to go straight to the generator: a block of a book made from
+        files was written again without those files.
+        """
+        await self._generate_with_retry(
+            self.registry.get(block.type),
+            BlockContext(
+                book_id=book.id,
+                chapter=chapter,
+                page=page,
+                block=block,
+                language=book.language,
+                knowledge_bases=book.knowledge_bases,
+                rag_enabled=self.options.rag_enabled,
+                exploration=self.storage.load_exploration(book.id),
+            ),
+            block,
+        )
+        if block.status == BlockStatus.READY and "failure" not in block.metadata:
+            # The text is machine-written again. Left on, the mark of the
+            # reader's edit would exempt the block from every later run.
+            block.metadata.pop("edited_by_user", None)
+            ids = [item.id for item in page.blocks]
+            position = ids.index(block.id) if block.id in ids else 0
+            await self.attach_bridge_text(
+                block,
+                chapter=chapter,
+                previous_block=page.blocks[position - 1] if position else None,
+                language=book.language,
+            )
+        block.updated_at = time.time()
+        self._save(page, block, finalize=True)
+
     async def _generate_block(
         self,
         book_id: str,
@@ -280,6 +367,13 @@ class BookCompiler:
         language: str,
         previous_block: Block | None,
     ) -> None:
+        current = self.storage.load_page(book_id, page.id)
+        on_page = current.block_by_id(block.id) if current is not None else block
+        if on_page is None or on_page.status == BlockStatus.READY:
+            # Removed, or written by the reader's own request, since the page
+            # was planned.
+            return
+
         # A page planned by another build may hold a block this one cannot make.
         block.type, block.params = runnable_block(block.type, block.params)
         await stream.book_event(
@@ -300,7 +394,7 @@ class BookCompiler:
         else:
             await self._generate_with_retry(generator, ctx, block)
 
-        if block.status == BlockStatus.READY:
+        if block.status == BlockStatus.READY and "failure" not in block.metadata:
             await self._attach_bridge_text(
                 block, chapter=chapter, previous_block=previous_block, language=language
             )
@@ -308,7 +402,9 @@ class BookCompiler:
         block.updated_at = time.time()
 
         if self.options.persist_after_each_block:
-            self.storage.save_page(page)
+            self._save(page, block)
+        else:
+            self.storage.refresh_page(page, block)
 
         kind = "block_ready" if block.status == BlockStatus.READY else "block_error"
         await stream.book_event(
@@ -333,7 +429,16 @@ class BookCompiler:
         block, tagging failures with a ``kind`` and a ``retryable`` flag. This
         is the only place that acts on that flag; without it the classification
         was computed and then thrown away.
+
+        A block that could be read before stays readable when it cannot be
+        written again.
         """
+        try:
+            await self._generate_attempts(generator, ctx, block)
+        finally:
+            _settle_version(block)
+
+    async def _generate_attempts(self, generator, ctx: BlockContext, block: Block) -> None:
         attempts = max(0, self.options.block_retry_attempts) + 1
         for attempt in range(attempts):
             t0 = time.time()
@@ -419,10 +524,10 @@ class BookCompiler:
         depth: str | None = None,
         exploration: ExplorationReport | None = None,
     ) -> None:
-        if page.blocks:
+        if is_planned(page):
             return
         page.status = PageStatus.PLANNING
-        self.storage.save_page(page)
+        self._save(page)
         await stream.book_event(
             "page_planning",
             {"page_id": page.id, "chapter_id": chapter.id, "title": page.title},
@@ -441,6 +546,7 @@ class BookCompiler:
             allowed=allowed,
         )
         page.blocks = planned
+        self.storage.refresh_page(page, planned=True)
         if not page.content_type:
             page.content_type = chapter.content_type
         if not page.learning_objectives:
@@ -466,6 +572,9 @@ class BookCompiler:
             page.status = PageStatus.ERROR
             page.error = "No blocks were planned for this page."
             return
+        if not is_planned(page):
+            # The chapter still has to be written, or was removed on purpose.
+            return
 
         ready = sum(1 for b in page.blocks if b.status == BlockStatus.READY)
         errored = sum(1 for b in page.blocks if b.status == BlockStatus.ERROR)
@@ -480,4 +589,4 @@ class BookCompiler:
             page.error = f"{errored}/{len(page.blocks)} blocks failed."
 
 
-__all__ = ["BookCompiler", "CompilerOptions"]
+__all__ = ["BookCompiler", "CompilerOptions", "is_planned", "keep_version"]

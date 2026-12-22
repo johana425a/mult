@@ -3,7 +3,9 @@ Notebook API Router
 Provides notebook creation, querying, updating, deletion, and record management functions
 """
 
+import asyncio
 import json
+import logging
 from typing import AsyncGenerator, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -13,7 +15,10 @@ from pydantic import BaseModel
 from deeptutor.agents.notebook import NotebookSummarizeAgent
 from deeptutor.services.llm import clean_thinking_tags
 from deeptutor.services.notebook import notebook_manager
+from deeptutor.services.notebook.record_text import plain_summary
 from deeptutor.services.notebook.service import NotebookCorruptedError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -114,70 +119,103 @@ class MoveRecordRequest(BaseModel):
 # === API Endpoints ===
 
 
-async def _build_record_summary(request: AddRecordRequest) -> str:
-    if request.summary.strip():
-        return clean_thinking_tags(request.summary).strip()
-    agent = NotebookSummarizeAgent(language=str(request.metadata.get("ui_language", "en")))
-    return clean_thinking_tags(
-        await agent.summarize(
-            title=request.title,
-            record_type=request.record_type,
-            user_query=request.user_query,
-            output=request.output,
-            metadata=request.metadata,
-        )
-    ).strip()
+#: The model's summary is a help for the list. Nothing waits for it longer.
+_SUMMARY_TIMEOUT_SECONDS = 90.0
+#: The event loop only keeps weak references to its tasks.
+_summary_tasks: set[asyncio.Task[str]] = set()
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _save_record(request: AddRecordRequest) -> dict:
+    """Store the record at once, listed by the summary at hand.
+
+    DeepSteam: saving used to wait for a model's summary, so without a working
+    model, or with the window closed early, the learner's note was not kept.
+    """
+    summary = clean_thinking_tags(request.summary).strip()
+    summary = summary or plain_summary(request.output or request.user_query)
+    saved = notebook_manager.add_record(
+        notebook_ids=request.notebook_ids,
+        record_type=request.record_type,
+        title=request.title,
+        summary=summary,
+        user_query=request.user_query,
+        output=request.output,
+        metadata=request.metadata,
+        kb_name=request.kb_name,
+    )
+    return {
+        # Notebooks that are missing or damaged are skipped without an error.
+        "success": bool(saved["added_to_notebooks"]),
+        "summary": saved["record"]["summary"],
+        "record": saved["record"],
+        "added_to_notebooks": saved["added_to_notebooks"],
+    }
+
+
+async def _write_summary(request: AddRecordRequest, saved: dict) -> str:
+    """Replace the plain summary of a stored record with the model's."""
+    plain = saved["summary"]
+    try:
+        async with asyncio.timeout(_SUMMARY_TIMEOUT_SECONDS):
+            agent = NotebookSummarizeAgent(language=str(request.metadata.get("ui_language", "en")))
+            parts = [
+                chunk
+                async for chunk in agent.stream_summary(
+                    title=request.title,
+                    record_type=request.record_type,
+                    user_query=request.user_query,
+                    output=request.output,
+                    metadata=request.metadata,
+                )
+                if chunk
+            ]
+        summary = clean_thinking_tags("".join(parts)).strip()
+        if not summary:
+            return plain
+        for notebook_id in saved["added_to_notebooks"]:
+            stored = notebook_manager.get_record(notebook_id, saved["record"]["id"])
+            # The learner may have written another one, or deleted the record.
+            if stored and stored.get("summary") == plain:
+                notebook_manager.update_record(
+                    notebook_id, saved["record"]["id"], summary=summary
+                )
+        return summary
+    except Exception as exc:
+        logger.warning("The saved record keeps its plain summary: %s", exc)
+        return plain
+
+
+def _summarize_later(request: AddRecordRequest, saved: dict) -> asyncio.Task[str] | None:
+    """Ask for a better summary, unless one was given or nothing was stored."""
+    if request.summary.strip() or not saved["added_to_notebooks"]:
+        return None
+    task = asyncio.create_task(_write_summary(request, saved))
+    _summary_tasks.add(task)
+    task.add_done_callback(_summary_tasks.discard)
+    return task
 
 
 async def _stream_add_record_with_summary(
     request: AddRecordRequest,
 ) -> AsyncGenerator[str, None]:
     try:
-        agent = NotebookSummarizeAgent(language=str(request.metadata.get("ui_language", "en")))
-        summary_parts: list[str] = []
-        if request.summary.strip():
-            summary = clean_thinking_tags(request.summary).strip()
-            summary_parts.append(summary)
-            if summary:
-                yield f"data: {json.dumps({'type': 'summary_chunk', 'content': summary}, ensure_ascii=False)}\n\n"
-        else:
-            async for chunk in agent.stream_summary(
-                title=request.title,
-                record_type=request.record_type,
-                user_query=request.user_query,
-                output=request.output,
-                metadata=request.metadata,
-            ):
-                if not chunk:
-                    continue
-                summary_parts.append(chunk)
-
-            summary = clean_thinking_tags("".join(summary_parts)).strip()
-            if summary:
-                yield f"data: {json.dumps({'type': 'summary_chunk', 'content': summary}, ensure_ascii=False)}\n\n"
-
-        summary = clean_thinking_tags("".join(summary_parts)).strip()
-        result = notebook_manager.add_record(
-            notebook_ids=request.notebook_ids,
-            record_type=request.record_type,
-            title=request.title,
-            summary=summary,
-            user_query=request.user_query,
-            output=request.output,
-            metadata=request.metadata,
-            kb_name=request.kb_name,
-        )
-        payload = {
-            "type": "result",
-            "success": True,
-            "summary": summary,
-            "record": result["record"],
-            "added_to_notebooks": result["added_to_notebooks"],
-        }
-        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        saved = _save_record(request)
+        # From here on the learner may close the window: the record is kept,
+        # and the summary is finished without anyone listening.
+        task = _summarize_later(request, saved)
+        yield _sse({"type": "saved", **saved})
+        summary = await asyncio.shield(task) if task else saved["summary"]
+        if summary:
+            yield _sse({"type": "summary_chunk", "content": summary})
+        record = {**saved["record"], "summary": summary}
+        yield _sse({"type": "result", **saved, "summary": summary, "record": record})
     except Exception as exc:
-        payload = {"type": "error", "detail": str(exc)}
-        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        logger.warning("Saving a record failed", exc_info=True)
+        yield _sse({"type": "error", "detail": str(exc)})
 
 
 # NOTE: every literal path below must stay above the `/{notebook_id}` routes.
@@ -339,23 +377,9 @@ async def add_record(request: AddRecordRequest):
         Addition result
     """
     try:
-        summary = await _build_record_summary(request)
-        result = notebook_manager.add_record(
-            notebook_ids=request.notebook_ids,
-            record_type=request.record_type,
-            title=request.title,
-            summary=summary,
-            user_query=request.user_query,
-            output=request.output,
-            metadata=request.metadata,
-            kb_name=request.kb_name,
-        )
-        return {
-            "success": True,
-            "summary": summary,
-            "record": result["record"],
-            "added_to_notebooks": result["added_to_notebooks"],
-        }
+        saved = _save_record(request)
+        _summarize_later(request, saved)
+        return saved
     except NotebookCorruptedError as exc:
         raise _unreadable(exc)
     except Exception as e:

@@ -7,8 +7,10 @@ import json
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.trace import build_trace_metadata, new_call_id
 
+from deeptutor.utils.model_replies import passage, reply_object
+
 from ..models import ReviewResult, VisualizationAnalysis
-from ..utils import extract_json_object
+from ..settling import fenced_blocks, settled
 
 
 class ReviewAgent(BaseAgent):
@@ -71,5 +73,21 @@ class ReviewAgent(BaseAgent):
             ),
         ):
             chunks.append(chunk)
-        response = "".join(chunks)
-        return ReviewResult.model_validate(extract_json_object(response))
+        return _repaired("".join(chunks), analysis.render_type, code)
+
+
+def _repaired(reply: str, render_type: str, code: str) -> ReviewResult:
+    """The repaired drawing, also when it came as a code block instead of JSON."""
+    data = reply_object(reply)
+    found = data.get("optimized_code") or data.get("code")
+    if isinstance(found, dict | list):
+        # A chart is JSON itself and is sometimes sent unquoted.
+        found = json.dumps(found, ensure_ascii=False)
+    if not isinstance(found, str) or not found.strip():
+        found = reply if next(fenced_blocks(reply), None) else ""
+    better = settled(found, render_type) if found else code
+    return ReviewResult(
+        optimized_code=better,
+        changed=better != code,
+        review_notes=passage(data.get("review_notes"), 2000),
+    )

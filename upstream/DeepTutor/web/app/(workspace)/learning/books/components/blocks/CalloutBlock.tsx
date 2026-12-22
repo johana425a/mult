@@ -25,6 +25,12 @@ const VARIANT_STYLES: Record<
     tint: "bg-rose-50/60 text-rose-950 dark:bg-rose-500/[0.06] dark:text-rose-100",
     accent: "text-rose-700 dark:text-rose-300",
   },
+  warning: {
+    icon: AlertTriangle,
+    rule: "border-rose-400/70 dark:border-rose-300/60",
+    tint: "bg-rose-50/60 text-rose-950 dark:bg-rose-500/[0.06] dark:text-rose-100",
+    accent: "text-rose-700 dark:text-rose-300",
+  },
   summary: {
     icon: BookmarkCheck,
     rule: "border-sky-400/70 dark:border-sky-300/60",

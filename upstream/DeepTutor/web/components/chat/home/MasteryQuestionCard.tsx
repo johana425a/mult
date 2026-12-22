@@ -23,10 +23,10 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
-import { browserStorage } from "@/shared/storage";
 import type {
   MasteryGradeResult,
   MasteryQuestion,
@@ -136,48 +136,6 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const [freeSelected, setFreeSelected] = useState(false);
   const { sending, failed: sendFailed, submit } = useCardSubmission(onSubmit);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const gradeRef = useRef<HTMLDivElement>(null);
-  const focusStartedRef = useRef(false);
-  const gradeStorageKey = `mastery:last-graded:${typeof window === "undefined" ? "" : window.location.pathname}`;
-
-  useEffect(() => {
-    if (!grade || !answered) return;
-    browserStorage.writeRaw("session", gradeStorageKey, question.questionId);
-  }, [answered, grade, gradeStorageKey, question.questionId]);
-
-  useEffect(() => {
-    if (!grade || focusStartedRef.current) return;
-    focusStartedRef.current = true;
-    if (cardRef.current) cardRef.current.dataset.mqFocus = "running";
-    const focus = () => {
-      const target = cardRef.current;
-      if (!target) return;
-      const lastGraded = browserStorage.readRaw("session", gradeStorageKey) || "";
-      if (lastGraded && lastGraded !== question.questionId) return;
-      const container = target.closest(
-        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
-      ) as HTMLElement | null;
-      if (!container) return;
-      const offset =
-        target.getBoundingClientRect().top -
-        container.getBoundingClientRect().top;
-      container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
-    };
-    const timer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-      if (cardRef.current) cardRef.current.dataset.mqFocus = "done";
-    }, 400);
-    const late = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 1200);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(late);
-    };
-  }, [grade]);
 
   useEffect(() => {
     if (freeSelected) textareaRef.current?.focus();
@@ -191,6 +149,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   // question, so there is nothing left on it to send.
   const settled = answered || skipped === true || replaced;
   const ungraded = grade?.result === "ungraded";
+  const partial = grade?.result === "partial";
   const locked = settled || sending || skipping;
 
   const handleSkip = useCallback(() => {
@@ -248,7 +207,9 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const rule = ungraded ? "border-dashed border-[var(--border)]" : grade
     ? grade.isCorrect
       ? "border-[var(--primary)]"
-      : "border-[var(--destructive)]"
+      : partial
+        ? "border-[var(--warning)]"
+        : "border-[var(--destructive)]"
     : skipped || replaced
       ? // Closed, but nothing was judged — a dashed rule says "set aside"
         // where a solid one would claim a verdict that was never made.
@@ -304,14 +265,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
       {question.sourceFooter && (grade || !question.teachingAfter) ? (
-        <details className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <summary className="cursor-pointer select-none">
-            {t("Source notes ({{count}})", {
-              count: question.sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
-            })}
-          </summary>
-          <div className="mt-1 whitespace-pre-line">{question.sourceFooter}</div>
-        </details>
+        <LessonSources note={question.sourceFooter} className="mb-3" />
       ) : null}
       {!glossaryHidden && question.glossaryWarnings.length > 0 ? (
         <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-[var(--foreground)]">
@@ -352,7 +306,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           ))}
         </div>
       ) : null}
-      <div ref={cardRef} data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      <div data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -427,25 +381,38 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
       {/* The ruling, as prose under a hairline — not another coloured panel. */}
       {grade ? (
-        <div ref={gradeRef} className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
+        <div className="sticky top-0 z-20 mt-3 border-t border-[var(--border)] bg-[var(--background)] pt-2.5 scroll-mt-24">
           <div className="text-[12.5px] leading-relaxed">
             <span
               className={
                 "font-semibold " +
                 (ungraded ? "text-[var(--muted-foreground)]" : grade.isCorrect
                   ? "text-[var(--primary)]"
-                  : "text-[var(--destructive)]")
+                  : partial
+                    ? "text-[var(--warning-foreground)]"
+                    : "text-[var(--destructive)]")
               }
             >
-              {ungraded ? t("Ungraded — mastery unchanged") : grade.isCorrect ? t("Correct") : t("Not quite")}
+              {ungraded ? t("Ungraded — mastery unchanged") : grade.isCorrect ? t("Correct") : partial ? t("Partly right") : t("Not quite")}
             </span>
-            {!ungraded && !grade.isCorrect && grade.correctLabel ? (
+            {!grade.note && !ungraded && !grade.isCorrect && grade.correctLabel ? (
               <span className="text-[var(--foreground)]">
                 {" · "}
                 {t("Answer: {{label}}", { label: grade.correctLabel })}
               </span>
             ) : null}
           </div>
+          {/* A written answer: why it got this verdict, then the reference to hold it against. */}
+          {grade.note ? (
+            <div data-mastery-ruling className="mt-1 space-y-1.5 text-[12.5px] leading-relaxed text-[var(--foreground)]">
+              <div><InlineMarkdown content={grade.note} /></div>
+              {grade.correctLabel ? (
+                <div className="text-[var(--muted-foreground)]">
+                  <InlineMarkdown content={t("Reference answer: {{answer}}", { answer: grade.correctLabel })} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {grade.isCorrect && grade.independent === false && !question.visual ? (
             <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
               {t("This one does not count towards mastery: the lesson, a hint or the same question came just before.")}

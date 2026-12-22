@@ -56,7 +56,7 @@ async def test_grounding_retains_version_physical_locator_and_partial(reader):
     reader.assert_awaited_once_with(
         "native-a",
         path="lesson.pdf",
-        max_chars=4000,
+        max_chars=24_000,
         max_units=8,
         start_unit=3,
         document_sha256="a" * 64,

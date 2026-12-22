@@ -41,6 +41,20 @@ class CorpusIndexTests(unittest.TestCase):
         self.assertNotIn("base64", texts)
         self.assertLessEqual(max(len(chunk.text) for chunk in manifest.chunks), 1200)
 
+    def test_what_was_sent_in_other_chats_is_not_course_material(self):
+        root = self.make_corpus()
+        sent = root / "chat" / "attachments" / "session_1"
+        sent.mkdir(parents=True)
+        (sent / "a1_病历.txt").write_text("与课程无关的私人内容", encoding="utf-8")
+        (sent / "a2_合同.docx").write_bytes(b"x")
+        own = root / "chat" / "讲义"
+        own.mkdir()
+        (own / "补充.md").write_text("补充讲义的内容", encoding="utf-8")
+        manifest = build_corpus_manifest(root)
+        self.assertEqual(manifest.unread, ())
+        self.assertIn("chat/讲义/补充.md", [doc.path for doc in manifest.documents])
+        self.assertNotIn("私人内容", "".join(chunk.text for chunk in manifest.chunks))
+
     def test_chunks_keep_source_and_line_locations(self):
         manifest = build_corpus_manifest(self.make_corpus())
         chunk = next(c for c in manifest.chunks if "革兰氏" in c.text)

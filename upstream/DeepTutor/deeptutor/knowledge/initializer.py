@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from deeptutor.multi_user.models import CurrentUser
     from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicySnapshot
 
+from deeptutor.knowledge.add_documents import record_indexed_hashes
+from deeptutor.knowledge.failures import no_files, nothing_readable
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import stage_source
@@ -24,7 +26,6 @@ from deeptutor.services.rag.factory import normalize_provider_name
 from deeptutor.services.rag.file_routing import FileTypeRouter
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.setup.data_volume import (
-    DataVolumePermissionError,
     ensure_data_volume_writable,
     format_data_volume_permission_error,
 )
@@ -195,12 +196,7 @@ class KnowledgeBaseInitializer:
         doc_files = FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
 
         if not doc_files:
-            self.progress_tracker.update(
-                ProgressStage.ERROR,
-                message_key="No documents found to process",
-                error="No documents found",
-            )
-            raise ValueError("No documents found to process")
+            raise self.progress_tracker.fail(no_files())
 
         self.progress_tracker.update(
             ProgressStage.PROCESSING_DOCUMENTS,
@@ -254,6 +250,7 @@ class KnowledgeBaseInitializer:
                 publication_version=candidate_root.name,
             )
 
+        indexed_files: list[str] = []
         try:
             success = await rag_service.initialize(
                 kb_name=self.kb_name,
@@ -262,18 +259,15 @@ class KnowledgeBaseInitializer:
                 progress_callback=_on_progress,
                 image_progress_callback=_on_image_progress,
                 indexing_snapshot=self.indexing_snapshot,
+                indexed_file_callback=indexed_files.extend,
                 before_publish=_prepare_publication if provider == "lightrag" else None,
             )
             if not success:
-                self.progress_tracker.update(
-                    ProgressStage.ERROR,
-                    message_key="Document processing failed",
-                    error="RAG pipeline returned failure",
-                )
-                raise RuntimeError("RAG pipeline returned failure")
+                raise nothing_readable()
 
             self.index_published = provider == "lightrag"
             try:
+                record_indexed_hashes(self.kb_dir, indexed_files)
                 if provider != "lightrag":
                     self._update_metadata_with_provider(provider)
                     self.progress_tracker.update(
@@ -290,24 +284,12 @@ class KnowledgeBaseInitializer:
                     self.kb_name,
                     exc_info=True,
                 )
-        except PermissionError as e:
-            error_msg = format_data_volume_permission_error(self.kb_dir, cause=e)
-            logger.error("Error processing documents: %s", error_msg)
-            self.progress_tracker.update(
-                ProgressStage.ERROR,
-                message_key="Failed to process documents",
-                error=error_msg,
-            )
-            raise DataVolumePermissionError(error_msg) from e
         except Exception as e:
-            error_msg = str(e)
-            logger.error(f"Error processing documents: {error_msg}")
-            self.progress_tracker.update(
-                ProgressStage.ERROR,
-                message_key="Failed to process documents",
-                error=error_msg,
-            )
-            raise
+            if isinstance(e, PermissionError):
+                logger.error("%s", format_data_volume_permission_error(self.kb_dir, cause=e))
+            else:
+                logger.error("Error processing documents: %s", e)
+            raise self.progress_tracker.fail(e) from e
 
         try:
             await self.fix_structure()

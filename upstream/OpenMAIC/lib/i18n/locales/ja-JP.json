@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "DeepSteam の現在のモデルを確認しています…",
+    "unavailable": "現在の接続を確認できません。デスクトップサービスの起動を確認して、もう一度お試しください。",
+    "routeAccount": "アカウントでログイン",
+    "routeKey": "API 接続",
+    "routeCurrent": "現在の接続",
+    "textVerified": "テキスト接続を確認済み",
+    "textPending": "テキスト接続は未確認",
+    "visionVerified": "画像入力を確認済み",
+    "visionConfigured": "画像入力は設定済み（未テスト）",
+    "visionPending": "画像入力は未確認",
+    "narration": "ナレーション：{{mode}}",
+    "narrationWindows": "このパソコンの Windows 音声",
+    "narrationBrowser": "ブラウザーの音声（動画の書き出しには別の設定が必要）",
+    "narrationOther": "別の音声サービス",
+    "narrationOff": "オフ",
+    "enableNarration": "このパソコンのナレーションを有効にする",
+    "mediaHint": "画像と動画の生成サービスは設定で個別に選べます。",
+    "madeWithAi": "AI の支援で制作 · 主なツール：Codex",
+    "localDocuments": "文書はこのパソコンで読み取るため、解析 API の設定は不要です。スキャンしたページには内蔵の OCR を使います。図表、数式、複雑なレイアウトは原文と照合してください。読み取りの注意は結果と一緒に残ります。"
   }
 }

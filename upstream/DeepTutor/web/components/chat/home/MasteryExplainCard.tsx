@@ -17,11 +17,12 @@
  * show, only "submitted".
  */
 
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
@@ -131,7 +132,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [queueStatus, setQueueStatus] = useState<{ covered: number; total: number; complete: boolean } | null>(null);
   const [drillResult, setDrillResult] = useState<{ correct: boolean; answer: string } | null>(null);
   useEffect(() => {
-    if (!progress) return;
+    if (!progress || sent) return;
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
     if (!pathId) return;
     // Background status read: the shared client scopes it to the task's workspace.
@@ -141,7 +142,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         if (!data) return;
         setQueueStatus(data);
         if (!pointId || !Array.isArray(data.points)) return;
-        // Opened again later: show what was answered. A point that is no longer
+        // Opened again later, or answered in the composer (hence the new read
+        // after each reply): show what was answered. A point that is no longer
         // queued belongs to an older round, and nothing waits for its answer.
         const point = data.points.find((row) => row.point_id === pointId);
         if (point && !point.covered) return;
@@ -152,7 +154,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         }
       })
       .catch(() => undefined);
-  }, [pointId, progress]);
+  }, [disabled, pointId, progress, sent]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
   const summaryDuplicatesAnswer =
@@ -166,48 +168,6 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
     !feedback?.rubric?.length &&
     !feedback?.errorPattern;
   const textareaId = useId();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const summaryRef = useRef<HTMLDivElement>(null);
-  const focusStartedRef = useRef(false);
-
-  useEffect(() => {
-    if (!feedback || !prompt || focusStartedRef.current) return;
-    focusStartedRef.current = true;
-    const focus = () => {
-      if (document.querySelector('[data-mastery-grade-kind="question"]')) return;
-      const cards = Array.from(
-        document.querySelectorAll('[data-mastery-grade-card="true"]'),
-      );
-      if (cards[cards.length - 1] !== cardRef.current) return;
-      const summary = summaryRef.current;
-      if (!summary) return;
-      const container = summary.closest(
-        "[data-chat-scroll-root='true'], [data-chat-scroll-root]",
-      ) as HTMLElement | null;
-      if (!container) return;
-      const offset =
-        summary.getBoundingClientRect().top -
-        container.getBoundingClientRect().top;
-      if (offset < -4 || offset > 24) {
-        container.scrollTop = Math.max(0, container.scrollTop + offset - 16);
-      }
-    };
-    // The transcript auto-pins to the bottom on every streaming delta. A
-    // single delayed scroll loses that race; keep re-focusing the summary
-    // until it is actually at the top (or the user has moved it).
-    const timer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 400);
-    const late = window.setTimeout(() => {
-      window.dispatchEvent(new Event("mastery-answer-focus"));
-      focus();
-    }, 1200);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(late);
-    };
-  }, [feedback, prompt]);
 
   // Either the host already knows this card was answered, or this browser sent
   // it just now. Both mean the same thing on screen.
@@ -303,12 +263,14 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
       ? t("Sending your answers…")
       : failed
         ? t("Not sent")
-      : effectiveOptions.length
-        ? t("Choose an answer to continue.")
-        : t("Write your answer to continue.");
+      : text.trim()
+        ? ""
+        : effectiveOptions.length
+          ? t("Choose an answer to continue.")
+          : t("Write your answer to continue.");
 
   return (
-    <div ref={cardRef} data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
+    <div data-mastery-explain-card="true" data-options-count={effectiveOptions.length} data-mastery-grade-card={feedback ? "true" : undefined} data-mastery-grade-kind={feedback ? "explain" : undefined} className="my-4 w-full scroll-mt-24">
       {!feedback && (kind === "restate" || kind === "chapter_test") ? (
         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           {kind === "restate"
@@ -338,7 +300,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
             renderer or every newline collapses into one run-on paragraph. */}
         {feedback ? (
           <div className="flex flex-col gap-3 pb-16">
-            <div ref={summaryRef} className="flex scroll-mt-24 flex-col gap-3">
+            <div className="flex scroll-mt-24 flex-col gap-3">
               {feedback.summary && !summaryDuplicatesAnswer ? <MarkdownRenderer content={feedback.summary} /> : null}
               {/* A lesson after a wrong answer arrives whole in ``prompt``. An
                   assessment also fills the fields below, and its ``prompt``
@@ -528,16 +490,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
 
-      {sourceFooter ? (
-        <details className="mt-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <summary className="cursor-pointer select-none">
-            {t("Source notes ({{count}})", {
-              count: sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
-            })}
-          </summary>
-          <div className="mt-1 whitespace-pre-line">{sourceFooter}</div>
-        </details>
-      ) : null}
+      {sourceFooter ? <LessonSources note={sourceFooter} className="mt-2" /> : null}
 
       {!readOnly && !(replaced && !progress) ? (
         <>
@@ -571,9 +524,11 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
       {effectiveOptions.length ? (
-        <div className="mb-2 text-[11.5px] text-[var(--muted-foreground)]">
-          {text.trim() ? t("Selected: {{answer}}", { answer: text.trim() }) : t("Choose one answer, then submit.")}
-        </div>
+        text.trim() ? (
+          <div className="mb-2 text-[11.5px] text-[var(--muted-foreground)]">
+            {t("Selected: {{answer}}", { answer: text.trim() })}
+          </div>
+        ) : null
       ) : (
         <textarea
           id={textareaId}

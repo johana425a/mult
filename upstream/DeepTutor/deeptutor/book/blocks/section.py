@@ -23,13 +23,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
+from deeptutor.utils.model_replies import first_value, passage, whole_number, words
+
+from ..evidence import excerpt_of
 from ..models import BlockType, SourceAnchor, SourceChunk
-from ._llm_writer import llm_json, llm_text
+from ._llm_writer import llm_json, llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
 from ._rag_helpers import optional_rag_lookup
-from .base import BlockContext, BlockGenerator, GenerationFailure
+from .base import BlockContext, BlockGenerator, GenerationFailure, overlapping_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +81,9 @@ class SectionGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives: list[str] = params.get("objectives") or ctx.chapter.learning_objectives or []
-        focus_topic: str = str(params.get("focus") or chapter_title)
+        focus_topic: str = str(params.get("focus") or params.get("topic") or chapter_title)
         section_role: str = str(params.get("role") or "core")
-        target_words: int = int(params.get("target_words") or 1800)
+        target_words: int = whole_number(params.get("target_words"), 1800, 120, 6000)
 
         # Pull local evidence first; fall back to a single live RAG call only
         # when the cached sweep returned nothing.
@@ -121,7 +125,18 @@ class SectionGenerator(BlockGenerator):
             )
             for sub in subs
         ]
-        bodies = await asyncio.gather(*coros, return_exceptions=False)
+        bodies = await asyncio.gather(*coros, return_exceptions=True)
+        failures = [body for body in bodies if isinstance(body, BaseException)]
+        for failure in failures:
+            if not isinstance(failure, Exception):
+                raise failure
+        if len(failures) * 2 > len(bodies):
+            raise failures[0]
+        # One part that could not be written does not cost the reader the others.
+        bodies = [
+            _unwritten(sub["heading"], ctx.language) if isinstance(body, Exception) else body
+            for sub, body in zip(subs, bodies)
+        ]
 
         filled: list[dict[str, Any]] = []
         for sub, body in zip(subs, bodies):
@@ -157,12 +172,13 @@ class SectionGenerator(BlockGenerator):
                     kind=ch.source or "kb",
                     kb_name=str(ch.kb_name or ctx.primary_kb or "")[:120],
                     ref=str(ch.ref or ch.chunk_id or "")[:200],
-                    snippet=_clip(ch.text or "", 300),
+                    snippet=excerpt_of(ch, limit=300, query=focus_topic),
                 )
             )
 
         metadata = {
             "subsection_count": len(filled),
+            "unwritten_subsections": len(failures),
             "outline_target_words": target_words,
             "used_rag": rag.used,
             "kb": ctx.primary_kb,
@@ -189,7 +205,7 @@ class SectionGenerator(BlockGenerator):
         none_label = _none_label(ctx.language)
         obj_block = "\n".join(f"- {o}" for o in objectives) or none_label
         rag_section = (
-            f"\n[Relevant source evidence]\n{_clip(rag_context, 1800)}\n" if rag_context else ""
+            f"\n[Relevant source evidence]\n{_clip(rag_context, 3600)}\n" if rag_context else ""
         )
         user_prompt = get_book_prompt(prompts, "outline_user").format(
             chapter_title=chapter_title,
@@ -224,31 +240,27 @@ class SectionGenerator(BlockGenerator):
         subs: list[dict[str, Any]] = []
         for item in subs_raw[:6]:
             if not isinstance(item, dict):
-                continue
-            heading = _clip(str(item.get("heading") or ""), 80)
+                item = {"heading": item}
+            heading = words(first_value(item, ("heading", "title", "name", "标题")), 80)
             if not heading:
                 continue
-            role = str(item.get("role") or "core").strip().lower()
-            try:
-                tw = int(item.get("target_words") or _DEFAULT_SUBSECTION_WORDS)
-            except (TypeError, ValueError):
-                tw = _DEFAULT_SUBSECTION_WORDS
-            tw = max(160, min(520, tw))
             subs.append(
                 {
-                    "heading": heading,
-                    "role": role,
-                    "focus": _clip(str(item.get("focus") or ""), 240),
-                    "target_words": tw,
+                    "heading": heading.lstrip("# ").strip() or heading,
+                    "role": str(item.get("role") or "core").strip().lower(),
+                    "focus": words(first_value(item, ("focus", "summary", "聚焦点")), 240),
+                    "target_words": whole_number(
+                        item.get("target_words"), _DEFAULT_SUBSECTION_WORDS, 160, 520
+                    ),
                 }
             )
         if not subs:
             return _fallback_outline(focus_topic, objectives, target_words, ctx.language)
 
         return {
-            "intro": _clip(str(payload.get("intro") or ""), 600),
+            "intro": passage(payload.get("intro"), 600),
             "subsections": subs,
-            "key_takeaway": _clip(str(payload.get("key_takeaway") or ""), 400),
+            "key_takeaway": words(payload.get("key_takeaway"), 400),
         }
 
     # ------------------------------------------------------------------ #
@@ -271,21 +283,15 @@ class SectionGenerator(BlockGenerator):
         target_words = int(sub.get("target_words") or _DEFAULT_SUBSECTION_WORDS)
 
         # Pick chunks whose query / text overlaps the heading or focus.
-        haystack = f"{heading} {focus}".lower()
-        slice_chunks: list[SourceChunk] = []
-        for ch in chunks:
-            text = (ch.text or "").lower()
-            tokens_match = sum(1 for tok in haystack.split() if len(tok) > 3 and tok in text)
-            if tokens_match:
-                slice_chunks.append(ch)
-            if len(slice_chunks) >= 3:
-                break
-        if not slice_chunks:
-            slice_chunks = chunks[:2]
+        slice_chunks: list[SourceChunk] = (
+            overlapping_chunks(chunks, f"{heading} {focus}", limit=3) or chunks[:2]
+        )
 
         evidence_block = ""
         if slice_chunks:
-            evidence_block = "\n".join(f"- {_clip(c.text or '', 320)}" for c in slice_chunks)
+            evidence_block = "\n".join(
+                f"- {excerpt_of(c, limit=900, query=f'{heading} {focus}')}" for c in slice_chunks
+            )
 
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)
@@ -302,23 +308,53 @@ class SectionGenerator(BlockGenerator):
             evidence_section=evidence_section,
         )
         try:
-            body = await llm_text(
+            body = await llm_prose(
                 user_prompt=user_prompt,
                 system_prompt=get_book_prompt(prompts, "subsection_system"),
                 max_tokens=_subsection_token_budget(target_words),
                 temperature=0.5,
                 language=ctx.language,
-                reasoning_effort="none",
             )
         except Exception as exc:
             logger.warning(f"SectionGenerator subsection LLM failed: {exc}")
-            raise GenerationFailure("LLM failed to generate visible subsection content.") from exc
-        body = body.strip()
+            raise GenerationFailure(f"subsection could not be written: {exc}") from exc
+        body = _with_heading(body.strip(), heading)
         if not body:
             raise GenerationFailure("LLM returned no visible subsection content.")
-        if not body.startswith("###"):
-            body = f"### {heading}\n\n{body}"
         return body
+
+
+_FIRST_LINE_HEADING = re.compile(
+    r"\A(?:#{1,6}[ \t]*(?P<marked>[^\n]+?)[ \t]*#*|\*\*(?P<bold>[^*\n]+)\*\*)[ \t]*(?:\n|\Z)"
+)
+
+
+def _with_heading(body: str, heading: str) -> str:
+    """*body* below its own heading, at the one level a section uses.
+
+    Models open with "# 米氏方程" or "**米氏方程**" as often as with "###". The
+    page then showed the heading twice, once as large as the chapter's title.
+    """
+    match = _FIRST_LINE_HEADING.match(body)
+    if match:
+        first = (match["marked"] or match["bold"]).strip()
+        rest = body[match.end() :].strip()
+        if match["marked"] or _letters_only(first) == _letters_only(heading):
+            return f"### {first}\n\n{rest}" if rest else ""
+    return f"### {heading}\n\n{body}" if body else ""
+
+
+def _letters_only(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text).casefold()
+
+
+def _unwritten(heading: str, language: str) -> str:
+    note = (
+        "这一小节这次没有写成。重新生成这一块就能补上。"
+        if str(language or "").lower().startswith("zh")
+        else "This part could not be written this time. Regenerate the block to add it."
+    )
+    return f"### {heading}\n\n*{note}*"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -571,6 +571,8 @@ class LearningProgress(BaseModel):
     diagnostic_state: str = "done"
     diagnostic_correct: int = 0
     diagnostic_total: int = 0
+    #: The objectives it asked about, a question the learner skipped included.
+    diagnostic_asked: list[str] = Field(default_factory=list)
     #: A module must pass one lightweight chapter test before its summary.
     #: Old paths default true so they are not retroactively blocked.
     chapter_test_passed: bool = True
@@ -622,6 +624,9 @@ class LearningProgress(BaseModel):
     # and nothing is due. Each answered or skipped question takes one off.
     extra_questions: int = Field(default=0, ge=0)
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Due reviews the learner skipped, and when. They stay due; only this
+    # sitting does not ask them again.
+    skipped_reviews: dict[str, float] = Field(default_factory=dict)
     # Reusable teaching text keyed by objective; revision invalidates it.
     teaching_cache: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Practice-only queue for uncovered micro-drill points.

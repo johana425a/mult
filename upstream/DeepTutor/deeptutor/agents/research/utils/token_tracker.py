@@ -44,7 +44,12 @@ def get_tiktoken_encoding(model_name: str):
             return tiktoken.encoding_for_model("gpt-4o")
         return tiktoken.get_encoding("cl100k_base")
     except Exception:
-        return tiktoken.get_encoding("cl100k_base") if TIKTOKEN_AVAILABLE else None
+        pass
+    try:
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        # No table can be read. A usage estimate must not end the report.
+        return None
 
 
 def count_tokens_with_tiktoken(text: str, model_name: str) -> int:

@@ -51,6 +51,13 @@ material_missing: |
   用户此前在读的文档已不可用（可能已被删除）。请告知用户，并请他们重新打开，
   不要猜测其内容。
 
+page_header: |
+  ### 用户正在看的内容（{unit} {locator}）的原文
+  （这就是读到的真实原文：可以直接据此回答并引用 [p.{locator}]，不必再用 `read_material` 读这一处。）
+
+page_cut: |
+  （原文共 {total} 个字符，上面只是其中一段；其余部分用 `read_material` 读 {locator}。）
+
 locate_header: |
   ### 用户问题在文档中的出现位置
   （对已打开文档的自动检索结果 —— 引用前请先读原文核实。）
