@@ -387,6 +387,24 @@ class LearnerAnswers(MasteryCase):
         self.assertEqual(self.progress.quiz_attempts, [])
         self.assertFalse(self.mastered())
 
+    async def test_enough_closes_the_card_of_an_extra_question_only(self):
+        self.build(MEMORY)
+        await self.quiz()
+        for extra, message, dropped in (
+            (0, "够了，不练了", False),
+            (2, "够了吗？", False),
+            (2, "选 A，够了", False),
+            (2, "够了，不练了", True),
+        ):
+            self.change(extra_questions=extra)
+            question_id = self.progress.pending_question.question_id
+            payload = await _Adapter()._skip_card_question(
+                _Execution(), path_id=PATH, skip={}, message=message
+            )
+            self.assertEqual(self.progress.pending_question is None, dropped, message)
+            self.assertEqual((payload or {}).get("question_id"), question_id if dropped else None)
+        self.assertEqual(self.progress.quiz_attempts, [])
+
     async def test_the_tutor_cannot_skip_on_its_own(self):
         self.build(MEMORY)
         await self.quiz()
@@ -460,7 +478,11 @@ class Wording(unittest.TestCase):
         self.assertTrue(is_explanation(EXPLANATION))
         self.assertTrue(is_explanation("是因为胆固醇限制了磷脂的运动吗？"))
         self.assertTrue(is_explanation("cholesterol limits how lipids move"))
-        for message in ("", "懂了", "我已经完全理解了，继续吧", "酶是什么？", "I got it, next please"):
+        self.assertTrue(is_explanation("渗透压可以解释为什么细胞会吸水"))
+        for message in (
+            "", "懂了", "我已经完全理解了，继续吧", "酶是什么？", "I got it, next please",
+            "我看懂了，继续下一步。", "请出一道同考点的变式题，只练习，不计分。", "再讲讲机会成本和沉没成本的区别",
+        ):
             self.assertFalse(is_explanation(message), message)
         self.assertTrue(gives_up("不会"))
         self.assertFalse(gives_up("继续"))

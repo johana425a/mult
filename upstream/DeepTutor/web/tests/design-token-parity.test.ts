@@ -51,3 +51,8 @@ test("reduced-motion and keyboard focus policies are global", () => {
   assert.match(css, /--motion-ease:\s*cubic-bezier\(0\.32, 0\.72, 0, 1\)/);
   assert.match(css, /--motion-spring:\s*cubic-bezier\(/);
 });
+
+test("a long address or path in an answer breaks inside the column", () => {
+  const base = css.match(/\n\.prose \{([^}]+)\}/)?.[1] ?? "";
+  assert.match(base, /overflow-wrap:\s*break-word/);
+});

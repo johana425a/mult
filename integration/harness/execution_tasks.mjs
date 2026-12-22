@@ -80,7 +80,7 @@ function recentMessages(history) {
     if (used > SEED_CHARS) break;
     recent.unshift(row);
   }
-  return {recent, total: messages.length, first: messages.at(-recent.length || messages.length)};
+  return {recent, total: messages.length};
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value ?? '')).digest('hex');
 function summaryText(interaction, title) {
@@ -104,7 +104,7 @@ function seedBranch(interaction) {
   if (history.length > SEED_CHARS) {
     const seed = recentMessages(history);
     // The session never holds what is left out here: see passGap.
-    interaction.seed_gap = {first_shown: digest(seed?.first), summary: digest(interaction.history_summary)};
+    interaction.seed_gap = {needs: interaction.history_position?.learner_messages ?? null, summary: digest(interaction.history_summary)};
     data = 'Use read_surface_context with section=history to read the earlier messages in pages (' + history.length + ' characters).';
     if (seed?.recent.length) data = `This is not the whole conversation: the newest ${seed.recent.length} of ${seed.total} messages `
       + 'follow, and very long ones are shortened. Before you rely on or deny anything that is not shown: ' + data
@@ -116,19 +116,17 @@ function seedBranch(interaction) {
 // A continued session holds the whole conversation, except what its seed left
 // out. When the store condenses those messages later, its summary is the only
 // place where they still reach the model, so the session gets each new version
-// until the summary covers everything before the first message of the seed.
+// until the summary covers everything said before the session was seeded.
 function passGap(previous, interaction) {
   const gap = previous.interaction?.seed_gap;
   if (!gap || !interaction?.native_branch) return;
-  let rows;
-  try { rows = JSON.parse(interaction.history); } catch { rows = null; }
-  const shown = Array.isArray(rows) ? rows.findIndex(row => digest(row) === gap.first_shown) : -1;
   const summary = digest(interaction.history_summary);
   if (summary !== gap.summary) {
     const text = summaryText(interaction, 'Summary of earlier messages that this session has not seen in full:');
     interaction.runtime_context = [text, interaction.runtime_context].filter(Boolean).join('\n\n');
   }
-  if (summary === gap.summary || shown > 0) interaction.seed_gap = {...gap, summary};
+  const covered = Number.isInteger(gap.needs) && interaction.history_position?.summarised >= gap.needs;
+  if (summary === gap.summary || !covered) interaction.seed_gap = {...gap, summary};
 }
 
 // Stop must always free the conversation. A healthy Host settles a stopped

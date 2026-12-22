@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildBookActivity, formatElapsed } from "../lib/book-activity";
+import { bookHealthKey, buildBookActivity, formatElapsed, isWritten } from "../lib/book-activity";
 import {
   emptyBookProgress,
   reduceBookEvent,
@@ -241,4 +241,30 @@ test("a failed sweep is reported as failed, not silently skipped", () => {
   const sweep = activity.preparation.find((row) => row.id === "exploration");
   assert.equal(sweep?.state, "error");
   assert.equal(sweep?.detail, "Retrieval failed — written from the plan alone");
+});
+
+test("a chapter with a failed block still counts as written", () => {
+  const activity = buildBookActivity({
+    book: book({ status: "compiling" }),
+    spine: null,
+    pages: [page({ status: "partial" }), page({ id: "pg_2", chapter_id: "ch_2" })],
+    progress: emptyBookProgress(),
+    t,
+  });
+  assert.equal(activity.chaptersReady, 1);
+  assert.equal(activity.chaptersTotal, 2);
+});
+
+test("the book's health is read again after one chapter is written again", () => {
+  const before = { book: book(), pages: [page({ updated_at: 1_700_000_100 })] };
+  const after = { book: book(), pages: [page({ updated_at: 1_700_000_200 })] };
+  assert.equal(bookHealthKey(null), undefined);
+  assert.notEqual(bookHealthKey(before), bookHealthKey(after));
+});
+
+test("opening a chapter only writes what has not been written yet", () => {
+  assert.deepEqual(
+    (["pending", "error", "partial", "ready"] as const).map((status) => isWritten({ status })),
+    [false, false, true, true],
+  );
 });

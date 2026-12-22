@@ -213,12 +213,24 @@ class LearningTurnAdapter:
         )
         return payload
 
+    async def _skip_said_in_words(self, path_id: str, message: str) -> dict[str, Any]:
+        from deeptutor.capabilities.mastery.turn_policy import declined_question
+        from deeptutor.learning.storage import LearningStore
+
+        try:
+            progress = await asyncio.to_thread(LearningStore().load, path_id)
+            return {"question_id": declined_question(progress, message)}
+        except Exception:
+            logger.warning("Failed to read mastery path %s", path_id, exc_info=True)
+            return {}
+
     async def _skip_card_question(
         self,
         execution: _TurnExecution,
         *,
         path_id: str,
         skip: dict[str, Any],
+        message: str = "",
     ) -> dict[str, Any] | None:
         """Drop the question the learner declined, before the tutor starts.
 
@@ -231,12 +243,17 @@ class LearningTurnAdapter:
 
         Scoped to the question the card named: by the time this runs, an open
         question that is *not* the one on the learner's card is one they never
-        declined.
+        declined. Saying "enough" in *message* declines an extra question the
+        same way, so that its card closes too.
 
         Best-effort, like grading: a stale card must not sink the turn.
         """
+        if not path_id:
+            return None
+        if not skip and message:
+            skip = await self._skip_said_in_words(path_id, message)
         question_id = str((skip or {}).get("question_id") or "").strip()
-        if not path_id or not question_id:
+        if not question_id:
             return None
         from deeptutor.capabilities.mastery.tools import MasterySkipQuestionTool
         from deeptutor.learning.service import LearningService

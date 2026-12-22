@@ -26,7 +26,7 @@ describe("shared UI primitives", () => {
     );
     const button = screen.getByRole("button", { name: "Open details" });
     await user.tab();
-    const tooltip = screen.getByRole("tooltip");
+    const tooltip = await screen.findByRole("tooltip");
     expect(button).toHaveAttribute("aria-describedby", tooltip.id);
   });
 

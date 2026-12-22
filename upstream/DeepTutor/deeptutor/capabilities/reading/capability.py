@@ -377,19 +377,26 @@ class ReadingCapability:
         parts: list[str] = []
         if locator:
             parts.append(f"The reader is currently showing locator {locator}.")
-            embedded = self._embedded_image_count(material_id, locator)
-            if embedded:
+            if context.metadata.get("page_images_withheld"):
                 parts.append(
-                    f"Locator {locator} contains {embedded} embedded image(s) from the document; "
-                    "they are attached to this message, so read them directly when the question "
-                    "concerns a figure."
+                    f"The picture(s) of locator {locator} were not sent, because the selected model "
+                    "reads text only. Work from the text; when the question needs a figure, say that "
+                    "you cannot see it."
                 )
-            if self._page_render_attached(material_id, locator):
-                parts.append(
-                    f"Locator {locator}'s content is drawn (diagrams/figures) rather than typed; "
-                    "a rendered image of that page is attached to this message, so read it "
-                    "directly when the question concerns a figure."
-                )
+            else:
+                embedded = self._embedded_image_count(material_id, locator)
+                if embedded:
+                    parts.append(
+                        f"Locator {locator} contains {embedded} embedded image(s) from the document; "
+                        "they are attached to this message, so read them directly when the question "
+                        "concerns a figure."
+                    )
+                if self._page_render_attached(material_id, locator):
+                    parts.append(
+                        f"Locator {locator}'s content is drawn (diagrams/figures) rather than typed; "
+                        "a rendered image of that page is attached to this message, so read it "
+                        "directly when the question concerns a figure."
+                    )
             captions = self._figure_caption_line(material_id, locator)
             if captions:
                 parts.append(captions)

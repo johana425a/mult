@@ -388,7 +388,7 @@ export function buildBookActivity({
   const status = book?.status;
   const chapters = chapterRows(pages, progress, t);
   const written = pages.filter(
-    (page) => page.content_type !== "overview" && page.status === "ready",
+    (page) => page.content_type !== "overview" && isWritten(page),
   ).length;
   const chaptersTotal = chapters.length;
 
@@ -468,4 +468,25 @@ export function buildBookActivity({
     chaptersTotal,
     empty: !chaptersTotal && !book?.proposal && progress.startedAt === 0,
   };
+}
+
+/**
+ * Whether a chapter can be read. One with a failed part is written too: that
+ * part has its own retry button, and opening the chapter must not spend the
+ * reader's model on it again each time.
+ */
+export function isWritten(page: Pick<Page, "status">): boolean {
+  return page.status === "ready" || page.status === "partial";
+}
+
+/**
+ * Changes whenever the book's health can have changed. A chapter written again
+ * leaves the book's own timestamp alone, so its pages count too; without them
+ * the banner kept reporting failures that were already repaired.
+ */
+export function bookHealthKey(
+  detail: { book: Pick<Book, "updated_at">; pages: Array<Pick<Page, "updated_at">> } | null,
+): number | undefined {
+  if (!detail) return undefined;
+  return Math.max(detail.book.updated_at, ...detail.pages.map((page) => page.updated_at || 0));
 }

@@ -16,6 +16,8 @@ class MemoryCoordinator:
     def __init__(self, *, lease_ttl_seconds: float = 30.0) -> None:
         self.lease_ttl_seconds = float(lease_ttl_seconds)
         self._lock = asyncio.Lock()
+        self._running_seconds = 0.0
+        self._last_look = time.monotonic()
         self._fencing_token = 0
         self._turn_leases: dict[str, TurnLease] = {}
         self._session_turns: dict[str, str] = {}
@@ -29,12 +31,24 @@ class MemoryCoordinator:
         self._leader: LeaderLease | None = None
         self._closed = False
 
-    def _expires_at(self) -> float:
-        return time.time() + self.lease_ttl_seconds
+    def _now(self) -> float:
+        """Seconds this process has been running.
 
-    @staticmethod
-    def _active(lease: TurnLease | LeaderLease | None) -> bool:
-        return lease is not None and lease.expires_at > time.time()
+        Every owner lives in this process. While the computer sleeps, or the
+        process is held up, no owner can renew, so that time proves nothing
+        about them: a longer gap counts as one renewal interval, which leaves
+        each living owner time to renew. A corrected system clock has no effect.
+        """
+        look = time.monotonic()
+        self._running_seconds += min(look - self._last_look, self.lease_ttl_seconds / 3)
+        self._last_look = look
+        return self._running_seconds
+
+    def _expires_at(self) -> float:
+        return self._now() + self.lease_ttl_seconds
+
+    def _active(self, lease: TurnLease | LeaderLease | None) -> bool:
+        return lease is not None and lease.expires_at > self._now()
 
     async def acquire_turn(self, turn_id: str, session_id: str, owner_id: str) -> TurnLease | None:
         async with self._lock:

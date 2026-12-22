@@ -551,6 +551,9 @@
 
 /* ─── Prose: base ─── */
 .prose {
+  /* A long address or path breaks inside the column instead of widening it.
+     Not `anywhere`: that would also squeeze table cells to single letters. */
+  overflow-wrap: break-word;
   @apply font-serif text-[16px];
 }
 

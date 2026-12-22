@@ -223,11 +223,13 @@ test('a new session receives the visible conversation with its instructions stil
 test('what a seed left out still reaches the session once the store condenses it', async () => {
   const f = await fixture();
   try {
-    const rows = Array.from({ length: 60 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: `row-${n} ` + 'x'.repeat(900) }));
+    const rows = Array.from({ length: 60 }, (_, n) => ({ role: n % 2 ? 'assistant' : 'user', content: n % 2 ? `row-${n} ` + 'x'.repeat(1800) : '继续' }));
     let parent = null;
-    const turn = async (key, history, history_summary) => {
+    // Every second message is the same word, so a row cannot be found by its text.
+    const turn = async (key, history, history_summary, learner_messages, summarised) => {
       const { task } = await f.tasks.create({ owner: 'fixture', source: 'chat', task_key: key, workspace_id: 'ws', text: key, conversation_id: 'c', surface: 'chat',
         interaction: { surface: 'chat', history: JSON.stringify(history), history_summary, runtime_context: 'NOW',
+          history_position: { learner_messages, summarised },
           native_branch: { turn: key, path: key, ...(parent ? { parent_turn: parent, parent_path: parent } : {}) } } });
       const call = await until(() => f.calls.find(call => call.payload.task_context.interaction.native_branch.turn === key));
       const { runtime_context } = call.payload.task_context.interaction;
@@ -236,17 +238,17 @@ test('what a seed left out still reaches the session once the store condenses it
       await until(async () => (await f.tasks.get(task.id, 'fixture')).task.status === 'completed');
       return [call.id, runtime_context];
     };
-    const [first, seeded] = await turn('one', rows, 'SUMMARY-A');
+    const [first, seeded] = await turn('one', rows, 'SUMMARY-A', 40, 10);
     assert.match(seeded, /row-59/);
-    assert.doesNotMatch(seeded, /row-20 /);
-    const [session, same] = await turn('two', rows, 'SUMMARY-A');
+    assert.doesNotMatch(seeded, /row-21 /);
+    const [session, same] = await turn('two', rows, 'SUMMARY-A', 41, 10);
     assert.equal(session, first, 'the second turn continues the session');
     assert.equal(same, 'NOW', 'nothing is repeated');
     // The store condensed some of the messages that the seed left out ...
-    assert.match((await turn('three', rows.slice(20), 'SUMMARY-B'))[1], /has not seen in full:\nSUMMARY-B\n\nNOW/);
-    assert.equal((await turn('four', rows.slice(20), 'SUMMARY-B'))[1], 'NOW');
+    assert.match((await turn('three', rows.slice(40), 'SUMMARY-B', 42, 30))[1], /has not seen in full:\nSUMMARY-B\n\nNOW/);
+    assert.equal((await turn('four', rows.slice(40), 'SUMMARY-B', 43, 30))[1], 'NOW');
     // ... then all of them. Later summaries only cover what the session holds.
-    assert.match((await turn('five', rows.slice(58), 'SUMMARY-C'))[1], /SUMMARY-C/);
-    assert.equal((await turn('six', rows.slice(59), 'SUMMARY-D'))[1], 'NOW');
+    assert.match((await turn('five', rows.slice(58), 'SUMMARY-C', 44, 41))[1], /SUMMARY-C/);
+    assert.equal((await turn('six', rows.slice(59), 'SUMMARY-D', 45, 43))[1], 'NOW');
   } finally { await f.tasks.close(); }
 });

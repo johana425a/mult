@@ -150,7 +150,7 @@ export function ReviewHome() {
                     setSummary(null)
                     setNotice('')
                   }}
-                  className="h-9 max-w-56 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  className="h-9 max-w-56 rounded-lg border border-border bg-background pl-3 pr-7 text-sm text-foreground"
                 >
                   <option value="*">{t('All workspaces')}</option>
                   <option value="">{t('Default workspace')}</option>

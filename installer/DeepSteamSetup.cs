@@ -1,6 +1,7 @@
 // DeepSteam Windows installer and launcher. Modified integration code, 2026-10-10.
 // Build a small PE with .NET Framework 4.x csc; append the reviewed Zip64 payload.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -9,6 +10,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -605,7 +607,9 @@ namespace DeepSteamInstaller
             PayloadSummary summary = Validate();
             EnsureNoReparsePoint(root);
             string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            // In place; the finisher's threads count the files they moved there.
             int completed = 0;
+            int unpacked = 0;
             int skipped = 0;
             long bytesDone = 0;
             int lastPercent = -1;
@@ -626,13 +630,14 @@ namespace DeepSteamInstaller
             {
                 // Completed work in this phase: half by files, half by bytes, so
                 // neither many tiny files nor one large file stalls the bar.
-                double fileShare = summary.Files == 0 ? 1 : (double)completed / summary.Files;
-                double byteShare = summary.Bytes == 0 ? fileShare : (double)(bytesDone + inFlight) / summary.Bytes;
+                double fileShare = summary.Files == 0 ? 1 : (double)Volatile.Read(ref completed) / summary.Files;
+                double byteShare = summary.Bytes == 0 ? fileShare : (double)(Interlocked.Read(ref bytesDone) + inFlight) / summary.Bytes;
                 int percent = Math.Max(0, Math.Min(100, (int)((fileShare + byteShare) * 50)));
-                if (percent != lastPercent) { lastPercent = percent; progress(percent); }
+                if (percent > lastPercent) { lastPercent = percent; progress(percent); }
             };
             try
             {
+                using (FileFinisher finisher = new FileFinisher())
                 using (Stream stream = Open())
                 using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Read, false))
                 {
@@ -659,21 +664,23 @@ namespace DeepSteamInstaller
                                 throw new IOException(SetupText.T("err.fileLinkInLocation"));
                             // Never overwrite a prior installation's local edits or user data.
                             skipped++;
-                            bytesDone += entry.Length;
+                            Interlocked.Increment(ref completed);
+                            Interlocked.Add(ref bytesDone, entry.Length);
                         }
                         else
                         {
                             string temporary = Extended(target + ".deepsteam-" + Guid.NewGuid().ToString("N") + ".tmp");
-                            bool placed = false;
                             string[] row = null;
                             bool hashing = expectedRows != null && expectedRows.TryGetValue(entry.FullName, out row) &&
                                 row[0] == entry.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
                             if (hashing) fileHash.Initialize();
+                            FileStream output = null;
+                            bool handedOver = false;
                             try
                             {
                                 long expected = entry.Length, written = 0;
+                                output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                                 using (Stream input = entry.Open())
-                                using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                                 {
                                     if (expected >= PreallocateBytes) output.SetLength(expected);
                                     int filled = 0, read;
@@ -694,31 +701,56 @@ namespace DeepSteamInstaller
                                         }
                                     }
                                     while (read > 0);
-                                    // Count the decompressed bytes themselves: a reserved
-                                    // length must never stand in for missing data.
-                                    if (written != expected || output.Length != expected) throw new InvalidDataException(SetupText.T("err.extractLength"));
-                                    if (hashing)
-                                    {
-                                        // The bytes being written must match the manifest before
-                                        // the file is moved into place.
-                                        fileHash.TransformFinalBlock(new byte[0], 0, 0);
-                                        if (BitConverter.ToString(fileHash.Hash).Replace("-", "").ToLowerInvariant() != row[1])
-                                            throw new InvalidDataException(SetupText.T("err.packageIntegrity"));
-                                    }
                                 }
-                                File.Move(temporary, extendedTarget);
-                                placed = true;
+                                // Count the decompressed bytes themselves: a reserved
+                                // length must never stand in for missing data.
+                                if (written != expected || output.Length != expected) throw new InvalidDataException(SetupText.T("err.extractLength"));
+                                if (hashing)
+                                {
+                                    // The bytes being written must match the manifest before
+                                    // the file is moved into place.
+                                    fileHash.TransformFinalBlock(new byte[0], 0, 0);
+                                    if (BitConverter.ToString(fileHash.Hash).Replace("-", "").ToLowerInvariant() != row[1])
+                                        throw new InvalidDataException(SetupText.T("err.packageIntegrity"));
+                                }
+                                string name = entry.FullName;
+                                FileStream finished = output;
+                                finisher.Add(delegate(bool keep)
+                                {
+                                    bool placed = false;
+                                    try
+                                    {
+                                        finished.Dispose();
+                                        if (!keep) return;
+                                        File.Move(temporary, extendedTarget);
+                                        placed = true;
+                                        if (hashing)
+                                        {
+                                            string line = UninstallRegistration.B64(name) + "\t" + row[0] + "\t" +
+                                                File.GetLastWriteTimeUtc(extendedTarget).ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                                                "\t" + row[1] + "\n";
+                                            lock (receipt) receipt.Append(line);
+                                        }
+                                        Interlocked.Increment(ref completed);
+                                        Interlocked.Add(ref bytesDone, expected);
+                                    }
+                                    finally { if (!placed && File.Exists(temporary)) File.Delete(temporary); }
+                                });
+                                handedOver = true;
                             }
-                            finally { if (!placed && File.Exists(temporary)) File.Delete(temporary); }
-                            if (hashing)
-                                receipt.Append(UninstallRegistration.B64(entry.FullName)).Append('\t').Append(row[0]).Append('\t')
-                                    .Append(File.GetLastWriteTimeUtc(extendedTarget).ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture))
-                                    .Append('\t').Append(row[1]).Append('\n');
-                            bytesDone += entry.Length;
+                            finally
+                            {
+                                if (!handedOver)
+                                {
+                                    if (output != null) output.Dispose();
+                                    if (File.Exists(temporary)) File.Delete(temporary);
+                                }
+                            }
                         }
-                        completed++;
-                        if (completed % 50 == 0 || completed == summary.Files || entry.Length >= PreallocateBytes) report(0);
+                        if (++unpacked % 50 == 0 || entry.Length >= PreallocateBytes) report(0);
                     }
+                    finisher.Complete();
+                    report(0);
                 }
             }
             finally { if (fileHash != null) fileHash.Dispose(); }
@@ -763,6 +795,67 @@ namespace DeepSteamInstaller
                 if (IsReparseFolder(chain[i])) throw new IOException(SetupText.T("err.noReparseFolder"));
             Directory.CreateDirectory(Extended(folder));
             foreach (string checkedFolder in chain) verified.Add(checkedFolder);
+        }
+    }
+
+    // Closes unpacked files and moves them into place on several threads. A virus scanner
+    // reads each new file while its handle closes, so for tens of thousands of small files
+    // that wait, not the disk, decides how long unpacking takes.
+    internal sealed class FileFinisher : IDisposable
+    {
+        private readonly BlockingCollection<Action<bool>> waiting = new BlockingCollection<Action<bool>>(64);
+        private readonly List<Thread> threads = new List<Thread>();
+        private volatile Exception error;
+        private volatile bool abandoned;
+
+        internal FileFinisher()
+        {
+            for (int i = Math.Max(2, Math.Min(8, Environment.ProcessorCount)); i > 0; i--)
+            {
+                Thread thread = new Thread(Run) { IsBackground = true };
+                thread.Start();
+                threads.Add(thread);
+            }
+        }
+
+        // Every accepted file is finished exactly once: kept, or removed after a failure or cancellation.
+        private void Run()
+        {
+            foreach (Action<bool> finish in waiting.GetConsumingEnumerable())
+            {
+                try { finish(error == null && !abandoned); }
+                catch (Exception ex) { lock (threads) if (error == null) error = ex; }
+            }
+        }
+
+        internal void Add(Action<bool> finish)
+        {
+            ThrowFirstError();
+            waiting.Add(finish);
+        }
+
+        internal void Complete()
+        {
+            Stop();
+            ThrowFirstError();
+        }
+
+        private void Stop()
+        {
+            waiting.CompleteAdding();
+            foreach (Thread thread in threads) thread.Join();
+        }
+
+        private void ThrowFirstError()
+        {
+            if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+        }
+
+        public void Dispose()
+        {
+            abandoned = true;
+            Stop();
+            waiting.Dispose();
         }
     }
 

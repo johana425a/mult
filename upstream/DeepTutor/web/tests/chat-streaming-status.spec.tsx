@@ -105,6 +105,20 @@ describe("chat activity status", () => {
     expect(screen.getByRole("status")).toHaveTextContent(`${PRODUCT_NAME} Exploring`);
   });
 
+  it("says that a long conversation is being condensed, until that is done", () => {
+    const step = (metadata: Record<string, unknown>) => ({
+      type: "progress", source: "chat", stage: "responding", content: "",
+      metadata: { trace_kind: "context_condensing", ...metadata },
+      timestamp: Date.now() / 1000,
+    });
+    const condensing = [step({ call_state: "running" })] as StreamEvent[];
+    const { rerender } = render(<StreamingStatus events={condensing} isStreaming content="" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Condensing the earlier conversation");
+    rerender(<StreamingStatus
+      events={[...condensing, step({ call_state: "complete" })] as StreamEvent[]} isStreaming content="" />);
+    expect(screen.getByRole("status")).not.toHaveTextContent("Condensing");
+  });
+
   it.each([
     { type: "done", metadata: { status: "failed" } },
     { type: "error", metadata: { turn_terminal: true, status: "failed" } },

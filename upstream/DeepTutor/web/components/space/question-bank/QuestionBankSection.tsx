@@ -136,7 +136,7 @@ export default function QuestionBankSection({
               ? t(
                   "Mistakes stay here after review. Mark a question resolved to pause its daily reviews.",
                 )
-              : t("Questions from every source, together with your own imports.")}
+              : null}
           </p>
           <button
             type="button"

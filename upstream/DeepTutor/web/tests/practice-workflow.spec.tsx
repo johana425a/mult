@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { PracticeSession } from "@/components/learning/practice/PracticeSession";
 import { PracticeImport } from "@/components/learning/practice/PracticeImport";
+import i18n from "i18next";
 import { initI18n } from "@/i18n/init";
 import * as api from "@/lib/practice-api";
 
@@ -191,4 +192,68 @@ it("keeps a successful preview available when import saving fails", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Confirm import" }));
   await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
   expect(api.previewPracticeImport).toHaveBeenCalledWith(expect.any(File), "mistakes", "");
+});
+
+it("shows a true/false question and its answer in the reader's language", async () => {
+  const question = await vi.mocked(api.getPracticeQuestion)(8);
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...question,
+    entry: {
+      ...question.entry,
+      question: "地球绕太阳转",
+      question_type: "true_false",
+      options: { T: "True", F: "False" },
+      correct_answer: "T",
+      explanation: "",
+    },
+  });
+  await act(async () => void (await i18n.changeLanguage("zh")));
+  try {
+    render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "T 对" }));
+    fireEvent.click(screen.getByRole("button", { name: "提交并查看答案" }));
+    await screen.findByRole("button", { name: "记住了 · 下一题" });
+    expect(document.body.textContent).toMatch(/T\W*对/);
+    expect(document.body.textContent).not.toMatch(/True|False/);
+  } finally {
+    await act(async () => void (await i18n.changeLanguage("en")));
+  }
+});
+
+it("names the wording of the right option, not only its letter", async () => {
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("radio", { name: "A Pacific" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  const verdict = (await screen.findByText("Correct")).parentElement;
+  expect(verdict?.textContent).toMatch(/B\W* Atlantic/);
+});
+
+it("says in the reader's language what to change in a refused question file", async () => {
+  vi.mocked(api.previewPracticeImport)
+    .mockResolvedValueOnce({
+      token: null,
+      total: 1,
+      valid: 0,
+      errors: [{ row: 2, message: "Question and correct answer are required" }],
+      samples: [],
+    })
+    .mockRejectedValueOnce(new api.PracticeRequestError("The file is empty", 422))
+    .mockRejectedValueOnce(new api.PracticeRequestError("'gb18030' codec can't decode byte 0x80", 422));
+  await act(async () => void (await i18n.changeLanguage("zh")));
+  try {
+    render(<PracticeImport onClose={vi.fn()} onImported={vi.fn()} initialTarget="bank" />);
+    const choose = () =>
+      fireEvent.change(screen.getByLabelText(/选择题目文件/), {
+        target: { files: [new File(["q,a"], "questions.csv")] },
+      });
+    choose();
+    expect(await screen.findByText("第 2 行: 题目和正确答案都要填")).toBeInTheDocument();
+    choose();
+    expect(await screen.findByText("这个文件是空的")).toBeInTheDocument();
+    choose();
+    expect(await screen.findByText(/^这个文件读不出来。/)).toBeInTheDocument();
+    expect(screen.queryByText(/codec/)).not.toBeInTheDocument();
+  } finally {
+    await act(async () => void (await i18n.changeLanguage("en")));
+  }
 });

@@ -79,6 +79,10 @@ it("keeps Learning Space in its own collection route with scoped imports and no 
   fireEvent.click(screen.getByRole("button", { name: "Import questions" }));
   expect(screen.getByRole("combobox", { name: "Import into" })).toHaveValue("mistakes");
   expect(screen.getByLabelText(/Choose a question file/)).toBeVisible();
+  // The panel and the list below it once had the same key; React then lost
+  // track of the panel, and every close left another one on the page.
+  fireEvent.click(screen.getByRole("button", { name: "Import questions" }));
+  expect(screen.queryByRole("combobox", { name: "Import into" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "Question Bank67" }));
   expect(replace).toHaveBeenLastCalledWith(
     "/space/questions?course=course-a&workspace=work-a&view=bank",

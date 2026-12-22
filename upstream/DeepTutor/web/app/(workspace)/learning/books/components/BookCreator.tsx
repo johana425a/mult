@@ -276,7 +276,7 @@ export default function BookCreator({
                 value={llmSelection}
                 onChange={setLLMSelection}
                 surface="book"
-                label="Book generation model"
+                label={t("Book generation model")}
                 disabled={loading || preparing}
               />
               <div className="flex flex-wrap items-center gap-4">
@@ -291,7 +291,7 @@ export default function BookCreator({
                   >
                     {BOOK_LANGUAGES.map(option => (
                       <option key={option.code} value={option.code}>
-                        {option.label}
+                        {option.code === 'auto' ? t('Auto') : option.label}
                       </option>
                     ))}
                   </select>

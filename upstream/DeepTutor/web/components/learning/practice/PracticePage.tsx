@@ -261,7 +261,7 @@ function ScopedPracticePage({ mode, initialImport }: { mode: "practice" | "libra
               </button>
             ))}
           </div>
-          <div key={tab} data-anim="view" id="practice-collection" role="tabpanel" aria-labelledby={`practice-tab-${tab}`}>
+          <div key={`collection-${tab}`} data-anim="view" id="practice-collection" role="tabpanel" aria-labelledby={`practice-tab-${tab}`}>
             <QuestionBankSection
               key={`${tab}:${courseId}:${revision}`}
               embedded

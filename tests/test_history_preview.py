@@ -195,6 +195,14 @@ class StoredConversations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(events), len(cards) + 402)
         self.assertEqual(page["total"], len(events))
 
+    async def test_a_long_turn_still_says_how_many_tools_it_called(self):
+        steps = [row for n in range(350) for row in (event("tool_call", tool_name=f"t{n}"), tool(f"t{n}", "ok"))]
+        old = await self.store.add_message(self.session, "assistant", "answer", events=[*steps, event("done")])
+        for message in (await self.turn_with([*steps, event("done")]), old):
+            shown = await self.reopened(message)
+            self.assertLess(sum(row["type"] == "tool_call" for row in shown["events"]), 200)
+            self.assertEqual(shown["trace"]["tool_calls"], 350)
+
     async def test_a_message_older_than_turns_opens_its_whole_trace(self):
         events = [event("thinking", "plan"), *(tool(f"read-{n}", "x" * 40_000) for n in range(12)), event("done")]
         message = await self.store.add_message(self.session, "assistant", "answer", events=events)

@@ -275,6 +275,7 @@ def build_question_card(
         "lead_in": str(lead_in or ""),
         "lead_in_version": 1,
         "teaching_text": str(teaching_text or ""),
+        "teaching_after": bool(teaching_text and pending.teaching_after),
         "source_footer": str(source_footer or ""),
         "glossary_warnings": list(glossary_warnings or []),
         "glossary_scope": str(glossary_scope or ""),

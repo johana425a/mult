@@ -28,6 +28,23 @@ BASE_TOOLS: tuple[str, ...] = (
     "write_memory",
 )
 
+#: Right in every mode and state: what the learner says about themselves, and
+#: which other goals they have.
+SHARED_TOOLS: tuple[str, ...] = ("mastery_profile", "mastery_paths")
+
+#: Reading the open folder, for a topic that has no materials of its own.
+WORKSPACE_READ_TOOLS: tuple[str, ...] = (
+    "workspace_list",
+    "workspace_search",
+    "workspace_read",
+    "workspace_document_read",
+)
+
+#: The two cards that open an objective. Grading, assessing a reply, setting an
+#: objective aside or building the outline ends a step inside the turn, and the
+#: tutor can only go straight on if it was shown these when the turn started.
+STEP_CARD_TOOLS: tuple[str, ...] = ("mastery_quiz", "mastery_explain")
+
 # "restate" is an explain card with a restatement prompt.
 ACTION_TOOLS.setdefault("restate", "mastery_explain")
 
@@ -44,9 +61,30 @@ class MasteryTurnPolicy:
     coverage: str = ""
     brief_hash: str = ""
     blockers: tuple[str, ...] = ()
+    follow_up_tools: tuple[str, ...] = ()
 
     def allows_tool(self, name: str) -> bool:
+        """Whether *name* may run in the step the turn is in now."""
         return str(name or "") in self.allowed_tools
+
+    @property
+    def offered_tools(self) -> tuple[str, ...]:
+        """What the model is shown when the turn starts.
+
+        A little more than ``allowed_tools``: the shown list is fixed for the
+        whole turn, while the step can change inside it.
+        """
+        return tuple(dict.fromkeys((*self.allowed_tools, *self.follow_up_tools)))
+
+    def refusal(self, name: str) -> str:
+        """Why *name* did not run, and what the current step does have."""
+        step = [tool for tool in self.allowed_tools if tool.startswith("mastery_")]
+        asks = f"; it asks for {self.pending_action!r}" if self.pending_action else ""
+        return (
+            f"Tool call not executed: {name} is not part of the current mastery step "
+            f"({self.state_id}{asks}). Mastery tools you can use now: {', '.join(step)}. "
+            "mastery_status.do_next says which one comes next."
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -57,6 +95,7 @@ class MasteryTurnPolicy:
             "pending_action": self.pending_action,
             "allowed_actions": list(self.allowed_actions),
             "allowed_tools": list(self.allowed_tools),
+            "offered_tools": list(self.offered_tools),
             "coverage": self.coverage,
             "brief_hash": self.brief_hash,
             "blockers": list(self.blockers),
@@ -78,7 +117,36 @@ def resolve_mastery_policy(
     mode: str = "study",
     coverage: str = "",
     brief_hash: str = "",
+    has_materials: bool = True,
 ) -> MasteryTurnPolicy:
+    """Resolve what this turn may do.
+
+    Everything the prompts and tool results tell the tutor to call must be in
+    ``offered_tools`` for the state they describe; ``tests/r11`` checks that.
+    ``has_materials`` says whether the topic has readable sources of its own.
+    """
+    if mode == "outline" or not any(m.knowledge_points for m in progress.modules):
+        # Without an outline there is nothing to study or review yet, whatever
+        # mode the conversation was left in.
+        return MasteryTurnPolicy(
+            state_id="outline",
+            mode="outline",
+            objective_id="",
+            objective_name="",
+            pending_action="",
+            allowed_actions=(),
+            allowed_tools=(
+                *BASE_TOOLS,
+                *SHARED_TOOLS,
+                "mastery_build",
+                "mastery_revise",
+                *WORKSPACE_READ_TOOLS,
+            ),
+            coverage=coverage,
+            brief_hash=brief_hash,
+            # Built in a study sitting, the outline can be started right away.
+            follow_up_tools=() if mode == "outline" else STEP_CARD_TOOLS,
+        )
     control = build_state(progress, mode=mode)
     actions = tuple(control.allowed_actions or STATE_ACTIONS.get(control.state_id, ()))
     if (
@@ -91,18 +159,23 @@ def resolve_mastery_policy(
         # asked for a question; do not trap the turn on a tool that needs an
         # answer that does not exist.
         actions = ("quiz",)
-    tools = list(tools_for_actions(actions))
-    if mode == "outline":
-        tools += ["mastery_build", "mastery_revise"]
-    else:
-        if progress.pending_question is not None:
-            # The learner may type the answer instead of picking it on the card.
-            tools.append("mastery_grade")
-        if control.state_id == "assess":
-            # Asked for more teaching instead of explaining.
-            tools.append("mastery_explain")
-        # The two honest ways past a stuck objective. Neither gives credit.
-        tools += ["mastery_defer_objective", "mastery_repair_question"]
+    tools = [*tools_for_actions(actions), *SHARED_TOOLS]
+    follow_ups = [] if control.state_id == "module_summary" else list(STEP_CARD_TOOLS)
+    if progress.pending_question is not None:
+        # The learner may type the answer instead of picking it on the card.
+        # A wrong answer then asks for a correction card.
+        tools.append("mastery_grade")
+        follow_ups.append("mastery_reteach")
+    if control.state_id == "assess":
+        # Asked for more teaching instead of explaining.
+        tools.append("mastery_explain")
+    if control.state_id == "micro_drill":
+        # The learner may answer the drill in the conversation.
+        tools.append("mastery_micro_drill_result")
+    if not has_materials:
+        tools += WORKSPACE_READ_TOOLS
+    # The two honest ways past a stuck objective. Neither gives credit.
+    tools += ["mastery_defer_objective", "mastery_repair_question"]
     return MasteryTurnPolicy(
         state_id=control.state_id,
         mode=control.mode,
@@ -114,12 +187,16 @@ def resolve_mastery_policy(
         coverage=coverage,
         brief_hash=brief_hash,
         blockers=tuple(control.blockers),
+        follow_up_tools=tuple(follow_ups),
     )
 
 
 __all__ = [
     "BASE_TOOLS",
     "MasteryTurnPolicy",
+    "SHARED_TOOLS",
+    "STEP_CARD_TOOLS",
+    "WORKSPACE_READ_TOOLS",
     "resolve_mastery_policy",
     "tools_for_actions",
 ]

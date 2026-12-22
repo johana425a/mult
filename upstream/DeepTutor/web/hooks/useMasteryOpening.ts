@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
   MASTERY_OPENING_SCOPE,
+  masteryNextStepScope,
   masteryOpeningMessage,
   type MasteryMode,
 } from "@/lib/mastery-mode";
@@ -38,9 +39,15 @@ export function useMasteryOpening({
   const openingSentRef = useRef("");
   const openingKey = sessionKey || pathId;
   useEffect(() => {
-    if (!topicReady || hasMessages || sessionLoading || sessionError)
+    if (!topicReady || sessionLoading || sessionError || isStreaming) return;
+    if (hasMessages) {
+      // "Start the chapter test" used to open the old conversation and stop
+      // there. The step the learner pressed is said for them, once.
+      const step = consumePendingPrompt(masteryNextStepScope(openingKey)).trim();
+      if (step) submit(step);
       return;
-    if (isStreaming || openingSentRef.current === openingKey) return;
+    }
+    if (openingSentRef.current === openingKey) return;
     const pending = consumePendingPrompt(MASTERY_OPENING_SCOPE).trim();
     const routeOpening =
       sessionMode === "review" && routeObjective

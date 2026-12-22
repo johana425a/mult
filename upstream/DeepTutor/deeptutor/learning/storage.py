@@ -402,8 +402,13 @@ class LearningStore:
         def stamp() -> float:
             values = []
             for path in (self.db_path, self.db_path.with_name(self.db_path.name + "-wal")):
-                if path.exists():
+                # SQLite removes the WAL when the last connection closes, which
+                # can happen between two calls here. Windows reports a file
+                # that is being removed as access denied.
+                try:
                     values.append(path.stat().st_mtime_ns)
+                except (FileNotFoundError, PermissionError):
+                    continue
             return max(values, default=0.0)
 
         mtime = stamp()

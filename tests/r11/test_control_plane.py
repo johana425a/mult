@@ -334,6 +334,11 @@ class ControlPlaneTests(unittest.TestCase):
             state.summary["projection"]["stop_at"],
         )
 
+    def test_a_correction_comes_before_the_reached_target(self):
+        p = progress("memory", mastered=True)
+        p.control_state = "wrong_reteach"
+        self.assertEqual(build_state(p, mode="review").pending_action, "reteach")
+
     def test_target_reached_keeps_high_risk_light_review(self):
         p = progress("memory", mastered=True)
         p.review_queue = [
@@ -364,7 +369,8 @@ class ControlPlaneTests(unittest.TestCase):
         class Tx:
             def __init__(self):
                 self.progress = SimpleNamespace(
-                    control_state="study_quiz", pending_question=object()
+                    control_state="study_quiz", pending_question=object(), extra_questions=2,
+                    focus_objective_id="", focus_reason="",
                 )
                 self.touches = 0
                 self.emitted = []
@@ -548,9 +554,13 @@ class ControlPlaneTests(unittest.TestCase):
                 self.transition_args = (turn_id, status, kwargs)
                 return self.transition_result
 
+            async def get_events(self, turn_id, after_seq=0):
+                return []
+
             async def append_events(self, turn_id, events, **kwargs):
                 self.events += 1
                 self.append_args = (turn_id, kwargs)
+                return events
 
             async def update_session_preferences(self, *args, **kwargs):
                 return None
@@ -580,6 +590,9 @@ class ControlPlaneTests(unittest.TestCase):
         class Coordinator:
             async def get_lease(self, turn_id):
                 return None
+
+            async def read_events(self, turn_id, after_seq=0):
+                return []
 
             async def publish_event(self, turn_id, event):
                 return None

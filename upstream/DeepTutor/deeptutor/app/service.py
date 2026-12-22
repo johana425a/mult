@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator
 import contextlib
 import hashlib
 import json
+import logging
 import time
 from typing import Any
 
@@ -16,6 +18,8 @@ from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace.activity import workspace_writer
 
 from .contracts import TurnRequest
+
+logger = logging.getLogger(__name__)
 
 
 class TurnApplicationService:
@@ -28,6 +32,9 @@ class TurnApplicationService:
         self.store_provider = store_provider
         self.runtime_registry = runtime_registry
         self.coordinator = coordinator
+        #: Starts in progress per submission. A repeated send of one message
+        #: shares its reservation with the first one.
+        self._starting: Counter[str] = Counter()
 
     def _resolve(self) -> tuple[SessionStoreProtocol, TurnRuntimeManager]:
         store = self.store_provider.get()
@@ -50,6 +57,37 @@ class TurnApplicationService:
             with workspace_context(payload.get("workspace_id")):
                 return await self.start_turn(payload)
         store, runtime = self._resolve()
+        submission_id = str(request.client_submission_id or "")
+        self._starting[submission_id] += 1
+        try:
+            return await self._start_admitted(request, payload, store, runtime)
+        except Exception:
+            release = getattr(store, "release_unstarted", None)
+            session_id = str(payload.get("session_id") or "")
+            shared = submission_id and self._starting[submission_id] > 1
+            if callable(release) and session_id and not shared:
+                try:
+                    await release(
+                        session_id,
+                        submission_id or None,
+                        created_session=not request.session_id,
+                    )
+                except Exception:
+                    logger.warning("Could not undo a refused start", exc_info=True)
+            raise
+        finally:
+            self._starting[submission_id] -= 1
+            if not self._starting[submission_id]:
+                del self._starting[submission_id]
+
+    async def _start_admitted(
+        self,
+        request: TurnRequest,
+        payload: dict[str, Any],
+        store: SessionStoreProtocol,
+        runtime: TurnRuntimeManager,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Start the turn. ``payload`` names the session as soon as it is known."""
         reserve = getattr(store, "reserve_submission", None)
         submission_turn = getattr(store, "submission_turn", None)
         if (
@@ -76,6 +114,8 @@ class TurnApplicationService:
                 if session is None:
                     raise RuntimeError("Conversation not found in this workspace.")
                 return session, prior
+        elif not request.session_id and callable(getattr(store, "release_unstarted", None)):
+            payload["session_id"] = (await store.ensure_session(None))["id"]
         try:
             session, turn = await runtime.start_turn(payload)
         except ActiveTurnConflict:
@@ -267,9 +307,20 @@ class TurnApplicationService:
                     "retryable": bool(turn.get("retryable")),
                 }
                 if status == "failed":
-                    from deeptutor.services.llm.turn_recovery import normalize_cause, terminal_retryable
+                    from deeptutor.services.llm.turn_recovery import (
+                        auto_retry_flags_from_events,
+                        normalize_cause,
+                        terminal_retryable,
+                    )
 
                     metadata["retryable"] = terminal_retryable(metadata["error_code"])
+                    # A page that read further than the saved journal gets this
+                    # frame only: it must also learn what may not run twice.
+                    metadata.update(
+                        auto_retry_flags_from_events(
+                            await store.get_events(turn_id, 0), code=metadata["error_code"]
+                        )
+                    )
                     cause = normalize_cause(metadata["error_code"])
                     if cause:
                         metadata["cause_code"] = cause
@@ -480,10 +531,8 @@ class TurnApplicationService:
         ``_begin_turn_sync`` counts as active, so any of them left behind by a
         lost worker blocks the whole session, not just the card on screen.
 
-        Mirrors :class:`TurnRecoveryService`'s terminal write (CAS on status
-        with the fencing token, ``worker_lost`` failure code, error+done
-        events) so whatever raced us wins cleanly and subscribed clients
-        stop deterministically. Returns ``True`` when a zombie was reaped.
+        The write itself belongs to ``end_lost_turn``, which the periodic
+        recovery uses too. Returns ``True`` when a zombie was reaped.
         """
         store, _runtime = self._resolve()
         try:
@@ -496,71 +545,13 @@ class TurnApplicationService:
             "waiting_input",
         }:
             return False
-        # Shown to the learner when the chat reopens: calm, localized copy.
-        from deeptutor.services.llm.turn_recovery import worker_lost_failure
+        from deeptutor.runtime.coordination.recovery import end_lost_turn
 
-        language = "en"
-        with contextlib.suppress(Exception):
-            session = await store.get_session(str(turn.get("session_id") or ""))
-            language = str(((session or {}).get("preferences") or {}).get("language") or "en")
-        failure = worker_lost_failure(language)
-        error = failure["content"]
-        metadata = failure["metadata"]
-        retry_flags: dict[str, Any] = {}
-        with contextlib.suppress(Exception):
-            # Tools or cards that already ran must not rerun on a silent regenerate.
-            from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
-
-            retry_flags = auto_retry_flags_from_events(await store.get_turn_events(turn_id))
-        metadata.update(retry_flags)
-        reap_event: dict[str, Any] = {
-            "type": "error",
-            "source": "turn_recovery",
-            "stage": "recovery",
-            "content": error,
-            "metadata": metadata,
-            "session_id": turn.get("session_id", ""),
-        }
-        done_event: dict[str, Any] = {
-            "type": "done",
-            "source": "turn_recovery",
-            "stage": "recovery",
-            "content": "",
-            "metadata": {
-                "status": "failed",
-                "error_code": "worker_lost",
-                "retryable": True,
-                **retry_flags,
-            },
-            "session_id": turn.get("session_id", ""),
-        }
         try:
-            transitioned = await store.transition_turn(
-                turn_id,
-                "failed",
-                expected_status=str(turn["status"]),
-                fencing_token=int(turn.get("fencing_token") or 0),
-                error=error,
-                failure_code="worker_lost",
-                retryable=True,
-            )
-            if not transitioned:
-                # A recovery pass or a late executor write beat us to it.
-                return False
-            await store.append_events(
-                turn_id,
-                [reap_event, done_event],
-                fencing_token=int(turn.get("fencing_token") or 0),
-            )
+            return await end_lost_turn(self.coordinator, store, turn)
         except Exception:
+            logger.warning("Could not end unowned turn %s", turn_id, exc_info=True)
             return False
-        from deeptutor.services.session.recovered_answer import save_recovered_answer
-
-        await save_recovered_answer(store, turn_id)
-        for event in (reap_event, done_event):
-            with contextlib.suppress(Exception):
-                await self.coordinator.publish_event(turn_id, event)
-        return True
 
     async def submit_user_input(
         self,
