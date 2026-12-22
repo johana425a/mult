@@ -47,6 +47,7 @@ import {
   MAX_DOCUMENT_BUNDLE_FILES,
   MAX_DOCUMENT_BUNDLE_TOTAL_SIZE_BYTES,
   buildDocumentBundle,
+  DocumentBundleScopeError,
   type ParsedDocumentPart,
 } from '@/lib/document/bundle';
 import { buildVideoManifestFromOutlines } from '@/lib/media/video-manifest';
@@ -103,6 +104,9 @@ function validateDocumentSources(
   }
 }
 
+/** Bound on the source excerpt kept in the sessionStorage record. */
+const SESSION_SOURCE_EXCERPT_CHARS = 50_000;
+
 type SceneGenerationFailure = {
   error?: string;
   errorCode?: string;
@@ -156,7 +160,26 @@ function GenerationPreviewContent() {
   const isOutlineReady = session?.previewPhase === 'outline-ready';
   const isReviewingOutlines = session?.previewPhase === 'review';
 
+  // DeepSteam r9: classroom input/capacity refusals ask for a specific action.
+  const classroomInputErrorMessage = (errorCode?: string): string | undefined => {
+    switch (errorCode) {
+      case 'model_image_unverified':
+        return t('generation.modelImageUnverified');
+      case 'model_context_unavailable':
+        return t('generation.modelContextUnavailable');
+      case 'SOURCE_CONTEXT_LIMIT':
+        return t('generation.sourceContextLimit');
+      case 'OUTPUT_LIMIT':
+        return t('generation.outputLimit');
+      default:
+        return undefined;
+    }
+  };
+
   const sceneGenerationErrorMessage = (failure: SceneGenerationFailure): string => {
+    const classroomMessage = classroomInputErrorMessage(failure.errorCode);
+    if (classroomMessage) return classroomMessage;
+
     if (
       failure.errorCode === 'MISSING_API_KEY' ||
       failure.statusCode === 401 ||
@@ -429,12 +452,20 @@ function GenerationPreviewContent() {
         );
         assertCurrent();
 
-        const bundle = buildDocumentBundle(parsedParts);
-        const fullSourceBundle = buildDocumentBundle(parsedParts, {
-          maxChars: Number.MAX_SAFE_INTEGER,
-        });
+        // DeepSteam r9: the bundle keeps every character of the selected
+        // materials; a source too large for one lesson asks for a smaller
+        // complete scope instead of being clipped.
+        let bundle: ReturnType<typeof buildDocumentBundle>;
+        try {
+          bundle = buildDocumentBundle(parsedParts);
+        } catch (bundleError) {
+          if (bundleError instanceof DocumentBundleScopeError) {
+            throw new Error(t('generation.sourceScopeTooLarge', { n: bundleError.maxChars }));
+          }
+          throw bundleError;
+        }
         const sourceTextStorageKey = await storeDocumentBlob(
-          new File([fullSourceBundle.text], 'classroom-source.txt', {
+          new File([bundle.text], 'classroom-source.txt', {
             type: 'text/plain;charset=utf-8',
           }),
         );
@@ -462,7 +493,10 @@ function GenerationPreviewContent() {
         const updatedSession = {
           ...currentSession,
           documentSources,
-          pdfText: bundle.text,
+          // Session record only (sessionStorage is small): generation reads the
+          // complete source from `sourceTextStorageKey`, and a missing blob
+          // marks the material incomplete instead of using this excerpt.
+          pdfText: bundle.text.slice(0, SESSION_SOURCE_EXCERPT_CHARS),
           sourceTextStorageKey,
           pdfImages,
           imageStorageIds,
@@ -471,11 +505,8 @@ function GenerationPreviewContent() {
         setSession(updatedSession);
         sessionStorage.setItem('generationSession', JSON.stringify(updatedSession));
 
-        // Truncation warnings
+        // Image warnings (source text is never truncated; see above).
         const warnings: string[] = [];
-        if (bundle.totalRawTextLength > bundle.textContentBudget) {
-          warnings.push(t('generation.textTruncated', { n: bundle.textContentBudget }));
-        }
         if (bundle.totalImageCount > MAX_VISION_IMAGES) {
           warnings.push(
             t('generation.imageTruncated', {
@@ -680,7 +711,7 @@ function GenerationPreviewContent() {
                           });
                           return;
                         } else if (evt.type === 'error') {
-                          reject(new Error(evt.error));
+                          reject(new Error(classroomInputErrorMessage(evt.errorCode) ?? evt.error));
                           return;
                         }
                       } catch (e) {

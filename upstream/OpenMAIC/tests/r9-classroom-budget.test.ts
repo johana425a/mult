@@ -81,6 +81,21 @@ describe('r9 highest regular reasoning and actual classroom capacity', () => {
     expect(selected.thinkingConfig.budgetTokens).toBe(12_000);
   });
 
+  it('fits only a product-default reasoning budget to the output left by a complete source', () => {
+    const selected = model(20_000, 16_000);
+    selected.thinkingConfig = { mode: 'enabled', budgetTokens: 15_999 };
+    selected.thinkingIsDefault = true;
+    const allowed = classroomOutputTokens(selected, '', 'a'.repeat(30_000));
+    expect(allowed).toBeGreaterThan(1);
+    expect(selected.thinkingConfig.budgetTokens).toBe(allowed! - 1);
+    const tiny = model(20_000, 16_000);
+    tiny.thinkingConfig = { mode: 'enabled', budgetTokens: 15_999 };
+    tiny.thinkingIsDefault = true;
+    tiny.modelInfo = { ...tiny.modelInfo!, capabilities: { thinking: { control: 'toggle-budget', requestAdapter: 'anthropic',
+      budgetRange: { min: 15_000, max: 64_000 } } } } as typeof tiny.modelInfo;
+    expect(() => classroomOutputTokens(tiny, '', 'a'.repeat(30_000))).toThrow('reasoning choice was silently reduced');
+  });
+
   it('rejects output-limit responses instead of accepting a finished-looking prefix', () => {
     expect(() => assertClassroomOutputComplete('stop')).not.toThrow();
     expect(() => assertClassroomOutputComplete('length')).toThrow('no incomplete response was accepted');

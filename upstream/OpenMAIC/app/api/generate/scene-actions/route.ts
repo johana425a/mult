@@ -96,6 +96,7 @@ export async function POST(req: NextRequest) {
       modelInfo,
       modelString,
       thinkingConfig,
+      thinkingIsDefault,
       resolvedModel,
     } = await resolveModelFromRequest(req, body, 'scene-actions');
     throwIfGenerationAborted(req.signal);
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
     resolvedModelString = modelString;
 
     // Detect vision capability
-    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig };
+    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig, thinkingIsDefault };
 
     // AI call function (actions typically don't use vision, but kept for consistency)
     const aiCall = async (

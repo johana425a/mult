@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   sdkTranscribe: vi.fn(),
   sdkFactory: vi.fn(() => ({ transcription: () => ({}) })),
-  sdkFetchFactory: vi.fn(() => vi.fn()),
+  // Typed like createAudioProviderFetch(policy, signal) so the bound signal can be read back.
+  sdkFetchFactory: vi.fn<(policy?: unknown, signal?: AbortSignal) => ReturnType<typeof vi.fn>>(() =>
+    vi.fn(),
+  ),
 }));
 vi.mock('@/lib/server/audio-provider-fetch', () => ({
   audioProviderFetch: mocks.fetch,

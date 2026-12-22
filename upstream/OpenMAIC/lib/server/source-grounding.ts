@@ -51,27 +51,43 @@ export class SourceFidelityError extends Error {
   }
 }
 
-/** Every source character remains in the immutable original; no prefix-only ingestion. */
+/** Bounds prompt assembly memory only (matches @openmaic/generation); the
+ * selected model's real context window decides whether a source fits. */
+export const MAX_SOURCE_TEXT_CHARS = 4 * 1024 * 1024;
+const IMAGE_ONLY_SOURCE_TEXT = '[This source has no text layer. Its visual content requires recognition from the original page images and figures supplied with this request; no observation may be assumed beyond what those images show.]';
+
+/** Every source character remains in the immutable original; no prefix-only ingestion.
+ * A source that the selected model cannot hold is refused with an explicit
+ * request for a smaller complete scope, never clipped. */
 export function createSourceContract(text?: string, images: PdfImage[] = [], contextTokens = 16384, allowSupplementaryExamples = false, requestContext = ''): SourceContract | undefined {
-  if (!text?.trim()) return undefined;
-  if (text.length > 50000) throw new Error('SOURCE_CONTEXT_LIMIT: document exceeds the full-text teaching budget. Split it into complete chapters; no text was silently truncated.');
-  const units: SourceUnit[] = [];
-  // Sentence/causal-clause boundaries work for Chinese and English; decimal dots stay intact.
-  // PDF physical line wraps are not conceptual boundaries. Blank paragraphs and
-  // sentence/clause punctuation are; the original newlines and offsets remain.
-  const pattern = /[\s\S]+?(?:[。！？；，,]|[.!?](?=\s|$)|\n[ \t]*\n|$)/g;
-  for (const match of text.matchAll(pattern)) {
-    const raw = match[0];
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const start = match.index! + raw.indexOf(trimmed);
-    units.push({ id: `src_${units.length + 1}`, start, end: start + trimmed.length,
-      text: trimmed, question: /[?？]$/.test(trimmed) });
-  }
-  markSourceQuestions(units, text);
-  if (units.length > 180) throw new Error('SOURCE_CONTEXT_LIMIT: too many source units for one auditable lesson. Split the document; all original units are retained.');
+  const hasText = !!text?.trim();
+  if (!hasText && !images.length) return undefined;
+  if (text && text.length > MAX_SOURCE_TEXT_CHARS) throw new Error('SOURCE_CONTEXT_LIMIT: this source exceeds the 4 MiB prompt memory limit for one lesson. Select a smaller complete chapter or page range; no text was silently truncated.');
   if (images.length > 20) throw new Error('SOURCE_CONTEXT_LIMIT: more than 20 source images require separate lessons; images will not be silently dropped.');
-  return { version: 1, text, sha256: createHash('sha256').update(text).digest('hex'), units,
+  const sourceText = hasText ? text! : IMAGE_ONLY_SOURCE_TEXT;
+  const required = estimatePromptInputTokens('', sourceText, images.length);
+  if (required >= contextTokens) throw new Error(`SOURCE_CONTEXT_LIMIT: the complete source needs approximately ${required} input tokens, which the selected model's ${contextTokens}-token context cannot hold. Select a smaller complete chapter or page range, or a model with a larger context; no text was silently truncated.`);
+  const units: SourceUnit[] = [];
+  if (hasText) {
+    // Sentence/causal-clause boundaries work for Chinese and English; decimal dots stay intact.
+    // PDF physical line wraps are not conceptual boundaries. Blank paragraphs and
+    // sentence/clause punctuation are; the original newlines and offsets remain.
+    const pattern = /[\s\S]+?(?:[。！？；，,]|[.!?](?=\s|$)|\n[ \t]*\n|$)/g;
+    for (const match of sourceText.matchAll(pattern)) {
+      const raw = match[0];
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const start = match.index! + raw.indexOf(trimmed);
+      units.push({ id: `src_${units.length + 1}`, start, end: start + trimmed.length,
+        text: trimmed, question: /[?？]$/.test(trimmed) });
+    }
+    markSourceQuestions(units, sourceText);
+  }
+  // An image-only source has no text units to audit: the notice above is not
+  // source content. Every original image stays in the contract.
+  const digest = createHash('sha256').update(sourceText);
+  if (!hasText) for (const image of images) digest.update(`\n${image.id}\n${image.src}`);
+  return { version: 1, text: sourceText, sha256: digest.digest('hex'), units,
     images, contextTokens: Math.max(2048, contextTokens), allowSupplementaryExamples, requestContext };
 }
 
@@ -94,12 +110,13 @@ const GROUNDING_RULES = `Source-grounded teaching requirements (apply to outline
 - Keep transitions into a quiz and quiz opening narration neutral. Do not name the upcoming question's correct process, option, value, or conclusion as the thing to be tested. This applies to the preceding slide's closing narration as well as the quiz itself. Teach the complete source mechanism in the teaching portion and retain full answer analysis for after submission; do not delete necessary teaching to avoid a leak.
 - Respect the normal JSON schema and quiz answer-leak rules. Do not output these source IDs as slide decorations.`;
 
-/** Conservative estimate; the model server still enforces its real token window. */
+/** Conservative input estimate; the model server still enforces its real token
+ * window. No arbitrary output block is reserved here: the remaining context is
+ * allocated to output by the caller (see classroomOutputTokens). Only input
+ * that leaves no room at all for an answer is refused. */
 export function assertPromptFits(system: string, user: string, images: number, contextTokens: number): void {
-  const text = system + user;
-  const cjk = (text.match(/[\u3400-\u9fff]/g) ?? []).length;
-  const estimated = Math.ceil((text.length - cjk) / 3) + cjk * 2 + images * 4096 + 3072;
-  if (estimated > contextTokens) throw new Error(`SOURCE_CONTEXT_LIMIT: complete source and prompt need approximately ${estimated} tokens including output/image reserve, exceeding configured ${contextTokens}. Split the document or configure a larger actual context. No source was truncated.`);
+  const estimated = estimatePromptInputTokens(system, user, images);
+  if (estimated >= contextTokens) throw new Error(`SOURCE_CONTEXT_LIMIT: complete source and prompt need approximately ${estimated} input tokens, leaving no answer space in the selected model's ${contextTokens}-token context. Select a smaller complete chapter or page range, or configure the model's actual larger context. No source was truncated.`);
 }
 
 export function estimatePromptInputTokens(system: string, user: string, images: number): number {
@@ -230,6 +247,22 @@ export function compactRepairFindings(issues: FidelityIssue[]): string {
   return JSON.stringify([...groups.values()]);
 }
 
+/** Source scans and figures are evidence, so a grounded outline/content request
+ * always carries every original image (in source order), even when an upstream
+ * relevance selector picked only some of them. Extra non-source images are kept
+ * after. Action/narration requests keep the images their caller supplied. */
+function withEverySourceImage(contract: SourceContract, images: VisionImage[] | undefined): VisionImage[] | undefined {
+  if (!contract.images.length) return images;
+  const supplied = new Map((images ?? []).map(image => [image.id, image] as const));
+  const sourceIds = new Set(contract.images.map(image => image.id));
+  const originals: VisionImage[] = contract.images.map(image => {
+    const src = image.src || supplied.get(image.id)?.src || '';
+    return { id: image.id, src, ...(image.width ? { width: image.width } : {}), ...(image.height ? { height: image.height } : {}) };
+  });
+  if (originals.some(image => !image.src)) throw new Error('SOURCE_IMAGE_UNAVAILABLE: an original source image could not be resolved. Reopen the material; no image was silently omitted.');
+  return [...originals, ...(images ?? []).filter(image => !sourceIds.has(image.id))];
+}
+
 export function wrapGroundedAiCall(aiCall: AICallFn, contract?: SourceContract,
   repairIssues: FidelityIssue[] = [], phase: 'outline' | 'content' | 'actions' = 'content'): AICallFn {
   if (!contract) return aiCall;
@@ -242,8 +275,9 @@ export function wrapGroundedAiCall(aiCall: AICallFn, contract?: SourceContract,
     const prompt = phase === 'outline' ? user.replace(duplicate,
       '### PDF Content Summary\n\n[See complete authoritative SOURCE_UNITS below.]\n\n### Available Images') : user;
     const grounded = `${prompt}${sourcePrompt(contract)}${repair}\nGeneration phase: ${phase}.`;
-    await checkPromptBudget(aiCall, system, grounded, images, contract.contextTokens);
-    return aiCall(system, grounded, images);
+    const groundedImages = phase === 'actions' ? images : withEverySourceImage(contract, images);
+    await checkPromptBudget(aiCall, system, grounded, groundedImages, contract.contextTokens);
+    return aiCall(system, grounded, groundedImages);
   };
 }
 

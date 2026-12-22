@@ -21,6 +21,12 @@
  *                                 ▲                    │
  *                                 │ resume / user msg  │
  *                                 └────────────────────┘
+ *
+ * DeepSteam modification: the whiteboard/video/widget action in flight is
+ * cancelled by stop() and by jumps (pause keeps it, so the atomic draw still
+ * lands), and an engine whose course is no longer loaded does nothing to the
+ * shared canvas — it never starts actions, resets boards or clears effects of
+ * the course that replaced it.
  */
 
 import type { Scene } from '@/lib/types/stage';
@@ -35,7 +41,7 @@ import type {
 } from './types';
 import type { AudioPlayer } from '@/lib/utils/audio-player';
 import type { LegacySpeechAction } from '@/lib/types/action';
-import { ActionEngine } from '@/lib/action/engine';
+import { ActionEngine, isActionAbortError } from '@/lib/action/engine';
 import {
   resolvePlaybackCursor,
   estimateSpeechDurationMs,
@@ -88,6 +94,9 @@ export class PlaybackEngine {
   private browserTTSPausedChunks: string[] = []; // remaining chunks saved on pause (for cancel+re-speak)
   private speechTimerRemaining: number = 0; // remaining ms (set on pause)
   private playbackGeneration: number = 0;
+  // Cancels synchronous (awaited) actions still executing. More than one can
+  // be in flight after a quick pause/resume, since pause keeps the atomic one.
+  private actionAborts: Set<AbortController> = new Set();
 
   constructor(
     scenes: Scene[],
@@ -177,6 +186,10 @@ export class PlaybackEngine {
     const actions = this.scenes[0]?.actions ?? [];
     if (!this.canJumpToAction(actionIndex)) return false;
 
+    // A stale engine (course switched before React cleanup) must not reset
+    // the newly loaded course's whiteboard.
+    if (!this.actionEngine.isOwnerCurrent()) return false;
+
     const autoplay = options.autoplay ?? this.mode === 'playing';
     const generation = this.invalidatePlaybackGeneration();
     this.cancelActivePlaybackWork();
@@ -192,7 +205,12 @@ export class PlaybackEngine {
       if (!this.isCurrentGeneration(generation)) return false;
       const action = actions[i];
       if (isWhiteboardPlaybackAction(action)) {
-        await this.actionEngine.execute(action, { silent: true });
+        try {
+          await this.actionEngine.execute(action, { silent: true });
+        } catch (error) {
+          if (isActionAbortError(error)) return false;
+          throw error;
+        }
       }
     }
 
@@ -310,6 +328,7 @@ export class PlaybackEngine {
   /** → idle */
   stop(): void {
     this.invalidatePlaybackGeneration();
+    this.abortActiveAction();
     // Set mode BEFORE stopping audio to prevent spurious processNext from
     // synchronous onend callbacks (see handleUserInterrupt for details).
     this.setMode('idle');
@@ -396,7 +415,7 @@ export class PlaybackEngine {
     this.currentTopicState = 'closed';
 
     // Close whiteboard if it was open during the discussion
-    useCanvasStore.getState().setWhiteboardOpen(false);
+    if (this.actionEngine.isOwnerCurrent()) useCanvasStore.getState().setWhiteboardOpen(false);
 
     // Restore the interrupted lecture cursor before notifying consumers. The
     // callback may inspect isExhausted() to decide whether playback completed.
@@ -423,7 +442,7 @@ export class PlaybackEngine {
 
     this.invalidatePlaybackGeneration();
     this.actionEngine.clearEffects();
-    useCanvasStore.getState().setWhiteboardOpen(false);
+    if (this.actionEngine.isOwnerCurrent()) useCanvasStore.getState().setWhiteboardOpen(false);
     this.currentTopicState = 'closed';
     this.currentTrigger = null;
     this.restoreSavedLectureState();
@@ -493,11 +512,19 @@ export class PlaybackEngine {
     return generation === this.playbackGeneration;
   }
 
+  /** Cancel awaited actions in flight so their deferred writes never land. */
+  private abortActiveAction(): void {
+    const controllers = [...this.actionAborts];
+    this.actionAborts.clear();
+    for (const controller of controllers) controller.abort();
+  }
+
   private cancelActivePlaybackWork(): void {
+    this.abortActiveAction();
     this.audioPlayer.stop();
     this.cancelBrowserTTS();
     this.actionEngine.clearEffects();
-    useCanvasStore.getState().pauseVideo();
+    if (this.actionEngine.isOwnerCurrent()) useCanvasStore.getState().pauseVideo();
 
     if (this.triggerDelayTimer) {
       clearTimeout(this.triggerDelayTimer);
@@ -545,6 +572,8 @@ export class PlaybackEngine {
    */
   private async processNext(generation: number = this.playbackGeneration): Promise<void> {
     if (this.mode !== 'playing' || !this.isCurrentGeneration(generation)) return;
+    // Course switched before this engine was disposed: start nothing.
+    if (!this.actionEngine.isOwnerCurrent()) return;
 
     // Check for scene boundary (fire scene change callback at start of each new scene)
     if (this.actionIndex === 0 && this.sceneIndex < this.scenes.length) {
@@ -652,7 +681,9 @@ export class PlaybackEngine {
       case 'spotlight':
       case 'laser': {
         // Fire-and-forget visual effects via ActionEngine
-        this.actionEngine.execute(action);
+        void this.actionEngine.execute(action).catch((error: unknown) => {
+          if (!isActionAbortError(error)) log.warn('Effect action failed:', error);
+        });
         this.callbacks.onEffectFire?.({
           kind: action.type,
           targetId: action.elementId,
@@ -725,8 +756,20 @@ export class PlaybackEngine {
       case 'widget_setState':
       case 'widget_annotation':
       case 'widget_reveal': {
-        // Synchronous actions — await completion, then continue
-        await this.actionEngine.execute(action);
+        // Synchronous actions — await completion, then continue. stop() and
+        // jumps abort the signal; pause leaves it so the atomic action lands.
+        const controller = new AbortController();
+        this.actionAborts.add(controller);
+        try {
+          await this.actionEngine.execute(action, { signal: controller.signal });
+        } catch (error) {
+          // Retired work (stopped, jumped, or course switched) ends silently.
+          if (isActionAbortError(error)) return;
+          // A broken action must not stall the lecture: log it and move on.
+          log.error('Action failed:', action.type, error);
+        } finally {
+          this.actionAborts.delete(controller);
+        }
         if (!this.isCurrentGeneration(generation)) return;
         if (this.mode === 'playing') {
           this.processNext(generation);
