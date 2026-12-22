@@ -236,6 +236,22 @@ export async function createReadingWorkspace(
   return result.workspace;
 }
 
+/**
+ * The group to read one file in: the newest that holds just this file, with
+ * the conversations about it, or a new one. Opening the same attachment again
+ * goes on where the learner was instead of starting over beside it.
+ */
+export async function openMaterialForReading(material: {
+  material_id: string;
+  title: string;
+}): Promise<ReadingWorkspace> {
+  const known = await listReadingWorkspaces().catch(() => []);
+  const own = known
+    .filter(({ tabs }) => tabs.length === 1 && tabs[0].material.material_id === material.material_id)
+    .sort((a, b) => b.updated_at - a.updated_at)[0];
+  return own ?? createReadingWorkspace({ title: material.title, material_ids: [material.material_id] });
+}
+
 export async function updateReadingWorkspace(
   workspaceId: string,
   patch: { title?: string; description?: string; color?: string },
