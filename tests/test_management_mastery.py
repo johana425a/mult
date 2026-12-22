@@ -99,7 +99,7 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         return await self.turn._dispatch_surface_tool(self.entry, name, args, key)
 
     async def test_mastery_chat_reads_the_entire_attached_source(self):
-        body = "test paragraph. " * 130 + "SYNTHETIC_END"
+        body = "test paragraph. " * 1300 + "SYNTHETIC_END"
         manifest, index = await inventory(NS(get_messages=AsyncMock(return_value=[])), [
             {"id": "paper", "filename": "paper.txt", "type": "document", "extracted_text": body}])
         self.assertNotIn("SYNTHETIC_END", manifest)
@@ -111,23 +111,20 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body, (await self.invoke("read_source", source_id="at-paper"))["content"])
 
     async def test_a_long_attachment_names_its_reader_and_is_read_to_the_end(self):
-        from deeptutor.tools.builtin import READ_SOURCE_PAGE_CHARS
-        body = "".join(f"{number:06d} " for number in range(READ_SOURCE_PAGE_CHARS * 5 // 2 // 7)) + "END_OF_FILE"
+        from deeptutor.tools.source_pages import SOURCE_PAGE_CHARS
+        body = "".join(f"{number:06d} " for number in range(SOURCE_PAGE_CHARS * 5 // 2 // 7)) + "END_OF_FILE"
         manifest, index = await inventory(NS(get_messages=AsyncMock(return_value=[])), [
             {"id": "book", "filename": "book.txt", "type": "document", "extracted_text": body},
             {"id": "note", "filename": "note.txt", "type": "document", "extracted_text": "short"}])
-        self.assertIn(f"size={len(body)} characters", manifest)
-        self.assertEqual(manifest.count("size="), 1)
+        self.assertIn(f"length: {len(body)} characters", manifest)
+        self.assertEqual(manifest.count("length: "), 1)
+        self.assertNotIn("Investigator", manifest)
+        self.assertIn("read_source", manifest)
         self.ctx.source_manifest = manifest
         self.ctx.metadata.update(source_index=index, mastery_topic_source_index={})
         self.entry["source_snapshot"] = self.turn._source_snapshot(self.ctx, "fixture")
         catalog, _, _ = self.turn._surface_catalog(self.pipeline, self.ctx)
-        # A loop without the reader keeps the original list.
-        self.turn._name_source_reader(self.ctx, {})
-        self.assertEqual(manifest, self.ctx.source_manifest)
-        self.turn._name_source_reader(self.ctx, catalog)
-        self.assertNotIn("Investigator", self.ctx.source_manifest)
-        self.assertIn('read_source (arguments {"source_id"', self.ctx.source_manifest)
+        self.assertIn("read_source", catalog)
 
         self.ctx.metadata["source_names"] = {"at-book": "book.txt"}
         shown = []
@@ -138,12 +135,15 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         read, offset = "", 0
         for _ in range(3):
             part = (await self.invoke("read_source", source_id="at-book", offset=offset))["content"]
-            text, _, note = part.partition("\n\n[Characters ")
+            note, _, text = part.partition("]\n")
             read += text
             offset += len(text)
             self.assertIn(f"of {len(body)}", note)
         self.assertEqual(body, read)
         self.assertIn("This is the end", note)
+        found = (await self.invoke("read_source", source_id="at-book", query="END_OF_FILE"))["content"]
+        self.assertIn("END_OF_FILE", found)
+        self.assertLess(len(found), 2000)
         past = await self.invoke("read_source", source_id="at-book", offset=offset)
         self.assertIn("nothing is left", past["content"])
         self.assertEqual("short", (await self.invoke("read_source", source_id="at-note"))["content"])

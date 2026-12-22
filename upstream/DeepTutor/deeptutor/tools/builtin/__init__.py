@@ -19,6 +19,7 @@ from deeptutor.tools.builtin_specs import (
 from deeptutor.tools.prompting import load_prompt_hints
 from deeptutor.tools.question_bank import ACTIONS as QB_ACTIONS
 from deeptutor.tools.question_bank import FILTERS as QB_FILTERS
+from deeptutor.tools.source_pages import source_page, source_passages
 
 logger = logging.getLogger(__name__)
 
@@ -895,12 +896,11 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
         )
 
 
-# One call must fit next to the conversation, also with a 64K-token model.
-READ_SOURCE_PAGE_CHARS = 30_000
-
-
 class ReadSourceTool(_PromptHintsMixin, BaseTool):
-    """Load the full text of an attached Space source by its manifest id.
+    """Load the text of an attached Space source by its manifest id.
+
+    A long source comes in pages (``offset``), or as the passages that match
+    ``query``.
 
     The chat pipeline auto-enables this tool whenever a turn has any non-image
     attached source (notebook record, book reference, reading unit, history
@@ -914,10 +914,10 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         return ToolDefinition(
             name="read_source",
             description=(
-                f"Load the text of one attached source by id, {READ_SOURCE_PAGE_CHARS} characters "
-                "at a time. A longer source says at the end how to read on. Use ONLY when "
-                "the preview shown in the Attached Sources manifest is "
-                "insufficient to answer the user's question. For a workspace source in "
+                "Read one attached source by id. Use it when the text shown in the "
+                "Attached Sources manifest is not enough to answer the user's "
+                "question. A long source comes in pages: pass query to find the "
+                "passages about something, or offset to read on. For a workspace source in "
                 "personalized learning this also supplies selected original images and "
                 "formula-review notes; use it before answering visual formula details. The id must be "
                 "copied verbatim from the manifest — do not invent ids. Do not "
@@ -936,13 +936,19 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     ),
                 ),
                 ToolParameter(
+                    name="query",
+                    type="string",
+                    required=False,
+                    description=(
+                        "Words to look for in the source, such as a term, a heading or a "
+                        "question number. Returns the matching passages with their offsets."
+                    ),
+                ),
+                ToolParameter(
                     name="offset",
                     type="integer",
                     required=False,
-                    description=(
-                        "Character position to read from. Leave it out for the beginning; "
-                        "to read on, use the number given at the end of the previous part."
-                    ),
+                    description="Character position to read from. Use next offset values from earlier results.",
                 ),
             ],
         )
@@ -1010,29 +1016,15 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     + [{'type': 'workspace_item', **entry} for entry in workspace_items],
                 model_message={'role': 'user', 'content': visuals.content} if visuals.manifest else None)
         text = str(full_text)
+        query = str(kwargs.get("query") or "").strip()
         try:
-            offset = max(0, int(kwargs.get("offset") or 0))
+            offset = int(kwargs.get("offset") or 0)
         except (TypeError, ValueError):
             offset = 0
-        if offset and offset >= len(text):
-            return ToolResult(
-                content=f"Error: this source ends at character {len(text)}; nothing is left to read.",
-                success=False,
-                metadata={"source_id": source_id},
-            )
-        page = text[offset : offset + READ_SOURCE_PAGE_CHARS]
-        end = offset + len(page)
-        if end < len(text):
-            page += (
-                f"\n\n[Characters {offset + 1}-{end} of {len(text)}. The rest has not been read. "
-                f"To read on, call read_source with offset={end}.]"
-            )
-        elif offset:
-            page += f"\n\n[Characters {offset + 1}-{end} of {len(text)}. This is the end of the source.]"
-        return ToolResult(
-            content=page,
-            metadata={"source_id": source_id, "char_count": len(text), "offset": offset},
+        content, details = (
+            source_passages(text, query) if query and not offset else source_page(text, offset)
         )
+        return ToolResult(content=content, metadata={"source_id": source_id, **details})
 
 
 class ReadMemoryTool(_PromptHintsMixin, BaseTool):

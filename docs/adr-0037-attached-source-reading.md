@@ -12,13 +12,14 @@ Harness で動く会話では、この調査を実行しません（ツールの
 
 | 動作 | 担当するモジュール |
 |---|---|
-| 一覧の文と、誰が全文を読むかの説明 | `deeptutor/services/session/source_inventory.py`（`for_answer_loop`） |
-| `read_source` を渡した会話で説明を差し替える | `integration/harness_turn.py`（`_name_source_reader`） |
-| 全文を分けて返す処理 | `deeptutor/tools/builtin` の `ReadSourceTool` |
+| 一覧の文と、誰が全文を読むかの説明 | `deeptutor/services/session/source_inventory.py`（`_render_for_reader`） |
+| 全文を分けて返す処理と、言葉で探す処理 | `deeptutor/tools/source_pages.py`（`ReadSourceTool` が使う） |
 
-- `read_source` を使える会話では、「…で終わるプレビューは先頭だけなので、答える前に自分で読む」と伝えます。使えない会話の文は変えません。
-- プレビューに収まらない資料には、全体の文字数を示します。
-- 一度に返すのは 30,000 文字までです。続きがある場合は、読んだ範囲と次の `offset` を末尾に書きます。
+- 実行サービス（Harness）で動く会話では、「長さの書いてある資料は先頭だけなので、答える前に自分で読む」と伝えます。DeepTutor だけで動く会話の文は変えません。
+- 短い資料（6,000 文字まで、合計 12,000 文字まで）は全文を載せます。長い資料には全体の文字数を示します。
+- 一度に返すのは 24,000 文字までです。続きがある場合は、読んだ範囲と次の `offset` を先頭に書きます。`query` を渡すと、一致する部分だけを位置と一緒に返します。
+- 元のファイルのワークスペース内の場所も示します。表の計算、図の確認、書き換えは、ファイルを扱うツールで行えます。
+- 本文を取り出せなかった資料は、理由を示します（ADR 0034）。
 
 ## 制限
 
@@ -27,4 +28,4 @@ Harness で動く会話では、この調査を実行しません（ツールの
 
 ## 確認
 
-`tests/test_management_mastery.py` の `test_a_long_attachment_names_its_reader_and_is_read_to_the_end`
+`tests/test_management_mastery.py` の `test_a_long_attachment_names_its_reader_and_is_read_to_the_end`、`tests/test_deeptutor_attached_files.py`

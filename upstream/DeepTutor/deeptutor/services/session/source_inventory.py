@@ -22,9 +22,11 @@ The output is decoupled from the rest of ``turn_runtime``:
     inventory = await build_inventory(store, ..., fresh_*=...)
     manifest_text, source_index = render_manifest(inventory)
 
-``source_index`` is the per-turn ``{source_id: full_text}`` map consumed by the
-Context Investigator. The answer loop receives that investigation and does not
-mount ``ReadSourceTool`` itself.
+``source_index`` is the per-turn ``{source_id: full_text}`` map behind
+``ReadSourceTool``. In the native loop a Context Investigator reads it before
+the answer. DeepSteam runs the whole turn in its execution service, where no
+investigator reads ahead, so the manifest there tells the answering model to
+read the sources itself, how long each one is, and where the original file is.
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import logging
+import os
+from pathlib import Path
 from typing import Any, Sequence
 
 from deeptutor.reading.references import resolve_reading_sources
@@ -44,18 +48,13 @@ logger = logging.getLogger(__name__)
 # reading the full source. Historical sources surface only their identity —
 # the investigator pays the full-text cost only when it needs a source.
 MANIFEST_PREVIEW_CHARS_FRESH = 2000
-_READ_BY_INVESTIGATOR = (
-    "Relevant full text is examined by the Context "
-    "Investigator. Refer to sources by name; never invent source ids or "
-    "call a file/PDF tool to reopen them."
-)
-_READ_BY_ANSWER_LOOP = (
-    "A preview that ends with … is only the beginning of its source, and an earlier source "
-    "shows none of its text. Before you say anything about such a source, read it with the "
-    'teaching tool read_source (arguments {"source_id": "<id>"}), and go on with `offset` until '
-    "you have every part the question needs. Refer to sources by name; never invent source ids "
-    "or look for these files in the workspace."
-)
+# Without an investigator a handout of a few pages is shown whole: reading it
+# with a tool would only add a round. The total keeps several files, and the
+# rest of the runtime context, inside one message.
+MANIFEST_WHOLE_CHARS = 6000
+MANIFEST_WHOLE_CHARS_TOTAL = 12_000
+_MAX_REASON_CHARS = 300
+_OLD_OFFICE = {".doc": ".docx", ".ppt": ".pptx", ".xls": ".xlsx"}
 # Image attachments flow through the multimodal block path; never list them.
 _IMAGE_MIME_PREFIX = "image/"
 
@@ -79,6 +78,9 @@ class SourceEntry:
     # file is not quotable instead of silently dropping it or asking for a
     # blind re-upload (#1438 expected behavior 6).
     availability_note: str = ""
+    # Workspace-relative path of the original file, when the turn has file
+    # tools that can open it.
+    file: str = ""
 
     @property
     def char_count(self) -> int:
@@ -159,6 +161,7 @@ async def build_inventory(
         book_context_text=fresh_book_context_text,
         book_references=fresh_book_references,
         reading_references=fresh_reading_references,
+        session_id=session_id,
     )
     # History + question entries are async (per-id store fetches), keep them
     # in a separate phase so the sync fresh additions don't block.
@@ -205,6 +208,8 @@ def render_manifest(inv: SourceInventory) -> tuple[str, dict[str, str]]:
     source_index: dict[str, str] = {
         sid: e.full_text for sid, e in _iter_sid_entries(inv) if e.full_text.strip()
     }
+    if _model_reads_sources():
+        return _render_for_reader(inv), source_index
     rendered_rows: list[str] = []
     for entry in inv.entries:
         rendered_rows.append(_render_row(entry))
@@ -214,23 +219,108 @@ def render_manifest(inv: SourceInventory) -> tuple[str, dict[str, str]]:
         "An index of the sources the user has attached in this conversation. "
         "Rows with a `preview` field were attached **this turn**; rows marked "
         "`previously attached (turn N)` were uploaded in earlier turns and show "
-        "only their identity. " + _READ_BY_INVESTIGATOR
+        "only their identity. Relevant full text is examined by the Context "
+        "Investigator. Refer to sources by name; never invent source ids or "
+        "call a file/PDF tool to reopen them."
     )
     return header + "\n\n" + "\n\n".join(rendered_rows), source_index
-
-
-def for_answer_loop(manifest: str) -> str:
-    """The same list for a loop that reads the sources itself.
-
-    The Harness runs no Context Investigator. Told that somebody else reads the
-    full text, a model answers a question about a whole file from its preview.
-    """
-    return manifest.replace(_READ_BY_INVESTIGATOR, _READ_BY_ANSWER_LOOP, 1)
 
 
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
+
+
+def _model_reads_sources() -> bool:
+    """DeepSteam's execution service answers without a Context Investigator."""
+    return os.environ.get("DEEPSTEAM_HARNESS_CORE") == "1"
+
+
+def _render_for_reader(inv: SourceInventory) -> str:
+    """The manifest for a model that reads the sources itself."""
+    header = (
+        "[Attached Sources]\n"
+        "The sources the user has attached in this conversation. Rows with a "
+        "`preview` were attached this turn. A row without `length` is shown in "
+        "full. A row with `length` shows only the opening: its preview ends in "
+        "`…`. Rows marked `previously attached (turn N)` show only their "
+        "identity. When the question is about text that is not shown here, read "
+        "it before you say anything about it, with the teaching tool `read_source` "
+        "(listed by surface_tools): `source_id` from this list, plus `query` to find a passage or `offset` to read on. "
+        "`file` is the original in this workspace. Open it with the file tools "
+        "for page numbers, figures, tables, calculations or changes. Refer to "
+        "sources by name; never invent source ids."
+    )
+    rows, left = [], MANIFEST_WHOLE_CHARS_TOTAL
+    for entry in inv.entries:
+        identity = f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
+        if not entry.fresh:
+            identity += (
+                f"  length: {entry.char_count} characters"
+                f"  source: previously attached (turn {entry.first_seen_turn})"
+            )
+        lines = [identity]
+        if entry.file:
+            lines.append(f"  file: {entry.file!r}")
+        if entry.availability_note:
+            lines.append(f"  note: {entry.availability_note}")
+        elif entry.fresh:
+            text = entry.full_text.strip()
+            whole = len(text) <= min(MANIFEST_WHOLE_CHARS, max(left, MANIFEST_PREVIEW_CHARS_FRESH))
+            shown = text if whole else _clip_preview(text)
+            left -= len(shown)
+            if not whole:
+                lines.append(f"  length: {len(text)} characters")
+            lines.append(f"  preview: {shown!r}")
+        rows.append("\n".join(lines))
+    return header + "\n\n" + "\n\n".join(rows)
+
+
+def _attachment_file(session_id: str, record: dict[str, Any]) -> str:
+    """Workspace-relative path of a stored attachment that file tools can open."""
+    if not session_id or not _model_reads_sources():
+        return ""
+    try:
+        from deeptutor.services.storage import attachment_workspace_root, get_attachment_store
+
+        root = attachment_workspace_root()
+        if root is None:
+            return ""
+        path = get_attachment_store().resolve_path(
+            session_id=session_id,
+            attachment_id=str(record.get("id") or ""),
+            filename=str(record.get("filename") or "") or "file",
+        )
+        if path is None:
+            return ""
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError) as exc:
+        logger.debug("no workspace path for an attachment (%s)", type(exc).__name__)
+        return ""
+
+
+def unreadable_note(record: dict[str, Any]) -> str:
+    """Why an attachment has no text, in words the model can pass on."""
+    reason = " ".join(str(record.get("extraction_error") or "").split())
+    if len(reason) > _MAX_REASON_CHARS:
+        reason = reason[:_MAX_REASON_CHARS].rstrip() + "…"
+    reason = reason.rstrip(". ")
+    filename = str(record.get("filename") or "")
+    suffix = Path(filename).suffix.lower()
+    if not reason and suffix in _OLD_OFFICE:
+        reason = (
+            f"{suffix} is an old Office format without a text reader here; "
+            f"a copy saved as {_OLD_OFFICE[suffix]} can be read"
+        )
+    if not reason:
+        from deeptutor.utils.document_extractor import is_document_extension
+
+        reason = (
+            "text extraction produced no content for this file"
+            if is_document_extension(filename)
+            else f"{suffix or 'this type of'} files have no text reader here"
+        )
+    return f"{reason}; it cannot be quoted"
 
 
 def _iter_sid_entries(inv: SourceInventory):
@@ -267,15 +357,7 @@ def _render_row(entry: SourceEntry) -> str:
         return f"{identity}\n  note: {entry.availability_note}"
     if entry.fresh:
         preview = _clip_preview(entry.full_text)
-        cut = (
-            f"  size={entry.char_count} characters, the preview holds the first "
-            f"{MANIFEST_PREVIEW_CHARS_FRESH}"
-            if len(entry.full_text.strip()) > MANIFEST_PREVIEW_CHARS_FRESH
-            else ""
-        )
-        return (
-            f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}{cut}\n  preview: {preview!r}"
-        )
+        return f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}\n  preview: {preview!r}"
     return (
         f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
         f"  size={_format_size(entry.char_count)}  "
@@ -295,6 +377,7 @@ def _add_fresh(
     book_context_text: str,
     book_references: Sequence[dict[str, Any]],
     reading_references: Sequence[dict[str, Any]],
+    session_id: str = "",
 ) -> None:
     """Add the synchronously-available fresh sources (notebook records,
     book pages, attachments)."""
@@ -365,10 +448,8 @@ def _add_fresh(
                     full_text="",
                     fresh=True,
                     first_seen_turn=current_turn_ordinal,
-                    availability_note=(
-                        "text extraction produced no content for this file "
-                        "(scanned or unsupported format); it cannot be quoted"
-                    ),
+                    availability_note=unreadable_note(record),
+                    file=_attachment_file(session_id, record),
                 )
             )
             continue
@@ -380,6 +461,7 @@ def _add_fresh(
                 full_text=text,
                 fresh=True,
                 first_seen_turn=current_turn_ordinal,
+                file=_attachment_file(session_id, record),
             )
         )
 
@@ -488,7 +570,12 @@ async def _add_historical(
             continue
         user_turn_ordinal += 1
         await _collect_from_user_message(
-            inv, store=store, msg=msg, turn_ordinal=user_turn_ordinal, language=language
+            inv,
+            store=store,
+            msg=msg,
+            turn_ordinal=user_turn_ordinal,
+            language=language,
+            session_id=session_id,
         )
 
 
@@ -499,6 +586,7 @@ async def _collect_from_user_message(
     msg: dict[str, Any],
     turn_ordinal: int,
     language: str = "en",
+    session_id: str = "",
 ) -> None:
     """Drain one prior user message into the inventory as historical
     entries. Attachments are pulled from the persisted ``attachments``
@@ -531,10 +619,8 @@ async def _collect_from_user_message(
                     full_text="",
                     fresh=False,
                     first_seen_turn=turn_ordinal,
-                    availability_note=(
-                        "text extraction produced no content for this file "
-                        "(scanned or unsupported format); it cannot be quoted"
-                    ),
+                    availability_note=unreadable_note(att),
+                    file=_attachment_file(session_id, att),
                 )
             )
             continue
@@ -546,6 +632,7 @@ async def _collect_from_user_message(
                 full_text=text,
                 fresh=False,
                 first_seen_turn=turn_ordinal,
+                file=_attachment_file(session_id, att),
             )
         )
 
@@ -1108,9 +1195,11 @@ async def _load_question_entry(store: SessionStoreProtocol, entry_id: int) -> tu
 
 __all__ = [
     "MANIFEST_PREVIEW_CHARS_FRESH",
+    "MANIFEST_WHOLE_CHARS",
     "SourceEntry",
     "SourceInventory",
     "build_inventory",
     "render_manifest",
     "serialize_referenced_transcript",
+    "unreadable_note",
 ]

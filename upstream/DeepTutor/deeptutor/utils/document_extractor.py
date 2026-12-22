@@ -368,6 +368,9 @@ async def extract_text_from_path_isolated(
     return result
 
 
+_PAGE_HEADER_LINE = re.compile(r"^--- Page \d+ ---$", re.MULTILINE)
+
+
 def _extract_pdf(data: bytes, filename: str) -> str:
     global fitz, PdfReader, _PypdfNotDecryptedError
     if fitz is _NOT_LOADED:
@@ -402,8 +405,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
                 note = pdf_images.collection.summary_note()
                 if note:
                     pages.append(note)
-            return "\n\n".join(pages)
-        except CorruptDocumentError:
+            return _pdf_text(pages, filename)
+        except (CorruptDocumentError, EmptyDocumentError):
             raise
         except Exception as exc:
             logger.warning("pymupdf failed on %s: %s — falling back to pypdf", filename, exc)
@@ -434,8 +437,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
             f"--- Page {i} ---\n{page.extract_text() or ''}"
             for i, page in enumerate(reader.pages, 1)
         ]
-        return "\n\n".join(pages)
-    except CorruptDocumentError:
+        return _pdf_text(pages, filename)
+    except (CorruptDocumentError, EmptyDocumentError):
         raise
     except _PypdfNotDecryptedError as exc:
         raise CorruptDocumentError(
@@ -445,6 +448,21 @@ def _extract_pdf(data: bytes, filename: str) -> str:
         raise CorruptDocumentError(
             f"{filename}: failed to read PDF ({exc})", filename=filename
         ) from exc
+
+
+def _pdf_text(pages: list[str], filename: str) -> str:
+    """Joined pages, unless page numbers are all there is.
+
+    A scan without a text layer used to pass as a readable document made of
+    ``--- Page N ---`` lines, so nobody learned that its text was missing.
+    """
+    text = "\n\n".join(pages)
+    if not _PAGE_HEADER_LINE.sub("", text).strip():
+        raise EmptyDocumentError(
+            f"{filename} has no text layer (its pages are pictures, such as a scan)",
+            filename=filename,
+        )
+    return text
 
 
 def _extract_docx(data: bytes, filename: str) -> str:
@@ -1386,11 +1404,14 @@ def extract_documents_from_records(
 
         b64 = record.get("base64") or ""
         if not b64:
+            if not record.get("url"):
+                record["extraction_error"] = "the file is empty"
             updated.append(record)
             continue
 
         if over_quota:
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message are too large together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1400,6 +1421,7 @@ def extract_documents_from_records(
             data = base64.b64decode(b64, validate=False)
         except Exception as exc:
             doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({exc})]")
+            record["extraction_error"] = "the upload was damaged on the way; attach the file again"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1408,6 +1430,7 @@ def extract_documents_from_records(
         if total_bytes + len(data) > max_total_bytes:
             over_quota = True
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message are too large together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1425,6 +1448,7 @@ def extract_documents_from_records(
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
             doc_texts.append(f"[File: {filename} — could not be read: {exc}]")
+            record["extraction_error"] = str(exc)
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
@@ -1433,6 +1457,7 @@ def extract_documents_from_records(
         remaining_budget = max_chars_total - total_chars
         if remaining_budget <= 0:
             doc_texts.append(f"[File: {filename} — skipped: total extracted-text quota exceeded]")
+            record["extraction_error"] = "skipped: the attachments of this message hold too much text together"
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)

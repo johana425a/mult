@@ -350,19 +350,26 @@ def get_attachment_store() -> AttachmentStore:
     return _stores[key]
 
 
-def _attachment_root() -> Path:
+def attachment_workspace_root() -> Path | None:
+    """The workspace folder that holds new uploads, or ``None`` for a custom directory."""
     from deeptutor.services.workspace.context import current_workspace_id, get_workspace_scope
 
     override = str(load_system_settings().get("chat_attachment_dir") or "").strip()
     if override and not current_workspace_id():
-        return Path(override).expanduser().resolve()
+        return None
     scope = get_workspace_scope()
     if scope is not None and scope.workspace_id:
-        content_root = scope.content_root
-    else:
-        from deeptutor.services.workspace import get_content_workspace_service
+        return scope.content_root
+    from deeptutor.services.workspace import get_content_workspace_service
 
-        content_root = get_content_workspace_service().general_binding().root
+    return get_content_workspace_service().general_binding().root
+
+
+def _attachment_root() -> Path:
+    content_root = attachment_workspace_root()
+    if content_root is None:
+        override = str(load_system_settings().get("chat_attachment_dir") or "").strip()
+        return Path(override).expanduser().resolve()
     from deeptutor.services.workspace.models import WorkspaceError
 
     directory = content_root
