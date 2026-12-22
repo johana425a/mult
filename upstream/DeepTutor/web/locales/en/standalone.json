@@ -816,7 +816,6 @@
   "Invalid CSV data or a cell exceeds the supported size": "Invalid CSV data or a cell exceeds the supported size",
   "The expanded workbook exceeds 30 MB": "The expanded workbook exceeds 30 MB",
   "The workbook contains too many parts": "The workbook contains too many parts",
-  "The workbook has no active worksheet": "The workbook has no active worksheet",
   "Replace spreadsheet formulas with values before importing": "Replace spreadsheet formulas with values before importing",
   "Supported formats: .xlsx, .csv, .tsv and .json": "Supported formats: .xlsx, .csv, .tsv and .json",
   "The file is empty": "The file is empty",

@@ -189,7 +189,10 @@ it("imports the readable rows and says which ones are left out", async () => {
     token: "a".repeat(32),
     total: 3,
     valid: 2,
-    errors: [{ row: 4, message: "Question and correct answer are required" }],
+    errors: [
+      { row: 4, message: "Question and correct answer are required" },
+      { sheet: "判断", row: 4, message: "Question and correct answer are required" },
+    ],
     samples: [],
   });
   vi.mocked(api.commitPracticeImport).mockResolvedValue({ created: 2, duplicates: 0 });
@@ -198,7 +201,7 @@ it("imports the readable rows and says which ones are left out", async () => {
   fireEvent.change(screen.getByLabelText(/Choose a question file/), {
     target: { files: [new File(["q,a"], "questions.csv")] },
   });
-  expect((await screen.findByText(/^These rows are left out/)).parentElement).toHaveTextContent(/Row 4/);
+  expect((await screen.findByText(/^These rows are left out/)).parentElement).toHaveTextContent(/Row 4: .+判断, row 4: /);
   fireEvent.click(screen.getByRole("button", { name: "Import the 2 valid questions" }));
   await waitFor(() => expect(onImported).toHaveBeenCalledOnce());
 });

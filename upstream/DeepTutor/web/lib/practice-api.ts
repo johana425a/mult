@@ -52,7 +52,8 @@ export interface ImportPreview {
   token: string | null
   total: number
   valid: number
-  errors: { row: number; message: string }[]
+  /** `sheet` is named where a workbook has several. */
+  errors: { sheet?: string; row: number; message: string }[]
   samples: { question: string; question_type: string; correct_answer: string; tags: string[] }[]
 }
 export class PracticeRequestError extends Error {

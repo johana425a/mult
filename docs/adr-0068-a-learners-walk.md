@@ -46,6 +46,9 @@
 - 「第 3 页 / 共 120」を押すと、行き先のページ番号を入力できます。移動の履歴に残るので、「戻る」で元の場所に帰れます。
 - 引用を押したとき、ページの先頭ではなく、その文が見える所まで動きます。
 - 最初の質問で会話が始まっても、表示中のページ番号はそのままです。前は「第 1 页」に戻り、しおりも 1 ページ目に付きました。それまでに見たページへ戻る履歴も、その会話に引き継ぎます。
+- 問題バンクの検索は、空白で区切ったすべての語を、問題文、選択肢、答え、解説から探します。数式の記号は両側で無視するので、「Km」で `$K_m$` の問題も見つかります。前は入力の全体を一続きの文字列として探し、「Km 单位」では何も見つかりませんでした。
+- 選んだ問題は、画面の下に出る帯からそのまま練習、削除できます。一つが削除できなくても、残りは削除します。タグを消す前の確認には、そのタグの名前が出ます。
+- 問題の表が Excel のブックなら、見えているすべてのシートを読みます。シートの名前が「判断题」のように題型を表すときは、題型の列がない行にそれを使います。問題のないシートと読めない行は、シートの名前と行の番号を添えて知らせます。前は最初のシートだけを読み、残りについて何も言いませんでした。
 - 資料グループと問題の取り込みは、ファイルをそのまま落としても受け取ります。
 
 ### 授業のページ
@@ -80,4 +83,4 @@
 
 ## 確認
 
-`web/tests/learning-library-workspaces.spec.tsx`、`book-workspace-sources.spec.tsx`、`practice-workflow.spec.tsx`、`learning-names.test.ts`、`reading-folder-drop.spec.tsx`、`pdf-reading-resize.spec.tsx`、`reading-place-input.spec.tsx`、`reading-outline-tracking.spec.tsx`、`mastery-question-card.spec.tsx`、`mastery-explain-card.spec.tsx`、`mastery-question.test.ts`、`mastery-study-layout.test.ts`、`on-screen.spec.tsx`、`learning-source-picker.spec.tsx`、`notebook-save-first.spec.tsx`、`notebook-write-note.spec.tsx`、`toast-link.spec.tsx`、`message-transcript.test.ts`、`mastery-next-step.test.ts`、`form-goes-on.spec.tsx`、`learning-source-library.spec.tsx`、`tests/test_notebook_reliability.py`、`tests/r11/test_harness_turn_fallback.py`
+`web/tests/learning-library-workspaces.spec.tsx`、`book-workspace-sources.spec.tsx`、`practice-workflow.spec.tsx`、`learning-names.test.ts`、`reading-folder-drop.spec.tsx`、`pdf-reading-resize.spec.tsx`、`reading-place-input.spec.tsx`、`reading-outline-tracking.spec.tsx`、`mastery-question-card.spec.tsx`、`mastery-explain-card.spec.tsx`、`mastery-question.test.ts`、`mastery-study-layout.test.ts`、`on-screen.spec.tsx`、`learning-source-picker.spec.tsx`、`notebook-save-first.spec.tsx`、`notebook-write-note.spec.tsx`、`toast-link.spec.tsx`、`message-transcript.test.ts`、`mastery-next-step.test.ts`、`form-goes-on.spec.tsx`、`learning-source-library.spec.tsx`、`question-bank-selection.spec.tsx`、`tests/test_question_bank_reviews.py`、`tests/test_question_sheet_import.py`、`tests/test_notebook_reliability.py`、`tests/r11/test_harness_turn_fallback.py`

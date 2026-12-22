@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { CheckSquare, FolderMinus, X } from "lucide-react";
+import { CheckSquare, Dumbbell, FolderMinus, Trash2, X } from "lucide-react";
 import type { NotebookCategory } from "@/lib/notebook-api";
 import CategoryMenu from "./CategoryMenu";
 import type { BankScope } from "./useQuestionBank";
@@ -17,6 +17,9 @@ interface BankSelectionBarProps {
   onFile: (categoryId: number) => Promise<boolean>;
   onCreateAndFile: (name: string) => Promise<boolean>;
   onUnfileFromCurrent: () => Promise<boolean>;
+  /** Practise the selected ones; left out where nothing can be practised. */
+  onPractice?: () => void;
+  onDelete: () => void;
 }
 
 /**
@@ -36,6 +39,8 @@ export default function BankSelectionBar({
   onFile,
   onCreateAndFile,
   onUnfileFromCurrent,
+  onPractice,
+  onDelete,
 }: BankSelectionBarProps) {
   const { t } = useTranslation();
   if (count === 0) return null;
@@ -59,6 +64,17 @@ export default function BankSelectionBar({
 
       <span className="h-4 w-px bg-[var(--border)]" />
 
+      {onPractice && (
+        <button
+          type="button"
+          onClick={onPractice}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--primary-foreground)]"
+        >
+          <Dumbbell className="h-3.5 w-3.5" />
+          {t("Practice")}
+        </button>
+      )}
+
       <CategoryMenu
         categories={categories}
         label={t("Add tag")}
@@ -79,6 +95,15 @@ export default function BankSelectionBar({
           {t("Remove tag")}
         </button>
       )}
+
+      <button
+        type="button"
+        onClick={onDelete}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2 py-1.5 text-[11.5px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--destructive)]"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        {t("Delete")}
+      </button>
 
       <Tooltip label={t("Clear selection")} side="top">
         <button

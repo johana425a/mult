@@ -325,6 +325,15 @@ export default function QuestionBankSection({
               if (ok) bank.clearSelection();
               return ok;
             }}
+            onPractice={onPractice && (() => onPractice(selectedIds))}
+            onDelete={async () => {
+              const sure = await askConfirm(
+                t("Delete {{count}} questions? This cannot be undone.", {
+                  count: selectedIds.length,
+                }),
+              );
+              if (sure) void bank.removeEntries(selectedIds);
+            }}
           />
         </>
       )}

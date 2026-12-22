@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import csv
 import hashlib
 import io
+from itertools import islice
 import json
 from pathlib import Path
 import re
@@ -14,6 +16,8 @@ from deeptutor.services.practice.answers import option_keys, true_false
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
+# Rows looked through for them.
+MAX_SCANNED = 20_000
 MAX_CELL = 20000
 MAX_COLUMNS = 64
 # Column names and question types as `_name` leaves them.
@@ -57,23 +61,110 @@ def _cell(value: object) -> str:
     return text
 
 
+def _holds(value: object) -> bool:
+    return value is not None and bool(str(value).strip())
+
+
 def _names_columns(row: list) -> bool:
     names = {_name(value) for value in row}
     return all(names & set(ALIASES[field]) for field in ("question", "correct_answer"))
 
 
-def parse_rows(data: bytes, filename: str) -> list[tuple[int, dict]]:
+def _filled(rows: Iterable[list]) -> list[tuple[int, list]]:
+    """The rows that hold something, by their number. A formatted column goes on far below them."""
+    numbered = enumerate(islice(rows, MAX_SCANNED), 1)
+    return [(number, row) for number, row in numbered if any(map(_holds, row))]
+
+
+def _questions_of(rows: list[tuple[int, list]]) -> list[tuple[int, dict]]:
+    """The rows below the one that names the columns."""
+    if not rows:
+        raise ValueError("The file is empty")
+    # A sheet often starts with its title, and names the columns below that.
+    first = next((index for index, (_n, row) in enumerate(rows[:5]) if _names_columns(row)), None)
+    if first is None:
+        raise ValueError("The first row must name the columns, at least the question and the answer")
+    headers = [_cell(value).lower() for value in rows[first][1]]
+    nonempty = [header for header in headers if header]
+    if len(nonempty) != len(set(nonempty)):
+        raise ValueError("Column names must be unique")
+    if any(len(row) > MAX_COLUMNS for _n, row in rows):
+        raise ValueError("Import at most 64 columns at a time")
+    return [(number, dict(zip(headers, row, strict=False))) for number, row in rows[first + 1 :]]
+
+
+def _workbook(data: bytes) -> list[tuple[str, list[tuple[int, list]], bool]]:
+    """Every visible sheet that holds something: its name, its rows, whether it has formulas."""
+    from openpyxl import load_workbook
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if sum(item.file_size for item in archive.infolist()) > 30 * 1024 * 1024:
+            raise ValueError("The expanded workbook exceeds 30 MB")
+        if len(archive.infolist()) > 2000:
+            raise ValueError("The workbook contains too many parts")
+    book = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+    sheets = []
+    try:
+        for sheet in book.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            formulas = False
+
+            def values(sheet=sheet):
+                nonlocal formulas
+                for cells in sheet.iter_rows(max_row=MAX_SCANNED, max_col=MAX_COLUMNS + 1):
+                    formulas = formulas or any(cell.data_type == "f" for cell in cells)
+                    row = [cell.value for cell in cells]
+                    yield row if any(map(_holds, row[MAX_COLUMNS:])) else row[:MAX_COLUMNS]
+
+            rows = _filled(values())
+            if rows:
+                sheets.append((sheet.title, rows, formulas))
+    finally:
+        book.close()
+    if not sheets:
+        raise ValueError("The file is empty")
+    return sheets
+
+
+def _rows_of_workbook(data: bytes) -> tuple[list[tuple[str, int, dict]], list[dict]]:
+    """The questions of every sheet. Papers keep each kind of question on a sheet of its own."""
+    found, skipped = [], []
+    sheets = _workbook(data)
+    for title, rows, formulas in sheets:
+        try:
+            questions = _questions_of(rows)
+        except ValueError as exc:
+            if len(sheets) == 1:
+                raise
+            skipped.append({"sheet": title, "row": rows[0][0], "message": str(exc)})
+            continue
+        if formulas:
+            raise ValueError("Replace spreadsheet formulas with values before importing")
+        kind = title if re.sub("题$", "", _name(title)) in TYPES else ""
+        for number, row in questions:
+            if kind and not any(
+                _name(key) in ALIASES["question_type"] and _cell(value) for key, value in row.items()
+            ):
+                row = {**row, "question_type": kind}
+            found.append((title if len(sheets) > 1 else "", number, row))
+    if not found and skipped:
+        raise ValueError(skipped[0]["message"])
+    return found, skipped
+
+
+def parse_rows(data: bytes, filename: str) -> tuple[list[tuple[str, int, dict]], list[dict]]:
+    """Each row with its sheet and number, and the sheets that hold no questions."""
     if not data or len(data) > MAX_BYTES:
         raise ValueError("Choose a non-empty file up to 5 MB")
     suffix = Path(filename).suffix.lower()
+    skipped: list[dict] = []
     if suffix == ".json":
         rows = json.loads(data.decode("utf-8-sig"))
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError("JSON must contain an array of question objects")
-        if len(rows) > MAX_ROWS:
-            raise ValueError("Import at most 500 questions at a time")
-        return list(enumerate(rows, 1))
-    if suffix in {".csv", ".tsv"}:
+        found = [("", number, row) for number, row in enumerate(rows, 1)]
+    elif suffix in {".csv", ".tsv"}:
         try:
             content = data.decode("utf-8-sig")
         except UnicodeDecodeError:
@@ -82,61 +173,18 @@ def parse_rows(data: bytes, filename: str) -> list[tuple[int, dict]]:
             dialect = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
         except csv.Error:
             dialect = csv.excel_tab if suffix == ".tsv" else csv.excel
-        rows = []
         try:
-            for row in csv.reader(io.StringIO(content, newline=""), dialect):
-                if len(row) > MAX_COLUMNS:
-                    raise ValueError("Import at most 64 columns at a time")
-                rows.append(row)
-                if len(rows) > MAX_ROWS + 1:
-                    raise ValueError("Import at most 500 questions at a time")
+            rows = _filled(csv.reader(io.StringIO(content, newline=""), dialect))
         except csv.Error as exc:
             raise ValueError("Invalid CSV data or a cell exceeds the supported size") from exc
+        found = [("", number, row) for number, row in _questions_of(rows)]
     elif suffix == ".xlsx":
-        from openpyxl import load_workbook
-
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > 30 * 1024 * 1024:
-                raise ValueError("The expanded workbook exceeds 30 MB")
-            if len(archive.infolist()) > 2000:
-                raise ValueError("The workbook contains too many parts")
-        book = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
-        try:
-            sheet = book.active
-            if sheet is None:
-                raise ValueError("The workbook has no active worksheet")
-            if (sheet.max_column or 0) > MAX_COLUMNS:
-                raise ValueError("Import at most 64 columns at a time")
-            rows = []
-            for cells in sheet.iter_rows():
-                if len(cells) > MAX_COLUMNS:
-                    raise ValueError("Import at most 64 columns at a time")
-                if any(cell.data_type == "f" for cell in cells):
-                    raise ValueError("Replace spreadsheet formulas with values before importing")
-                rows.append([cell.value for cell in cells])
-                if len(rows) > MAX_ROWS + 1:
-                    raise ValueError("Import at most 500 questions at a time")
-        finally:
-            book.close()
+        found, skipped = _rows_of_workbook(data)
     else:
         raise ValueError("Supported formats: .xlsx, .csv, .tsv and .json")
-    if not any(_cell(value) for row in rows for value in row):
-        raise ValueError("The file is empty")
-    # A sheet often starts with its title, and names the columns below that.
-    first = next((index for index, row in enumerate(rows[:5]) if _names_columns(row)), None)
-    if first is None:
-        raise ValueError("The first row must name the columns, at least the question and the answer")
-    headers = [_cell(value).lower() for value in rows[first]]
-    nonempty = [header for header in headers if header]
-    if len(nonempty) != len(set(nonempty)):
-        raise ValueError("Column names must be unique")
-    if len(rows) > MAX_ROWS + 1:
+    if len(found) > MAX_ROWS:
         raise ValueError("Import at most 500 questions at a time")
-    return [
-        (n, dict(zip(headers, row, strict=False)))
-        for n, row in enumerate(rows[first + 1 :], first + 2)
-        if any(_cell(value) for value in row)
-    ]
+    return found, skipped
 
 
 def _listed_options(text: str) -> tuple[str, dict[str, str]]:
@@ -251,12 +299,13 @@ def normalize_question(raw: dict) -> dict:
 
 
 def preview(data: bytes, filename: str) -> dict:
-    questions, errors = [], []
-    for number, row in parse_rows(data, filename):
+    rows, errors = parse_rows(data, filename)
+    questions = []
+    for sheet, number, row in rows:
         try:
             questions.append(normalize_question(row))
         except (ValueError, TypeError) as exc:
-            errors.append({"row": number, "message": str(exc)})
+            errors.append({"sheet": sheet, "row": number, "message": str(exc)})
     if not questions and not errors:
         raise ValueError("The file contains no questions")
     return {"questions": questions, "errors": errors}

@@ -244,6 +244,45 @@ class TestWithdrawnQuestion:
         assert not saved(upgraded)["practice"]["is_mistake"]
 
 
+class TestSearch:
+    """What the learner types is found the way they read it on the page."""
+
+    @pytest.fixture
+    def searched(self, bank):
+        answer(bank, "unit", question="Km 的单位与下列哪一项相同？")
+        answer(
+            bank, "formula", question=r"$v = \frac{V_{max}[S]}{K_m + [S]}$ 描述什么？",
+            options={}, correct_answer="反应速率",
+        )
+        answer(bank, "percent", question="转化率是 50% 时", options={"A": "a_b", "B": "x"})
+        return bank
+
+    @pytest.mark.parametrize(
+        ("text", "found"),
+        [
+            ("Km 单位", {"unit"}),  # not side by side in the question
+            ("单位\u3000km", {"unit"}),
+            ("单位 淀粉酶", {"unit"}),  # one word stands in an option
+            ("单位 没有的词", set()),
+            ("km", {"unit", "formula"}),  # written $K_m$
+            ("K_m", {"unit", "formula"}),
+            ("vmax 速率", {"formula"}),
+            ("50%", {"percent"}),
+            ("5%0", set()),
+            ("_", {"formula", "percent"}),
+            ("  ", {"unit", "formula", "percent"}),
+        ],
+    )
+    def test_every_word_counts_and_formula_marks_do_not(self, searched, text, found):
+        rows = asyncio.run(searched.list_notebook_entries(search=text))
+        assert {row["question_id"] for row in rows["items"]} == found
+        assert rows["total"] == len(found)
+
+    def test_a_pasted_page_is_no_error(self, searched):
+        text = " ".join(f"word{index}" for index in range(3_000))
+        assert asyncio.run(searched.list_notebook_entries(search=text))["total"] == 0
+
+
 def test_the_card_gives_the_date_a_linked_question_really_comes_back(bank, monkeypatch):
     entry = answer(bank, mastery_path_id="path", knowledge_point_id="kp", source="mastery_path")
     objective = time.time() + 9 * DAY
