@@ -17,5 +17,8 @@ test("every kind of custom connection the service names is Chinese for a Chinese
 
 test("a brand and a name the learner chose stay as they are", () => {
   assert.equal(formatProviderLabel("deepseek", "DeepSeek", "zh"), "DeepSeek");
-  assert.equal(formatConfiguredProviderName("custom", "Custom", "zh"), "Custom");
+  assert.equal(formatConfiguredProviderName("custom", "硅基流动", "zh"), "硅基流动");
+  assert.equal(formatConfiguredProviderName("custom", "My gateway", "zh"), "My gateway");
+  assert.equal(formatConfiguredProviderName("custom", "OpenAI Compatible", "zh"), "自定义（兼容 OpenAI 的接口）");
+  assert.equal(formatConfiguredProviderName("custom", "OpenAI Compatible", "en"), "OpenAI Compatible");
 });

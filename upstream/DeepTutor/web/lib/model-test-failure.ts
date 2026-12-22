@@ -10,8 +10,16 @@ const ADVICE: Partial<Record<LearnerFailureKind, string>> = {
   rejected: "The provider refused the request. Check the model ID, the address and the reasoning effort.",
 };
 
+/** The check that runs before a request leaves; its words are written for developers. */
+const ADDRESS_PROBLEMS: [RegExp, string][] = [
+  [/endpoint URL is empty/i, "This provider has no address yet. Enter it on the provider page, then test again."],
+  [/endpoint must (end with|be the full)/i, "This address does not lead to an embedding service. Enter the provider's complete address, usually ending in /embeddings."],
+];
+
 /** The locale key of the line shown for a failed test. */
 export function modelTestAdvice(code: unknown, detail: unknown): string {
+  const address = ADDRESS_PROBLEMS.find(([pattern]) => pattern.test(String(detail ?? "")));
+  if (address) return address[1];
   const { kind } = classifyTurnFailure({ code, content: detail });
   return ADVICE[kind] ?? "The test did not succeed. The reason is in the test details.";
 }

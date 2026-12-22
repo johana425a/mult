@@ -344,6 +344,17 @@ function describeToolCall(
   }
 }
 
+/** What a tool does, in the words its row in the answer uses. */
+export function toolActionLabel(
+  toolName: string,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  // The name of an external tool is generated; it says more as it is.
+  return toolName.startsWith("mcp_")
+    ? toolName
+    : describeToolCall(toolName, undefined, t).verb;
+}
+
 function humanizeQuestionId(
   value: string,
   t?: (key: string, opts?: Record<string, unknown>) => string,

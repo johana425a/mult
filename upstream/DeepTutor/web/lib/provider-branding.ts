@@ -149,6 +149,7 @@ export function providerIconSpec(provider?: string | null): ProviderIconSpec | u
 // of connection, so the learner reads them in the interface language.
 const CONNECTION_KINDS_ZH: Readonly<Record<string, string>> = {
   "Custom": "自定义",
+  "OpenAI Compatible": "自定义（兼容 OpenAI 的接口）",
   "Custom (OpenAI API)": "自定义（OpenAI 接口）",
   "Custom (OpenAI SDK)": "自定义（OpenAI SDK）",
   "Custom (Anthropic API)": "自定义（Anthropic 接口）",
@@ -171,6 +172,8 @@ export function formatProviderLabel(provider: string, label: string, language: s
 export function formatConfiguredProviderName(provider: string, name: string, language: string): string {
   const key = canonicalProviderBrand(provider);
   const brand = Object.hasOwn(PROVIDER_NAMES, key) ? PROVIDER_NAMES[key] : undefined;
+  // A connection nobody named keeps the label of its kind.
+  if (language.startsWith("zh") && Object.hasOwn(CONNECTION_KINDS_ZH, name)) return CONNECTION_KINDS_ZH[name];
   const english = formatProviderLabel(provider, name, "en");
   if (!brand?.labels.some(label => label.toLowerCase() === english.trim().toLowerCase())) return name;
   return formatProviderLabel(provider, english, language);

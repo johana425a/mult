@@ -1206,7 +1206,9 @@ export default memo(function ChatComposer({
                                 type="button"
                                 aria-haspopup="menu"
                                 aria-expanded={moreCapsOpen}
-                                onClick={() => setMoreCapsOpen((open) => !open)}
+                                // Hover and focus have already opened it when the click
+                                // arrives, so a toggle would close it again.
+                                onClick={() => setMoreCapsOpen(true)}
                                 className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors ${
                                   moreCapsOpen
                                     ? "bg-[var(--muted)]/45"

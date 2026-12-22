@@ -1906,8 +1906,11 @@ export default function ChatWorkspace() {
           !selectedQuestionEntries.length &&
           !selectedMemoryFiles.length) ||
         state.isStreaming
-      )
+      ) {
+        // The composer has already emptied its box.
+        if (content) prefillInputRef.current?.(content);
         return;
+      }
 
       const quizPrompt = content.trim().toLowerCase();
       const isPlaceholderQuizPrompt = new Set([
@@ -1936,6 +1939,7 @@ export default function ChatWorkspace() {
           ),
         ]);
         ensureActivityPanelOpen();
+        if (content) prefillInputRef.current?.(content);
         return;
       }
 

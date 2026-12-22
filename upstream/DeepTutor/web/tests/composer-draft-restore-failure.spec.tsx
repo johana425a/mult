@@ -43,10 +43,12 @@ type HarnessProps = {
   submissionBlocked?: boolean;
   streaming?: boolean;
   waiting?: boolean;
+  capabilities?: CapabilityDef[];
 };
 
 function Harness({
   onSend = () => {}, onStop = () => {}, submissionBlocked = false, streaming = false, waiting = false,
+  capabilities,
 }: HarnessProps) {
   const composerRef = useRef<HTMLDivElement>(null);
   const capMenuRef = useRef<HTMLDivElement>(null);
@@ -63,7 +65,7 @@ function Harness({
       spaceBtnRef={spaceBtnRef}
       dragCounter={dragCounter}
       dragging={false}
-      capMenuOpen={false}
+      capMenuOpen={Boolean(capabilities)}
       spaceMenuOpen={false}
       hasMessages={false}
       attachments={[]}
@@ -88,7 +90,7 @@ function Harness({
       awaitingUserReply={waiting}
       submissionBlocked={submissionBlocked}
       isVisualizeMode={false}
-      capabilities={[activeCap]}
+      capabilities={capabilities ?? [activeCap]}
       onSetCapMenuOpen={() => {}}
       onSetSpaceMenuOpen={() => {}}
       onToggleKB={() => {}}
@@ -306,4 +308,18 @@ it("lets a turn that waits for an answer be answered with Enter, or stopped", as
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onSend).toHaveBeenCalledWith("Start with transport");
   expect(onStop).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the further capabilities open for a learner who clicks to see them", () => {
+  // Hovering opened them, and the click that followed closed them again.
+  drafts.read.mockResolvedValue(null);
+  const solve: CapabilityDef = { ...activeCap, value: "deep_solve", label: "Solve", secondary: true };
+  render(<Harness capabilities={[activeCap, solve]} />);
+  const more = screen.getByRole("button", { name: /More Capabilities/ });
+  fireEvent.mouseEnter(more.parentElement!);
+  fireEvent.focus(more);
+  fireEvent.click(more);
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.mouseLeave(more.parentElement!);
+  expect(more.getAttribute("aria-expanded")).toBe("false");
 });

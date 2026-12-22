@@ -736,11 +736,14 @@ function ModelEditor({
                 onChange={(value) => update("model", value)}
                 placeholder={t("Choose a listed model or enter a model ID")}
               />
-              <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-                {t(
-                  "The display name is used in chat. Double-click the name above or use the edit button to rename it.",
-                )}
-              </p>
+              {/* Only chat models are chosen by this name. */}
+              {service === "llm" && (
+                <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                  {t(
+                    "The display name is used in chat. Double-click the name above or use the edit button to rename it.",
+                  )}
+                </p>
+              )}
             </div>
           )}
           {service === "search" && (

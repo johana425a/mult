@@ -20,3 +20,9 @@ test("a failed model test says what to check, in the learner's language", () => 
   assert.match(said("internal_error", "LLM returned an empty response."), /测试详情/);
   assert.match(said(undefined, "something else"), /测试详情/);
 });
+
+test("an address that cannot serve embeddings is named as the reason", () => {
+  assert.match(said("internal_error", "Embedding endpoint URL is empty. Current Settings endpoint is ''."), /还没有填写地址/);
+  assert.match(said("internal_error", "vLLM / LM Studio embedding endpoint must end with /embeddings. Current Settings endpoint is 'http://x/y'."), /\/embeddings/);
+  assert.match(said(undefined, "Ollama embedding endpoint must be the full /api/embed URL."), /完整地址/);
+});
