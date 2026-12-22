@@ -140,5 +140,3 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0036 | [長い会話、途中の失敗、過去の回答の表示を担当するモジュール](adr-0036-long-conversations-and-turn-continuity.md) |
 | 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
-
-0034 と 0035 は欠番です。

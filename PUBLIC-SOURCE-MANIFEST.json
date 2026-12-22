@@ -646,9 +646,9 @@
     },
     {
       "path": "docs/architecture.md",
-      "bytes": 14632,
-      "sha256": "2cf33aa83d1a9ee7ec641446709934d7c5d6b42d0e048bc6223ad08e72611434",
-      "git_blob_sha": "3755db54178a13c65d712ae4e5df7788253f8953"
+      "bytes": 14598,
+      "sha256": "e83730c05fe93b3cd663b29e0f0ff37bb83fee73d3a1cff67362c5ec05495cde",
+      "git_blob_sha": "c023cfc05c69ca497478ca66b85fe4286a82abbb"
     },
     {
       "path": "docs/change-guard.md",
