@@ -1158,7 +1158,7 @@ function FileTabActions({ source }: { source: FilePreviewSource }) {
           </a>
         </Tooltip>
       ) : null}
-      <Tooltip label={t("Open in browser")} side="bottom">
+      <Tooltip label={t("Open in a new window")} side="bottom">
         <button
           type="button"
           onClick={() => {
@@ -1166,7 +1166,7 @@ function FileTabActions({ source }: { source: FilePreviewSource }) {
           }}
           disabled={!fileUrl}
           className={HEADER_ICON}
-          aria-label={t("Open in browser")}
+          aria-label={t("Open in a new window")}
         >
           <ExternalLink size={14} strokeWidth={1.8} />
         </button>

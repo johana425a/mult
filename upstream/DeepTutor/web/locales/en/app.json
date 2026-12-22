@@ -1748,6 +1748,7 @@
   "Open a local file": "Open a local file",
   "New tab": "New tab",
   "Open in browser": "Open in browser",
+  "Open in a new window": "Open in a new window",
   "This site looks like it refused to embed (its security headers block iframes). Use “Open in browser” to view it in a real tab.": "This site looks like it refused to embed (its security headers block iframes). Use “Open in browser” to view it in a real tab.",
   "https://example.com": "https://example.com",
   "Pick a document to view or update": "Pick a document to view or update",

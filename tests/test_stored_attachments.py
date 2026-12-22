@@ -60,6 +60,19 @@ class StoredAttachmentTests(unittest.TestCase):
                          [part["image_url"]["url"] for part in content])
         self.assertEqual(1, len(unread))
 
+    def test_a_saved_file_keeps_the_name_the_learner_gave_it(self):
+        from urllib.parse import unquote
+
+        from deeptutor.api.routers import attachments
+        from deeptutor.services.storage import get_attachment_store
+
+        with patch.object(attachments, "get_attachment_store", get_attachment_store):
+            answer = asyncio.run(attachments.get_attachment("s", "a1", "我的 图.png"))
+        self.assertTrue(Path(answer.path).name.startswith("a1_"))
+        name = unquote(answer.headers["content-disposition"])
+        self.assertIn("我的 图.png", name)
+        self.assertNotIn("a1_", name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1743,6 +1743,7 @@
   "Open a local file": "打开本地文件",
   "New tab": "新标签页",
   "Open in browser": "在浏览器中打开",
+  "Open in a new window": "在新窗口中打开",
   "This site looks like it refused to embed (its security headers block iframes). Use “Open in browser” to view it in a real tab.": "该网站似乎拒绝了嵌入（其安全头阻止了 iframe）。请使用「在浏览器中打开」在真实标签页中查看。",
   "https://example.com": "https://example.com",
   "Pick a document to view or update": "选择一个文档以查看或更新",

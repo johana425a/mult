@@ -10,6 +10,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
+const { createFileWindows } = require('./file-window.cjs');
 const { SCHEME, PRIVILEGES, SERVICES, applicationOrigin, forwardRequest, socketUrl, websocketHeaders, sessionFetcher, verifyRetainedCookies, allowApplicationRequest, applicationHeaders, loopbackFetch } = require('./transport.cjs');
 const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('./storage-migration.cjs');
 const { createBilibiliBridge } = require('./bilibili.cjs');
@@ -363,19 +364,23 @@ function currentUiToken() {
   return desktopUiToken;
 }
 
+const fileWindows = createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png') });
+
 function installApplicationTransport() {
   const fetchOwnedService = sessionFetcher(session.defaultSession);
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['deepsteam://*/*'] }, (details, callback) => {
-    callback({ cancel: !allowApplicationRequest(details, window?.webContents, migrationContents, MIGRATION_PATH) });
+    callback({ cancel: !fileWindows.allows(details) && !allowApplicationRequest(details, window?.webContents, migrationContents, MIGRATION_PATH) });
   });
+  session.defaultSession.on('will-download', (_event, item, contents) => fileWindows.downloading(contents, item));
   protocol.handle(SCHEME, async request => {
     const origin = applicationOrigin(request.url);
     if (origin && new URL(request.url).pathname === MIGRATION_PATH && request.method === 'GET') return new Response(MIGRATION_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     const response=await forwardRequest(request, fetchOwnedService, { uiToken: currentUiToken, language: () => language });
     if(request.url==='deepsteam://app/connect')recordCaptionEvent('app_document_response',{status:response.status});
-    return response;
+    return fileWindows.present(request, response);
   });
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['deepsteam://*/*', 'ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, async (details, callback) => {
+    if (fileWindows.allows(details)) { callback({ requestHeaders: fileWindows.requestHeaders(details) }); return; }
     if (applicationOrigin(details.url)) { callback(applicationHeaders(details, window?.webContents, migrationContents, MIGRATION_PATH)); return; }
     const result = websocketHeaders(details, window?.webContents);
     if (result.cancel) { callback(result); return; }
@@ -809,6 +814,7 @@ function makeWindow() {
     // request. It never receives our preload or displays an external page.
     if (url === 'about:blank' && loginPlaceholders.size < 2) return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, preload: path.join(__dirname, 'oauth-placeholder.cjs') } } };
     if (isExternalPage(url)) void openExternalPage(url);
+    else if (fileWindows.isFile(canonicalLocalPage(url))) fileWindows.open(canonicalLocalPage(url));
     else if (isLocalPage(url)) void window.loadURL(canonicalLocalPage(url));
     return { action: 'deny' };
   });
@@ -888,7 +894,7 @@ function makeWindow() {
     for (const child of loginPlaceholders) if (!child.isDestroyed()) child.close();
   });
   window.on('query-session-end', () => { explicitQuit = true; });
-  window.on('closed', () => { workspaceDirectoryGrants.clear(); window = null; });
+  window.on('closed', () => { workspaceDirectoryGrants.clear(); fileWindows.close(); window = null; });
   return window;
 }
 
@@ -941,6 +947,7 @@ else {
     } });
   ipcMain.handle('deepsteam:domestic-video', domesticMedia.handle);
   app.on('before-quit', domesticMedia.close);
+  app.on('before-quit', fileWindows.close);
   if(process.argv.includes('--verify-video-quality'))app.whenReady().then(()=>{
     require('./video-quality-acceptance.cjs').run({BrowserWindow,WebContentsView,session,output:path.join(stateRoot,'logs','desktop','video-quality-acceptance.json')}).catch(()=>{});
   });
