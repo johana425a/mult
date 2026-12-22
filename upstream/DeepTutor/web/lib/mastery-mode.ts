@@ -77,6 +77,15 @@ export function masterySessionRoute(
 export const MASTERY_OPENING_SCOPE = "mastery_opening";
 
 /**
+ * Scope for a step the learner started from the course page while this
+ * conversation already has messages. It names the conversation, so a step that
+ * never got sent cannot turn up in another one.
+ */
+export function masteryNextStepScope(sessionId: string): string {
+  return `mastery_next_step.${sessionId}`;
+}
+
+/**
  * The message a hand-off sends on the learner's behalf when it opens a
  * conversation in this mode, or "" for a mode that opens with nothing.
  *

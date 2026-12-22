@@ -9,7 +9,7 @@ import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
 import { isMasteryDraftSendReady } from "@/lib/mastery-study-route";
 import { setPendingPrompt } from "@/lib/pending-prompt";
-import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
+import { MASTERY_OPENING_SCOPE, masteryNextStepScope } from "@/lib/mastery-mode";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");
@@ -325,6 +325,35 @@ describe("mastery opening binding", () => {
     expect(starts()).toHaveLength(1);
     expect(screen.getByTestId("error")).toBeEmptyDOMElement();
   });
+});
+
+it("says the step the learner started in the conversation it was started for", () => {
+  const submit = vi.fn(() => true);
+  function Conversation({ id, loading = false }: { id: string; loading?: boolean }) {
+    useMasteryOpening({
+      pathId: "topic",
+      topicReady: true,
+      hasMessages: true,
+      sessionLoading: loading,
+      sessionError: null,
+      sessionMode: "study",
+      isStreaming: false,
+      submit,
+      sessionKey: id,
+    });
+    return null;
+  }
+  setPendingPrompt("Start the chapter test", masteryNextStepScope("lesson"));
+  const other = render(<Conversation id="other" />);
+  expect(submit).not.toHaveBeenCalled();
+  other.unmount();
+
+  const lesson = render(<StrictMode><Conversation id="lesson" loading /></StrictMode>);
+  expect(submit).not.toHaveBeenCalled();
+  lesson.rerender(<StrictMode><Conversation id="lesson" /></StrictMode>);
+  lesson.rerender(<StrictMode><Conversation id="lesson" /></StrictMode>);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledWith("Start the chapter test");
 });
 
 it("only admits the exact committed draft and configuration", () => {
