@@ -59,6 +59,9 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
         asks_for_more_questions,
         asks_for_practice,
         asks_to_go_on,
+        asks_to_start_studying,
+        asks_to_stop,
+        just_goes_on,
     )
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.storage import LearningStore
@@ -69,8 +72,15 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
         return LearningProgress(book_id=path_id)
     state = build_state(progress, mode=mode)
     more = asks_for_more_questions(message)
-    if state.pending_action == "ack_review" and more:
-        return LearningService(store).ask_extra_questions(path_id, more)
+    left = progress.extra_questions if mode == REVIEW else 0
+    if left and asks_to_stop(message):
+        return LearningService(store).ask_extra_questions(path_id, 0)
+    finished = state.pending_action == "ack_review"
+    if finished and just_goes_on(message) and asks_to_go_on(message):
+        # "Start the next module" leaves the review instead.
+        more = more or int(not asks_to_start_studying(message))
+    if more and (left or finished):
+        return LearningService(store).ask_extra_questions(path_id, max(more, left))
     if state.state_id != "module_summary":
         return progress
     if more and (ROUTE_COMPLETE in state.blockers or asks_for_practice(message)):

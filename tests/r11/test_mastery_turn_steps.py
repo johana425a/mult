@@ -60,6 +60,7 @@ from deeptutor.learning.requests import (  # noqa: E402
     asks_for_question,
     asks_to_go_on,
     asks_to_start_studying,
+    asks_to_stop,
     just_goes_on,
 )
 
@@ -361,6 +362,27 @@ class PractisingWithNothingLeftToDo(TurnCase):
         await self.pose(context, "k0")
         self.service.abandon_active_question(PATH, review_reset=True)
         self.assertEqual(self.progress.extra_questions, 1)
+
+    async def test_a_replaced_question_does_not_count_as_one_of_them(self):
+        await self.pose(await self.turn("再练 2 题", mode="review"), "k0")
+        await self.answer_the_card(await self.turn("换一题", mode="review"))
+        self.assertEqual(self.progress.extra_questions, 1)
+
+    async def test_they_can_stop_early_or_ask_for_more_on_the_way(self):
+        await self.answer_the_card(await self.turn("再练 3 题", mode="review"))
+        await self.turn("下一题", mode="review")
+        self.assertEqual(self.progress.extra_questions, 2)
+        await self.turn("再练 5 题", mode="review")
+        self.assertEqual(self.progress.extra_questions, 5)
+        context = await self.turn("够了，今天先到这里", mode="review")
+        self.assertEqual(context.metadata["mastery_policy"].pending_action, "ack_review")
+        self.assertIsNone(self.loop.finish_instruction(context, "好的，明天见。"))
+        self.assertEqual(self.progress.extra_questions, 0)
+
+    async def test_continue_gives_one_more_and_fine_gives_none(self):
+        for message, left in (("好的", 0), ("我懂了", 0), ("开始下一模块。", 0), ("继续", 1)):
+            await self.turn(message, mode="review")
+            self.assertEqual(self.progress.extra_questions, left, message)
 
     async def test_a_mistake_is_corrected_before_the_review_ends(self):
         await self.answer_the_card(await self.turn("再出一道", mode="review"), right=False)
@@ -722,7 +744,8 @@ class EveryStepEndsOnACard(TurnCase):
         await self.grade(self.pick(False))
         self.assertIn("mastery_reteach", self.loop.finish_instruction(await self.turn("继续"), "好。"))
         self.change(control_state="micro_drill")
-        self.assertIn("mastery_micro_drill", self.loop.finish_instruction(await self.turn("继续"), "好。"))
+        for message in ("继续", "再来一个", "考我三道"):
+            self.assertIn("mastery_micro_drill", self.loop.finish_instruction(await self.turn(message), "好。"), message)
 
     async def test_a_refused_drill_is_repaired(self):
         self.build(MEMORY)
@@ -1044,7 +1067,18 @@ class WhatTheLearnerAsks(unittest.TestCase):
             "给我出十道题": 10,
             "再来两道选择题": 2,
             "Give me 3 more practice questions.": 3,
-            "多练几道题": 1,
+            "多练几道题": 3,
+            "再出二十道题": 10,
+            "再来十五道题": 10,
+            "考我三道": 3,
+            "再来 3 道": 3,
+            "再来两个吧": 2,
+            "再来": 1,
+            "继续练习": 1,
+            "give me three more questions": 3,
+            "Practice 3 more": 3,
+            "two more please": 2,
+            "ask me a few more questions": 3,
             "考我": 1,
             "再练第3题": 1,
             "再出 99 道题": 10,
@@ -1052,8 +1086,21 @@ class WhatTheLearnerAsks(unittest.TestCase):
             "我练了三道题": 0,
             "别出题了": 0,
             "继续": 0,
+            "再来一个例子": 0,
+            "我多练了三道题": 0,
+            "Can I ask you a question about osmosis?": 0,
+            "I have two more questions": 0,
+            "no more questions": 0,
+            "这三道理由哪个对？": 0,
         }.items():
             self.assertEqual(asks_for_more_questions(message), count, message)
+
+    def test_enough(self):
+        self.check(
+            asks_to_stop,
+            ("够了", "不练了", "不想练了，今天到这里", "不要再出题了", "先休息一下", "stop", "enough for today", "no more questions"),
+            ("不要停", "还不够", "继续", "再练 3 题", "它停留在膜上吗？", "don't stop"),
+        )
 
     def test_nothing_but_going_on(self):
         self.check(

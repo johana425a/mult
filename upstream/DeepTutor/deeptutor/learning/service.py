@@ -1533,7 +1533,7 @@ class LearningService:
         self._store.mutate(book_id, note)
 
     def abandon_active_question(
-        self, book_id: str, *, review_reset: bool = False
+        self, book_id: str, *, review_reset: bool = False, replaced: bool = False
     ) -> tuple[LearningProgress, bool]:
         """Drop the outstanding question so the path can move on.
 
@@ -1544,7 +1544,8 @@ class LearningService:
         would stall the path with no way out short of resetting all progress.
         Abandoning is deliberately explicit rather than automatic: an
         unanswered question is normally resumable across turns, so only the
-        learner can say this one is not.
+        learner can say this one is not. ``replaced`` says another question
+        takes its place, so it uses up none of the extra ones asked for.
 
         Returns the progress and whether anything was outstanding.
         """
@@ -1557,7 +1558,8 @@ class LearningService:
                 abandoned = True
             if not abandoned:
                 return False
-            tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
+            if not replaced:
+                tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
