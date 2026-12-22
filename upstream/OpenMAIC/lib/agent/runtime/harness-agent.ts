@@ -80,7 +80,7 @@ export async function evidenceNote(answer: string, tools: string[], options: {su
 }
 /**
  * What the learner asked to be kept, for the system prompt, or ''. The rule lives
- * in integration/learner_requirements.py (ADR 0028). Without the portal the turn
+ * in integration/learner_requirements.py (ADR 0031). Without the portal the turn
  * still runs: the same messages are in the session's own history.
  */
 export async function learnerRequirements(messages: readonly any[]): Promise<string> {

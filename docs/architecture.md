@@ -123,6 +123,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0027 | [使わない同梱ファイルをインストーラーから外す](adr-0027-unused-payload.md) |
 | 0028 | [実行時に読み込むパッケージをビルドで確かめる](adr-0028-runtime-packages.md) |
 | 0029 | [習得済みの判定には、学習者本人の証拠を必要とする](adr-0029-mastery-needs-real-evidence.md) |
-| 0028 | [学習者の指示を履歴から分けて届ける](adr-0028-learner-requirements.md) |
+| 0031 | [学習者の指示を履歴から分けて届ける](adr-0031-learner-requirements.md) |
 | 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
-| 0033 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0033-open-question-card.md) |
+| 0034 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0034-open-question-card.md) |

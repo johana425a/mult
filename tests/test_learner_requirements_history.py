@@ -1,4 +1,4 @@
-"""ADR 0028: long stored conversations still deliver every requirement word for word.
+"""ADR 0031: long stored conversations still deliver every requirement word for word.
 
 The SQLite store, branch selection and ContextBuilder are real. Only the
 summariser is a fixture, and a deliberately bad one: it forgets everything the
@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
 from deeptutor.core.context import UnifiedContext
+from deeptutor.services.cron.executor import _reminder_prompt
 from deeptutor.services.partners.sessions import PartnerSessionStore
 from deeptutor.services.session import context_builder
 from deeptutor.services.session.context_builder import ContextBuilder
@@ -106,6 +107,10 @@ class LongConversation(unittest.TestCase):
             block = LoopPromptAssembler(prompts={}, language='zh').system_prompt(context=turn, tool_manifest='')
             self.assertIn('从现在开始不要用表格。', block)
             self.assertEqual('我在准备期末考试' in block, not metadata, block)
+
+    def test_a_scheduled_reminder_is_not_the_learners_wording(self):
+        prompt = _reminder_prompt(SimpleNamespace(message='复习酶动力学'))
+        self.assertEqual(lr.block_for([prompt, '继续']), '')
 
     def test_partner_history_limits_do_not_hide_a_requirement(self):
         store = PartnerSessionStore(self.root / 'partner')

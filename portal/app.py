@@ -661,7 +661,7 @@ class LearnerMessages(BaseModel):
 
 @app.post('/api/harness/internal/learner-requirements')
 async def internal_learner_requirements(request: Request, body: LearnerMessages):
-    """The learner's standing instructions for a workbench turn (ADR 0028)."""
+    """The learner's standing instructions for a workbench turn (ADR 0031)."""
     from integration.learner_requirements import block_for
     authenticate_service(request)
     return {'block': block_for(body.messages)}
