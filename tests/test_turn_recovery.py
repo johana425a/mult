@@ -1115,6 +1115,9 @@ class ModelAdapterFailureTests(ProviderBaseTests):
             (_HTTPError("Service Unavailable", 503), "model_overloaded", recovery.TRANSIENT, ""),
             (_HTTPError("overloaded_error", 529), "model_overloaded", recovery.TRANSIENT, ""),
             (RuntimeError("The server is overloaded"), "model_overloaded", recovery.TRANSIENT, ""),
+            # Inside a stream that has begun, an error has words but no status.
+            (RuntimeError("server_error: The server had an error processing your request."), "model_overloaded", recovery.TRANSIENT, ""),
+            (RuntimeError("{'type': 'api_error', 'message': 'Internal server error'}"), "model_overloaded", recovery.TRANSIENT, ""),
         ):
             with self.subTest(error=error):
                 details = self.failures.failure_details(error)
