@@ -28,6 +28,8 @@ flowchart TD
 | 学習支援ツールとの接続 | [`surface_tools.mjs`](../integration/harness/surface_tools.mjs) |
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
+| Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
+| 回答の根拠の検査と未確認の注記 | [`evidence_guard.py`](../integration/evidence_guard.py) |
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
@@ -120,3 +122,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
 | 0022 | [課堂の取り消し、退場、入力容量の担当](adr-0022-classroom-cancellation-and-capacity.md) |
 | 0023 | [画面ごとの読み込み量と遅延読み込みの担当](adr-0023-web-route-loading.md) |
+| 0024 | [調べていない回答を、確認済みのように見せない](adr-0024-evidence-before-claims.md) |
+| 0025 | [Harness Host の復旧と状態ファイルの担当](adr-0025-host-recovery-and-state-files.md) |
+| 0026 | [サイドバーの再マウントと動きの担当](adr-0026-sidebar-remount-and-motion.md) |

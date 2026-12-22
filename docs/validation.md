@@ -19,6 +19,11 @@ PR 17 までを含む `main` の `e7c6b493` で実行した [`backend-tests`](ht
 | コード署名（[PR 13](https://github.com/johana425a/mult/pull/13)） | 使い捨ての証明書で署名したインストーラーの導入から削除まで合格 | 正式な証明書、SmartScreen の表示 |
 | 12 言語のインストーラー（[PR 17](https://github.com/johana425a/mult/pull/17)） | [`windows-installer`](https://github.com/johana425a/mult/actions/runs/50945426644) の全ジョブが合格 | 実機での目視確認 |
 | 旧版からの引き継ぎ（[PR 18](https://github.com/johana425a/mult/pull/18)） | [r11.6.8 からの移行ジョブ](https://github.com/johana425a/mult/actions/runs/50955846224)で 19 項目が合格し、旧版のファイルは変化なし。学習データは合成 | 実機の起動画面、Windows での自動再起動の経路、実際の学習者のデータ、r11.6.8 より古い版 |
+| 根拠の検査（[PR 20](https://github.com/johana425a/mult/pull/20)） | Windows の Python テスト 1,451 件で失敗 0、授業の単体テスト 16 件が合格。模擬の回答を使用 | 実際のモデル、インストール済みのアプリ |
+| インストーラーのマーク（[PR 21](https://github.com/johana425a/mult/pull/21)） | Windows でのコンパイルと 286 項目の表示検査、12 言語の描画が合格 | 描画した画像の目視、実機でのインストール |
+| Harness の復旧（[PR 22](https://github.com/johana425a/mult/pull/22)） | 新しいテスト 22 件が合格。Linux の実プロセスで、終了後の復旧は 0.7 秒、応答停止からの復旧は 95 秒 | Windows のアプリ、Electron、実際のモデル、実際のファイルロック |
+| サイドバー（[PR 23](https://github.com/johana425a/mult/pull/23)） | 本番ビルドを Chromium でフレームごとに測定し、画面を移っても幅は 340px のまま。単体テスト 684 件と 902 件が合格 | Windows、Electron、実際のバックエンド |
+| 起動画面のマーク（[PR 24](https://github.com/johana425a/mult/pull/24)） | Chromium の 6 時点で変更前後を比較。デスクトップのテスト 48 件が合格、4 件は未実施 | Windows のアプリでの表示 |
 
 ## r11.7 のインストーラー（2026 年 12 月 21 日～22 日）
 
