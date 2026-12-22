@@ -36,6 +36,8 @@ class MasteryBoundaryTests(unittest.IsolatedAsyncioTestCase):
                                                       {"role": "user", "content": "Explain"}]
         pipeline._capability_finish_instruction.return_value = ""
         pipeline._capability_final_text_override.return_value = None
+        # Each finished turn lets the capability settle an unmet requirement.
+        pipeline._capability_settle_finish = AsyncMock(return_value=False)
         stream = StreamBus()
         self.addAsyncCleanup(stream.close)
         self.enterContext(patch.object(turn, "execution_available", return_value=True))
