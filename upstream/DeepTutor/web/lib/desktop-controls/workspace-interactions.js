@@ -49,9 +49,9 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
     });
     const answer=(q,i)=>{
       const draft=drafts[i]||{}, selected=draft.selected||[], custom=draft.custom||'';
-      if (draft.skip && !permission(q) && !isPlan(q)) return {id:q.id,selected:[]};
+      if (draft.skip && !privileged && !isPlan(q)) return {id:q.id,selected:[]};
       if (!selected.length && !custom.trim()) return null;
-      if (permission(q) && (selected.length!==1 || custom)) return null;
+      if (privileged && (selected.length!==1 || custom)) return null;
       return {id:q.id,selected,...(!custom.trim()?{}:{custom})};
     };
     const answers=record.questions.map(answer);
@@ -70,7 +70,7 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
       recovered && !privileged && h('p',{style:muted},t('Your reply will continue this conversation as a new message.','回答将作为一条新消息继续当前对话。')),
       record.questions.map((q,i)=>{
         const draft=drafts[i]||{}, choices=draft.selected||[];
-        const multiple=q.multiSelect===true && !isPlan(q) && !permission(q);
+        const multiple=q.multiSelect===true && !isPlan(q) && !privileged;
         const choose=label=>update(i,{selected:multiple ? (choices.includes(label) ? choices.filter(v=>v!==label) : [...choices,label]) : [label],
           custom:multiple?draft.custom||'':''});
         const text=isPlan(q)?t('Approve this plan and switch to execution?','是否批准这份计划并进入执行模式？'):q.question;
@@ -92,14 +92,14 @@ function createWorkspaceInteractions(React, jsx, api, tr, loadPdf) {
                   isPlan(q)&&value==='Approve'?t('Execution starts on the next step.','从下一步开始执行。'):
                   isPlan(q)&&value==='Keep planning'?t('Give feedback without allowing execution.','暂不执行，继续完善计划。'):option.description)));
           }),
-          !permission(q) && h('textarea',{
+          !privileged && h('textarea',{
             rows:2,maxLength:24000,value:draft.custom||'',disabled,
             style:{display:'block',width:'100%',boxSizing:'border-box',background:'var(--background, transparent)',color:'inherit',resize:'vertical',padding:'7px 10px',border:line,borderRadius:8},
             'aria-label':t('Written reply','文字回答')+' '+(i+1),
             placeholder:isPlan(q)?t('Suggest changes to keep planning','写修改意见即可继续规划'):t('Write your own answer','输入你的回答'),
             onChange:e=>update(i,{custom:e.target.value,selected:multiple?choices:[]})
           }),
-          !permission(q) && !isPlan(q) && h('label',{style:{...row,...muted}},
+          !privileged && !isPlan(q) && h('label',{style:{...row,...muted}},
             h('input',{type:'checkbox',checked:!!draft.skip,disabled,onChange:e=>update(i,{skip:e.target.checked})}),t('Skip this question','跳过此题')));
       }),
       h('div',{style:row},
