@@ -22,8 +22,8 @@
  */
 
 import { isKnownLatexCommand, isMathTriggerCommand } from "./latex-commands";
+import { mapMarkdownProse } from "./markdown-code";
 
-const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_CODE_SPAN_RE = /(`+)([^`\n]+?)\1/g;
 // `$$...$$` first so a display span is never split into two inline ones.
 const MATH_SPAN_RE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
@@ -85,57 +85,6 @@ function maskSpans(content: string, regex: RegExp, label: string): Mask {
   };
 }
 
-/**
- * Run a transform over the prose of a markdown document, leaving every fenced
- * code block byte-for-byte intact.
- *
- * Without this a tutorial *about* LaTeX had its own examples rewritten — a
- * ```tex fence containing a `\(x+y\)` sample came out as ` $x+y$ `.
- */
-export function mapMarkdownProse(
-  content: string,
-  transform: (text: string) => string,
-): string {
-  if (!content.includes("```") && !content.includes("~~~")) {
-    return transform(content);
-  }
-
-  const lines = content.split("\n");
-  const out: string[] = [];
-  let prose: string[] = [];
-  let fence: string | null = null;
-
-  const flush = () => {
-    if (prose.length === 0) return;
-    out.push(transform(prose.join("\n")));
-    prose = [];
-  };
-
-  for (const line of lines) {
-    const marker = FENCE_LINE_RE.exec(line)?.[1];
-
-    if (fence) {
-      out.push(line);
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) {
-        fence = null;
-      }
-      continue;
-    }
-
-    if (marker) {
-      flush();
-      out.push(line);
-      fence = marker;
-      continue;
-    }
-
-    prose.push(line);
-  }
-
-  flush();
-  return out.join("\n");
-}
-
 // ---------------------------------------------------------------------------
 // is this maths?
 // ---------------------------------------------------------------------------
@@ -150,7 +99,7 @@ function commandsAreKnown(fragment: string): boolean {
 
 function hasTriggerCommand(fragment: string): boolean {
   for (const match of fragment.matchAll(/\\([a-zA-Z]+)/g)) {
-    if (isMathTriggerCommand(match[1])) return true;
+    if (isMathTriggerCommand(match[1], match.input[match.index + match[0].length])) return true;
   }
   return false;
 }
@@ -446,7 +395,7 @@ function wrapBareLatexInLine(line: string): string {
     }
 
     const cmd = /^\\([a-zA-Z]+)/.exec(line.slice(i));
-    if (!cmd || !isMathTriggerCommand(cmd[1])) {
+    if (!cmd || !isMathTriggerCommand(cmd[1], line[i + cmd[0].length])) {
       const width = cmd ? cmd[0].length : 2;
       out += line.slice(i, i + width);
       i += width;
@@ -643,7 +592,7 @@ export function hasInlineMathCandidate(content: string): boolean {
 export function hasBareLatexTrigger(content: string): boolean {
   if (!content.includes("\\")) return false;
   for (const match of content.matchAll(/\\([a-zA-Z]+)/g)) {
-    if (isMathTriggerCommand(match[1])) return true;
+    if (isMathTriggerCommand(match[1], match.input[match.index + match[0].length])) return true;
   }
   return false;
 }
