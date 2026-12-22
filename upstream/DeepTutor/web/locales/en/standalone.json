@@ -725,7 +725,7 @@
   "This file is damaged, or it is not what its name says. Open it in its own program, save a new copy and attach that.": "This file is damaged, or it is not what its name says. Open it in its own program, save a new copy and attach that.",
   "There is no text in this file.": "There is no text in this file.",
   "This file is too large to read here. Attach only the part you need.": "This file is too large to read here. Attach only the part you need.",
-  "This picture cannot be opened here. Save it as JPG or PNG and attach that.": "This picture cannot be opened here. Save it as JPG or PNG and attach that.",
+  "This picture is damaged, or its format cannot be opened here. Save it as JPG or PNG and attach that.": "This picture is damaged, or its format cannot be opened here. Save it as JPG or PNG and attach that.",
   "The saved copy of this picture is gone. Attach it again.": "The saved copy of this picture is gone. Attach it again.",
   "The local document reader is incomplete. Repair the installation; no parsing API is required.": "The local document reader is incomplete. Repair the installation; no parsing API is required.",
   "Local document reading failed or exceeded its limit. Import is incomplete.": "Local document reading failed or exceeded its limit. Import is incomplete.",

@@ -36,7 +36,7 @@ function phaseLabel(
     case "partial":
       return t("Only partly read");
     case "failed":
-      return t("Not read");
+      return t("Could not be read");
   }
 }
 

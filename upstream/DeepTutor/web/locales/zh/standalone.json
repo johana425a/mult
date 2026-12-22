@@ -725,7 +725,7 @@
   "This file is damaged, or it is not what its name says. Open it in its own program, save a new copy and attach that.": "文件已损坏，或者内容和扩展名不符。请用原来的软件打开，另存一份再添加。",
   "There is no text in this file.": "这个文件里没有文字。",
   "This file is too large to read here. Attach only the part you need.": "文件太大，读不了。请只附上需要的那一部分。",
-  "This picture cannot be opened here. Save it as JPG or PNG and attach that.": "这张图片打不开，请存成 JPG 或 PNG 再添加。",
+  "This picture is damaged, or its format cannot be opened here. Save it as JPG or PNG and attach that.": "这张图片已损坏，或者格式打不开。请另存成 JPG 或 PNG 再添加。",
   "The saved copy of this picture is gone. Attach it again.": "这张图片保存的文件已经不在了，请重新添加。",
   "The local document reader is incomplete. Repair the installation; no parsing API is required.": "本机的文档读取组件不完整，请修复安装。不需要另外的解析接口。",
   "Local document reading failed or exceeded its limit. Import is incomplete.": "本机读取文档失败或超出了限制，没有读完。",

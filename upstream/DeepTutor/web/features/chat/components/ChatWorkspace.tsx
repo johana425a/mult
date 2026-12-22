@@ -1496,7 +1496,7 @@ export default function ChatWorkspace() {
     attachmentErrorTimer.current = setTimeout(() => {
       setAttachmentError(null);
       attachmentErrorTimer.current = null;
-    }, 4000);
+    }, 8000);
   }, []);
 
   const filterAndReportFiles = useCallback(

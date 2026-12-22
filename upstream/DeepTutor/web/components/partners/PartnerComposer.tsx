@@ -185,7 +185,7 @@ export const PartnerComposer = memo(function PartnerComposer({
     errorTimerRef.current = setTimeout(() => {
       setAttachmentError(null);
       errorTimerRef.current = null;
-    }, 4000);
+    }, 8000);
   }, []);
 
   const filterFiles = useCallback(

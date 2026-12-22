@@ -100,8 +100,38 @@ it("hides settled success but preserves parser failure details", () => {
   render(<AttachmentProcessingStatus items={items} />);
   expect(screen.getByRole("status", { name: "Attachment processing" })).toBeVisible();
   expect(screen.getByText("scan.pdf")).toBeVisible();
-  expect(screen.getByText("Document parsing failed")).toBeVisible();
+  expect(screen.getByText("Could not be read")).toBeVisible();
   expect(screen.getByText("Failure details")).toBeVisible();
+});
+
+it("says at once what to do about a file it knows the reason for", () => {
+  const items = selectAttachmentProcessing(
+    [
+      {
+        role: "assistant",
+        events: [
+          progress("a", "homework.docx", "failed", "There is no text in this file."),
+          progress("b", "book.pdf", "completed", "Document parsing completed"),
+          progress(
+            "b",
+            "book.pdf",
+            "partial",
+            "Only the first 150000 of 480000 characters were read. Attach only the part you need.",
+          ),
+        ],
+      },
+    ],
+    false,
+  );
+  expect(items.map((item) => [item.filename, item.phase])).toEqual([
+    ["homework.docx", "failed"],
+    ["book.pdf", "partial"],
+  ]);
+  render(<AttachmentProcessingStatus items={items} />);
+  expect(screen.getByText("There is no text in this file.")).toBeVisible();
+  expect(screen.getByText("Only partly read")).toBeVisible();
+  expect(screen.getByText(/first 150000 of 480000 characters/)).toBeVisible();
+  expect(screen.queryByText("Failure details")).toBeNull();
 });
 
 it("does not carry a previous turn failure into a later answer", () => {

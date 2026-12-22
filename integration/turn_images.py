@@ -40,7 +40,7 @@ class UnreadablePicture(ValueError):
     """Nothing here can decode the picture."""
 
     # For the learner; the page translates it (web/locales/*/standalone.json).
-    notice = 'This picture cannot be opened here. Save it as JPG or PNG and attach that.'
+    notice = 'This picture is damaged, or its format cannot be opened here. Save it as JPG or PNG and attach that.'
 
 
 class MissingPicture(UnreadablePicture):
