@@ -482,6 +482,12 @@ class AgenticLoopPipeline:
                     stream, self.last_result, source=self.event_source, usage=self.usage
                 )
             return self.last_result
+        if context.metadata.get("mastery_mode"):
+            # A course conversation can also run the plain chat action. It is
+            # offered the tutor's tools, so the same step rules apply to it.
+            from deeptutor.capabilities.mastery.turn_policy import prepare_turn_policy
+
+            await prepare_turn_policy(context)
         await self._prepare_deferred_tools(context)
         await self._prepare_kb_manifests(context)
         self._exec_enabled = await self._exec_allowed(context)
