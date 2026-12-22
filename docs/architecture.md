@@ -170,3 +170,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
+| 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |

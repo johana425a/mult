@@ -828,6 +828,7 @@
   "The model request did not complete. Retry once; if it persists, use the diagnostic reference.": "模型这次没有完成，可以再试一次。",
   "The selected model account needs authorization. Reconnect it in model settings.": "模型服务拒绝了当前的密钥或登录。请在模型设置里重新填写密钥，或者重新登录。",
   "The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.": "和模型服务的安全连接没有通过验证。请检查电脑的时间，以及网络或代理。",
+  "The model service is overloaded right now. Wait a moment and try again.": "模型服务现在负载过高，请稍等一会儿再试。",
   "The model service is busy. Wait a moment and try again.": "模型服务现在很忙，请稍等一会儿再试。",
   "The selected provider reports a usage limit for this account. Check that account quota.": "模型服务说这个账号的额度或余额用完了。请到服务商那里查看，或者换一个模型。",
   "The provider does not offer the selected model. Check its name and address in model settings.": "服务商那里没有当前选择的模型。请在模型设置里检查模型名称和服务地址。",

@@ -11,6 +11,7 @@
 - 選択肢を一つの文字列で送ると、カードは二度とも拒否されました。
 - 練習カードだけは、表示しても回答を終わらせませんでした。
 - 初めての診断問題にも「先に復習しましょう」と表示しました。
+- カードだけの回答は、保存した本文が空です。Harness のセッションを新しく始めるとき（更新後の最初の回答、失敗や編集の後）と、長い会話を要約するとき、教えた内容も出した問題もモデルに渡りませんでした。
 
 ## 決定
 
@@ -19,6 +20,8 @@
 | 差し戻したカードと、そこに書かれた内容の記録 | `deeptutor/capabilities/mastery/tools.py` の `_keep_sent_back` |
 | その段階にない呼び出しの一覧 `refused_calls` | `integration/harness_turn.py`、`deeptutor/runtime/agentic/tool_dispatch.py` |
 | カードが必要かどうかの判断と、代わりのカードの表示 | `deeptutor/capabilities/mastery/loop.py` の `finish_instruction` と `settle_finish` |
+| 保存した会話にカードの内容を戻すこと | `deeptutor/services/session/ask_user_trace.py` の `extract_lesson_cards` |
+| 新しいセッションに渡す会話 | `integration/harness_turn.py` の `_visible_conversation` |
 | 飛ばしたミニ練習を外すこと | `deeptutor/learning/service.py` の `skip_drill` |
 
 - 利用者が説明、問題、続きを求めたとき、問題を飛ばしたとき、採点した後は、次のカードか十分な長さの説明がない限り、回答を終えません。モデルには一度だけ求めます。
@@ -26,6 +29,8 @@
 - モデルがその回答で書いた説明は捨てません。カードに載せるか、文章のまま残します。別の目標の説明は、カードに載せません。
 - 利用者自身の質問への答えは、カードに置き換えません。
 - 答えたばかりの問題を、次の問題として出し直しません。
+- カードの説明、問題、選択肢、採点結果は、会話の一部としてモデルと要約に渡します。答えは、採点の前には渡しません。本文と同じ文章は繰り返しません。
+- 以前の学習方式が残したツール呼び出しは、新しいセッションに渡しません。学習者が見た会話を渡します。長い場合は Host が新しい部分を選び、残りがあることをモデルに伝えます。
 - ミニ練習は習得の判定に使わないので、飛ばしても習得の記録は変わりません。
 - 使われていなかった `quiz_requested`、`practice_posted`、`micro_drill_posted` は削除しました。
 
@@ -36,6 +41,6 @@
 
 ## 確認方法
 
-- `tests/r11/test_mastery_turn_steps.py` の `EveryStepEndsOnACard` と `ThroughTheHarness`、`tests/r11/test_mastery_card_recovery.py`、`tests/test_harness_turn_journeys.py`、`web/tests/mastery-question-card.spec.tsx`。
+- `tests/r11/test_mastery_turn_steps.py` の `EveryStepEndsOnACard` と `ThroughTheHarness`、`tests/r11/test_mastery_card_recovery.py`、`tests/test_harness_turn_journeys.py`、`tests/test_user_journeys_backend.py`、`web/tests/mastery-question-card.spec.tsx`。
 - 実際の画面、ポータル、Harness Host、バックエンドを動かし、20 種類の応答と 17 種類の利用者の言葉を乱数で組み合わせて、約 100 回の回答を確認しました。後の質問と再読み込みの後も、説明、問題、答えはモデルに渡りました。
 - 実際のモデルと、インストールした Windows 版では確認していません（NOT RUN）。

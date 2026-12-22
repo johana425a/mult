@@ -828,6 +828,7 @@
   "The model request did not complete. Retry once; if it persists, use the diagnostic reference.": "The model did not complete this request. Try again.",
   "The selected model account needs authorization. Reconnect it in model settings.": "The selected model account needs authorization. Reconnect it in model settings.",
   "The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.": "The secure connection to the model service could not be verified. Check the clock of this computer and your network or proxy.",
+  "The model service is overloaded right now. Wait a moment and try again.": "The model service is overloaded right now. Wait a moment and try again.",
   "The model service is busy. Wait a moment and try again.": "The model service is busy. Wait a moment and try again.",
   "The selected provider reports a usage limit for this account. Check that account quota.": "The model service says that this account has no quota or balance left. Check the account, or choose another model.",
   "The provider does not offer the selected model. Check its name and address in model settings.": "The provider does not offer the selected model. Check its name and address in model settings.",
