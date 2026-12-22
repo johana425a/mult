@@ -137,6 +137,8 @@ _EXERCISE = re.compile(
     r'(?:概括|写出|寫出|求[下出证證解]|证明|證明|论述|論述|简述|簡述|试述|試述|分析|评析|評析|计算|計算|画出|畫出|推导|推導|解释|解釋)[^，,。]{0,4}(?:本文|本案|下列|下面|上述|划线|劃線|画线|材料|文中|函数|函數|主旨|经过|經過|过程|過程|原因|意义|意義|影响|影響|含义|含義|方程|反应|反應|结构|結構|机制|機制|转录|轉錄|[\u4e00-\u9fff]{2,})(?=.*[，,])|'
     r'(?:写|寫)一?[个個篇段封][^，,。]{0,8}(?:函数|函數|程序|代码|代碼|短文|作文|文章|信|邮件|郵件)|阅读下[面列]|閱讀下[面列]|作文要求|文体不限|文體不限|自拟|自擬|套作|答题卡|答題卡|不得抄袭|不得抄襲|泄露个人信息|[按根].{0,6}(?:写出|寫出|回答问题|回答問題)|'
     r'\b(?:answer sheet|in your own words|your own name|in this area|(?:for|of) each (?:answer|blank)|the passage|choose the|fill in|the test you use|the series|the following)\b', re.IGNORECASE)
+# "解释的时候慢一点，不要跳步" speaks about every explanation.
+_ALWAYS_SO = re.compile(r'的[时時]候|[时時][，,都要请請先]|都[用要按先给給]|跳步|每次|\bfor me\b', re.IGNORECASE)
 # Takes back what was said before without naming it.
 _UNDOES = re.compile(
     r'算了|想.{1,3}就|用吧|要吧|加上吧|可以用|用也[行可]|取消|撤|去掉|那[条條]|没说|沒說|不算|主意|后悔|後悔|恢复|恢復|照旧|照舊|正常|(?:以前|原来|原來|之前)(?:那样|那樣|一样|一樣|的样子|的樣子)|'
@@ -318,7 +320,7 @@ def _paste_begins(lines):
             if names or _WORK_HEAD.search(head.group()) or not inline and _WORK_ABOVE.search(head.group()):
                 if inline or follows:
                     return at, head.end()
-        if not heads and follows and (len(line) <= 60 and _PASTE_ALONE.fullmatch(line) or len(line) <= 120 and _PASTE_AND.match(line)):
+        if not heads and follows and (len(line) <= 60 and _PASTE_ALONE.fullmatch(line) or len(line) <= 120 and _PASTE_AND.match(line) and not re.search('的[时時]候|要求|规则|規則', line)):
             return at, len(line)
         if _opens_list(line):
             listed = True
@@ -427,7 +429,7 @@ def _lasts(pieces, at) -> bool:
     """Whether a wish was meant for more than the question it came with."""
     piece = pieces[at]
     return (piece.standing or bool(_WITHDRAWS.search(piece.text) or _ALLOWS.search(piece.text)) or not (
-        _THIS_ONE.search(piece.text) or _TASK.search(piece.text) or _EXERCISE.search(piece.text) or any(before.kind == 'ask' for before in pieces[:at])))
+        _THIS_ONE.search(piece.text) or _TASK.search(piece.text) or _EXERCISE.search(piece.text) and not _ALWAYS_SO.search(piece.text) or any(before.kind == 'ask' for before in pieces[:at])))
 
 
 def _rows(own, pieces, current):
