@@ -217,6 +217,7 @@ export default function KanbanPage() {
                   .filter(card => card.status === column.id)
                   .map(card => (
                     <article
+                      data-anim="fold"
                       key={card.id}
                       draggable={!busy && !showArchived && editing !== card.id}
                       onDragStart={event => {
@@ -232,6 +233,7 @@ export default function KanbanPage() {
                     >
                       {editing === card.id ? (
                         <form
+                          data-anim="view"
                           onSubmit={event => {
                             event.preventDefault()
                             if (draftTitle.trim())

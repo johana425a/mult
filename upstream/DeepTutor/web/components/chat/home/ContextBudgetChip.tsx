@@ -173,7 +173,7 @@ export default function ContextBudgetChip({
 }: {
   budget: ContextBudget;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -251,10 +251,11 @@ export default function ContextBudgetChip({
 
       {open && (
         <div
+          data-anim="pop"
           role="dialog"
           aria-label={t("contextBudget.title")}
           style={{ transformOrigin: "bottom right" }}
-          className="dt-popup-up absolute bottom-full right-0 z-50 mb-1.5 w-[min(300px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md"
+          className="absolute bottom-full right-0 z-50 mb-1.5 w-[min(300px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-lg backdrop-blur-md"
         >
           <div className="px-3 pb-2.5 pt-2.5">
             <div className="flex items-baseline justify-between gap-2">
@@ -318,11 +319,7 @@ export default function ContextBudgetChip({
           {hasNotes && (
             <div className="space-y-1 border-t border-[var(--border)]/60 px-3 py-2 text-[10.5px] leading-[1.5] text-[var(--muted-foreground)]/80">
               {rebasedUsage && (
-                <p>{t("contextBudget.note.rebasedUsage", {
-                  defaultValue: i18n.language.startsWith("zh")
-                    ? "The window follows the selected model. Usage and its breakdown come from the latest measured request and are estimates until a new request finishes."
-                    : "The window follows the selected model. Usage and its breakdown come from the latest measured request and are estimates until a new request finishes.",
-                })}</p>
+                <p>{t("contextBudget.note.rebasedUsage")}</p>
               )}
               {estimatedWindow && (
                 <p>{t("contextBudget.note.estimatedWindow")}</p>

@@ -25,6 +25,7 @@ from deeptutor.learning.models import (  # noqa: E402
     KnowledgeType,
     LearningModule,
     LearningProgress,
+    PendingQuestion,
     RepetitionState,
     ReviewTask,
 )
@@ -105,9 +106,17 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertEqual(p.control_revision, 1)
 
     def test_quiz_correct_persists_restate(self):
-        p = progress("memory")
+        p = progress("concept")
         p.control_state = "study_quiz"
+        p.pending_question = PendingQuestion(
+            question_id="q1",
+            knowledge_point_id="k1",
+            module_id="m1",
+            prompt="题",
+            expected_answer="A",
+        )
         result = apply_transition(p, "quiz_correct")
+        p.pending_question = None
         self.assertTrue(result.ok)
         self.assertEqual(p.control_state, "study_restate")
         self.assertEqual(build_state(p).pending_action, "restate")
@@ -891,7 +900,7 @@ class ControlPlaneTests(unittest.TestCase):
         self.assertNotEqual(state.state_id, "assess")
 
     def test_review_honors_restate_after_qualitative_quiz(self):
-        p = progress("memory")
+        p = progress("concept")
         p.control_state = "study_restate"
         state = build_state(p, mode="review")
         self.assertEqual(state.state_id, "study_restate")

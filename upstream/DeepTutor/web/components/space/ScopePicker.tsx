@@ -167,7 +167,7 @@ export default function ScopePicker({
               </div>
 
               {isOpen && (
-                <ul className="divide-y divide-[var(--border)]/40 border-t border-[var(--border)]/40">
+                <ul data-anim="fold" className="divide-y divide-[var(--border)]/40 border-t border-[var(--border)]/40">
                   {group.sessions.map((session) => (
                     <li
                       key={session.externalId}

@@ -120,7 +120,8 @@ export function Dialog({
 
   return (
     <div
-      className="animate-overlay-in fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay)] p-4 backdrop-blur-[6px] backdrop-saturate-150"
+      data-anim="overlay"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--overlay)] p-4 backdrop-blur-[6px] backdrop-saturate-150"
       onMouseDown={handleBackdrop}
     >
       <div
@@ -133,7 +134,7 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
         className={cn(
-          "animate-pop-in surface-raised flex max-h-[min(90vh,52rem)] w-full flex-col overflow-hidden rounded-2xl border border-border text-foreground",
+          "surface-raised flex max-h-[min(90vh,52rem)] w-full flex-col overflow-hidden rounded-2xl border border-border text-foreground",
           widths[size],
           className,
         )}

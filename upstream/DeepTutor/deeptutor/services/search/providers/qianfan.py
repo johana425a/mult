@@ -1,4 +1,4 @@
-"""Baidu Qianfan (Baidu Qianfan) AI search provider.
+"""Baidu Qianfan (百度千帆) AI search provider.
 
 API: https://qianfan.baidubce.com/v2/ai_search/web_search
 
@@ -34,7 +34,7 @@ _TOP_K_MAX = 50
 class QianfanProvider(BaseSearchProvider):
     """Baidu Qianfan AI search provider."""
 
-    description = "Baidu web search via Qianfan (Baidu Qianfan)"
+    description = "Baidu web search via Qianfan (百度千帆)"
     BASE_URL = "https://qianfan.baidubce.com/v2/ai_search/web_search"
     API_KEY_ENV_VARS = ("QIANFAN_API_KEY", "BAIDU_API_KEY", "SEARCH_API_KEY")
 

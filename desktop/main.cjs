@@ -220,7 +220,10 @@ async function frontendCacheVersion() {
   const build = path.resolve(root, manifest.root);
   const relative = path.relative(base, build);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Invalid frontend root');
-  const folder = path.join(build, '.next-contest', 'static');
+  // Builds from scripts/deeptutor_frontend_build.py use the second name.
+  const folder = ['.next-contest', '.next-contest-native'].map(name => path.join(build, name, 'static'))
+    .find(candidate => fs.existsSync(candidate));
+  if (!folder) throw new Error('Missing frontend static files');
   const files = [];
   async function collect(directory) {
     for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {

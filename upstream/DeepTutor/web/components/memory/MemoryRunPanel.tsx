@@ -776,7 +776,7 @@ function Disclosure({
         <span className="opacity-60">·&nbsp;{body.length}</span>
       </button>
       {open && (
-        <pre className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--muted)]/40 px-2 py-1.5 font-mono text-[10.5px] text-[var(--foreground)]">
+        <pre data-anim="fold" className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded bg-[var(--muted)]/40 px-2 py-1.5 font-mono text-[10.5px] text-[var(--foreground)]">
           {body}
         </pre>
       )}
@@ -894,7 +894,7 @@ function ModelPill({
       </Tooltip>
 
       {open && !inactive && (
-        <div className="absolute right-0 top-full z-30 mt-1 max-h-72 w-[min(320px,calc(100vw-32px))] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
+        <div data-anim="pop" className="absolute right-0 top-full z-30 mt-1 max-h-72 w-[min(320px,calc(100vw-32px))] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
           {options.map((opt) => {
             const active = sameLLMSelection(opt, value);
             return (

@@ -98,6 +98,32 @@ export function applyThemeToDocument(theme: Theme): void {
   }
 }
 
+/** Cross-fades the window to a new theme; anything else applies at once. */
+function changeThemeOnScreen(theme: Theme): void {
+  const apply = () => applyThemeToDocument(theme);
+  if (
+    typeof document === "undefined" ||
+    typeof document.startViewTransition !== "function" ||
+    document.hidden ||
+    themeOnScreen() === theme ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    apply();
+    return;
+  }
+  // A second change skips the first cross-fade, which rejects its promises.
+  const transition = document.startViewTransition(apply);
+  transition.ready.catch(() => {});
+  transition.finished.catch(() => {});
+}
+
+function themeOnScreen(): Theme {
+  const { classList } = document.documentElement;
+  if (classList.contains("theme-glass")) return "glass";
+  if (classList.contains("theme-snow")) return "snow";
+  return classList.contains("dark") ? "dark" : "light";
+}
+
 /**
  * Initialize theme on app startup
  * Priority: saved user preference > DeepSteam's warm-dark default.
@@ -119,7 +145,7 @@ export function initializeTheme(): Theme {
  * Set theme and persist it
  */
 export function setTheme(theme: Theme): void {
-  applyThemeToDocument(theme);
+  changeThemeOnScreen(theme);
   saveThemeToStorage(theme);
   notifyThemeChange(theme);
 }

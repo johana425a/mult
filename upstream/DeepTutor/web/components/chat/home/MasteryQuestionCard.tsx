@@ -100,6 +100,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   grade,
   answered,
   skipped,
+  replaced = false,
   submittedAnswer,
   onSubmit,
   onSkip,
@@ -112,6 +113,8 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   answered: boolean;
   /** The learner dropped this question; the engine closed it ungraded. */
   skipped?: boolean;
+  /** Another question took this one's place; nothing waits for its answer. */
+  replaced?: boolean;
   /** What they answered, when the transcript knows it. */
   submittedAnswer: string;
   onSubmit: (payload: {
@@ -186,7 +189,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
   const answer = usesFreeText ? freeText.trim() : picked;
   // Skipping settles the card exactly as answering does: the engine closed the
   // question, so there is nothing left on it to send.
-  const settled = answered || skipped === true;
+  const settled = answered || skipped === true || replaced;
   const ungraded = grade?.result === "ungraded";
   const locked = settled || sending || skipping;
 
@@ -246,7 +249,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
     ? grade.isCorrect
       ? "border-[var(--primary)]"
       : "border-[var(--destructive)]"
-    : skipped
+    : skipped || replaced
       ? // Closed, but nothing was judged — a dashed rule says "set aside"
         // where a solid one would claim a verdict that was never made.
         "border-dashed border-[var(--border)]"
@@ -295,7 +298,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
   return (
     <>
-      {question.teachingText && !grade ? (
+      {question.teachingText ? (
         <div className="mt-4 mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
           <MarkdownRenderer content={question.teachingText} />
         </div>
@@ -349,7 +352,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           ))}
         </div>
       ) : null}
-      <div ref={cardRef} data-mastery-question-id={question.questionId} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+      <div ref={cardRef} data-mastery-question-id={question.questionId} data-mastery-open={settled ? undefined : "true"} data-mastery-grade-card={grade ? "true" : undefined} data-mastery-graded={grade ? "true" : undefined} data-mastery-grade-kind={grade ? "question" : undefined} className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
       {leadInText ? (
         <div className="mb-2 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           <InlineMarkdown content={leadInText} />
@@ -361,7 +364,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
 
-      <div className={"mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)] " + (grade ? "hidden" : "")}>
+      <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         <InlineMarkdown content={question.prompt} />
       </div>
       {question.visual && <div className="mt-3 space-y-2 text-xs text-[var(--muted-foreground)]">
@@ -377,7 +380,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       </div>}
 
       {hasChoices ? (
-        <div className={"mt-2.5 flex flex-col gap-0.5 " + (grade ? "hidden" : "")}>
+        <div className="mt-2.5 flex flex-col gap-0.5">
           {question.options.map((option, idx) => (
             <OptionRow
               key={`${option.label}-${idx}`}
@@ -443,7 +446,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
               </span>
             ) : null}
           </div>
-          {!grade.isCorrect && !question.teachingText ? (
+          {!grade.isCorrect && grade.explanation ? (
             <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
               {t("Knowledge explanation")}
             </div>
@@ -451,16 +454,6 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
           {grade.explanation ? (
             <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
               <InlineMarkdown content={grade.explanation} />
-            </div>
-          ) : null}
-          {!grade.isCorrect && question.teachingText ? (
-            <div className="mt-3 border-t border-[var(--border)] pt-3">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                {t("Knowledge explanation")}
-              </div>
-              <div className="mt-1 text-[13px] leading-relaxed text-[var(--foreground)]">
-                <MarkdownRenderer content={question.teachingText} />
-              </div>
             </div>
           ) : null}
           {onChallenge && <button type="button" className="mt-2 text-xs underline" onClick={() => onChallenge(question.questionId)}>{t("Review or challenge this assessment")}</button>}
@@ -513,6 +506,10 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
       ) : skipped ? (
         <div className="mt-2.5 text-[11px] text-[var(--muted-foreground)]">
           {t("Skipped — no attempt was recorded for this question.")}
+        </div>
+      ) : replaced ? (
+        <div className="mt-2.5 text-[11px] text-[var(--muted-foreground)]">
+          {t("A newer question replaced this one. No attempt was recorded.")}
         </div>
       ) : !grade ? (
         <div className="mt-2.5 text-[11px] text-[var(--muted-foreground)]">

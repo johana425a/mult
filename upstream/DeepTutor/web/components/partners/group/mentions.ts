@@ -10,8 +10,8 @@
 
 import type { PartnerGroupMember } from "@/lib/partner-groups-api";
 
-/** English tokens that address the whole panel. */
-const EVERYONE_TOKENS = new Set(["all", "everyone"]);
+/** Tokens that address the whole panel, in both supported UI languages. */
+const EVERYONE_TOKENS = new Set(["all", "everyone", "所有人", "全部", "大家"]);
 
 /** A raw @token stops at whitespace, another @, or sentence punctuation. */
 const MENTION_TOKEN = /(?<![\w@])@((?:[^\s@\p{P}]|[-_])+)/gu;

@@ -346,29 +346,32 @@ export function ModelsWorkspace({
                 rendering below it, so two things claimed to be "currently
                 configuring". Cancel returns to whatever was open before. */}
             {adding ? (
-              <AddModelPanel
-                page={page}
-                service={newService}
-                onService={(value) => {
-                  setNewService(value);
-                  setNewProvider("");
-                }}
-                provider={newProvider}
-                onProvider={setNewProvider}
-                sources={selectable}
-                templates={templates}
-                declared={(source) => declared(source, newService)}
-                onCreate={create}
-                onCancel={() => setAdding(false)}
-              />
+              <div key="add" data-anim="view">
+                <AddModelPanel
+                  page={page}
+                  service={newService}
+                  onService={(value) => {
+                    setNewService(value);
+                    setNewProvider("");
+                  }}
+                  provider={newProvider}
+                  onProvider={setNewProvider}
+                  sources={selectable}
+                  templates={templates}
+                  declared={(source) => declared(source, newService)}
+                  onCreate={create}
+                  onCancel={() => setAdding(false)}
+                />
+              </div>
             ) : selectedRow ? (
-              <ModelEditor
-                key={selectedRow.key}
-                row={selectedRow}
-                sources={selectable}
-                declared={(source) => declared(source, selectedRow.service)}
-                onRemoved={() => setSelected(null)}
-              />
+              <div key={selectedRow.key} data-anim="view">
+                <ModelEditor
+                  row={selectedRow}
+                  sources={selectable}
+                  declared={(source) => declared(source, selectedRow.service)}
+                  onRemoved={() => setSelected(null)}
+                />
+              </div>
             ) : (
               <WorkspaceDetailEmpty
                 icon={<SlidersHorizontal size={17} />}

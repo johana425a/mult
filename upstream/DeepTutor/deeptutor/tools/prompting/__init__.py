@@ -17,8 +17,7 @@ _GUIDELINE_HEADER = {
         "**Autonomously decide which tool to use** based on the current sub-goal "
         "and the evidence gathered so far. Consider all available options:"
     ),
-    "zh": ("**Autonomously decide which tool to use** based on the current sub-goal "
-        "and the evidence gathered so far. Consider all available options:"),
+    "zh": ("**根据当前子目标和已收集的证据，自主决定使用哪个工具**。请综合考虑所有可用选项："),
 }
 
 _PHASE_LABELS = {
@@ -30,11 +29,11 @@ _PHASE_LABELS = {
         "other": "Other Tools",
     },
     "zh": {
-        "exploration": "Phase 1: Exploration",
-        "expansion": "Phase 2: Expansion",
-        "synthesis": "Phase 3: Synthesis",
-        "verification": "Phase 4: Verification",
-        "other": "Other Tools",
+        "exploration": "阶段 1：基础探索",
+        "expansion": "阶段 2：扩展补充",
+        "synthesis": "阶段 3：综合推理",
+        "verification": "阶段 4：验证核查",
+        "other": "其他工具",
     },
 }
 
@@ -108,8 +107,8 @@ class ToolPromptComposer:
         Tools without a ``short_description`` are skipped entirely so the
         block never carries empty bullets.
         """
-        when_label = "When to use" if self.language != "zh" else "When to use"
-        input_label = "Input" if self.language != "zh" else "Input"
+        when_label = "When to use" if self.language != "zh" else "适用场景"
+        input_label = "Input" if self.language != "zh" else "参数格式"
         blocks: list[str] = []
         for name, hint in hints:
             if not hint.short_description:

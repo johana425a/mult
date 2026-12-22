@@ -2,6 +2,8 @@
 
 import { calmActionError } from "@/lib/learner-copy";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
+import { serviceMessage } from '@/lib/service-message'
+import { sourceRangeLabel } from '@/lib/source-range'
 import { useEffect, useRef, useState } from 'react'
 import { deepsteamService, deepsteamServiceFetch } from '@/lib/deepsteam-api'
 import { WorkspaceSourceStatus } from '@/components/workspaces/WorkspaceSourceStatus'
@@ -12,18 +14,6 @@ interface WindowResult {
   document: { sha256: string; unit_count?: number }; warnings?: string[]
   units?: { locator: Record<string, unknown>; assets?: { id: string }[] }[]
 }
-export function sourceRangeLabel(locators?: Record<string, unknown>[]): string {
-  if (!locators?.length) return 'Current text excerpt'
-  return locators.map(locator => {
-    if (locator.page) return `PDF page ${locator.page}`
-    if (locator.slide) return `Slide ${locator.slide}`
-    if (locator.paragraph) return `Paragraph ${locator.paragraph}`
-    if (locator.table) return `Table ${locator.table}`
-    if (locator.line_start) return `Lines ${locator.line_start}–${locator.line_end ?? locator.line_start}`
-    if (locator.sheet) return `Sheet ${locator.sheet}`
-    return 'Text excerpt'
-  }).join(', ')
-}
 
 async function call<T>(path: string, payload: unknown): Promise<T> {
   const response = await deepsteamServiceFetch(`${deepsteamService(3791)}/api${path}`, {
@@ -31,7 +21,7 @@ async function call<T>(path: string, payload: unknown): Promise<T> {
     signal: AbortSignal.timeout(180000),
   })
   const body = await response.json()
-  if (!response.ok || body.ok === false) throw new Error(typeof body.detail === 'string' ? body.detail : body.error?.message || 'Material reading did not finish. Try again.')
+  if (!response.ok || body.ok === false) throw new Error(typeof body.detail === 'string' ? body.detail : body.error?.message || standaloneCopy('Material reading did not finish. Try again.'))
   return body as T
 }
 
@@ -107,9 +97,9 @@ export function WorkspaceMaterialPicker({ workspaceId, materialId, onSelected, o
         <select aria-label={standaloneCopy("Range per read")} disabled={busy} value={units} onChange={event => { const value = Number(event.target.value); setUnits(value); setHistory([]); void read(path, null, value, preview.document.sha256) }}>
           <option value={1}>{standaloneCopy("1 page / paragraph / slide")}</option><option value={5}>{standaloneCopy("5 pages / paragraphs / slides")}</option><option value={10}>{standaloneCopy("10 pages / paragraphs / slides")}</option>
         </select></label>
-      <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--muted)] p-3 text-xs leading-relaxed">{preview.text || 'No text could be extracted from this range.'}</pre>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--muted)] p-3 text-xs leading-relaxed">{preview.text || standaloneCopy('No text could be extracted from this range.')}</pre>
       <p className="text-xs text-[var(--muted-foreground)]">{standaloneCopy("The classroom uses only the displayed range.")} {preview.truncated || preview.next_cursor ? standaloneCopy("More content follows. Continue browsing before selecting.") : standaloneCopy("End of document.")} {standaloneCopy("The original file stays in its current location.")}</p>
-      {preview.warnings?.map((warning, index) => <p key={index} className="text-xs text-[var(--warning-foreground)]">{warning}</p>)}
+      {preview.warnings?.map((warning, index) => <p key={index} className="text-xs text-[var(--warning-foreground)]">{serviceMessage(warning)}</p>)}
       {preview.status === 'needs_ocr' && <p className="text-sm">{standaloneCopy("The scanned content does not yet have usable OCR. Pages with missing text cannot be used as complete source text for a classroom.")}</p>}
       <div className="flex flex-wrap gap-3">
         <button type="button" disabled={busy || !history.length} onClick={() => { const previous = history[history.length - 1]; setHistory(history.slice(0, -1)); void read(path, previous, units, preview.document.sha256) }}>{standaloneCopy("Previous section")}</button>

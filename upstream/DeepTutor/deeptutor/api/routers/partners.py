@@ -567,7 +567,7 @@ async def list_souls():
 async def create_soul(payload: SoulCreateRequest):
     mgr = get_partner_manager()
     # Slug the id server-side (authoritative): soul ids ride in ``/souls/<id>``
-    # URLs, so a raw CJK / path-unsafe id (e.g. ``a custom name`` or ``a/b``) would be
+    # URLs, so a raw CJK / path-unsafe id (e.g. ``我的灵魂`` or ``a/b``) would be
     # unreachable or mis-routed. The client uses the returned ``id``.
     soul_id = slugify_soul_id(payload.id or payload.name)
     if mgr.get_soul(soul_id):

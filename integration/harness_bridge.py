@@ -432,22 +432,25 @@ class HarnessBridge:
             value = self.connection(settings)
             value['selection_source'] = 'override'
             return value
-        if settings.get('connection_mode') != 'native':
-            # A first run has no connection at all, so no model can resolve yet.
-            # That is a readable state, not a service failure: this same endpoint
-            # carries the sign-in progress the connection page polls, so failing
-            # here would also stall an in-progress official authorization.
+        mode = settings.get('connection_mode')
+        if mode not in ('native', 'unconfigured'):
+            # A managed sign-in reports its own capability evidence.
             value = self.connection(settings)
             value['selection_source'] = 'default'
             return value
+        # 'unconfigured' only means that no classroom-specific choice was saved.
+        # Lessons already run on the learning default in that state
+        # (execution_config), so the status has to name that same model.
         try:
             result = await self.transport.native_service('POST', 'model-resolution', {})
         except HarnessError as exc:
-            if exc.code != 'model_selection_unavailable':
+            if mode == 'native' and exc.code != 'model_selection_unavailable':
                 raise
-            # The learning catalog currently holds no usable model (fresh or
-            # reset install, or a removed selection). Report the unresolved
-            # state instead of failing the whole connection status read.
+            # A first run, a removed selection, or a learning service that is
+            # still starting. That is a readable state, not a service failure:
+            # this same endpoint carries the sign-in progress the connection
+            # page polls, so failing here would also stall an in-progress
+            # official authorization.
             value = self.connection(settings)
             value.update(selection_source='default', available=False, error_code=exc.code)
             return value

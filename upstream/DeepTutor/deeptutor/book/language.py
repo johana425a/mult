@@ -12,17 +12,17 @@ _AUTO_LANGUAGE = "auto"
 # Only phrased requests are treated as explicit language selection. Merely
 # mentioning "Japanese history" must not force a Japanese book.
 _LANGUAGE_CUES: tuple[tuple[str, str], ...] = (
-    ("zh-tw", r"(?:in\s+traditional\s+chinese)"),
-    ("zh", r"(?:in\s+chinese|in\s+mandarin)"),
-    ("ja", r"(?:in\s+japanese)"),
-    ("ko", r"(?:in\s+korean)"),
-    ("ru", r"(?:in\s+russian)"),
-    ("es", r"(?:in\s+spanish)"),
-    ("fr", r"(?:in\s+french)"),
-    ("de", r"(?:in\s+german)"),
-    ("pt", r"(?:in\s+portuguese)"),
-    ("it", r"(?:in\s+italian)"),
-    ("en", r"(?:in\s+english)"),
+    ("zh-tw", r"(?:繁體中文|正體中文|traditional\s+chinese)"),
+    ("zh", r"(?:用(?:简体中文|中文|汉语)|以(?:中文|汉语)|in\s+chinese|in\s+mandarin)"),
+    ("ja", r"(?:日本語で|用(?:日语|日文)|in\s+japanese)"),
+    ("ko", r"(?:한국어로|用(?:韩语|韓語)|in\s+korean)"),
+    ("ru", r"(?:по-русски|на\s+русском|in\s+russian)"),
+    ("es", r"(?:en\s+español|en\s+espanol|in\s+spanish|castellano|用(?:西班牙语|西班牙文))"),
+    ("fr", r"(?:en\s+français|en\s+francais|in\s+french|用(?:法语|法文))"),
+    ("de", r"(?:auf\s+deutsch|in\s+german|用(?:德语|德文))"),
+    ("pt", r"(?:em\s+português|em\s+portugues|in\s+portuguese|用(?:葡萄牙语|葡萄牙文))"),
+    ("it", r"(?:in\s+italiano|in\s+italian|用(?:意大利语|意大利文))"),
+    ("en", r"(?:in\s+english|英語で|用(?:英语|英文)|en\s+anglais|en\s+inglés)"),
 )
 
 _COMPILED_CUES = tuple(

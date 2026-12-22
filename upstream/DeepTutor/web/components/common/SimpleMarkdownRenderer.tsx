@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { findCitationAnchor } from "@/lib/markdown-anchors";
 import {
@@ -458,7 +459,9 @@ export default function SimpleMarkdownRenderer({
     [fileCtx?.files],
   );
   const remarkPlugins = useMemo(
-    () => (fileLinkPlugin ? [remarkGfm, fileLinkPlugin] : [remarkGfm]),
+    () => (fileLinkPlugin
+        ? [remarkGfm, remarkCjkFriendly, fileLinkPlugin]
+        : [remarkGfm, remarkCjkFriendly]),
     [fileLinkPlugin],
   );
 

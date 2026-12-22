@@ -28,7 +28,7 @@ export function ConfirmDialog({
 }) {
   const dialogRef = useModalDialog(onClose, busy, returnFocusRef);
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--overlay)] p-5 backdrop-blur-[2px]">
+    <div data-anim="overlay" className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--overlay)] p-5 backdrop-blur-[2px]">
       <div
         ref={dialogRef}
         role="alertdialog"

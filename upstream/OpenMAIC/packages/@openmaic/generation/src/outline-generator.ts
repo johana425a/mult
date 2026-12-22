@@ -20,6 +20,8 @@ import { buildPrompt, PROMPT_IDS } from './prompts/index.js';
 export const DEFAULT_LANGUAGE_DIRECTIVE =
   'Teach in the language that matches the user requirement.';
 
+const SCENE_TYPES: readonly SceneOutline['type'][] = ['slide', 'quiz', 'interactive', 'pbl'];
+
 export interface OutlinePromptContext {
   pdfText?: string;
   pdfImages?: PdfImage[];
@@ -172,8 +174,22 @@ export async function generateSceneOutlinesFromRequirements(
       return { success: false, error: 'Failed to parse scene outlines response' };
     }
 
-    const enriched = rawOutlines.map((outline, index) => ({
+    // DeepSteam: a page needs a title to be written. Without this check a reply
+    // such as `[1, 2]` passed as an outline and every page failed later, after
+    // all retries.
+    const usable = rawOutlines.filter(
+      (outline) => typeof outline?.title === 'string' && outline.title.trim(),
+    );
+    if (!usable.length) {
+      return { success: false, error: 'Failed to parse scene outlines response' };
+    }
+    if (usable.length < rawOutlines.length) {
+      logger.warn(`Dropped ${rawOutlines.length - usable.length} scene outline(s) without a title`);
+    }
+
+    const enriched = usable.map((outline, index) => ({
       ...outline,
+      type: SCENE_TYPES.includes(outline.type) ? outline.type : ('slide' as const),
       id: outline.id || nanoid(),
       order: index + 1,
       // LLMs occasionally emit mediaGenerations as a string or object; every

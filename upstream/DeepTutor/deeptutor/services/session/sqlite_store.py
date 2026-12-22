@@ -41,7 +41,13 @@ from deeptutor.services.session.protocol import (
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
 from .ask_user_trace import select_ask_user_events
-from .event_preview import MAX_TRACE_PREVIEW_EVENTS, compact_trace_preview
+from .event_preview import (
+    CARD_LIST_METADATA_KEYS,
+    CARD_METADATA_KEYS,
+    MAX_TRACE_PREVIEW_EVENTS,
+    compact_trace_preview,
+    stored_trace_page,
+)
 from .provider_response_state import redact_private_message_metadata
 from .search import bounded_search_excerpt, normalize_search_query
 from .workspace_preferences import upgrade_workspace_preferences
@@ -1940,7 +1946,7 @@ class SQLiteSessionStore:
         with self._connect() as conn:
             message = conn.execute(
                 """
-                SELECT m.id, m.role, t.id AS turn_id
+                SELECT m.id, m.role, m.events_json, t.id AS turn_id
                 FROM messages AS m
                 LEFT JOIN turns AS t ON t.assistant_message_id = m.id
                 WHERE m.id = ? AND m.session_id = ?
@@ -1954,12 +1960,10 @@ class SQLiteSessionStore:
                 return {
                     "session_id": session_id,
                     "message_id": int(message_id),
-                    "turn_id": None,
-                    "events": [],
-                    "total": 0,
-                    "last_seq": 0,
-                    "next_seq": None,
-                    "complete": True,
+                    # Older messages carry their own events and have no turn.
+                    **stored_trace_page(
+                        _json_loads(message["events_json"], []), after_seq, row_limit
+                    ),
                 }
             turn = conn.execute("SELECT session_id FROM turns WHERE id = ?", (turn_id,)).fetchone()
             stats = conn.execute(
@@ -2683,17 +2687,21 @@ class SQLiteSessionStore:
         ).fetchone()
         # Preview queries stay bounded even for a very long agentic turn. The
         # critical query reserves older terminal/result/card state; the
-        # semantic query fills the remaining tail with tool activity. Both card
-        # channels are named: the generic ask_user one and the mastery course's
-        # own question card, which a settled message cannot render without.
+        # semantic query fills the remaining tail with tool activity. Every card
+        # key the preview knows is looked up in both metadata layouts.
         columns = "turn_id, seq, type, source, stage, content, metadata_json, timestamp"
-        cards = """
-            json_extract(metadata_json, '$.ask_user') IS NOT NULL
-            OR json_extract(metadata_json, '$.ask_user_resolved') IS NOT NULL
-            OR json_extract(metadata_json, '$.tool_metadata.ask_user') IS NOT NULL
-            OR json_extract(metadata_json, '$.mastery_question') IS NOT NULL
-            OR json_extract(metadata_json, '$.tool_metadata.mastery_question') IS NOT NULL
-        """
+        cards = " OR ".join(
+            [
+                f"json_extract(metadata_json, '$.{prefix}{key}') IS NOT NULL"
+                for key in ("ask_user_resolved", *CARD_METADATA_KEYS)
+                for prefix in ("", "tool_metadata.")
+            ]
+            + [
+                f"json_array_length(metadata_json, '$.{prefix}{key}') > 0"
+                for key in CARD_LIST_METADATA_KEYS
+                for prefix in ("", "tool_metadata.")
+            ]
+        )
         conditions = (
             f"type IN ('done', 'error', 'cancelled', 'result') OR {cards}",
             f"type IN ('done', 'error', 'cancelled', 'result', 'tool_call', 'tool_result') OR {cards}",

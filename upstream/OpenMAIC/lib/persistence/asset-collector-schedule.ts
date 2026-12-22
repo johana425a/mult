@@ -38,6 +38,7 @@ import { Pool } from 'pg';
 
 import { resolveAssetCollectionGraceMs } from '@/lib/persistence/asset-collection-grace';
 import { configuredS3Bucket, createAssetByteStore } from '@/lib/persistence/asset-byte-store';
+import { isDeepSteamLocalDatabase } from '@/lib/persistence/deepsteam-local-pool';
 import { getServerPersistenceProvider } from '@/lib/persistence/server-provider';
 
 /**
@@ -48,7 +49,7 @@ import { getServerPersistenceProvider } from '@/lib/persistence/server-provider'
 export const DEFAULT_ASSET_COLLECTION_INTERVAL_MS = 15 * 60 * 1000;
 
 export interface AssetCollectorScheduleDeps {
-  /** Overridden by tests; production opens its own small pool. */
+  /** Overridden by tests; production opens its own small pool, except on the embedded database. */
   poolFactory?: (connectionString: string) => Pool;
 }
 
@@ -130,10 +131,13 @@ export function startAssetCollectorSchedule(
   // indirect byte egress safely.
   const graceMs = resolveAssetCollectionGraceMs();
 
-  const pool = (deps.poolFactory ?? ((value) => new Pool({ connectionString: value, max: 2 })))(
-    connectionString,
-  );
-  const queryable = pool as unknown as ConnectableQueryable;
+  // DeepSteam's embedded database can be opened once per process, so the
+  // collector then works on the provider's pool and never ends it.
+  const ownPool = isDeepSteamLocalDatabase(connectionString)
+    ? undefined
+    : (deps.poolFactory ?? ((value) => new Pool({ connectionString: value, max: 2 })))(
+        connectionString,
+      );
 
   // Built on first use rather than now: PostgreSQL may still be starting (the
   // Compose stack has no `depends_on` for it), and resolving an S3 byte store
@@ -164,7 +168,8 @@ export function startAssetCollectorSchedule(
     // pass that makes request latency its problem, and this pool's lifetime is
     // the schedule's -- `stop()` ends it, while the provider's is ended by the
     // shutdown hook that owns it.
-    await getServerPersistenceProvider(connectionString);
+    const provider = await getServerPersistenceProvider(connectionString);
+    const queryable = (ownPool ?? provider.pool) as unknown as ConnectableQueryable;
     await ensureAssetSchema(queryable);
     const byteStore = await createAssetByteStore(
       configuredS3Bucket(process.env.ASSET_S3_BUCKET),
@@ -285,7 +290,7 @@ export function startAssetCollectorSchedule(
       stopped = true;
       clearInterval(timer);
       globalState[SCHEDULE_KEY] = undefined;
-      await pool.end().catch(() => {});
+      await ownPool?.end().catch(() => {});
     },
   };
   globalState[SCHEDULE_KEY] = schedule;

@@ -1,4 +1,4 @@
-"""Personal WeChat (WeChat) channel using HTTP long-poll API.
+"""Personal WeChat (微信) channel using HTTP long-poll API.
 
 Uses the ilinkai.weixin.qq.com API for personal WeChat messaging.
 No WebSocket, no local WeChat client needed — just HTTP requests with a
@@ -550,7 +550,7 @@ class WeixinChannel(BaseChannel):
                                 if ref_text:
                                     parts.append(ref_text)
                             if parts:
-                                content_parts.append(f"[Quote: {' | '.join(parts)}]\n{text}")
+                                content_parts.append(f"[引用: {' | '.join(parts)}]\n{text}")
                             else:
                                 content_parts.append(text)
                     else:

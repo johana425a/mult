@@ -40,6 +40,7 @@ export default function McpDeploymentList({
           const row = statusByName.get(name);
           return (
             <li
+              data-anim="fold"
               key={name}
               className={`flex items-center gap-3 px-5 py-3 ${
                 idx > 0 ? "border-t border-[var(--border)]/50" : ""

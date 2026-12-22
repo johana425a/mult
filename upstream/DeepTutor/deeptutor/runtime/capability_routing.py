@@ -41,6 +41,7 @@ _QUIZ_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:generate|create|make|write)\b[^.!?\n]{0,80}\b(?:exam|test) questions?\b", re.IGNORECASE),
+    re.compile(r"(?:给我出|帮我出|生成|创建)[^.!?\n]{0,20}(?:测验|考试|测试)题?"),
 )
 
 _QUIZ_REASON = "The user explicitly asked to generate a quiz question set."

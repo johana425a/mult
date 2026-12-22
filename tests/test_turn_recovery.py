@@ -69,6 +69,8 @@ def setUpModule():
     global recovery
     recovery = _load("deeptutor.services.llm.turn_recovery", PKG / "services" / "llm" / "turn_recovery.py")
     # Instant backoff keeps the suite fast; the schedule itself is tested below.
+    global real_backoff_delay
+    real_backoff_delay = recovery.backoff_delay
     _STACK.enter_context(patch.object(recovery, "backoff_delay", lambda *_a, **_k: 0.0))
 
 
@@ -153,6 +155,45 @@ class ClassificationTests(unittest.TestCase):
         self.assertFalse(again[2])
         stopped = recovery.sanitize_terminal_error("Turn cancelled", {"status": "cancelled"}, "en")
         self.assertEqual(stopped[0], "Turn cancelled")
+
+    def test_account_problems_reach_the_client_with_one_code(self):
+        # The Host and every provider name them differently; the web app knows these two.
+        for code, kind, expected in (
+            ("AUTH", recovery.AUTH, "account_sign_in_required"),
+            ("INVALID_CREDENTIAL", recovery.AUTH, "account_sign_in_required"),
+            ("QUOTA", recovery.QUOTA, "model_rate_or_quota_limit"),
+        ):
+            self.assertEqual(recovery.public_failure(kind, "zh", code=code)["error_code"], expected)
+        self.assertEqual(recovery.classify_failure(code="AUTH"), recovery.AUTH)
+        self.assertEqual(recovery.classify_failure(text="invalid x-api-key"), recovery.AUTH)
+        # Other codes say what failed and stay.
+        self.assertEqual(recovery.public_failure(recovery.OTHER, code="process_timeout")["error_code"], "process_timeout")
+        _, meta, _ = recovery.sanitize_terminal_error("Insufficient Balance", {"error_code": "QUOTA"}, "en")
+        self.assertEqual(meta["error_code"], "model_rate_or_quota_limit")
+
+    def test_a_missing_model_and_a_too_long_message_have_their_own_guidance(self):
+        for code, expected, retryable in (
+            ("CONTEXT_WINDOW_EXCEEDED", recovery.CONTENT_TOO_LONG, False),
+            ("model_not_found", recovery.MODEL_NOT_FOUND, True),
+        ):
+            cause = recovery.cause_of(code=code)
+            self.assertEqual(cause, expected)
+            for language in ("en", "zh", "ja"):
+                failure = recovery.public_failure(recovery.OTHER, language, cause=cause)
+                self.assertEqual((failure["cause_code"], failure["retryable"]), (expected, retryable))
+        for text in ("The model `x-1.5` does not exist or you do not have access to it.", "Model Not Exist",
+                     "模型不存在，请检查模型代码。", "models/x is not found for API version v1"):
+            self.assertTrue(recovery.is_missing_model(text) or "models/" in text, text)
+        self.assertFalse(recovery.is_missing_model("tool_use ids were found without tool_result blocks"))
+        self.assertTrue(recovery.is_oversized_request("maximum context length is 8192 tokens"))
+        self.assertFalse(recovery.is_oversized_request("image too large"))
+
+    def test_a_refused_request_rate_waits_longer(self):
+        for text in ("HTTP 429", "Too Many Requests", "The model service is busy. Wait a moment and try again."):
+            self.assertTrue(recovery.is_rate_limited(text=text), text)
+        self.assertFalse(recovery.is_rate_limited(text="connection reset"))
+        self.assertGreaterEqual(sum(real_backoff_delay(n, rate_limited=True) for n in (0, 1)), 30)
+        self.assertLess(sum(real_backoff_delay(n) for n in (0, 1)), 5)
 
     def test_recovery_plan_is_bounded(self):
         budget = recovery.RecoveryBudget()
@@ -427,6 +468,100 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("".join(e.content for e in self._of(events, "content")), "The answer is 42.")
         self.assertEqual(self._of(events, "error"), [])
 
+    @staticmethod
+    def _round(call_id, *chunks, then=None, same_run=False):
+        """One Host message, streamed in chunks; ``then`` names a tool or a failure."""
+        async def step(context, bus):
+            meta = {"call_id": call_id, "call_kind": "agent_loop_round"}
+            for chunk in chunks:
+                await bus.content(chunk, source="chat", metadata=dict(meta))
+            if then == "tool":
+                await bus.tool_call("read", {}, source="chat")
+            elif then == "fail":
+                from deeptutor.core.stream import StreamEvent, StreamEventType
+
+                await bus.emit(StreamEvent(
+                    type=StreamEventType.ERROR, source="chat", content="HTTP 502",
+                    metadata={"turn_terminal": True, "status": "failed", "error_code": "SERVER",
+                              "task_id": "task-1", "uncommitted_call_ids": [call_id] if chunks else [],
+                              "same_run_possible": same_run}))
+
+        return step
+
+    @staticmethod
+    def _sequence(*steps):
+        async def run(context, bus):
+            for step in steps:
+                await step(context, bus)
+
+        return run
+
+    def _shown(self, events):
+        """The reply by the renderer's and the store's rule for retracted calls."""
+        retracted = {e.metadata.get("call_id") for e in events if e.type.value == "progress"
+                     and e.metadata.get("trace_kind") == "call_status"
+                     and e.metadata.get("answer_visible") is False}
+        return "".join(e.content for e in self._of(events, "content")
+                       if e.metadata.get("call_id") not in retracted)
+
+    async def test_a_resumed_task_replaces_the_message_the_failure_cut_off(self):
+        # The Host resumes after its last saved step, so the model writes the
+        # interrupted message again, usually in other words.
+        lead = self._round("s1", "Let me read your notes.", then="tool")
+        cases = {
+            "same words": (["Km is ", "the half-saturation constant."],
+                           "Let me read your notes.\nKm is the half-saturation constant."),
+            "other words": (["Km", " means half of Vmax."],
+                            "Let me read your notes.\n\nKm means half of Vmax."),
+            "shorter": (["Km is"], "Let me read your notes.\n\nKm is"),
+        }
+        for name, (chunks, expected) in cases.items():
+            with self.subTest(name):
+                capability = _Capability(
+                    self._sequence(lead, self._round("s2", "\nKm is the", then="fail")),
+                    self._round("s3", *chunks))
+                _, events = await self._run(capability)
+                self.assertEqual(self._shown(events), expected)
+                self.assertEqual(self._of(events, "error"), [])
+
+    async def test_a_message_cut_off_twice_is_shown_once(self):
+        capability = _Capability(
+            self._round("a", "Km is the", then="fail"),
+            self._round("b", "Km is the half", then="fail"),
+            self._round("c", "Half of Vmax defines Km."))
+        _, events = await self._run(capability)
+        self.assertEqual(self._shown(events), "Half of Vmax defines Km.")
+
+    async def test_a_retry_without_text_leaves_what_was_already_read(self):
+        capability = _Capability(self._round("a", "Km is the", then="fail"), self._round("b", then="fail"))
+        _, events = await self._run(capability)
+        self.assertEqual(self._shown(events), "Km is the")
+        self.assertTrue(self._of(events, "error")[-1].metadata["partial_response"])
+        # ... and the last attempt can still replace it.
+        capability = _Capability(self._round("a", "Km is the", then="fail"), self._round("b", then="fail"),
+                                 self._round("c", "It equals 2 mM."))
+        _, events = await self._run(capability)
+        self.assertEqual(self._shown(events), "It equals 2 mM.")
+
+    async def test_reattaching_to_the_same_run_keeps_its_messages(self):
+        first = self._sequence(self._round("s1", "Let me read.", then="tool"),
+                               self._round("s2", "\nKm is the", then="fail", same_run=True))
+        again = self._sequence(self._round("s1", "Let me read.", then="tool"),
+                               self._round("s2", "\nKm is the", " half-saturation constant."))
+        _, events = await self._run(_Capability(first, again))
+        self.assertEqual(self._shown(events), "Let me read.\nKm is the half-saturation constant.")
+
+    async def test_a_message_the_attempt_took_back_is_not_compared_with_the_retry(self):
+        async def retract(context, bus):
+            await bus.progress("", source="chat", metadata={
+                "call_id": "a", "trace_kind": "call_status", "call_state": "complete", "answer_visible": False})
+
+        capability = _Capability(
+            self._sequence(self._round("a", "Km was wr"), retract, self._round("b", "Km is the", then="fail")),
+            self._round("c", "Km is the constant."))
+        _, events = await self._run(capability)
+        self.assertEqual(self._shown(events), "Km is the constant.")
+
     async def test_partial_native_answer_is_kept_not_duplicated(self):
         class Interrupted(Exception):
             partial_response = True
@@ -485,6 +620,26 @@ class OrchestratorRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(meta["side_effects"], side_effects, meta)
         self.assertEqual(done.metadata["status"], "failed")
         return error, done
+
+    async def test_a_message_the_model_cannot_read_says_so(self):
+        capability = _Capability(_host_failure("prompt is too long: 250000 tokens > 131072 maximum", code="INVALID_REQUEST"))
+        _, events = await self._run(capability, language="zh")
+        error = self._of(events, "error")[-1]
+        self.assertEqual((error.metadata["cause_code"], error.metadata["retryable"]), (recovery.CONTENT_TOO_LONG, False))
+        self.assertIn("分成几段", error.content)
+
+    async def test_a_generic_adapter_code_is_not_shown_to_the_client(self):
+        capability = _Capability(_host_failure("The model service is busy. Wait a moment and try again.", code="PI_AI_ERROR"))
+        slept = []
+
+        async def sleep(seconds):
+            slept.append(seconds)
+
+        with patch.object(recovery, "backoff_delay", real_backoff_delay), \
+                patch("deeptutor.runtime.orchestrator.asyncio.sleep", sleep):
+            _, events = await self._run(capability)
+        self.assertEqual(self._of(events, "error")[-1].metadata["error_code"], "provider_unavailable")
+        self.assertGreaterEqual(sum(slept), 30)
 
     async def test_tool_side_effect_blocks_retry_and_marks_no_auto_retry(self):
         async def write_then_drop(context, bus):
@@ -774,6 +929,55 @@ class ProviderBaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(provider.calls), 2)
         self.assertEqual([m["role"] for m in provider.calls[1]["messages"]], ["user"])
 
+    async def test_an_oversized_request_is_not_cut_when_the_caller_keeps_the_history(self):
+        async def behaviour(n, **kwargs):
+            raise _HTTPError("maximum context length is 1000 tokens", 400)
+
+        messages = [{"role": role, "content": "x" * 4000} for role in ("user", "assistant", "user", "assistant", "user")]
+        for allowed, calls in ((True, 2), (False, 1)):
+            provider = self._provider(behaviour)
+            response = await provider.chat_stream_with_retry(
+                messages=list(messages), retry_delays=(), allow_history_trim=allowed)
+            self.assertEqual((response.finish_reason, len(provider.calls)), ("error", calls))
+            self.assertNotIn("allow_history_trim", provider.calls[0])
+
+    async def test_a_stream_may_think_for_minutes_but_not_stop_midway(self):
+        from types import SimpleNamespace as NS
+
+        limits = []
+
+        async def wait_for(awaitable, timeout):
+            limits.append(timeout)
+            return await awaitable
+
+        async def stream():
+            for kind in ("created", "output_text.delta", "output_text.delta"):
+                yield NS(type=kind)
+
+        with patch.object(self.base.asyncio, "wait_for", wait_for):
+            items = [item async for item in self.base.until_silent(stream(), self.base.is_delta_event)]
+        self.assertEqual(len(items), 3)
+        first, idle = self.base.FIRST_OUTPUT_TIMEOUT_S, self.base.STREAM_IDLE_TIMEOUT_S
+        self.assertEqual(limits, [first, first, idle, idle])
+        self.assertLess(first, 300)  # the Host's own limit
+
+        async def silent():
+            await asyncio.Event().wait()
+            yield
+
+        with patch.object(self.base, "FIRST_OUTPUT_TIMEOUT_S", 0.01), self.assertRaises(TimeoutError):
+            async for _ in self.base.until_silent(silent(), self.base.is_delta_event):
+                pass
+
+    async def test_a_failure_after_a_long_wait_is_not_repeated(self):
+        async def behaviour(n, **kwargs):
+            return self.base.LLMResponse(content="Error calling LLM: stream stalled", finish_reason="error")
+
+        provider = self._provider(behaviour)
+        with patch.object(self.base, "RETRY_WINDOW_S", -1):
+            await provider.chat_stream_with_retry(messages=[{"role": "user", "content": "hi"}], retry_delays=(0.01,))
+        self.assertEqual(len(provider.calls), 1)
+
     async def test_no_resend_after_visible_delta(self):
         base = self.base
         seen = []
@@ -888,6 +1092,42 @@ class ModelAdapterFailureTests(ProviderBaseTests):
                         await self.failures.invoke_with_recovery(request, delays=(0.1, 0.1))
                     self.assertEqual(slept, [])
                 self.assertEqual(count, expected_calls)
+
+    def test_the_message_alone_still_says_what_failed(self):
+        # The Host passes on the adapter's message but not its code.
+        for error, code, kind, cause in (
+            (_HTTPError("Incorrect API key provided", 401), "model_authentication_required", recovery.AUTH, ""),
+            (_HTTPError("Your account is not active", 403), "model_authentication_required", recovery.AUTH, ""),
+            (_HTTPError("Payment Required", 402), "model_rate_or_quota_limit", recovery.QUOTA, ""),
+            (_HTTPError("Insufficient Balance", 402), "model_rate_or_quota_limit", recovery.QUOTA, ""),
+            (_HTTPError("Rate limit reached", 429), "model_rate_or_quota_limit", recovery.TRANSIENT, ""),
+            (_HTTPError("not found", 404), "model_not_found", None, recovery.MODEL_NOT_FOUND),
+            (_HTTPError("Model Not Exist", 400), "model_not_found", None, recovery.MODEL_NOT_FOUND),
+            (_HTTPError("maximum context length is 8192 tokens", 400), "model_context_exceeded", recovery.REJECTED, ""),
+            (_HTTPError("bad tool", 400), "model_request_rejected", recovery.REJECTED, ""),
+            (_HTTPError("Bad gateway", 502), "model_connection_interrupted", recovery.TRANSIENT, ""),
+        ):
+            with self.subTest(error=error):
+                details = self.failures.failure_details(error)
+                self.assertEqual(details["code"], code)
+                if kind:
+                    self.assertEqual(recovery.classify_failure(text=details["message"], code="PI_AI_ERROR"), kind)
+                self.assertEqual(recovery.cause_of(code="PI_AI_ERROR", text=details["message"]), cause)
+        # The Host shortens the conversation when it reads exactly this phrase.
+        self.assertIn("exceeds the context window", self.failures.failure_details(
+            _HTTPError("prompt is too long", 400))["message"])
+
+    async def test_a_long_wait_is_not_repeated(self):
+        count = 0
+
+        async def request(_content, _reasoning):
+            nonlocal count
+            count += 1
+            raise TimeoutError("stream stalled")
+
+        with patch.object(self.base, "RETRY_WINDOW_S", -1), self.assertRaises(self.failures.ModelExecutionFailure):
+            await self.failures.invoke_with_recovery(request, delays=(0, 0))
+        self.assertEqual(count, 1)
 
     async def test_rejection_inside_502_is_labelled_a_request_problem(self):
         details = self.failures.failure_details(RuntimeError("Error code: 502 - {'code': 'INVALID_REQUEST'}"))

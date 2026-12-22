@@ -17,7 +17,7 @@ RUNTIME_SOURCE_FILES += ("workspace_jobs.mjs", "background_windows.mjs")
 # ADR-0017: the single owner of host approvals, imported by several modules.
 RUNTIME_SOURCE_FILES += ("permission_policy.mjs",)
 # Imported by host.mjs: provider step retries with Retry-After.
-RUNTIME_SOURCE_FILES += ("step_retry.mjs",)
+RUNTIME_SOURCE_FILES += ("step_retry.mjs", "compaction.mjs")
 # ADR-0025: the single owner of the Host's JSON state files.
 RUNTIME_SOURCE_FILES += ("state_files.mjs",)
 for name in RUNTIME_SOURCE_FILES:

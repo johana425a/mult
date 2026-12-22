@@ -49,13 +49,15 @@ module_summary` を組み合わせてはいけません。
 
 | 遷移元 | イベント | 遷移先 | 条件 |
 | --- | --- | --- | --- |
-| `review_due` | quiz に正答 | 種類に応じて `study_restate` または `mastered` | 種類ごとの判定に合格 |
+| `review_due` | quiz に正答 | 説明が必要な概念・設計は `study_restate`、ほかは `review_due` | 習得済みの判定は ADR 0029 |
 | `review_due` | quiz に誤答 | `wrong_reteach` | 誤答を記録済み |
-| `study_explain` | explain を投稿 | `study_quiz` | カードの投稿に成功した場合のみ |
-| `study_quiz` | 正答 | `study_restate` | quiz を採点済み |
+| `study_explain` | explain を投稿 | `assess` | カードの投稿に成功した場合のみ。回答は次のメッセージで届きます |
+| `study_quiz` | 正答 | 説明が必要な概念・設計は `study_restate`、ほかは次の項目を導出 | quiz を採点済み |
 | `study_quiz` | 誤答 | `wrong_reteach` | 誤答を記録済み |
 | `wrong_reteach` | reteach を投稿 | `micro_drill` | カードの投稿に成功した場合のみ |
 | `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total |
+| `study_restate` | restate を投稿 | `assess` | カードの投稿に成功した場合のみ |
+| `assess` | 合格 / 不合格 | `mastered` / `study_explain` | 本人の説明があること（ADR 0029） |
 | `study_restate` | assess に合格 | `mastered` | 採点基準に合格 |
 | `study_restate` | assess に不合格 | `study_explain` | 採点基準に不合格 |
 | `chapter_test` | assess に合格 | モジュールが完了していれば `module_summary` | モジュールのすべての KP を習得済み |
@@ -70,6 +72,7 @@ module_summary` を組み合わせてはいけません。
 ```text
 1. A memory objective never requires explain.
 2. A concept/design objective never receives mastery from a choice quiz alone.
+   A memory/procedure objective needs three counted correct answers in a row (ADR 0029).
 3. A wrong answer enters wrong_reteach before another quiz.
 4. No card is marked posted before its tool succeeds.
 5. Non-next objective cannot receive a card in study.

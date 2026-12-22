@@ -120,6 +120,7 @@ class LearningTurnAdapter:
         *,
         path_id: str,
         answer: dict[str, Any],
+        session_mode: str = "",
     ) -> dict[str, Any] | None:
         """Rule on a card answer now, before the tutor writes a word.
 
@@ -155,6 +156,9 @@ class LearningTurnAdapter:
                 _turn_id=execution.turn_id,
                 question_id=question_id,
                 answer=text,
+                # Only review changes how an answer moves the path. An outline
+                # sitting may still settle a card that was already open.
+                _mastery_session_mode="review" if session_mode == "review" else None,
             )
         except Exception:
             logger.warning(
@@ -249,6 +253,7 @@ class LearningTurnAdapter:
                 _mastery_path_id=path_id,
                 _session_id=execution.session_id,
                 _turn_id=execution.turn_id,
+                _mastery_card_skip=skip,
             )
         except Exception:
             logger.warning(

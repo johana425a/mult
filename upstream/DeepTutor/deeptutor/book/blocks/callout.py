@@ -13,10 +13,10 @@ from ._prompts import get_book_prompt, load_book_prompts
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _VARIANT_LABELS = {
-    "key_idea": ("Key Idea", "Key Idea"),
-    "common_pitfall": ("Watch Out", "Watch Out"),
-    "summary": ("Summary", "Summary"),
-    "tip": ("Tip", "Tip"),
+    "key_idea": ("Key Idea", "核心要点"),
+    "common_pitfall": ("Watch Out", "常见误区"),
+    "summary": ("Summary", "小结"),
+    "tip": ("Tip", "小提示"),
 }
 
 
@@ -36,7 +36,7 @@ class CalloutGenerator(BlockGenerator):
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
 
         prompts = load_book_prompts("callout", ctx.language)
-        none_label = "(none)" if ctx.language == "zh" else "(none)"
+        none_label = "(无)" if ctx.language == "zh" else "(none)"
         user_prompt = get_book_prompt(prompts, "user_template").format(
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,

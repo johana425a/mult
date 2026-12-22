@@ -588,7 +588,7 @@ export default function PageReader({
             )}
           </div>
         ) : (
-          <article className="mx-auto flex w-full max-w-[78ch] flex-col gap-6 [&>:first-child]:mt-0">
+          <article data-reorder="" className="mx-auto flex w-full max-w-[78ch] flex-col gap-6 [&>:first-child]:mt-0">
             {hasFailedBlocks && (
               <div className="rounded-2xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
                 <div className="mb-2 flex items-center justify-between gap-3">
@@ -690,7 +690,7 @@ export default function PageReader({
                   {t("Insert block")}
                 </button>
                 {showInsertMenu && (
-                  <div className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
+                  <div data-anim="pop" className="absolute top-full mt-1 z-10 grid w-72 grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2 shadow-lg">
                     {INSERTABLE_TYPES.map((blockType) => (
                       <button
                         key={blockType}

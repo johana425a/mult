@@ -16,7 +16,7 @@ from ._prompts import get_book_prompt, load_book_prompts
 from ._rag_helpers import optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
-_NONE_LABEL = {"zh": "(none)", "en": "(none)"}
+_NONE_LABEL = {"zh": "(无)", "en": "(none)"}
 
 
 def _format_objectives(objectives: list[str]) -> str:

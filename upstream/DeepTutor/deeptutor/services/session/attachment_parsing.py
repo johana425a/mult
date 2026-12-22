@@ -139,7 +139,7 @@ def _pdf_image_locations(native_text: str, parsed_text: str) -> list[str]:
             page_number = page.group(1)
         elif page_number:
             for index, name in find_markers(stripped):
-                location = f"--- Page {page_number} ---\n[Image {index}: {name}]"
+                location = f"--- Page {page_number} ---\n[图片 {index}: {name}]"
                 if location not in parsed_text and location not in locations:
                     locations.append(location)
     return locations

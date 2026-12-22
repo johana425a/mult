@@ -34,7 +34,7 @@ STATE_ACTIONS: dict[str, tuple[str, ...]] = {
 TRANSITIONS: dict[str, dict[str, str]] = {
     "diagnostic": {"quiz_correct": "diagnostic", "quiz_wrong": "diagnostic"},
     "review_due": {"quiz_correct": "study_restate", "quiz_wrong": "wrong_reteach"},
-    "study_explain": {"explain_posted": "study_quiz"},
+    "study_explain": {"explain_posted": "study_quiz", "explanation_asked": "assess"},
     "study_quiz": {
         "quiz_correct": "study_restate",
         "quiz_wrong": "wrong_reteach",
@@ -56,7 +56,13 @@ TRANSITIONS: dict[str, dict[str, str]] = {
         "quiz_correct": "module_summary",
         "quiz_wrong": "wrong_reteach",
     },
-    "assess": {"assess_pass": "mastered", "assess_fail": "study_explain"},
+    "assess": {
+        "assess_pass": "mastered",
+        "assess_fail": "study_explain",
+        # The same objective asked again, on a fresh card.
+        "explanation_asked": "assess",
+        "restate_posted": "assess",
+    },
     "module_summary": {
         "ack_done": "next_module",
         "ack_review": "review_due",
@@ -170,15 +176,45 @@ def _objective_name(progress: LearningProgress, kp_id: str) -> str:
 
 
 def _module_complete(progress: LearningProgress) -> bool:
+    """Every objective of the current module has cleared its own gate.
+
+    ``policy.is_mastered`` is the only judge. Comparing ``mastery_levels`` with
+    the module's looser ``pass_threshold`` closed modules after two correct
+    choice answers, before any objective in them was mastered.
+    """
     module_id = str(getattr(progress, "current_module_id", "") or "")
     module = next(
         (m for m in getattr(progress, "modules", []) if m.id == module_id), None
     )
     if module is None or not module.knowledge_points:
         return False
-    threshold = float(getattr(module, "pass_threshold", 0.8) or 0.8)
-    levels = getattr(progress, "mastery_levels", {}) or {}
-    return all(float(levels.get(kp.id, 0.0) or 0.0) >= threshold for kp in module.knowledge_points)
+    return all(learning_policy.is_mastered(progress, kp) for kp in module.knowledge_points)
+
+
+def _needs_explanation(progress: LearningProgress, kp_id: str) -> bool:
+    """Whether a correct answer on *kp_id* still leaves its explanation owed."""
+    kp, _, _ = learning_policy.find_knowledge_point(progress, kp_id)
+    return (
+        kp is not None
+        and kp.type in learning_policy.QUALITATIVE_TYPES
+        and not learning_policy.is_mastered(progress, kp)
+    )
+
+
+def pin_explanation(progress: LearningProgress, kp_id: str) -> None:
+    """Keep the objective the learner owes an explanation for as the next one."""
+    if kp_id and _needs_explanation(progress, kp_id):
+        progress.focus_objective_id = kp_id
+        progress.focus_reason = "explanation"
+
+
+def awaits_explanation(progress: LearningProgress) -> bool:
+    """Whether an explanation card is out and its answer has not been judged."""
+    return (
+        progress.control_state == "assess"
+        and progress.focus_reason == "explanation"
+        and _needs_explanation(progress, progress.focus_objective_id)
+    )
 
 
 def _mastery_threshold(progress: LearningProgress, kp_id: str) -> float:
@@ -308,6 +344,7 @@ def build_state(
             mode == "review"
             and persisted == "assess"
             and getattr(progress, "pending_question", None) is None
+            and not awaits_explanation(progress)
         ):
             # A persisted assess state without a learner answer is stale. The
             # review turn must go back through review_due instead of demanding
@@ -328,6 +365,13 @@ def build_state(
             and bool(focus_id)
             and focus_type not in {"concept", "design"}
         )
+        if persisted in {"study_restate", "assess"} and not stale_restate:
+            # Nothing is left to explain once the objective is mastered or
+            # deferred. Staying here would refuse every other tool.
+            owed = focus_id or str(
+                getattr(learning_policy.next_objective(progress), "knowledge_point_id", "") or ""
+            )
+            stale_restate = bool(owed) and not _needs_explanation(progress, owed)
         if not wrong_mode and not stale_quiz and not stale_micro and not stale_reteach and not stale_restate and not (
             persisted == "module_summary" and mode != "study"
         ):
@@ -441,8 +485,19 @@ def apply_quiz_result(
     *,
     mode: str = "study",
     needs_assess: bool = False,
+    objective_id: str = "",
+    chapter_test: bool | None = None,
 ) -> TransitionResult:
-    """Apply a graded choice answer even if pending was cleared before the call."""
+    """Apply a graded choice answer even if pending was cleared before the call.
+
+    ``objective_id`` is the objective the question was about. ``chapter_test``
+    says whether the question was posed as one: the answer that clears a
+    module's last objective opens the chapter test, and must not also pass it.
+    ``None`` reads it from the current state.
+    """
+    needs_assess = needs_assess or _needs_explanation(progress, objective_id)
+    if correct:
+        pin_explanation(progress, objective_id)
     before = str(getattr(progress, "control_state", "") or "")
     if mode == "review":
         if correct and needs_assess:
@@ -468,8 +523,9 @@ def apply_quiz_result(
             ),
             action,
         )
-    current_state = build_state(progress).state_id
-    if current_state == "chapter_test":
+    if chapter_test is None:
+        chapter_test = build_state(progress).state_id == "chapter_test"
+    if chapter_test:
         pending = progress.pending_question
         if correct:
             progress.chapter_test_passed = True
@@ -480,7 +536,7 @@ def apply_quiz_result(
             progress.control_revision += 1
             _trace(progress, "chapter_pass", before, progress.control_state)
             return TransitionResult(True, next_state, next_state.pending_action)
-        kp_id = str(getattr(pending, "knowledge_point_id", "") or "")
+        kp_id = objective_id or str(getattr(pending, "knowledge_point_id", "") or "")
         queue = [
             row
             for row in (getattr(progress, "micro_drill_queue", []) or [])
@@ -538,11 +594,21 @@ def apply_quiz_result(
                 ),
                 "quiz",
             )
+    if correct and objective_id and not needs_assess:
+        # Restating is how a concept is checked. A memory or procedure objective
+        # goes on to its next question, or to the next objective once its gate
+        # is open; asking it to restate refused every further question. Leaving
+        # the state empty lets ``build_state`` derive which of the two it is.
+        progress.control_state = ""
+        progress.control_revision += 1
+        _trace(progress, "quiz_correct", before, "")
+        next_state = build_state(progress)
+        return TransitionResult(True, next_state, next_state.pending_action)
     pending = progress.pending_question
     state = ControlState(
         "study_quiz",
         "study",
-        str(getattr(pending, "knowledge_point_id", "") or ""),
+        objective_id or str(getattr(pending, "knowledge_point_id", "") or ""),
         "quiz",
         STATE_ACTIONS["study_quiz"],
         has_pending_question=pending is not None,

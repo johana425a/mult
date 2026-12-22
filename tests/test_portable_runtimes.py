@@ -69,6 +69,11 @@ class PortableRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "different backend"):
                 deeptutor_runtime.read_native_frontend(manifest)
 
+    def test_missing_frontend_asks_for_repair_instead_of_showing_another_ui(self):
+        with patch.object(deeptutor_runtime, "NATIVE_FRONTEND_MANIFEST", self.root / "missing.json"):
+            with self.assertRaisesRegex(RuntimeError, "Repair or reinstall DeepSteam"):
+                deeptutor_runtime.resolve_frontend()
+
 
 if __name__ == "__main__":
     unittest.main()

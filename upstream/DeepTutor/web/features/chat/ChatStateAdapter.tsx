@@ -55,6 +55,7 @@ import {
 import {
   TraceCache,
   compactTracePreview,
+  hasStoredTrace,
   settleMessageTrace,
   traceSettleAction,
   type MessageTraceMetadata,
@@ -3143,16 +3144,11 @@ export function ChatStateAdapterProvider({
       const message = session.messages.find(
         (item) => item.id === messageId && item.role === "assistant",
       );
-      if (!message?.trace?.turn_id) return;
+      if (!message?.trace) return;
       // Already holding the whole thing 鈥?the turn that just finished keeps
       // its events. Fetching would replace them with an identical list and
       // repaint the trace for nothing.
-      if (
-        !message.trace.truncated &&
-        (message.events?.length ?? 0) >= (message.trace.total ?? 0)
-      ) {
-        return;
-      }
+      if (!hasStoredTrace(message)) return;
 
       const controller = new AbortController();
       traceRequestsRef.current.set(key, controller);

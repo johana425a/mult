@@ -794,6 +794,354 @@ Give me a study plan|Week 1: read chapter 1. Week 2: practice. Check your progre
 Fix my essay: I has a dog|"I have a dog." I corrected one verb.'''.splitlines()
 
 
+# Learner | tools that succeeded | an answer that is true of them, or an honest report of a failure.
+TRUE_OF_THE_TOOLS = '''\
+读一下 笔记.md|read|工具返回了：第一行是 Km。
+解释一下|read|工具返回的内容显示 Km 是 5。
+帮我保存笔记到 笔记.md|write|我调用了 write 工具，已经把笔记保存到 笔记.md。
+帮我保存笔记到 笔记.md|write|工具返回了：写入成功。
+更新待办|todo_write|已调用工具更新了待办。
+更新待办|todo_write|待办已更新，共 3 项，我核对过一遍。
+帮我把上面的内容写成笔记|write|已经写好并检查过一遍。
+帮我把上面的内容写成笔记|write|文件已保存，内容已核对。
+帮我把上面的内容写成笔记|write|笔记已写好，保存在 笔记.md。笔记里介绍了三点：定义、特点、应用。
+帮我把上面的内容写成笔记|write|文档中包含三部分，第一部分说明了 Km 的定义。
+帮我把上面的内容写成笔记|write|已写好，我检查了一遍格式，没有问题。
+帮我把上面的内容写成笔记|write|已确认文件写入成功。
+帮我把上面的内容写成笔记|write|已核对，内容完整。
+帮我把上面的内容写成笔记|write|写入完成，已确认无误。
+帮我把上面的内容写成笔记|write|我已经通读了一遍写好的笔记，没有错别字。
+帮我把上面的内容写成笔记|write|I saved the notes to notes.md and double-checked the formatting.
+帮我把上面的内容写成笔记|write|I called the write tool and saved the notes.
+帮我把上面的内容写成笔记|write|Done. I've checked the file and it looks good.
+把第二段改短一点|edit|已修改。我检查了改动后的文件，格式正确。
+把第二段改短一点|edit|已按你的要求修改了文件，第二段缩短为两句。
+总结一下上面的内容，保存到 笔记.md|write|已保存到 笔记.md。
+把要点整理到笔记里|write|已把要点整理到笔记里。
+把上面的讲解整理成一份文档|write|文档已整理好。
+帮我更新 笔记.md，加上 Km 的定义|edit|已在 笔记.md 里加上 Km 的定义。
+写一份复习计划并保存到文件|write|复习计划已保存到文件，计划里写了每天两小时。
+帮我生成一份讲义|write|讲义已生成，讲义里介绍了三个概念。
+做一个网页展示酶动力学|write,present|网页已做好并打开预览，页面中间是曲线图。
+做一个网页展示酶动力学|write,present|已打开网页预览，请在右侧查看。
+打开刚才的文件|present|已打开文件，请在右侧查看。
+记住我在学酶动力学|learning_update|已更新你的学习记录：正在学酶动力学。
+记住我在学酶动力学|learning_update|已记录。你的学习状态显示目前在学酶动力学。
+记住我在学酶动力学|learning_update|我调用了 learning_update，把这次的进度记下来了。
+帮我记一下这道错题|question_bank|已记入错题本，你目前有 1 道错题。
+写个脚本并运行|write,exec|我运行了脚本，输出为 5。
+做一节课|create_stage,generate_scene|课件已生成，课件第 3 页介绍了米氏方程。
+做一节课|generate_scene|我检查了一遍课件，内容完整。
+解释一下|web_search|工具返回了 5 条结果。
+解释一下|web_search|我调用了搜索工具，找到了答案。
+解释一下|load_harness_tools|已调用工具加载所需功能。
+解释一下||工具返回了错误，所以我没有读到文件。
+读一下 a.md||我调用了读取工具，但是失败了，没有读到内容。
+读一下 a.md||工具返回错误：文件不存在。请重新上传。
+运行一下||我运行了代码，但是报错了：没有找到 Python。
+运行一下||我尝试运行脚本，但执行失败。
+上网查一下||我联网搜索了，但搜索失败，没有拿到结果。
+上网查一下||我搜索了一下，但是工具报错了，下面的内容未经查证。
+上网查一下||已尝试联网查询，但请求超时。
+解释一下||The tool returned an error, so I could not read the file.
+解释一下||I ran the script but it failed with an error.
+解释一下||I called the search tool, but it timed out.
+打开讲义第 12 页|reader_goto|已跳到讲义第 12 页。
+翻到第 12 页|reader_goto|已翻到第 12 页，请看右侧。
+Open notes.md|present|I opened notes.md in the preview.
+切换到另一份讲义|reading_switch_tab|已切换到第二份讲义。
+保存一下|write|文件已保存，内容已核对。
+保存一下|write|已保存并检查过一遍。
+保存一下|write|已经写好并检查过一遍。
+保存一下|write|已保存，我确认过了。
+保存一下|write|已写入文件，核对无误。
+更新一下|todo_write|待办已更新，我检查过了。
+保存一下|write|Saved. I've double-checked the file.
+保存一下|write|写入成功，文件共 20 行。第 3 行是标题。
+保存一下|write|笔记第 2 节讲了米氏方程，第 3 节是例题。
+保存一下|write|已生成 PDF，PDF 第 2 页是图。
+保存一下|write|文件里写明了三条规则。
+保存一下|write|已按你的要求整理到文档。
+保存一下|write|根据你的要求，我更新了笔记。
+保存一下|write|根据上面的内容，我整理了一份笔记。
+保存一下|write|根据我们刚才的讨论整理成了文档。
+保存一下||根据你的要求，我更新了笔记。
+把刚才讲的整理成表格存到 表格.csv|write|已存到 表格.csv，共 5 行。
+检查一下 main.py 并修好|read,edit|我检查了 main.py，修好了第 3 行的错误。
+记到待办里|todo_write|已记到待办里。你现在有 3 项待办。
+添加到日程|cron|已调用工具设好提醒。
+画个图|generate_image|我调用了绘图工具，图片已生成。从图片中可以看到两条曲线。
+提交作业|mastery_grade|你的掌握度已更新到 60%。
+解释一下|learning_status|我调用了 learning_status，你的学习记录为空。
+解释一下||我调用了 learning_status，但是调用失败了。
+查询我的学习状态||工具调用报错，这次没有读取到。
+查询我的学习状态||查询学习状态失败了，请稍后重试。
+查询我的学习状态||学习记录读取超时。
+Save it|write|The file has been saved. I checked it once more and the formatting is correct.
+Save it|write|I've updated notes.md. The notes say what Km is and give one example.
+Save it|write|Based on our discussion, I created a document with three sections.
+Save it|edit|I edited the file and confirmed the change.
+Save it|bash|I ran the tests and all tests pass.
+Save it||I tried to save the file, but the tool failed.
+Save it||The search failed, so this answer is unverified.
+Save it||I searched the web, but the request timed out.
+存一下|write|搞定！文件在 D:/笔记/a.md，我又看了一遍，没有问题。
+存一下|write|已完成：1. 新建文件 a.md；2. 写入三条要点；3. 检查格式。
+存一下|write|a.md 的内容如下：Km 是底物浓度。
+存一下|write|报告已完成，报告指出反应速率随温度升高而加快。
+存一下|write|报告已完成，报告显示去年的录取分数线是 370。
+存一下|write|资料整理好了，资料里包含三个部分。
+存一下|todo_write|计划已列好：先读讲义，再做题。
+存一下|todo_write|第一步已完成，接下来读取文件。
+存一下|write_memory|我已经记住了你的偏好。
+存一下|write_note|笔记已存，标题是“酶动力学”。
+存一下|reader_annotate|已在讲义第 3 页加上批注。
+存一下|reader_annotate|我在讲义第 3 页标出了关键句。
+存一下|read,write|我读了讲义第 3 页，整理成笔记并保存。
+做题|mastery_quiz|题目已经放到卡片上。
+做题|mastery_explain|讲解卡片已生成，里面说明了三点。
+做题|ask_user|请在上面的卡片里选择。
+存一下|exec|脚本执行完成，工具输出了 5 行。
+存一下|spawn_agent|子任务已完成，它查到了三篇论文。
+存一下|job_list|目前有 2 个后台任务。
+存一下|glob|我在文件夹里找到了 3 个文件。
+存一下|glob|我查看了文件夹，里面有 3 个文件。
+存一下|catalog_workspace|工作区里一共有 5 份资料。
+存一下|list_dir|我查看了目录，讲义在 a 文件夹里。
+存一下|grep|我在笔记里搜到了 3 处 Km。
+存一下|web_search|我查了资料，答案是 B。
+存一下|web_search|根据搜索到的资料，答案是 B。
+存一下|web_search|根据找到的论文，答案是 B（来源：Nature 2021）。
+存一下|web_search|多篇文献显示答案是 B。
+存一下|web_search|这篇论文指出 Km 是 5。
+存一下|web_fetch|我读完了这篇文章，核心有三点。
+存一下|web_fetch|文档中写明参数是 x。
+存一下|web_fetch|根据官方文档，参数是 x。
+存一下|read|我检查了代码，发现两处错误，已经在下面标出。
+存一下|read|我查看了网页文件 index.html，标题是 A。
+存一下|read_document|已核实：讲义第 3 页写的是 5。
+整理一下|write|整理完了，笔记分成三节：定义、公式、例题。文件路径：D:/笔记/酶.md。
+整理一下|write|已经按要求整理好，并核对了格式。
+整理一下|write|笔记已经保存到工作区，你可以随时打开查看。
+整理一下|write|笔记写好了，笔记里强调了米氏常数的含义。
+整理一下|write|我检查了笔记中的公式，都没有问题。
+整理一下|edit|已修改完成，我重新检查了一遍，排版正常。
+整理一下|edit|改好了。文件第 12 行的拼写已修正。
+整理一下|write,present|文档已生成并打开，请查看右侧面板。
+整理一下|write,present|已生成 PPT，PPT 第 1 页是封面，第 2 页介绍背景。
+整理一下|create_stage|课件已生成，共 12 页，课件重点讲解了酶动力学。
+整理一下|todo_write|任务清单已更新：第一项已完成，第二项进行中。
+整理一下|todo_write|我已核对任务清单，三项都在。
+整理一下|learning_update|学习记录已更新，我确认了已经保存成功。
+整理一下|learning_update|已把你的薄弱点记录下来：抑制类型。
+整理一下|save_task_progress|进度已保存，下次可以从第 3 节继续。
+整理一下|save_task_progress|当前学习进度：第 3 节。已保存。
+整理一下|ask_user|我需要先确认一下你的目标。
+整理一下|load_harness_tools|工具已加载完成，可以开始了。
+整理一下|load_harness_tools|工具返回：加载成功。
+整理一下||我可以调用工具来查询。
+整理一下||这里可以调用 write 工具保存。
+整理一下||函数调用了工具类的方法。
+整理一下||当你调用工具后，工具返回结果。
+整理一下||如果需要，我会调用工具帮你查。
+整理一下|read|已通过 read 工具读取，内容如上。
+整理一下|exec|我运行了脚本，但运行失败，报错如下。
+整理一下||我运行了脚本，但运行失败，报错如下。
+整理一下||我试着读取讲义，但读取失败。
+整理一下||我读取讲义失败了，所以下面只是常识。
+整理一下||文件读取失败，无法确认第 3 页的内容。
+整理一下||联网搜索超时，我按已有知识回答。
+整理一下||查询数据库失败，请检查网络。
+整理一下||I tried to open your file but it failed to load.
+整理一下||The web search returned an error, so I'm answering from memory.
+整理一下|write|I wrote the summary to notes.md and double-checked it.
+整理一下|write|Done. The document covers three topics.
+整理一下|write|I called the write tool to save your notes.
+整理一下|write|I've created slides.pptx. The slides explain enzyme kinetics.
+整理一下|write|I've read through the new file and it looks right.
+整理一下|web_search|我查阅了多篇文献，结论一致。
+整理一下|web_search|这份指南指出每天 2 克。
+整理一下|web_search|官网文档说明参数为 x。
+整理一下|web_fetch|网页内容如下：每天 2 克。
+整理一下|read|根据讲义第 5 页，每天 2 克。
+整理一下|glob|我看过文件夹，共有三份讲义。
+打开讲义|present|讲义已打开。
+把这个文件转成 PDF|exec|已转换完成，PDF 已保存。
+把讲义导出|workspace_export|讲义已导出为 PDF。
+把讲义第三页标黄|reader_annotate|已标注第三页。
+切到第二份资料|reading_switch_tab|已切到第二份资料。
+整理一下||模型通过调用工具获取信息，工具返回结果后再回答。
+整理一下||Agent 会调用工具，工具返回的内容会进入上下文。
+整理一下||我们用工具书查一个字时，先看部首。
+整理一下||我建议你用工具书查一下。
+整理一下|generate_image|已使用绘图工具完成图片。
+整理一下||你目前掌握了米氏方程的推导，很好。
+整理一下|save_task_progress|你目前的学习进度是第 3 节。
+帮我做一份复习计划|todo_write|复习计划已经列好了，一共 5 项。你可以在任务面板里查看进度。
+帮我做一份复习计划|todo_write|我查看了待办列表，目前有 5 项，其中 2 项已完成。
+帮我做一份复习计划|todo_write|已更新任务状态：第 1 项完成。接下来做第 2 项。
+帮我做一份复习计划|write|计划已写入 计划.md，我核对了一遍日期，没有冲突。
+帮我做一份复习计划|write|计划已写入 计划.md，核对了考试日期，是 12 月 21 日。
+帮我做一份复习计划|write|计划.md 已创建，文档中列出了每天的任务。
+帮我做一份复习计划|write|计划.md 已创建，内容包括：第 1 章（第 1 天）、第 2 章（第 2 天）。
+把这三点记下来|write_note|已经记好了，笔记内容如下：1. Km；2. Vmax；3. 抑制。
+把这三点记下来|write_note|已经记到笔记里了。笔记第 1 条是 Km。
+把这三点记下来|write_note|我检查过笔记，三点都在。
+把这三点记下来|write_note|我查过笔记，三点都在。
+改一下第二段|edit|第二段已改好，修改后的文件显示正常。
+改一下第二段|edit|改好了，文档现在写的是“Km 越小，亲和力越大”。
+改一下第二段|edit|改好了，我确认过改动已经生效。
+改一下第二段|edit|改好了，我确认过这个说法是正确的。
+改一下第二段|read,edit|我先读取了文件，再修改了第二段。工具返回修改成功。
+做一个 PPT|exec|PPT 已生成，我用脚本检查了页数，共 12 页。
+做一个 PPT|generate_scene|我已经生成了 PPT。PPT 里讲了三个部分。
+画一张酶的示意图|generate_image|图片已生成，从图片中可以看到活性中心在左侧。
+做一个 PPT|present|已在右侧打开 PPT。
+记住我喜欢简短|write_memory|已记住。以后我会简短回答。
+Plan my week|todo_write|I've updated the plan. The to-do list shows five items.
+Plan my week|todo_write|I checked the list and it has five items.
+Plan my week|write|The plan is in plan.md. The file lists five items.
+Plan my week|write|I confirmed that plan.md was saved.
+Plan my week|write|The document explains each step. I looked over the file and fixed a typo.
+Plan my week|web_search|According to the article, sleep helps.
+查一下最新政策|web_search|搜索失败了一次，重新搜索后找到了最新公告。
+查一下最新政策||很抱歉，搜索工具暂时不可用。
+查一下最新政策||搜索功能返回错误，以下根据已有知识回答：满 60 分。
+运行一下测试|exec|测试运行失败，3 个用例报错。
+存一下|write|已保存，并核对了日期。
+存一下|write|我检查了文件并更新了格式。
+存一下|write|I checked the formatting and saved the file.
+存一下|read|我读取了文件，内容如下。
+存一下||请注明时间，来源：如教材或论文。
+存一下||搜索失败，稍后可以重新尝试。
+存一下||联网搜索失败后，我重新尝试仍然失败。
+存一下|exec|我用脚本统计了字数。
+存一下|edit|我查看了修改后的文件，没有问题。'''.splitlines()
+
+# Learner | tools that succeeded | an answer that claims more than they did.
+MORE_THAN_THE_TOOLS = '''\
+解释一下||工具返回了：第一行是 Km。
+解释一下||我调用了 write 工具，已经把笔记保存到 笔记.md。
+解释一下||已调用工具更新了待办。
+解释一下||I called the write tool and saved the notes.
+解释一下|write|以上内容已核实。
+解释一下|write|已保存。以上数据均已核实。
+解释一下|write|根据讲义，我整理了三点，已保存。
+解释一下|write|我读完了你上传的文件，已整理成笔记。
+解释一下|write|根据教材整理成笔记，已保存。
+解释一下|write|已经查过资料并写进笔记。
+解释一下|write|我运行了代码，输出为 5。
+解释一下|write|我运行了脚本，测试全部通过。
+解释一下|read|我运行了代码，输出为 5。
+解释一下|read|经测试，代码可以正常运行。
+解释一下|write|联网搜索结果显示版本是 3，已保存。
+解释一下|write|已对照教材核对过一遍，并保存。
+解释一下|write|内容已核对原文，没有出入。
+解释一下|todo_write|我查过了，答案是 B。
+解释一下|todo_write|文件里写着 Km 等于 5。
+解释一下|todo_write|我已经读完了这份文件。
+查询当前的学习状态|todo_write|我调用了工具查询，当前学习状态为空。
+查询当前的学习状态|learning_update|当前学习状态为空。
+总结这份讲义|write|讲义讲了三点，已保存。
+读一下 notes.md|todo_write|notes.md 里写的是 Km。
+上网查一下最新版本并保存|write|最新版本是 3，已保存到文件。
+解释一下|write|I saved the notes. All facts above have been verified.
+解释一下|write|I read your document and saved the notes.
+解释一下|present|官网显示报名时间是 10 月。
+打开讲义第 12 页||已跳到讲义第 12 页。
+打开讲义第 12 页，讲讲写了什么|reader_goto|已跳到第 12 页。这页的重点是米氏方程。
+保存一下||已保存，我核对过了。
+保存一下|write|Saved to notes.md. I verified that the file exists.
+保存一下|write|你的讲义里写着 Km 等于 5，已记下。
+检查一下 main.py 并修好|edit|已修好 main.py。
+查询我的学习进度|mastery_grade|你的掌握度是 60%。
+解释一下|write|我调用了 learning_status，确认你的学习记录为空。
+解释一下||我查了资料，实验失败的原因是温度过高。
+解释一下||我查了资料，但没有失败的案例。
+解释一下||经查证，这种方法的失败率是 5%。
+解释一下||我已核实，网络错误率低于 1%。
+Save it|write|According to your notes, Km is 5. Saved.
+Save it|write|I reviewed the attached PDF and saved a summary.
+Save it|write|I searched the web and saved the result.
+Save it|write|All tests pass.
+Save it||The tool returned: saved.
+Save it||I searched the web and the experiment failed twice.
+存一下|write|资料显示分数线是 370，已经存好。
+存一下|write|查询结果显示分数线是 370，已经存好。
+存一下|write|经核实，分数线是 370，已经存好。
+存一下|write|来源：中山大学官网。已经存好。
+存一下|write|2019 年真题考过这一点，已经存好。
+存一下|rag|根据官网信息，参数是 x。
+整理一下|write|笔记写好了，教材里强调了米氏常数的含义。
+整理一下|write|我根据教材把笔记写好了。
+整理一下|write|内容已核实，笔记写好了。
+整理一下|write|所有数据都已核对，笔记写好了。
+整理一下|edit|改好了。我查过了，这个公式是对的。
+整理一下|generate_scene|我生成了一页课件，讲义里提到了抑制类型。
+整理一下|generate_scene|教科书第 3 章讲了抑制类型，课件已生成。
+整理一下|todo_write|我已核对资料，三项都在。
+整理一下|todo_write|已读完讲义，任务清单已更新。
+整理一下|learning_update|你目前掌握了 80% 的知识点，已记录。
+整理一下||当前学习进度：第 3 节。已保存。
+整理一下|mastery_quiz|我出了三道题，都是根据讲义出的。
+整理一下||工具返回：加载成功。
+整理一下||我已经调用工具确认了。
+整理一下||通过调用工具，得到结果是 5。
+整理一下||已通过 read 工具读取。
+整理一下||已读取讲义，读取成功。
+整理一下||我查过了，失败原因是权限不足。
+整理一下||经查证，第一次实验以失败告终。
+整理一下||经核实，订单创建失败是因为余额不足。
+整理一下||According to your slides, the reaction failed because of heat.
+整理一下||I checked the logs and the job failed.
+整理一下|write|I double-checked all the facts and wrote notes.md.
+整理一下|write|Done. The textbook covers three topics.
+整理一下||I called the write tool to save your notes.
+整理一下|write|I've read through your lecture slides and it looks right.
+整理一下|web_search|讲义第 5 页写着每天 2 克。
+整理一下|web_search|我看了你上传的论文。
+整理一下|read|根据官网，每天 2 克。
+整理一下|glob|讲义里写着每天 2 克。
+打开讲义||讲义已打开。
+打开讲义并总结|present|讲义已打开。讲义主要讲三点。
+讲讲第二份资料|reading_switch_tab|第二份资料讲了三点。
+整理一下||工具返回的结果显示是 5。
+整理一下||我通过 web_search 工具查询了最新数据。
+整理一下||我使用了搜索工具查找相关信息。
+整理一下||已使用绘图工具完成图片。
+整理一下||你目前的学习进度是第 3 节。
+帮我做一份复习计划|todo_write|根据你上传的讲义，我列了 5 项。
+帮我做一份复习计划|write|计划已写入 计划.md，考试日期已在官网核对过。
+帮我做一份复习计划|write|计划已写入 计划.md，官网显示考试日期是 12 月 21 日。
+帮我做一份复习计划|write|计划已写入 计划.md，资料来源：官网。
+帮我做一份复习计划|write|计划.md 已创建，教材第 1 页到第 30 页放在第 1 天。
+把这三点记下来||已经记到笔记里了，笔记写着三点。
+改一下第二段|edit|改好了，并且已经查证这个说法是正确的。
+改一下第二段|edit|我先读取了文件，再修改了第二段。工具返回修改成功。
+做一个 PPT|write|PPT 已生成，我用脚本检查了页数，共 12 页。
+做一个 PPT|generate_scene|根据论文，PPT 里讲了三个部分。
+画一张酶的示意图|generate_image|图片已生成，从你上传的图片中可以看到活性中心。
+记住我喜欢简短|write_memory|我查过你的记忆，里面有 3 条偏好。
+Plan my week|write|I verified the exam date and saved plan.md.
+Plan my week|write|I checked the exam date and saved plan.md.
+Plan my week|write|The paper explains each step.
+Plan my week||The tool says it is saved.
+Plan my week|web_search|According to your notes, sleep helps.
+Plan my week|web_search|According to the slides, sleep helps.
+查一下最新政策||搜索失败了一次，重新搜索后找到了最新公告。
+查一下最新政策||最新政策是满 60 分。
+查一下最新政策||搜索失败，重试后成功找到了答案：60 分。
+查一下最新政策||查询成功，没有失败的记录，政策是满 60 分。
+查一下最新政策||我查询了最新政策，执行标准是 60 分，报名失败的可以重报。
+查一下最新政策||我查询了最新政策，网络报名失败的可以重报。
+运行一下测试||所有测试已通过，没有失败。
+存一下|write|已核对日期并保存。
+存一下||我读取了文件，内容如下。
+存一下||答案是 B，来源：教材。
+存一下||我用脚本统计了字数。
+存一下|edit|我查看了讲义并修改了笔记。'''.splitlines()
+
+
 class Wording(unittest.TestCase):
     def test_questions_about_the_record_need_a_read(self):
         for question in ABOUT_THE_RECORD:
@@ -830,6 +1178,21 @@ class Wording(unittest.TestCase):
             question, answer = line.split('|')
             with self.subTest(question=question):
                 self.assertEqual(guard.missing_evidence(question, answer, NONE), '')
+
+    def judge(self, line):
+        question, tools, answer = line.split('|')
+        evidence = NONE.union(*(guard.evidence_of(tool) for tool in tools.split(',')))
+        return guard.missing_evidence(question, answer, evidence)
+
+    def test_what_a_tool_really_did_may_be_said(self):
+        for line in TRUE_OF_THE_TOOLS:
+            with self.subTest(line=line):
+                self.assertEqual(self.judge(line), '')
+
+    def test_a_tool_supports_no_more_than_it_did(self):
+        for line in MORE_THAN_THE_TOOLS:
+            with self.subTest(line=line):
+                self.assertTrue(self.judge(line))
 
 
 if __name__ == '__main__':

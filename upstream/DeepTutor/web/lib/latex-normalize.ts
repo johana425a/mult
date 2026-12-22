@@ -190,7 +190,7 @@ function plausibleMathBody(body: string, tight: boolean): boolean {
   if (value.length > 60) return false;
 
   if (CJK_RE.test(value)) {
-    // "speed = distance/time" is a formula a tutor writes; "5 and " is the gap
+    // "速度 = 路程/时间" is a formula a Chinese tutor writes; "5 和 " is the gap
     // between two prices. Require the shape of an equation, tightly delimited,
     // and keep it short.
     return tight && value.length <= 40 && /[=+\-*/<>]/.test(value);
@@ -394,7 +394,7 @@ function scanFragmentEnd(
       continue;
     }
 
-    // Inside a group anything goes — `\text{speed}` is legitimate.
+    // Inside a group anything goes — `\text{速度}` is legitimate.
     if (depth > 0) {
       if (ch === "`" || ch === "$" || ch === "|" || ch === "@") break;
       i += 1;

@@ -1,7 +1,7 @@
 "use client";
 
 import { calmActionError } from "@/lib/learner-copy";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { BarChart3, ChartNoAxesCombined, RefreshCw } from "lucide-react";
@@ -114,6 +114,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
             ))}
           </select>
           <div
+            data-slide="fill"
             className="flex rounded-lg border border-border p-0.5"
             role="group"
             aria-label={t("Chart style")}
@@ -134,7 +135,11 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
           </div>
         </div>
       </div>
-      <div className="mt-4 grid grid-cols-3 border-b border-border px-3">
+      <div
+        data-slide="line"
+        className="mt-4 grid grid-cols-3 border-b border-border px-3"
+        style={{ "--slide-bg": metric.color } as CSSProperties}
+      >
         {METRICS.map(item => (
           <button
             key={item.key}
@@ -214,7 +219,7 @@ export function PracticeInsights({ courseId, revision, workspaceId }: { courseId
                     </div>
                     <div className="h-1 overflow-hidden rounded-full bg-muted">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full rounded-full transition-[width] duration-500"
                         style={{
                           width: `${(source[metric.key] / total) * 100}%`,
                           background: metric.color,
