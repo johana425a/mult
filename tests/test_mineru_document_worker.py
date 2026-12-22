@@ -214,6 +214,30 @@ class MinerUWorkerContract(unittest.TestCase):
             shared.close()
         self.assertEqual(len(started), 2)
 
+    def job_recorder(self):
+        """Stand-in for the Windows job object around a synthetic process.
+
+        The fake process has no OS handle; what matters here is that every
+        started engine is owned by a job and each job is closed again.
+        """
+        jobs = []
+
+        def windows_child_job(process):
+            record = {"process": process, "closed": 0}
+            jobs.append(record)
+
+            def close():
+                record["closed"] += 1
+            return close
+        return jobs, unittest.mock.patch.object(worker, "windows_child_job", windows_child_job)
+
+    def assert_jobs_closed(self, jobs, launched):
+        if os.name == "nt":
+            self.assertEqual(len(jobs), len(launched))
+            self.assertEqual([record["closed"] for record in jobs], [1] * len(launched))
+        else:
+            self.assertEqual(jobs, [])
+
     def test_parallel_slots_share_one_kv_buffer_and_fall_back_to_one_slot(self):
         args = worker.server_args(1234, 2, 4)
         self.assertEqual(args[args.index("--parallel") + 1], "2")
@@ -242,7 +266,8 @@ class MinerUWorkerContract(unittest.TestCase):
             if slots != "1":
                 raise worker.EngineStartupFailed("synthetic: this build refuses parallel slots")
 
-        with tempfile.TemporaryDirectory() as tmp, \
+        jobs, job_patch = self.job_recorder()
+        with tempfile.TemporaryDirectory() as tmp, job_patch, \
                 unittest.mock.patch.object(worker, "require_vlm_assets"), \
                 unittest.mock.patch.object(worker, "choose_device", return_value={"kind": "cpu", "reason": "synthetic"}), \
                 unittest.mock.patch.object(worker.subprocess, "Popen", Process), \
@@ -253,6 +278,7 @@ class MinerUWorkerContract(unittest.TestCase):
                 self.assertIn("parallel_fallback", policy)
                 self.assertEqual(policy["engine"], "official-llama.cpp-b11541")
         self.assertEqual([args[args.index("--parallel") + 1] for args in launched], ["2", "1"])
+        self.assert_jobs_closed(jobs, launched)
 
     def test_decoding_slots_are_bounded(self):
         for value in (0, 5, True, "2"):
@@ -397,7 +423,8 @@ class MinerUWorkerContract(unittest.TestCase):
                 raise worker.EngineStartupFailed("synthetic: driver refused")
 
         device = {"kind": "vulkan", "id": "Vulkan0", "name": "Synthetic GPU", "memory_mib": 8000, "free_mib": 7000}
-        with tempfile.TemporaryDirectory() as tmp, \
+        jobs, job_patch = self.job_recorder()
+        with tempfile.TemporaryDirectory() as tmp, job_patch, \
                 unittest.mock.patch.object(worker, "require_vlm_assets"), \
                 unittest.mock.patch.object(worker, "choose_device", return_value=device), \
                 unittest.mock.patch.object(worker.subprocess, "Popen", Process), \
@@ -408,6 +435,7 @@ class MinerUWorkerContract(unittest.TestCase):
                 self.assertIn("Synthetic GPU did not start", policy["gpu_status"])
             self.assertTrue((Path(tmp) / "gpu-unavailable.json").is_file())
         self.assertEqual([args[0] for args in launched], [str(worker.LLAMA_SERVER_VULKAN), str(worker.LLAMA_SERVER)])
+        self.assert_jobs_closed(jobs, launched)
         identity = worker.inference_identity("standard", "standard", ".pdf", {"device": "vulkan", "gpu": "Synthetic GPU"})
         self.assertIn("(Vulkan)", identity["vlm"]["backend"])
         self.assertEqual(identity["vlm"]["gpu"], "Synthetic GPU")

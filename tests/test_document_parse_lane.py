@@ -90,6 +90,10 @@ class ParseLaneTests(unittest.TestCase):
             self.addCleanup(item.stop)
         self.addCleanup(self.join_lanes)
         self.jobs = self.broker()
+        # Local MinerU is an optional Settings choice and starts disabled;
+        # every lane test below exercises the opted-in path.
+        self.assertFalse(self.jobs.get_policy()['local_mineru_enabled'])
+        self.jobs.set_policy(True)
 
     def broker(self):
         return module.DocumentJobs(test_root=self.root, python=PYTHON)
@@ -348,8 +352,13 @@ class ParseLaneTests(unittest.TestCase):
         self.assertEqual(result['next_cursor'], builtin['next_cursor'])
         pictured = next(unit for unit in result['units'] if unit.get('image_analysis'))
         self.assertEqual(pictured['image_analysis'][0]['text'], 'PARSED IMAGE CONTENT')
-        self.assertEqual(pictured['status'], 'ready')
-        self.assertNotIn('embedded_image_text_unverified', pictured['coverage']['unresolved'])
+        # The recognized text resolves the image's text layer. The picture
+        # itself stays a pending original for the selected model: local
+        # parsing is not evidence that the model has seen it.
+        self.assertEqual(pictured['coverage']['unresolved'], ['visual_content_requires_model'])
+        self.assertEqual(pictured['status'], 'partial')
+        self.assertTrue(result['visual_pending'])
+        self.assertEqual(result['next_tool'], 'read_document_image')
         rows = self.parses()
         self.assertEqual(len(rows), 1)
         self.assertNotEqual(rows[0]['source_hash'], rows[0]['owner_hash'])  # keyed by image content

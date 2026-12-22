@@ -219,6 +219,26 @@ class WorkspaceManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.transport.reservations, {})
         self.assertEqual(self.transport.native[0]['display_name'], 'Custom original')
 
+    async def test_native_rejection_after_reservation_releases_it_without_blocking(self):
+        # The folder moves elsewhere after the fresh read but before the
+        # native save. The learning service rejects the stale save outright,
+        # so nothing changed and the Host reservation must not stay behind.
+        original = self.transport.native_workspace_service
+        async def moved_before_save(method, path='workspaces', body=None):
+            if method == 'PATCH':
+                self.transport.native[0]['path'] = 'D:\\moved-before-save'
+            return await original(method, path, body)
+        self.transport.native_workspace_service = moved_before_save
+        with self.assertRaises(HarnessError) as caught:
+            await self.manager.manage('native_one', {'name': 'Stale choice'})
+        self.assertEqual(caught.exception.code, 'workspace_revision_changed')
+        self.assertEqual(self.transport.reservations, {})
+        self.assertEqual(self.transport.native[0]['display_name'], 'Custom original')
+        self.assertEqual(self.transport.host_rows[0]['title'], 'Old cached title')
+        self.transport.native_workspace_service = original
+        rows = (await self.manager.catalog())['workspaces']
+        self.assertFalse(any(row.get('management_blocked') for row in rows))
+
     async def test_external_catalog_restore_is_authoritative_and_missing_disk_does_not_block_metadata(self):
         self.transport.host_rows[0]['archived'] = True
         self.transport.native[0]['status'] = 'unavailable'
