@@ -615,6 +615,20 @@ test('startup wording follows the saved app language before the Windows language
   assert.equal(sentOn(saved, 'deepsteam:startup-copy')[0].language, 'en');
 });
 
+test('the tray follows a language changed while the app runs', async () => {
+  let saved = '{"language":"en"}';
+  const menus = [];
+  const fixture = await desktopFixture({ tray: { menus }, files: { 'interface.json': () => saved } });
+  const quit = () => menus.at(-1).at(-1).label;
+  assert.equal(quit(), 'Quit and stop services');
+  const before = menus.length;
+  fixture.window.emit('blur');
+  assert.equal(menus.length, before);
+  saved = '{"language":"zh"}';
+  fixture.window.emit('blur');
+  assert.equal(quit(), '退出并停止服务');
+});
+
 test('startup and failure wording default to English without a supported system language', async () => {
   for (const systemLanguages of [[], ['it-IT', 'th-TH']]) {
     const fixture = await desktopFixture({ systemLanguages });

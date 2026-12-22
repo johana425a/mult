@@ -10,7 +10,7 @@
 // kind of file is therefore served to it with a sandbox policy.
 const FILE_HEADER = 'x-deepsteam-file-window';
 
-function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon }) {
+function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon, onOpen = () => {} }) {
   const opened = new Map(); // contents id -> { url, window }
   const plain = (url) => String(url).split('#')[0];
 
@@ -24,6 +24,7 @@ function createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, o
     const window = new BrowserWindow({ width: 1000, height: 760, minWidth: 480, minHeight: 360, title: 'DeepSteam', icon, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, plugins: true } });
     window.setMenuBarVisibility(false);
+    onOpen(window);
     const contents = window.webContents;
     opened.set(contents.id, { url: plain(url), window });
     const { id } = contents;

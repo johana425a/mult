@@ -11,6 +11,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isLocalPage, canonicalLocalPage, isOfficialLink, isExternalPage } = require('./policy.cjs');
 const { createFileWindows } = require('./file-window.cjs');
+const { attachEditMenu } = require('./edit-menu.cjs');
 const { SCHEME, PRIVILEGES, SERVICES, applicationOrigin, forwardRequest, socketUrl, websocketHeaders, sessionFetcher, verifyRetainedCookies, allowApplicationRequest, applicationHeaders, loopbackFetch } = require('./transport.cjs');
 const { MIGRATION_PATH, MIGRATION_HTML, migrateOwnedOriginStorage } = require('./storage-migration.cjs');
 const { createBilibiliBridge } = require('./bilibili.cjs');
@@ -109,7 +110,7 @@ function showMainWindow() {
 // a hidden process that also kept DeepSteam from ever opening again.
 const UNLOAD_QUESTION = "(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; })()";
 function unsavedDialog() {
-  const words = startupCopy.shellCopy(language);
+  const words = currentWords();
   return { type: 'question', title: words.unsavedTitle, message: words.unsavedMessage, detail: words.unsavedDetail,
     buttons: [words.unsavedLeave, words.unsavedStay], defaultId: 1, cancelId: 1, noLink: true };
 }
@@ -364,7 +365,8 @@ function currentUiToken() {
   return desktopUiToken;
 }
 
-const fileWindows = createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png') });
+const addEditMenu = (owner) => attachEditMenu(owner, { Menu, clipboard, isExternalPage, words: currentWords });
+const fileWindows = createFileWindows({ BrowserWindow, applicationOrigin, isExternalPage, openExternalPage, icon: path.join(__dirname, 'icon.png'), onOpen: addEditMenu });
 
 function installApplicationTransport() {
   const fetchOwnedService = sessionFetcher(session.defaultSession);
@@ -510,7 +512,7 @@ async function showStartupFailure(stage, phase, error, port = null) {
   if (window.webContents.getURL() !== startupURL) {
     try { await window.loadFile(startupFile); }
     catch {
-      const words = startupCopy.shellCopy(language);
+      const words = currentWords();
       dialog.showErrorBox(words.pageErrorTitle, words.pageErrorBody);
       return false;
     }
@@ -693,7 +695,7 @@ async function pickWorkspaceDirectory(event) {
   const ownedWindow = window;
   workspaceDirectoryDialogPending = true;
   try {
-    const words = startupCopy.shellCopy(language);
+    const words = currentWords();
     const result = await dialog.showOpenDialog(ownedWindow, {
       title: words.workspaceTitle,
       buttonLabel: words.workspaceButton,
@@ -755,7 +757,7 @@ async function openExternalPage(value) {
   if (!isExternalPage(value)) return false;
   try { await shell.openExternal(value); return true; }
   catch {
-    if (window && !window.isDestroyed()) { const words = startupCopy.shellCopy(language); dialog.showErrorBox(words.browserErrorTitle, words.browserErrorBody); }
+    if (window && !window.isDestroyed()) { const words = currentWords(); dialog.showErrorBox(words.browserErrorTitle, words.browserErrorBody); }
     return false;
   }
 }
@@ -767,7 +769,7 @@ function askCloseAction() {
   if (closePromptOpen || !window || window.isDestroyed()) return;
   closePromptOpen = true;
   const owner = window;
-  const words = startupCopy.shellCopy(language);
+  const words = currentWords();
   Promise.resolve().then(() => dialog.showMessageBox(owner, { type: 'question', title: words.closeTitle, message: words.closeMessage, detail: words.closeDetail,
     buttons: [words.closeKeep, words.closeQuit, words.closeCancel], defaultId: 0, cancelId: 2, noLink: true }))
     .then(({ response }) => {
@@ -785,6 +787,7 @@ function makeWindow() {
   window = new BrowserWindow({ width: 1320, height: 900, minWidth: 860, minHeight: 640, title: 'DeepSteam', backgroundColor: '#1c1814', icon: path.join(__dirname, 'icon.png'), show: !startInBackground,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false } });
   window.setMenuBarVisibility(false);
+  addEditMenu(window);
   let frontendErrors=0;
   window.webContents.on('console-message', (...args) => {
     const details=args[1];
@@ -855,7 +858,7 @@ function makeWindow() {
     // Reading a folder the learner has just picked, to import old conversations.
     if (permission === 'fileSystem') return callback(mayReadPickedFolder(contents, details.requestingUrl || contents.getURL(), details));
     if (contents !== window?.webContents || permission !== 'media' || !isLocalPage(details.requestingUrl || contents.getURL()) || !details.mediaTypes?.length || details.mediaTypes.some(type => type !== 'audio')) return callback(false);
-    const words = startupCopy.shellCopy(language);
+    const words = currentWords();
     void dialog.showMessageBox(window, { type: 'question', title: words.micTitle, message: words.micMessage, detail: words.micDetail, buttons: [words.micDeny, words.micAllow], defaultId: 0, cancelId: 0 }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
   });
   window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => permission === 'fileSystem'
@@ -863,7 +866,7 @@ function makeWindow() {
     : ['media', 'fullscreen', 'clipboard-sanitized-write'].includes(permission) && contents === window?.webContents && isLocalPage(requestingOrigin));
   // Chromium refuses a whole user folder. Without an answer the page waits for good.
   window.webContents.session.on('file-system-access-restricted', (_event, _details, callback) => {
-    const words = startupCopy.shellCopy(language);
+    const words = currentWords();
     void dialog.showMessageBox(window, { type: 'info', title: words.folderTitle, message: words.folderTitle, detail: words.folderBody })
       .then(() => callback('tryAgain')).catch(() => callback('deny'));
   });
@@ -894,6 +897,7 @@ function makeWindow() {
     for (const child of loginPlaceholders) if (!child.isDestroyed()) child.close();
   });
   window.on('query-session-end', () => { explicitQuit = true; });
+  window.on('blur', currentWords);
   window.on('closed', () => { workspaceDirectoryGrants.clear(); fileWindows.close(); window = null; });
   return window;
 }
@@ -910,6 +914,14 @@ function detectStartupLanguage() {
   try { system = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : []; } catch {}
   try { if (!system.length && typeof app.getLocale === 'function') system = [app.getLocale()]; } catch {}
   return startupCopy.detectLanguage({ saved, system });
+}
+
+// The learner can change the interface language while DeepSteam runs. Menus,
+// questions and the tray then follow the page without a restart.
+function currentWords() {
+  const now = detectStartupLanguage();
+  if (now !== language) { language = now; refreshTrayMenu(); }
+  return startupCopy.shellCopy(language);
 }
 
 // An unexpected main-process exception must never surface as Electron's raw
