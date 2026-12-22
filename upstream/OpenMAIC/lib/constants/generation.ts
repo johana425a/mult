@@ -3,8 +3,12 @@
  * Shared between client and server code
  */
 
-// PDF content truncation limit (characters)
-export const MAX_PDF_CONTENT_CHARS = 50000;
+// DeepSteam r9: upper bound on bundled source text held in one lesson prompt
+// (characters). This bounds memory only; it is never used to clip a source.
+// The selected model's real context window decides whether a source fits, and
+// a larger source is refused with a request for a smaller complete scope.
+// Matches MAX_PDF_CONTENT_CHARS in @openmaic/generation.
+export const MAX_PDF_CONTENT_CHARS = 4 * 1024 * 1024;
 
 // Maximum number of images to send as vision content parts
 export const MAX_VISION_IMAGES = 20;

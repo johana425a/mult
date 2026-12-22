@@ -112,6 +112,7 @@ import {
 } from '@/lib/server/audio-provider-fetch';
 import { appAttributionHeaders } from '@/lib/config/app-attribution';
 import { generateWindowsSystemTts } from '@/lib/server/windows-system-tts';
+import { throwIfGenerationAborted } from '@/lib/server/generation-cancellation';
 
 const log = createLogger('TTSProviders');
 
@@ -282,11 +283,19 @@ export function throwIfTtsRateLimited(
  * cancel signal (`config.signal`) with the per-request timeout, so a session
  * cancel aborts the in-flight fetch within seconds and a hung provider fails
  * with {@link TTSRequestTimeoutError} instead of hanging forever.
+ *
+ * DeepSteam modification: a caller that already cancelled never starts
+ * synthesis. Audio that arrives after the caller cancelled is dropped (after
+ * `config.onCompleted` observed the completed provider work) and settles as
+ * that cancellation; audio that arrives after the deadline expired settles as
+ * {@link TTSRequestTimeoutError}. A late provider failure after a caller cancel
+ * is reported as the cancellation, never as a generic provider failure.
  */
 export async function generateTTS(
   config: TTSModelConfig,
   text: string,
 ): Promise<TTSGenerationResult> {
+  throwIfGenerationAborted(config.signal);
   const provider = TTS_PROVIDERS[config.providerId as keyof typeof TTS_PROVIDERS];
 
   // Validate API key if required (only for built-in providers with known config)
@@ -295,63 +304,84 @@ export async function generateTTS(
   }
 
   const signal = ttsRequestSignal(config.signal);
+  let result: TTSGenerationResult;
   try {
-    switch (config.providerId) {
-      case 'openai-tts':
-        return await generateOpenAITTS(config, text, signal);
-
-      case 'azure-tts':
-        return await generateAzureTTS(config, text, signal);
-
-      case 'glm-tts':
-        return await generateGLMTTS(config, text, signal);
-
-      case 'qwen-tts':
-        return await generateQwenTTS(config, text, signal);
-
-      case 'voxcpm-tts':
-        return await generateVoxCPMTTS(config, text, signal);
-
-      case 'minimax-tts':
-        return await generateMiniMaxTTS(config, text, signal);
-      case 'doubao-tts':
-        return await generateDoubaoTTS(config, text, signal);
-      case 'elevenlabs-tts':
-        return await generateElevenLabsTTS(config, text, signal);
-
-      case 'lemonade-tts':
-        return await generateLemonadeTTS(config, text, signal);
-
-      case 'windows-system-tts':
-        return await generateWindowsSystemTts({
-          text,
-          voice: config.voice,
-          speed: config.speed,
-          signal,
-        });
-
-      case 'browser-native-tts':
-        throw new Error(
-          'Browser Native TTS must be handled client-side using Web Speech API. This provider cannot be used on the server.',
-        );
-
-      default:
-        if (isCustomTTSProvider(config.providerId)) {
-          return await generateOpenAITTS(config, text, signal);
-        }
-        throw new Error(`Unsupported TTS provider: ${config.providerId}`);
-    }
+    result = await synthesizeWithProvider(config, text, signal);
   } catch (error) {
-    // A caller cancel must propagate as-is so the enclosing run treats it as an
-    // interruption, not a provider failure.
-    if (config.signal?.aborted) throw error;
-    if (isTimeoutSignal(signal)) {
-      throw new TTSRequestTimeoutError(
-        config.providerId,
-        `TTS request timed out after ${ttsRequestTimeoutMs()}ms (provider ${config.providerId}) — the provider did not respond. Retry the tool call.`,
-      );
-    }
+    // A caller cancel must propagate as a cancellation so the enclosing run
+    // treats it as an interruption, not a provider failure.
+    throwIfGenerationAborted(config.signal);
+    if (isTimeoutSignal(signal)) throw ttsTimeoutError(config);
     throw error;
+  }
+  // The provider finished its work: let the caller observe that before a late
+  // cancel or an expired deadline drops the audio.
+  try {
+    config.onCompleted?.();
+  } catch (error) {
+    log.warn(`TTS completion observer failed (provider ${config.providerId}):`, error);
+  }
+  throwIfGenerationAborted(config.signal);
+  if (isTimeoutSignal(signal)) throw ttsTimeoutError(config);
+  return result;
+}
+
+function ttsTimeoutError(config: TTSModelConfig): TTSRequestTimeoutError {
+  return new TTSRequestTimeoutError(
+    config.providerId,
+    `TTS request timed out after ${ttsRequestTimeoutMs()}ms (provider ${config.providerId}) — the provider did not respond. Retry the tool call.`,
+  );
+}
+
+async function synthesizeWithProvider(
+  config: TTSModelConfig,
+  text: string,
+  signal: AbortSignal,
+): Promise<TTSGenerationResult> {
+  switch (config.providerId) {
+    case 'openai-tts':
+      return await generateOpenAITTS(config, text, signal);
+
+    case 'azure-tts':
+      return await generateAzureTTS(config, text, signal);
+
+    case 'glm-tts':
+      return await generateGLMTTS(config, text, signal);
+
+    case 'qwen-tts':
+      return await generateQwenTTS(config, text, signal);
+
+    case 'voxcpm-tts':
+      return await generateVoxCPMTTS(config, text, signal);
+
+    case 'minimax-tts':
+      return await generateMiniMaxTTS(config, text, signal);
+    case 'doubao-tts':
+      return await generateDoubaoTTS(config, text, signal);
+    case 'elevenlabs-tts':
+      return await generateElevenLabsTTS(config, text, signal);
+
+    case 'lemonade-tts':
+      return await generateLemonadeTTS(config, text, signal);
+
+    case 'windows-system-tts':
+      return await generateWindowsSystemTts({
+        text,
+        voice: config.voice,
+        speed: config.speed,
+        signal,
+      });
+
+    case 'browser-native-tts':
+      throw new Error(
+        'Browser Native TTS must be handled client-side using Web Speech API. This provider cannot be used on the server.',
+      );
+
+    default:
+      if (isCustomTTSProvider(config.providerId)) {
+        return await generateOpenAITTS(config, text, signal);
+      }
+      throw new Error(`Unsupported TTS provider: ${config.providerId}`);
   }
 }
 

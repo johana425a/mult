@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { ASR_PROVIDERS } from '@/lib/audio/constants';
 import { getASRServerDisabledError } from '@/lib/audio/asr-enablement';
 import { normalizeASRUploadAudio } from '@/lib/audio/wav-utils';
@@ -30,10 +30,80 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
   const speechRecognitionRef = useRef<any>(null);
   // Synchronous lock to prevent rapid re-entry (React state updates are async)
   const busyRef = useRef(false);
+  // DeepSteam modification: retirement fence. End (cancelRecording) and unmount
+  // bump this epoch; every async step (microphone grant, recognition callback,
+  // transcription upload/response) captured the epoch it started in and stops
+  // publishing once it changed, so nothing from a retired run reaches a later
+  // recording or classroom.
+  const epochRef = useRef(0);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const transcriptionAbortsRef = useRef(new Set<AbortController>());
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Retire everything in flight: invalidate captured callbacks, abort pending
+   * transcription uploads, discard the recorder without transcribing, release
+   * the microphone and abort browser recognition. Idempotent; reads refs only.
+   */
+  const retire = useCallback(() => {
+    epochRef.current += 1;
+
+    for (const controller of transcriptionAbortsRef.current) controller.abort();
+    transcriptionAbortsRef.current.clear();
+
+    const recognition = speechRecognitionRef.current;
+    speechRecognitionRef.current = null;
+    if (recognition) {
+      recognition.onresult = null; // Prevent transcription callback
+      recognition.onerror = null; // Suppress browser abort error events
+      try {
+        // abort() discards pending results (stop() would still deliver them).
+        recognition.abort();
+      } catch (error) {
+        log.warn('Speech recognition abort failed:', error);
+      }
+    }
+
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      // Stop recording without transcription
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch (error) {
+          log.warn('MediaRecorder stop failed:', error);
+        }
+      }
+    }
+    audioChunksRef.current = [];
+
+    // Release the microphone even when the recorder never started.
+    micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    micStreamRef.current = null;
+
+    clearTimer();
+    busyRef.current = false;
+  }, [clearTimer]);
+
+  // Unmount retires the run, so a late transcript never lands in a later view.
+  useEffect(() => () => retire(), [retire]);
 
   // Send audio to server for transcription
   const transcribeAudio = useCallback(
     async (audioBlob: Blob) => {
+      const epoch = epochRef.current;
+      const isCurrent = () => epochRef.current === epoch;
+      const controller = new AbortController();
+      transcriptionAbortsRef.current.add(controller);
       setIsProcessing(true);
 
       try {
@@ -70,9 +140,13 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
           formData.append('audio', audioBlob, 'recording.webm');
         }
 
+        // Ended while the upload was being prepared: never submit it.
+        if (!isCurrent()) return;
+
         const response = await fetch('/api/transcription', {
           method: 'POST',
           body: formData,
+          signal: controller.signal,
         });
 
         if (!response.ok) {
@@ -81,13 +155,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
         }
 
         const result = await response.json();
+        // A response that still arrives after End/unmount is dropped.
+        if (!isCurrent() || controller.signal.aborted) return;
         onTranscription?.(result.text);
       } catch (error) {
+        // Cancellation is the user's own End, not a recognition failure.
+        if (!isCurrent() || controller.signal.aborted) return;
         log.error('Transcription error:', error);
         onError?.(error instanceof Error ? error.message : '语音识别失败，请重试');
       } finally {
-        setIsProcessing(false);
-        setRecordingTime(0);
+        transcriptionAbortsRef.current.delete(controller);
+        if (isCurrent()) {
+          setIsProcessing(false);
+          setRecordingTime(0);
+        }
       }
     },
     [onTranscription, onError],
@@ -98,16 +179,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
     // Synchronous lock — React state is async so isRecording may be stale
     if (busyRef.current) return;
     busyRef.current = true;
+    const epoch = epochRef.current;
+    const isCurrent = () => epochRef.current === epoch;
     try {
       // Get current ASR configuration
       if (typeof window !== 'undefined') {
         const { useSettingsStore } = await import('@/lib/store/settings');
+        if (!isCurrent()) return;
         const { asrProviderId, asrLanguage, asrProvidersConfig } = useSettingsStore.getState();
 
         // Browser-native ASR never reaches the server route, so enforce the
         // operator force-off locally before invoking the Web Speech API.
         const serverDisabledError = getASRServerDisabledError(asrProvidersConfig[asrProviderId]);
         if (serverDisabledError) {
+          busyRef.current = false;
           onError?.(serverDisabledError);
           return;
         }
@@ -116,6 +201,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
         if (asrProviderId === 'browser-native') {
           // Check if Speech Recognition is supported
           if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+            busyRef.current = false;
             onError?.('您的浏览器不支持语音识别功能');
             return;
           }
@@ -130,6 +216,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
           recognition.interimResults = false;
 
           recognition.onstart = () => {
+            if (!isCurrent()) return;
             setIsRecording(true);
             setRecordingTime(0);
 
@@ -149,6 +236,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
               length: number;
             };
           }) => {
+            // A callback captured before End must not publish afterwards.
+            if (!isCurrent()) return;
             let transcript = '';
             for (let i = event.resultIndex; i < event.results.length; i++) {
               const result = event.results[i];
@@ -162,6 +251,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
           };
 
           recognition.onerror = (event: { error: string }) => {
+            if (!isCurrent()) return;
             log.error('Speech recognition error:', event.error);
             let errorMessage = '语音识别失败';
 
@@ -203,6 +293,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
           };
 
           recognition.onend = () => {
+            if (!isCurrent()) return;
             busyRef.current = false;
             setIsRecording(false);
             setRecordingTime(0);
@@ -221,6 +312,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
       // Use MediaRecorder for server-side ASR
       // Request microphone permission
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isCurrent()) {
+        // The grant arrived after End/unmount: release the microphone at once.
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      micStreamRef.current = stream;
 
       // Create MediaRecorder
       const mediaRecorder = new MediaRecorder(stream, {
@@ -228,26 +325,35 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
       });
 
       mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
+      // This recording's own chunks: a quick restart before the browser fires
+      // onstop must not mix or drop them.
+      const chunks: Blob[] = [];
+      audioChunksRef.current = chunks;
 
       mediaRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
+          chunks.push(event.data);
         }
       };
 
       mediaRecorder.onstop = async () => {
         // Stop all audio tracks
         stream.getTracks().forEach((track) => track.stop());
+        if (micStreamRef.current === stream) micStreamRef.current = null;
+        if (mediaRecorderRef.current === mediaRecorder) {
+          mediaRecorderRef.current = null;
+          busyRef.current = false;
+        }
+        if (!isCurrent()) return;
 
         // Merge audio chunks
-        const audioBlob = new Blob(audioChunksRef.current, {
+        const audioBlob = new Blob(chunks, {
           type: 'audio/webm',
         });
+        if (audioChunksRef.current === chunks) audioChunksRef.current = [];
 
         // Send to server for transcription
         await transcribeAudio(audioBlob);
-        busyRef.current = false;
       };
 
       // Start recording
@@ -260,82 +366,49 @@ export function useAudioRecorder(options: UseAudioRecorderOptions = {}) {
         setRecordingTime((prev) => prev + 1);
       }, 1000);
     } catch (error) {
+      // A failure that lands after End belongs to a retired run.
+      if (!isCurrent()) return;
+      // Never leave the microphone open when the recorder could not start.
+      micStreamRef.current?.getTracks().forEach((track) => track.stop());
+      micStreamRef.current = null;
+      mediaRecorderRef.current = null;
       busyRef.current = false;
       log.error('Failed to start recording:', error);
       onError?.('无法访问麦克风，请检查权限设置');
     }
   }, [onTranscription, onError, transcribeAudio, continuous]);
 
-  // Stop recording
+  // Stop recording (keeps the run: its transcript is still delivered)
   const stopRecording = useCallback(() => {
-    // Stop Speech Recognition if active
+    // Stop Speech Recognition if active; stop() still delivers final results.
     if (speechRecognitionRef.current) {
       speechRecognitionRef.current.stop();
       speechRecognitionRef.current = null;
       busyRef.current = false;
       setIsRecording(false);
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      clearTimer();
       return;
     }
 
-    // Stop MediaRecorder if active
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
+    // Stop MediaRecorder if active. Read the recorder's own state rather than
+    // React state, which a callback may have captured stale.
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+      mediaRecorderRef.current = null;
       busyRef.current = false;
       setIsRecording(false);
-
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      clearTimer();
     }
-  }, [isRecording]);
+  }, [clearTimer]);
 
-  // Cancel recording
+  // Cancel recording (End): retire the run without transcribing it.
   const cancelRecording = useCallback(() => {
-    // Cancel Speech Recognition if active
-    if (speechRecognitionRef.current) {
-      speechRecognitionRef.current.onresult = null; // Prevent transcription callback
-      speechRecognitionRef.current.onerror = null; // Suppress browser abort error events
-      speechRecognitionRef.current.stop();
-      speechRecognitionRef.current = null;
-      busyRef.current = false;
-      setIsRecording(false);
-      setRecordingTime(0);
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      return;
-    }
-
-    // Cancel MediaRecorder if active
-    if (mediaRecorderRef.current && isRecording) {
-      // Stop recording without transcription
-      mediaRecorderRef.current.ondataavailable = null;
-      mediaRecorderRef.current.onstop = null;
-      mediaRecorderRef.current.stop();
-
-      // Stop all audio tracks
-      if (mediaRecorderRef.current.stream) {
-        mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
-      }
-
-      busyRef.current = false;
-      setIsRecording(false);
-      setRecordingTime(0);
-
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-
-      audioChunksRef.current = [];
-    }
-  }, [isRecording]);
+    retire();
+    setIsRecording(false);
+    setIsProcessing(false);
+    setRecordingTime(0);
+  }, [retire]);
 
   return {
     isRecording,

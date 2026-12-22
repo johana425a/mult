@@ -27,7 +27,7 @@ export function assertClassroomOutputComplete(finishReason?: string): void {
   if (finishReason === 'length') throw new ClassroomOutputLimitError();
 }
 
-export type ClassroomInputModel = Pick<ResolvedModel, 'resolvedModel' | 'modelInfo'> & { thinkingConfig?: ThinkingConfig };
+export type ClassroomInputModel = Pick<ResolvedModel, 'resolvedModel' | 'modelInfo' | 'thinkingIsDefault'> & { thinkingConfig?: ThinkingConfig };
 type Images = NonNullable<Parameters<AICallFn>[2]>;
 
 /** Only server-resolved probe evidence may enable image calls. A caller's
@@ -76,6 +76,14 @@ export function classroomOutputTokens(value: ClassroomInputModel, system: string
     const allowed = Number.isSafeInteger(ceiling) && (ceiling ?? 0) > 0 ? Math.min(ceiling!, remaining) : undefined;
     const reasoningBudget = value.thinkingConfig?.mode === 'disabled' ? 0 : value.thinkingConfig?.budgetTokens;
     if (allowed && reasoningBudget && reasoningBudget > 0 && reasoningBudget >= allowed) {
+      // A product default (never a learner or route choice) is fitted to this
+      // request's remaining output, the same way the resolver fits it to the
+      // model's output ceiling. The caller passes this same config object on.
+      const minimum = value.modelInfo?.capabilities?.thinking?.budgetRange?.min ?? 0;
+      if (value.thinkingIsDefault && value.thinkingConfig && allowed - 1 >= Math.max(1, minimum)) {
+        value.thinkingConfig.budgetTokens = allowed - 1;
+        return allowed;
+      }
       throw new ClassroomImageInputError('SOURCE_CONTEXT_LIMIT',
         'The complete source leaves insufficient output space for this selected reasoning budget and an answer. Select fewer complete pages or explicitly change that budget; no source or reasoning choice was silently reduced.');
     }

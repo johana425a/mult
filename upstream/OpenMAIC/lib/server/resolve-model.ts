@@ -26,10 +26,13 @@ import {
 } from '@/lib/server/model-routes';
 import { DEEPSTEAM_SHARED_PROVIDER, parseDeepSteamSelection, isRetiredBundledSelection, type DeepSteamModelSelection, type DeepSteamModelSnapshot, type DeepSteamResolvedModel } from '@/lib/config/deepsteam-connection';
 import { getDeepSteamExecution, privateDeepSteamModelFetch, type DeepSteamExecution } from '@/lib/server/deepsteam-connection';
-import { getDefaultThinkingConfig } from '@/lib/ai/thinking-config';
+import { getDefaultThinkingConfig, highestEffortWithinOutput } from '@/lib/ai/thinking-config';
 
 export interface ResolvedModel extends ModelWithInfo {
   resolvedModel?: DeepSteamResolvedModel;
+  /** True when thinkingConfig is the product default, not a learner or route
+   * choice. Only a default may be fitted to a request's remaining output. */
+  thinkingIsDefault?: boolean;
   modelSnapshot?: DeepSteamModelSnapshot;
   /** Original model string (e.g. "openai/gpt-4o-mini") */
   modelString: string;
@@ -241,6 +244,16 @@ export async function resolveModel(params: {
     if (budget < minimum) throw new Error('SOURCE_CONTEXT_LIMIT: the configured model output ceiling cannot support its minimum reasoning budget. Correct the model output limit or explicitly choose a supported reasoning setting.');
     defaultThinking = { ...defaultThinking, budgetTokens: budget };
   }
+  if (defaultThinking?.effort && defaultThinking.mode !== 'disabled' && modelInfo?.outputWindow) {
+    // Manual-budget effort levels (e.g. Anthropic "max" = 64k thinking tokens)
+    // must also fit the actual output allowance; only the default is lowered.
+    const capability = modelInfo.capabilities?.thinking;
+    if (capability?.anthropicThinking?.type === 'enabled') {
+      const effort = highestEffortWithinOutput(capability, modelInfo.outputWindow);
+      if (!effort) throw new Error('SOURCE_CONTEXT_LIMIT: the configured model output ceiling cannot support its minimum reasoning budget. Correct the model output limit or explicitly choose a supported reasoning setting.');
+      defaultThinking = { ...defaultThinking, effort };
+    }
+  }
   const thinkingConfig = requestedThinking ?? defaultThinking;
 
   return {
@@ -252,6 +265,7 @@ export async function resolveModel(params: {
     apiKey,
     baseUrl,
     thinkingConfig,
+    thinkingIsDefault: requestedThinking === undefined && defaultThinking !== undefined,
   };
 }
 

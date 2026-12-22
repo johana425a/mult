@@ -665,6 +665,24 @@ const eslintConfig = defineConfig([
       'no-restricted-syntax': ['error', ...AI_SDK_DYNAMIC_IMPORT_BAN],
     },
   },
+  // DeepSteam modification: CommonJS modules. A `.cjs` file is CommonJS by
+  // definition (the lib/server/*.cjs generation helpers are `'use strict'` +
+  // `exports.x = …`, imported from TypeScript through bundler interop), so
+  // `require()` is its only static loader and `import` would be a syntax error.
+  // The repo-wide no-require-imports rule targets ESM/TS sources; here it is
+  // narrowed to an allowlist instead of switched off, because the single-LLM
+  // guard above relies on it to reject `require('ai')`. Allowed: Node built-ins
+  // (`node:` prefix), relative modules, and the declared `sharp` dependency.
+  // Widen the list together with package.json, never with a catch-all.
+  {
+    files: ['**/*.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': [
+        'error',
+        { allow: ['^node:', '^\\.\\.?/', '^sharp$'] },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

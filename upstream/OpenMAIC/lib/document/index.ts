@@ -32,6 +32,7 @@ export {
   MAX_DOCUMENT_BUNDLE_TOTAL_SIZE_BYTES,
   allocateDocumentTextBudgets,
   buildDocumentBundle,
+  DocumentBundleScopeError,
   sortDocumentImagesForVision,
 } from './bundle';
 export type {

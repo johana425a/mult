@@ -1,5 +1,5 @@
 import { APICallError, RetryError } from 'ai';
-import { apiError } from '@/lib/server/api-response';
+import { apiError, type ApiErrorCode } from '@/lib/server/api-response';
 
 const HTTP_ERROR_MIN = 400;
 const HTTP_ERROR_MAX = 599;
@@ -61,11 +61,46 @@ function messageForStatus(status: number): string {
   return 'Upstream provider rejected the request.';
 }
 
+/*
+ * DeepSteam r9: classroom input and capacity refusals (unverified image input,
+ * unknown context window, a complete source that the selected model cannot
+ * hold, an output-limit stop) are actionable, not transient. They keep their
+ * own code and explanation instead of becoming "please try again".
+ */
+const CLASSROOM_FAILURES: ReadonlyArray<{ code: ApiErrorCode; status: number }> = [
+  { code: 'model_image_unverified', status: 409 },
+  { code: 'model_context_unavailable', status: 409 },
+  { code: 'SOURCE_CONTEXT_LIMIT', status: 413 },
+  { code: 'OUTPUT_LIMIT', status: 422 },
+];
+
+function classroomFailure(
+  error: unknown,
+  seen = new Set<unknown>(),
+): { code: ApiErrorCode; status: number; message: string } | undefined {
+  if (!error || seen.has(error) || !isRecord(error)) return undefined;
+  seen.add(error);
+  const message = typeof error.message === 'string' ? error.message : '';
+  for (const failure of CLASSROOM_FAILURES) {
+    const prefix = `${failure.code}:`;
+    if (error.code === failure.code || message.startsWith(prefix)) {
+      const explanation = (
+        message.startsWith(prefix) ? message.slice(prefix.length) : message
+      ).trim();
+      return { ...failure, message: explanation || failure.code };
+    }
+  }
+  return classroomFailure(error.cause, seen);
+}
+
 /**
  * Preserve a provider's HTTP semantics for client retry classification without
  * exposing provider response bodies, URLs, or credential-adjacent details.
  */
 export function llmApiError(error: unknown) {
+  const classroom = classroomFailure(error);
+  if (classroom) return apiError(classroom.code, classroom.status, classroom.message);
+
   const status = statusFromError(error);
   if (status === undefined) {
     return apiError('INTERNAL_ERROR', 500, 'Scene generation failed. Please try again.');

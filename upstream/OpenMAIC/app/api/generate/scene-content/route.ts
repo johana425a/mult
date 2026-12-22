@@ -120,6 +120,7 @@ export async function POST(req: NextRequest) {
       modelInfo,
       modelString,
       thinkingConfig,
+      thinkingIsDefault,
       resolvedModel,
     } = await resolveModelFromRequest(req, body, stage);
     throwIfGenerationAborted(req.signal);
@@ -127,7 +128,7 @@ export async function POST(req: NextRequest) {
     resolvedModelString = modelString;
 
     // Detect vision capability
-    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig };
+    const imageInputModel = { modelInfo, resolvedModel, thinkingConfig, thinkingIsDefault };
     const hasVision = hasVerifiedClassroomImageInput(imageInputModel);
     const requiredImages = [...new Map([...(pdfImages ?? []), ...(sourceMaterial?.images ?? [])]
       .map(image => [image.id, image] as const)).values()];
