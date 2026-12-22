@@ -48,7 +48,7 @@ import type {
   SessionOrganizationPatch,
   SessionSummary,
 } from "@/lib/session-api";
-import { sessionWorkspaceId } from "@/lib/session-api";
+import { SESSION_TITLE_MAX, sessionWorkspaceId } from "@/lib/session-api";
 import { organizeSessionTree } from "@/lib/session-organization";
 import {
   displaySessionTitle,
@@ -360,7 +360,13 @@ export default function OrganizedSessionList({
   const commitEdit = async () => {
     if (!editingId) return;
     const next = draftTitle.trim();
-    if (next) await onRename(editingId, next);
+    try {
+      if (next) await onRename(editingId, next);
+    } catch (error) {
+      // The field stays open with what was typed.
+      notify(calmActionError(error, "save"), { tone: "error" });
+      return;
+    }
     setEditingId(null);
     setDraftTitle("");
   };
@@ -459,6 +465,7 @@ export default function OrganizedSessionList({
           {editing ? (
             <input
               value={draftTitle}
+              maxLength={SESSION_TITLE_MAX}
               autoFocus
               data-no-drag
               onChange={(event) => setDraftTitle(event.target.value)}

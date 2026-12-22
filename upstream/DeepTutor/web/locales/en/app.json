@@ -5813,5 +5813,9 @@
   "Remembered about {{n}}%": "Remembered about {{n}}%",
   "Forgotten {{n}} times": "Forgotten {{n}} times",
   "Latest result from {{source}}: {{result}}": "Latest result from {{source}}: {{result}}",
-  "Study Partner": "Study Partner"
+  "Study Partner": "Study Partner",
+  "Instructions for the model": "Instructions for the model",
+  "This page does not exist.": "This page does not exist.",
+  "It may have been moved or deleted. Your chats and learning records are not affected.": "It may have been moved or deleted. Your chats and learning records are not affected.",
+  "Back to home": "Back to home"
 }

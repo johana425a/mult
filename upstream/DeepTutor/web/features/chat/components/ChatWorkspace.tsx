@@ -110,6 +110,7 @@ import { useSetupSync } from "@/hooks/useSetupSync";
 import { listCourses, type StudyCourse } from "@/lib/courses-api";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
+  SESSION_TITLE_MAX,
   fetchSessionAskHint,
   updateSessionOrganization,
 } from "@/lib/session-api";
@@ -2504,7 +2505,7 @@ export default function ChatWorkspace() {
                     disabled={sessionTitleSaving}
                     aria-label={t("Session title")}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 font-serif text-[17px] font-semibold tracking-[-0.01em] text-[var(--foreground)] shadow-sm outline-none transition focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/20 disabled:opacity-60"
-                    maxLength={100}
+                    maxLength={SESSION_TITLE_MAX}
                   />
                 ) : (
                   <Tooltip
@@ -2512,6 +2513,9 @@ export default function ChatWorkspace() {
                       ? t("Click to rename session")
                       : t("Start a conversation to rename")}
                     side="bottom"
+                    // The wrapper has to be able to shrink, or a long title is
+                    // never cut and runs under the buttons on the right.
+                    className="min-w-0 max-w-full"
                   >
                     <button
                       type="button"

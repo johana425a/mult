@@ -510,7 +510,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   ? options.detail || options.version
                   : options.available
                   ? options.version
-                  : options.detail ||
+                  : (options.detail !== "not installed" && options.detail) ||
                     tr({
                       zh: "未在 PATH 上找到该 CLI。",
                       en: "CLI not found on PATH.",
