@@ -47,6 +47,7 @@ from deeptutor.learning.storage import LearningStore
 
 if TYPE_CHECKING:
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+    from deeptutor.learning.written_answer import Ruling
 
 
 # Answering the same question again within this window repeats a key the learner
@@ -642,10 +643,17 @@ class LearningService:
         visual_context: dict[str, Any] | None = None,
         question_key: str = "",
         hints_used: int = 0,
+        ruled: str = "",
     ) -> bool:
-        """Mutate one aggregate with a grade without performing I/O."""
-        is_correct = bool(expected_answer) and grade_answer(
-            user_answer, expected_answer, question_type
+        """Mutate one aggregate with a grade without performing I/O.
+
+        ``ruled`` is the result of an answer that was already judged.
+        """
+        is_correct = (
+            ruled == "correct"
+            if ruled
+            else bool(expected_answer)
+            and grade_answer(user_answer, expected_answer, question_type)
         )
         # The key is shown the moment a question is graded, so answering the
         # same question again in one sitting proves memory of the card, not the
@@ -694,6 +702,8 @@ class LearningService:
                 turn_id=turn_id,
                 assessment_type="review" if already_scheduled else "quiz",
             )
+            if ruled == "partial":
+                evidence.result, evidence.quality = "partial", 0.4
             evidence.hints_used = hints_used
             if visual_context:
                 evidence.visual_context = visual_context
@@ -1019,6 +1029,7 @@ class LearningService:
         answer_for_grading: str | None = None,
         expected_answer: str | None = None,
         resolved_choice_options: dict[str, str] | None = None,
+        ruling: Ruling | None = None,
         scheduler: SpacedRepetitionScheduler | None = None,
         session_id: str = "",
         turn_id: str = "",
@@ -1028,6 +1039,10 @@ class LearningService:
         Returns ``(progress, interaction, replayed)``.  A retry carrying the
         same ``question_id`` returns the stored result and never appends a
         second attempt.
+
+        ``ruling`` is the judgement of a written answer
+        (:mod:`deeptutor.learning.written_answer`); without one the answer is
+        compared with the key.
         """
 
         def grade(tx):
@@ -1125,9 +1140,11 @@ class LearningService:
                     pending.visual_context["teaching_after_question"] = True
                 if visual_result == "correct":
                     graded_answer = authoritative_answer
+            outcome = visual_result or (ruling.result if ruling else "")
+            note = visual_diagnosis or (ruling.note if ruling else "")
             is_correct = (
                 None
-                if visual_result == "ungraded"
+                if outcome == "ungraded"
                 else self._apply_grade(
                     tx.progress,
                     question_id=pending.question_id,
@@ -1142,6 +1159,7 @@ class LearningService:
                     visual_context=pending.visual_context,
                     question_key=_question_key(pending),
                     hints_used=pending.hints_used,
+                    ruled=ruling.result if ruling else "",
                 )
             )
             if (
@@ -1158,18 +1176,18 @@ class LearningService:
                 "is_correct": is_correct,
                 "knowledge_point_id": pending.knowledge_point_id,
             }
+            if outcome:
+                interaction.result.update({"result": outcome, "diagnosis": note})
             if pending.visual_context:
                 interaction.result.update(
                     {
-                        "result": visual_result,
-                        "diagnosis": visual_diagnosis,
                         "visual_context": pending.visual_context,
                         "independent": not bool(pending.visual_context.get("hints_used")),
                     }
                 )
             tx.put_interaction(interaction)
             tx.emit(
-                "practice.ungraded" if visual_result == "ungraded" else "attempt.recorded",
+                "practice.ungraded" if outcome == "ungraded" else "attempt.recorded",
                 {
                     "interaction_id": interaction.interaction_id,
                     "knowledge_point_id": pending.knowledge_point_id,
@@ -1178,7 +1196,7 @@ class LearningService:
                 session_id=interaction.session_id,
                 turn_id=interaction.turn_id,
             )
-            if visual_result != "ungraded" and tx.progress.learning_evidence:
+            if outcome != "ungraded" and tx.progress.learning_evidence:
                 latest = tx.progress.learning_evidence[-1]
                 if latest.knowledge_point_id == pending.knowledge_point_id:
                     tx.emit(
@@ -1824,11 +1842,13 @@ class LearningService:
         session_id: str = "",
         turn_id: str = "",
         credit: bool = True,
+        ruling: Ruling | None = None,
     ) -> tuple[LearningProgress, dict]:
         """Void or re-key one question and rebuild that objective's evidence.
 
         ``credit=False`` takes a mistake back without counting the re-keyed
         answer towards the gate, for a key nobody but the caller vouches for.
+        ``ruling`` is the judgement of a written answer against the new key.
         """
 
         action_name = str(action or "").strip().lower()
@@ -1962,10 +1982,13 @@ class LearningService:
                     for attempt in attempts:
                         if attempt.voided:
                             continue
-                        is_correct = bool(new_expected) and grade_answer(
-                            str(attempt.user_answer or ""),
-                            new_expected,
-                            question_type,
+                        is_correct = (
+                            ruling.result == "correct"
+                            if ruling
+                            else bool(new_expected)
+                            and grade_answer(
+                                str(attempt.user_answer or ""), new_expected, question_type
+                            )
                         )
                         if is_correct and not attempt.is_correct and not credit:
                             attempt.independent = False
@@ -1999,6 +2022,7 @@ class LearningService:
                         "is_correct": repaired_correct,
                         "corrected": True,
                         "reason": note,
+                        **({"result": ruling.result, "diagnosis": ruling.note} if ruling else {}),
                     }
                     tx.put_interaction(interaction)
                 _update_quiz_evidence_for_attempts(

@@ -176,6 +176,27 @@ test('a ruling the runtime published reaches the card the same way', () => {
   assert.match(verdict.explanation, /projection/)
 })
 
+test('the reason for the verdict on a written answer reaches the card', () => {
+  const graded = toolResult({
+    mastery_grade: {
+      is_correct: false,
+      result: {
+        question_id: 'q1',
+        is_correct: false,
+        result: 'partial',
+        note: 'Right columns, but you did not name the table.',
+        learner_answer: 'only name and department',
+        correct_label: 'It lists two columns of the employees table.',
+      },
+    },
+  })
+
+  const verdict = collectMasteryGrades([{ events: [POSED] }, { events: [graded] }]).get('q1')
+
+  assert.equal(verdict?.result, 'partial')
+  assert.equal(verdict?.note, 'Right columns, but you did not name the table.')
+})
+
 test('an ungraded conversation yields no verdicts', () => {
   assert.equal(collectMasteryGrades([{ events: [POSED] }]).size, 0)
 })

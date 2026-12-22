@@ -5736,6 +5736,7 @@
   "Learn next": "接着学",
   "Mistakes from the last 48 hours": "最近 48 小时的错题",
   "Try these again": "再做一遍",
+  "Reference answer: {{answer}}": "参考答案：{{answer}}",
   "Partly right": "部分正确",
   "Wrong": "答错",
   "{{count}} answers saved today": "今天已记录 {{count}} 次作答",
