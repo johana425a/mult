@@ -681,10 +681,10 @@
       "git_blob_sha": "2d8e6593a8e5e471e8afaa8e12e7a39fe6a25d15"
     },
     {
-      "path": "docs/adr-0080-scenic-themes.md",
+      "path": "docs/adr-0090-scenic-themes.md",
       "bytes": 4884,
-      "sha256": "1cec0c4c7fd279bd72b2a16337adcca6a85ad8ed3ecd48aa0bc9cba6921e4174",
-      "git_blob_sha": "91ac35b66201b43096669797eea6671f98fa8e76"
+      "sha256": "e5eff0b8167beab9343298ce0af4ba9f3de5e31020401576f5ff324163c6f5ce",
+      "git_blob_sha": "c0ed339e556b2432df7aa9861e7245c3cc065397"
     },
     {
       "path": "docs/architecture.md",
@@ -54056,8 +54056,8 @@
     {
       "path": "upstream/DeepTutor/web/app/scenic-themes.css",
       "bytes": 9048,
-      "sha256": "af41e99207615145d6ddc98e7010c7d25d2435b0495830e96bbb5a07b6558fb1",
-      "git_blob_sha": "9df7ee9baa88351e612b3f0a0da599d942ab1a21"
+      "sha256": "7e4429a9a63af83f959a290a862e2ee2f3a8f4cdc7d0cd3d5261cfa83f45de03",
+      "git_blob_sha": "a46af706243400a779ca7cc7f7cfc934ae3ca701"
     },
     {
       "path": "upstream/DeepTutor/web/components/Geogebra.tsx",
