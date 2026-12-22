@@ -54,6 +54,7 @@ notices:
   tool_error: "{tool} failed: {error}"
   too_many_tool_calls: "Requested {requested} tool calls; capped at {limit}."
   max_iterations_reached: "No lookups are left for this sub-topic; writing up what was found."
+  research_resumed: "Continuing the earlier research: {done} of {total} sub-topics were already finished and are used again."
   partial_results: "{failed} of {total} research subtopics could not be completed; the report is based on the remaining evidence."
   rephrase_cap_reached: "ask_user limit reached ({max_rounds} rounds). Emit FINISH now with the best refined topic you can produce from prior answers."
   rephrase_only_ask_user: "Inside rephrase you may only call `ask_user`; `{tool}` is ignored."

@@ -2140,6 +2140,18 @@ function isChatQuestion(question: { capability?: string }): boolean {
   return !question.capability || question.capability === "chat";
 }
 
+/** A report with parts that could not be written; asking again completes it. */
+function isUnfinishedReport(events: readonly StreamEvent[]): boolean {
+  return events.some((event) => {
+    const report = event.type === "result" ? event.metadata?.metadata : null;
+    return Boolean(
+      report && typeof report === "object" &&
+      (report as { mode?: unknown }).mode === "agentic_research" &&
+      (report as { partial?: unknown }).partial,
+    );
+  });
+}
+
 /** Says that the learner stopped this turn. One that wrote nothing offers to ask again. */
 function StoppedLine({ language, onRegenerate }: { language?: string; onRegenerate?: () => void }) {
   const { t, i18n } = useTranslation();
@@ -2619,7 +2631,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showRegenerate =
           !isStreaming &&
           isLastAssistant &&
-          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
+          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage) || isUnfinishedReport(events)) &&
           (showActions || terminalErrorRetryable);
         // One way to ask again is enough: both buttons look the same.
         const showResend =

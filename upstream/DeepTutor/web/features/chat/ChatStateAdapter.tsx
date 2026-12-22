@@ -4320,7 +4320,8 @@ export function ChatStateAdapterProvider({
         ? { replay_snapshot: true }
         : { language: session.replyLanguageOverride ?? readStoredResponseLanguage() }),
     };
-    const question = typeof target.question.id === "number" ? target.question.id : null;
+    // A research report follows its confirmed outline, not a question.
+    const question = typeof target.replyTo === "number" ? target.replyTo : null;
     if (target.answer) {
       // The server replaces exactly this answer (never a newer sibling).
       if (target.targetAssistantId) overrides.target_assistant_id = target.targetAssistantId;
