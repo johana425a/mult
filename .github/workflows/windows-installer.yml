@@ -5,6 +5,11 @@ name: windows-installer
 # release_tag input), an installer that passed the smoke test is attached to a DRAFT
 # pre-release for that tag. Nothing here makes a release public: a maintainer reviews the
 # draft and publishes it by hand.
+#
+# Code signing (docs/code-signing.md): with the ES_* secrets set, release builds (tag r* or
+# release_tag) and runs with `sign` are signed through SSL.com eSigner. Other builds stay
+# unsigned, which keeps the monthly signing quota for releases. `test_signing` signs with a
+# throwaway certificate to test the signed installer end to end; such a run never drafts a release.
 on:
   push:
     branches: [claude/windows-installer-ci, 'claude/release-*']
@@ -19,6 +24,14 @@ on:
         description: 'Attach the tested installer to a draft pre-release with this tag (for example r11.7)'
         required: false
         default: ''
+      sign:
+        description: 'Sign with the configured certificate even without a release tag'
+        type: boolean
+        default: false
+      test_signing:
+        description: 'Sign with a throwaway test certificate (never released)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -116,6 +129,8 @@ jobs:
     if: ${{ !inputs.reuse_run }}
     runs-on: windows-latest
     timeout-minutes: 120
+    env:
+      SIGN_MODE: ${{ (inputs.test_signing && 'test') || (secrets.ES_USERNAME != '' && (startsWith(github.ref, 'refs/tags/r') || inputs.release_tag != '' || inputs.sign) && 'esigner') || 'none' }}
     steps:
       - name: Git settings
         run: |
@@ -146,6 +161,20 @@ jobs:
         run: python .github/ci/windows_build.py node --cache D:\ci\cache\node --dest D:\ci\tools\node
       - name: Portable Python in the stage
         run: python .github/ci/windows_build.py python --cache D:\ci\cache --stage D:\s
+      - name: Code signing setup
+        if: env.SIGN_MODE != 'none'
+        shell: powershell
+        env:
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          ES_CERT_THUMBPRINT: ${{ secrets.ES_CERT_THUMBPRINT }}
+        run: .\.github\ci\windows_signing_setup.ps1 -Mode $env:SIGN_MODE
+      - name: Signing mode
+        shell: bash
+        run: |
+          echo "Code signing: $SIGN_MODE"
+          echo "Code signing: \`$SIGN_MODE\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Assemble runtime and build candidate
         run: python .github/ci/windows_build.py package --cache D:\ci\vendor-cache --stage D:\s --node D:\ci\tools\node\node.exe --components D:\ci\components --out D:\ci\out
       - name: Build evidence
@@ -212,11 +241,13 @@ jobs:
           python-version: '3.13'
       - name: Compile the installer and run its folder-choice checks
         run: python -I tests/release/test_installer_upgrade_folder.py
+      - name: Signed installer layout (throwaway certificate)
+        run: python -I tests/release/test_installer_signature_layout.py
 
   draft-release:
     name: Draft pre-release (not published)
     needs: [smoke, installer-tests]
-    if: ${{ always() && needs.smoke.result == 'success' && (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') && (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/r')) }}
+    if: ${{ always() && !inputs.test_signing && needs.smoke.result == 'success' && (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') && (inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/r')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
