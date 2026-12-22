@@ -969,6 +969,38 @@ class StopAndRegenerateTests(JourneyCase):
         self.assertEqual("这个问题不能丢", self.cap.contexts[-1].user_message)
         await self.assertNextSendWorks()
 
+    async def test_condensing_the_earlier_conversation_is_said_and_its_text_is_not_shown(self):
+        from deeptutor.services.session import context_builder
+
+        class Summariser:
+            def __init__(self, **_kw):
+                self.trace = None
+
+            def set_trace_callback(self, trace):
+                self.trace = trace
+
+            async def stream_llm(self, **_kw):
+                await self.trace({"event": "llm_call", "state": "running"})
+                yield "内部摘要"
+                await self.trace({"event": "llm_call", "state": "complete", "response": "内部摘要"})
+
+        plain = self.app.runtime._create_context_builder
+
+        async def build(**kw):
+            await context_builder.ContextBuilder(self.app.store)._summarize(
+                session_id="s", language="zh", source_text="很长的旧对话", summary_budget=100, on_event=kw["on_event"])
+            return await plain().build(**kw)
+
+        self.app.runtime._create_context_builder = lambda: NS(build=build)
+        self.cap.script(say("接着讲。"))
+        with patch.object(context_builder, "_ContextSummaryAgent", Summariser):
+            turn = await self.app.send("继续")
+            await self.assertJourneyHealthy(turn["id"], status="completed", answer="接着讲。")
+        events = await self.app.store.get_turn_events(turn["id"])
+        self.assertEqual(["running", "complete"], [
+            e["metadata"]["call_state"] for e in events if e["metadata"].get("trace_kind") == "context_condensing"])
+        self.assertNotIn("内部摘要", json.dumps(events, ensure_ascii=False))
+
     async def test_regenerate_after_failure(self):
         self.cap.script(fail(_HTTPError("Unauthorized", 401)))
         turn = await self.app.send("问题")

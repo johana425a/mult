@@ -1020,7 +1020,16 @@ class TurnExecutor:
 
             async def _emit_context_event(event: StreamEvent) -> None:
                 if event.source in {"context", "context_builder"}:
-                    return
+                    # The summary itself is not for the learner. That the earlier
+                    # conversation is being condensed is: it takes a while.
+                    if event.type not in {StreamEventType.STAGE_START, StreamEventType.STAGE_END}:
+                        return
+                    running = event.type == StreamEventType.STAGE_START
+                    event = StreamEvent(
+                        type=StreamEventType.PROGRESS, source="model",
+                        metadata={"trace_kind": "context_condensing",
+                                  "call_state": "running" if running else "complete"},
+                    )
                 await self._publish_live_event(execution, event)
 
             history_result = await builder.build(
