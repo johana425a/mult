@@ -224,7 +224,7 @@ def _parse_tool_arguments(arguments: Any, tool_name: str) -> dict[str, Any]:
 
     Strict JSON first, then ``json_repair``. A model writing prose into an
     argument routinely leaves an unescaped quote in it (an option described
-    as ``path-name"1"``), which strict parsing rejects and repair recovers
+    as ``路径名"1"``), which strict parsing rejects and repair recovers
     losslessly — expected, and logged at debug.
 
     Truncated arguments are a different story and stay at warning: repair

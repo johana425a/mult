@@ -156,7 +156,7 @@ Absolute placement (labels at fixed coordinates): use `canvas.Canvas("out.pdf", 
 
 ### Non-Latin text (Chinese / Japanese / Korean, Cyrillic, …)
 
-reportlab's built-in fonts (Helvetica/Times/Courier) carry **zero CJK glyphs**, so any non-Latin text renders as empty boxes (□) baked permanently into the PDF. reportlab never auto-discovers system fonts — you MUST register a font that has the glyphs and set it on every style. **Whenever the document may contain non-Latin text, register a CJK font first** (it also covers Latin, so it is safe to use as the only font):
+reportlab's built-in fonts (Helvetica/Times/Courier) carry **zero CJK glyphs**, so any 中文/日本語/한국어 renders as empty boxes (□) baked permanently into the PDF. reportlab never auto-discovers system fonts — you MUST register a font that has the glyphs and set it on every style. **Whenever the document may contain non-Latin text, register a CJK font first** (it also covers Latin, so it is safe to use as the only font):
 
 ```python
 import os

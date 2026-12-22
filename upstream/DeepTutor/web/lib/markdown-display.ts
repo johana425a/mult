@@ -403,7 +403,7 @@ const EXISTING_RESEARCH_CITATION_LINK_REGEX = new RegExp(
   "gi",
 );
 const REFERENCE_LIST_START_REGEX =
-  /^##\s+(References)|<details\b[^>]*\bid=["']references["'][^>]*>/im;
+  /^##\s+(References|参考文献|参考资料)|<details\b[^>]*\bid=["']references["'][^>]*>/im;
 const REFERENCE_LIST_DATA_ID_REGEX =
   /data-citation-id=["'](CIT-\d+-\d+|PLAN-\d+)["']/gi;
 const RESEARCH_CITATION_ID_TEXT_REGEX = /\b(CIT-\d+-\d+|PLAN-\d+)\b/gi;

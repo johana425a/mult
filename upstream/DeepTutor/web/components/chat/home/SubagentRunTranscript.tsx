@@ -176,10 +176,10 @@ function ToolResultBlock({ text }: { text: string }) {
         >
           {open
             ? zh
-              ? "collapse"
+              ? "收起"
               : "collapse"
             : zh
-              ? `… +${hidden} lines`
+              ? `… 展开 +${hidden} 行`
               : `… +${hidden} lines`}
         </button>
       )}

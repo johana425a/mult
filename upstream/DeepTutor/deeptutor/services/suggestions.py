@@ -2,11 +2,11 @@
 
 What makes one of these worth showing is a jump, not a summary. The material
 is a set of traces — a session titled "Agentic RAG retrieval flow", a quiz
-question, a knowledge-base search. Restating a trace ("Continue the Agentic RAG
-retrieval flow") proposes nothing: the learner already knows they were there.
-Naming a field ("Explore retrieval") proposes nothing either. What earns the
-click is a specific distinction worth understanding next, such as "How does
-Agentic RAG retrieval differ from naive RAG?" Same root, one step further.
+question, a knowledge-base search. Restating a trace ("接着讲 Agentic RAG 的检索
+流程") proposes nothing: the learner already knows they were there. Naming a
+field ("探索一下检索") proposes nothing either. What earns the click is the
+specific thing about that subject worth understanding next — "Agentic RAG 和
+naive RAG 的检索差在哪". Same root, one step further.
 
 So ``label`` is that proposal, and it names an idea, a distinction, a
 mechanism or a question — never an activity. ``prompt`` is what gets *sent as
@@ -95,10 +95,10 @@ _PLACEHOLDER_LABELS = frozenset(
     {
         "new conversation",
         "new chat",
-        "New conversation",
+        "新对话",
         "untitled",
         "untitled draft",
-        "Untitled",
+        "无标题",
     }
 )
 # The line the learner reads, and the message behind it. Over-long output means
@@ -106,8 +106,8 @@ _PLACEHOLDER_LABELS = frozenset(
 # because half a sentence is worse than one fewer starting point.
 #
 # These are per language because a character is not a unit of meaning. The same
-# proposal can have different character lengths across writing systems. "How
-# Self-Correction loops in LangGraph reduce pedagogical hallucinations" is one example —
+# proposal is "LangGraph 中状态机与有向无环图的区别" (20 chars) or "How
+# Self-Correction loops in LangGraph reduce pedagogical hallucinations" (72) —
 # the same *line* on screen, three times the characters. A single bound set for
 # one of them silently discards every well-formed answer in the other.
 _MAX_LABEL_CHARS = {"zh": 40, "en": 95}
@@ -244,7 +244,7 @@ def _trace_count() -> int:
 # ── Material ─────────────────────────────────────────────────────────────
 
 # What each surface is called when it is described to the model. Deliberately
-# the learner's vocabulary, not the codebase's: "practice question" is a thing a learner
+# the learner's vocabulary, not the codebase's: "错题" is a thing a learner
 # recognises, "quiz surface" is not.
 _SURFACE_LABELS_EN: dict[str, str] = {
     "chat": "conversation",
@@ -256,13 +256,13 @@ _SURFACE_LABELS_EN: dict[str, str] = {
     "partner": "conversation",
 }
 _SURFACE_LABELS_ZH: dict[str, str] = {
-    "chat": "conversation",
-    "quiz": "practice question",
-    "notebook": "note",
-    "kb": "knowledge base",
-    "book": "book",
-    "cowriter": "Document",
-    "partner": "conversation",
+    "chat": "对话",
+    "quiz": "错题",
+    "notebook": "笔记",
+    "kb": "知识库",
+    "book": "书",
+    "cowriter": "文档",
+    "partner": "对话",
 }
 
 
@@ -308,7 +308,7 @@ def _render_l3(cap: int) -> str:
     prompt.
 
     Section names are deliberately passed through untranslated. They are
-    written by the consolidator in the deployment's own language ("uncertain" /
+    written by the consolidator in the deployment's own language ("不确定" /
     "Unsure"), and reading them is exactly the model's job; a lookup table here
     would be a second place for that vocabulary to drift.
     """
@@ -435,28 +435,28 @@ Rules:
 - Make the three differ: different subjects from the material, and different kinds of question (a distinction, a mechanism, a why, a boundary case).
 - No greetings, no emoji, no quotes around the fields' text."""
 
-_SYSTEM_ZH = """You propose the three things a learner should explore next. Each is one line they click to begin.
+_SYSTEM_ZH = """你要提出三个"接下来值得探索什么"。每一个都是一行字，学习者点一下就开始。
 
-You are given traces of what they have been working on — conversations, practice questions, searches, documents. Your job is to see the *subject* behind those traces and name something specific about it that is worth understanding.
+给你的是这个学习者最近留下的痕迹——对话、错题、检索、文档。你要做的是：看出这些痕迹背后是什么**学科内容**，然后点出关于它的、一个具体的、值得搞懂的东西。
 
-Each proposal is an object with two fields:
-- "label": the line they read. 4 to 10 words, no ending punctuation. It names a specific idea, distinction, mechanism or question — never an activity.
-- "prompt": the message sent as the learner's own words when they click. First person, complete, and pointed enough that a good answer teaches them something.
+每一个是一个对象，含两个字段：
+- "label"：学习者读到的那行字。8 到 20 个字，结尾不加标点。它点出的是一个具体的概念、区别、机制或问题，绝不是一类活动。
+- "prompt"：学习者点击后以自己的身份发出的那句话。第一人称、完整、问得足够到位，好的回答能让他真的学到东西。
 
-The move you are making, in one example:
-  Trace: [conversation, 2d ago] Agentic RAG retrieval flow
-  GOOD: "How agentic RAG differs from naive RAG"
-  BAD:  "Continue the Agentic RAG conversation"  <- restates the trace; proposes nothing to understand
-  BAD:  "Explore retrieval"                      <- names a field, not a question
+你要做的这个跃迁，看一个例子：
+  痕迹：[对话，2 天前] Agentic RAG 的检索流程
+  好："Agentic RAG 和 naive RAG 的检索差在哪"
+  差："接着讲 Agentic RAG 的检索流程"  <- 只是把痕迹复述一遍，没提出任何要搞懂的东西
+  差："探索一下检索"                    <- 说的是一个领域，不是一个问题
 
-Other good shapes: "Why the chain rule underlies backpropagation" / "Where self-attention beats a plain RNN" / "What an eigenvalue actually measures" / "When BM25 still beats embeddings"
+其他好的形态："为什么链式法则是反向传播的基础" / "自注意力比 RNN 强在哪一步" / "特征值到底在度量什么" / "什么时候 BM25 反而比向量检索准"
 
-Rules:
-- Reply with ONLY a JSON array of exactly 3 such objects. No prose, no markdown fence.
-- Every proposal must be traceable to the material below. Going one step beyond what it literally says is the point — but never introduce a subject with no root in it.
-- The material is raw activity and some of it is noise: a scratch file, a one-word search, a conversation that went nowhere. Skip those and build on the traces that carry a real subject. Three proposals from two good traces beat three that include one about "hello".
-- Make the three differ: different subjects from the material, and different kinds of question (a distinction, a mechanism, a why, a boundary case).
-- No greetings, no emoji, no quotes around the fields' text."""
+规则：
+- 只回复一个 JSON 数组，正好 3 个这样的对象。不要有任何解释文字，不要 markdown 代码块。
+- 每一个都必须能追溯到下面的素材。比素材字面上说的**多走一步**正是要点——但绝不能引入素材里毫无根据的话题。
+- 素材是原始活动记录，其中有噪音：随手建的文件、一个词的检索、没聊起来的对话。跳过它们，只在真正有内容的痕迹上做文章。宁可三个都从两条好素材里长出来，也不要有一个是关于 "hello" 的。
+- 三个之间要有区别：取素材里不同的内容，也问不同类型的问题（一个区别、一个机制、一个为什么、一个边界情况）。
+- 不要问候语、不要 emoji、字段文本里不要加引号。"""
 
 
 def _render_topics(topics: list[_Topic], zh: bool) -> str:
@@ -467,7 +467,7 @@ def _render_topics(topics: list[_Topic], zh: bool) -> str:
         if topic.days_ago is None:
             when = ""
         elif zh:
-            when = ", today" if topic.days_ago == 0 else f", {topic.days_ago} days ago"
+            when = "，今天" if topic.days_ago == 0 else f"，{topic.days_ago} 天前"
         else:
             when = ", today" if topic.days_ago == 0 else f", {topic.days_ago}d ago"
         lines.append(f"- [{kind}{when}] {topic.label}")
@@ -540,16 +540,16 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
     sections: list[str] = []
     if material.profile:
         sections.append(
-            ("# What is known about this learner\n" if zh else "# What is known about this learner\n")
+            ("# 关于这个学习者（长期记忆）\n" if zh else "# What is known about this learner\n")
             + material.profile
         )
     if material.topics:
         sections.append(
-            ("# Recent activity\n" if zh else "# Recent activity\n")
+            ("# 最近的活动痕迹\n" if zh else "# Recent activity\n")
             + _render_topics(material.topics, zh)
         )
     closing = (
-        "\nPropose the three things worth exploring next." if zh else "\nPropose the three things worth exploring next."
+        "\n请提出那三个探索方向。" if zh else "\nPropose the three things worth exploring next."
     )
     user_prompt = "\n\n".join(sections) + "\n" + closing
 

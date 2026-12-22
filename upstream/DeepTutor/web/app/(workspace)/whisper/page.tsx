@@ -31,6 +31,7 @@ function looksLikeRoomEnded(text: string): boolean {
   const t = (text || "").toLowerCase();
   return (
     t.includes("whisper room has ended") ||
+    t.includes("房间已结束") ||
     t.includes("room has ended")
   );
 }
@@ -255,8 +256,8 @@ export default function WhisperPage() {
 
   function handleEnd() {
     if (seat !== "trainee" || !roomId || sendBlocked) return;
-    // Supported room-ending commands: stop or debrief.
-    startTurn("stop");
+    // psych-academy is_end_command: 结束 | 复盘 | stop | debrief
+    startTurn("结束");
   }
 
   function switchSeat(next: WhisperSeat) {

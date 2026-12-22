@@ -7,17 +7,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
-    "memory-based": "memory",
-    "concept-based": "concept",
-    "procedural": "procedure",
-    "design-based": "design",
+    "记忆型": "memory",
+    "概念型": "concept",
+    "程序型": "procedure",
+    "设计型": "design",
 }
 
 _ERROR_TYPE_LEGACY: dict[str, str] = {
-    "knowledge structure": "structural",
-    "misconception": "deviation",
-    "application error": "application",
-    "metacognitive error": "metacognitive",
+    "知识结构性": "structural",
+    "理解偏差型": "deviation",
+    "应用错误": "application",
+    "元认知型": "metacognitive",
 }
 
 
@@ -460,7 +460,7 @@ class LearnerProfile(BaseModel):
     material's own difficulty for itself.
 
     Intake answers are free text on purpose. The useful answer to "how much time do
-    you have" is "two weeks, one hour each evening", not an enum the learner has to be
+    you have" is "两周，每天晚上一小时", not an enum the learner has to be
     translated into. Empty means never asked, which is why nothing here is
     required: a goal created before intake existed reads as a profile with
     nothing in it, and the tutor simply asks.

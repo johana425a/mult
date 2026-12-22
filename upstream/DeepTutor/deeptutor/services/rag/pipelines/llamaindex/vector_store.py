@@ -83,7 +83,7 @@ def faiss_write_index(index: Any, persist_path: str) -> None:
     Stock ``faiss.write_index`` is a SWIG passthrough that hands the path
     straight to C++ ``fopen``. On Windows that is the *narrow* ANSI API, while
     SWIG encodes the Python string as UTF-8 — so any non-ASCII path (a Chinese
-    knowledge-base name, or a ``a user home`` home directory) fails to open
+    knowledge-base name, or a ``C:\\Users\\张三`` home directory) fails to open
     and index rebuilds crash. Serializing to bytes in memory and letting Python
     write the file sidesteps this: CPython opens files via the wide ``_wfopen``
     API on Windows, so Unicode paths work. The byte payload is identical to

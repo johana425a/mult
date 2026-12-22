@@ -283,8 +283,8 @@ def _transcript(script: AudioOverviewScript, citations: list[SourceCitation], la
         {"host": "Host", "expert": "Expert"}
         if not language.startswith("zh")
         else {
-            "host": "Host",
-            "expert": "Expert",
+            "host": "主持人",
+            "expert": "专家",
         }
     )
     lines = [f"# {script.title}", ""]

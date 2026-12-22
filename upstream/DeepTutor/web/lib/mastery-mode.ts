@@ -36,7 +36,7 @@ export function normalizeMasteryMode(value: unknown): MasteryMode {
  *
  * Namespaced rather than the bare words: "Review" already exists elsewhere in
  * the product meaning *proofread*, and reusing it rendered this control as
- * an unrelated review label — the correct translation of a different word.
+ * 「审阅」 — the right translation of a different word.
  */
 export const MASTERY_MODE_LABELS: Record<MasteryMode, string> = {
   outline: "masteryMode.outline",

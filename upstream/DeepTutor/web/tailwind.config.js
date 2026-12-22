@@ -31,7 +31,12 @@ module.exports = {
       transitionDuration: { DEFAULT: 'var(--motion-fast)' },
       transitionTimingFunction: { DEFAULT: 'var(--motion-ease)' },
       fontFamily: {
-        // Use the product fonts with neutral platform fallbacks.
+        // Geist and Lora are Latin-only. Without an explicit CJK face after
+        // them, Chinese fell through to the browser's generic `serif`/`sans`,
+        // which differs per machine and per OS — a serif heading rendered its
+        // Latin in Lora and its Chinese in whatever the browser happened to
+        // pick. Naming the CJK faces makes both scripts deterministic and
+        // pairs a Latin serif with a proper 宋体 rather than a stray fallback.
         sans: [
           'var(--font-sans)',
           'system-ui',

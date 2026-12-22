@@ -43,13 +43,13 @@ import { inputClass, selectClass, selectOptionClass } from "./shared";
 
 const SERVICE_LABEL: Record<ServiceName, { en: string; zh: string }> = {
   llm: { en: "LLM", zh: "LLM" },
-  task: { en: "Task model", zh: "Task model" },
-  embedding: { en: "Embedding", zh: "Embedding" },
-  search: { en: "Search", zh: "Search" },
-  tts: { en: "Text-to-Speech", zh: "Text-to-Speech" },
-  stt: { en: "Speech-to-Text", zh: "Speech-to-Text" },
-  imagegen: { en: "Image", zh: "Image" },
-  videogen: { en: "Video", zh: "Video" },
+  task: { en: "Task model", zh: "任务模型" },
+  embedding: { en: "Embedding", zh: "嵌入模型" },
+  search: { en: "Search", zh: "搜索" },
+  tts: { en: "Text-to-Speech", zh: "语音合成" },
+  stt: { en: "Speech-to-Text", zh: "语音识别" },
+  imagegen: { en: "Image", zh: "文生图" },
+  videogen: { en: "Video", zh: "文生视频" },
 };
 
 const SERVICE_HREF: Record<ServiceName, string> = {

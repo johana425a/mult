@@ -331,7 +331,7 @@ def read_pdf(raw: bytes, pages: list[int] | None, figures: bool) -> tuple[dict, 
                 index + 1
                 for index in range(document.page_count)
                 if re.search(
-                    r"(?m)^\s*(?:Figure|Fig\.?)\s*\d+\s*[:\uff1a.]", document[index].get_text(), re.I
+                    r"(?m)^\s*(?:Figure|Fig\.?|图)\s*\d+\s*[:：.]", document[index].get_text(), re.I
                 )
             ]
             if figures and pages is None

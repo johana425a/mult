@@ -80,15 +80,15 @@ class SessionTitleService:
             zh = str(ui_language or "").lower().startswith("zh")
             if zh:
                 sys_prompt = (
-                    "You generate a concise, descriptive title for a "
-                    "conversation. Output only the title as plain text "
-                    "— no quotes, no markdown, no trailing punctuation, "
-                    'no "Title:" prefix. Keep it 4-8 words.'
+                    "你需要为一段对话生成一个简洁的标题。"
+                    "直接输出标题文本，不要引号、不要 Markdown 格式、"
+                    '不要末尾标点、不要 "标题：" 这类前缀。'
+                    "标题控制在 4-10 个汉字以内。"
                 )
                 user_prompt = (
-                    "Generate a title for this conversation:\n\n"
-                    f"[User]\n{_clip_text(first_user, 800)}\n\n"
-                    f"[Assistant]\n{_clip_text(first_assistant, 1500)}"
+                    "请基于以下对话生成标题：\n\n"
+                    f"[用户]\n{_clip_text(first_user, 800)}\n\n"
+                    f"[助手]\n{_clip_text(first_assistant, 1500)}"
                 )
             else:
                 sys_prompt = (

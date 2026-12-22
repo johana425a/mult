@@ -1098,7 +1098,7 @@ export default function ChatWorkspace() {
     return () => cancelAnimationFrame(frame);
   }, [awaitingUserCard, scrollToBottom, shouldAutoScrollRef]);
 
-  // Deliberately does not catch. `CopyActionButton` renders Copied off this
+  // Deliberately does not catch. `CopyActionButton` renders 已复制 off this
   // promise resolving, so swallowing the failure here is what made the button
   // announce a success that never happened — to screen readers included.
   const copyAssistantMessage = useCallback(
@@ -1945,6 +1945,10 @@ export default function ChatWorkspace() {
 
       const quizPrompt = content.trim().toLowerCase();
       const isPlaceholderQuizPrompt = new Set([
+        "开始",
+        "开始生成",
+        "生成",
+        "生成题目",
         "start",
         "generate",
       ]).has(quizPrompt);
