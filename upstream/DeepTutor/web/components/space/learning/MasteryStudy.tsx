@@ -1064,6 +1064,7 @@ export function MasteryStudy({
                         </p>
                         <ModeStarters
                           mode={sessionMode}
+                          hasMaterials={hasChosenMaterials(topic)}
                           disabled={sessionLoading}
                           onStart={(prompt) => void startFromPrompt(prompt)}
                         />

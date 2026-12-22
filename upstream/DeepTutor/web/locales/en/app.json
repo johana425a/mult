@@ -4172,7 +4172,6 @@
   "references": "references",
   "Skip this question and go on.": "Skip this question and go on.",
   "(see the next message)": "(see the next message)",
-  "Page Q&A model": "Page Q&A model",
   "Your answer was sent without the attachments. They stay in the box and go with your next message.": "Your answer was sent without the attachments. They stay in the box and go with your next message.",
   "That question is no longer waiting for an answer, so this was sent as a new message.": "That question is no longer waiting for an answer, so this was sent as a new message.",
   "A knowledge base name cannot contain {{chars}} — these separate paths and URLs.": "A knowledge base name cannot contain {{chars}} — these separate paths and URLs.",
