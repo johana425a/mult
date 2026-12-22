@@ -53,6 +53,12 @@ class DeepTutorBridge:
             "material_id": material_id, "course_id": course_id, "session_id": session_id,
             "submission_id": submission_id or uuid4().hex})
 
+    async def record_classroom_answers(self, answers, workspace_id=""):
+        """Graded classroom answers -> shared learning record (ADR 0021). Idempotent."""
+        params = {"dt_workspace": workspace_id} if workspace_id else None
+        return await self._request("POST", "/api/question-notebook/classroom-assessments",
+                                   json={"answers": answers}, params=params)
+
     async def configure_provider(self, provider_config, profile_id="contest-portal-provider"):
         # Preserve every existing native provider. No connection test/model call.
         base = str(provider_config.get("base_url") or "").strip()

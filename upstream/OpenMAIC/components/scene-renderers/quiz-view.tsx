@@ -25,6 +25,7 @@ import { SpeechButton } from '@/components/audio/speech-button';
 import { gradeChoiceQuestions, isShortAnswer, type QuestionResult } from '@/lib/quiz/grading';
 import { renderQuizMathText } from '@/lib/quiz/math-text';
 import { writeDraftRecovery } from '@/lib/quiz/persistence';
+import { flushQuizEvidence, reportQuizEvidence } from '@/lib/deepsteam/quiz-evidence';
 import {
   createQuizAttemptWriter,
   loadQuizAttemptState,
@@ -722,6 +723,11 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
     };
   }, [runtimeWriter]);
 
+  // Send graded quizzes that could not be recorded earlier (service stopped).
+  useEffect(() => {
+    void flushQuizEvidence();
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setRuntimeGate({ status: 'loading' });
@@ -838,6 +844,8 @@ export function QuizView({ questions, sceneId, stageId }: QuizViewProps) {
         return;
       }
       if (cancelled) return;
+      // DeepSteam (ADR 0021): the graded answers count in the learner's record.
+      void reportQuizEvidence({ classroomId: stageId, sceneId, attemptId, answers, results: ordered });
       setResults(ordered);
       setPhase('reviewing');
       } catch (error) {
