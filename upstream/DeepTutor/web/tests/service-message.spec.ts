@@ -16,8 +16,17 @@ beforeEach(async () => {
 describe("messages from the desktop's own services", () => {
   it("has both languages for every sentence with a changing part", () => {
     for (const key of SERVICE_MESSAGE_TEMPLATES) {
-      expect(en).toHaveProperty([key], key);
+      expect((en as Record<string, string>)[key], key).toBeTruthy();
       expect((zh as Record<string, string>)[key], key).toMatch(/[\u3400-\u9fff]/);
+    }
+  });
+
+  it("names no internal tool, field or code in either language", () => {
+    const internal = /[a-z]+_[a-z]+|INCOMPLETE|\bVLM\b|\btier\b|\bcursor\b/;
+    for (const [language, words] of Object.entries({ en, zh })) {
+      for (const [key, value] of Object.entries(words)) {
+        expect(value.replace(/\{\{\w+\}\}/g, ""), `${language}: ${key}`).not.toMatch(internal);
+      }
     }
   });
 

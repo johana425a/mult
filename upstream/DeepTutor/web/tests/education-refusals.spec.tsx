@@ -7,8 +7,9 @@ import { EducationStudio } from "@/components/education/EducationStudio";
 import { deepsteamServiceFetch } from "@/lib/deepsteam-api";
 import zh from "@/locales/zh/standalone.json";
 
+const page = vi.hoisted(() => ({ language: "zh" }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: page }),
 }));
 vi.mock("next/link", () => ({
   default: ({ children, ...rest }: { children: React.ReactNode; href: string }) => <a {...rest}>{children}</a>,
@@ -102,5 +103,16 @@ describe("a lesson the service does not start", () => {
     await generate();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).not.toContain("Traceback");
+  });
+
+  it("opens the classroom in the language of this page", async () => {
+    services("unused");
+    const view = render(<EducationStudio />);
+    const link = () => screen.getByRole("link", { name: "课堂中心" }).getAttribute("href");
+    await waitFor(() => expect(link()).toMatch(/\/\?lang=zh$/));
+    page.language = "en";
+    view.rerender(<EducationStudio />);
+    expect(link()).toMatch(/\/\?lang=en$/);
+    page.language = "zh";
   });
 });

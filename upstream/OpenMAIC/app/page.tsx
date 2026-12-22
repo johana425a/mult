@@ -40,6 +40,7 @@ import { GenerationToolbar } from '@/components/generation/generation-toolbar';
 import { DeepSteamConnectionNotice } from '@/components/deepsteam-connection-notice';
 import { DeepSteamWorkspaceLink } from '@/components/deepsteam-workspace-link';
 import { AgentBar } from '@/components/agent/agent-bar';
+import { useBrand } from '@/lib/brand/brand-context';
 import { useTheme } from '@/lib/hooks/use-theme';
 import { nanoid } from 'nanoid';
 import { deleteDocumentBlob, storeDocumentBlob } from '@/lib/utils/image-storage';
@@ -128,6 +129,7 @@ const initialFormState: FormState = {
 function HomePage() {
   const { t } = useI18n();
   const { theme, setTheme } = useTheme();
+  const brand = useBrand();
   const router = useRouter();
   // Do not replay the classic hero's entrance after the route handoff already
   // carried the lockup and composer into place.
@@ -828,8 +830,8 @@ function HomePage() {
         {/* ── Logo ── */}
         <div className="relative" data-pro-morph="lockup">
           <motion.img
-            src="/deepsteam-wordmark.svg"
-            alt="DeepSteam"
+            src={brand.logoSrc}
+            alt={brand.productName}
             initial={heroEnter({ opacity: 0, scale: 0.9 })}
             animate={{ opacity: 1, scale: 1 }}
             transition={{

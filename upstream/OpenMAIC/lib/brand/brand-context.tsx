@@ -11,6 +11,7 @@
  */
 
 import { createContext, useContext } from 'react';
+import { useResolvedTheme } from '@/lib/hooks/use-theme';
 import { DEFAULT_BRAND, type BrandConfig } from './brand-config';
 
 interface BrandContextValue {
@@ -36,8 +37,11 @@ export function BrandProvider({
   return <BrandContext.Provider value={{ brand, isDesktop }}>{children}</BrandContext.Provider>;
 }
 
+/** The brand, with the logo that can be read on the page as it looks now. */
 export function useBrand(): BrandConfig {
-  return useContext(BrandContext).brand;
+  const { brand } = useContext(BrandContext);
+  const dark = useResolvedTheme() === 'dark';
+  return dark ? { ...brand, logoSrc: brand.logoOnDarkSrc } : brand;
 }
 
 export function useIsDesktop(): boolean {

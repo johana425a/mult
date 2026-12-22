@@ -9,6 +9,7 @@ import { LearnerFacingError } from "@/lib/learner-failure";
 import { standaloneCopy, useStandaloneCopy } from '@/i18n/standalone'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -276,7 +277,10 @@ export function EducationStudio() {
   const [serviceOrigins, setServiceOrigins] = useState({ portal: 'deepsteam://portal', classroom: 'deepsteam://classroom' })
   useEffect(() => { setServiceOrigins({ portal: deepsteamService(3791), classroom: deepsteamService(3793) }) }, [])
   const API = `${serviceOrigins.portal}/api`
-  const OPENMAIC = serviceOrigins.classroom
+  // The classroom is an app of its own; it follows the language named here.
+  const { i18n } = useTranslation()
+  const classroomPage = (id = '') =>
+    `${serviceOrigins.classroom}/${id && `classroom/${encodeURIComponent(id)}`}?lang=${i18n.language}`
   const [tab, setTab] = useState<Tab>('classroom')
   const [materials, setMaterials] = useState<Material[]>([])
   const [selectedMaterialIds, setSelectedMaterialIds] = useState<Set<string>>(new Set())
@@ -577,7 +581,7 @@ export function EducationStudio() {
               <RefreshCw size={14} className={busy === 'refresh' ? 'animate-spin' : ''} />
               {standaloneCopy("Refresh")}
             </button>
-            <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
+            <a href={classroomPage()} target="_blank" rel="noreferrer" className={secondary}>
               {standaloneCopy("Classroom center")} <ArrowUpRight size={14} />
             </a>
           </>
@@ -762,7 +766,7 @@ export function EducationStudio() {
                     <iframe
                       key={selectedLesson.classroom_id}
                       title={standaloneCopy('{{title}} · Interactive classroom player', { title: selectedLesson.title })}
-                      src={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id)}`}
+                      src={classroomPage(selectedLesson.classroom_id)}
                       className="h-[76vh] min-h-[540px] w-full bg-[var(--background)]"
                       allow="fullscreen; autoplay; microphone"
                       allowFullScreen
@@ -770,7 +774,7 @@ export function EducationStudio() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <a
-                      href={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id)}`}
+                      href={classroomPage(selectedLesson.classroom_id)}
                       target="_blank"
                       rel="noreferrer"
                       className={secondary}
@@ -799,7 +803,7 @@ export function EducationStudio() {
                     {standaloneCopy("The full draft was retained, but source verification has not passed. Compare its explanations, conditions and images with the original. This draft is not yet a completed classroom, and narration or video has not been generated automatically.")}
                   </p>
                   <a
-                    href={`${OPENMAIC}/classroom/${encodeURIComponent(selectedLesson.classroom_id!)}`}
+                    href={classroomPage(selectedLesson.classroom_id!)}
                     target="_blank"
                     rel="noreferrer"
                     className={secondary}
@@ -1336,7 +1340,7 @@ export function EducationStudio() {
               <Link href="/settings" className={secondary}>
                 {standaloneCopy("Model settings")} <ArrowUpRight size={14} />
               </Link>
-              <a href={OPENMAIC} target="_blank" rel="noreferrer" className={secondary}>
+              <a href={classroomPage()} target="_blank" rel="noreferrer" className={secondary}>
                 {standaloneCopy("More classroom settings")} <ArrowUpRight size={14} />
               </a>
             </div>
