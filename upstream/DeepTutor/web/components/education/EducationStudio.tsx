@@ -92,7 +92,26 @@ interface Lesson {
   job_attempt_id?: string
   retryable?: boolean | number
   recovery_message?: string
+  objective_name?: string
   created_at: string
+}
+/** The Mastery objective a lesson is made for; its closing quiz counts toward it (ADR 0021). */
+interface ObjectiveLink {
+  pathId: string
+  objectiveId: string
+  objectiveName: string
+  /** Content workspace that owns the path; empty is the default workspace. */
+  workspaceId: string
+}
+const LINK_ID = /^[A-Za-z0-9_.:-]{1,200}$/
+export function objectiveLinkFromUrl(search: string): ObjectiveLink | null {
+  const params = new URLSearchParams(search)
+  const pathId = params.get('mastery_path') || ''
+  const objectiveId = params.get('objective') || ''
+  if (!LINK_ID.test(pathId) || !LINK_ID.test(objectiveId)) return null
+  const workspaceId = params.get('objective_workspace') || ''
+  if (workspaceId && !LINK_ID.test(workspaceId)) return null
+  return { pathId, objectiveId, objectiveName: (params.get('objective_name') || '').slice(0, 200), workspaceId }
 }
 interface Attempt {
   id: string
@@ -256,6 +275,9 @@ export function EducationStudio() {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [showVideo, setShowVideo] = useState(false)
+  const [objectiveLink, setObjectiveLink] = useState<ObjectiveLink | null>(() =>
+    typeof window === 'undefined' ? null : objectiveLinkFromUrl(window.location.search)
+  )
   const uploadRef = useRef<HTMLInputElement>(null)
   const selectedMaterial = materials.find(item => item.id === materialId)
   const selectedLesson = lessons.find(item => item.id === lessonId)
@@ -411,6 +433,14 @@ export function EducationStudio() {
           title: title.trim() || selectedMaterial?.title || standaloneCopy("New interactive classroom"),
           goal: goal.trim(),
           ...(unifiedClassroom ? { llm_selection: classroomSelection } : {}),
+          ...(objectiveLink
+            ? {
+                mastery_path_id: objectiveLink.pathId,
+                objective_id: objectiveLink.objectiveId,
+                objective_name: objectiveLink.objectiveName,
+                objective_workspace_id: objectiveLink.workspaceId,
+              }
+            : {}),
         })
       )
       await refresh()
@@ -794,6 +824,17 @@ export function EducationStudio() {
                       onChange={e => setGoal(e.target.value)}
                     />
                   </Field>
+                  {objectiveLink && (
+                    <p className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--muted)] px-3 py-2 text-xs">
+                      <span>
+                        {standaloneCopy("The closing quiz of this classroom counts toward:")}{' '}
+                        <strong>{objectiveLink.objectiveName || objectiveLink.objectiveId}</strong>
+                      </span>
+                      <button type="button" className="underline" onClick={() => setObjectiveLink(null)}>
+                        {standaloneCopy("Do not link")}
+                      </button>
+                    </p>
+                  )}
                   <details className="text-sm">
                     <summary className="cursor-pointer text-[var(--muted-foreground)]">
                       {standaloneCopy("Set a classroom name (optional)")}
@@ -901,6 +942,7 @@ export function EducationStudio() {
                           <p className="mt-1 truncate text-xs text-[var(--muted-foreground)]">
                             {date(item.created_at)} ·{' '}
                             {materials.find(m => m.id === item.material_id)?.title || standaloneCopy("Classroom materials")}
+                            {item.objective_name ? ` · ${standaloneCopy("Counts toward:")} ${item.objective_name}` : ''}
                           </p>
                         </div>
                         <Status value={item.status} />
