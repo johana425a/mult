@@ -52,7 +52,7 @@ _NO_EVIDENCE = frozenset({
     'surface_tools', 'invoke_surface_tool', 'read_surface_context', 'read_skill', 'job_kill',
     'document_engine_status', 'prepare_documents', 'workspace_document_prepare', 'workspace_present',
     'workspace_export', 'reader_goto', 'reader_annotate', 'reading_switch_tab', 'send_message',
-    'brainstorm', 'reason', 'cron',
+    'brainstorm', 'reason', 'cron', 'imagegen', 'videogen',
     # classroom (OpenMAIC); a child teacher reports its own lookups separately
     'call_agent', 'teacher', 'cue_user', 'close_session', 'request_parent_input', 'spotlight', 'set_roster',
     'wait_for_materials', 'use_material_media', 'edit_deck', 'duplicate_scene', 'rename_stage',
@@ -61,9 +61,9 @@ _NO_EVIDENCE = frozenset({
 _NO_EVIDENCE_PREFIXES = ('mastery_', 'wb_', 'create_', 'generate_', 'patch_')
 # What the tutor says about the result of these, it knows from making it.
 _WRITING_TOOLS = frozenset({'todo_write', 'write_memory', 'save_task_progress', 'learning_update', 'reader_annotate', 'rename_stage'})
-_MAKING_TOOLS = frozenset({'write', 'edit', 'write_file', 'edit_file', 'write_note', 'workspace_export', 'edit_deck', 'duplicate_scene'})
+_MAKING_TOOLS = frozenset({'imagegen', 'videogen', 'write', 'edit', 'write_file', 'edit_file', 'write_note', 'workspace_export', 'edit_deck', 'duplicate_scene'})
 _MAKING_PREFIXES = ('create_', 'generate_', 'patch_')
-_SHOWING_TOOLS = frozenset({'present', 'workspace_present', 'reader_goto', 'reading_switch_tab', 'reader_annotate'})
+_SHOWING_TOOLS = frozenset({'imagegen', 'videogen', 'present', 'workspace_present', 'reader_goto', 'reading_switch_tab', 'reader_annotate'})
 
 
 def evidence_of(tool_name, result='') -> frozenset:
