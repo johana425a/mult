@@ -10,6 +10,8 @@ const BUILD_MANIFEST_PATH = path.join(NEXT_OUTPUT_DIR, "build-manifest.json");
 const NEXT_BIN = path.join(WEB_ROOT, "node_modules", "next", "dist", "bin", "next");
 
 const ROUTE_TARGETS = [
+  // The start page (ADR 0020) measured 359KB when it was added.
+  { route: "/today", requestPath: "/today", budgetKb: 420 },
   { route: "/chat", requestPath: "/chat", budgetKb: 1_020 },
   { route: "/chat/[sessionId]", requestPath: "/chat/perf-budget", budgetKb: 1_020 },
   { route: "/settings", requestPath: "/settings", budgetKb: 840 },
@@ -29,7 +31,9 @@ const ROUTE_TARGETS = [
   },
 ];
 
-const ROOT_SHELL_BUDGET_KB = 390;
+// Language catalogs load per language on demand (i18n/init.ts); the shell
+// measured 114KB after that change, so the budget keeps headroom only.
+const ROOT_SHELL_BUDGET_KB = 160;
 const SERVER_TIMEOUT_MS = 20_000;
 
 function assertBuildPresent() {
@@ -122,9 +126,9 @@ async function assertRootRedirect(baseUrl) {
   if (
     ![307, 308].includes(response.status) ||
     destination?.origin !== baseUrl ||
-    destination.pathname !== "/chat"
+    destination.pathname !== "/today"
   ) {
-    throw new Error(`/ must redirect to /chat, got HTTP ${response.status} to ${location || "(none)"}`);
+    throw new Error(`/ must redirect to /today (ADR 0020), got HTTP ${response.status} to ${location || "(none)"}`);
   }
 }
 
