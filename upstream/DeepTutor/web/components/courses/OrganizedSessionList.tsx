@@ -4,7 +4,10 @@ import { calmActionError } from "@/lib/learner-copy";
 import Tooltip from "@/shared/ui/Tooltip";
 import { Dialog } from "@/shared/ui/Dialog";
 import { WorkspaceContextMenu } from "@/components/ui/WorkspaceContextMenu";
+import * as React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ACCOUNT_SCOPE, useRetained } from "@/lib/sidebar-view-state.cjs";
+import { Disclosure } from "@/shared/ui/Disclosure";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -142,7 +145,7 @@ export default function OrganizedSessionList({
   const placeholderLabel = t("New chat");
   const [workspaceMoveError, setWorkspaceMoveError] = useState("");
   const [movingWorkspace, setMovingWorkspace] = useState(false);
-  const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
+  const [groupLimits, setGroupLimits] = useRetained<Record<string, number>>(React, "groupLimits", {}, ACCOUNT_SCOPE);
   const [workspaceChanges, setWorkspaceChanges] = useState<Record<string, {
     values: Pick<ChatWorkspaceRegistration, "display_name" | "archived">;
     previous: Pick<ChatWorkspaceRegistration, "display_name" | "archived">;
@@ -813,17 +816,15 @@ export default function OrganizedSessionList({
             { id: "open-folder", label: t("Open containing folder"), disabled: !canPickWorkspaceDirectory() || workspace.status !== "ready", onSelect: () => { void openManagedFolder(workspace); } },
             { id: "delete", label: t("Delete workspace"), danger: true, onSelect: () => beginWorkspaceAction("delete", workspace) },
           ]}>{heading}</WorkspaceContextMenu> : heading}
-        {collapsed ? null : (
-          <div className={recent ? "" : "ml-1.5 border-l border-[var(--border)]/40 pl-1"}>
-            {visibleRows.map((session) => renderRow(session))}
-            {entry.rows.length > limit && (
-              <button type="button" className="px-2 py-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                onClick={() => setGroupLimits(previous => ({ ...previous, [entry.id]: limit + 5 }))}>
-                {t("Show more")}
-              </button>
-            )}
-          </div>
-        )}
+        <Disclosure open={!collapsed} className={recent ? "" : "ml-1.5 border-l border-[var(--border)]/40 pl-1"}>
+          {visibleRows.map((session) => renderRow(session))}
+          {entry.rows.length > limit && (
+            <button type="button" className="px-2 py-1 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              onClick={() => setGroupLimits(previous => ({ ...previous, [entry.id]: limit + 5 }))}>
+              {t("Show more")}
+            </button>
+          )}
+        </Disclosure>
       </div>
     );
   };

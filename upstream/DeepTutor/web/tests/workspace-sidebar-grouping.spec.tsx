@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { clear as clearSidebarViewState } from '@/lib/sidebar-view-state.cjs'
 import OrganizedSessionList from '@/components/courses/OrganizedSessionList'
 import { buildSidebarEntries } from '@/lib/sidebar-entries'
 import type { SessionSummary } from '@/lib/session-api'
@@ -15,6 +16,8 @@ const rows: SessionSummary[] = Array.from({ length: 8 }, (_, index) => ({
   created_at: 1, updated_at: 1, message_count: 2, last_message: '',
   content_workspace_id: 'physics', preferences: {},
 }))
+
+beforeEach(clearSidebarViewState)
 
 it('groups by storage origin even when legacy preferences disagree', () => {
   const entries = buildSidebarEntries({ roots: [

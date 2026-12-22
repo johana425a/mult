@@ -49,6 +49,7 @@ import {
   navVisibleUnderPolicy,
 } from "@/components/sidebar/nav-entries";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
+import { useHydratedState } from "@/hooks/useHydratedState";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { useDragSort, type DragSort } from "@/hooks/useDragSort";
 import { placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
@@ -64,6 +65,8 @@ import {
 const MODULE_NAV_HREFS = PRIMARY_NAV_HREFS.filter((href) => href !== "/chat");
 
 const MORE_EXPANDED_KEY = "deeptutor.sidebar.moreExpanded";
+const readMoreExpanded = () =>
+  browserStorage.readRaw("local", MORE_EXPANDED_KEY) === "1";
 /** One curve and one duration for every part of the "More" disclosure, so the
  *  caret, the height and the count settle on the same beat. The curve is a
  *  fast-out/long-settle ease — the same shape sheet UIs use — which reads as
@@ -98,21 +101,20 @@ export function SidebarNav({
   const { t } = useTranslation();
   const { has } = useCapabilityAccess();
 
-  const [layout, setLayout] = useState<SidebarNavLayout | null>(null);
-  const [moreExpanded, setMoreExpanded] = useState(false);
+  // The server and hydration agree on the shipped order; any later mount starts
+  // from this machine's arrangement, so navigating never shows the default.
+  const [layout, setLayout] = useHydratedState<SidebarNavLayout | null>(
+    readNavLayout,
+    null,
+  );
+  const [moreExpanded, setMoreExpanded] = useHydratedState(
+    readMoreExpanded,
+    false,
+  );
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const [railMenu, setRailMenu] = useState<FloatingMenuPosition | null>(null);
   const menuRootRef = useRef<HTMLDivElement>(null);
   const menuAnchorRef = useRef<HTMLElement | null>(null);
-
-  // Hydrate after first paint so the server and the client agree on the
-  // shipped order, then settle into this machine's arrangement.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLayout(readNavLayout());
-    setMoreExpanded(browserStorage.readRaw("local", MORE_EXPANDED_KEY) === "1");
-  }, []);
 
   const { learningPolicy } = useAuthStatus();
   const moduleHrefs = useMemo(
@@ -135,14 +137,14 @@ export function SidebarNav({
   const applyLayout = useCallback((next: SidebarNavLayout) => {
     setLayout(next);
     writeNavLayout(next);
-  }, []);
+  }, [setLayout]);
 
   const showMore = useCallback((next: boolean) => {
     setMoreExpanded(next);
     if (typeof window !== "undefined") {
       browserStorage.writeRaw("local", MORE_EXPANDED_KEY, next ? "1" : "0");
     }
-  }, []);
+  }, [setMoreExpanded]);
 
   const closeMenus = useCallback(() => {
     setMenu(null);
@@ -216,7 +218,7 @@ export function SidebarNav({
         {resolved.visible.map((href) => (
           <RailRow
             key={href}
-            href={scopedUrl(href)}
+            href={href}
             active={isNavActive(pathname, href)}
             locked={isLocked(href)}
             lockedTooltip={lockedTooltip}
@@ -559,7 +561,7 @@ export function SidebarHome({
     return (
       <div className="mt-1 flex shrink-0 justify-center">
         <RailRow
-          href={scopedUrl("/chat")}
+          href="/chat"
           active={active}
           locked={locked}
           lockedTooltip={lockedTooltip}
@@ -619,6 +621,7 @@ function RailRow({
   lockedTooltip,
   onHomeClick,
 }: {
+  /** The entry's own path; the workspace is added when the link is drawn. */
   href: string;
   active: boolean;
   locked: boolean;

@@ -1,4 +1,5 @@
 // Modified for DeepSteam on 2026-10-10: application metadata; upstream Apache-2.0 notices retained.
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { PRODUCT_MARK, PRODUCT_NAME } from "@/lib/product-brand";
 import { Geist, Lora } from "next/font/google";
@@ -63,7 +64,13 @@ export default function RootLayout({
           <SettingsReturnTracker />
           <WorkspaceNavigation />
           <MotionProvider>
-            <I18nClientBridge>{children}</I18nClientBridge>
+            <I18nClientBridge>
+              {/* Above every route group on purpose. A boundary that is already
+                  on screen holds the current page until the next one is ready;
+                  one created by the navigation shows its empty fallback, which
+                  made the whole shell blink out. */}
+              <Suspense>{children}</Suspense>
+            </I18nClientBridge>
           </MotionProvider>
           <ToastViewport />
           <DiagnosticReporter />
