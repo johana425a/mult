@@ -274,12 +274,16 @@ class WorkspaceManager:
                 raise HarnessError('workspace_protected', 'The default workspace cannot be renamed or removed.', 403)
             if row.get('management_blocked'):
                 raise HarnessError('workspace_recovery_required', 'This workspace has an unfinished management operation. Refresh and retry.', 409)
-            native = next((item for item in await self.native_catalog() if item['workspace_id'] == row['native_workspace_id']), None)
+            # Re-read the learning service before reserving: a folder moved or
+            # renamed elsewhere after the catalog read must be rejected cleanly
+            # here, not discovered after the Host reservation is already held.
+            native = next((item for item in await self.native_catalog(refresh=True) if item['workspace_id'] == row['native_workspace_id']), None)
             if row['native_workspace_id'] and not metadata_equal(native, {
                     **row, 'workspace_id': row['native_workspace_id']}):
                 raise HarnessError('workspace_revision_changed', 'The workspace directory or metadata just changed. Refresh and retry.', 409)
             host_id = row['harness_workspace_id']
             transaction_id = None
+            released = None
             if host_id:
                 prepared = await self._host_change(host_id, 'prepare', **patch,
                     **({'native_workspace_id': native['workspace_id'], 'native_before': snapshot(native)} if native else {}))
@@ -288,12 +292,24 @@ class WorkspaceManager:
                 if native:
                     try:
                         await self._native_change(native, patch, native)
+                    except HarnessError as rejected:
+                        # The learning service answered and refused the stale
+                        # save, so nothing changed there. Release the Host
+                        # reservation instead of leaving the workspace blocked;
+                        # the newer metadata from elsewhere stays as it is.
+                        if rejected.code != 'workspace_revision_changed' or not host_id:
+                            raise
+                        released = rejected
+                        await self._host_change(host_id, 'abort', transaction_id=transaction_id)
+                        raise
                     finally:
                         self.forget_native_catalog()
                 if host_id:
                     await self._host_change(host_id, 'commit', transaction_id=transaction_id)
             except HarnessError as error:
                 self.forget_native_catalog()
+                if error is released:
+                    raise
                 if not host_id or not await self._recover_failed_apply(host_id, transaction_id, error):
                     raise error
             updated = next(item for item in (await self._catalog(recover=False))['workspaces'] if item['id'] == row['id'])

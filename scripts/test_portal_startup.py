@@ -22,6 +22,11 @@ def healthy_status():
                           for port in runtime.SERVICE_PORTS.values()]}
 
 
+# start_services refuses to wait for readiness unless the Harness launcher
+# itself succeeded (an old Harness can pass public health checks alone).
+HARNESS_STARTED = {'service': 'harness_runtime.py', 'exit_code': 0}
+
+
 def owned_processes():
     return {port: {port + 10000} for port in runtime.SERVICE_PORTS.values()}
 
@@ -46,12 +51,14 @@ class StartupReadinessTests(unittest.TestCase):
     def test_early_nonzero_launcher_can_finish_ready_without_relaunch(self):
         early = healthy_status()
         early['services']['services']['openmaic']['ok'] = False
-        with patch.object(runtime, 'upstream', return_value=[{'service': 'openmaic_runtime.py', 'exit_code': 1}]) as upstream, \
+        launches = [{'service': 'harness_runtime.py', 'exit_code': 0},
+                    {'service': 'openmaic_runtime.py', 'exit_code': 1}]
+        with patch.object(runtime, 'upstream', return_value=launches) as upstream, \
              patch.object(runtime, 'start_portal', return_value=early) as portal, \
              patch.object(runtime, 'status', side_effect=[early, healthy_status()]) as probe:
             report = runtime.start_services(timeout=2)
         self.assertTrue(report['startup']['ready'])
-        self.assertEqual(report['services'][0]['exit_code'], 1)
+        self.assertEqual(report['services'][1]['exit_code'], 1)
         upstream.assert_called_once()
         portal.assert_called_once()
         self.assertEqual(probe.call_count, 2)
@@ -59,7 +66,7 @@ class StartupReadinessTests(unittest.TestCase):
     def test_late_portal_readiness_recovers_its_fixed_window_timeout(self):
         early = healthy_status()
         early['healthy'] = False
-        with patch.object(runtime, 'upstream', return_value=[]), \
+        with patch.object(runtime, 'upstream', return_value=[HARNESS_STARTED]), \
              patch.object(runtime, 'start_portal', side_effect=RuntimeError('fixed window expired')) as portal, \
              patch.object(runtime, 'status', side_effect=[early, healthy_status()]):
             report = runtime.start_services(timeout=2)
@@ -144,7 +151,7 @@ class StartupReadinessTests(unittest.TestCase):
 
     def test_keyboard_interrupt_has_cancel_code_and_no_extra_launch(self):
         output = io.StringIO()
-        with patch.object(runtime, 'upstream', return_value=[]) as launch, \
+        with patch.object(runtime, 'upstream', return_value=[HARNESS_STARTED]) as launch, \
              patch.object(runtime, 'start_portal', return_value={}) as portal, \
              patch.object(runtime, 'status', side_effect=KeyboardInterrupt), redirect_stdout(output):
             code = runtime.main(['start'])
@@ -180,7 +187,10 @@ class RecordedProcessTests(unittest.TestCase):
         self.value = {'pid': 123, 'created': 50}
         self.process = MagicMock(pid=123)
         self.process.create_time.return_value = 50
-        self.process.cmdline.return_value = [str(runtime.ROOT / 'runtime' / 'node.exe')]
+        # Ownership comes from an install path among the arguments; the
+        # interpreter or node.exe path alone never proves a process is ours.
+        self.process.cmdline.return_value = [str(runtime.ROOT / 'runtime' / 'node.exe'),
+                                             str(runtime.ROOT / 'runtime' / 'service.js')]
         self.process.is_running.return_value = True
         self.process.status.return_value = 'running'
         self.process.children.return_value = []
@@ -205,6 +215,8 @@ class RecordedProcessTests(unittest.TestCase):
         self.process.create_time.return_value = 50
         self.process.cmdline.return_value = ['X:/unrelated/node.exe']
         self.assertEqual(self.inspect(), ({}, set()))
+        self.process.cmdline.return_value = [str(runtime.ROOT / 'runtime' / 'node.exe')]
+        self.assertEqual(self.inspect(), ({}, set()))
 
     def test_recorded_child_listener_is_allowed(self):
         child = MagicMock(pid=124)
@@ -213,7 +225,8 @@ class RecordedProcessTests(unittest.TestCase):
         self.assertEqual(self.inspect(), ({3791: {123, 124}}, set()))
 
     def test_sibling_install_cannot_own_a_recorded_listener(self):
-        self.process.cmdline.return_value = [str(runtime.ROOT) + '-Other\\runtime\\node.exe']
+        self.process.cmdline.return_value = [str(runtime.ROOT) + '-Other\\runtime\\node.exe',
+                                             str(runtime.ROOT) + '-Other\\runtime\\service.js']
         self.assertEqual(self.inspect(), ({}, set()))
 
     def test_sibling_child_is_not_adopted(self):

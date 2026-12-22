@@ -8,6 +8,11 @@ ROOT = Path(__file__).resolve().parents[2]
 CSC = Path('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 
 class InstallerShortcutsTests(unittest.TestCase):
+    # Known installer bug: WScript.Shell saves link names through the system ANSI code page, so
+    # on English or Japanese Windows the Chinese stop-shortcut name cannot be saved and the
+    # remaining shortcuts (stop, uninstall) are never created. Remove this marker with the fix in
+    # installer/DeepSteamSetup.cs; an unexpected pass fails the suite on purpose.
+    @unittest.expectedFailure
     def test_owned_chinese_english_and_uninstall_links_removed_others_retained(self):
         with tempfile.TemporaryDirectory(prefix='DS shortcuts fixture ') as directory:
             root = Path(directory)

@@ -142,7 +142,7 @@ class PortalTests(unittest.TestCase):
         self.assertNotIn('access-control-allow-origin', rejected.headers)
         redirect = self.client.get('/', follow_redirects=False)
         self.assertEqual(redirect.status_code, 307)
-        self.assertEqual(redirect.headers['location'], 'http://127.0.0.1:3792/chat')
+        self.assertEqual(redirect.headers['location'], 'http://127.0.0.1:3792/today')
         legacy = self.client.get('/legacy', follow_redirects=False)
         self.assertEqual(legacy.status_code, 307)
         self.assertEqual(legacy.headers['location'], redirect.headers['location'])

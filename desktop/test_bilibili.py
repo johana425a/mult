@@ -22,6 +22,8 @@ from integration.bilibili_bridge import install_bilibili_routes
 
 class BilibiliTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # runtime/ is not in a fresh checkout; the app creates runtime/temp at start.
+        (ROOT / "runtime" / "temp").mkdir(parents=True, exist_ok=True)
         folder = self.enterContext(tempfile.TemporaryDirectory(prefix="bilibili-test-", dir=ROOT / "runtime" / "temp"))
         self.enterContext(patch.dict(os.environ, {
             "DEEPTUTOR_HOME": folder, "DEEPTUTOR_WORKSPACE_ROOT": folder,

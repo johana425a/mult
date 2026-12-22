@@ -156,6 +156,10 @@ class HarnessDeliveryTests(unittest.TestCase):
     def test_reviewed_publisher_document_example_allowance_is_exact(self):
         target = next(iter(delivery.PUBLIC_DEPENDENCY_EXAMPLES))
         original = ROOT / target
+        if not original.is_file():
+            # The reviewed file belongs to the staged Harness node_modules,
+            # which only exists in a built desktop runtime, not in a checkout.
+            self.skipTest('Staged Harness dependencies are not present: ' + target)
         delivery.scan_public(original, target)
         with tempfile.TemporaryDirectory(prefix='harness-publisher-example-fixture-', dir=BASE) as folder:
             fixture = Path(folder)
@@ -235,8 +239,9 @@ class HarnessDeliveryTests(unittest.TestCase):
                     'resources/app/preload.cjs': b'// deterministic software fixture',
                     'LICENSE': b'deterministic license fixture',
                     'LICENSES.chromium.html': b'deterministic license fixture'},
-                'scripts': {'harness_runtime.py': b'# deterministic software fixture',
-                    'desktop_runtime.py': b'# deterministic software fixture'},
+                # Every launcher sharing the process journals ships together.
+                'scripts': {Path(name).name: b'# deterministic software fixture'
+                            for name in build.LIFECYCLE_FILES},
                 'integration': {'harness/bridge.mjs': b'// deterministic software fixture',
                     'harness_bridge.py': b'# deterministic software fixture'},
             }
@@ -265,6 +270,22 @@ class HarnessDeliveryTests(unittest.TestCase):
             actual = build.load_plan(specification)
             self.assertFalse(actual['readiness']['distribution_ready'])
             self.assertEqual(len(actual['components']), 4)
+            # A scripts overlay without one coordinated launcher would mix
+            # process-journal formats between old and new launchers.
+            launcher = fixture / 'components/scripts' / Path(build.COORDINATED_LAUNCHERS[-1]).name
+            kept = launcher.read_bytes()
+            launcher.unlink()
+            scripts = next(item for item in specification['components'] if item['name'] == 'scripts')
+            descriptor = scripts['inventory']
+            rows = build.helpers.collect_tree(fixture / 'components/scripts', build.TARGETS['scripts'])
+            frozen = {'source': scripts['source'], 'target': scripts['target'], 'file_count': len(rows),
+                      'uncompressed_bytes': sum(row['bytes'] for row in rows), 'files': rows}
+            scripts['inventory'] = new_file('inventories/scripts-partial.json', build.helpers.json_bytes(frozen))
+            with self.assertRaisesRegex(RuntimeError, 'entrypoint is missing'):
+                build.load_plan(specification)
+            launcher.write_bytes(kept)
+            scripts['inventory'] = descriptor
+            build.load_plan(specification)
             (fixture / 'components/harness/sidecar.mjs').write_bytes(b'changed after freeze')
             with self.assertRaises(RuntimeError):
                 build.load_plan(specification)

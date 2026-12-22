@@ -83,6 +83,9 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.store = Mock()
         self.store.exists.return_value = True
         self.store.release_leases_for_turn.return_value = "A"
+        # No saved progress: these turns resolve no mastery policy, so every
+        # surface tool stays available. Policy gating has its own suite.
+        self.store.load.return_value = None
         self.enterContext(patch.object(storage, "LearningStore", return_value=self.store))
         self.saved = self.enterContext(patch.object(binding, "_remember_on_session", AsyncMock()))
         self.enterContext(patch.object(execution_workspace_binding, "owner_workspace_binding", return_value={"scope": "fixture"}))
@@ -243,7 +246,10 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.completed)
         self.assertIn("已切换课程", result.final_text)
         visible = "".join(event.content for event in stream._history if event.type == "content")
-        self.assertIn("Switching.", visible)
+        # Mastery prose is held until the round settles; a course change
+        # discards it with the old topic, so the receipt is the whole reply.
+        self.assertNotIn("Switching.", visible)
+        self.assertEqual(result.final_text, visible)
         self.assertEqual(1, visible.count("已切换课程"))
         self.assertNotIn("OLD MATERIAL", visible)
         self.assertFalse(self.turn._contexts)

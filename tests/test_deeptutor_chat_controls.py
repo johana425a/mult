@@ -423,8 +423,11 @@ class ChatControlTests(unittest.IsolatedAsyncioTestCase):
         agent._publish_completion = AsyncMock()
         events = [e async for e in agent.handle(UnifiedContext(session_id="s"))]
         self.assertEqual("failed", events[-1].metadata["status"])
-        self.assertEqual("host_unavailable", events[-1].metadata["error_code"])
+        # A Host code is reported as its named, learner-facing cause.
+        self.assertEqual("harness_unavailable", events[-1].metadata["error_code"])
+        self.assertEqual("harness_unavailable", events[-1].metadata["cause_code"])
         self.assertTrue(events[-1].metadata["retryable"])
+        self.assertNotEqual("offline", events[-1].content)
         agent._publish_completion.assert_not_awaited()
 
 

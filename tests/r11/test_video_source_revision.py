@@ -128,7 +128,7 @@ class VideoRevisionTests(unittest.TestCase):
     def test_execution_keeps_a_frozen_source_and_rejects_later_change(self):
         self.put(placeholder=True);self.put()
         revision,_,_=self.resolve()
-        context=NS(runtime=NS(workspace=NS(workspace_id='fixture')),language='zh',metadata={
+        context=NS(runtime=NS(workspace=NS(workspace_id='fixture'),wait_for_user_reply=None),language='zh',metadata={
             'reading_material_id':self.mid,'reading_material_revision':revision})
         with patch('integration.execution_workspace_binding.owner_workspace_binding',return_value={'path':self.temp.name}), \
              patch('deeptutor.reading.store.ReadingStore',return_value=self.store):
@@ -136,8 +136,13 @@ class VideoRevisionTests(unittest.TestCase):
             self.put()
             self.assertEqual(_source_snapshot(context,'fixture'),frozen)
             self.put(texts=('Changed content during execution','Do not mix revisions'))
+            async def invoke():
+                # The turn entry as run_pipeline builds it for a teaching callback.
+                entry={'pipeline':None,'context':context,'stream':None,'owner':'fixture','source_snapshot':frozen,
+                       'dispatch_lock':asyncio.Lock(),'model_binding':(None,{},{},None)}
+                return await _invoke(entry,'read_material',{},'call')
             with self.assertRaises(ReadingRevisionConflict):
-                asyncio.run(_invoke({'pipeline':None,'context':context,'stream':None,'owner':'fixture','source_snapshot':frozen},'read_material',{},'call'))
+                asyncio.run(invoke())
 
     def test_conflict_is_readable_and_keeps_structured_error_code(self):
         error=ReadingRevisionConflict('zh')

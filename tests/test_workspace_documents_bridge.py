@@ -136,7 +136,14 @@ class NativeToolTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(workspace, '_binding', return_value=(service, binding)), patch.object(config, 'get_llm_config', return_value=object()), patch.object(runtime, 'resolved_model_snapshot', return_value={'capabilities': {'vision': False}}) as snapshot, patch.object(bridge, 'document_request', AsyncMock(return_value=result)) as request:
             denied = await workspace.WorkspaceDocumentImageTool().execute(path='book.pdf', asset_id='pdf-page:1', document_sha256='a' * 64)
             self.assertFalse(denied.success); request.assert_not_called()
+            # A declared vision capability is not enough: the selected model
+            # must have passed a real image-input check (vision_verified).
             snapshot.return_value = {'capabilities': {'vision': True}}
+            unverified = await workspace.WorkspaceDocumentImageTool().execute(path='book.pdf', asset_id='pdf-page:1', document_sha256='a' * 64)
+            self.assertFalse(unverified.success); request.assert_not_called()
+            self.assertEqual(unverified.metadata['code'], 'model_image_unverified')
+            self.assertEqual(unverified.metadata['visual_status'], 'pending')
+            snapshot.return_value = {'capabilities': {'vision': True, 'vision_verified': True}}
             value = await workspace.WorkspaceDocumentImageTool().execute(path='book.pdf', asset_id='pdf-page:1', document_sha256='a' * 64)
         self.assertTrue(value.success); self.assertNotIn('cGl4ZWxz', value.content); self.assertNotIn('base64', str(value.metadata))
         self.assertIn('cGl4ZWxz', str(value.model_message)); self.assertEqual(value.sources[0]['locator']['page'], 1)

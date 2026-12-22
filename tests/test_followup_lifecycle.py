@@ -214,8 +214,16 @@ class TurnLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(activity, "data_activity", nullcontext), \
                 patch.object(memory_reclaim, "schedule_memory_reclaim"), \
                 patch.object(learning_access, "assert_learning_material", side_effect=exc), \
-                patch("deeptutor.services.session.turns.executor.logger"):
+                patch("deeptutor.services.session.turns.executor.logger") as self.log:
             await self.runtime._run_turn(self.execution)
+
+    def _assert_calm_failure(self, shown, raw):
+        """The learner reads calm, retryable copy; the raw text stays in the log."""
+        from deeptutor.services.llm import turn_recovery as recovery
+
+        self.assertTrue(recovery.is_learner_safe(shown), shown)
+        self.assertNotIn(raw, shown)
+        self.assertIn(raw, " ".join(str(arg) for call in self.log.error.call_args_list for arg in call.args))
 
     async def _check_released(self, status):
         self.assertEqual(status, (await self.store.get_turn("t"))["status"])
@@ -238,7 +246,7 @@ class TurnLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["failed"], observed)
         events = await self.store.get_events("t", 0)
         self.assertEqual(["error", "done"], [e["type"] for e in events])
-        self.assertEqual("offline failure", events[0]["content"])
+        self._assert_calm_failure(events[0]["content"], "offline failure")
         self.assertTrue(events[-1]["metadata"]["retryable"])
         await self._check_released("failed")
 
@@ -259,7 +267,7 @@ class TurnLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await self._interrupt(RuntimeError("request interrupted"))
         events = await self.owner.read_events("t")
         self.assertEqual(["done"], [event["type"] for event in events])
-        self.assertEqual("request interrupted", events[0]["metadata"]["error"])
+        self._assert_calm_failure(events[0]["metadata"]["error"], "request interrupted")
         self.assertTrue(events[0]["metadata"]["retryable"])
         await self._check_released("failed")
 

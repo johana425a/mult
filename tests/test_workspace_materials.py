@@ -68,8 +68,18 @@ class WorkspaceMaterialsTests(unittest.IsolatedAsyncioTestCase):
             calls.append((workspace, action, payload))
             if action == 'asset': return {'ok': True, 'status': 'ready', 'asset': {'base64': 'RklYVFVSRQ=='}}
             return result('different OCR must not replace selected text', cursor='next', image=True)
-        execution = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}))
         def close_task(coroutine, *args): coroutine.close()
+        # Images are only sent to a model that passed a real image-input check.
+        unverified = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None}))
+        with patch.object(sources, 'workspace_request', side_effect=document), patch.object(api, 'harness_bridge', return_value=unverified), patch.object(api, 'launch', side_effect=close_task) as launched:
+            with self.assertRaises(HTTPException) as refused:
+                await api.create_lesson(api.LessonInput(material_id=material['id'], title='Fixture', goal='Read selected page'))
+        self.assertEqual(refused.exception.status_code, 409)
+        self.assertEqual(refused.exception.detail['code'], 'model_vision_not_verified')
+        launched.assert_not_called()
+        calls.clear()
+        execution = Mock(execution_config=AsyncMock(return_value={'provider': {'model': 'fixture', 'base_url': 'http://fixture.invalid'}, 'model_snapshot': None,
+                                                                  'resolved_model': {'capabilities': {'vision': True, 'vision_verified': True}}}))
         with patch.object(sources, 'workspace_request', side_effect=document), patch.object(api, 'harness_bridge', return_value=execution), patch.object(api, 'launch', side_effect=close_task):
             lesson = await api.create_lesson(api.LessonInput(material_id=material['id'], title='Fixture', goal='Read selected page'))
         stored = self.store.get('lessons', lesson['id'])
