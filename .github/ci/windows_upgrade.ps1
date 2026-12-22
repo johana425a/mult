@@ -118,6 +118,32 @@ try {
             (Join-Path $Work 'expected.json'), (Join-Path $Work 'before.json'), (Join-Path $Work 'upgrade-report.json')) 'verify' 300
         if ($code -ne 0) { throw "verify exit $code" }
     } -Continue
+    # ADR 0025: the open window starts a service again when its process ends.
+    Step 'a service that ends comes back' {
+        $events = Join-Path $NewRoot 'logs\desktop\startup-events.jsonl'
+        $deadline = (Get-Date).AddMinutes(3)
+        while ((Get-Date) -lt $deadline -and -not ((Test-Path -LiteralPath $events) -and (Select-String -LiteralPath $events -Pattern '"page_loaded"' -Quiet))) { Start-Sleep -Seconds 2 }
+        if (-not (Test-Path -LiteralPath $events)) { throw 'the desktop wrote no event log' }
+        foreach ($port in 8011, 3791) {
+            $before = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -First 1).OwningProcess
+            Stop-Process -Id $before -Force
+            $ended = Get-Date
+            $after = $null
+            $url = if ($port -eq 8011) { 'http://127.0.0.1:8011/api/auth/status' } else { 'http://127.0.0.1:3791/api/status' }
+            while (((Get-Date) - $ended).TotalSeconds -lt 180) {
+                Start-Sleep -Milliseconds 500
+                $after = (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+                if ($after -and $after -ne $before) {
+                    try { if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { break } } catch { }
+                }
+                $after = $null
+            }
+            Get-Content -LiteralPath $events | Select-Object -Last 4 | ForEach-Object { Write-Host "  | $_" }
+            if (-not $after) { throw "port $port did not come back" }
+            Write-Host ("  port {0}: pid {1} ended, pid {2} answers after {3:n1}s" -f $port, $before, $after, ((Get-Date) - $ended).TotalSeconds)
+            Start-Sleep -Seconds 10
+        }
+    } -Continue
 } catch {
     $failed = $true
 } finally {
