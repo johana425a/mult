@@ -21,6 +21,10 @@ on:
         description: 'Smoke-test the installer artifact of this earlier run id instead of building'
         required: false
         default: ''
+      compare_run:
+        description: 'Only time the installer of this earlier run id against the one of reuse_run, both on one runner'
+        required: false
+        default: ''
       release_tag:
         description: 'Attach the tested installer to a draft pre-release with this tag (for example r11.7)'
         required: false
@@ -39,7 +43,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: windows-installer-${{ github.ref }}-${{ inputs.reuse_run || 'build' }}
+  group: windows-installer-${{ github.ref }}-${{ inputs.reuse_run || 'build' }}-${{ inputs.compare_run }}
   cancel-in-progress: true
 
 env:
@@ -204,7 +208,7 @@ jobs:
   smoke:
     name: Install, start, health, stop, uninstall
     needs: [package]
-    if: ${{ always() && (needs.package.result == 'success' || inputs.reuse_run) }}
+    if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -232,10 +236,38 @@ jobs:
           path: D:\ci\smoke
           retention-days: 7
 
+  compare:
+    name: Time two installers on one runner
+    if: ${{ inputs.reuse_run && inputs.compare_run }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: D:\ci\before
+          run-id: ${{ inputs.compare_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeepSteam-installer
+          path: D:\ci\after
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+      - name: Install, start and stop each in turn
+        shell: powershell
+        run: |
+          $before = Get-ChildItem D:\ci\before -Filter *.exe | Select-Object -First 1
+          $after = Get-ChildItem D:\ci\after -Filter *.exe | Select-Object -First 1
+          & .\.github\ci\windows_compare.ps1 -Before $before.FullName -After $after.FullName
+
   upgrade:
     name: Upgrade from r11.6.8 keeps learner data
     needs: [package]
-    if: ${{ always() && (needs.package.result == 'success' || inputs.reuse_run) }}
+    if: ${{ always() && !inputs.compare_run && (needs.package.result == 'success' || inputs.reuse_run) }}
     runs-on: windows-latest
     timeout-minutes: 120
     env:
