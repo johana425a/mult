@@ -76,6 +76,26 @@ try {
         }
         Get-Content -LiteralPath (Join-Path $InstallRoot 'reports\installed-runtime-check.json') -Raw | Write-Host
     }
+    Step 'signatures' {
+        # A signed installer must leave the launcher, the uninstaller and the desktop shell signed.
+        # The throwaway test certificate is trusted only on the build runner, so here the
+        # signer is compared by thumbprint and only a public certificate must read Valid.
+        $setupSignature = Get-AuthenticodeSignature -LiteralPath $Setup
+        Write-Host "  installer: $($setupSignature.Status) $($setupSignature.SignerCertificate.Subject)"
+        if ($setupSignature.Status -eq 'HashMismatch') { throw 'installer signature does not match its contents' }
+        if ($setupSignature.Status -ne 'NotSigned') {
+            $expected = $setupSignature.SignerCertificate.Thumbprint
+            foreach ($name in 'DeepSteam.exe', 'Uninstall-DeepSteam.exe', 'runtime\desktop\DeepSteam Desktop.exe') {
+                $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $InstallRoot $name)
+                Write-Host "  ${name}: $($signature.Status) $($signature.SignerCertificate.Subject)"
+                if ($signature.Status -eq 'NotSigned' -or $signature.Status -eq 'HashMismatch') { throw "$name is not validly signed" }
+                if ($name -ne 'runtime\desktop\DeepSteam Desktop.exe' -and $signature.SignerCertificate.Thumbprint -ne $expected) {
+                    throw "$name is signed by another certificate"
+                }
+                if ($setupSignature.Status -eq 'Valid' -and $signature.Status -ne 'Valid') { throw "${name}: $($signature.Status)" }
+            }
+        }
+    }
     Step 'installed-self-check' {
         $report = Join-Path $Work 'competition-self-check.json'
         $code = Invoke-Logged $python @('-I', '-B', (Join-Path $InstallRoot 'installer\competition_self_check.py'), '--app', $InstallRoot, '--report', $report) 'installed-self-check' 1200

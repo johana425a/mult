@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12222,
+  "file_count": 12227,
   "files": [
     {
       "path": ".gitattributes",
@@ -22,21 +22,33 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 36573,
-      "sha256": "798c3c84865337ae5465aa403f9cdedc6dee6c6cdfc311ad675d1975841cee77",
-      "git_blob_sha": "615aa5b90a32a66a4494e0d4cd804e48a3253b46"
+      "bytes": 37293,
+      "sha256": "7791f3d625e06ce2fdcba1908ce38fa9daaa85701d8e26b6f2db21b8d1c56699",
+      "git_blob_sha": "73c545a55f53f20999333f824c18b34d8b8393a9"
+    },
+    {
+      "path": ".github/ci/windows_sign.ps1",
+      "bytes": 2718,
+      "sha256": "8182be9870b1124f1522a5d98a7e46929cbb528fd440333cd551c58316694672",
+      "git_blob_sha": "6b88a48ac7e623d735f69f791f8f310edc63c034"
+    },
+    {
+      "path": ".github/ci/windows_signing_setup.ps1",
+      "bytes": 4425,
+      "sha256": "af74dae1d7ea0b0d77bb12dd4fa2d37f4bf8d417f55093b0407d1dd2fa8ef49f",
+      "git_blob_sha": "2bf78e5b0dc757f925b1ba3a9ef6f5b9bc0a55bf"
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
-      "bytes": 15257,
-      "sha256": "59261e763b3e5e7f371f338198643b52f9387f9af4e5a6a0778bda27573770f3",
-      "git_blob_sha": "eb9aadc6c45a60c6a310605ac37d275773849c87"
+      "bytes": 16809,
+      "sha256": "e3f5eb75ebe813af96c9004398bad226c2727d6283093e7d53b1d2d958a13ada",
+      "git_blob_sha": "1cc107d61d6b3b429ff5b925ba9fa57ed6202532"
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 11474,
-      "sha256": "9d4cfb928f14c853a3b1e4967bda07d78fd19b1a60ab840191fc14f4d337238b",
-      "git_blob_sha": "aa664b374341ca3b6518c308ec9dd9cce91f23ef"
+      "bytes": 13078,
+      "sha256": "55230de988e5f015b9ca2d0cd1518031cb7d6160671d635fb4897dd07c535194",
+      "git_blob_sha": "84116e455a1dd8cc032ac4aacf84dc86e11b5d21"
     },
     {
       "path": ".gitignore",
@@ -477,6 +489,12 @@
       "git_blob_sha": "bc176bff430a11bb6cf3028a222b2adecb52459b"
     },
     {
+      "path": "docs/code-signing.md",
+      "bytes": 5954,
+      "sha256": "8a94ee87e80ac0824e8d3a12015bca6c4c4555bdd9f41844f7d3e5433e69751a",
+      "git_blob_sha": "ffa75e9b1cb78ae8f8c6aed54ec9c8b37a65c5b8"
+    },
+    {
       "path": "docs/competition-stability-repairs.md",
       "bytes": 7846,
       "sha256": "65b1cefefcd3448017256f7b243b80f3153a1afdbe09537f335f59ba3ffe0655",
@@ -580,9 +598,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 4924,
-      "sha256": "b788203987152b2e589daa17a09e1ed26647e78011218ba3d04b20608e4c5e25",
-      "git_blob_sha": "7b4616d5f385cdcfd34d75b98a38e52b1cf5e019"
+      "bytes": 5082,
+      "sha256": "b56abbceb4411184ff083661d19ab3627348997c7eb7c975d9ed0c6f8ae0b063",
+      "git_blob_sha": "07135d688b00999e7a7cc2d0ae73eb1f17457c94"
     },
     {
       "path": "docs/review-guide.md",
@@ -640,9 +658,9 @@
     },
     {
       "path": "installer/DeepSteamSetup.cs",
-      "bytes": 281653,
-      "sha256": "742f230b2f45a7168c35267f6a3dfbe9aa27ab11b90375c31078cf195962b587",
-      "git_blob_sha": "55b5d3b50c5b6a43b75308bab49b152b0bef4613"
+      "bytes": 286465,
+      "sha256": "c1808909649d2d0b333c1d71bc6237c1761f390c45bf7ce7b4ff0cce13c0d9ba",
+      "git_blob_sha": "31c9ae625cdee73fb161c8776f64dd331790ae90"
     },
     {
       "path": "installer/INSTALLATION.txt",
@@ -736,9 +754,9 @@
     },
     {
       "path": "installer/build_standalone_release.py",
-      "bytes": 14596,
-      "sha256": "f0aa913c619705b2253f83df53bccb83a109d164d2b36ae3e539c1fedbd24ffd",
-      "git_blob_sha": "fac532cfacc1d89048245f431d492f8effb27325"
+      "bytes": 16707,
+      "sha256": "e62ff37d96181079543f3e20076a3dc61a142961c139d00b7e82fbb75a86beb5",
+      "git_blob_sha": "ce44207cbb9064ab4132377232fd423d8ea4d540"
     },
     {
       "path": "installer/competition_acceptance.py",
@@ -6525,6 +6543,12 @@
       "git_blob_sha": "3073cef4928ae3edcf0289360649008b2cceba80"
     },
     {
+      "path": "tests/release/InstallerSignatureLayoutTests.cs",
+      "bytes": 2156,
+      "sha256": "40056bc4451b3c68f232108c57b27efed66b67b44fbe2003f00c5d6b3c909f2f",
+      "git_blob_sha": "ad230655b502dab0cc40739b4be8ddef13c2221b"
+    },
+    {
       "path": "tests/release/InstallerUpgradeFolderTests.cs",
       "bytes": 3147,
       "sha256": "34e824ad889197a5cf59e9593073f7727e457fac978602dcb1b0f3e9502151f7",
@@ -6562,9 +6586,9 @@
     },
     {
       "path": "tests/release/test_candidate_packaging.py",
-      "bytes": 3523,
-      "sha256": "6b69474a1b9bfe3bd8922b30efa6870ca20f2eed91faf5ee0189e411475e000f",
-      "git_blob_sha": "a943a18b9197cfffd6c782723e20b8f2ed371fc7"
+      "bytes": 8137,
+      "sha256": "4ceeb7ed32f14c1e3703f9f58349c12046ca6cc25e7d830fee008a964d6bd602",
+      "git_blob_sha": "71ab0140734959d67dbc1e9323c283ad0b1ba53e"
     },
     {
       "path": "tests/release/test_classroom_contract.mjs",
@@ -6673,6 +6697,12 @@
       "bytes": 1713,
       "sha256": "86f8cbb821091bd9d7c54c880fbbe00e7f66ad31cd34ad77a55af26aa8535605",
       "git_blob_sha": "8be1464edf52c45187790d1b76fcb602911e67be"
+    },
+    {
+      "path": "tests/release/test_installer_signature_layout.py",
+      "bytes": 8821,
+      "sha256": "af8c6afc2c5c8d431ec2a9e797c2ba4b13f30b9d82863e5473f7032ef79c0743",
+      "git_blob_sha": "8dccb1899b5b0fae73658aa4ec0515556e6226c4"
     },
     {
       "path": "tests/release/test_installer_upgrade_folder.py",
