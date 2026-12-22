@@ -60,8 +60,6 @@ import {
   ActivityBody,
   type SessionActivity,
 } from "@/components/chat/home/SessionActivityPanel";
-import QuizFollowupTabBody from "@/components/quiz/QuizFollowupTabBody";
-import ConsultationTabBody from "@/components/chat/home/ConsultationTabBody";
 import type { QuizFollowupTabContext } from "@/context/QuizFollowupContext";
 import type { GeogebraTabPayload } from "@/context/GeogebraTabContext";
 import { apiUrl } from "@/lib/api";
@@ -114,6 +112,14 @@ const ChatMarkdownNoteTabBody = dynamic(
 const Geogebra = dynamic(() => import("@/components/Geogebra"), {
   ssr: false,
 });
+// Tab bodies load when their tab is opened, like the previewers above. The
+// partner chat and quiz follow-up are large and most sessions never open them.
+const QuizFollowupTabBody = dynamic(
+  () => import("@/components/quiz/QuizFollowupTabBody"),
+);
+const ConsultationTabBody = dynamic(
+  () => import("@/components/chat/home/ConsultationTabBody"),
+);
 
 /* Resizable width — the panel overlays from the right and the chat shell
    reserves space for it via the ``--viewer-width`` CSS var (see globals.css).
