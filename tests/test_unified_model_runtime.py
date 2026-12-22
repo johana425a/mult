@@ -51,6 +51,13 @@ class FixtureProvider(LLMProvider):
 
 
 @pytest.fixture
+def anyio_backend():
+    # The runtime ships anyio (a FastAPI dependency) and its pytest plugin,
+    # not pytest-asyncio. Run the async tests on asyncio, as the app does.
+    return 'asyncio'
+
+
+@pytest.fixture
 def runtime():
     state = {'model': 'actual-model-a'}
     provider = FixtureProvider()
@@ -146,7 +153,7 @@ def test_oauth_factory_selects_native_adapter_without_copying_credentials():
     assert snapshot['capabilities']['json_output'] is False
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_stream_preserves_tools_reasoning_usage_images_and_frozen_scope(runtime):
     broker, provider, _ = runtime
     execution = broker.freeze()
@@ -175,7 +182,7 @@ async def test_stream_preserves_tools_reasoning_usage_images_and_frozen_scope(ru
         reset_scoped_llm_config(token)
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_cancelling_consumer_cancels_provider(runtime):
     broker, provider, _ = runtime
     provider.mode = 'cancel'
@@ -192,7 +199,7 @@ async def test_cancelling_consumer_cancels_provider(runtime):
     assert provider.cancelled
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_failure_after_delta_never_retries_or_exposes_private_error(runtime):
     broker, provider, _ = runtime
     provider.mode = 'fail'
@@ -232,7 +239,7 @@ def test_snapshot_capacity_protocol_changes_invalidate_restore():
     assert resolved_model_snapshot(config)['configuration_revision'] == previous
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_parallel_models_use_separate_scope_and_one_usage_record_each(runtime, tmp_path):
     broker, _, _ = runtime
     first = broker.freeze({'profile_id': 'fixture-profile', 'model_id': 'actual-first'}, surface='classroom')
@@ -249,7 +256,7 @@ async def test_parallel_models_use_separate_scope_and_one_usage_record_each(runt
     assert len({record['call_id'] for record, _ in records}) == 2
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['fail', 'cancel'])
 async def test_failure_and_cancel_record_usage_once(runtime, tmp_path, mode):
     broker, provider, _ = runtime
