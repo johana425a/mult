@@ -1,9 +1,26 @@
 "use client";
 
+// Modified for DeepSteam on 2026-12-22: the markdown parser loads as its own
+// chunk, so pages that list messages do not ship it in their first scripts.
+import { lazy, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { hasMarkdownMath } from "@/lib/latex";
-import SimpleMarkdownRenderer from "./SimpleMarkdownRenderer";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
+
+const loadSimpleMarkdownRenderer = () => import("./SimpleMarkdownRenderer");
+const SimpleMarkdownRenderer = lazy(loadSimpleMarkdownRenderer);
+// Start fetching as soon as a page that renders markdown is evaluated; the
+// chunk is normally ready before the first message is shown.
+if (typeof window !== "undefined") void loadSimpleMarkdownRenderer().catch(() => undefined);
+
+/** Shown only until the parser chunk arrives: the same words, unformatted. */
+function PlainMarkdownFallback({ content, className }: Pick<MarkdownRendererProps, "content" | "className">) {
+  return (
+    <div className={className}>
+      <p className="whitespace-pre-wrap break-words text-[var(--foreground)]">{content}</p>
+    </div>
+  );
+}
 
 export type { MarkdownRendererProps } from "./markdown-renderer-types";
 
@@ -64,11 +81,13 @@ export default function MarkdownRenderer({
 
   if (!shouldUseRich) {
     return (
-      <SimpleMarkdownRenderer
-        content={content}
-        className={className}
-        variant={variant}
-      />
+      <Suspense fallback={<PlainMarkdownFallback content={content} className={className} />}>
+        <SimpleMarkdownRenderer
+          content={content}
+          className={className}
+          variant={variant}
+        />
+      </Suspense>
     );
   }
 

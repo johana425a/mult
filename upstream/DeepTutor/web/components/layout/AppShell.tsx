@@ -8,7 +8,6 @@ import {
   useEffect,
   useState,
 } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
@@ -112,18 +111,23 @@ export default function AppShell({ sidebar, children }: AppShellProps) {
               <Menu size={18} strokeWidth={1.7} />
             </button>
             <Link href="/" className="flex items-center gap-1.5">
-              <Image
+              {/* Static brand SVG: next/image passes SVGs through unoptimized, so its runtime adds nothing here. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
                 src="/deepsteam-wordmark.svg"
                 alt="DeepSteam"
                 width={320}
                 height={64}
+                decoding="async"
                 className="h-6 w-[120px] object-contain dark:hidden"
               />
-              <Image
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
                 src="/deepsteam-wordmark-light.svg"
                 alt="DeepSteam"
                 width={320}
                 height={64}
+                decoding="async"
                 className="hidden h-6 w-[120px] object-contain dark:block"
               />
             </Link>

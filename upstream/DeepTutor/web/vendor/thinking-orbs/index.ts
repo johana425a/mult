@@ -12,6 +12,10 @@
 //  - `types.ts`, `ThinkingOrb.tsx` — a `superSample` prop, because the
 //    upstream `min(2, dpr)` bitmap cap leaves inline-size dots blurred by
 //    their own antialiasing.
+//  - `ThinkingOrb.tsx`, this file — DeepSteam local change (2026-12-22): the
+//    painters in `engine/registry` load as their own chunk on first paint, so
+//    every page with an orb does not ship them up front. `MODE_DRAWS` is no
+//    longer re-exported here; import it from `./engine/registry` directly.
 //
 // Upstream is a single-maintainer package a few versions old; vendoring
 // trades its upgrade path for the ability to make the two changes above and
@@ -25,4 +29,3 @@ export type { ThinkingOrbProps, OrbState, OrbSize, OrbTheme } from './types';
 // Power-user surface: the resolved presets + raw frame painters, for
 // consumers driving their own canvas outside React.
 export { resolvePreset, STATE_TO_MODE, type ModeKey, type Resolved } from './presets';
-export { MODE_DRAWS } from './engine/registry';
