@@ -192,12 +192,19 @@ async def prepare_turn_policy(context: UnifiedContext) -> None:
         await change_mode(str(context.session_id or ""), path_id, STUDY, LearningStore())
         metadata["mastery_session_mode"] = mode = STUDY
     if _skips_the_diagnosis(progress, message, mode):
+        from deeptutor.learning.requests import asks_for_lessons_first
         from deeptutor.learning.service import LearningService
         from deeptutor.learning.storage import LearningStore
 
-        progress = await asyncio.to_thread(
-            LearningService(LearningStore()).end_diagnostic, path_id
-        )
+        service = LearningService(LearningStore())
+        if asks_for_lessons_first(message):
+            # It holds for the rest of the course, not for the diagnosis alone.
+            await asyncio.to_thread(
+                service.record_learner_profile,
+                path_id,
+                fields={"teaching_strategy": "teach_first"},
+            )
+        progress = await asyncio.to_thread(service.end_diagnostic, path_id)
     set_turn_policy(context, progress)
 
 
