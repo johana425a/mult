@@ -5873,5 +5873,6 @@
   "Used for your next message.": "Used for your next message.",
   "Audio Overview": "Audio Overview",
   "Create a grounded two-voice audio overview and transcript from a knowledge base.": "Create a grounded two-voice audio overview and transcript from a knowledge base.",
-  "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim."
+  "Generate math animations or storyboard images with Manim.": "Generate math animations or storyboard images with Manim.",
+  "Differs from the reference": "Differs from the reference"
 }

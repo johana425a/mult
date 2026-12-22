@@ -201,6 +201,8 @@ export interface QuizResultItem {
   explanation?: string;
   difficulty?: string;
   is_correct: boolean;
+  /** "ungraded" when nobody has judged a written answer yet. */
+  result?: string;
 }
 
 async function expectJson<T>(response: Response): Promise<T> {

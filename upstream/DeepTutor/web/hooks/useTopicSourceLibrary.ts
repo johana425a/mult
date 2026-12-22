@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SUBAGENT_KB_TYPE } from '@/lib/knowledge-helpers'
 import type { TopicSourceInput, TopicSourceKind } from '@/lib/learning-api'
 import { listNotebookEntries } from '@/lib/notebook-api'
+import { entryVerdict } from '@/lib/quiz-verdict'
 import { listPartnerGroups, listPartnerGroupSessions } from '@/lib/partner-groups-api'
 import { getPartnerSessions, listPartners } from '@/lib/partners-api'
 
@@ -309,9 +310,12 @@ async function fetchChildren(
       kind: 'question_bank' as const,
       sourceId: String(entry.id),
       label: entry.question.slice(0, 80) || tr('未命名题目', 'Untitled question'),
-      detail: entry.is_correct
-        ? tr('已答对', 'Answered correctly')
-        : tr('答错过', 'Answered wrong'),
+      detail: {
+        correct: tr('已答对', 'Answered correctly'),
+        partial: tr('部分答对', 'Partly right'),
+        incorrect: tr('答错过', 'Answered wrong'),
+        ungraded: tr('还没有评判', 'Not judged yet'),
+      }[entryVerdict(entry)],
       available: true,
       excerpt: entry.question,
       parentKey,

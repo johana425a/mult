@@ -9,6 +9,7 @@
 3. **調査が終わらないように見える。** 終わったレポートの表示は、再読み込みするまで「調査中」のままでした。入力欄も調査のままなので、レポートについての最初の質問が、新しい調査になりました。
 4. **計画の JSON がそのまま見える。** 出題の過程を開くと、プログラム向けの `{"analysis": …}` が出ました。
 5. **学習の会話がチャットで開く。** 問題集・ノート・記憶からのリンクは会話の ID しか持たないため、講座や閲覧の会話も `/chat` で開きました。そこでは大綱も資料もなく、送った文は講座の操作として扱われません。
+6. **記述の答えがすべて誤答になる。** 記述・作文・コードの答えと、参考と文字が違う穴埋めは、画面では採点できません。それでも文字列を比べて「誤答」と保存したため、間違いの一覧にも、次の出題の計画にも、間違いとして残りました。
 
 ## 決定
 
@@ -19,15 +20,17 @@
 | 依頼の文に書いた問題数 | `lib/quiz-count.ts`、`lib/quiz-types.ts` |
 | 調査が終わったかどうか | `lib/deep-research-report.ts` |
 | 計画の読みやすい表示 | `lib/plan-text.ts`（`TracePresentation.tsx` から使用） |
+| 答えの判定と、判定の表示 | `lib/quiz-verdict.ts`（`QuizViewer.tsx`、問題集、質問の選択画面、学習の素材で使用） |
 | 会話が属する画面への移動 | `hooks/useOwnSurface.ts`、`lib/mastery-session.ts` |
 
 - 設定にはすべて初期値があり、いま見えている値を次の送信で使います。確定の手順はありません。
 - 文に書いた問題数は設定欄より優先します。形式ごとの内訳を設定したときは、内訳を優先します。
 - 保存した会話は `done` で終わりますが、進行中の画面はそれを会話に加えません。そこで、レポート本体の `result` と、終わりを示す `error` も終了とみなします。
 - 計画は、説明の一文と題目の一覧だけを見せます。書いている途中や途中で切れた JSON は見せません。JSON でない文はそのままです。
+- 画面が正誤を決めるのは、選択・正誤・参考と一致した穴埋めだけです。残りは「未採点」（`ungraded`）として保存し、学習者の「正解した／間違えた」か AI の採点で決まります。判定は問題ごとに保存し、会話への成績の記録は一度だけです。
 - 会話が属する画面は、これまでどおり `sessionRoute` だけが決めます。`/chat` で開いた会話は、開いたときに一度だけ確かめて移動します。書いている途中や、別の画面へ移ったあとは動かしません。確かめられなければチャットで読めます。
 
 ## 確認
 
-- 単体テスト: `tests/research-settings.test.ts`、`quiz-count.test.ts`、`deep-research-end.test.ts`、`plan-text.test.ts`、`capability-settings.spec.tsx`、`own-surface.spec.tsx`（いずれも `upstream/DeepTutor/web/tests`）。
+- 単体テスト: `tests/research-settings.test.ts`、`quiz-count.test.ts`、`deep-research-end.test.ts`、`plan-text.test.ts`、`quiz-verdict.test.ts`、`quiz-verdict-card.spec.tsx`、`capability-settings.spec.tsx`、`own-surface.spec.tsx`（いずれも `upstream/DeepTutor/web/tests`）。
 - 実際の画面（Linux、模擬モデル）での結果は、このADRを含む Pull Request に記します。実際のモデルと Windows の実機では確認していません（NOT RUN）。

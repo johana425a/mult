@@ -4,6 +4,7 @@
 
 import { decodeEscapedUnicodeForDisplay } from "./markdown-display";
 import { requestedQuestionCount } from "./quiz-count";
+import type { QuizVerdict } from "./quiz-verdict";
 import {
   type NormalizedQuizQuestionType,
   normalizeQuizQuestionType,
@@ -68,6 +69,7 @@ export interface QuizFollowupContext {
   knowledge_context?: string;
   user_answer?: string;
   is_correct?: boolean;
+  result?: QuizVerdict;
   /**
    * Filenames of the images the learner attached as their answer. Image
    * bytes ride on the first follow-up message as regular attachments so
@@ -218,7 +220,7 @@ export interface QuizFollowupExtras {
 export function buildQuizFollowupConfig(
   question: QuizQuestion,
   userAnswer: string,
-  isCorrect: boolean | null,
+  verdict: QuizVerdict,
   parentQuizSessionId?: string | null,
   extras?: QuizFollowupExtras,
 ): Record<string, unknown> {
@@ -236,7 +238,10 @@ export function buildQuizFollowupConfig(
     concentration: question.concentration,
     knowledge_context: question.knowledge_context,
     user_answer: userAnswer || undefined,
-    is_correct: typeof isCorrect === "boolean" ? isCorrect : undefined,
+    // Right or wrong only when somebody judged it.
+    is_correct:
+      verdict === "correct" ? true : verdict === "incorrect" ? false : undefined,
+    result: verdict,
     parent_quiz_session_id: parentQuizSessionId || undefined,
     user_answer_image_filenames: filenames.length > 0 ? filenames : undefined,
     ai_judgment: extras?.aiJudgment?.trim() || undefined,
@@ -252,15 +257,21 @@ function titleCase(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export const QUIZ_TYPE_LABEL_KEYS: Record<NormalizedQuizQuestionType, string> =
-  {
-    choice: "Multiple Choice",
-    concept: "Concept Question",
-    fill_in_blank: "Fill in the Blank",
-    short_answer: "Short Answer",
-    written: "Essay",
-    coding: "Coding",
-  };
+/** Difficulty names as the model writes them, and the label of each. */
+export const DIFFICULTY_LABEL_KEYS: Record<string, string> = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+};
+
+export const QUIZ_TYPE_LABEL_KEYS: Record<string, string> = {
+  choice: "Multiple Choice",
+  concept: "Concept Question",
+  fill_in_blank: "Fill in the Blank",
+  short_answer: "Short Answer",
+  written: "Essay",
+  coding: "Coding",
+};
 
 /**
  * One-line summary of the quiz form, shown next to the collapsed `Settings`
