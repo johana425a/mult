@@ -6,13 +6,16 @@ the active workspace. Text and provenance come only from the document reader.
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 import copy
 import json
 from pathlib import PurePosixPath, PureWindowsPath
 import re
+import threading
 from typing import Any
 
+from deeptutor.learning import whole_documents
 from deeptutor.learning.models import TopicSource
 from deeptutor.services.workspace.context import current_workspace_id
 
@@ -25,6 +28,7 @@ _MAX_REQUESTS = 40
 _KEPT_DOCUMENTS = 4
 #: What unit_header and the lines around it add to a unit.
 _HEADER_CHARS = 90
+_UNSEEN_NOTE = re.compile(r"; \d+ picture\(s\) here were not looked at(?=\]$)", re.M)
 _FLOWING = (
     ".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".rst", ".log", ".docx", ".xlsx",
 )  # fmt: skip
@@ -162,7 +166,7 @@ async def workspace_inventory() -> dict[str, Any]:
 
 
 async def ground_workspace_source(
-    source: TopicSource, *, max_chars: int = 4_000, whole: bool = False
+    source: TopicSource, *, max_chars: int = 4_000, whole: bool = False, library: bool = False
 ) -> TopicSource:
     """Read the document that *source* names; never trust its excerpt or flags.
 
@@ -170,6 +174,10 @@ async def ground_workspace_source(
     to the end, or, when *max_chars* cannot hold the document, evenly spread
     parts of it. A source with a locator is the place the learner picked, and
     only that place is read.
+
+    *library* is for a caller that searches the text and never sends all of it:
+    the whole document is returned, whatever its length, once it has been read
+    behind an earlier call.
     """
     grounded = source.model_copy(deep=True)
     grounded.excerpt = ""
@@ -181,13 +189,13 @@ async def ground_workspace_source(
         limit = max(0, min(int(max_chars), MAX_WHOLE_CHARS if whole else MAX_DOCUMENT_CHARS))
         if limit < 512:
             raise ValueError("workspace_document_budget_exhausted")
-        document = await _read_through(metadata, limit=limit, whole=whole)
+        document = await _read_through(metadata, limit=limit, whole=whole, library=library)
         units = document["units"]
         if any(len(unit["assets"]) > 64 for unit in units):
             raise ValueError("workspace_document_visual_limit_select_smaller_range")
         digest, partial = document["sha256"], document["partial"]
         excerpt = render_units(metadata["path"], digest, units, partial=partial)
-        if len(excerpt) > limit:
+        if len(excerpt) > limit and not document.get("in_full"):
             excerpt = render_units(metadata["path"], digest, units, partial=True)[:limit]
             partial = True
         # Scanned pages/figures remain usable evidence even when OCR has no
@@ -236,10 +244,30 @@ def render_units(path: str, digest: str, units: list[dict[str, Any]], *, partial
 
 
 def unit_header(row: dict[str, Any]) -> str:
-    locator = json.dumps(row["locator"], ensure_ascii=False)
     unseen = int(row.get("pictures_not_shown") or 0)
     note = f"; {unseen} picture(s) here were not looked at" if unseen else ""
-    return f"[locator={locator}; extraction={row.get('extraction', 'text')}{note}]"
+    return f"{_unit_place(row)}{row.get('extraction', 'text')}{note}]"
+
+
+def _unit_place(row: dict[str, Any]) -> str:
+    return f"[locator={json.dumps(row['locator'], ensure_ascii=False)}; extraction="
+
+
+def units_in(text: str, units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The units whose place *text* names, with the pictures the whole had no room for."""
+    named = []
+    for unit in units:
+        if _unit_place(unit) not in text:
+            continue
+        if unit.get("spare_assets"):
+            unit = {**unit, "assets": unit["spare_assets"], "pictures_not_shown": 0}
+        named.append(unit)
+    return named
+
+
+def without_unseen_notes(text: str) -> str:
+    """*text* for a reader who gets the pictures of these places after all."""
+    return _UNSEEN_NOTE.sub("", text)
 
 
 def overview_of_source(source: TopicSource, *, limit: int) -> TopicSource:
@@ -296,10 +324,31 @@ def _unit_of(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Turns read in threads of their own, so every use holds the lock.
 _whole_documents: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
+_whole_lock = threading.Lock()
 
 
-async def _read_through(metadata: dict[str, Any], *, limit: int, whole: bool) -> dict[str, Any]:
+def _recalled(identity: tuple) -> dict[str, Any] | None:
+    with _whole_lock:
+        if identity in _whole_documents:
+            _whole_documents.move_to_end(identity)
+        return _whole_documents.get(identity)
+
+
+def _remembered(identity: tuple, document: dict[str, Any]) -> dict[str, Any]:
+    """Keep *document* and return a copy that the caller may change."""
+    with _whole_lock:
+        _whole_documents[identity] = document
+        _whole_documents.move_to_end(identity)
+        while len(_whole_documents) > _KEPT_DOCUMENTS:
+            _whole_documents.popitem(last=False)
+    return copy.deepcopy(document)
+
+
+async def _read_through(
+    metadata: dict[str, Any], *, limit: int, whole: bool, library: bool = False
+) -> dict[str, Any]:
     """Read *metadata*'s document in as many requests as its length needs."""
     requested = metadata.get("locator", {})
     start = next(
@@ -312,7 +361,9 @@ async def _read_through(metadata: dict[str, Any], *, limit: int, whole: bool) ->
     if requested:
         # The pages from there on, not the rest of the book.
         whole, limit = False, min(limit, MAX_DOCUMENT_CHARS)
+    library = library and whole
     identity = (metadata["workspace_id"], metadata["path"], limit)
+    in_full = (*identity[:2], whole_documents.MAX_LIBRARY_CHARS)
     flowing = metadata["path"].lower().endswith(_FLOWING)
 
     async def read(chars: int, **position: Any) -> dict[str, Any]:
@@ -337,13 +388,28 @@ async def _read_through(metadata: dict[str, Any], *, limit: int, whole: bool) ->
             raise ValueError("workspace_document_changed_reselect_source")
         return result
 
-    if whole and identity in _whole_documents:
+    def read_the_rest(sha256: str) -> None:
+        version = {**metadata, "document_sha256": sha256}
+        whole_documents.read_behind(
+            metadata,
+            sha256,
+            lambda: _read_through(version, limit=whole_documents.MAX_LIBRARY_CHARS, whole=True),
+        )
+
+    kept = _recalled(identity) if whole else None
+    full = _recalled(in_full) if library else None
+    on_disk = library and whole_documents.may_be_kept(metadata)
+    if kept or full or on_disk:
         # Every lesson asks for the whole document again. One short read proves
         # that it is still the same file.
-        kept = _whole_documents[identity]
-        probe = await read(512, max_units=1)
-        if probe["document"]["sha256"].lower() == kept["sha256"]:
-            _whole_documents.move_to_end(identity)
+        now = (await read(512, max_units=1))["document"]["sha256"].lower()
+        if on_disk and (full is None or full["sha256"] != now):
+            full = await asyncio.to_thread(whole_documents.load, metadata, now)
+        if full and full["sha256"] == now:
+            return _remembered(in_full, full)
+        if kept and kept["sha256"] == now:
+            if library and kept["cut"]:
+                read_the_rest(now)
             return copy.deepcopy(kept)
 
     begin = {"start_unit": start} if start is not None else {}
@@ -397,7 +463,7 @@ async def _read_through(metadata: dict[str, Any], *, limit: int, whole: bool) ->
                     break
     seen: set[str] = set()
     # A place the learner picked is one place; a plain call stays short.
-    requests = _MAX_REQUESTS if whole else 0 if requested else 3
+    requests = max(_MAX_REQUESTS, limit // 10_000) if whole else 0 if requested else 3
     while follow and follow not in seen and len(seen) < requests and room >= 256:
         seen.add(follow)
         result = await read(min(room, _REQUEST_CHARS), cursor=follow)
@@ -431,12 +497,19 @@ async def _read_through(metadata: dict[str, Any], *, limit: int, whole: bool) ->
         "next_cursor": result.get("next_cursor"),
         "warnings": warnings,
         "coverage": result.get("coverage") or {},
+        "in_full": whole and identity == in_full,
     }
-    if whole:
-        _whole_documents[identity] = copy.deepcopy(document)
-        while len(_whole_documents) > _KEPT_DOCUMENTS:
-            _whole_documents.popitem(last=False)
-    return document
+    document["cut"] = bool(
+        omitted
+        or skipped
+        or result.get("next_cursor")
+        or limit - room + _HEADER_CHARS * len(document["units"]) > limit
+    )
+    if not whole:
+        return document
+    if library and document["cut"]:
+        read_the_rest(sha256)
+    return _remembered(identity, document)
 
 
 def _only_pictures_missing(result: dict[str, Any]) -> bool:
@@ -462,4 +535,4 @@ def _spare_pictures(units: list[dict[str, Any]]) -> None:
             room -= len(unit["assets"])
             continue
         unit["pictures_not_shown"] = len(unit["assets"])
-        unit["assets"] = []
+        unit["spare_assets"], unit["assets"] = unit["assets"], []

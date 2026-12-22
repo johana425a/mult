@@ -301,8 +301,11 @@ async def ground_topic_sources(
             )
 
             # The whole document, cut down to an overview: a route planned from
-            # the first pages of a textbook covers its preface.
-            grounded = await ground_workspace_source(source, max_chars=MAX_BOOK_CHARS, whole=True)
+            # the first pages of a textbook covers its preface. A book too long
+            # for that is read to its end now, before its first lesson.
+            grounded = await ground_workspace_source(
+                source, max_chars=MAX_BOOK_CHARS, whole=True, library=not whole
+            )
             if whole:
                 return grounded
             return overview_of_source(grounded, limit=_MAX_SOURCE_EXCERPT)

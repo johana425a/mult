@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 
-from deeptutor.learning import workspace_sources, workspace_visuals  # noqa: E402
+from deeptutor.learning import whole_documents, workspace_sources, workspace_visuals  # noqa: E402
 from deeptutor.learning.document_pieces import overview, pieces_of, text_pieces  # noqa: E402
 from deeptutor.learning.models import TopicSource, TopicSourceKind  # noqa: E402
 from integration.workspace_documents import joined_units, model_view, without_page_budget  # noqa: E402
@@ -38,14 +38,19 @@ class Files(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         workspace_sources._whole_documents.clear()
+        whole_documents._failed.clear()
         self.requests: list[dict] = []
 
         async def read(workspace_id, **request):
             self.requests.append(request)
             return {**reader.handle_request({'root': str(self.root), **request}), 'workspace_id': workspace_id}
 
-        for name, value in (('_read_document', read), ('current_workspace_id', lambda: 'w1')):
-            patch = mock.patch.object(workspace_sources, name, value)
+        state = mock.Mock()
+        state.return_value.get_runtime_state_dir.return_value = self.root / '.state'
+        self.addCleanup(whole_documents.wait_until_read)
+        for patch in (mock.patch.object(workspace_sources, '_read_document', read),
+                      mock.patch.object(workspace_sources, 'current_workspace_id', lambda: 'w1'),
+                      mock.patch('deeptutor.services.path_service.get_path_service', state)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -203,6 +208,141 @@ class OneSource(Files):
         source = self.ground('book.pdf', max_chars=60_000, whole=True)
         self.assertTrue(source.metadata['requires_visual_input'])
         self.assertEqual([unit['locator']['page'] for unit in source.metadata['units'] if unit['assets']], [4])
+
+
+class ATextbookTooLongForOneTurn(Files):
+    """ADR 0060: the first turn gets parts of it, the next ones the whole text."""
+
+    LIMIT = 60_000
+
+    def lesson(self, path='教科书.md', **options):
+        return self.ground(path, max_chars=self.LIMIT, whole=True, library=True, **options)
+
+    def test_the_whole_text_is_there_once_it_has_been_read_behind_the_turn(self):
+        self.write('教科书.md', note(900))
+        first = self.lesson()
+        self.assertTrue(first.metadata['partial'])
+        self.assertLessEqual(len(first.excerpt), self.LIMIT)
+        whole_documents.wait_until_read()
+        self.requests.clear()
+        second = self.lesson()
+        self.assertEqual([request['max_chars'] for request in self.requests], [512])
+        self.assertFalse(second.metadata['partial'])
+        for number in range(1, 901):
+            self.assertIn(f'第 {number} 节第 11 行', second.excerpt)
+        # A book or a report asks for what fits, and still gets only that.
+        self.assertLessEqual(len(self.ground('教科书.md', max_chars=self.LIMIT, whole=True).excerpt), self.LIMIT)
+
+    def test_it_is_kept_when_the_app_restarts_and_read_again_when_the_file_changes(self):
+        self.write('教科书.md', note(900))
+        self.lesson()
+        whole_documents.wait_until_read()
+        workspace_sources._whole_documents.clear()
+        self.requests.clear()
+        self.assertIn('第 455 节第 3 行', self.lesson().excerpt)
+        self.assertEqual(len(self.requests), 1)
+        self.write('教科书.md', note(900).replace('要点', '重点'))
+        changed = self.lesson()
+        self.assertNotIn('要点', changed.excerpt)
+        whole_documents.wait_until_read()
+        self.assertIn('第 455 节第 3 行:这里讲主题455的一个重点', self.lesson().excerpt)
+        self.assertEqual(len(list((self.root / '.state/document-text').glob('*'))), 1)
+
+    def test_a_short_document_starts_nothing(self):
+        self.write('教科书.md', note(20))
+        with mock.patch.object(whole_documents, 'read_behind') as behind:
+            self.assertFalse(self.lesson().metadata['partial'])
+        behind.assert_not_called()
+
+    def test_a_failed_read_is_not_repeated_with_every_message(self):
+        self.write('教科书.md', note(900))
+        read, tries = workspace_sources._read_document, []
+
+        async def broken(workspace_id, **request):
+            import threading
+
+            if threading.current_thread().name == 'deeptutor-whole-document':
+                tries.append(request)
+                return {'ok': False}
+            return await read(workspace_id, **request)
+
+        with mock.patch.object(workspace_sources, '_read_document', broken), \
+                self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
+            for _ in range(3):
+                self.assertTrue(self.lesson().available)
+                whole_documents.wait_until_read()
+        self.assertEqual(len(tries), 1)
+
+    def test_a_kept_text_that_is_damaged_is_read_again(self):
+        self.write('教科书.md', note(900))
+        self.lesson()
+        whole_documents.wait_until_read()
+        workspace_sources._whole_documents.clear()
+        kept = next((self.root / '.state/document-text').glob('*.json'))
+        kept.write_text('{"format": 1, "docum', encoding='utf-8')
+        with self.assertLogs('deeptutor.learning.whole_documents', 'WARNING'):
+            self.assertTrue(self.lesson().metadata['partial'])
+        whole_documents.wait_until_read()
+        self.assertFalse(self.lesson().metadata['partial'])
+
+    def test_every_page_of_a_long_pdf_keeps_its_number(self):
+        self.pdf('book.pdf', 130, words=360)
+        self.LIMIT = 40_000
+        self.assertTrue(self.lesson('book.pdf').metadata['partial'])
+        whole_documents.wait_until_read()
+        whole = self.lesson('book.pdf')
+        self.assertEqual([unit['locator']['page'] for unit in whole.metadata['units']], list(range(1, 131)))
+
+    def test_a_scanned_page_far_into_the_book_brings_its_picture(self):
+        self.pdf('scan.pdf', 40, blank=tuple(range(2, 41)))
+        source = self.lesson('scan.pdf')
+        page = next(unit for unit in source.metadata['units'] if unit['locator']['page'] == 35)
+        self.assertEqual((page['assets'], page['pictures_not_shown']), ([], 1))
+        header = workspace_sources.unit_header(page)
+        near = workspace_sources.units_in(f'{header}\n', source.metadata['units'])
+        self.assertEqual([(unit['locator']['page'], len(unit['assets'])) for unit in near], [(35, 1)])
+        self.assertNotIn('not looked at', workspace_sources.without_unseen_notes(header))
+
+
+class TheCourseOfALongTextbook(Files):
+    def materials(self, *paths):
+        from deeptutor.learning.topic_materials import build_topic_materials
+
+        return build_topic_materials([
+            TopicSource(kind=TopicSourceKind.WORKSPACE_FILE, id=f's{place}', source_id=path, label=path,
+                        position=place, metadata={'path': path, 'workspace_id': 'w1'})
+            for place, path in enumerate(paths)])
+
+    def test_a_passage_on_any_page_is_found_for_the_lesson(self):
+        from deeptutor.learning import topic_materials
+        from deeptutor.learning.corpus_index import build_materials_manifest, material_gap
+        from deeptutor.learning.lesson_brief import build_lesson_brief
+
+        self.write('教科书.md', note(900).replace('主题457的一个要点', '底物水平磷酸化的一个例子'))
+        with mock.patch.object(topic_materials, 'MAX_BOOK_CHARS', 60_000):
+            rows = []
+            for _ in range(2):
+                index = self.materials('教科书.md').source_index()
+                brief = build_lesson_brief(build_materials_manifest(index), objective_id='k',
+                                           objective_name='底物水平磷酸化')
+                rows.append((brief.coverage, *map(material_gap, index.values())))
+                whole_documents.wait_until_read()
+        self.assertEqual(rows, [('none', 'only parts of it have been read so far'), ('full', '')])
+
+    def test_the_last_of_many_textbooks_is_not_called_unreadable(self):
+        names = [f'书{number}.md' for number in range(5)]
+        for name in names:
+            self.write(name, note(1_300))
+        materials = self.materials(*names)
+        self.assertEqual([row.available for row in materials.materials], [True] * 5)
+        self.assertEqual(materials.warnings, [])
+
+    def test_pages_without_text_are_counted_for_the_tutor(self):
+        from deeptutor.learning.corpus_index import material_gap
+
+        self.pdf('scan.pdf', 6, blank=(2, 5, 6))
+        text = next(iter(self.materials('scan.pdf').source_index().values()))
+        self.assertEqual(material_gap(text), '3 page(s) or picture(s) without text')
 
 
 class PlansAndPieces(Files):

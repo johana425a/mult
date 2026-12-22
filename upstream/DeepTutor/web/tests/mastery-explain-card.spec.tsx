@@ -118,17 +118,19 @@ describe("MasteryExplainCard structured feedback", () => {
       }));
       vi.stubGlobal("fetch", fetchMock);
       const onSubmit = vi.fn();
-      render(
+      const card = (disabled = false) => (
         <MasteryExplainCard
           prompt="Pick one"
           focus={[]}
           progress="1/6"
           pointId="point_1"
           options={["A. alpha", "B. beta", "C. gamma", "D. delta"]}
+          disabled={disabled}
           onSubmit={onSubmit}
-        />,
+        />
       );
-      return { fetchMock, onSubmit };
+      const { rerender } = render(card());
+      return { fetchMock, onSubmit, stream: (on: boolean) => rerender(card(on)) };
     };
     const open = { point_id: "point_1", covered: false, correct: false, answer: "", correct_answer: "" };
 
@@ -176,6 +178,16 @@ describe("MasteryExplainCard structured feedback", () => {
     it("shows what was answered when the page is opened again", async () => {
       drill([{ ...open, covered: true, correct: true, answer: "C", correct_answer: "C" }]);
       expect(await screen.findByText("Correct")).toBeTruthy();
+      expect(screen.queryByText("Submit")).toBeNull();
+    });
+
+    it("shows an answer that was typed in the composer", async () => {
+      const points = [{ ...open }];
+      const { stream } = drill(points);
+      stream(true);
+      Object.assign(points[0], { covered: true, correct: false, answer: "A", correct_answer: "C" });
+      stream(false);
+      expect(await screen.findByText(/^Not quite/)).toBeTruthy();
       expect(screen.queryByText("Submit")).toBeNull();
     });
   });

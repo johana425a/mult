@@ -114,6 +114,53 @@ class LearningTurnAdapter:
                 exc_info=True,
             )
 
+    async def _typed_card_answer(
+        self, *, path_id: str, session_id: str, message: str
+    ) -> dict[str, str]:
+        """The open choice question this message answers, when it plainly does.
+
+        "B" in the composer is the same answer as a tap on B. Left to the tutor
+        it counted only when the model called ``mastery_grade``; when it posed
+        the next question instead, the learner's answer was gone. Anything but a
+        plain pick stays with the tutor.
+        """
+        from deeptutor.learning.models import InteractionStatus
+        from deeptutor.learning.pending import is_typed_choice
+        from deeptutor.learning.storage import LearningStore
+
+        if not path_id or not message.strip():
+            return {}
+        try:
+            interaction = await asyncio.to_thread(LearningStore().get_active_interaction, path_id)
+        except Exception:
+            logger.warning("Failed to read the open question on %s", path_id, exc_info=True)
+            return {}
+        if (
+            interaction is None
+            or interaction.status == InteractionStatus.ANSWERED
+            or interaction.session_id != session_id
+            or interaction.question.question_type != "choice"
+            or not is_typed_choice(message, interaction.question.choice_map)
+        ):
+            return {}
+        return {"question_id": interaction.interaction_id, "text": message}
+
+    async def _check_typed_drill(self, *, path_id: str, message: str) -> dict[str, Any]:
+        """Check a practice drill that the learner answers in the composer.
+
+        Its card has a button for that; "B" in the conversation says the same.
+        Returns the ruling for the tutor, or ``{}``.
+        """
+        if not path_id or not message.strip():
+            return {}
+        from deeptutor.capabilities.mastery.tools import settle_typed_drill
+
+        try:
+            return await settle_typed_drill(path_id, message)
+        except Exception:
+            logger.warning("Failed to check the open drill on %s", path_id, exc_info=True)
+            return {}
+
     async def _grade_submitted_card_answer(
         self,
         execution: _TurnExecution,

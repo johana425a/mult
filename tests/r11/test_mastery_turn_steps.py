@@ -815,11 +815,12 @@ class ToolsAndInstructionsAgree(TurnCase):
         self.assertFalse(set(STEP_CARD_TOOLS) & set(self.policy().offered_tools))
         self.assertFalse(set(STEP_CARD_TOOLS) & set(self.policy("outline").offered_tools))
 
-    def test_a_topic_without_materials_may_read_the_folder(self):
+    def test_a_topic_may_read_the_folder(self):
+        # Also one with materials of its own: the lesson brief names files that
+        # nobody chose, and pages of a chosen book that have no text.
         self.build(MEMORY)
-        for has_materials in (True, False):
-            offered = resolve_mastery_policy(self.progress, has_materials=has_materials)
-            self.assertEqual("workspace_read" in offered.offered_tools, not has_materials)
+        offered = resolve_mastery_policy(self.progress).offered_tools
+        self.assertLessEqual(set(WORKSPACE_READ_TOOLS), set(offered))
 
     def test_a_refused_call_names_what_is_possible(self):
         self.build(MEMORY)
@@ -945,6 +946,15 @@ class TheTurnFollowsTheStep(TurnCase):
         await self.quiz()
         await self.grade(self.pick(False))
         self.change(control_state="micro_drill")
+        context = await self.turn("给我一道微练习")
+        posed = await self.call(
+            context,
+            T.MasteryMicroDrillTool(),
+            question="低温时，胆固醇对膜的作用是什么？",
+            options="A. 防止磷脂紧密堆积\nB. 使膜完全固化\nC. 分解磷脂\nD. 增加膜蛋白",
+            expected_answer="A",
+        )
+        self.assertTrue(posed.success, posed.content)
         row = self.progress.micro_drill_queue[0]
         context = await self.turn("我选" + row["expected_answer"])
         result = await self.call(

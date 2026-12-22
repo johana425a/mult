@@ -137,6 +137,18 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0031 | [学習者の指示を履歴から分けて届ける](adr-0031-learner-requirements.md) |
 | 0032 | [本体のサービスが返す文の翻訳](adr-0032-service-message-language.md) |
 | 0033 | [操作に伴う動きの担当](adr-0033-interaction-motion.md) |
+| 0034 | [DeepTutor の修正を選んで取り込む方針](adr-0034-deeptutor-upstream-fixes.md) |
+| 0035 | [個別学習の行程は、学習者が選んだとおりに進める](adr-0035-mastery-course-flow.md) |
 | 0036 | [長い会話、途中の失敗、過去の回答の表示を担当するモジュール](adr-0036-long-conversations-and-turn-continuity.md) |
 | 0037 | [添付資料の全文を読む担当](adr-0037-attached-source-reading.md) |
 | 0038 | [回答待ちの問題を、会話の中に一枚の完全なカードで出す](adr-0038-open-question-card.md) |
+| 0039 | [モデルが本文に書いた記法の読み取り](adr-0039-model-output-forms.md) |
+| 0040 | [出題と調査レポートで、モデルの返答の乱れに耐える](adr-0040-quiz-and-research-replies.md) |
+| 0042 | [読む形に組み直す教材ファイル](adr-0042-reading-file-layout.md) |
+| 0043 | [本を最後まで書き、読む人の手を消さない](adr-0043-book-generation.md) |
+| 0044 | [選んだ資料を最後まで読む](adr-0044-local-documents-read-in-full.md) |
+| 0045 | [モデルが書いたままの図を描く](adr-0045-drawings-as-models-write-them.md) |
+| 0046 | [読めない資料と、応答しないベクトルサービスに耐える知識ベース](adr-0046-knowledge-base-reliability.md) |
+| 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
+| 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
+| 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |

@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
 from deeptutor.learning.control_plane import (
+    CHOSEN_REVIEW,
     MODULE_REVIEW,
     asked_in_diagnostic,
+    drop_remediation,
     next_step,
     skip_diagnostic_question,
     weakest_objective,
@@ -306,9 +308,9 @@ class StaleInteractionError(MasteryInteractionError):
         )
 
 
-def _unpin_module_review(progress: LearningProgress) -> bool:
-    """Let go of the objective picked for another look at a finished module."""
-    if progress.focus_reason != MODULE_REVIEW:
+def _unpin_review(progress: LearningProgress) -> bool:
+    """Let go of the objective picked for a review, or for another look at a module."""
+    if progress.focus_reason not in {MODULE_REVIEW, CHOSEN_REVIEW}:
         return False
     progress.focus_objective_id = ""
     progress.focus_reason = ""
@@ -707,7 +709,8 @@ class LearningService:
         One correct answer does not master an objective the learner just got
         wrong: it stays pinned until its own gate opens. A quantitative
         objective pinned for any other reason (a review the learner picked) is
-        done when it is answered. A qualitative one still needs explaining.
+        done when it is answered. A qualitative one still needs explaining,
+        unless the learner only came to review it.
         """
         if progress.focus_objective_id != kp_id:
             return
@@ -721,7 +724,11 @@ class LearningService:
         if (
             kp is not None
             and not is_assessed_mastered(progress, kp)
-            and (progress.focus_reason == "wrong_answer" or kp.type in QUALITATIVE_TYPES)
+            and (
+                progress.focus_reason == "wrong_answer"
+                or kp.type in QUALITATIVE_TYPES
+                and progress.focus_reason != CHOSEN_REVIEW
+            )
         ):
             return
         progress.focus_objective_id = ""
@@ -1478,8 +1485,7 @@ class LearningService:
         """Clear the pinned objective so the next turn can advance."""
 
         def clear(tx):
-            tx.progress.focus_objective_id = ""
-            tx.progress.focus_reason = ""
+            drop_remediation(tx.progress)
             tx.touch()
 
         result = self._store.mutate(book_id, clear)
@@ -1537,7 +1543,7 @@ class LearningService:
         """Go on asking although nothing is due, or stop with ``count`` 0."""
 
         def ask(tx):
-            unpinned = not count and _unpin_module_review(tx.progress)
+            unpinned = not count and _unpin_review(tx.progress)
             if unpinned or tx.progress.extra_questions != count:
                 tx.progress.extra_questions = count
                 tx.touch()
@@ -1549,8 +1555,10 @@ class LearningService:
         """Pin the next question to the review item the learner clicked."""
 
         def set_focus(tx):
+            if tx.progress.focus_objective_id != objective_id:
+                drop_remediation(tx.progress)
             tx.progress.focus_objective_id = objective_id
-            tx.progress.focus_reason = "review_selected"
+            tx.progress.focus_reason = CHOSEN_REVIEW
             tx.touch()
 
         result = self._store.mutate(book_id, set_focus)
@@ -1602,7 +1610,7 @@ class LearningService:
                 if question and not review_reset:
                     skip_diagnostic_question(tx.progress, question.knowledge_point_id)
                 tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
-                _unpin_module_review(tx.progress)
+                _unpin_review(tx.progress)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
@@ -1689,6 +1697,13 @@ class LearningService:
                     note=str(note or "").strip()[:500],
                 )
                 tx.progress.deferred_objectives.pop(kp_id, None)
+                # What was still to be corrected or asked about it goes too.
+                drop_remediation(tx.progress, kp_id)
+                pending, active = tx.progress.pending_question, tx.active_interaction()
+                if pending is not None and pending.knowledge_point_id == kp_id:
+                    tx.progress.pending_question = None
+                if active is not None and active.question.knowledge_point_id == kp_id:
+                    tx.abandon_active_interactions()
                 event_type = "mastery.overridden"
             else:
                 if kp_id not in tx.progress.learner_mastery_overrides:
@@ -2057,8 +2072,7 @@ class LearningService:
             # Deferring any objective is a "move on" action. The previous
             # failed target must not stay pinned as next_objective, or the
             # learner sees new material while the engine keeps asking m4.
-            tx.progress.focus_objective_id = ""
-            tx.progress.focus_reason = ""
+            drop_remediation(tx.progress)
             tx.touch()
             tx.emit(
                 "objective.deferred",

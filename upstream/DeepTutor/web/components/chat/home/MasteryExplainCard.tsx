@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import type { LearningFeedback } from "@/lib/mastery-explain";
 
@@ -131,7 +132,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   const [queueStatus, setQueueStatus] = useState<{ covered: number; total: number; complete: boolean } | null>(null);
   const [drillResult, setDrillResult] = useState<{ correct: boolean; answer: string } | null>(null);
   useEffect(() => {
-    if (!progress) return;
+    if (!progress || sent) return;
     const pathId = window.location.pathname.match(/\/learning\/mastery\/([^/]+)/)?.[1] ?? "";
     if (!pathId) return;
     // Background status read: the shared client scopes it to the task's workspace.
@@ -141,7 +142,8 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         if (!data) return;
         setQueueStatus(data);
         if (!pointId || !Array.isArray(data.points)) return;
-        // Opened again later: show what was answered. A point that is no longer
+        // Opened again later, or answered in the composer (hence the new read
+        // after each reply): show what was answered. A point that is no longer
         // queued belongs to an older round, and nothing waits for its answer.
         const point = data.points.find((row) => row.point_id === pointId);
         if (point && !point.covered) return;
@@ -152,7 +154,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         }
       })
       .catch(() => undefined);
-  }, [pointId, progress]);
+  }, [disabled, pointId, progress, sent]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
   const summaryDuplicatesAnswer =
@@ -530,16 +532,7 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
         </div>
       ) : null}
 
-      {sourceFooter ? (
-        <details className="mt-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <summary className="cursor-pointer select-none">
-            {t("Source notes ({{count}})", {
-              count: sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
-            })}
-          </summary>
-          <div className="mt-1 whitespace-pre-line">{sourceFooter}</div>
-        </details>
-      ) : null}
+      {sourceFooter ? <LessonSources note={sourceFooter} className="mt-2" /> : null}
 
       {!readOnly && !(replaced && !progress) ? (
         <>

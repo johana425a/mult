@@ -34,7 +34,7 @@ module_summary` を組み合わせてはいけません。
 | state_id | 意味 | 担当 | 許可される操作 |
 | --- | --- | --- | --- |
 | `diagnostic` | 新しいコースの最初の最大三問。章を順に回り、違う項目を一問ずつ聞きます。講義の前なので、誤答しても補習はありません（ADR 0029 の 9） | 制御層（`diagnostic_objective`）+ `PendingQuestion` | `quiz` |
-| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません | 復習キューに基づく制御層 | `quiz`、`ack_review` |
+| `review_due` | 復習モードでの出題。期限が来た習得済みの項目が先で、なければ長く触れていない項目です。目標点に達していて期限の来た項目もなければ、頼まれるまで出題しません。学習者が一覧で押した項目は、点数や期限に関係なく出します（ADR 0035） | 復習キューに基づく制御層 | `quiz`、`ack_review` |
 | `study_explain` | 採点の前に、まだ習得していない概念・設計の内容を教える必要があります | 制御層。カードは explain ツールが投稿します | `explain` |
 | `study_quiz` | 選択問題を一問出します。期限の来た習得済みの概念・設計もここで復習します | 制御層 + `PendingQuestion` | `quiz` |
 | `wrong_reteach` | 直前の回答が誤答でした。再挑戦の前に教え直します | 制御層。カードは reteach が投稿します | `reteach` |
@@ -60,7 +60,8 @@ module_summary` を組み合わせてはいけません。
 | `study_quiz` | 正答 | 説明が必要な概念・設計は `study_restate`、ほかは次の項目を導出 | quiz を採点済み |
 | `study_quiz` | 誤答 | `wrong_reteach` | 誤答を記録済み |
 | `wrong_reteach` | reteach を投稿 | `micro_drill` | カードの投稿に成功した場合のみ |
-| `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total |
+| `micro_drill` | すべての項目を消化 | `study_quiz` | covered == total。練習として出した項目（`posed`）だけを消化できる |
+| `wrong_reteach`、`micro_drill`、`study_restate`、`assess` | 学習者が後回しにするか、別の復習を押すか、「もうできる」を選ぶ | 段階を導出 | `drop_remediation` が残りの訂正と練習を消す（ADR 0035） |
 | `study_restate` | restate を投稿 | `assess` | カードの投稿に成功した場合のみ |
 | `assess` | 合格 / 不合格 | `mastered` / `study_explain` | 本人の説明があること（ADR 0029） |
 | `study_restate` | assess に合格 | `mastered` | 採点基準に合格 |
@@ -194,6 +195,8 @@ P7 brief: PASS
 
 P8 injection and checks: PASS
 - brief injected in study_explain / wrong_reteach / study_restate
+- since ADR 0060: from the chosen materials first (PDF and Office included), for every step
+  that has an objective; the note on a card names only passages the tutor had this turn
 - none: explicit "NO TEXTBOOK EVIDENCE", model-supplemented
 - reteach structure check: definition/mechanism/example/confusion/exam
 - explain prose marked when sections are missing

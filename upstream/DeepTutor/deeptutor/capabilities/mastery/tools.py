@@ -408,6 +408,12 @@ async def _remember_lesson(
         logger.debug("teaching cache write failed", exc_info=True)
 
 
+def _source_note(kwargs: dict[str, Any], lesson: str) -> str:
+    """Where a lesson comes from, written by the program (ADR 0006)."""
+    note = kwargs.get("_lesson_source_note")
+    return note(lesson) if lesson and callable(note) else ""
+
+
 def _lesson_left_out(kwargs: dict[str, Any], teaching_text: str, tool: str) -> ToolResult | None:
     """Ask once for the lesson when the learner wants one and the card has none.
 
@@ -2658,13 +2664,10 @@ class MasteryQuizTool(BaseTool):
             progress = _load_path(service, path_id)
             if progress is None:
                 return _no_built_path_result("mastery_quiz")
-        source_footer = ""
+        source_footer = _source_note(kwargs, teaching_text)
         workspace_root = str(kwargs.get("_workspace_root") or "").strip()
         glossary_warnings: list[dict[str, str]] = []
         glossary_scope = ""
-        if teaching_text and workspace_root:
-            from deeptutor.learning.question_card import teaching_sources
-            _, source_footer = teaching_sources(workspace_root, teaching_text)
         if workspace_root:
             from deeptutor.learning.question_card import glossary_warnings as find_glossary_warnings
             glossary_warnings, glossary_scope = find_glossary_warnings(
@@ -2990,7 +2993,7 @@ def _next_gate_error(progress: LearningProgress, kp_id: str, mode: str = "") -> 
     return None
 
 
-def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
+def _micro_drill_queue(points: str, kp_id: str = "") -> list[dict[str, Any]]:
     """Build stable queue rows from rubric lines: point|status|correction."""
     rows = []
     for line in points.splitlines():
@@ -3000,6 +3003,7 @@ def _micro_drill_queue(points: str) -> list[dict[str, Any]]:
                 {
                     "point_id": hashlib.sha256(cells[0].encode("utf-8")).hexdigest()[:12],
                     "point": cells[0],
+                    "knowledge_point_id": kp_id,
                     "priority": len(rows),
                     "covered": False,
                 }
@@ -3084,6 +3088,38 @@ def _recovered_drill(
     return None
 
 
+def _drill_choices(row: dict[str, Any] | None) -> dict[str, str]:
+    """The options of the drill on the learner's card, or none when there is no card.
+
+    A mistake is queued with the question it was made on. That is not a drill
+    until one has been posed: an answer matched against it closed the point
+    although nobody had practised anything.
+    """
+    if row is None or not row.get("posed", True) or not row.get("question"):
+        return {}
+    texts = [
+        f"{option.get('label')}. {option.get('body')}" if isinstance(option, dict) else str(option)
+        for option in row.get("options") or []
+    ]
+    return parse_options(texts)
+
+
+async def settle_typed_drill(path_id: str, message: str) -> dict[str, Any]:
+    """Check the drill on the card when *message* plainly picks one of its options."""
+    progress = await asyncio.to_thread(_load_path, _new_service(), path_id)
+    if progress is None or progress.pending_question is not None:
+        return {}
+    row = next((row for row in progress.micro_drill_queue or [] if not row.get("covered")), None)
+    choices = _drill_choices(row)
+    if not choices or not is_typed_choice(message, choices):
+        return {}
+    result = await MasteryMicroDrillResultTool().execute(
+        _mastery_path_id=path_id, point_id=row.get("point_id"), answer=message
+    )
+    checked = (result.metadata or {}).get("mastery_micro_drill") or {}
+    return {**checked, "ruling": result.content} if result.success else {}
+
+
 class MasteryMicroDrillTool(BaseTool):
     """Serve one queued error point as a server-graded practice card."""
 
@@ -3163,6 +3199,7 @@ class MasteryMicroDrillTool(BaseTool):
                     row["question"] = question
                     row["options"] = options
                     row["expected_answer"] = expected
+                    row["posed"] = True
             tx.touch()
 
         await asyncio.to_thread(service.store.mutate, path_id, store)
@@ -3205,8 +3242,8 @@ class MasteryMicroDrillResultTool(BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         path_id = _resolve_path_id(kwargs)
         point_id = str(kwargs.get("point_id") or "").strip()
-        answer = str(kwargs.get("answer") or "").strip().upper()[:2]
-        if not path_id or not answer:
+        said = str(kwargs.get("answer") or "").strip()
+        if not path_id or not said:
             return ToolResult(content="path_id and answer are required.", success=False)
         service = _new_service()
         progress = _load_path(service, path_id)
@@ -3224,12 +3261,22 @@ class MasteryMicroDrillResultTool(BaseTool):
         item = next((row for row in (progress.micro_drill_queue or []) if row.get("point_id") == point_id), None)
         if item is None:
             return ToolResult(content="Unknown micro-drill point.", success=False)
-        if not str(item.get("question") or "") or not str(item.get("expected_answer") or ""):
+        choices = _drill_choices(item)
+        if not choices or not str(item.get("expected_answer") or ""):
             return ToolResult(
                 content=(
                     "No drill has been posed for this point yet, so there is no answer to "
                     "record. Pose it with mastery_micro_drill."
                 ),
+                success=False,
+            )
+        answer = resolve_choice_submission(said, choices)
+        if not answer:
+            # Unreadable is not wrong. "选B" used to be compared letter by letter.
+            return ToolResult(
+                content="Not checked: the answer names no single option. Use its letter: "
+                + ", ".join(choices)
+                + ".",
                 success=False,
             )
         correct = answer == str(item.get("expected_answer") or "").upper()
@@ -3599,17 +3646,8 @@ class MasteryExplainTool(BaseTool):
             "teaching_text": teaching_text,
             "lesson_coverage": str(kwargs.get("_mastery_lesson_coverage") or ""),
         }
-        workspace_root = str(kwargs.get("_workspace_root") or "").strip()
-        if workspace_root:
-            try:
-                from deeptutor.learning.question_card import teaching_sources
-                _, source_footer = teaching_sources(
-                    workspace_root, "\n".join([teaching_text, prompt, *focus])
-                )
-                if source_footer:
-                    payload["source_footer"] = source_footer
-            except Exception:
-                pass
+        if source_footer := _source_note(kwargs, teaching_text):
+            payload["source_footer"] = source_footer
         loop_state = kwargs.get("_mastery_loop_state")
         if isinstance(loop_state, dict):
             loop_state["review_handoff_explained"] = True
@@ -3716,14 +3754,6 @@ class MasteryReteachTool(BaseTool):
                 )
                 if control.pending_action != "reteach":
                     return _not_this_step("A correction card", control)
-        workspace_root = str(kwargs.get("_workspace_root") or "").strip()
-        source_footer = ""
-        if workspace_root:
-            try:
-                from deeptutor.learning.question_card import teaching_sources
-                _, source_footer = teaching_sources(workspace_root, text)
-            except Exception:
-                source_footer = ""
         payload = {
             "knowledge_point_id": kp_id,
             "prompt": text,
@@ -3737,9 +3767,8 @@ class MasteryReteachTool(BaseTool):
                 "nextActions": ["micro_drill", "continue"],
             },
         }
-        if source_footer:
+        if source_footer := _source_note(kwargs, text):
             payload["source_footer"] = source_footer
-        path_id = _resolve_path_id(kwargs)
         if path_id:
             service = _new_service()
 
@@ -3947,7 +3976,9 @@ class MasteryGradeTool(BaseTool):
                             "expected_answer": str(
                                 getattr(question, "expected_answer", "") or ""
                             ),
+                            "knowledge_point_id": question.knowledge_point_id,
                             "covered": False,
+                            "posed": False,
                         }
                     ]
             apply_control_quiz_result(
@@ -4363,7 +4394,7 @@ class MasteryAssessTool(BaseTool):
                         "status": cells[1],
                         "correction": cells[2] if len(cells) > 2 else "",
                     })
-            queue = _micro_drill_queue(points)
+            queue = _micro_drill_queue(points, kp_id)
             if queue:
                 def remember_queue(tx):
                     tx.progress.micro_drill_queue = queue

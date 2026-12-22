@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
+import { LessonSources } from "@/components/chat/home/LessonSources";
 import { apiFetch } from "@/lib/api";
 import { useCardSubmission } from "@/hooks/use-card-submission";
 import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
@@ -304,14 +305,7 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
         </div>
       ) : null}
       {question.sourceFooter && (grade || !question.teachingAfter) ? (
-        <details className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
-          <summary className="cursor-pointer select-none">
-            {t("Source notes ({{count}})", {
-              count: question.sourceFooter.split("\n").filter((line) => line.trim().startsWith("- ")).length || 1,
-            })}
-          </summary>
-          <div className="mt-1 whitespace-pre-line">{question.sourceFooter}</div>
-        </details>
+        <LessonSources note={question.sourceFooter} className="mb-3" />
       ) : null}
       {!glossaryHidden && question.glossaryWarnings.length > 0 ? (
         <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-[var(--foreground)]">

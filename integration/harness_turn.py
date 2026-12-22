@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -194,6 +195,12 @@ def _mastery_grade_fallback(payload, language):
 
 
 
+@functools.lru_cache(maxsize=16)
+def _text_digest(content):
+    """A textbook of millions of characters is checked before every tool call."""
+    return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 def _source_snapshot(context, owner):
     """Freeze authoritative source versions, not the current viewport or prompt."""
     from integration.execution_workspace_binding import owner_workspace_binding
@@ -208,8 +215,9 @@ def _source_snapshot(context, owner):
                      'version': digest([metadata.get('mastery_path_id'), list(context.knowledge_bases or [])])})
     for name in ('source_index', 'mastery_topic_source_index'):
         for source_id, content in sorted((metadata.get(name) or {}).items()):
+            version = _text_digest(content) if isinstance(content, str) else digest(content)
             rows.append({'owner':owner, 'scope':workspace_id, 'source_id':name+':'+source_id,
-                'version':digest(content), 'sha256':digest(content)})
+                'version':version, 'sha256':version})
     material_ids = {metadata.get('reading_material_id')} - {None, ''}
     for name in ('reading_references', 'source_references'):
         for reference in metadata.get(name) or []:
