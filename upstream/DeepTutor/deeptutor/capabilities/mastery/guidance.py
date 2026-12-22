@@ -10,7 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 from deeptutor.capabilities.mastery.mode import MODE_BUTTONS
-from deeptutor.learning.control_plane import LEARNER_STOPS, REVIEW_EARLY, ROUTE_COMPLETE
+from deeptutor.learning.control_plane import (
+    LEARNER_STOPS,
+    LESSON_FIRST,
+    REVIEW_EARLY,
+    ROUTE_COMPLETE,
+)
 
 _POSE = "pose it with mastery_quiz, last, because that call ends the turn."
 
@@ -96,6 +101,18 @@ def next_action(control: Any, *, objective_id: str = "", objective_name: str = "
         return (
             "Every objective of this module is mastered. One question on"
             f"{target} closes it: {_POSE}"
+        )
+    if getattr(control, "state_id", "") == "diagnostic":
+        return (
+            "The course opens with a few questions, one each on different objectives, to see "
+            "what the learner already knows. Say so before the first, and that not knowing is "
+            f"fine. The next one is on{target}, without a lesson: {_POSE}"
+        )
+    if LESSON_FIRST in blockers:
+        return (
+            f"The learner has to be taught{target} first, on the same card as the question: "
+            "the lesson goes in teaching_text of mastery_quiz, last, because that call ends "
+            "the turn, and text outside the card is not shown."
         )
     return f"The next question is on{target}: {_POSE}"
 

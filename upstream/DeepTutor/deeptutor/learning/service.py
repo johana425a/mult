@@ -6,7 +6,13 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
-from deeptutor.learning.control_plane import MODULE_REVIEW, weakest_objective
+from deeptutor.learning.control_plane import (
+    MODULE_REVIEW,
+    asked_in_diagnostic,
+    next_step,
+    skip_diagnostic_question,
+    weakest_objective,
+)
 from deeptutor.learning.grading import classify_error, grade_answer
 from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
@@ -88,6 +94,7 @@ def _reserved_objective_ids(progress: LearningProgress) -> set[str]:
     ids.update(progress.feynman_explanations)
     ids.update(progress.deferred_objectives)
     ids.update(progress.explained_objectives)
+    ids.update(progress.diagnostic_asked)
     ids.update(attempt.knowledge_point_id for attempt in progress.quiz_attempts)
     ids.update(record.knowledge_point_id for record in progress.error_records)
     ids.update(task.knowledge_point_id for task in progress.review_queue)
@@ -399,6 +406,9 @@ class LearningService:
         for key in list(progress.explained_objectives):
             if key not in new_kp_ids:
                 del progress.explained_objectives[key]
+        progress.diagnostic_asked = [
+            kp_id for kp_id in progress.diagnostic_asked if kp_id in new_kp_ids
+        ]
         progress.error_records = [
             r for r in progress.error_records if r.knowledge_point_id in new_kp_ids
         ]
@@ -456,8 +466,11 @@ class LearningService:
         review: bool = False,
     ) -> None:
         if not attempt.is_correct:
-            progress.focus_objective_id = attempt.knowledge_point_id
-            progress.focus_reason = "wrong_answer"
+            if not asked_in_diagnostic(progress, attempt.knowledge_point_id):
+                # The diagnosis asks ahead of the lessons. A miss there does not
+                # make a later module the one to study next.
+                progress.focus_objective_id = attempt.knowledge_point_id
+                progress.focus_reason = "wrong_answer"
             # A wrong retrieval is negative evidence even for a qualitative
             # objective that passed earlier. Leaving the qualitative flag true
             # made a failed micro-drill report mastery=1.0 / mastered=true.
@@ -627,6 +640,7 @@ class LearningService:
             for rec in progress.error_records
         )
         already_scheduled = knowledge_point_id in progress.repetition_states
+        diagnosing = asked_in_diagnostic(progress, knowledge_point_id)
         self.record_quiz_attempt(
             progress,
             QuizAttempt(
@@ -673,7 +687,9 @@ class LearningService:
             if is_correct:
                 self._release_focus(progress, knowledge_point_id)
             kp_type = progress.knowledge_types.get(knowledge_point_id)
-            if kp_type is not None and scheduler is not None:
+            # What the diagnosis asked about has not been taught, so there is
+            # nothing to review tomorrow.
+            if kp_type is not None and scheduler is not None and not diagnosing:
                 state = progress.repetition_states.get(
                     knowledge_point_id
                 ) or scheduler.get_initial_state(
@@ -1568,12 +1584,15 @@ class LearningService:
         def abandon(tx):
             interaction = tx.active_interaction()
             abandoned = tx.abandon_active_interactions() > 0
+            question = tx.progress.pending_question or (interaction and interaction.question)
             if tx.progress.pending_question is not None:
                 tx.progress.pending_question = None
                 abandoned = True
             if not abandoned:
                 return False
             if not replaced:
+                if question and not review_reset:
+                    skip_diagnostic_question(tx.progress, question.knowledge_point_id)
                 tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
                 _unpin_module_review(tx.progress)
             if review_reset:
@@ -1601,6 +1620,12 @@ class LearningService:
             progress.learner_mastery_overrides = {}
             progress.deferred_objectives = {}
             progress.explained_objectives = {}
+            progress.teaching_cache = {}
+            progress.micro_drill_queue = []
+            progress.focus_objective_id = ""
+            progress.focus_reason = ""
+            progress.control_state = ""
+            progress.chapter_test_passed = False
             progress.extra_questions = 0
             progress.pending_question = None
             progress.feynman_retries = {}
@@ -1608,6 +1633,10 @@ class LearningService:
             progress.stage_failure_counts = {}
             progress.stage_failure_notes = {}
             progress.diagnostic = None
+            progress.diagnostic_state = "running"
+            progress.diagnostic_correct = 0
+            progress.diagnostic_total = 0
+            progress.diagnostic_asked = []
             progress.current_kp_index = 0
             progress.current_module_id = progress.modules[0].id if progress.modules else ""
             tx.abandon_active_interactions()
@@ -1615,6 +1644,19 @@ class LearningService:
             tx.emit("path.reset", {})
 
         progress, _ = self._store.mutate(book_id, reset)
+        return progress
+
+    def end_diagnostic(self, book_id: str) -> LearningProgress:
+        """Go straight to the lessons, because the learner asks for one."""
+
+        def end(tx):
+            if tx.progress.diagnostic_state != "running":
+                return
+            tx.progress.diagnostic_state = "done"
+            tx.touch()
+            tx.emit("diagnostic.ended", {"asked": list(tx.progress.diagnostic_asked)})
+
+        progress, _ = self._store.mutate(book_id, end)
         return progress
 
     def set_learner_mastery_override(
@@ -1663,7 +1705,10 @@ class LearningService:
         if not kp_id:
             return
         self.update_mastery(progress, kp_id, self.calculate_mastery(progress, kp_id))
-        if scheduler is None:
+        not_taught_yet = (
+            kp_id in progress.diagnostic_asked and kp_id not in progress.repetition_states
+        )
+        if scheduler is None or not_taught_yet:
             return
         kp_type = progress.knowledge_types.get(kp_id)
         attempts = [
@@ -1971,7 +2016,7 @@ class LearningService:
         """Skip this objective for now without recording mastery."""
 
         def defer(tx):
-            from deeptutor.learning.policy import find_knowledge_point, is_mastered, next_objective
+            from deeptutor.learning.policy import find_knowledge_point, is_mastered
 
             target_id = str(kp_id or "").strip()
             if not target_id:
@@ -1979,7 +2024,7 @@ class LearningService:
                 if pending is not None:
                     target_id = pending.knowledge_point_id
                 else:
-                    target_id = next_objective(tx.progress).knowledge_point_id
+                    target_id = next_step(tx.progress).knowledge_point_id
             kp, _, _ = find_knowledge_point(tx.progress, target_id)
             if kp is None:
                 raise MasteryInteractionError(f"Unknown objective {target_id!r}")
@@ -2000,6 +2045,7 @@ class LearningService:
                 knowledge_point_id=target_id,
                 note=str(note or "").strip()[:500],
             )
+            skip_diagnostic_question(tx.progress, target_id)
             # Deferring any objective is a "move on" action. The previous
             # failed target must not stay pinned as next_objective, or the
             # learner sees new material while the engine keeps asking m4.

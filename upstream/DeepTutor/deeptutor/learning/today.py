@@ -25,7 +25,7 @@ _MISTAKE_RESULTS = ("incorrect", "partial")
 
 def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
     from deeptutor.learning import policy
-    from deeptutor.learning.control_plane import next_step
+    from deeptutor.learning.control_plane import in_diagnostic, next_step
 
     deferred = set(progress.deferred_objectives)
     name = policy.path_display_name(progress)
@@ -50,6 +50,11 @@ def _path_items(progress, now: float) -> tuple[list[dict], dict | None]:
                 "question_count": 0,
                 "question_ids": [],
             }
+        )
+    if in_diagnostic(progress):
+        # Starting from here asks for a lesson, and that ends the diagnosis.
+        progress = progress.model_copy(
+            update={"diagnostic_state": "done", "pending_question": None}
         )
     step = next_step(progress, now=now, include_reviews=False)
     learn = None

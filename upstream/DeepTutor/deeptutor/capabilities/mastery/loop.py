@@ -34,6 +34,7 @@ from deeptutor.learning.requests import (
     answers_micro_drill,
     asks_for_another_question,
     asks_for_explanation,
+    asks_for_lessons_first,
     asks_for_micro_drill,
     asks_for_practice,
     asks_for_question,
@@ -481,8 +482,9 @@ class MasteryLoopCapability:
             updated["_mastery_loop_state"] = state
             updated["_mastery_card_skip"] = context.metadata.get("mastery_card_skip")
             # An explanation of theirs may well say "解释" too.
-            updated["_mastery_wants_teaching"] = asks_for_explanation(
-                _learner_message(context)
+            said = _learner_message(context)
+            updated["_mastery_wants_teaching"] = (
+                asks_for_explanation(said) or asks_for_lessons_first(said)
             ) and not (_next_card(context) == "assess" and _can_be_assessed(context))
             if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
                 updated["_mastery_card_already"] = True

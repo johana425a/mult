@@ -83,7 +83,9 @@ from deeptutor.learning.control_plane import (
     _trace as trace_control,
     apply_quiz_result as apply_control_quiz_result,
     apply_transition as apply_control_transition,
+    asked_in_diagnostic,
     build_state as build_control_state,
+    lesson_owed,
     next_step,
     pin_explanation,
 )
@@ -424,7 +426,7 @@ def _lesson_left_out(kwargs: dict[str, Any], teaching_text: str, tool: str) -> T
     state["lesson_asked_for"] = True
     return ToolResult(
         content=(
-            "The learner asked to be taught, and this card has no lesson. Text outside the "
+            "The learner is to be taught this first, and the card has no lesson. Text outside the "
             f"card is not shown to them: call {tool} again with the lesson in teaching_text."
         ),
         success=False,
@@ -2638,13 +2640,17 @@ class MasteryQuizTool(BaseTool):
             and str(cached.get("source_key") or "") == source_key
         ):
             teaching_text = str(cached.get("text") or "")
+        if _mode_of(kwargs) != "review" and lesson_owed(progress, kp_id):
+            kwargs["_mastery_wants_teaching"] = True
         left_out = _lesson_left_out(kwargs, teaching_text, "mastery_quiz")
         if left_out is not None:
             return left_out
         # The lesson usually states the answer. Once it has been shown, it waits
         # until the question is answered, unless the learner asks for it again.
+        # The diagnosis asks what they know without it.
         shown_before = isinstance(cached, dict) and cached.get("source_key") == source_key
-        lesson_after = shown_before and not kwargs.get("_mastery_wants_teaching")
+        diagnosing = asked_in_diagnostic(progress, kp_id)
+        lesson_after = (shown_before or diagnosing) and not kwargs.get("_mastery_wants_teaching")
         if teaching_text:
             await _remember_lesson(service, path_id, kp_id, source_key, teaching_text)
             progress = _load_path(service, path_id)
@@ -3915,7 +3921,9 @@ class MasteryGradeTool(BaseTool):
         def apply_grade_control(tx):
             # The diagnostic asks about what has not been taught yet. A miss
             # there means "teach this", not "drill it before the lesson".
-            diagnosing = tx.progress.diagnostic_state == "running"
+            diagnosing = asked_in_diagnostic(
+                tx.progress, interaction.question.knowledge_point_id
+            )
             if not is_correct and not diagnosing:
                 question = interaction.question
                 uncovered = [
@@ -4035,6 +4043,9 @@ class MasteryGradeTool(BaseTool):
         step, do_next = _follow_path(kwargs, _load_path(service, path_id) or progress)
         if mastered:
             next_move = f"going: this objective is mastered. {do_next}"
+        elif step.knowledge_point_id != pending.knowledge_point_id:
+            # The diagnosis goes on to another objective, or to the first lesson.
+            next_move = f"going. {do_next}"
         elif gate == "qualitative":
             next_move = (
                 "going on the same objective — but this one is gated "
@@ -5077,6 +5088,11 @@ class MasteryProfileTool(BaseTool):
             session_id=_resolve_session_id(kwargs),
             turn_id=_resolve_turn_id(kwargs),
         )
+        follow: dict[str, Any] = {}
+        if "teaching_strategy" in changed and any(m.knowledge_points for m in progress.modules):
+            # Taught first means no opening diagnosis, so the next step is another one.
+            step, do_next = _follow_path(kwargs, progress)
+            follow = {"next": step.to_dict(), "do_next": do_next}
         return _json_result(
             {
                 "status": "recorded",
@@ -5085,6 +5101,7 @@ class MasteryProfileTool(BaseTool):
                 # unchanged answer must not read back as new information.
                 "updated_fields": changed,
                 **_profile_status(progress),
+                **follow,
             },
             meta_key="mastery_profile",
         )

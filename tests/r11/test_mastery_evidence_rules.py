@@ -405,6 +405,21 @@ class LearnerAnswers(MasteryCase):
             self.assertEqual((payload or {}).get("question_id"), question_id if dropped else None)
         self.assertEqual(self.progress.quiz_attempts, [])
 
+    async def test_not_knowing_closes_the_card_of_the_opening_diagnosis_only(self):
+        self.build(MEMORY)
+        await self.quiz()
+        for state, message, dropped in (
+            ("done", "不知道", False),
+            ("running", "为什么？", False),
+            ("running", "不知道", True),
+        ):
+            self.change(diagnostic_state=state)
+            payload = await _Adapter()._skip_card_question(
+                _Execution(), path_id=PATH, skip={}, message=message
+            )
+            self.assertEqual(bool(payload), dropped, message)
+        self.assertEqual((self.progress.diagnostic_asked, self.progress.quiz_attempts), (["k0"], []))
+
     async def test_the_tutor_cannot_skip_on_its_own(self):
         self.build(MEMORY)
         await self.quiz()
