@@ -3127,6 +3127,12 @@ export function ChatStateAdapterProvider({
       }
       let command = msg as ClientCommand;
       followSubscribedTurn(runner, command);
+      if (type === "subscribe_turn" || type === "resume_from") {
+        // The server owns this turn, so reading it has no time limit. A
+        // connection that opens later resumes it from the cursor by itself.
+        runner.client.send(command, { durable: false });
+        return Promise.resolve(true);
+      }
       if (start && attempt === 0) {
         // A new turn on this connection. The previous turn's late events
         // (a DONE after a Stop, say) must never end or fill this one.

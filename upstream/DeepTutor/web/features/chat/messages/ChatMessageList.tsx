@@ -114,6 +114,7 @@ import ContextReferenceTree, {
 } from "@/components/chat/home/ContextReferenceTree";
 import {
   AssistantActivity,
+  StreamingStatus,
   NestedTraceFlow,
   TraceFlow,
 } from "@/features/chat/trace/TracePresentation";
@@ -227,23 +228,21 @@ const MODE_BADGE_LABELS: Record<string, string> = {
  */
 const ROW_GUTTER = 27;
 
-function processContentKey(
-  segments: MessageSegment[],
-  settled: boolean,
-): string {
-  return segments
-    .map((seg) =>
-      seg.kind === "ask_user"
-        ? `q${seg.key}:${JSON.stringify(seg.data)}`
-        : settled
-          ? seg.key
-          : seg.kind === "text"
-            ? `t${seg.key}:${seg.text.length}`
-            : seg.kind === "trace"
-              ? `r${seg.key}:${seg.events.length}`
-              : seg.key,
-    )
-    .join("|");
+const NO_EVENTS: StreamEvent[] = [];
+
+/** Whether two runs of working-out hold the same prose, steps and cards. */
+function sameProcess(a: MessageSegment[], b: MessageSegment[]): boolean {
+  return a.length === b.length && a.every((segment, index) => {
+    const other = b[index];
+    if (segment === other) return true;
+    if (segment.key !== other.key) return false;
+    if (segment.kind === "text") return other.kind === "text" && segment.text === other.text;
+    if (segment.kind === "trace") {
+      return other.kind === "trace" && segment.events.length === other.events.length &&
+        segment.events.every((event, at) => event === other.events[at]);
+    }
+    return segment.kind === other.kind && JSON.stringify(segment) === JSON.stringify(other);
+  });
 }
 
 /**
@@ -271,6 +270,10 @@ function processContentKey(
  * React cannot skip a subtree whose elements it has never seen, so the whole
  * trace re-rendered for the answer's full length: profiled over one 35s turn,
  * 2905 renders costing 10.3s, none of which changed a pixel.
+ *
+ * The comparison is by the events themselves, which a delta leaves alone. Their
+ * number and the segments' keys are not enough: another version of the answer,
+ * or the whole record after its preview, can have the same ones.
  *
  * ``events`` is deliberately left out of the comparison. It is read only to
  * verify reading-material locators, and anything that could verify one is a
@@ -338,8 +341,7 @@ const ProcessBody = memo(
     a.settled === b.settled &&
     a.readingMaterialId === b.readingMaterialId &&
     a.readingMaterialRevision === b.readingMaterialRevision &&
-    processContentKey(a.segments, a.settled) ===
-      processContentKey(b.segments, b.settled),
+    sameProcess(a.segments, b.segments),
 );
 
 /**
@@ -2722,6 +2724,11 @@ export const ChatMessageList = memo(function ChatMessageList({
           </div>
         );
       })}
+      {/* A conversation opened while its answer is being written: nothing of
+          that answer has arrived yet. */}
+      {isStreaming && messageRows.at(-1)?.msg.role === "user" ? (
+        <StreamingStatus events={NO_EVENTS} isStreaming />
+      ) : null}
       {/* Posed in another conversation of this path, or on a branch that is not
           shown: no message here can host the card, and it is still owed. */}
       {openMasteryQuestion && openQuestionIndex < 0 ? (

@@ -144,7 +144,7 @@ it("shows a due task in the open conversation while its answer is written", asyn
   });
   act(() => socket.open());
   await waitFor(() => expect(socket.sent).toContainEqual(
-    expect.objectContaining({ type: "subscribe_turn", turn_id: "due" }),
+    expect.objectContaining({ type: "resume_from", turn_id: "due" }),
   ));
   act(() => {
     socket.frame("due", 1, "session");
