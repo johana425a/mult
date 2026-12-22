@@ -2168,5 +2168,26 @@
         "materialExtraction": null
       }
     }
+  },
+  "deepsteam": {
+    "reading": "DeepSteam의 현재 모델을 확인하는 중…",
+    "unavailable": "현재 연결을 확인할 수 없습니다. 데스크톱 서비스가 실행 중인지 확인한 후 다시 시도하세요.",
+    "routeAccount": "계정 로그인",
+    "routeKey": "API 연결",
+    "routeCurrent": "현재 연결",
+    "textVerified": "텍스트 연결 확인됨",
+    "textPending": "텍스트 연결 미확인",
+    "visionVerified": "이미지 입력 확인됨",
+    "visionConfigured": "이미지 입력 설정됨(테스트 전)",
+    "visionPending": "이미지 입력 미확인",
+    "narration": "내레이션: {{mode}}",
+    "narrationWindows": "이 컴퓨터의 Windows 음성",
+    "narrationBrowser": "브라우저 음성(동영상 내보내기는 별도 설정 필요)",
+    "narrationOther": "별도 음성 서비스",
+    "narrationOff": "꺼짐",
+    "enableNarration": "이 컴퓨터의 내레이션 켜기",
+    "mediaHint": "이미지 및 동영상 생성 서비스는 설정에서 따로 선택할 수 있습니다.",
+    "madeWithAi": "AI의 도움으로 제작 · 주요 도구: Codex",
+    "localDocuments": "문서는 이 컴퓨터에서 읽으므로 분석 API가 필요하지 않습니다. 스캔한 페이지에는 내장 OCR을 사용합니다. 도표, 수식, 복잡한 레이아웃은 원문과 대조하세요. 읽기 안내는 결과와 함께 보관됩니다."
   }
 }

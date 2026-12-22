@@ -1341,7 +1341,7 @@ function HomePage() {
 
       {/* Footer — flows with content, at the very end */}
       <div className="mt-auto pt-12 pb-4 text-center text-xs text-muted-foreground/40">
-        DeepSteam · 本作品由AI辅助生成 · 主要工具：Codex
+        DeepSteam · {t('deepsteam.madeWithAi')}
       </div>
     </div>
   );
