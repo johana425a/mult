@@ -155,14 +155,18 @@ const WEAK_TRIGGERS = new Set(
   ).split(" "),
 );
 
+/** Formulas and units of `mhchem` (see lib/markdown-math.ts): `\ce{H2O}`, but not the folder `D:\ce`. */
+const CHEMISTRY = new Set(["ce", "pu"]);
+
 /**
  * Does this control sequence, found in running prose, argue that a formula
  * starts here? A trigger only opens the search — the whole candidate fragment
  * still has to be made of known commands (see `KATEX_COMMANDS`).
  */
-export function isMathTriggerCommand(name: string): boolean {
+export function isMathTriggerCommand(name: string, next = ""): boolean {
   return (
-    name.length >= 3 && KATEX_COMMANDS.has(name) && !WEAK_TRIGGERS.has(name)
+    (next === "{" && CHEMISTRY.has(name)) ||
+    (name.length >= 3 && KATEX_COMMANDS.has(name) && !WEAK_TRIGGERS.has(name))
   );
 }
 

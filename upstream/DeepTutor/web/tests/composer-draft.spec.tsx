@@ -49,11 +49,12 @@ type HarnessProps = {
   capabilities?: CapabilityDef[];
   conversationId?: string | null;
   onAddFiles?: (files: File[]) => void;
+  prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
 };
 
 function Harness({
   onSend = () => {}, onStop = () => {}, submissionBlocked = false, streaming = false, waiting = false,
-  capabilities, conversationId, onAddFiles = () => {},
+  capabilities, conversationId, onAddFiles = () => {}, prefillInputRef,
 }: HarnessProps) {
   const composerRef = useRef<HTMLDivElement>(null);
   const capMenuRef = useRef<HTMLDivElement>(null);
@@ -125,6 +126,7 @@ function Harness({
       onSelectCapability={() => {}}
       onCancelStreaming={onStop}
       conversationId={conversationId}
+      prefillInputRef={prefillInputRef}
     />
   );
 }
@@ -318,6 +320,23 @@ it("lets a turn that waits for an answer be answered with Enter, or stopped", as
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onSend).toHaveBeenCalledWith("Start with transport");
   expect(onStop).toHaveBeenCalledTimes(1);
+});
+
+it("puts a text into the box without dropping what the learner typed", async () => {
+  drafts.read.mockResolvedValue(undefined);
+  drafts.save.mockResolvedValue(undefined);
+  const prefill: { current: ((text: string) => void) | null } = { current: null };
+  render(<Harness prefillInputRef={prefill} streaming />);
+  await act(async () => {});
+  const input = screen.getByRole("textbox");
+
+  act(() => prefill.current?.("Explain this passage"));
+  expect(input).toHaveValue("Explain this passage");
+
+  fireEvent.change(input, { target: { value: "half a question" } });
+  act(() => prefill.current?.("Explain this passage"));
+  act(() => prefill.current?.("Explain this passage"));
+  expect(input).toHaveValue("Explain this passage\nhalf a question");
 });
 
 it("keeps the further capabilities open for a learner who clicks to see them", () => {

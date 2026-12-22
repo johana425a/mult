@@ -1,5 +1,8 @@
 "use client";
 
+import { maskCodeBlocks, maskCodeSpans, maskSpans } from "@/lib/markdown-code";
+import { linkTarget } from "@/lib/markdown-file-link";
+
 const INVISIBLE_CONTROL_REGEX =
   /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
 const EMPTY_DETAILS_REGEX =
@@ -8,9 +11,6 @@ const EMPTY_SUMMARY_REGEX =
   /<summary(?:\s[^>]*)?>\s*(?:&nbsp;|\s|<br\s*\/?>)*\s*<\/summary>/gi;
 const EMPTY_PROGRESS_REGEX =
   /<progress(?:\s[^>]*)?>\s*(?:&nbsp;|\s|<br\s*\/?>)*\s*<\/progress>/gi;
-const RAW_INPUT_REGEX = /<input(?:\s[^>]*)?>/gi;
-const EMPTY_FORM_CONTROL_REGEX =
-  /<(textarea|select|button|meter)(?:\s[^>]*)?>\s*(?:&nbsp;|\s|<br\s*\/?>)*\s*<\/\1>/gi;
 const EMPTY_FENCED_CODE_BLOCK_REGEX = /```[^\n`]*\n?\s*```/g;
 const EMPTY_HTML_BLOCK_REGEX =
   /<(p|div|section|article|aside|blockquote)(?:\s[^>]*)?>\s*(?:&nbsp;|\s|<br\s*\/?>)*\s*<\/\1>/gi;
@@ -137,8 +137,6 @@ const ALLOWED_HTML_TAGS = new Set<string>([
 ]);
 
 const HTML_LIKE_TAG_REGEX = /<\/?([A-Za-z][A-Za-z0-9_-]*)\b[^<>]*?\/?>/g;
-const FENCED_CODE_BLOCK_REGEX = /```[\s\S]*?```/g;
-const INLINE_CODE_SPAN_REGEX = /`[^`\n]*`/g;
 // Display math (\[…\], \(…\), $$…$$) plus single-dollar inline math ($…$).
 // The inline form mirrors remark-math's "tight" rule — no space just inside the
 // delimiters — so prose currency like "$5 and $10" is not swallowed, while real
@@ -163,8 +161,10 @@ const RAW_HTML_CODE_BLOCK_CLOSE_REGEX = {
   pre: /<\/pre\s*>/i,
   code: /<\/code\s*>/i,
 } as const;
-const PROTECTED_SPAN_REGEX = /```[\s\S]*?```|`[^`\n]*`/g;
-const PROTECTED_PLACEHOLDER_REGEX = /\u0000PROTECTED_(\d+)\u0000/g;
+// `[text](<my file.md>)`: not a tag.
+const LINK_TARGET_REGEX = /(?<=\]\()<[^<>\n]*>(?=\s*\))/g;
+const INDENTED_BLOCK_REGEX = /(?<=^|\n[ \t]*\n)(?:(?: {4}|\t)[^\n]*(?:\n|$))+/g;
+const CHECKBOX_REGEX = /^<input\b[^>]*\btype\s*=\s*["']?checkbox\b/i;
 const HTML_ATTR_VALUE = /(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/.source;
 const HTML_EVENT_ATTR_REGEX = new RegExp(
   String.raw`\s+on[a-z]+\s*=\s*${HTML_ATTR_VALUE}`,
@@ -172,6 +172,12 @@ const HTML_EVENT_ATTR_REGEX = new RegExp(
 );
 const HTML_STYLE_ATTR_REGEX = new RegExp(
   String.raw`\s+style\s*=\s*${HTML_ATTR_VALUE}`,
+  "gi",
+);
+// The app's own class names would let an answer cover or hide the page. The
+// language of a code block is the only one that says something about the text.
+const HTML_CLASS_ATTR_REGEX = new RegExp(
+  String.raw`\s+class(?:name)?\s*=\s*(?!["']?language-[\w-]+["'\s>])${HTML_ATTR_VALUE}`,
   "gi",
 );
 const HTML_SRCDOC_ATTR_REGEX = new RegExp(
@@ -185,7 +191,8 @@ const HTML_UNSAFE_URL_ATTR_REGEX =
 // The renderers always intercept these — they're never emitted as real
 // navigable anchors — so allow-listing the scheme keeps the href intact
 // without widening the attack surface.
-const SAFE_MARKDOWN_PROTOCOL_REGEX = /^(https?|ircs?|mailto|xmpp|attachment)$/i;
+// ``file-path`` is the same for a link to a file (lib/markdown-file-link.ts).
+const SAFE_MARKDOWN_PROTOCOL_REGEX = /^(https?|ircs?|mailto|xmpp|attachment|file-path)$/i;
 const SAFE_RASTER_DATA_IMAGE_REGEX =
   /^data:image\/(?:png|jpe?g|gif|webp|bmp|tiff?|avif);base64,[a-z0-9+/=\s]+$/i;
 
@@ -212,6 +219,12 @@ export function markdownUrlTransform(
     SAFE_RASTER_DATA_IMAGE_REGEX.test(value)
   ) {
     return value;
+  }
+
+  // An address on this server is left to the image itself, which may be any
+  // file the app delivers.
+  if (key === "href" || (isMarkdownImageSrc(key, node) && !value.startsWith("/"))) {
+    value = linkTarget(value);
   }
 
   const colon = value.indexOf(":");
@@ -244,30 +257,30 @@ function sanitizeAllowedHtmlTag(tag: string): string {
   return tag
     .replace(HTML_EVENT_ATTR_REGEX, "")
     .replace(HTML_STYLE_ATTR_REGEX, "")
+    .replace(HTML_CLASS_ATTR_REGEX, "")
     .replace(HTML_SRCDOC_ATTR_REGEX, "")
     .replace(HTML_UNSAFE_URL_ATTR_REGEX, "");
 }
 
+/** Show every tag the renderer does not know as code; a run of them is one piece of code. */
 function escapeUnknownHtmlTags(content: string): string {
   if (!content || (!content.includes("<") && !content.includes(">"))) {
     return content;
   }
-  const protectedSpans: string[] = [];
-  const masked = content.replace(PROTECTED_SPAN_REGEX, (match) => {
-    protectedSpans.push(match);
-    return `\u0000PROTECTED_${protectedSpans.length - 1}\u0000`;
-  });
-  const escaped = masked.replace(HTML_LIKE_TAG_REGEX, (match, name: string) => {
-    const lower = String(name).toLowerCase();
-    if (ALLOWED_HTML_TAGS.has(lower)) return sanitizeAllowedHtmlTag(match);
-    // Already wrapped in backticks (would happen if the source already
-    // protected a similar token earlier in the string).
-    return `\`${match}\``;
-  });
-  return escaped.replace(
-    PROTECTED_PLACEHOLDER_REGEX,
-    (_, idx: string) => protectedSpans[Number(idx)] ?? "",
-  );
+  const blocks = maskCodeBlocks(content, "TAG_BLOCK");
+  const spans = maskCodeSpans(blocks.masked, "TAG_SPAN");
+  const targets = maskSpans(spans.masked, LINK_TARGET_REGEX, "TAG_TARGET");
+  const escaped = targets.masked
+    .replace(HTML_LIKE_TAG_REGEX, (match, name: string) =>
+      ALLOWED_HTML_TAGS.has(String(name).toLowerCase()) || CHECKBOX_REGEX.test(match)
+        ? sanitizeAllowedHtmlTag(match)
+        : `\u0001${match}\u0002`,
+    )
+    .replace(/\u0002\u0001/g, "")
+    // Two pieces of code that touch would be read as one with other borders.
+    .replace(/(?<=\u0000)\u0001|\u0002(?=\u0000)/g, (edge) => (edge === "\u0001" ? " `" : "` "))
+    .replace(/[\u0001\u0002]/g, "`");
+  return blocks.restore(spans.restore(targets.restore(escaped)));
 }
 
 export function escapeUnknownHtmlTagsForDisplay(content: string): string {
@@ -428,6 +441,7 @@ function isLikelyCitationList(refs: string): boolean {
 }
 
 function unwrapBacktickedCitations(content: string): string {
+  const hasReferences = REFERENCE_LIST_START_REGEX.test(content);
   return content.replace(
     new RegExp(
       "`(\\[(" +
@@ -436,9 +450,10 @@ function unwrapBacktickedCitations(content: string): string {
       "g",
     ),
     // Only strip the backticks when the bracket is a citation group; a
-    // backticked number array (`[1, 5, 9, 5, 3, 2, 7]`) stays code.
+    // backticked number array (`[1, 2, 3]`) stays code. Bare numbers are a
+    // citation only in a text that lists its references.
     (match, inner: string, refs: string) =>
-      isLikelyCitationList(refs) ? inner : match,
+      isLikelyCitationList(refs) && (hasReferences || /[a-z]/i.test(refs)) ? inner : match,
   );
 }
 
@@ -552,45 +567,12 @@ function formatCitationLinks(
   return `[${label}](${citationHrefForRefs(label)} "citation")`;
 }
 
-function maskProtectedSpans(
-  content: string,
-  regex: RegExp,
-  label: string,
-): { masked: string; restore: (value: string) => string } {
-  const protectedSpans: string[] = [];
-  const masked = content.replace(regex, (match) => {
-    protectedSpans.push(match);
-    return `\u0000${label}_${protectedSpans.length - 1}\u0000`;
-  });
-  const placeholderRegex = new RegExp(`\\u0000${label}_(\\d+)\\u0000`, "g");
-  return {
-    masked,
-    restore: (value: string) =>
-      value.replace(
-        placeholderRegex,
-        (_match, idx: string) => protectedSpans[Number(idx)] ?? "",
-      ),
-  };
-}
-
 export function repairMalformedStrongEmphasis(content: string): string {
   if (!content.includes("**")) return content;
 
-  const fenced = maskProtectedSpans(
-    content,
-    FENCED_CODE_BLOCK_REGEX,
-    "STRONG_FENCED_CODE",
-  );
-  const math = maskProtectedSpans(
-    fenced.masked,
-    MATH_SPAN_REGEX,
-    "STRONG_MATH",
-  );
-  const inline = maskProtectedSpans(
-    math.masked,
-    INLINE_CODE_SPAN_REGEX,
-    "STRONG_INLINE_CODE",
-  );
+  const fenced = maskCodeBlocks(content, "STRONG_FENCED_CODE");
+  const math = maskSpans(fenced.masked, MATH_SPAN_REGEX, "STRONG_MATH");
+  const inline = maskCodeSpans(math.masked, "STRONG_INLINE_CODE");
 
   const repaired = inline.masked
     .split("\n")
@@ -767,17 +749,9 @@ export function repairChineseEmphasis(
   language?: string,
 ): string {
   if (!content || !language?.toLowerCase().startsWith("zh")) return content;
-  const fenced = maskProtectedSpans(
-    content,
-    FENCED_CODE_BLOCK_REGEX,
-    "CJK_FENCED",
-  );
-  const math = maskProtectedSpans(fenced.masked, MATH_SPAN_REGEX, "CJK_MATH");
-  const inline = maskProtectedSpans(
-    math.masked,
-    INLINE_CODE_SPAN_REGEX,
-    "CJK_INLINE",
-  );
+  const fenced = maskCodeBlocks(content, "CJK_FENCED");
+  const math = maskSpans(fenced.masked, MATH_SPAN_REGEX, "CJK_MATH");
+  const inline = maskCodeSpans(math.masked, "CJK_INLINE");
   const repaired = inline.masked
     .split("\n")
     .map(repairChineseEmphasisLine)
@@ -832,39 +806,19 @@ function repairStrongEmphasisLine(line: string): string {
 }
 
 function linkifyCitationsOutsideCode(content: string): string {
-  const fenced = maskProtectedSpans(
-    content,
-    FENCED_CODE_BLOCK_REGEX,
-    "FENCED_CODE",
-  );
-  const math = maskProtectedSpans(fenced.masked, MATH_SPAN_REGEX, "MATH");
+  const fenced = maskCodeBlocks(content, "FENCED_CODE");
+  const math = maskSpans(fenced.masked, MATH_SPAN_REGEX, "MATH");
   const unwrapped = unwrapBacktickedCitations(math.masked);
-  const inline = maskProtectedSpans(
-    unwrapped,
-    INLINE_CODE_SPAN_REGEX,
-    "INLINE_CODE",
-  );
+  const inline = maskCodeSpans(unwrapped, "INLINE_CODE");
   return fenced.restore(
     math.restore(inline.restore(linkifyCitations(inline.masked))),
   );
 }
 
 function decodeEscapedUnicodeRuns(content: string): string {
-  const fenced = maskProtectedSpans(
-    content,
-    FENCED_CODE_BLOCK_REGEX,
-    "UNICODE_FENCED_CODE",
-  );
-  const math = maskProtectedSpans(
-    fenced.masked,
-    MATH_SPAN_REGEX,
-    "UNICODE_MATH",
-  );
-  const inline = maskProtectedSpans(
-    math.masked,
-    INLINE_CODE_SPAN_REGEX,
-    "UNICODE_INLINE_CODE",
-  );
+  const fenced = maskCodeBlocks(content, "UNICODE_FENCED_CODE");
+  const math = maskSpans(fenced.masked, MATH_SPAN_REGEX, "UNICODE_MATH");
+  const inline = maskCodeSpans(math.masked, "UNICODE_INLINE_CODE");
   const decoded = inline.masked
     .split("\n")
     .map((line) =>
@@ -957,25 +911,28 @@ export function normalizeAtxHeadings(content: string): string {
 export function normalizeMarkdownForDisplay(content: string): string {
   if (!content) return "";
 
-  const normalized = stripInvisibleCharacters(
-    normalizeAtxHeadings(
-      decodeEscapedUnicodeRuns(String(content).replace(/\r\n/g, "\n")),
+  // Everything below is for prose. Code reaches the renderer as it was written.
+  const blocks = maskCodeBlocks(String(content).replace(/\r\n/g, "\n"), "DISPLAY_BLOCK");
+  const spans = maskCodeSpans(
+    stripInvisibleCharacters(
+      normalizeAtxHeadings(decodeEscapedUnicodeRuns(blocks.masked)),
+    ),
+    "DISPLAY_SPAN",
+  );
+  const indented = maskSpans(spans.masked, INDENTED_BLOCK_REGEX, "DISPLAY_INDENTED");
+  const cleaned = removeEmptyMarkdownTables(
+    removeEmptyHtmlTables(
+      indented.masked
+        .replace(EMPTY_DETAILS_REGEX, "")
+        .replace(EMPTY_SUMMARY_REGEX, "")
+        .replace(EMPTY_PROGRESS_REGEX, "")
+        .replace(EMPTY_HTML_BLOCK_REGEX, ""),
     ),
   )
-    .replace(EMPTY_DETAILS_REGEX, "")
-    .replace(EMPTY_SUMMARY_REGEX, "")
-    .replace(EMPTY_PROGRESS_REGEX, "")
-    .replace(RAW_INPUT_REGEX, "")
-    .replace(EMPTY_FORM_CONTROL_REGEX, "")
-    .replace(EMPTY_HTML_BLOCK_REGEX, "")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/^\n+|\n+$/g, "");
-
-  const cleaned = removeEmptyMarkdownTables(
-    removeEmptyHtmlTables(normalized),
-  ).replace(/\n{3,}/g, "\n\n");
-  const safe = escapeUnknownHtmlTagsForDisplay(cleaned);
-  return linkifyCitationsOutsideCode(safe);
+  const safe = escapeUnknownHtmlTags(indented.restore(cleaned));
+  return blocks.restore(linkifyCitationsOutsideCode(spans.restore(safe)));
 }
 
 /**

@@ -532,7 +532,9 @@ export default memo(function ChatComposer({
   useEffect(() => {
     if (!prefillInputRef) return;
     prefillInputRef.current = (text: string) => {
-      inputHandleRef.current?.setValue(text);
+      const current = inputHandleRef.current?.getValue() || "";
+      if (`${current}\n`.startsWith(`${text}\n`)) return;
+      inputHandleRef.current?.setValue(current.trim() ? `${text}\n${current}` : text);
     };
     return () => {
       if (prefillInputRef) prefillInputRef.current = null;

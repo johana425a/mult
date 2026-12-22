@@ -10,9 +10,9 @@ import { normalizeAtxHeadings } from "./markdown-display";
 import {
   hasBareLatexTrigger,
   hasInlineMathCandidate,
-  mapMarkdownProse,
   normalizeMathMarkup,
 } from "./latex-normalize";
+import { mapMarkdownProse, maskCodeBlocks } from "./markdown-code";
 
 /**
  * Detect Markdown/LaTeX math that needs the rich KaTeX renderer.
@@ -174,18 +174,10 @@ function slugifyHeading(text: string): string {
 function collectMarkdownHeadings(content: string): HeadingEntry[] {
   const lines = content.split("\n");
   const headings: HeadingEntry[] = [];
-  let inFence = false;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const trimmed = line.trim();
-
-    if (/^```/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-
-    if (inFence) continue;
 
     const atxMatch = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (atxMatch) {
@@ -411,9 +403,10 @@ export function processMarkdownContent(content: string): string {
   result = normalizeAtxHeadings(result);
   result = normalizeEditorMdInlineMath(result);
   result = convertEditorMdFences(result);
-  result = injectEditorMdTableOfContents(result);
+  const code = maskCodeBlocks(result);
+  result = injectEditorMdTableOfContents(code.masked);
   result = normalizeMathMarkup(result);
   result = result.replace(/\n{3,}/g, "\n\n");
 
-  return result;
+  return code.restore(result);
 }

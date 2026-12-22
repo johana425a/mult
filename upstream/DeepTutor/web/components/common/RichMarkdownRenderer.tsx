@@ -28,9 +28,13 @@ import {
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
 import { PartBoundary } from "@/shared/ui/PartBoundary";
+import { FilePathLink } from "@/components/common/FilePathLink";
+import { parseFileLink } from "@/lib/markdown-file-link";
+import { loadMathPlugins } from "@/lib/markdown-math";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import {
   extractMarkdownText as extractText,
+  FORM_CONTROLS,
   hasRenderableDetailsBody,
   hasRenderableMarkdownChildren as hasRenderableChildren,
   markdownHeadingId as headingId,
@@ -163,12 +167,7 @@ export default function RichMarkdownRenderer({
       const nextPlugins: PluginBundle = {};
 
       if (enableMath) {
-        const [remarkMathModule, rehypeKatexModule] = await Promise.all([
-          import("remark-math"),
-          import("rehype-katex"),
-        ]);
-        nextPlugins.remarkMath = remarkMathModule.default;
-        nextPlugins.rehypeKatex = rehypeKatexModule.default;
+        Object.assign(nextPlugins, await loadMathPlugins());
       }
 
       if (allowHtml) {
@@ -289,10 +288,7 @@ export default function RichMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children }: any) =>
       hasRenderableDetailsBody(children) ? <div>{children}</div> : null,
     summary: ({ node, children }: any) =>
@@ -556,6 +552,8 @@ export default function RichMarkdownRenderer({
       if (attachmentName) {
         return <InlineFileCard name={attachmentName} fallback={children} />;
       }
+      const path = parseFileLink(href);
+      if (path) return <FilePathLink path={path}>{children}</FilePathLink>;
       const isCitation = title === "citation";
       const isHashLink = href?.startsWith("#");
       const external =
@@ -610,7 +608,7 @@ export default function RichMarkdownRenderer({
 
       return (
         <a
-          href={href}
+          href={href || undefined}
           {...(external
             ? { target: "_blank", rel: "noopener noreferrer" }
             : {})}
@@ -642,6 +640,8 @@ export default function RichMarkdownRenderer({
           />
         );
       }
+      const path = parseFileLink(src);
+      if (path) return <FilePathLink path={path}>{alt || path}</FilePathLink>;
       return (
         <img
           src={src}
@@ -679,10 +679,7 @@ export default function RichMarkdownRenderer({
       ) : null,
     progress: () => null,
     meter: () => null,
-    button: () => null,
-    select: () => null,
-    option: () => null,
-    textarea: () => null,
+    ...FORM_CONTROLS,
     details: ({ node, children, ...props }: any) =>
       hasRenderableDetailsBody(children) ? (
         <details

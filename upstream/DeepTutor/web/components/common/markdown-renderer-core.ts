@@ -14,6 +14,20 @@ export function extractMarkdownText(children: React.ReactNode): string {
     .join("");
 }
 
+/**
+ * An answer has no working form. The words on its buttons and in its fields
+ * are part of the text all the same.
+ */
+const wordsOnly = ({ children }: { children?: React.ReactNode }) =>
+  React.createElement("span", null, children);
+
+export const FORM_CONTROLS = {
+  button: wordsOnly,
+  select: wordsOnly,
+  option: wordsOnly,
+  textarea: wordsOnly,
+};
+
 export function markdownHeadingId(
   children: React.ReactNode,
 ): string | undefined {
