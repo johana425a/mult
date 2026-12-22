@@ -265,7 +265,7 @@ export default function CourseDetailPage() {
               <MoreHorizontal size={15} />
             </button>
             {menuOpen ? (
-              <div className="absolute right-0 top-10 z-20 w-40 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1.5 text-[12px] shadow-xl">
+              <div data-anim="pop" className="absolute right-0 top-10 z-20 w-40 rounded-xl border border-[var(--border)] bg-[var(--popover)] p-1.5 text-[12px] shadow-xl">
                 <Link
                   // Carries the course's declared starting mode, so "a new chat
                   // in this course" opens the way this course is studied rather

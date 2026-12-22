@@ -275,7 +275,7 @@ export default function KbDocumentList({
       const open = expanded.has(node.path);
       const isDrop = dropTarget === node.path;
       return (
-        <li key={`d:${node.path}`}>
+        <li data-anim="fold" key={`d:${node.path}`}>
           <div
             onClick={() => toggleFolder(node.path)}
             onDragOver={(e) => {
@@ -310,7 +310,7 @@ export default function KbDocumentList({
             </span>
           </div>
           {open && node.children.length > 0 && (
-            <ul className="space-y-px">
+            <ul data-anim="fold" className="space-y-px">
               {node.children.map((child) => renderNode(child, depth + 1))}
             </ul>
           )}
@@ -323,7 +323,7 @@ export default function KbDocumentList({
     const active = selectedFile === node.path;
     const file = node.file!;
     return (
-      <li key={`f:${node.path}`} className="group/row relative">
+      <li data-anim="fold" key={`f:${node.path}`} className="group/row relative">
         <div
           draggable
           onDragStart={(e) => {
@@ -427,7 +427,7 @@ export default function KbDocumentList({
               className="fixed inset-0 z-10"
               onClick={() => setMoveMenuFor(null)}
             />
-            <div className="absolute right-1 top-8 z-20 max-h-60 w-44 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] py-1 shadow-lg">
+            <div data-anim="pop" className="absolute right-1 top-8 z-20 max-h-60 w-44 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] py-1 shadow-lg">
               <div className="px-2.5 py-1 text-[10px] uppercase tracking-wide text-[var(--muted-foreground)]">
                 {t("Move to")}
               </div>
@@ -518,7 +518,7 @@ export default function KbDocumentList({
       </div>
 
       {newFolderOpen && (
-        <div className="flex items-center gap-1 px-2.5 pb-1.5">
+        <div data-anim="fold" className="flex items-center gap-1 px-2.5 pb-1.5">
           <input
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}

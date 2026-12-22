@@ -255,7 +255,7 @@ export function WorkspaceDetailEmpty({
   hint?: string;
 }) {
   return (
-    <div className="flex min-h-[18rem] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border)] px-8 py-12 text-center">
+    <div data-anim="view" className="flex min-h-[18rem] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border)] px-8 py-12 text-center">
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--muted)_65%,transparent)] text-[var(--muted-foreground)]">
         {icon}
       </span>

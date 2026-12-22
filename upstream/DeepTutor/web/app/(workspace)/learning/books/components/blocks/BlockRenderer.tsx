@@ -307,7 +307,7 @@ export default function BlockRenderer({
                 </button>
               </Tooltip>
               {showTypeMenu && (
-                <div className="absolute right-0 top-full mt-1 max-h-60 w-44 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
+                <div data-anim="pop" className="absolute right-0 top-full mt-1 max-h-60 w-44 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg">
                   {CHANGEABLE_TYPES.filter((type) => type !== block.type).map(
                     (type) => (
                       <button

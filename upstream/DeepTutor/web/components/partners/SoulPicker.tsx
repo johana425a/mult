@@ -215,7 +215,7 @@ export default function SoulPicker({
       )}
 
       {showEditor && (
-        <div className="space-y-2">
+        <div data-anim="fold" className="space-y-2">
           <SoulEditor value={value.content ?? ""} onChange={editContent} />
           {tab === "persona" && value.source === "persona" && value.id && (
             <p className="text-[12px] leading-relaxed text-[var(--muted-foreground)]">

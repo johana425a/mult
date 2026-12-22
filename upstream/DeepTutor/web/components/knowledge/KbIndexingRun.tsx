@@ -63,7 +63,7 @@ export default function KbIndexingRun({ kbName, readOnly = false }: { kbName: st
   };
   return <details open={open} className="shrink-0 border-b border-[var(--border)] px-6 py-2 text-xs">
     <summary className="cursor-pointer" onClick={(event) => { event.preventDefault(); setOpen((value) => !value); }}>{t("Indexing recovery details")}</summary>
-    {open && <div className="max-h-56 space-y-2 overflow-auto py-2">
+    {open && <div data-anim="fold" className="max-h-56 space-y-2 overflow-auto py-2">
       {error && <p role="alert">{t("Could not read indexing state. Refresh and retry.")}</p>}
       {run ? <>
         <p>{t("Run state")}: {t(`indexingState.${run.state}`, { defaultValue: run.state })} · {t("Current phase")}: {t(`indexingPhase.${run.phase}`, { defaultValue: run.phase })}</p>

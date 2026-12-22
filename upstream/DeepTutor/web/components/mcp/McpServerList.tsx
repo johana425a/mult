@@ -83,6 +83,7 @@ export default function McpServerList({
         const isEditing = editingName === name;
         return (
           <div
+            data-anim="fold"
             key={name}
             className={
               idx > 0 ? "border-t border-[var(--border)]/50" : undefined
@@ -103,10 +104,12 @@ export default function McpServerList({
               onDelete={() => onDelete(name)}
             />
             {isExpanded && status && status.tools.length > 0 && (
-              <McpToolList tools={status.tools} />
+              <div data-anim="fold">
+                <McpToolList tools={status.tools} />
+              </div>
             )}
             {isEditing && (
-              <div className="border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-5">
+              <div data-anim="fold" className="border-t border-[var(--border)]/40 bg-[var(--background)]/40 px-5 py-5">
                 <McpServerForm
                   surface={surface}
                   originalName={name}

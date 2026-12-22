@@ -192,9 +192,10 @@ export function WorkspacePill({
 
       {open && !disabled && (
         <div
+          data-anim="pop"
           ref={menuRef}
           role="menu"
-          className="dt-popup-up absolute bottom-full left-0 z-50 mb-1.5 w-[248px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
+          className="absolute bottom-full left-0 z-50 mb-1.5 w-[248px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
         >
           {canPickWorkspaceDirectory() && <div className="border-b border-[var(--border)] px-2 pb-2 pt-1">
             <button type="button" role="menuitem" disabled={saving} onClick={() => void openFolder()}
@@ -267,7 +268,7 @@ export function WorkspacePill({
           ) : null}
 
           {creating ? (
-            <form className="space-y-2 border-t border-[var(--border)] p-3" onSubmit={async event => {
+            <form data-anim="fold" className="space-y-2 border-t border-[var(--border)] p-3" onSubmit={async event => {
               event.preventDefault();
               event.stopPropagation();
               if (!name.trim() || !folderPath.trim() || saving) return;

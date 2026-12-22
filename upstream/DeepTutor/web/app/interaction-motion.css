@@ -1,0 +1,196 @@
+/* Interaction motion (ADR 0031). Entries and exits live in
+   shared/ui/interaction-motion.ts; this file holds the motion CSS can do on
+   its own. Reduced motion is handled by the global rules in globals.css, which
+   shorten every transition and animation to nothing. */
+
+/* A closing element keeps its last picture; its own entry must not replay. */
+[data-anim-leaving],
+[data-anim-leaving] * {
+  animation: none !important;
+  pointer-events: none !important;
+}
+
+/* A blurred scrim is redrawn on every frame something moves above it, which
+   drops frames on slower graphics. It is off while a dialog moves. */
+[data-anim="overlay"] {
+  transition: backdrop-filter var(--motion-fast) linear;
+}
+[data-anim="overlay"]:is([data-anim-moving], [data-anim-leaving]) {
+  backdrop-filter: none !important;
+  transition: none;
+}
+
+/* ── Press ─────────────────────────────────────────────────────────────────
+   Every control dips while it is held and springs back. Zero specificity, so
+   controls with their own press motion keep it. Wide rows dip less: the same
+   ratio would move their ends too far. A row does not dip when a button inside
+   it is the thing being pressed. */
+:where(button, summary, a[class*="rounded"], [role="button"], [role="tab"], [role="menuitem"], [role="option"]):where(
+    :active:not(:disabled):not([aria-disabled="true"]):not(.dt-interactive):not(.dt-page-action):not(.ds-segmented-option):not([class*="active:scale"]):not([class*="cursor-col"]):not([class*="cursor-ew"]):not(:has(:is(a, button, input, [role="button"]):active))
+  ) {
+  scale: var(--ds-press-scale);
+}
+:where(summary, [role="menuitem"], [role="option"], [role="button"]:not(button), [class*="w-full"], [class*="flex-1"]):where(
+    :active:not(.dt-interactive):not(.dt-page-action)
+  ) {
+  --ds-press-scale: 0.985;
+}
+/* A control that shrinks away from the pointer would lose the click, because
+   the release lands outside it. This keeps the original edge pressable. It
+   needs the dip itself (a scaled element is what positions it), so it is off
+   under reduced motion, and off while a button inside the row is pressed. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, summary, a[class*="rounded"], [role="button"], [role="tab"], [role="menuitem"], [role="option"]):where(
+      :active:not(:disabled):not([aria-disabled="true"]):not([class*="cursor-col"]):not([class*="cursor-ew"]):not(:has(:is(a, button, input, [role="button"]):active))
+    )::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -8px;
+  }
+}
+[role="switch"]:active > .ds-switch-thumb {
+  scale: 1.12 0.94;
+}
+.ds-switch-thumb {
+  transition:
+    transform var(--motion-base) var(--motion-spring),
+    scale var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-base) var(--motion-ease);
+}
+:where(input[type="checkbox"], input[type="radio"]) {
+  transition: scale var(--motion-base) var(--motion-spring);
+}
+:where(input[type="checkbox"], input[type="radio"]):active:not(:disabled) {
+  scale: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, summary, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], input):active,
+  [role="switch"]:active > .ds-switch-thumb {
+    scale: none !important;
+  }
+}
+
+/* ── Selection ─────────────────────────────────────────────────────────────
+   `data-slide` on a group draws one highlight that travels to the selected
+   item: "fill" is a surface behind it, "line" an underline. Browsers without
+   anchor positioning keep each item's own highlight. */
+@supports (anchor-scope: --slide) {
+  [data-slide="fill"]::before {
+    --slide-default-radius: 0.5rem;
+    --slide-default-bg: var(--muted);
+  }
+  [data-slide]:not(:has([data-dragging])) {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --slide;
+  }
+  [data-slide]:not(:has([data-dragging]))
+    :is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+    anchor-name: --slide;
+  }
+  [data-slide]:has([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):not(
+      :has([data-dragging])
+    )::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    position-anchor: --slide;
+    left: anchor(left);
+    top: var(--slide-top, anchor(top));
+    width: anchor-size(width);
+    height: var(--slide-height, anchor-size(height));
+    margin: 0 !important;
+    border-radius: var(--slide-radius, var(--slide-default-radius));
+    background: var(--slide-bg, var(--slide-default-bg));
+    box-shadow: var(--slide-shadow, none);
+    pointer-events: none;
+    transition-property: left, top, width, height, background-color;
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease);
+  }
+  [data-slide="fill"]:not(:has([data-dragging]))
+    :is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+    /* The theme tints active sidebar rows with !important. */
+    background: transparent !important;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  aside nav[data-slide="fill"],
+  aside nav [data-slide="fill"] {
+    --slide-bg: color-mix(in srgb, var(--primary) 13%, transparent);
+  }
+  [data-slide="line"]::before {
+    --slide-top: calc(anchor(bottom) - 2px);
+    --slide-height: 2px;
+    --slide-default-radius: 999px;
+    --slide-default-bg: var(--primary);
+  }
+  [data-slide="line"] :is([aria-selected="true"], [aria-pressed="true"]) {
+    border-bottom-color: transparent;
+  }
+  [data-slide="line"] .ds-tab-indicator {
+    display: none;
+  }
+}
+
+/* ── Native disclosures ────────────────────────────────────────────────────
+   <details> opens and closes its height. One that is open when the page draws
+   stays still. Inside the transcript only opacity moves (ADR-0004). */
+@supports selector(::details-content) {
+  details {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+      block-size var(--motion-base) var(--motion-ease),
+      opacity var(--motion-base) var(--motion-ease),
+      content-visibility var(--motion-base) allow-discrete;
+  }
+  /* Clipped only while it moves, so focus rings and menus inside stay whole. */
+  details[open]::details-content {
+    block-size: auto;
+    overflow: visible;
+    opacity: 1;
+    transition:
+      block-size var(--motion-base) var(--motion-ease),
+      opacity var(--motion-base) var(--motion-ease),
+      content-visibility var(--motion-base) allow-discrete,
+      overflow 0s var(--motion-base) allow-discrete;
+  }
+  [data-chat-message-role] details::details-content {
+    block-size: auto;
+    transition: opacity var(--motion-base) var(--motion-ease);
+  }
+  /* A menu built on <details> floats, so it has no height to open. */
+  details[data-menu]::details-content {
+    block-size: auto;
+    overflow: visible;
+    transition: opacity var(--motion-fast) var(--motion-ease);
+  }
+  /* The global rule covers elements and ::before/::after, not this part. */
+  @media (prefers-reduced-motion: reduce) {
+    details::details-content,
+    details[open]::details-content {
+      transition: none !important;
+    }
+  }
+}
+
+/* ── Whole views ───────────────────────────────────────────────────────────*/
+[data-settings-shell] > main {
+  animation: ds-fade-in var(--ds-dur-3) var(--ds-ease-out);
+}
+:where([role="alert"]:not([data-anim])) {
+  animation: ds-fade-in var(--motion-base) var(--ds-ease-out);
+}
+/* Theme change: one cross-fade of the whole window (lib/theme.ts). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--motion-base);
+  animation-timing-function: var(--motion-ease);
+}

@@ -616,7 +616,7 @@ export default function VisualizationViewer({
           markdown renderers so a "Show code" toggle inside a chart message
           looks identical to a fenced code block in the assistant response. */}
       {showCode && (
-        <div className="md-code-block overflow-hidden rounded-xl border border-[var(--border)] bg-[#1f2937]">
+        <div data-anim="fold" className="md-code-block overflow-hidden rounded-xl border border-[var(--border)] bg-[#1f2937]">
           <div className="border-b border-white/10 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#9ca3af]">
             {result.code.language}
           </div>
@@ -641,6 +641,7 @@ export default function VisualizationViewer({
         supportsFullscreen &&
         createPortal(
           <div
+            data-anim="overlay"
             className="fixed inset-0 z-[120] flex flex-col bg-black/85 p-4 backdrop-blur-sm"
             onClick={() => setFullscreen(false)}
           >

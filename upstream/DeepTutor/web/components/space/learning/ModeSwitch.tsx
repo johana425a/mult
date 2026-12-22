@@ -43,7 +43,8 @@ export function ModeSwitch({
     <div
       role="group"
       aria-label={t("Conversation mode")}
-      className={`flex items-center gap-0.5 rounded-lg bg-[var(--muted)]/60 p-0.5 ${className}`}
+      data-slide="fill"
+      className={`flex items-center gap-0.5 rounded-lg bg-[var(--muted)]/60 p-0.5 [--slide-bg:var(--background)] [--slide-shadow:var(--ds-elev-1)] ${className}`}
     >
       {MASTERY_MODES.map((candidate) => {
         const active = candidate === mode;

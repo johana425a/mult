@@ -100,7 +100,7 @@ export default function CliAppsSection() {
       />
 
       <div className="border-b border-[var(--border)]">
-        <div className="flex gap-1">
+        <div data-slide="line" className="flex gap-1 [--slide-bg:var(--foreground)]">
           <TabButton
             label={t("Installed")}
             count={apps.length}
@@ -119,6 +119,7 @@ export default function CliAppsSection() {
         <Banner tone="error">{loadError || t("Something went wrong.")}</Banner>
       )}
 
+      <div key={tab} data-anim="view">
       {tab === "store" ? (
         <Store
           isAdmin={isAdmin}
@@ -136,6 +137,7 @@ export default function CliAppsSection() {
           onBrowse={() => setTab("store")}
         />
       )}
+      </div>
     </div>
   );
 }
@@ -547,6 +549,7 @@ function EntryCard({
   const { t } = useTranslation();
   return (
     <li
+      data-anim="fold"
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -935,6 +938,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={`relative px-4 py-2 text-[13px] font-medium transition-colors ${
         active
           ? "text-[var(--foreground)]"
@@ -950,7 +954,7 @@ function TabButton({
       {active && (
         <span
           aria-hidden
-          className="absolute -bottom-px left-0 right-0 h-[2px] bg-[var(--foreground)]"
+          className="ds-tab-indicator absolute -bottom-px left-0 right-0 h-[2px] bg-[var(--foreground)]"
         />
       )}
     </button>

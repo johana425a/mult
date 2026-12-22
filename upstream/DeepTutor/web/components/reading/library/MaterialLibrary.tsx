@@ -513,7 +513,7 @@ function MaterialRow({
       </div>
 
       {menuOpen && (
-        <div className="absolute right-1 top-[calc(100%-8px)] z-10 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[11.5px] shadow-md dark:bg-[var(--popover)]">
+        <div data-anim="pop" className="absolute right-1 top-[calc(100%-8px)] z-10 w-44 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-[11.5px] shadow-md dark:bg-[var(--popover)]">
           <button
             type="button"
             onClick={onAssign}
@@ -594,7 +594,7 @@ function AssignDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
+    <div data-anim="overlay" className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-lg dark:bg-[var(--popover)]">
         <div className="border-b border-[var(--border)] px-5 py-4">
           <h2 className="font-serif text-[17px] font-semibold">
@@ -693,7 +693,7 @@ function DeleteMaterialDialog({
   const collections = material.collections ?? [];
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
+    <div data-anim="overlay" className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-lg dark:bg-[var(--popover)]">
         <h2 className="font-serif text-[17px] font-semibold">
           {t("Delete material")}

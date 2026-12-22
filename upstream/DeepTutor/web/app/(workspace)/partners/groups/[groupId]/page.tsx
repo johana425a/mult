@@ -290,6 +290,7 @@ function ManageGroupDialog({
 
   return (
     <div
+      data-anim="overlay"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -379,7 +380,7 @@ function ManageGroupDialog({
 
         <div className="mt-6 flex items-center justify-between gap-3">
           {confirmingDelete ? (
-            <div className="flex items-center gap-2">
+            <div data-anim="view" className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={remove}
