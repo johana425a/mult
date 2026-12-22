@@ -43,6 +43,7 @@ import type {
 import {
   getCallProvider,
   getLatestToolProgress,
+  getToolName,
   getToolProvider,
   getTraceCallKind,
   getTraceGroup,
@@ -683,7 +684,7 @@ function ToolExchangeDetail({
   showToolName: boolean;
 }) {
   const { call, result } = exchange;
-  const toolName = (call.metadata?.tool as string | undefined) ?? undefined;
+  const toolName = getToolName(result ? [call, result] : [call]);
   const isCall = call.type === "tool_call";
 
   const niceArgs = isCall
@@ -701,18 +702,21 @@ function ToolExchangeDetail({
   const resultText = result?.content?.trim() || (!isCall ? call.content : "");
   const rows: DetailRow[] = [];
 
-  if (showToolName && (toolName || call.content)) {
-    rows.push({ key: "tool", value: toolName || call.content, mono: true });
+  if (showToolName && toolName) {
+    rows.push({ key: "tool", value: toolName, mono: true });
   }
   rows.push(...entries);
   if (fallback) rows.push({ key: "args", value: fallback, mono: true });
   if (resultText) {
-    // The lines of a calculation are no Markdown: a*b*c would lose its signs.
-    const plain = toolName === "calculate";
+    // A calculation answers with one line per step, and they are no Markdown:
+    // a*b*c would lose its signs. What follows them reminds the tutor of units.
+    const steps =
+      toolName === "calculate" ? (rawArgs as { steps?: unknown[] } | undefined)?.steps : null;
+    const lines = steps ? resultText.split("\n").slice(0, steps.length).join("\n") : "";
     rows.push({
       key: "result",
-      value: plain ? resultText : <MarkdownRenderer content={resultText} variant="trace" />,
-      mono: plain,
+      value: lines || <MarkdownRenderer content={resultText} variant="trace" />,
+      mono: Boolean(lines),
     });
   }
 
@@ -1098,16 +1102,7 @@ function TraceRowItem({
   const canToggle = expandable;
 
   const toolCallEvent = callEvents.find((event) => event.type === "tool_call");
-  const toolName = String(
-    (toolCallEvent &&
-      (getTraceMeta(toolCallEvent).tool_name ||
-        toolCallEvent.metadata?.tool)) ||
-      toolCallEvent?.content ||
-      // The server runs some tools itself (it grades a card before the tutor
-      // writes) and then only publishes the result.
-      callEvents.find((event) => event.metadata?.tool)?.metadata?.tool ||
-      "",
-  ).trim();
+  const toolName = getToolName(callEvents);
   const toolArgs = toolCallEvent?.metadata?.args as
     | Record<string, unknown>
     | undefined;

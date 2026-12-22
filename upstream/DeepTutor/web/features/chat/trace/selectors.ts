@@ -11,6 +11,18 @@ export function getTraceMeta(event: StreamEvent): TraceMetadata {
   return (event.metadata ?? {}) as TraceMetadata;
 }
 
+/** The tool behind these events. A call carries it as `tool_name` or as its text, a result as `tool`. */
+export function getToolName(events: StreamEvent[]): string {
+  const call = events.find((event) => event.type === "tool_call");
+  return String(
+    (call && (getTraceMeta(call).tool_name || call.metadata?.tool || call.content)) ||
+      // The server runs some tools itself (it grades a card before the tutor
+      // writes) and then only publishes the result.
+      events.find((event) => event.metadata?.tool)?.metadata?.tool ||
+      "",
+  ).trim();
+}
+
 export function getTraceCallKind(events: StreamEvent[]): string {
   for (const event of events) {
     const value = getTraceMeta(event).call_kind;

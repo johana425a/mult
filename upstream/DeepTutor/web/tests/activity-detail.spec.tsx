@@ -11,19 +11,21 @@ beforeAll(async () => {
   await i18n.changeLanguage("zh");
 });
 
-/** The events that `harness_turn.py` publishes for one call that worked. */
+/**
+ * The events that `harness_turn.py` publishes for one call that worked. Only
+ * the result carries `tool`: `StreamBus.tool_result` adds it.
+ */
 function call(tool: string, args: object, result: string) {
   const metadata = {
     call_id: `harness-tool-1:${tool}`,
     tool_name: tool,
-    tool,
     call_kind: "tool_planning",
     trace_role: "tool",
     trace_group: "tool_call",
   };
   return [
     ["tool_call", tool, { args, trace_kind: "tool_call", call_state: "running" }],
-    ["tool_result", result, { trace_kind: "tool_result", call_state: "complete" }],
+    ["tool_result", result, { tool, trace_kind: "tool_result", call_state: "complete" }],
     ["progress", "", { trace_kind: "call_status", call_state: "complete" }],
   ].map(([type, content, extra]) => ({
     type,
@@ -47,12 +49,14 @@ function opened(tool: string, args: object, result: string) {
   );
 }
 
-it("shows a calculation as it was written", () => {
+it("shows a calculation as it was written, without the reminder for the tutor", () => {
   const steps = ["S = [5, 10]", "S*2*3", "Km = 3 / 0.7"];
-  const rows = opened("calculate", { steps }, "S = [5, 10]\nS*2*3 = [30, 60]\nKm = 4.28571428571");
+  const lines = "S = [5, 10]\nS*2*3 = [30, 60]\nKm = 4.28571428571";
+  const reminder = "Check before you answer: µmol and mol must not be mixed.";
+  const rows = opened("calculate", { units: "none", steps }, `${lines}\n${reminder}`);
   expect(screen.getByText("计算")).toBeInTheDocument();
   expect(rows.steps.textContent).toBe(steps.join("\n"));
-  expect(rows.result.textContent).toBe("S = [5, 10]\nS*2*3 = [30, 60]\nKm = 4.28571428571");
+  expect(rows.result.textContent).toBe(lines);
   expect(rows.result.className).toContain("whitespace-pre-wrap");
 });
 
