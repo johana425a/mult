@@ -127,8 +127,8 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0016 | [ターンが失敗したときに学習者に見せる内容は一つのモジュールが管理する](adr-0016-learner-failure-owner.md) |
 | 0017 | [利用者に代わる操作の承認は一つのモジュールが決める](adr-0017-host-permission-owner.md) |
 | 0018 | [公開版の地域設定とパッケージ取得先](adr-0018-public-defaults.md) |
-| 0019 | [インストーラーと起動画面の表示言語](adr-0019-launcher-languages.md) |
 | 0019 | [学習記録と復習アルゴリズムを一つにまとめる](adr-0019-one-learning-record.md) |
+| 0019 | [インストーラーと起動画面の表示言語](adr-0019-launcher-languages.md) |
 | 0020 | [旧版の学習データを新しい版へ移す](adr-0020-previous-install-migration.md) |
 | 0020 | [最初の画面を「今日」にする](adr-0020-today-home.md) |
 | 0021 | [授業の最後に小テストを置き、回答を学習記録に入れる](adr-0021-lesson-closing-quiz.md) |
@@ -173,9 +173,18 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
 | 0061 | [短い補助呼び出しと活動欄の表示](adr-0061-small-calls-and-the-activity-list.md) |
 | 0062 | [調査レポートのやり直し](adr-0062-research-report-retry.md) |
+| 0063 | [テーマ色の半透明の指定を、画面に反映する](adr-0063-theme-colour-tints.md) |
+| 0064 | [文字を変換している間のキーを、画面の操作にしない](adr-0064-keys-of-an-input-method.md) |
+| 0065 | [問題バンクの答えと復習を、記録のとおりに示す](adr-0065-question-bank-answers-and-reviews.md) |
+| 0066 | [表示の失敗を、その場所だけにとどめる](adr-0066-a-fault-stays-where-it-is.md) |
+| 0067 | [消す前の確認を、アプリの中の画面で行う](adr-0067-questions-inside-the-app.md) |
+| 0068 | [学習者の目で一通り使って見つけた、小さな困りごとをまとめて直す](adr-0068-a-learners-walk.md) |
 | 0070 | [個別学習も Harness で実行し、会話の画面を一つの動作にそろえる](adr-0070-study-turns-in-the-harness.md) |
 | 0071 | [送っていない文章は、会話ごとに残す](adr-0071-unsent-messages.md) |
 | 0072 | [学習の回答は、次にすることを必ず残して終わる](adr-0072-owed-question-cards.md) |
 | 0073 | [会話の画面は、足りないものと直し方を示す](adr-0073-what-is-missing-in-the-chat.md) |
 | 0074 | [途中で終わった文章を、完成した文章として扱わない](adr-0074-unfinished-text.md) |
-| 0080 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0080-what-claude-models-accept.md) |
+| 0080 | [エラーにならない使いにくさの担当](adr-0080-small-annoyances.md) |
+| 0081 | [設定と授業の「次の一歩」をその場に置く](adr-0081-settings-where-the-learner-is.md) |
+| 0082 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0082-what-claude-models-accept.md) |
+| 0083 | [スキャンの文字は、紙面での位置も使って読む](adr-0083-scanned-pages-by-place.md) |

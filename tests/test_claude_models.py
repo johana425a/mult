@@ -1,4 +1,4 @@
-"""What each Claude model accepts, and how a request to one is written and read (ADR 0080).
+"""What each Claude model accepts, and how a request to one is written and read (ADR 0082).
 
 Anthropic's documentation of 2026-12-22 is the source of the expected values.
 The server here is scripted: no real Claude model took part in these tests.

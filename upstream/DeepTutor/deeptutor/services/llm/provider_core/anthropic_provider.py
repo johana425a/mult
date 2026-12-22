@@ -2,7 +2,7 @@
 
 Handles message format conversion (OpenAI -> Anthropic Messages API),
 prompt caching, extended thinking, tool calls, and streaming. What each model
-accepts is in ``services/llm/anthropic_models.py`` (ADR 0080).
+accepts is in ``services/llm/anthropic_models.py`` (ADR 0082).
 """
 
 from __future__ import annotations

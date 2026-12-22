@@ -1,4 +1,4 @@
-"""What Claude models accept, by the family and version in their name (ADR 0080).
+"""What Claude models accept, by the family and version in their name (ADR 0082).
 
 Every place that asks what a Claude model takes asks here; the web app offers
 the same levels (``web/lib/reasoning-effort.ts``). Read from Anthropic's
