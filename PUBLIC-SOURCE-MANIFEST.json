@@ -12,11 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-<<<<<<< HEAD
-  "file_count": 12215,
-=======
-  "file_count": 12238,
->>>>>>> origin/main
+  "file_count": 12231,
   "files": [
     {
       "path": ".gitattributes",
