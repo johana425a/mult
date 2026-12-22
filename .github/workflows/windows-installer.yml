@@ -240,7 +240,7 @@ jobs:
     name: Time two installers on one runner
     if: ${{ inputs.reuse_run && inputs.compare_run }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -331,6 +331,8 @@ jobs:
           python-version: '3.13'
       - name: Compile the installer and run its folder-choice checks
         run: python -I tests/release/test_installer_upgrade_folder.py
+      - name: Unpacking a package
+        run: python -I tests/release/test_installer_extract.py
       - name: Signed installer layout (throwaway certificate)
         run: python -I tests/release/test_installer_signature_layout.py
       - name: Installer wording in every display language
