@@ -299,8 +299,9 @@ def _unfold(line) -> list[str]:
     """
     if len(line) > _PASTED_CHARS:
         return [line]
+    shape = _shape(line)
     runs, open_runs = [], {}
-    for mark in _MARK.finditer(line):
+    for mark in _MARK.finditer(shape):
         style = mark.lastgroup
         number = _COUNT.get(mark[style].lower()) or int(mark[style])
         if number == 1:
@@ -313,14 +314,14 @@ def _unfold(line) -> list[str]:
         if run[0].start() < at:
             continue
         # The last item ends with its sentence; what follows is no part of the list.
-        last = _SENTENCE.match(line, run[-1].end())
+        last = _SENTENCE.match(shape, run[-1].end())
         end = last.end() if last else len(line)
         marks = [*(mark.start() for mark in run), end]
-        items = [line[one:two].strip() for one, two in zip(marks, marks[1:])]
-        start = _last_sentence(line, since, marks[0])
+        parts = list(zip(marks, marks[1:]))
+        start = _last_sentence(shape, since, marks[0])
         head = line[start:marks[0]].strip()
-        if _opens_items(head, [_BULLET.sub('', item, count=1) for item in items], counted=True):
-            found += [*_by_semicolon(line[at:start]), *([head + _LISTED] if head else []), *items, '']
+        if _opens_items(shape[start:marks[0]].strip(), [_BULLET.sub('', shape[one:two], count=1) for one, two in parts], counted=True):
+            found += [*_by_semicolon(line[at:start]), *([head + _LISTED] if head else []), *(line[one:two].strip() for one, two in parts), '']
             at = end
         since = max(end if at == end else marks[0], since)
     return [*found, *_by_semicolon(line[at:])] if at else _by_semicolon(line)
@@ -330,18 +331,24 @@ def _by_semicolon(text) -> list[str]:
     """:func:`_unfold` for "以后都这样：…；…；…。", where nothing is counted."""
     if not re.search('[：:].*[；;]', text) or _LIST_INLINE.search(text):
         return [text]
+    shape = _shape(text)
     found, at = [], 0
-    for sentence in _LONG_SENTENCE.finditer(text):
+    for sentence in _LONG_SENTENCE.finditer(shape):
         colon = re.search('[：:]', sentence.group())
         if not colon:
             continue
         colon = sentence.start() + colon.end()
-        items = [item.strip() for item in re.findall('[^；;]+[；;]*', text[colon:sentence.end()]) if item.strip()]
-        start = _last_sentence(text, sentence.start(), colon)
-        if len(items) > 1 and _opens_items(text[start:colon].strip(), items, counted=False):
-            found += [text[at:start], text[start:colon].strip() + _LISTED, *items, '']
+        parts = [part.span() for part in re.compile('[^；;]+[；;]*').finditer(shape, colon, sentence.end()) if part.group().strip()]
+        start = _last_sentence(shape, sentence.start(), colon)
+        if len(parts) > 1 and _opens_items(shape[start:colon].strip(), [shape[one:two] for one, two in parts], counted=False):
+            found += [text[at:start], text[start:colon].strip() + _LISTED, *(text[one:two].strip() for one, two in parts), '']
             at = sentence.end()
     return [*found, text[at:]] if at else [text]
+
+
+def _shape(text) -> str:
+    """``text`` with its quotations blanked: a list inside one is not the learner's."""
+    return _QUOTED.sub(lambda hit: hit[0][0] + '\ue000' * (len(hit[0]) - 2) + hit[0][-1], text)
 
 
 def _last_sentence(text, start, end) -> int:
