@@ -92,6 +92,8 @@ REVIEW_EARLY = "review-early"
 
 #: ``focus_reason`` of an objective pinned by "review this module".
 MODULE_REVIEW = "module-close-review"
+#: The learner said this is enough for now, so the turn asks nothing of them.
+LEARNER_STOPS = "learner-stops"
 
 
 INTENT_BY_STATE = {

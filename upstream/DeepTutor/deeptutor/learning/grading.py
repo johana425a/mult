@@ -11,6 +11,7 @@ from deeptutor.learning.requests import (
     asks_for_practice,
     asks_for_question,
     just_goes_on,
+    just_leaves,
 )
 
 if TYPE_CHECKING:
@@ -40,9 +41,9 @@ _NOT_NEGATED = r"(?<![不非无未没])(?<!没有)(?<!not )(?<!non-)(?<!n't )"
 
 # Replies that acknowledge, skip or give up instead of explaining.
 _NOT_AN_EXPLANATION_RE = re.compile(
-    r"(?:我|已经|都|全部?|好像|应该|大概|这个|这题|完全|也|就|了|的|吧|啊|呢|哦|嗯+|好+|行|可以|是|对|"
+    r"(?:我|已经|都|全部?|好像|应该|大概|这个|这题|完全|也|就|了|的|吧|啊|呢|哦|嗯|好|行|可以|是|对|"
     r"懂|明白|理解|看懂|学会|会|掌握|知道|清楚|记住|没问题|继续|下一?个?题?|跳过|直接|算我?过|通过|"
-    r"不|没有?|太|难|忘|答案|给我|讲讲?|再|请|"
+    r"不|没有?|太|难|忘|答案|给我|讲|再|请|"
     r"ok(?:ay)?|yes|yep|i|got|it|understand|understood|know|this|already|next|continue|skip|pass|"
     r"me|please|don'?t|no|idea|sure|fine|good|done|the|now|move|on)+",
     re.IGNORECASE,
@@ -99,6 +100,7 @@ def is_explanation(message: str) -> bool:
     return (
         len(words) >= 4
         and not just_goes_on(message)
+        and not just_leaves(message)
         and not (len(words) <= _LONGEST_REQUEST and _requests_a_card(message))
         and not _NOT_AN_EXPLANATION_RE.fullmatch("".join(words))
         and not _only_asks(message)
