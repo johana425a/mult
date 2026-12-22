@@ -11,7 +11,7 @@ from deeptutor.agents.loop.agent_loop import LoopOutcome
 class ResultContract(unittest.IsolatedAsyncioTestCase):
     async def exercise(self,completed=True,emit=True,source='chat'):
         pipeline=NS(emit_result=emit,event_source=source,usage=None)
-        context=NS(runtime=NS(workspace=object()))
+        context=NS(runtime=NS(workspace=object()),metadata={})
         stream=NS(result=AsyncMock())
         outcome=LoopOutcome(final_text='v = 120 * 2 / (2 + 2) = 60',completed=completed)
         with patch('integration.harness_turn.enabled',return_value=True),patch('integration.harness_turn.run_pipeline',return_value=outcome):
@@ -41,11 +41,23 @@ class ResultContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancellation_does_not_emit_success(self):
         pipeline=NS(emit_result=True,event_source='chat',usage=None)
-        context=NS(runtime=NS(workspace=object()))
+        context=NS(runtime=NS(workspace=object()),metadata={})
         stream=NS(result=AsyncMock())
         with patch('integration.harness_turn.enabled',return_value=True),patch('integration.harness_turn.run_pipeline',side_effect=asyncio.CancelledError):
             with self.assertRaises(asyncio.CancelledError):
                 await AgenticLoopPipeline.run(pipeline,context,stream)
+        stream.result.assert_not_awaited()
+
+    async def test_mastery_turn_keeps_the_native_loop(self):
+        # Mastery turns run DeepTutor's own loop; Harness never answers them.
+        class Native(Exception):pass
+        pipeline=NS(emit_result=True,event_source='mastery',usage=None,_prepare_deferred_tools=AsyncMock(side_effect=Native))
+        context=NS(runtime=NS(workspace=object()),metadata={'mastery_mode':True})
+        stream=NS(result=AsyncMock())
+        with patch('integration.harness_turn.enabled',return_value=True),patch('integration.harness_turn.run_pipeline') as harness:
+            with self.assertRaises(Native):
+                await AgenticLoopPipeline.run(pipeline,context,stream)
+        harness.assert_not_called()
         stream.result.assert_not_awaited()
 
 if __name__=='__main__':unittest.main(verbosity=2)
