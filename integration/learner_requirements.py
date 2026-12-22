@@ -164,12 +164,22 @@ _MARK = re.compile(
     r'\b(?P<word>first|second|third|fourth|fifth|sixth)(?:ly)?[,:]', re.IGNORECASE)
 _COUNT = {name: at for names in ('一二三四五六七八九十', '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳', ('first', 'second', 'third', 'fourth', 'fifth', 'sixth'))
           for at, name in enumerate(names, 1)}
+# "请回答下列问题：1. …" and "今天的总结请你：1. …" open a list for one time.
+_ONCE = re.compile(
+    r'^(?!.*(?:要求|规则|規則|格式|顺序|順序|注意)).*(?:回答|解答|作答|完成|翻译|翻譯|改正|改错|改錯|检查|檢查|比较|比較|填空|判断|判斷)[^，,。：:要时時]{0,8}[：:]?\s*$|给我讲[：:]?\s*$|給我講[：:]?\s*$|问题|問題|今天|今晚|明天|[这這本]次|'
+    r'(?:老师|老師|学校|學校|他们?|他們|她们?|她們)[^，,。]{0,4}(?:要求|规定|規定|[说說])|'
+    r'\b(?:answer|complete|check|translate|correct|solve|do)(?: (?:these|the|all|following|questions?|exercises?|sentences?))*\s*:?\s*$|\b(?:turn|make|put|change) (?:this|it)\b|\b(?:today|tonight|tomorrow|questions?)\b', re.IGNORECASE)
+# "帮我写作文。要求：1. …" asks for one piece of work, "帮我做题时：1. …" does not.
+_ORDERS = re.compile(
+    r'(?:[帮幫给給]我|[让讓]我们?|[让讓]我們)(?:再|先|们|們)?(?:写|寫|做|出|来|來|列|整理|准备|準備|画|畫|[一两兩三\d])(?![^，,。：:]*[时時])', re.IGNORECASE)
+_EVERY_TIME = re.compile(r'每次|每回|始终|始終|一直|永远|永遠|\b(?:always|never|every time|each time|whenever|for every|for each)\b', re.IGNORECASE)
+_ASKS = re.compile(r'[？?]\s*[；;]?\s*$|^\s*(?:什么是|什麼是|为什么|為什麼|如何|怎么|怎麼|哪|what|why|how|which|who|when|where|name|define)\b', re.IGNORECASE)
 _LONG_SENTENCE = re.compile(r'(?:[^。！？!?.]|\.(?!\s|$))+[。！？!?.]*')
 # One line of a plan: a short label and a short rule.
 _LABEL = re.compile(r'\s*' + _BULLET.pattern[:-3] + r'?\s*[^：:\s][^：:。！？!?]{0,23}[：:]\s*\S[^\n]{0,160}$')
 _ANSWERED = re.compile(r'\s*(?:选项|選項|答案|解析|[A-Da-d][.、．)）])')
 # These name a text too, but in a list of rules they are only the topic of one.
-_PLAN_LABEL = re.compile(r'\s*' + _BULLET.pattern[:-3] + r'?\s*(?:每[日天课課次])?(?:题目|題目|例句|句子|材料|课文|課文|段落|短文|原文|文章|作文|passages?|paragraphs?|texts?|sentences?|questions?)\s*[：:]', re.IGNORECASE)
+_PLAN_LABEL = re.compile(r'\s*' + _BULLET.pattern[:-3] + r'?\s*(?:第[一二三四五六七八九十][条條点點步]?[，,、]\s*|\w+,\s*)?(?:每[日天课課次])?(?:题目|題目|例句|句子|材料|课文|課文|段落|短文|原文|文章|作文|passages?|paragraphs?|texts?|sentences?|questions?)\s*[：:]', re.IGNORECASE)
 _CLAUSE_END = re.compile(r'[，,。；;.!！]|\sand\s')
 
 # "…好吗？" asks for agreement, not for an answer. "能不能…？" is a wish as well.
@@ -320,8 +330,8 @@ def _unfold(line) -> list[str]:
         parts = list(zip(marks, marks[1:]))
         start = _last_sentence(shape, since, marks[0])
         head = line[start:marks[0]].strip()
-        if _opens_items(shape[start:marks[0]].strip(), [_BULLET.sub('', shape[one:two], count=1) for one, two in parts], counted=True):
-            found += [*_by_semicolon(line[at:start]), *([head + _LISTED] if head else []), *(line[one:two].strip() for one, two in parts), '']
+        if _opens_items(shape[at:start], shape[start:marks[0]].strip(), [_BULLET.sub('', shape[one:two], count=1) for one, two in parts], counted=True):
+            found += [*_by_semicolon(line[at:start]), head + _LISTED, *(line[one:two].strip() for one, two in parts), '']
             at = end
         since = max(end if at == end else marks[0], since)
     return [*found, *_by_semicolon(line[at:])] if at else _by_semicolon(line)
@@ -340,7 +350,7 @@ def _by_semicolon(text) -> list[str]:
         colon = sentence.start() + colon.end()
         parts = [part.span() for part in re.compile('[^；;]+[；;]*').finditer(shape, colon, sentence.end()) if part.group().strip()]
         start = _last_sentence(shape, sentence.start(), colon)
-        if len(parts) > 1 and _opens_items(shape[start:colon].strip(), [shape[one:two] for one, two in parts], counted=False):
+        if len(parts) > 1 and _opens_items(shape[at:start], shape[start:colon].strip(), [shape[one:two] for one, two in parts], counted=False):
             found += [text[at:start], text[start:colon].strip() + _LISTED, *(text[one:two].strip() for one, two in parts), '']
             at = sentence.end()
     return [*found, text[at:]] if at else [text]
@@ -358,18 +368,20 @@ def _last_sentence(text, start, end) -> int:
     return max(start, *(text.rfind(mark, start, end) + 1 for mark in '。！？!?；;'))
 
 
-def _opens_items(head, items, counted) -> bool:
-    """Whether these are the learner's wishes, and not facts or an exercise."""
-    if len(head) > 120:
+def _opens_items(before, head, items, counted) -> bool:
+    """Whether these are the learner's wishes, and not facts, an exercise or one task."""
+    if not head or len(head) > 120:
         return False
-    if _STANDING.search(head) and (counted or _WISH_HEAD.search(head)):
+    standing = _STANDING.search(head)
+    if standing and (counted or _WISH_HEAD.search(head)):
         return True
-    if not _STANDING.search(head) and any(rule.search(head) for rule in (_TASK, _EXERCISE, _THIS_ONE, _TEXT_FOLLOWS, _TEXT_HEAD)):
+    if not standing and (any(rule.search(head) for rule in (_TASK, _EXERCISE, _THIS_ONE, _TEXT_FOLLOWS, _TEXT_HEAD))
+                         or not _EVERY_TIME.search(head) and (_ONCE.search(head) or _ORDERS.search(before + head) or any(map(_ASKS.search, items)))):
         return False
-    lasting = _STANDING.search(head) or _FOR_GOOD.search(head) or _WISH_HEAD.search(head) or _LIST_HEAD.search(head.rstrip(' ，,：:') + '：')
-    if counted and _BARE_HEAD.fullmatch(head) and head or lasting and _ADDRESSED.search(head):
+    lasting = standing or _FOR_GOOD.search(head) or _WISH_HEAD.search(head) or _LIST_HEAD.search(head.rstrip(' ，,：:') + '：')
+    if counted and _BARE_HEAD.fullmatch(head) or lasting and _ADDRESSED.search(head):
         return True
-    return bool((lasting or _ADDRESSED.search(head) or not head and counted) and any(_is_instruction(item[:120]) for item in items))
+    return bool((lasting or _ADDRESSED.search(head)) and any(_is_instruction(item[:120]) for item in items))
 
 
 def _edge(lines, longest=_EDGE_CHARS) -> list[str]:

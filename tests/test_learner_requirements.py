@@ -88,6 +88,7 @@ class CollectTests(unittest.TestCase):
                 self.assertTrue(lr.unmet(context('什么是 Km？', message), '|a|b|\n|--|--|\n|1|2|'))
         self.assertEqual(texts('以后回答注意几点，第一，讲慢一点；第二，图示。什么是酶？', '继续'), ['以后回答注意几点，', '第一，讲慢一点；', '第二，图示。'])
         self.assertEqual(texts('以后讲课按这几条来：不要用表格；术语写英文；最后小测。先讲酶。', '继续'), ['以后讲课按这几条来：', '不要用表格；', '术语写英文；', '最后小测。'])
+        self.assertEqual(texts('以后都这样：第一，题目：先不给答案；第二，每次只讲一个点。', '继续'), ['以后都这样：', '第一，题目：先不给答案；', '第二，每次只讲一个点。'])
         self.assertEqual(texts('以后都这样：1. 不要说“很好；加油”；2. 术语写英文。', '继续'), ['以后都这样：', '不要说“很好；加油”；', '术语写英文。'])
         self.assertEqual(texts('要求1.用中文2.不要用表格3.术语写英文', '继续'), ['用中文', '不要用表格', '术语写英文'])
         self.assertEqual(texts('From now on: 1) simple words 2) no tables 3) a quiz at the end. Now explain osmosis.', 'go on'),
@@ -98,10 +99,14 @@ class CollectTests(unittest.TestCase):
                      'DNA复制按以下步骤进行：1. 解旋；2. 引物合成；3. 延伸', '写一篇英语作文，要求：1. 不少于120词；2. 用上三个从句；3. 不要用缩写。',
                      '写一篇英语作文。要求：1. 不少于120词；2. 用上三个从句。', '按要求完成下列各题：1. 写出酶的定义。2. 计算Km，不得使用计算器。',
                      '老师说“以后上课都要：1. 不要迟到；2. 不要吃东西”，这句话对吗？',
+                     '请回答下列问题：(1)该过程称为什么？(2)为什么需要ATP？(3)请用自己的话说明，不超过50字。', '请你回答：1. 什么是酶 2. 为什么有专一性 3. 简单举例',
+                     'Please answer: 1. What is an enzyme? 2. Name two inhibitors. 3. Answer in one sentence.',
                      'Translate: 1. I never eat meat. 2. Do not open the door.', '图1、图2、图3都看不懂，1.5倍是怎么来的？'):
             with self.subTest(text=text):
                 self.assertEqual(texts(text, '继续'), [])
                 self.assertTrue(lines(text, '继续'))
+        for text in ('今天的总结请你：1. 不要用表格 2. 一页纸 3. 用中文', '帮我写作文。要求：1. 不要用表格 2. 用英文 3. 100词', 'Please turn this into an email: 1. no tables 2. be polite'):
+            self.assertEqual(lr.unmet(context(text, '好的，谢谢', '比较一下三种抑制剂'), '|a|b|\n|--|--|\n|1|2|'), [], text)
         self.assertEqual(texts('他写的“以后都这样：不要迟到；不要吃东西”是什么意思？', '继续'), [])
 
     def test_statements_about_the_subject_are_not_numbered(self):
