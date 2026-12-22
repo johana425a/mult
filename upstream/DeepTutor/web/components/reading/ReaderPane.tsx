@@ -58,6 +58,7 @@ import {
 } from "./workspace-menu-context";
 import { TextUnitView, unitLabel } from "./TextUnitView";
 import type { ReaderHeading } from "@/lib/reading-outline";
+import { unitPlace } from "@/lib/reading-service-lines";
 import {
   EMPTY_READING_HISTORY,
   loadReadingHistory,
@@ -1028,9 +1029,8 @@ export function ReaderPane({
                   {epubProgress !== null && <span>{` · ${epubProgress}%`}</span>}
                 </>
               ) : (
-                t("{{unit}} {{n}} / {{total}}", {
-                  unit: unitWord,
-                  n: currentLocator,
+                t("{{place}} / {{total}}", {
+                  place: unitPlace(t, material.unit, currentLocator),
                   total: material.unit_count,
                 })
               )}
@@ -1165,8 +1165,7 @@ export function ReaderPane({
                       {entry.title}
                     </span>
                     <span className="block truncate font-mono text-[10px] text-[var(--muted-foreground)]">
-                      {t(unitLabel(entry.source?.unit || "section"))}{" "}
-                      {entry.locator}
+                      {unitPlace(t, entry.source?.unit || "section", entry.locator)}
                       {unavailable ? ` · ${t("Unavailable")}` : ""}
                     </span>
                   </span>

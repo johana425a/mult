@@ -45,9 +45,13 @@ import {
 } from "@/lib/reading-outline";
 import { cleanQuote } from "@/lib/reading-selection";
 import {
+  HiddenMark,
   imageMarkerNames,
+  lineShape,
   MarkdownLine,
 } from "@/lib/reading-inline-markdown";
+import { collapsedLineBreaks } from "@/lib/reading-line-breaks";
+import { hasReadingNotes, readerServiceLines } from "@/lib/reading-service-lines";
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
 import { PreferenceButton, ReaderDisplayControls } from "./ReaderDisplayControls";
@@ -540,6 +544,16 @@ export function TextUnitView({
           <p className="text-[12px] text-[var(--muted-foreground)]">{error}</p>
         ) : (
           <>
+          {hasReadingNotes(text) && (
+            <p
+              className="mx-auto mb-4 text-[12px] leading-relaxed text-[var(--muted-foreground)]"
+              style={{ maxWidth: `${lineWidth}ch` }}
+            >
+              {t(
+                "This is the text and the pictures taken from the file. Layout, charts and words inside pictures may be incomplete, so check them against the original file.",
+              )}
+            </p>
+          )}
           <article
             ref={articleRef}
             // The sheet. Text used to run edge to edge on the same white as
@@ -613,9 +627,6 @@ export function TextUnitView({
                       loading="lazy"
                       className="max-h-[70vh] w-auto max-w-full rounded-lg border border-[var(--border)]"
                     />
-                    <figcaption className="mt-1.5 text-center text-[10.5px] text-[var(--muted-foreground)]">
-                      {item.name}
-                    </figcaption>
                   </figure>
                 ))}
               </div>
@@ -626,6 +637,13 @@ export function TextUnitView({
     </div>
   );
 }
+
+// In `em`, so headings follow the reader's own text size.
+const HEADING_SIZE: Record<number, string> = {
+  1: "text-[1.4em]",
+  2: "text-[1.2em]",
+  3: "text-[1.08em]",
+};
 
 function TextWithHeadings({
   text,
@@ -638,10 +656,24 @@ function TextWithHeadings({
   media: MaterialMediaItem[];
   materialId: string;
 }) {
+  const { t } = useTranslation();
   const lines = useMemo(
     () => readerLinesWithHeadings(text, headings),
     [headings, text],
   );
+  const service = useMemo(() => readerServiceLines(text), [text]);
+  const collapsedBreaks = useMemo(() => {
+    const pictures = new Set(media.map((row) => row.name));
+    return collapsedLineBreaks(
+      lines.map((line, index) => {
+        if (service.get(index) === "hidden") return "hidden";
+        if (line.fence) return "text";
+        if (line.heading) return "spaced";
+        if (!line.text.trim()) return "blank";
+        return lineShape(line.text, (name) => pictures.has(name));
+      }),
+    );
+  }, [lines, media, service]);
 
   // An embedded-picture marker line renders as the picture itself, at the
   // picture's original position between paragraphs. The marker text stays in
@@ -678,6 +710,27 @@ function TextWithHeadings({
     <>
       {lines.map((line, lineIndex) => {
         const key = `line-${lineIndex}`;
+        const lineBreak =
+          lineIndex === 0 ? null : collapsedBreaks.has(lineIndex) ? <HiddenMark text={"\n"} /> : "\n";
+        const role = service.get(lineIndex);
+        if (role === "hidden") {
+          return (
+            <HiddenMark key={key} text={(lineIndex > 0 ? "\n" : "") + line.text} />
+          );
+        }
+        if (role === "speaker-notes") {
+          return (
+            <Fragment key={key}>
+              {lineBreak}
+              <span
+                data-label={t("Speaker notes")}
+                className="text-[0.85em] font-medium text-[var(--muted-foreground)] before:content-[attr(data-label)]"
+              >
+                <HiddenMark text={line.text} />
+              </span>
+            </Fragment>
+          );
+        }
         if (line.heading) {
           const Heading = `h${line.heading.level}` as
             | "h1"
@@ -695,11 +748,13 @@ function TextWithHeadings({
               : "";
           return (
             <Fragment key={key}>
-              {lineIndex > 0 && "\n"}
+              {lineBreak}
               <Heading
                 id={line.heading.id}
                 data-reader-heading-id={line.heading.id}
-                className="mt-5 mb-2 font-serif text-[var(--foreground)] first:mt-0"
+                className={`mt-6 mb-2 font-serif font-semibold leading-snug text-[var(--foreground)] first:mt-0 ${
+                  HEADING_SIZE[line.heading.level] ?? "text-[1em]"
+                }`}
               >
                 {markerPrefix && (
                   <span
@@ -724,7 +779,7 @@ function TextWithHeadings({
         }
         return (
           <Fragment key={key}>
-            {lineIndex > 0 && "\n"}
+            {lineBreak}
             {/* Fenced code stays completely literal — Markdown syntax
                 inside a code block is content, not formatting. */}
             {line.fence ? line.text : (

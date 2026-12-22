@@ -27,6 +27,7 @@ import {
   filterOutlineNodes,
   filterReaderHeadings,
 } from "@/lib/reading-outline";
+import { outlineTitle } from "@/lib/reading-service-lines";
 import {
   type ReadingLibraryMaterial,
   type ReadingWorkspaceTab,
@@ -127,7 +128,10 @@ export function SourceNavigator({
         level: 1,
         synthesised: false,
       }))
-    : reliableOutline;
+    : reliableOutline.map((row) => ({
+        ...row,
+        title: outlineTitle(t, /\.pptx?$/i.test(material?.filename || "") ? "slide" : "section", row),
+      }));
   const documentTree = useMemo(
     () => filterOutlineNodes(buildOutlineTree(documentOutline), search),
     [documentOutline, search],

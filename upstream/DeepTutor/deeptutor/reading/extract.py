@@ -174,11 +174,11 @@ def _extract_bundled_document(source: Path) -> Extraction:
     """DeepSteam: use the same local evidence as workspace/KB/attachments.
 
     Preserve native PDF views/bookmarks and existing figure marker semantics.
-    Other formats retain exact Office locators in text rather than inventing
-    paper-page numbers. Incomplete cursor/OCR reads fail before store commits.
+    Office files are cut by ``office_units``: sections and slides, never invented
+    paper pages. Incomplete cursor/OCR reads fail before store commits.
     """
     from integration.shared_document_extraction import (
-        SharedDocumentError, extract_document, locator_label, warning_note,
+        SharedDocumentError, extract_document, warning_note,
     )
 
     suffix = source.suffix.lower()
@@ -187,51 +187,48 @@ def _extract_bundled_document(source: Path) -> Extraction:
     except SharedDocumentError as exc:
         raise ReadingError(str(exc)) from exc
     rows = result['units']
-    units = tuple(row['text'] if suffix == '.pdf' else locator_label(row) + '\n' + row['text'] for row in rows)
+    if suffix != '.pdf':
+        from deeptutor.reading.office_units import cut_office_units
+
+        units, outline, media = cut_office_units(
+            source, result, target_chars=SECTION_TARGET_CHARS, hard_chars=SECTION_HARD_CHARS
+        )
+        return Extraction(units=units, unit='slide' if suffix == '.pptx' else 'section',
+                          extractor='shared-local', outline=outline, media=media)
+
+    units = tuple(row['text'] for row in rows)
     notes = warning_note(result['warnings'])
     if notes and units:
         # Never discard fidelity notes just because native Reading has no
-        # separate warnings field. They remain visible to both user and model.
+        # separate warnings field. A PDF shows its original pages, so only the
+        # model reads them.
         units = (units[0] + notes, *units[1:])
-    if suffix == '.pdf':
-        import pymupdf
+    import pymupdf
 
-        try:
-            with pymupdf.open(source) as doc:
-                outline = _pdf_outline(doc, page_count=len(units))
-                title = str((doc.metadata or {}).get('title') or '').strip()
-        except Exception as exc:
-            raise ReadingError('The original PDF view could not be preserved. Import it again.') from exc
-        units, media = _pdf_pages_with_image_markers(units, source)
-        # A vector-only/textless page may have no embedded raster for the
-        # legacy media walker. Keep the verified rendered page as evidence.
-        text = list(units)
-        pictures = list(media)
-        number = max((index for unit in units for index, _ in find_markers(unit)), default=0)
-        for picture in result['images']:
-            if not rows[picture['unit_index']].get('visual_only'):
-                continue
-            number += 1
-            index = picture['unit_index']
-            text[index] += f"\n[Image {number}: {picture['name']}]"
-            pictures.append(MediaItem(name=picture['name'], mime_type=picture['mime_type'],
-                                      data=picture['data'], locator=index + 1))
-        units, media = tuple(text), tuple(pictures)
-        return Extraction(units=units, unit='page', extractor='shared-local',
-                          has_raw_view=True, title=title, outline=outline,
-                          render_mode='pdf', media=media)
+    try:
+        with pymupdf.open(source) as doc:
+            outline = _pdf_outline(doc, page_count=len(units))
+            title = str((doc.metadata or {}).get('title') or '').strip()
+    except Exception as exc:
+        raise ReadingError('The original PDF view could not be preserved. Import it again.') from exc
+    units, media = _pdf_pages_with_image_markers(units, source)
+    # A vector-only/textless page may have no embedded raster for the
+    # legacy media walker. Keep the verified rendered page as evidence.
     text = list(units)
-    media = []
-    numbering: dict[str, int] = {}
+    pictures = list(media)
+    number = max((index for unit in units for index, _ in find_markers(unit)), default=0)
     for picture in result['images']:
-        name = picture['name']
-        number = numbering.setdefault(name, len(numbering) + 1)
+        if not rows[picture['unit_index']].get('visual_only'):
+            continue
+        number += 1
         index = picture['unit_index']
-        text[index] += f'\n[Image {number}: {name}]'
-        media.append(MediaItem(name=name, mime_type=picture['mime_type'],
-                               data=picture['data'], locator=index + 1))
-    return Extraction(units=tuple(text), unit='slide' if suffix == '.pptx' else 'section',
-                      extractor='shared-local', media=tuple(media))
+        text[index] += f"\n[Image {number}: {picture['name']}]"
+        pictures.append(MediaItem(name=picture['name'], mime_type=picture['mime_type'],
+                                  data=picture['data'], locator=index + 1))
+    units, media = tuple(text), tuple(pictures)
+    return Extraction(units=units, unit='page', extractor='shared-local',
+                      has_raw_view=True, title=title, outline=outline,
+                      render_mode='pdf', media=media)
 
 
 # ---------------------------------------------------------------------------
