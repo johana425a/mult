@@ -99,8 +99,8 @@ it("starts using a listed model right after the test, in the same place", async 
   const field = within(step).getByRole("combobox", { name: "Model" });
   fireEvent.focus(field);
   fireEvent.click(field);
-  // Only models that can hold a conversation are offered.
-  expect(within(step).getAllByRole("option").map((option) => option.textContent)).toEqual(["small", "large"]);
+  // Only models that can hold a conversation are offered, in order of their names.
+  expect(within(step).getAllByRole("option").map((option) => option.textContent)).toEqual(["large", "small"]);
   fireEvent.change(field, { target: { value: "large" } });
   await act(async () => { fireEvent.click(within(step).getByRole("button", { name: "Use this model" })); });
   expect(started[0].services.llm.profiles.at(-1)?.models[0].model).toBe("large");

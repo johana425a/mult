@@ -6,6 +6,7 @@ import { ArrowRight, Check, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { findProviderModel, type ProviderModelPlace, type ProviderSource } from "@/lib/provider-registry";
+import { orderedModelIds } from "@/lib/model-order";
 import { modelTestKey } from "@/lib/model-settings";
 import { randomUuid } from "@/lib/random-uuid";
 import { RegistryModelIdField, registryPrimary } from "./RegistryControls";
@@ -20,9 +21,12 @@ import { subPanelClass } from "./shared";
 export function StartWithModel({ source }: { source: ProviderSource }) {
   const { t } = useTranslation();
   const { catalog, draft, modelTests, testRunning, applying, startUsingModel } = useSettings();
-  const offered = (source.source.discovery?.models ?? [])
-    .filter((item) => !item.services?.length || item.services.includes("llm"))
-    .map((item) => item.id);
+  const offered = orderedModelIds(
+    (source.source.discovery?.models ?? [])
+      .filter((item) => !item.services?.length || item.services.includes("llm"))
+      .map((item) => item.id),
+    "llm",
+  );
   const [model, setModel] = useState("");
   const [tried, setTried] = useState<{ model: string; place: ProviderModelPlace } | null>(null);
   const [working, setWorking] = useState(false);
