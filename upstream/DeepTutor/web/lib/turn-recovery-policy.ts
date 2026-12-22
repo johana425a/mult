@@ -300,7 +300,7 @@ export function decideReconcileOutcome(remoteActiveTurn: boolean): "reload" | "e
 /** Failure kinds whose saved task can simply be picked up again. A changed
  *  source, topic or account, a usage limit or a refused request needs the
  *  learner to do something else first. */
-const CONTINUABLE_KINDS = new Set(["connection", "busy", "incomplete", "tool_unavailable"]);
+const CONTINUABLE_KINDS = new Set(["connection", "busy", "service_down", "incomplete", "tool_unavailable"]);
 
 /**
  * May the learner press Continue on this failed reply? Only a turn that ended
