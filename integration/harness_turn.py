@@ -1487,6 +1487,10 @@ async def run_pipeline(pipeline, context, stream):
     async def on_event(event):
         nonlocal compaction_summary, compacting
         typ = event.get('type', '')
+        if typ == 'tool/result' and not event.get('tool_name'):
+            # The Host's shortened copy of a result it already reported, written
+            # to save space. It is no new step, and it proves nothing new.
+            return
         if typ == 'deliverables/presented' and entry.get('mastery_changed'):
             return
         if typ.startswith('compaction/'):

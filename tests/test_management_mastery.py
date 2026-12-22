@@ -129,6 +129,12 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Investigator", self.ctx.source_manifest)
         self.assertIn('read_source (arguments {"source_id"', self.ctx.source_manifest)
 
+        self.ctx.metadata["source_names"] = {"at-book": "book.txt"}
+        shown = []
+        async def tool_call(*, tool_name, args, **_):
+            shown.append(args)
+        self.enterContext(patch.object(self.entry["stream"], "tool_call", tool_call))
+
         read, offset = "", 0
         for _ in range(3):
             part = (await self.invoke("read_source", source_id="at-book", offset=offset))["content"]
@@ -141,6 +147,8 @@ class MasteryTests(unittest.IsolatedAsyncioTestCase):
         past = await self.invoke("read_source", source_id="at-book", offset=offset)
         self.assertIn("nothing is left", past["content"])
         self.assertEqual("short", (await self.invoke("read_source", source_id="at-note"))["content"])
+        self.assertEqual({"book.txt"}, {args.get("source_name") for args in shown if args["source_id"] == "at-book"})
+        self.assertNotIn("source_name", shown[-1])
 
     async def check_transition(self, action, expected, **kwargs):
         self.assertIn("FULL_TEXT_A", (await self.invoke("read_source", source_id="bk-A"))["content"])

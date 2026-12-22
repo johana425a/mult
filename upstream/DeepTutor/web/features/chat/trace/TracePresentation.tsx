@@ -239,7 +239,8 @@ function describeToolCall(
     case "read_source":
       return {
         verb: t("Reading source"),
-        chip: str(a.source_id) || null,
+        // The id means nothing to the reader; older traces hold no name.
+        chip: str(a.source_name) || null,
         mono: false,
       };
     case "read_file":

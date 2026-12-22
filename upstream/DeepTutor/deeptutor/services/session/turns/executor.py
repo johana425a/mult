@@ -981,6 +981,7 @@ class TurnExecutor:
 
             source_manifest_text = ""
             source_index: dict[str, str] = {}
+            source_names: dict[str, str] = {}
 
             if is_chat_capability:
                 from deeptutor.services.session.source_inventory import (
@@ -1016,6 +1017,7 @@ class TurnExecutor:
                     language=str(payload.get("language", "en") or "en"),
                 )
                 source_manifest_text, source_index = render_manifest(inventory)
+                source_names = {entry.sid: entry.name for entry in inventory.entries}
                 effective_user_message = raw_user_content
             else:
                 if notebook_references:
@@ -1397,6 +1399,8 @@ class TurnExecutor:
                     # pipeline's tool kwargs injector, and — a non-empty value
                     # here specifically — by the explore_context pre-pass.
                     "source_index": source_index,
+                    # What the page calls each of them while one is read.
+                    "source_names": source_names,
                     # A mastery topic's materials, read on demand by the
                     # tutor's own read_source calls (see
                     # ``MasteryLoopCapability.augment_kwargs``). Kept separate

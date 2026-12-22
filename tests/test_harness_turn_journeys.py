@@ -449,6 +449,18 @@ class PlainAnswerJourneys(JourneyCase):
         self.assertEqual(self.stream.of('tool_call'), [])
         self.assertEqual(self.stream.shown(), 'Done.')
 
+    async def test_a_shortened_copy_of_an_old_result_is_no_new_step(self):
+        # The Host shortens old results to save space. The copy names no tool.
+        async def round_one(kw):
+            kw['on_task'](task('t1', status='running'))
+            await tool(kw, 'grep', 'c1', 4)
+            await kw['on_event']({'type': 'tool/result', 'call_id': 'c1', 'text': 'head [...] tail', 'seq': 9})
+            await say(kw, 's1', 'Done.')
+            return task('t1', 'Done.')
+
+        await self.run_turn(Host(round_one))
+        self.assertEqual([r[2]['tool_name'] for r in self.stream.of('tool_result')], ['grep'])
+
 
 # ---------------------------------------------------------------------------
 # Compaction
