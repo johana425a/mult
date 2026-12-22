@@ -60,7 +60,12 @@ jobs:
           $env:PATH = "D:\ci\tools\node;$env:PATH"
           npm ci --no-audit --no-fund --registry=https://registry.npmjs.org/
       - name: Run test files
-        run: python .github/ci/backend_tests.py run --python runtime\python\python.exe --node D:\ci\tools\node\node.exe --out D:\ci\test-results ${{ inputs.paths }}
+        env:
+          TEST_PATHS: ${{ inputs.paths }}
+        run: |
+          $paths = @("$env:TEST_PATHS".Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries))
+          python .github/ci/backend_tests.py run --python runtime\python\python.exe --node D:\ci\tools\node\node.exe --out D:\ci\test-results @paths
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
