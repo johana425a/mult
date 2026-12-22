@@ -954,15 +954,16 @@ class ProviderBaseTests(unittest.IsolatedAsyncioTestCase):
             return await awaitable
 
         async def stream():
-            for kind in ("created", "output_text.delta", "output_text.delta"):
+            for kind in ("created", "output_text.delta", "output_text.delta", "output_item.done"):
                 yield NS(type=kind)
 
         with patch.object(self.base.asyncio, "wait_for", wait_for):
             items = [item async for item in self.base.until_silent(stream(), self.base.is_delta_event)]
-        self.assertEqual(len(items), 3)
+        self.assertEqual(len(items), 4)
         first, idle = self.base.FIRST_OUTPUT_TIMEOUT_S, self.base.STREAM_IDLE_TIMEOUT_S
-        self.assertEqual(limits, [first, first, idle, idle])
-        self.assertLess(first, 300)  # the Host's own limit
+        # After a finished piece the model may think again before the next one.
+        self.assertEqual(limits, [first, first, idle, idle, first])
+        self.assertGreaterEqual(first, 600)  # how long DeepSeek keeps a queued request
 
         async def silent():
             await asyncio.Event().wait()

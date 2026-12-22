@@ -100,6 +100,30 @@ export function reasoningEffortOptions(
   return fromTables;
 }
 
+/**
+ * The strengths a Claude model takes, by the family and version in its name.
+ * Keep it like claude_efforts() in deeptutor/services/llm/anthropic_models.py.
+ */
+function claudeEfforts(model: string): string[] {
+  const name =
+    /claude-(?:(opus|sonnet|haiku|fable|mythos)-)?(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)(?:-(opus|sonnet|haiku))?/.exec(
+      model,
+    );
+  const family = name?.[1] ?? name?.[4];
+  if (!name || !family) return [];
+  const version = Number(name[2]) * 100 + Number(name[3] ?? 0);
+  const all = ["low", "medium", "high", "xhigh", "max"];
+  if (family === "fable" || family === "mythos") return all;
+  if (version >= 500) {
+    // The newest ones cannot stop thinking.
+    return version >= (family === "opus" ? 505 : 506) ? all : ["none", ...all];
+  }
+  if (version >= 406 && family !== "haiku") {
+    return version >= 407 ? ["none", ...all] : ["none", "low", "medium", "high", "max"];
+  }
+  return version >= 307 ? ["none", "low", "medium", "high"] : [];
+}
+
 function tableReasoningEffortOptions(
   binding: string | null | undefined,
   model: string | null | undefined,
@@ -127,32 +151,7 @@ function tableReasoningEffortOptions(
     provider === "custom_anthropic" ||
     modelName.includes("claude")
   ) {
-    // Effort-based families (Opus 4.7 onward) take `thinking: {type:
-    // "adaptive"}` and reject enabled+budget_tokens; the older thinking
-    // families are the mirror image and 400 on adaptive. Keep the two lists
-    // aligned with _EFFORT_BASED_FAMILIES in
-    // deeptutor/services/llm/provider_core/anthropic_provider.py.
-    const effortBased = includesAny(modelName, [
-      "opus-4-7",
-      "opus-4-8",
-      "opus-5",
-      "sonnet-5",
-      "fable-5",
-      "mythos-5",
-    ]);
-    if (effortBased) {
-      return options(["none", "adaptive"], current);
-    }
-    const supportsThinking = includesAny(modelName, [
-      "claude-3-7",
-      "claude-4",
-      "claude-sonnet-4",
-      "claude-opus-4",
-      "claude-haiku-4",
-    ]);
-    return supportsThinking
-      ? options(["none", "low", "medium", "high"], current)
-      : options([], current);
+    return options(claudeEfforts(modelName), current);
   }
 
   if (

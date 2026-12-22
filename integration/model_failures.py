@@ -30,7 +30,7 @@ def failure_details(exc):
     elif any(x in words for x in ('certificate_verify_failed','tls certificate verification failed')) or 'sslcertverificationerror' in names:
         status=502;code='model_tls_failed';phase='connection'
         message='The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.'
-    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','rate limit')):
+    elif status in (402,429) or any(x in words for x in ('usage quota exceeded','insufficient quota','insufficient balance','credit balance','rate limit')):
         code='model_rate_or_quota_limit';phase='provider'
         # A plain rate limit clears by itself; an exhausted quota does not.
         retryable=status!=402 and not any(x in words for x in ('quota','balance','billing','余额'))

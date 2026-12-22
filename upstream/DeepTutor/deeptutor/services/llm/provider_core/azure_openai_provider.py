@@ -14,6 +14,7 @@ from openai import AsyncOpenAI
 from deeptutor.services.llm.openai_http_client import openai_client_kwargs
 from deeptutor.services.llm.openai_models import (
     is_openai_reasoning_model,
+    openai_output_limit,
     openai_reasoning_body,
 )
 from deeptutor.services.llm.provider_core.base import (
@@ -152,7 +153,7 @@ class AzureOpenAIProvider(LLMProvider):
             "model": deployment,
             "instructions": instructions or None,
             "input": input_items,
-            "max_output_tokens": max(1, max_tokens),
+            "max_output_tokens": openai_output_limit(deployment, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,
         }
@@ -163,14 +164,6 @@ class AzureOpenAIProvider(LLMProvider):
             body["tools"] = convert_tools(tools)
             body["tool_choice"] = convert_tool_choice(tool_choice) or "auto"
         return body
-
-    @staticmethod
-    def _handle_error(exc: Exception) -> LLMResponse:
-        response = getattr(exc, "response", None)
-        body = getattr(exc, "body", None) or getattr(response, "text", None)
-        body_text = str(body).strip() if body is not None else ""
-        message = f"Error: {body_text[:500]}" if body_text else f"Error calling Azure OpenAI: {exc}"
-        return LLMResponse(content=message, finish_reason="error")
 
     async def chat(
         self,

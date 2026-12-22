@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.services.llm.anthropic_models import claude_efforts
 from deeptutor.services.llm.openai_models import openai_reasoning_efforts
 from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
 from deeptutor.services.provider_registry import find_by_name
@@ -63,22 +64,7 @@ def supported_reasoning_efforts(
         else:
             levels = ["low", "medium", "high"]
     elif provider in {"anthropic", "custom_anthropic"} or "claude" in name:
-        if any(
-            part in name
-            for part in ("opus-4-7", "opus-4-8", "opus-5", "sonnet-5", "fable-5", "mythos-5")
-        ):
-            levels = ["none", "adaptive"]
-        elif any(
-            part in name
-            for part in (
-                "claude-3-7",
-                "claude-4",
-                "claude-sonnet-4",
-                "claude-opus-4",
-                "claude-haiku-4",
-            )
-        ):
-            levels = ["none", "low", "medium", "high"]
+        levels = list(claude_efforts(name))
     elif provider == "custom":
         levels = ["none", "low", "medium", "high"]
     elif provider in {

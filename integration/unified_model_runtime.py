@@ -31,6 +31,12 @@ class ExecutionLease:
     surface: str = 'chat'
 
 
+#: The Harness Host ends a response body that stays silent for 300 seconds. A
+#: model may think longer than that, and the provider client has its own limit
+#: for a dead one, so a waiting request says from time to time that it is alive.
+SIGN_OF_LIFE_S = 15
+
+
 class UnifiedModelRuntime:
     def __init__(self, *, resolver=None, provider_factory=None, user_loader=None, image_registry=None):
         self.resolver = resolver
@@ -302,7 +308,11 @@ class UnifiedModelRuntime:
             try:
                 yield frame({'role': 'assistant'})
                 while True:
-                    kind, value = await queue.get()
+                    try:
+                        kind, value = await asyncio.wait_for(queue.get(), SIGN_OF_LIFE_S)
+                    except TimeoutError:
+                        yield ': thinking\n\n'
+                        continue
                     if kind == 'delta':
                         yield frame(value)
                     elif kind == 'error':

@@ -200,6 +200,32 @@ async def test_cancelling_consumer_cancels_provider(runtime):
 
 
 @pytest.mark.anyio
+async def test_a_model_that_thinks_for_long_is_not_taken_for_dead(runtime):
+    """The Host ends a body that stays silent for 300 seconds."""
+    broker, provider, _ = runtime
+    answer = provider.chat_stream
+
+    async def slow(**kwargs):
+        await asyncio.sleep(0.05)
+        return await answer(**kwargs)
+
+    provider.chat_stream = slow
+    execution = broker.freeze()
+    async def measure(call, **kwargs):
+        kwargs.pop('provider')
+        return await call(**kwargs)
+    with (patch('deeptutor.services.llm.metrics.measure_provider_call', measure),
+          patch('integration.unified_model_runtime.SIGN_OF_LIFE_S', 0.01)):
+        response = await broker.completion(body(execution, stream=True), authorization(execution))
+        parts = [part async for part in response.body_iterator]
+    # An SSE comment: every client skips it.
+    waiting = [part for part in parts if part.startswith(':')]
+    assert waiting and all(part.endswith('\n\n') for part in waiting)
+    text = ''.join(part for part in parts if not part.startswith(':'))
+    assert text.count('fixture answer') == 1 and text.endswith('data: [DONE]\n\n')
+
+
+@pytest.mark.anyio
 async def test_failure_after_delta_never_retries_or_exposes_private_error(runtime):
     broker, provider, _ = runtime
     provider.mode = 'fail'

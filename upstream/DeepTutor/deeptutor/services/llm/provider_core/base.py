@@ -71,12 +71,13 @@ class GenerationSettings:
     reasoning_effort: str | None = None
 
 
-#: How long a stream may stay silent before its first output. A model may think
-#: for minutes without sending anything, and DeepSeek keeps a queued request
-#: open for up to ten minutes. The Harness Host gives up after 300 seconds, so
-#: this ends earlier and the provider's own reason survives.
-FIRST_OUTPUT_TIMEOUT_S = 240
-#: Once output flows, a silence this long means that the connection is dead.
+#: How long a stream may stay silent while the model has not begun a piece of
+#: output. A model at a high strength thinks for minutes without sending
+#: anything, before its first word and between two pieces, and DeepSeek keeps a
+#: queued request open for up to ten minutes. The gateway tells the Harness Host
+#: meanwhile that the request is alive (integration/unified_model_runtime.py).
+FIRST_OUTPUT_TIMEOUT_S = 660
+#: Within a piece of output, a silence this long means that the connection is dead.
 STREAM_IDLE_TIMEOUT_S = 90
 #: A failure that took longer than this is not repeated here: the learner has
 #: already waited, and the turn decides what happens next.
@@ -92,8 +93,7 @@ async def until_silent(stream: Any, is_output: Callable[[Any], bool]) -> AsyncIt
             item = await asyncio.wait_for(iterator.__anext__(), timeout=limit)
         except StopAsyncIteration:
             return
-        if is_output(item):
-            limit = STREAM_IDLE_TIMEOUT_S
+        limit = STREAM_IDLE_TIMEOUT_S if is_output(item) else FIRST_OUTPUT_TIMEOUT_S
         yield item
 
 
@@ -325,6 +325,27 @@ class LLMProvider(ABC):
         if on_content_delta and response.content:
             await on_content_delta(response.content)
         return response
+
+    @classmethod
+    def _handle_error(cls, exc: Exception) -> LLMResponse:
+        """A failed request as a response that says what the provider said.
+
+        The status goes with it. Without it a wrong key read like a question
+        that should be reworded, and a server error was not tried again.
+        """
+        body = (
+            getattr(exc, "body", None)
+            or getattr(exc, "doc", None)
+            or getattr(getattr(exc, "response", None), "text", None)
+        )
+        text = str(body).strip()[:500] if body is not None else ""
+        status = cls._status_code_from_exception(exc)
+        # An error inside a stream carries the 200 that the stream began with.
+        code = f"HTTP {status}: " if status is not None and status >= 400 else ""
+        return LLMResponse(
+            content=f"Error: {code}{text}" if text else f"Error calling LLM: {code}{exc}",
+            finish_reason="error",
+        )
 
     @classmethod
     def _status_code_from_exception(cls, exc: Exception) -> int | None:

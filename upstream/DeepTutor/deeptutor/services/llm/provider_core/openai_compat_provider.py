@@ -29,6 +29,7 @@ from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 from deeptutor.services.llm.openai_models import (
     is_openai_reasoning_model,
+    openai_output_limit,
     openai_reasoning_body,
 )
 from deeptutor.services.llm.provider_core.base import (
@@ -827,7 +828,7 @@ class OpenAICompatProvider(LLMProvider):
             "model": model_name,
             "instructions": instructions or None,
             "input": input_items,
-            "max_output_tokens": max(1, max_tokens),
+            "max_output_tokens": openai_output_limit(model_name, reasoning_effort, max_tokens),
             "store": False,
             "stream": False,
         }
@@ -1018,19 +1019,6 @@ class OpenAICompatProvider(LLMProvider):
             usage=usage,
             reasoning_content=reasoning_content,
         )
-
-    @staticmethod
-    def _handle_error(e: Exception) -> LLMResponse:
-        body = (
-            getattr(e, "doc", None)
-            or getattr(e, "body", None)
-            or getattr(getattr(e, "response", None), "text", None)
-        )
-        body_text = body if isinstance(body, str) else str(body) if body is not None else ""
-        msg = (
-            f"Error: {body_text.strip()[:500]}" if body_text.strip() else f"Error calling LLM: {e}"
-        )
-        return LLMResponse(content=msg, finish_reason="error")
 
     # ------------------------------------------------------------------
     # Public API
