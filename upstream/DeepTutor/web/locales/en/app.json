@@ -5981,5 +5981,7 @@
   "Chapter {{n}}": "Chapter {{n}}",
   "Section {{n}}": "Section {{n}}",
   "{{place}} / {{total}}": "{{place}} / {{total}}",
-  "There are no words to read aloud here.": "There are no words to read aloud here."
+  "There are no words to read aloud here.": "There are no words to read aloud here.",
+  "Connect a model first, then click again.": "Connect a model first, then click again.",
+  "The model answered without a usable suggestion. Click to try again.": "The model answered without a usable suggestion. Click to try again."
 }

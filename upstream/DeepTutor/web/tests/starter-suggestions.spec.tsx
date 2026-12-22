@@ -58,3 +58,14 @@ it('stops polling as soon as the backend reports a terminal empty result', async
   await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
+
+it.each([
+  ['no-model', 'Connect a model first, then click again.'],
+  ['no-reply', 'The model did not answer. Check it in Settings, or try again in a moment.'],
+  ['unusable-reply', 'The model answered without a usable suggestion. Click to try again.'],
+  ['something newer', 'Suggestions could not be generated. Please try again.'],
+])('says what went wrong: %s', async (reason, sentence) => {
+  fetcher.mockResolvedValue(response({ suggestions: [], stale: false, status: 'error', reason }))
+  render(<StarterSuggestions onPick={vi.fn()} />)
+  expect(await screen.findByRole('status')).toHaveTextContent(sentence)
+})

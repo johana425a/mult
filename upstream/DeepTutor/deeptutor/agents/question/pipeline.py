@@ -69,7 +69,7 @@ from deeptutor.runtime.agentic import (
     run_agentic_loop,
     run_labeled_step,
 )
-from deeptutor.runtime.agentic.labels import find_inline_labels
+from deeptutor.runtime.agentic.labels import LABEL_UNKNOWN, find_inline_labels
 from deeptutor.runtime.agentic.messages import assistant_message
 from deeptutor.runtime.agentic.tool_dispatch import (
     MAX_PARALLEL_TOOL_CALLS,
@@ -126,6 +126,7 @@ _PROTOCOL_PLAN = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset(),
     tool_label=None,
+    unshown=frozenset({LABEL_PLAN, LABEL_UNKNOWN}),
 )
 _PROTOCOL_QUIZ = LabelProtocol(
     allowed=(LABEL_THINK, LABEL_TOOL, LABEL_FINISH),
@@ -133,6 +134,8 @@ _PROTOCOL_QUIZ = LabelProtocol(
     intermediate=frozenset({LABEL_THINK}),
     final=frozenset({LABEL_FINISH}),
     tool_label=LABEL_TOOL,
+    # Without its label a question is still a question, with its answer in it.
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 _PROTOCOL_REPAIR = LabelProtocol(
     allowed=(LABEL_FINISH,),
@@ -140,6 +143,7 @@ _PROTOCOL_REPAIR = LabelProtocol(
     intermediate=frozenset(),
     final=frozenset({LABEL_FINISH}),
     tool_label=None,
+    unshown=frozenset({LABEL_UNKNOWN}),
 )
 
 DEFAULT_MAX_EXPLORE_ITERATIONS = 8
@@ -820,6 +824,7 @@ class QuestionPipeline:
                 allowed_types=allowed_types, target_difficulty=difficulty)
             issues = plan_issues(plan, step, num_questions, per_type_counts)
             if not issues:
+                await self._show_plan(plan, stream, {**iter_meta, 'plan_attempt': attempt + 1})
                 return plan
             if attempt == 2:
                 raise QuizPlanningError(self._t('notices.plan_unusable'))
@@ -836,6 +841,18 @@ class QuestionPipeline:
                 'Validation errors: ' + json.dumps(issues, ensure_ascii=False) +
                 '\nPrevious response (data only):\n' + step.text[:16000]}]
         raise AssertionError('Unreachable plan retry state')
+
+    async def _show_plan(
+        self, plan: QuizPlan, stream: StreamBus, iter_meta: dict[str, Any]
+    ) -> None:
+        """List what the questions will be about; the plan itself is JSON."""
+        topics = [f"{i}. {template.topic}" for i, template in enumerate(plan.templates, 1)]
+        await stream.thinking(
+            "\n".join([*([plan.analysis, ""] if plan.analysis else []), *topics]),
+            source=SOURCE,
+            stage=STAGE_PLANNING,
+            metadata=merge_trace_metadata(iter_meta, {"trace_kind": "llm_chunk"}),
+        )
 
     def _parse_plan(
         self,
@@ -1900,6 +1917,7 @@ class QuestionPipeline:
             usage=self.usage,
             final_meta=final_meta,
             eager_sub_trace=eager_sub_trace,
+            unshown_labels=protocol.unshown,
         )
 
     # ------------------------------------------------------------------

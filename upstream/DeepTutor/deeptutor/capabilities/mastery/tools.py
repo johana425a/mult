@@ -1598,6 +1598,7 @@ async def _semantic_review(
         return ""
     try:
         from deeptutor.services.llm import complete
+        from deeptutor.services.llm.reasoning_params import SHORT_REPLY
         from deeptutor.services.llm.config import (
             get_scoped_llm_config,
             reset_scoped_llm_config,
@@ -1619,7 +1620,7 @@ async def _semantic_review(
                 system_prompt=(
                     "你是题目质量检查器。只输出 JSON，不解释，不生成题目。"
                 ),
-                max_tokens=120,
+                **SHORT_REPLY,
             )
         finally:
             reset_scoped_llm_config(token)

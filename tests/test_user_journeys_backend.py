@@ -1054,6 +1054,60 @@ class KeptAnswerTests(JourneyCase):
         await self.assertNextSendWorks()
 
 
+class ContinuedAnswerTests(JourneyCase):
+    """A research report follows its confirmed outline, without a message in between."""
+
+    OUTLINE = [{"title": "酶的结构", "overview": "从一级结构讲起"}]
+    CONFIRMED = {"mode": "report", "depth": "quick", "confirmed_outline": OUTLINE}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.cap.script(say("大纲"))
+        turn = await self.app.send("酶", capability="deep_research", config={"mode": "report", "depth": "quick"})
+        self.outline, _ = await self.assertJourneyHealthy(turn["id"], status="completed", answer="大纲")
+        self.outline_id = self.outline["assistant_message_id"]
+
+    async def confirm(self, step):
+        self.cap.script(step)
+        return await self.app.send(
+            "酶的工作方式", capability="deep_research", config=self.CONFIRMED,
+            persist_user_message=False, parent_message_id=self.outline_id,
+        )
+
+    async def rows(self):
+        return [(m["role"], m["content"], m["parent_message_id"]) for m in await self.app.store.get_messages("s")]
+
+    async def test_a_failed_report_can_be_asked_for_again(self):
+        turn = await self.confirm(fail(_HTTPError("Unauthorized", 401), after=("写到一半",)))
+        failed, _ = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        question = (await self.rows())[0]
+        for replay in (False, True):
+            self.cap.script(fail(_HTTPError("Unauthorized", 401), after=(f"又一半{replay}",)))
+            turn = await self.app.regenerate(target_assistant_id=failed["assistant_message_id"], replay_snapshot=replay)
+            failed, events = await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+            self.assertEqual(self.outline_id, events[0]["metadata"]["regenerated_from_message_id"])
+            context = self.cap.contexts[-1]
+            self.assertEqual("酶的工作方式", context.user_message)
+            self.assertEqual("deep_research", context.active_capability)
+            self.assertEqual(self.OUTLINE, context.config_overrides["confirmed_outline"])
+        self.cap.script(say("完整的报告。"))
+        turn = await self.app.regenerate(target_assistant_id=failed["assistant_message_id"], replay_snapshot=True)
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="完整的报告。")
+        rows = await self.rows()
+        self.assertEqual([question, ("assistant", "大纲", rows[1][2]), ("assistant", "完整的报告。", self.outline_id)], rows)
+
+    async def test_a_report_without_any_text_leaves_the_outline_to_confirm(self):
+        turn = await self.confirm(fail(_HTTPError("Unauthorized", 401)))
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True)
+        turn = await self.confirm(say("报告。"))
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="报告。")
+        self.assertEqual(("assistant", "报告。", self.outline_id), (await self.rows())[-1])
+
+    async def test_an_ordinary_answer_has_no_continued_request(self):
+        self.assertIsNone(await self.app.store.continued_answer("s", self.outline_id))
+        self.assertIsNone(await self.app.store.continued_answer("s", 999))
+
+
 class ProviderFailureTests(JourneyCase):
     async def test_offline_for_several_attempts_then_back(self):
         refused = ConnectionRefusedError(111, "Connection refused")

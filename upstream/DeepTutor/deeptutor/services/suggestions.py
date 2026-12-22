@@ -119,7 +119,13 @@ _inflight: dict[str, asyncio.Task[Any]] = {}
 # Last time a scope's material was checked, for the throttle above. In-process
 # only: losing it on restart costs one extra walk.
 _last_probe: dict[str, float] = {}
-_failures: dict[str, str] = {}
+#: Scope -> the output language and the reason of its last failed generation.
+_failures: dict[str, tuple[str, str]] = {}
+
+#: Why there is no line to show; the learner is told what would help.
+NO_MODEL = "no-model"  # nothing to ask
+NO_REPLY = "no-reply"  # refused, unreachable or too slow
+UNUSABLE_REPLY = "unusable-reply"  # it answered, with nothing to offer
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +148,7 @@ class SuggestionSet:
     generated_at: float
     fingerprint: str
     status: str = "ready"
+    reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -150,6 +157,7 @@ class SuggestionSet:
             "generated_at": self.generated_at,
             "fingerprint": self.fingerprint,
             "status": self.status,
+            "reason": self.reason,
         }
 
 
@@ -480,11 +488,10 @@ def _bound(table: dict[str, int], language: str) -> int:
 
 
 def _sanitize(raw: str, language: str = "en") -> tuple[Suggestion, ...]:
-    """Exactly :data:`_COUNT` usable lines, or nothing at all.
+    """The usable lines, at most :data:`_COUNT`.
 
-    Partial output is discarded rather than shown: one lonely line under the
-    composer reads as a rendering bug, and rendering nothing is the honest
-    alternative.
+    DeepSteam: two good lines are shown when the third is unusable. They used
+    to be discarded, and the learner was told to connect a model.
 
     The length bounds are per language — see :data:`_MAX_LABEL_CHARS`. Applying
     a CJK-sized bound to English silently rejects every well-formed answer,
@@ -493,8 +500,14 @@ def _sanitize(raw: str, language: str = "en") -> tuple[Suggestion, ...]:
     from deeptutor.utils.json_parser import parse_json_response
 
     decoded = parse_json_response(raw, fallback=None)
+    if isinstance(decoded, dict):
+        # {"suggestions": [...]}, or a single line without its list.
+        decoded = next((v for v in decoded.values() if isinstance(v, list)), [decoded])
     if not isinstance(decoded, list):
         return ()
+    if len(decoded) > 1 and raw.rfind("]") < raw.rfind('"prompt"'):
+        # Cut off by the token limit: the last line is half a sentence.
+        decoded = decoded[:-1]
 
     max_label = _bound(_MAX_LABEL_CHARS, language)
     max_prompt = _bound(_MAX_PROMPT_CHARS, language)
@@ -514,7 +527,7 @@ def _sanitize(raw: str, language: str = "en") -> tuple[Suggestion, ...]:
         seen.add(label.casefold())
         items.append(Suggestion(label=label, prompt=prompt))
 
-    return tuple(items[:_COUNT]) if len(items) >= _COUNT else ()
+    return tuple(items[:_COUNT])
 
 
 async def _generate(language: str, material: _Material) -> SuggestionSet:
@@ -525,17 +538,21 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
     meaningful — is made about the same snapshot.
     """
     fingerprint = _fingerprint(material, language)
-    empty = SuggestionSet(
-        suggestions=(),
-        language=language,
-        generated_at=time.time(),
-        fingerprint=fingerprint,
-        status="error" if material else "no-material",
-    )
+
+    def empty(reason: str = "") -> SuggestionSet:
+        return SuggestionSet(
+            suggestions=(),
+            language=language,
+            generated_at=time.time(),
+            fingerprint=fingerprint,
+            status="error" if reason else "no-material",
+            reason=reason,
+        )
+
     if not material:
         # Nothing to ground a suggestion in. Say so instead of asking a model
         # to invent a learning history.
-        return empty
+        return empty()
 
     zh = _is_zh(language)
     sections: list[str] = []
@@ -554,10 +571,10 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
     )
     user_prompt = "\n\n".join(sections) + "\n" + closing
 
-    try:
-        from deeptutor.services.llm import complete
-        from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
+    from deeptutor.services.llm import LLMConfigError, complete
+    from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
+    try:
         # Runs on the task model when one is configured, and on the active
         # default otherwise — which is what this always did.
         with task_llm_scope(TaskKind.CHAT_STARTERS):
@@ -566,19 +583,21 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
                     prompt=user_prompt,
                     system_prompt=_SYSTEM_ZH if zh else _SYSTEM_EN,
                     temperature=0.8,  # suggestions may vary; these are not facts
-                    max_tokens=500,
-                    # This bounded UI task needs a short answer. Reasoning
-                    # models can otherwise spend all 500 tokens privately.
+                    # Room for the models that think although they are asked
+                    # not to; they can spend 500 tokens before the first word.
+                    max_tokens=1500,
                     reasoning_effort="none",
                 ),
                 timeout=_LLM_TIMEOUT,
             )
     except asyncio.TimeoutError:
         logger.debug("suggestions LLM call timed out")
-        return empty
+        return empty(NO_REPLY)
+    except LLMConfigError:
+        return empty(NO_MODEL)
     except Exception:
         logger.debug("suggestions LLM call failed", exc_info=True)
-        return empty
+        return empty(NO_REPLY)
 
     items = _sanitize(raw, language)
     return SuggestionSet(
@@ -587,6 +606,7 @@ async def _generate(language: str, material: _Material) -> SuggestionSet:
         generated_at=time.time(),
         fingerprint=fingerprint,
         status="ready" if items else "error",
+        reason="" if items else UNUSABLE_REPLY,
     )
 
 
@@ -614,7 +634,7 @@ async def _generate_and_cache(language: str, material: _Material) -> SuggestionS
     """
     value = await _generate(language, material)
     if value.status == "error":
-        _failures[_scope_key()] = language
+        _failures[_scope_key()] = (language, value.reason)
     else:
         _failures.pop(_scope_key(), None)
     if value.suggestions or not material:
@@ -659,9 +679,9 @@ async def _bounded_generation(generate) -> SuggestionSet | None:
         return await asyncio.wait_for(generate(), timeout=_REFRESH_TIMEOUT)
     except Exception:
         language = _output_language()
-        _failures[_scope_key()] = language
+        _failures[_scope_key()] = (language, NO_REPLY)
         logger.warning("Suggestion refresh failed or timed out", exc_info=True)
-        return SuggestionSet((), language, time.time(), "", status="error")
+        return SuggestionSet((), language, time.time(), "", status="error", reason=NO_REPLY)
 
 
 async def _regenerate_if_due() -> SuggestionSet:
@@ -736,11 +756,12 @@ async def get_suggestions() -> dict[str, Any]:
     # just changed the setting and is looking at an empty slot right now.
     _schedule_probe(force=cached is not None and cached.language != language)
 
+    failed_language, reason = _failures.get(_scope_key(), ("", ""))
     if cached is not None and cached.language == language:
         return {
             **cached.to_dict(),
             "stale": not fresh,
-            "refresh_failed": _failures.get(_scope_key()) == language,
+            "refresh_failed": failed_language == language,
         }
     return {
         "suggestions": [],
@@ -749,6 +770,7 @@ async def get_suggestions() -> dict[str, Any]:
         "fingerprint": "",
         "stale": bool(_inflight.get(_scope_key())),
         "status": ("working" if _inflight.get(_scope_key()) else "error"),
+        "reason": reason,
     }
 
 

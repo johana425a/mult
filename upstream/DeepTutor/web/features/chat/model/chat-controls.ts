@@ -199,6 +199,8 @@ export interface RegenerateTarget<T> {
   question: T;
   /** The rendered answer being replaced, or null when the tip is a question. */
   answer: T | null;
+  /** The message that the answer follows: the question, or a confirmed outline. */
+  replyTo?: number;
   /** Persisted id of that answer, sent so the server replaces only it. */
   targetAssistantId?: number;
   /** Index of the answer in the flat list, to put it back on rejection. */
@@ -224,13 +226,14 @@ export function regenerateTarget<T extends BranchRow>(
   }
   const last = messages.at(-1);
   if (!question || (!answer && tip !== last)) return null;
-  if (!answer) return { question, answer: null, restoreAt: -1 };
+  if (!answer) return { question, answer: null, replyTo: question.id, restoreAt: -1 };
   const persisted = Number.isSafeInteger(answer.id) && (answer.id as number) > 0;
   // An unsaved answer can only be addressed as the last row.
   if (!persisted && answer !== last) return null;
   return {
     question,
     answer,
+    replyTo: answer.parentMessageId ?? question.id,
     ...(persisted ? { targetAssistantId: answer.id as number } : {}),
     restoreAt: messages.indexOf(answer),
   };
