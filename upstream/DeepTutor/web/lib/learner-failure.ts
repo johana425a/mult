@@ -26,8 +26,10 @@
 export type LearnerFailureKind =
   /** The socket dropped, the worker or its lease was lost, the server restarted. */
   | "connection"
-  /** The model provider or the shared execution service was briefly unavailable. */
+  /** The model provider was briefly unavailable. */
   | "busy"
+  /** DeepSteam's own task service did not answer. The model is not at fault. */
+  | "service_down"
   /** The turn ended without a complete answer (internal error, budget, card missing). */
   | "incomplete"
   /** The provider refused this exact request; repeating it unchanged will not help. */
@@ -126,7 +128,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   regenerate_busy: "busy",
   nothing_to_regenerate: "incomplete",
   // DeepSteam Harness bridge (integration/harness_turn.py, harness/*.mjs)
-  harness_unavailable: "busy",
+  harness_unavailable: "service_down",
   // A previous task in this conversation was still finishing; the bridge stops
   // it and the next attempt is admitted (harness_execution.py _admit).
   execution_conversation_busy: "busy",
@@ -196,8 +198,8 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   source_context_changed: "source_changed",
   surface_tool_failed: "tool_unavailable",
   surface_context_expired: "tool_unavailable",
-  host_unavailable: "busy",
-  execution_task_stalled: "busy",
+  host_unavailable: "service_down",
+  execution_task_stalled: "service_down",
   // Admission reasons of a refused start/regenerate (turn_rejection.py)
   turn_in_progress: "in_progress",
   updating: "busy",
@@ -216,6 +218,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
 const AUTO_RETRY_KINDS = new Set<LearnerFailureKind>([
   "connection",
   "busy",
+  "service_down",
   "incomplete",
 ]);
 
@@ -412,6 +415,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",
     en: "The model service was busy for a moment, so this reply didn't finish.",
+  },
+  service_down: {
+    zh: "负责执行任务的本机服务刚才没有响应，这次回复没完成。",
+    en: "The task service on this computer wasn't responding, so this reply didn't finish.",
   },
   incomplete: {
     zh: "这次回复没完成。",
