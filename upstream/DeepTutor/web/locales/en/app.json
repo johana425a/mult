@@ -1215,7 +1215,6 @@
   "slide": "slide",
   "chapter": "chapter",
   "page": "page",
-  "{{unit}} {{locator}}": "{{unit}} {{locator}}",
   "{{count}} reading sections selected": "{{count}} reading sections selected",
   "No reading sections selected": "No reading sections selected",
   "reading sections": "reading sections",
@@ -3017,7 +3016,6 @@
   "Page": "Page",
   "Chapter": "Chapter",
   "Slide": "Slide",
-  "{{unit}} {{n}} / {{total}}": "{{unit}} {{n}} / {{total}}",
   "This document could not be opened.": "This document could not be opened.",
   "This page could not be rendered.": "This page could not be rendered.",
   "This section has no extractable text.": "This section has no extractable text.",
@@ -5950,5 +5948,10 @@
   "It could not be written again, so this is still the earlier version.": "It could not be written again, so this is still the earlier version.",
   "Nothing usable was found in the selected sources.": "Nothing usable was found in the selected sources.",
   "Saved. The summary is being written; you can close this window.": "Saved. The summary is being written; you can close this window.",
-  "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.": "The file of this notebook is damaged. Restore it from a backup, or delete the notebook."
+  "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.": "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.",
+  "Slide {{n}}": "Slide {{n}}",
+  "Chapter {{n}}": "Chapter {{n}}",
+  "Section {{n}}": "Section {{n}}",
+  "{{place}} / {{total}}": "{{place}} / {{total}}",
+  "There are no words to read aloud here.": "There are no words to read aloud here."
 }

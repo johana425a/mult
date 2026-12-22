@@ -46,10 +46,13 @@ import {
 } from "@/lib/reading-outline";
 import { cleanQuote } from "@/lib/reading-selection";
 import {
+  CollapsedBreak,
   imageMarkerNames,
+  lineShape,
   MarkdownLine,
   TableLines,
 } from "@/lib/reading-inline-markdown";
+import { collapsedLineBreaks } from "@/lib/reading-line-breaks";
 import { readingViewNotes } from "@/lib/reading-notes";
 import { toRecogitoTextAnnotation } from "@/lib/reading-w3c-annotations";
 import type { JumpRequest, SelectionPayload } from "./PdfDocumentView";
@@ -654,6 +657,13 @@ function readerBlocks(lines: ReaderDisplayLine[]) {
   return blocks;
 }
 
+// In `em`, so headings follow the reader's own text size.
+const HEADING_SIZE: Record<number, string> = {
+  1: "text-[1.4em]",
+  2: "text-[1.2em]",
+  3: "text-[1.08em]",
+};
+
 function TextWithHeadings({
   text,
   headings,
@@ -669,6 +679,17 @@ function TextWithHeadings({
     () => readerBlocks(readerLinesWithHeadings(text, headings)),
     [headings, text],
   );
+  const collapsedBreaks = useMemo(() => {
+    const pictures = new Set(media.map((row) => row.name));
+    return collapsedLineBreaks(
+      blocks.map(({ line, table }) => {
+        if (line.fence) return "text";
+        if (line.heading || table.length > 1) return "spaced";
+        if (!line.text.trim()) return "blank";
+        return lineShape(line.text, (name) => pictures.has(name));
+      }),
+    );
+  }, [blocks, media]);
 
   // An embedded-picture marker line renders as the picture itself, at the
   // picture's original position between paragraphs. The marker text stays in
@@ -703,12 +724,14 @@ function TextWithHeadings({
 
   return (
     <>
-      {blocks.map(({ line, lineIndex, table }) => {
+      {blocks.map(({ line, lineIndex, table }, blockIndex) => {
         const key = `line-${lineIndex}`;
+        const lineBreak =
+          lineIndex === 0 ? null : collapsedBreaks.has(blockIndex) ? <CollapsedBreak /> : "\n";
         if (table.length > 1) {
           return (
             <Fragment key={key}>
-              {lineIndex > 0 && "\n"}
+              {lineBreak}
               <TableLines lines={table} />
             </Fragment>
           );
@@ -730,11 +753,13 @@ function TextWithHeadings({
               : "";
           return (
             <Fragment key={key}>
-              {lineIndex > 0 && "\n"}
+              {lineBreak}
               <Heading
                 id={line.heading.id}
                 data-reader-heading-id={line.heading.id}
-                className="mt-5 mb-2 font-serif text-[var(--foreground)] first:mt-0"
+                className={`mt-6 mb-2 font-serif font-semibold leading-snug text-[var(--foreground)] first:mt-0 ${
+                  HEADING_SIZE[line.heading.level] ?? "text-[1em]"
+                }`}
               >
                 {markerPrefix && (
                   <span
@@ -759,7 +784,7 @@ function TextWithHeadings({
         }
         return (
           <Fragment key={key}>
-            {lineIndex > 0 && "\n"}
+            {lineBreak}
             {/* Fenced code stays completely literal — Markdown syntax
                 inside a code block is content, not formatting. */}
             {line.fence ? line.text : (

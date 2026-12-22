@@ -1602,6 +1602,22 @@ async def export(
 # === Helpers ==================================================================
 
 
+def _copy_title(catalog: ReadingCatalogStore, manifest: Any, filename: str) -> str:
+    """A title that tells a separate copy from the material it was copied from."""
+    title = Path(filename).stem if filename != manifest.filename else manifest.title
+    taken = {
+        row.title
+        for row in catalog.list_materials()
+        if row.content_id == manifest.material_id
+    }
+    if title not in taken:
+        return title
+    number = 2
+    while f"{title} ({number})" in taken:
+        number += 1
+    return f"{title} ({number})"
+
+
 async def _ingest_uploaded_document(
     store: ReadingStore, source: Path, *, filename: str, reuse: bool
 ) -> MaterialDetail:
@@ -1646,11 +1662,14 @@ async def _ingest_uploaded_document(
             return _detail(store, manifest)
         # A separate material over the same extracted content: the bytes are
         # stored once, while annotations and reading position remain separate.
+        # It carries the name of the file it came from; the shared manifest
+        # carries the first one's.
+        name = Path(filename).name or manifest.filename
         record = catalog.upsert_material(
             content_id=manifest.material_id,
             material_id=_new_material_id(),
-            filename=manifest.filename,
-            title=manifest.title,
+            filename=name,
+            title=_copy_title(catalog, manifest, name),
             source_kind=SourceKind.FILE,
             mime=manifest.mime,
             render_mode=manifest.render_mode,
