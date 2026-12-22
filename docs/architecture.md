@@ -198,3 +198,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0086 | [DeepSeek の思考の強さは「なし、低、高、最高」で、画面には効く値だけを並べる](adr-0086-what-deepseek-models-accept.md) |
 | 0087 | [学習者の資料を、調査レポートの出典として扱う](adr-0087-lectures-are-sources.md) |
 | 0088 | [計算と知識ベースの検索に、コマンドの許可を求めない](adr-0088-arithmetic-without-permission.md) |
+| 0091 | [キーは Windows のアカウントで保護して保存する](adr-0091-keys-sealed-for-the-windows-account.md) |

@@ -34,6 +34,7 @@ import threading
 from typing import Any
 
 from deeptutor.services.path_service import get_path_service
+from deeptutor.utils.secret_files import seal, unseal
 
 from .model_catalog import redact_catalog_secrets, restore_catalog_secrets
 
@@ -76,6 +77,7 @@ class SettingsDraftService:
             return _empty_draft()
         if not isinstance(loaded, dict):
             return _empty_draft()
+        loaded = unseal(loaded)
         draft = _empty_draft()
         draft.update({key: loaded.get(key, draft[key]) for key in draft})
         if not isinstance(draft.get("extensions"), dict):
@@ -97,7 +99,7 @@ class SettingsDraftService:
             temp_path = Path(temp_name)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                    json.dump(normalized, handle, indent=2, ensure_ascii=False)
+                    json.dump(seal(normalized), handle, indent=2, ensure_ascii=False)
                     handle.write("\n")
                     handle.flush()
                     os.fsync(handle.fileno())

@@ -118,6 +118,7 @@ def build_old_install(base: Path) -> Path:
         {"id": "deepsteam-harness-1", "managed_by": "deepsteam-harness", "api_key": "g" * 40,
          "base_url": "http://127.0.0.1:3796/v1"},
         {"id": "custom-1", "name": "My provider", "api_key": "sk-plain-custom", "base_url": "https://api.example.test/v1"},
+        {"id": "custom-2", "name": "Sealed", "api_key": "", "api_key_protected": "c2VhbGVk"},
     ]}}}, indent=2))
     write(settings / "mineru.json", json.dumps({"api_token": "plain-mineru-token", "enabled": True}))
     catalog = home / "data" / "user" / ".runtime" / "workspaces.sqlite3"
@@ -256,6 +257,7 @@ class PreviousInstallMigrationTests(unittest.TestCase):
         profiles = json.loads((home / "data/user/settings/model_catalog.json").read_text())["services"]["llm"]["profiles"]
         self.assertEqual(profiles[0]["api_key"], "g" * 40)  # desktop connection guard, not a model key
         self.assertEqual(profiles[1]["api_key"], "")         # plain custom key is not carried over
+        self.assertEqual(profiles[2]["api_key_protected"], "c2VhbGVk")  # sealed by the model catalog
         self.assertEqual(json.loads((home / "data/user/settings/mineru.json").read_text())["api_token"], "")
         # The catalog and its marker are relocated by the backend's own rebind.
         marker = json.loads((home / ".deepsteam-defaults-v1.json").read_text())

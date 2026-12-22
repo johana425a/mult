@@ -10,8 +10,9 @@ import threading
 import time
 from typing import Any, Callable
 
-from deeptutor.services.file_io import atomic_write_json as _atomic_write_json
+from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.path_service import get_path_service
+from deeptutor.utils.secret_files import seal, unseal
 
 from .image_description import normalize_image_description_model
 from .origins import normalize_origins
@@ -465,6 +466,11 @@ def _warn_unreadable_document(name: str, path: Path, problem: str) -> None:
     )
 
 
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write one settings document, with its keys sealed."""
+    atomic_write_json(path, seal(payload))
+
+
 def _json_document(path: Path) -> tuple[dict[str, Any], str]:
     """Read one settings document, reporting why it is not usable.
 
@@ -851,10 +857,11 @@ class RuntimeSettingsService:
         normalizer: Callable[[dict[str, Any]], dict[str, Any]],
     ) -> dict[str, Any]:
         path = self.path_for(name)
-        loaded, problem = _json_document(path)
-        if loaded:
+        stored, problem = _json_document(path)
+        if stored:
+            loaded = unseal(stored)
             normalized = normalizer({**defaults, **loaded})
-            if normalized != loaded:
+            if normalized != loaded or seal(stored) != stored:
                 _atomic_write_json(path, normalized)
             return normalized
 

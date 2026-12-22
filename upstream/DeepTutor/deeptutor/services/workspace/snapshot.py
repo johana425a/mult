@@ -58,7 +58,9 @@ def build_snapshot(settings: Path, *, mcp_paths: list[Path] | None = None) -> di
                     **_pick(profile, ("id", "name", "binding")),
                     "endpoint_origin": _origin(profile.get("base_url")),
                     "credential_configured": bool(
-                        profile.get("api_key") or profile.get("api_key_ref")
+                        profile.get("api_key")
+                        or profile.get("api_key_protected")
+                        or profile.get("api_key_ref")
                     ),
                     "models": [
                         _pick(model, ("id", "name", "model", "context_window", "enabled"))
