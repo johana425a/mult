@@ -1,7 +1,7 @@
 /** DeepSteam (ADR 0059): a second reading of the finished lesson, before its learner sees it.
  * A fault is corrected where it stands: one sentence, one formula, one page. What cannot be settled
  * is told to the learner beside the page. A finished lesson is never thrown away for a detail. */
-import katex from 'katex';
+import katex from '@/lib/katex';
 import { parseHTML } from 'linkedom';
 import { nanoid } from 'nanoid';
 import { describePlot, layoutGeneratedSlidePages, parseJsonResponse, plotOf, withGenerationRetry, type AICallFn, type GeneratedSlideContent } from '@openmaic/generation';

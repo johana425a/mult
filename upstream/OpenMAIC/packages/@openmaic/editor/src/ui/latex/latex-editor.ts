@@ -1,4 +1,5 @@
 import katex from 'katex';
+import 'katex/contrib/mhchem';
 
 export interface LatexEditorResult {
   readonly latex: string;

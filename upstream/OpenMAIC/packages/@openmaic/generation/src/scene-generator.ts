@@ -7,6 +7,7 @@
 
 import { nanoid } from 'nanoid';
 import katex from 'katex';
+import 'katex/contrib/mhchem';
 import type {
   Action,
   PBLProject,
