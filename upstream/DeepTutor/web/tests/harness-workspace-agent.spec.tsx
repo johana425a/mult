@@ -48,7 +48,7 @@ describe("the workspace assistant without a session", () => {
     await waitFor(() => expect(api.turn).toHaveBeenCalledWith("workspace-1", "整理我的笔记", null, "workspace"));
     expect(api.newSession).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(box.value).toBe(""));
-    expect(screen.getByTitle("整理我的笔记")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "整理我的笔记" })).toBeTruthy();
   });
 
   it("keeps the task in the box when it is not accepted", async () => {

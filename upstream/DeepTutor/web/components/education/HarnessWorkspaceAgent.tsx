@@ -17,6 +17,7 @@ import { ResolvedModelBadge } from '@/components/common/ResolvedModelBadge'
 import { useSurfaceModelSelection } from '@/hooks/useSurfaceModelSelection'
 import { WorkspaceContextMenu } from '@/components/ui/WorkspaceContextMenu'
 import { Dialog } from '@/shared/ui/Dialog'
+import Tooltip from '@/shared/ui/Tooltip'
 import { manageWorkspace } from '@/lib/workspace-management'
 import { subscribeSessionChanges } from '@/lib/session-events'
 import { AccessLevelControl } from './AccessLevelControl'
@@ -362,7 +363,7 @@ export function HarnessWorkspaceAgent() {
             ? <div className="mt-2 break-all"><p>{standaloneCopy("Moved to ")}{item.migrated_to || ''}</p><button type="button" className="mt-2 underline" disabled={Boolean(busy) || running} onClick={() => setWorkspaceId(item.id)}>{standaloneCopy("View previous sessions")}</button></div>
             : <button className="mt-2 underline underline-offset-4" disabled={Boolean(busy)} onClick={() => void restoreWorkspace(item)}>{standaloneCopy("Restore workspace")}</button>}</div>)}</div></details>}
         </section>
-        {selected && <section className={panel}><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">{standaloneCopy("Saved sessions")}</h2><button aria-label={standaloneCopy("New agent session")} className={secondary} disabled={Boolean(busy) || running || readOnly} onClick={() => void startSession()}><Plus size={14} /></button></div><div className="space-y-1">{sessions.map((item, index) => <button key={item.id} disabled={Boolean(busy) || running} onClick={() => setSession(item)} title={item.title || undefined} className={`block w-full truncate rounded-lg p-2 text-left text-xs ${session?.id === item.id ? 'bg-[var(--accent)]' : 'hover:bg-[var(--muted)]'}`}>{item.title || standaloneCopy('Session {{number}}', { number: sessions.length - index })}</button>)}</div></section>}
+        {selected && <section className={panel}><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">{standaloneCopy("Saved sessions")}</h2><button aria-label={standaloneCopy("New agent session")} className={secondary} disabled={Boolean(busy) || running || readOnly} onClick={() => void startSession()}><Plus size={14} /></button></div><div className="space-y-1">{sessions.map((item, index) => <Tooltip key={item.id} label={item.title || ''} as="div" side="right"><button disabled={Boolean(busy) || running} onClick={() => setSession(item)} className={`block w-full truncate rounded-lg p-2 text-left text-xs ${session?.id === item.id ? 'bg-[var(--accent)]' : 'hover:bg-[var(--muted)]'}`}>{item.title || standaloneCopy('Session {{number}}', { number: sessions.length - index })}</button></Tooltip>)}</div></section>}
       </aside>
       <section className={`${panel} min-w-0`}>
         <h2 className="flex items-center gap-2 text-sm font-semibold"><Bot size={18} />{selected ? workspaceTitle(selected) : standaloneCopy("Select a folder first")}</h2>
