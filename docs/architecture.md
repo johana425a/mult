@@ -36,6 +36,9 @@ flowchart TD
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
 | 本文に書かれたツールの呼び出しと思考の読み取り | [`model_text_protocols.py`](../integration/model_text_protocols.py) |
+| 記述の答えの意味による判定 | [`written_answer.py`](../upstream/DeepTutor/deeptutor/learning/written_answer.py) |
+| 授業に使う教材の段落の選択 | [`lesson_brief.py`](../upstream/DeepTutor/deeptutor/learning/lesson_brief.py)、[`corpus_index.py`](../upstream/DeepTutor/deeptutor/learning/corpus_index.py) |
+| OpenAI のモデルが受け付ける設定の判断 | [`openai_models.py`](../upstream/DeepTutor/deeptutor/services/llm/openai_models.py)、[`request_limits.py`](../upstream/DeepTutor/deeptutor/services/llm/request_limits.py) |
 | この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
 | 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
@@ -165,4 +168,6 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
 | 0059 | [互動授業は、最後まで読み直した 1 本の授業として渡す](adr-0059-lessons-made-to-be-learned-from.md) |
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |
+| 0061 | [短い補助呼び出しと活動欄の表示](adr-0061-small-calls-and-the-activity-list.md) |
+| 0062 | [調査レポートのやり直し](adr-0062-research-report-retry.md) |
 | 0080 | [Claude が受け付ける設定は、系統と版番号で判断する](adr-0080-what-claude-models-accept.md) |
