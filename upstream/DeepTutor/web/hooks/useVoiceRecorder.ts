@@ -40,6 +40,14 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
       setError(t("Voice recording is not available here."));
       return;
     }
+    // Without a model the recording would be lost after the learner has spoken.
+    const ready = await apiFetch(apiUrl("/api/voice/stt/ready"))
+      .then((resp) => (resp.ok ? (resp.json() as Promise<{ problem?: string | null }>) : null))
+      .catch(() => null);
+    if (ready?.problem) {
+      setError(t(ready.problem));
+      return;
+    }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -86,13 +94,18 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
           const detail = (await resp.json().catch(() => null)) as {
             detail?: string;
           } | null;
-          throw new Error(
-            detail?.detail || `Transcription failed (HTTP ${resp.status}).`,
+          // The server only sends text written for the learner here.
+          setError(
+            typeof detail?.detail === "string" && detail.detail
+              ? t(detail.detail)
+              : calmActionError(new Error(`HTTP ${resp.status}`), "action"),
           );
+          return;
         }
         const data = (await resp.json()) as { text?: string };
         const text = (data.text || "").trim();
         if (text) onTranscriptRef.current(text);
+        else setError(t("Nothing was heard in the recording. Try again closer to the microphone."));
       } catch (err) {
         setError(calmActionError(err, "action"));
       } finally {
