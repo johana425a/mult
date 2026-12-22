@@ -5917,5 +5917,8 @@
   "This is still working on your last request. Wait for it to finish.": "上一次的操作还没有完成，请等它结束。",
   "The model took too long to answer. Please try again.": "模型太久没有回答，请再试一次。",
   "The model did not answer. Check it in Settings, or try again in a moment.": "模型没有回答。请在设置里检查模型，或稍后再试。",
-  "The model's reply could not be used here. Please try again.": "模型这次的回复用不了，请再试一次。"
+  "The model's reply could not be used here. Please try again.": "模型这次的回复用不了，请再试一次。",
+  "Audio Overview": "音频概览",
+  "Create a grounded two-voice audio overview and transcript from a knowledge base.": "根据知识库生成双人音频讲解和文字稿。",
+  "Generate math animations or storyboard images with Manim.": "生成数学动画或分镜图。"
 }

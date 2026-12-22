@@ -32,6 +32,7 @@ LOGS = STORAGE.logs
 STATE = STORAGE.process_root / "deeptutor-processes.json"
 NATIVE_FRONTEND_MANIFEST = ROOT / "runtime" / "native-frontend.json"
 NODE = node_executable().parent
+FFMPEG = ROOT / "runtime" / "ffmpeg" / "bin"
 API = "http://127.0.0.1:8011"
 WEB = "http://127.0.0.1:3792"
 
@@ -59,6 +60,10 @@ def configure_environment():
         "TEMP": str(STORAGE.deeptutor_temporary), "TMP": str(STORAGE.deeptutor_temporary),
     })
     os.environ["PATH"] = str(NODE) + os.pathsep + os.environ.get("PATH", "")
+    # Voice input, local videos and audio overviews start "ffmpeg" by name. The
+    # app ships one for the lesson renderer; an ffmpeg of the person's own wins.
+    if FFMPEG.is_dir() and str(FFMPEG) not in os.environ["PATH"].split(os.pathsep):
+        os.environ["PATH"] += os.pathsep + str(FFMPEG)
     os.environ["PYTHONPATH"] = os.pathsep.join((str(PACKAGES), str(ROOT)))
     # Embedded Python's ._pth already lists these paths after site-packages.
     # Move them, rather than merely checking membership, so the app has one

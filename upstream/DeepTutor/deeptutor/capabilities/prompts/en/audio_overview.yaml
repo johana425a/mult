@@ -27,5 +27,11 @@ instructions: |
   - Put citation IDs in source_ids; do not put bracketed IDs in text.
   - The top-level response must contain JSON and no surrounding prose.
 status:
-  missing_kb: Attach a knowledge base to create an audio overview.
-  missing_workspace: No writable runtime workspace is available.
+  missing_kb: Choose a knowledge base for this message first, then send it again. The overview is made only from its content.
+  missing_voice: No voice service is set up yet, so there is nothing to speak the overview with. Add a text-to-speech model in Settings, then send this again. Your message is kept above.
+  missing_workspace: This conversation has no folder to save the audio in. Start a new conversation and try again.
+  kb_unreadable: This knowledge base cannot be searched right now. Open Knowledge to see its state, then send this again.
+  kb_empty: This knowledge base has no content about this. Name a topic that its files cover, or choose another knowledge base.
+  script_unusable: The model did not write a usable script this time. Send the message again, or choose another model.
+  no_audio: The voice service did not return usable audio, so this is the script only. Check the text-to-speech model in Settings to get the sound as well.
+  default_topic: Main ideas of this knowledge base

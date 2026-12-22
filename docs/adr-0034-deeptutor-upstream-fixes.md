@@ -65,6 +65,9 @@ v1.7.7 へ丸ごと入れ替えると、DeepSteam が作り直した会話の実
 - 必要なパッケージは各連絡先のクラスの `required_modules` に書きます。使えるかどうかを決めるのは `partners/channels/registry.py` だけです。
 - 知識エンジンは `services/rag/factory.py` が `installed` を返します。鍵の設定だけで使えるエンジンとは区別します。
 - Manim の有無は `agents/math_animator/availability.py` だけが判断します。教材のアニメーションは、同じ内容を順に操作して見る対話ブロックに置き換えます（`book/agents/page_planner.py` の `runnable_block`）。別の環境で計画した教材、ブロックの追加、種類の変更、作り直しも同じ規則に従います。会話の図は、動画の代わりに HTML、絵コンテの代わりに SVG で描きます。
+- 会話の「その他の機能」に出すかどうかは `runtime/capability_availability.py` が判断します。Manim がなければ数学アニメーションを、音声合成の設定がなければ音声解説を出しません。別の環境の会話から呼ばれたときは、足りないものと代わりにできることを普通の返答として伝えます。以前は「内部エラー」になり、同じ失敗を自動で繰り返していました。
+- 音声解説は、ナレッジベースと音声の設定を、台本を書く前に確かめます。声が一つしか分からなければ、二人の役を同じ声で読みます。音声が作れなかったときは、台本だけを残します。
+- 音声入力、手元の動画、音声解説は `ffmpeg` という名前で起動します。同梱の `runtime/ffmpeg/bin` を PATH の最後に加えたので、別に入れなくても使えます。
 - 画面は使えない選択肢を表示しません。すでに有効にしてある連絡先と、既存の知識ベースが使っているエンジンだけは、停止や確認ができるように残します。
 
 ## 設定画面からの解析エンジンの追加
@@ -100,6 +103,8 @@ DeepSteam の起動スクリプト（`scripts/deeptutor_backend.py`）は、Deep
 `tests/test_deeptutor_reliability_fixes.py`、`upstream/DeepTutor/deeptutor/learning/tests/`、`web/tests/` の読書と書籍の試験が、学習、読書、書籍、知識ベースの動作を確認します。
 
 `tests/test_deeptutor_unavailable_choices.py`、`web/tests/partner-unavailable-channels.spec.tsx`、`web/tests/animation-unavailable.spec.tsx` が、使えない選択肢の扱いとエンジンの追加を確認します。
+
+`tests/test_capability_availability.py` が、使えない機能の表示、音声解説、同梱の ffmpeg を確認します。
 
 `tests/test_deeptutor_attached_files.py` が、添付したファイルの渡し方、読み方、失敗の理由、起動の設定を確認します。
 

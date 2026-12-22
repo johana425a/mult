@@ -24,6 +24,7 @@ router = APIRouter()
 @router.get("/registered")
 async def list_registered_capabilities() -> dict[str, list[dict[str, object]]]:
     """Describe every turn capability the deployment can execute."""
+    from deeptutor.runtime.capability_availability import capability_available
     from deeptutor.runtime.registry.capability_registry import get_capability_registry
 
     descriptors: list[dict[str, object]] = []
@@ -35,7 +36,7 @@ async def list_registered_capabilities() -> dict[str, list[dict[str, object]]]:
             {
                 "id": str(item["name"]),
                 "kind": str(item.get("kind") or "turn"),
-                "available": True,
+                "available": capability_available(str(item["name"])),
                 "manifest": manifest,
                 "config_schema": item.get("request_schema") or {},
             }
