@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12265,
+  "file_count": 12267,
   "files": [
     {
       "path": ".gitattributes",
@@ -25,6 +25,18 @@
       "bytes": 6815,
       "sha256": "0e6e663ed87ed07587698ded4a1506e283eaebdfbd20447a8a8fb207620c3291",
       "git_blob_sha": "4360ae6d0d7b7f0c8d489b575b059f65f1d96d9c"
+    },
+    {
+      "path": ".github/ci/feature_probe.py",
+      "bytes": 16649,
+      "sha256": "a34169423dd522ad8c2f53a1ce6451d9366af7ba34f08b0ca3c17619da30239f",
+      "git_blob_sha": "756d4a042c5da066228cfd138c3d0de5f81fd918"
+    },
+    {
+      "path": ".github/ci/payload_trace.py",
+      "bytes": 3206,
+      "sha256": "c6bb2672c79dbaf297cee6622b03112da74d5fd5f3abda9895b20a9b6a4e3f0b",
+      "git_blob_sha": "78e8c7b67b161f84fbfacf6f499e91b33d3023f9"
     },
     {
       "path": ".github/ci/upgrade_seed.py",
@@ -58,9 +70,9 @@
     },
     {
       "path": ".github/ci/windows_smoke.ps1",
-      "bytes": 16948,
-      "sha256": "df428f6ead6f8cdf380c27598729231da9a467a41fc9cf544ed272e0191c5c9e",
-      "git_blob_sha": "06a28b050b359f21c0964e8fdfcff0e11e16a550"
+      "bytes": 18418,
+      "sha256": "98763d814514e01d5df4bac09ab613244a97406068b59d9bb3d999ee6c9b517b",
+      "git_blob_sha": "99a0f39eecbde952bfdbb5b84e040181f8ef3726"
     },
     {
       "path": ".github/ci/windows_upgrade.ps1",
@@ -76,9 +88,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 17510,
-      "sha256": "eb3b881a8e311df7753f4cd0ae9ee8536390829f8427634c1fa2bb3b2af50d8e",
-      "git_blob_sha": "e22c55a4fdf7776ed4d56ac86258ac7ec75a84bf"
+      "bytes": 17546,
+      "sha256": "7c22ee8cfbd5d2b3ee1bc9ed83e21276a6c9f845b6ee22ec8dccd79f20300818",
+      "git_blob_sha": "2268ff64fcad11927086d875644f677fb9867be1"
     },
     {
       "path": ".gitignore",
