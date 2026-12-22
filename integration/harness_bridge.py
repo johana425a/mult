@@ -23,6 +23,7 @@ import httpx
 import certifi
 from portal.storage import identifier, now
 from integration.model_limits import managed_model_limits
+from integration.whole_text import load_json
 
 GATEWAY = 'http://127.0.0.1:3796'
 GUIDE = {
@@ -122,7 +123,7 @@ class HarnessTransport:
                 response = await client.request(method, GATEWAY + path,
                     headers={'Authorization': 'Bearer ' + self.token()}, json=body)
             if response.status_code >= 400:
-                data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
+                data = load_json(response.content) if response.headers.get('content-type', '').startswith('application/json') else {}
                 diagnostic = data.get('error') if isinstance(data.get('error'), dict) else {}
                 code = safe_code(data.get('code') or diagnostic.get('code') or ('unauthorized' if response.status_code == 401 else 'upstream_error'))
                 message = {'workspace_busy': 'This workspace has a running task, pending confirmation, or background command. Stop it before managing the workspace.',
@@ -138,7 +139,8 @@ class HarnessTransport:
                 if isinstance(reason, str) and reason.strip() and reason.strip() != code:
                     message = re.sub(r'Bearer\s+\S+', 'Bearer [redacted]', reason)[:2400]
                 raise HarnessError(code, message, response.status_code, diagnostic)
-            return response.json()
+            # A preview that the Host cut can end inside a character.
+            return load_json(response.content)
         except HarnessError:
             raise
         except (httpx.HTTPError, ValueError):

@@ -501,7 +501,10 @@ def _pdf_text(pages: list[str], filename: str) -> str:
     A scan without a text layer used to pass as a readable document made of
     ``--- Page N ---`` lines, so nobody learned that its text was missing.
     """
-    text = "\n\n".join(pages)
+    from integration.whole_text import whole_text
+
+    # pypdf returns the two halves of a mathematical letter as two characters.
+    text = whole_text("\n\n".join(pages))
     if not _PAGE_HEADER_LINE.sub("", text).strip():
         raise EmptyDocumentError(
             f"{filename} has no text layer (its pages are pictures, such as a scan)",
