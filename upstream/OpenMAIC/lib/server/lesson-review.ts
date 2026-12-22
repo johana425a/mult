@@ -180,13 +180,13 @@ function reviewPrompt(contract: SourceContract, pages: LessonPage[], round: numb
     .flatMap(line => wrongCalculations(line.text).map(fault => `${line.id}: "${fault.line}" is wrong, the result is ${fault.value}`)));
   return `${sourcePrompt(contract)}THE LESSON (every line has an id)
 ${lessonText(pages)}
-${calculated.length ? `\nRECALCULATED BY THE PROGRAM (certainly wrong; correct these lines)\n${calculated.join('\n')}\n` : ''}
+${calculated.length ? `\nRECALCULATED BY THE PROGRAM (certainly wrong; correct these lines and every line that says the same, spoken ones too)\n${calculated.join('\n')}\n` : ''}
 CHECK, in this order
 1. Numbers. Recalculate every calculation yourself. Compare every value, unit, condition and definition with the material.
 2. Subject. Statements that are false, that contradict the material, or that the lesson presents as the material's although it does not say them. What is calculated, plotted or concluded from the material's data belongs to the material. Correct standard knowledge that the material lacks is welcome when the lesson marks it as an addition; if it is marked nowhere, report the line where it first appears with kind "unmarked" and a fix that adds the mark. What a symbol stands for, usual units and plain arithmetic need no mark.
 3. Pictures. Statements about a picture that the picture does not show.
 4. Questions. Solve each one before you look at its key. The key must be right, be the only right choice and agree with the analysis. A question may not hint at its answer. A calculation may not ask for a case that a page works out with the same numbers: report that question, not the page, with kind "leak" and fix null.
-5. Remarks that are not about the subject: how the material was read or checked, file names, identifiers, disclaimers that change nothing.
+5. Remarks that are not about the subject: how the material was read or checked, what the lesson covers or leaves out, file names, identifiers, disclaimers that change nothing.
 6. The goal. Go through everything it names. Is each thing taught so that the learner can do it alone afterwards?
 7. The material. Is a sentence that matters for the goal taught nowhere?
 ${round > 1 ? '\nThis lesson was corrected after an earlier reading. Report only what still misleads the learner or leaves a part of the goal untaught.\n' : ''}

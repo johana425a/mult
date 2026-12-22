@@ -158,12 +158,13 @@ export const MasteryExplainCard = memo(function MasteryExplainCard({
   }, [disabled, pointId, progress, sent]);
   const summaryText = feedback?.summary ?? "";
   const answerText = feedback?.correctAnswer ?? "";
+  const inOneLine = (value: string) => value.replace(/\s+/g, " ").trim();
   const summaryDuplicatesAnswer =
     Boolean(summaryText && answerText) &&
-    summaryText.replace(/\s+/g, " ").trim() ===
-      answerText.replace(/\s+/g, " ").trim();
+    inOneLine(summaryText) === inOneLine(answerText);
   const lessonInPrompt =
     Boolean(feedback && prompt) &&
+    !(summaryText && inOneLine(prompt).includes(inOneLine(summaryText))) &&
     !answerText &&
     !feedback?.reasoningSteps?.length &&
     !feedback?.rubric?.length &&

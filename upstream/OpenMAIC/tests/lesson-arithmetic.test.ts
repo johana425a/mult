@@ -15,8 +15,20 @@ describe('calculations of a lesson (ADR 0059)', () => {
       expect(wrongCalculations(line), line).toEqual([]);
   });
 
+  it('works out powers in every spelling', () => {
+    // Values a model guessed in a lesson about haemoglobin; a pocket calculator shows 30603 and 9161.
+    expect(wrongCalculations('40²·⁸ ≈ 30,500；26²·⁸ ≈ 9,240')).toEqual([
+      { line: '40^2.8 ≈ 30500', stated: '30500', value: 30600 }, { line: '26^2.8 ≈ 9240', stated: '9240', value: 9161 }]);
+    expect(wrongCalculations(String.raw`Y=\frac{40^{2.8}}{26^{2.8}+40^{2.8}}\approx 0.67`)[0]).toMatchObject({ stated: '0.67', value: 0.7696 });
+    expect(wrongCalculations('2.5 × 10⁻³ ÷ (5 × 10⁻⁴) = 0.5')[0]).toMatchObject({ value: 5 });
+    expect(wrongCalculations('2³ × 3 = 18')[0]).toMatchObject({ line: '2^3 * 3 = 18', value: 24 });
+    for (const line of ['40²·⁸ ≈ 30,600；26²·⁸ ≈ 9,160', '40^2.8 = 30603', '40²·⁸ ≈ 3.06 × 10⁴', String.raw`Y=\frac{40^{2.8}}{26^{2.8}+40^{2.8}}\approx 0.77`,
+      '1.0 × 10⁻³ = 0.001', '2.5 × 10^3 = 2500', '2.5×10⁻³/5×10⁻⁴ = 5', '10⁻³ × 10³ = 1', '2 × 3 = 6¹', '4 × 10⁻⁵ + 1 × 10⁻⁵ = 5 × 10⁻⁵'])
+      expect(wrongCalculations(line), line).toEqual([]);
+  });
+
   it('leaves alone what it cannot read as plain numbers', () => {
-    for (const line of ['Km + 2 × 3 = 8', '2 × 3 = 3 × 2', '1.0 × 10⁻³ = 0.001', '2.5 × 10^3 = 2500', '30 mmol/L ÷ 15 mmol/L = 2', 'α = 1 + [I]/Ki = 2', '第 3-5 页 = 重点', 'x2 + 1 = 4', 'Vmax/2 = 50', '3 + 4 = 7 × 1'])
+    for (const line of ['Km + 2 × 3 = 8', '2 × 3 = 3 × 2', '10⁻³ mol/L = 1 mmol/L', 'e^{-0.5} = 0.5', 'x² + 2² = 5', '30 mmol/L ÷ 15 mmol/L = 2', 'α = 1 + [I]/Ki = 2', '第 3-5 页 = 重点', 'x2 + 1 = 4', 'Vmax/2 = 50', '3 + 4 = 7 × 1'])
       expect(wrongCalculations(line), line).toEqual([]);
   });
 });

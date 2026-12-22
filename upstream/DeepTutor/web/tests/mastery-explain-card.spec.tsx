@@ -101,6 +101,20 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("Pyruvate enters the matrix before it is oxidised.")).toBeTruthy();
   });
 
+  it("shows the comment on a right explanation once", () => {
+    render(
+      <MasteryExplainCard
+        prompt={"## 点评\nBoth ways count, and the net is zero."}
+        focus={[]}
+        readOnly
+        feedback={{ verdict: "partial", summary: "Both ways count, and the net is zero.", nextActions: ["variant", "continue"] }}
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(screen.getAllByText("Both ways count, and the net is zero.")).toHaveLength(1);
+    expect(screen.queryByText("点评")).toBeNull();
+  });
+
   it("sends the learner's own words and nothing else", async () => {
     const onSubmit = vi.fn();
     const { unmount } = render(
