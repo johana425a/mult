@@ -81,6 +81,7 @@ async function desktopFixture(options = {}) {
   const fakeFs = {
     existsSync: file => (file === path.join(root, 'scripts', 'desktop_runtime.py') && !options.noInstall) || (file === path.join(root, 'runtime', 'python', 'python.exe') && !options.noPython)
       || (options.asset !== undefined && file.endsWith('native-frontend.json'))
+      || (options.asset !== undefined && file.endsWith(path.join(options.distDir || '.next-contest-native', 'static')))
       || (options.marker !== undefined && file.endsWith('video-follow-cache-version')),
     readFileSync: file => {
       for (const [suffix, value] of files) if (file.endsWith(suffix)) return typeof value === 'function' ? value() : value;
