@@ -64,9 +64,9 @@
     },
     {
       "path": ".github/ci/windows_compare.ps1",
-      "bytes": 8138,
-      "sha256": "336a964fa7373aaa42c9edde06f703783afd37e00583f5a9f1b1c11b45fdbf79",
-      "git_blob_sha": "5b2abcc189af623f21aa64545b44ded43ffce7c4"
+      "bytes": 8492,
+      "sha256": "2a16369f977256c662b33013b496f705839d4a7c8ff46ac2c9ad7392b8764376",
+      "git_blob_sha": "6726e466f6848721c8883e37cf30602f40c82828"
     },
     {
       "path": ".github/ci/windows_sign.ps1",
@@ -166,9 +166,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 12388,
-      "sha256": "b5b573fe5bcc1c6a0133cf4949f1d851f768f65fa140a61102a946cc5508b4ec",
-      "git_blob_sha": "a9b86f1e7d1b28da0d5750a3c70e6a438e87b59d"
+      "bytes": 12757,
+      "sha256": "c435630a91148ed414166ab38c5f6b5d5d4f49b967c081c5a64000e1e183600f",
+      "git_blob_sha": "c18c206cec62cef926686bc70a97832f906d5e03"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -586,9 +586,9 @@
     },
     {
       "path": "docs/adr-0027-unused-payload.md",
-      "bytes": 7177,
-      "sha256": "920ecd60dfc20ee321290ca8344e837241287f2b3c1537b82007a671b9d3e95b",
-      "git_blob_sha": "54730faae7bb4495ab9b56bb3bd75322ee366c7f"
+      "bytes": 8232,
+      "sha256": "9758a53cb74700ca5698e58f4eca43e62770b644a2f65a846667ba463a468baa",
+      "git_blob_sha": "ac0882a7ee6358454f5726152712ea72ad630b31"
     },
     {
       "path": "docs/adr-0028-runtime-packages.md",
