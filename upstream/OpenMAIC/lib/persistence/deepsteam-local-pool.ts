@@ -8,6 +8,12 @@ import {mkdirSync} from 'node:fs';
 import {EventEmitter} from 'node:events';
 import type {Pool} from 'pg';
 
+/** Whether DATABASE_URL names the embedded database instead of a PostgreSQL server. */
+export function isDeepSteamLocalDatabase(connectionString: string): boolean {
+  return connectionString.trim().startsWith('pglite:');
+}
+
+/** Only the persistence provider may call this: a folder must be opened once per process. */
 export function createDeepSteamLocalPool(connectionString: string): Pool {
   const root=process.env.DEEPSTEAM_APP_ROOT;
   if(!root)throw new Error('The embedded database requires an installation root.');
