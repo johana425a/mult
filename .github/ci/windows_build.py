@@ -664,6 +664,13 @@ def cmd_package(args) -> None:
     receipts = []
     for name in ('component-web.zip', 'component-classroom.zip'):
         links += unpack(components / name, stage)
+    # Drop third-party files nothing loads (ADR 0027) before links and receipts describe the tree.
+    import unused_payload
+    unused = unused_payload.prune(stage)
+    for reason, row in sorted(unused.items(), key=lambda item: -item[1]['bytes']):
+        log(f"unused: {row['files']} files, {row['bytes'] / 1e6:.1f} MB: {reason}")
+    log(f"removed {sum(r['files'] for r in unused.values())} unused files, "
+        f"{sum(r['bytes'] for r in unused.values()) / 1e6:.0f} MB")
     create_links(stage, links)
     for name in ('frontend', 'classroom'):
         receipt = json.loads((stage / 'ci-receipts' / (name + '.json')).read_text('utf-8'))

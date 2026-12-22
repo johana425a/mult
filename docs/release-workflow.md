@@ -63,7 +63,7 @@ build frontend
 | --- | --- |
 | DeepTutor frontend | 固定した Node.js で `npm ci` を実行し、`scripts/deeptutor_frontend_build.py --auth-enabled false` で画面をビルドします。 |
 | OpenMAIC classroom | `packageManager` で固定した pnpm で `pnpm install --frozen-lockfile` と `pnpm run build` を実行します。ビルド時の環境変数は `scripts/openmaic_runtime.py` の起動環境と同じです。pnpm のディレクトリー接続は一覧として記録します。 |
-| Assemble and build installer | 実行環境を組み立て、同梱の Python で `installer/build_standalone_release.py --candidate-only` を実行します。インストーラーの自己診断までをこのジョブで行います。 |
+| Assemble and build installer | 実行環境を組み立て、使わない同梱ファイルを外し（[ADR 0027](adr-0027-unused-payload.md)）、同梱の Python で `installer/build_standalone_release.py --candidate-only` を実行します。インストーラーの自己診断までをこのジョブで行います。 |
 | Installer folder choice (compiled) | インストーラーをコンパイルし、フォルダーの選択、12 言語の文言、ショートカット、署名後の構造を確認します。画面の描画結果は `installer-previews` に保存します。 |
 | Install, start, health, stop, uninstall | 新しいランナーで自己診断、空のフォルダーへの導入（`--install-to <folder> --no-launch`）、`installer/competition_self_check.py`、`Start-DeepSteam.ps1 -NoBrowser`、各サービスの応答確認、停止、アンインストール画面の操作を順に行います。 |
 | Upgrade from r11.6.8 keeps learner data | 公開中の r11.6.8 をインストールして合成の学習データを作り、候補版を隣に入れて起動します。データの引き継ぎと、旧版が変わっていないことを確認します。合格しないと下書きのリリースは作成されません。 |

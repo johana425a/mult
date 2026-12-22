@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12262,
+  "file_count": 12265,
   "files": [
     {
       "path": ".gitattributes",
@@ -40,9 +40,9 @@
     },
     {
       "path": ".github/ci/windows_build.py",
-      "bytes": 37293,
-      "sha256": "7791f3d625e06ce2fdcba1908ce38fa9daaa85701d8e26b6f2db21b8d1c56699",
-      "git_blob_sha": "73c545a55f53f20999333f824c18b34d8b8393a9"
+      "bytes": 37771,
+      "sha256": "3326eb037c68f77ac381089c91f98fbbc9c78e846266eb053bf506f5d5e9e986",
+      "git_blob_sha": "074338af0526434bf03c8e3fa4de99e61d4e3158"
     },
     {
       "path": ".github/ci/windows_sign.ps1",
@@ -142,9 +142,9 @@
     },
     {
       "path": "RELEASE.md",
-      "bytes": 11487,
-      "sha256": "ad544f54bee38e92ae404f57c282e762b9045e4a11e930d76724d0fdfceb4fe4",
-      "git_blob_sha": "b069060f8ffa92e87f1b0979ff145b4f105d4ffc"
+      "bytes": 11825,
+      "sha256": "33a45ca1737a1b7f2dc2993cac2f121da8f175e9ce0979c74de906c8685129d6",
+      "git_blob_sha": "b64e5816f92cc205175c1a54998a7f4b3c62af3a"
     },
     {
       "path": "Setup-DeepSteam-Portable.ps1",
@@ -543,10 +543,16 @@
       "git_blob_sha": "b00033c150341c83a50b78af7805a7a0fcebae23"
     },
     {
+      "path": "docs/adr-0027-unused-payload.md",
+      "bytes": 3638,
+      "sha256": "7abca2980f3d5eebccf7ef2e7f61c16b6323236962e4a6e9058a4daf0feb1450",
+      "git_blob_sha": "5bf604ff1f85b469debaf187e17292774c43b007"
+    },
+    {
       "path": "docs/architecture.md",
-      "bytes": 12232,
-      "sha256": "344691ad5f331d7976a72604c068283ba2c9c9e61c3d8729e9fcf830630b8ae5",
-      "git_blob_sha": "cf0592f68654ca8d300489c3fc5f3126b6cb7fff"
+      "bytes": 12340,
+      "sha256": "99e44dfed58c797249d6263ff6099bb05cdc5934ceae8b41def1a340309c924c",
+      "git_blob_sha": "a0fcfb16635dba5ee6657929ac406d36770ea7da"
     },
     {
       "path": "docs/change-guard.md",
@@ -670,9 +676,9 @@
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 6583,
-      "sha256": "5b6c518157b81c934d1023bd45f2c7f19f33468b7aa2661daa2dedfcbbc9e5ff",
-      "git_blob_sha": "4ba1ebd90f71cca8c463100b578ebbb50491600e"
+      "bytes": 6669,
+      "sha256": "4d49376a733d49885af9b8cfdd110aa94d32c6508e59c253a0b5f9a9069502bf",
+      "git_blob_sha": "41dbba34b8651ac7fc3186efd905c0977ee580eb"
     },
     {
       "path": "docs/review-guide.md",
@@ -1183,6 +1189,12 @@
       "bytes": 1885,
       "sha256": "de6182e77936426ea6951e01ea7a8d0f1e1191d2f828e87642349afc074660e8",
       "git_blob_sha": "6a7c8dccf3701507e887243382628ee56819beec"
+    },
+    {
+      "path": "installer/unused_payload.py",
+      "bytes": 5881,
+      "sha256": "bec4b69714842c852c3b46a56917050ca49904fe9895be7fe41925a9b6a1ff10",
+      "git_blob_sha": "3970403aecd508912881dca2d36f7fd5e4d67ee5"
     },
     {
       "path": "installer/vendor-runtime-manifest.json",
@@ -5908,15 +5920,15 @@
     },
     {
       "path": "scripts/deeptutor_frontend_build.py",
-      "bytes": 5653,
-      "sha256": "99cf1e5e693dbf00c210fc983da0d962149ac2aa53157149c1ddc2a32d8eb055",
-      "git_blob_sha": "d6d1cba64dcfe2c8e3ac00aec8a55ebaf80355f2"
+      "bytes": 5581,
+      "sha256": "74cb12e2140681ea2516b83fa44095071a07adb31d51e32c24733fc1438817a2",
+      "git_blob_sha": "85875958f7ea5730d865c69e50f4739a59f33277"
     },
     {
       "path": "scripts/deeptutor_runtime.py",
-      "bytes": 16512,
-      "sha256": "6f1a0da40220dfda5236f582a4276e2791da1fca52506f7631877796d5ea00b3",
-      "git_blob_sha": "30f22c7c2d6a006190ffccf6d179a11a763a10c1"
+      "bytes": 16490,
+      "sha256": "96f1da4f275e740df43da378b926b26922b5815e3b87eab9d22148f98137b5c3",
+      "git_blob_sha": "5e0db0f62f5249026440f08424622880970f4a11"
     },
     {
       "path": "scripts/desktop_runtime.py",
@@ -7053,6 +7065,12 @@
       "git_blob_sha": "3e402c27c837f7b44f8422519e337bd5c40d1bde"
     },
     {
+      "path": "tests/release/test_unused_payload.py",
+      "bytes": 4699,
+      "sha256": "ceacc04fcdb0c5a570985ae5385b51e820d781a63aabb89fe53f3d450989704b",
+      "git_blob_sha": "e5e287f023dc6eeb6631ffb7664e32ab4b2f927c"
+    },
+    {
       "path": "tests/release/test_video_components.cjs",
       "bytes": 5712,
       "sha256": "25db4cf1d8131eca67dbbc14caeb17bc6a0811de2a9a14cdd641f39a82e07b95",
@@ -7372,9 +7390,9 @@
     },
     {
       "path": "tests/test_portable_runtimes.py",
-      "bytes": 3575,
-      "sha256": "e85478a45338a0eea2944ea3b58cae54b9c173eebb1c058028db90867f7f1871",
-      "git_blob_sha": "00a72fe0221ddb6801ca37e73b1f463c82b5b3a4"
+      "bytes": 3902,
+      "sha256": "457eca1028a60762d7ef334134e35b86dc5a1198ced3aab891c7de0319cfb149",
+      "git_blob_sha": "247e5adce99fcb76875145673f86951099d43bf7"
     },
     {
       "path": "tests/test_portal.py",
