@@ -1254,17 +1254,33 @@ class SQLiteSessionStore:
         of a turn cost five flushes to disk and two deleted files.
         """
 
-        def hold() -> sqlite3.Connection:
-            conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
-            # Reading joins the log. All rows are fetched, so no snapshot stays open.
-            conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
-            return conn
+        conn: sqlite3.Connection | None = None
+        ended = False
+        step = threading.Lock()
 
-        conn = await asyncio.to_thread(hold)
+        def hold() -> None:
+            nonlocal conn
+            with step:
+                if ended:
+                    return
+                conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+                # Reading joins the log. All rows are fetched, so no snapshot stays open.
+                conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchall()
+
+        def release() -> None:
+            nonlocal ended
+            with step:
+                ended = True
+                if conn is not None:
+                    conn.close()
+
+        # A turn can be stopped while the thread still opens the connection.
+        # Windows lets nobody move or delete the file until it is closed again.
         try:
+            await asyncio.to_thread(hold)
             yield
         finally:
-            await asyncio.to_thread(conn.close)
+            await asyncio.to_thread(release)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

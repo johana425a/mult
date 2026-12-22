@@ -30,8 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import replace
+import gc
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -42,6 +43,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -1389,11 +1391,11 @@ class ProviderFailureTests(JourneyCase):
         self.assertIs(True, (saved.get("metadata") or {}).get("side_effects"))
         # A client that reconnects after the journal lost its DONE gets a
         # synthesized terminal that still forbids a silent regenerate.
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("DELETE FROM turn_events WHERE turn_id = ? AND type = 'done'", (turn["id"],))
         replay = await self.app.stream(turn["id"])
         assert_flags([e for e in replay if e["type"] == "done"][-1]["metadata"], "synthesized done")
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute(
                 "DELETE FROM turn_events WHERE turn_id = ? AND type IN ('done', 'error')", (turn["id"],)
             )
@@ -1646,6 +1648,32 @@ class RestartTests(JourneyCase):
         self.assertFalse(log.exists())
         self.db.rename(self.db.with_name("moved.db"))
         self.db.with_name("moved.db").rename(self.db)
+
+    async def test_a_turn_stopped_while_the_database_opens_lets_go_of_it(self):
+        connect, opened, go_on = sqlite3.connect, threading.Event(), threading.Event()
+
+        def slow(*args, **options):
+            conn = connect(*args, **options)
+            opened.set()
+            go_on.wait(PATIENCE)
+            return conn
+
+        async def turn():
+            async with self.app.store.kept_open():
+                self.fail("the turn was stopped before it began")
+
+        # Python closes a lost connection some day; Windows blocks the file until then.
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with patch("sqlite3.connect", slow):
+            stopped = asyncio.create_task(turn())
+            await asyncio.to_thread(opened.wait, PATIENCE)
+            stopped.cancel()
+            asyncio.get_running_loop().call_later(0.05, go_on.set)
+            with self.assertRaises(asyncio.CancelledError):
+                await stopped
+            await asyncio.sleep(0.2)
+        self.assertFalse(Path(f"{self.db}-wal").exists())
 
     async def test_app_shutdown_mid_turn_then_reopen(self):
         self.cap.script(hang("关机前的", "文字"))
