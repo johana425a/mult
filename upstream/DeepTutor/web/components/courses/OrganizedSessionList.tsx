@@ -483,6 +483,7 @@ export default function OrganizedSessionList({
               label={`${t("Conversation")}: ${isPlaceholderSessionTitle(session.title) ? placeholderLabel : session.title}`}
               side="top"
               className="min-w-0 flex-1"
+              suppressed={Boolean(openMenuId)}
             >
               <span
                 className={isPlaceholderSessionTitle(session.title)
