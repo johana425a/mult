@@ -183,14 +183,7 @@ export function ReadingActionsProvider({
           },
         );
         if (next.type === "browser_speech") {
-          const text = String(next.payload.text || "").trim();
-          if (!text) {
-            settle({
-              status: "error",
-              error: t("There are no words to read aloud here."),
-            });
-            return;
-          }
+          const text = String(next.payload.text || "");
           const played = await speak({
             materialId,
             locator: requestedLocator,

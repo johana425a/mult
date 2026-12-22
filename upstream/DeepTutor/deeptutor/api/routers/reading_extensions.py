@@ -23,7 +23,6 @@ from deeptutor.reading.extensions import (
     ReadingExtensionResult,
     get_reading_extension_registry,
 )
-from deeptutor.reading.service_lines import spoken_text
 from deeptutor.services.llm.exceptions import LLMError
 from deeptutor.services.voice import VoiceProviderError, synthesize_speech
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
@@ -174,7 +173,7 @@ async def read_material_aloud(material_id: str, payload: ReadAloudAudioPayload) 
         )
 
     try:
-        text = spoken_text(ReadingStore().unit_text(material_id, payload.locator))
+        text = ReadingStore().unit_text(material_id, payload.locator)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

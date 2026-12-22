@@ -17,7 +17,7 @@ import {
   type AnnotationItem,
   type UnitKind,
 } from "@/lib/reading-api";
-import { unitPlace } from "@/lib/reading-service-lines";
+import { unitLabel } from "./TextUnitView";
 
 export interface AnnotationListProps {
   annotations: AnnotationItem[];
@@ -107,7 +107,7 @@ export function AnnotationList({
           {groups.map(([locator, rows]) => (
             <section key={locator} className="mb-3 last:mb-1">
               <h4 className="sticky top-0 z-10 mb-1 bg-[color-mix(in_srgb,var(--background)_95%,transparent)] px-1 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--muted-foreground)] backdrop-blur">
-                {unitPlace(t, unit, locator)}
+                {t(unitLabel(unit))} {locator}
               </h4>
               <ul className="space-y-1">
                 {rows.map((annotation) => (
