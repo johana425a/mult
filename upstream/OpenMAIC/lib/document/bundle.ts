@@ -20,6 +20,25 @@ export interface ParsedDocumentPart {
   images: ParsedDocumentImage[];
 }
 
+/**
+ * DeepSteam r9: the bundle never clips a learner's source. When the selected
+ * materials exceed the bundle's character bound, the learner is asked for a
+ * smaller complete scope instead.
+ */
+export class DocumentBundleScopeError extends Error {
+  readonly code = 'SOURCE_CONTEXT_LIMIT';
+  readonly isRetryable = false;
+  constructor(
+    readonly totalChars: number,
+    readonly maxChars: number,
+  ) {
+    super(
+      `SOURCE_CONTEXT_LIMIT: the selected materials contain ${totalChars} characters, more than the ${maxChars} characters one lesson can hold. Select fewer files or a smaller complete chapter or page range; no text was clipped.`,
+    );
+    this.name = 'DocumentBundleScopeError';
+  }
+}
+
 export interface DocumentBundleResult {
   text: string;
   images: Array<ParsedDocumentImage & { visionPriority: number }>;
@@ -42,19 +61,6 @@ function replaceImageIds(text: string, idMap: ReadonlyMap<string, string>): stri
     );
   }
   return nextText;
-}
-
-function truncateTextAtBoundary(text: string, maxChars: number): string {
-  if (maxChars <= 0) return '';
-  if (text.length <= maxChars) return text;
-
-  const sliced = Array.from(text).slice(0, maxChars).join('');
-  let cut = sliced.length;
-  while (cut > 0 && /[\p{L}\p{N}_-]/u.test(sliced[cut - 1])) {
-    cut -= 1;
-  }
-
-  return cut > 0 ? sliced.slice(0, cut) : sliced;
 }
 
 function buildSectionHeader(part: ParsedDocumentPart, index: number): string {
@@ -213,23 +219,18 @@ export function buildDocumentBundle(
     headers.reduce((sum, header) => sum + header.length, 0) +
     Math.max(0, stableParts.length - 1) * SECTION_SEPARATOR.length;
   const textContentBudget = Math.max(0, maxChars - framingChars);
-  const textBudgets = allocateDocumentTextBudgets(
-    stableParts.map((part) => part.text.length),
-    textContentBudget,
-  );
+  const totalTextChars = stableParts.reduce((sum, part) => sum + part.text.length, 0);
+  if (totalTextChars > textContentBudget) {
+    throw new DocumentBundleScopeError(totalTextChars, textContentBudget);
+  }
 
   const flattenedImages = stableParts.flatMap((part) => part.images);
   const finalIdMap = new Map<string, string>();
   flattenedImages.forEach((image, index) => finalIdMap.set(image.id, `img_${index + 1}`));
 
+  // Every part keeps its complete text; only image ids are renumbered.
   const text = stableParts
-    .map((part, index) => {
-      const boundedText = replaceImageIds(
-        truncateTextAtBoundary(part.text, textBudgets[index]),
-        finalIdMap,
-      );
-      return `${headers[index]}${boundedText}`;
-    })
+    .map((part, index) => `${headers[index]}${replaceImageIds(part.text, finalIdMap)}`)
     .join(SECTION_SEPARATOR);
 
   const images = flattenedImages.map((image) => ({

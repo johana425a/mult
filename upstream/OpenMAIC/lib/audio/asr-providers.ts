@@ -155,6 +155,10 @@ import {
   audioProviderFetch,
   createAudioProviderFetch,
 } from '@/lib/server/audio-provider-fetch';
+import {
+  isGenerationAbortError,
+  throwIfGenerationAborted,
+} from '@/lib/server/generation-cancellation';
 
 /**
  * Result of ASR transcription
@@ -165,8 +169,30 @@ export interface ASRTranscriptionResult {
 
 /**
  * Transcribe audio using specified ASR provider
+ *
+ * DeepSteam modification: `config.signal` is the caller's lifetime. A caller
+ * that already cancelled never starts a provider, and a transcript or failure
+ * that arrives after the caller cancelled settles as that cancellation instead
+ * of being published (or mistaken for a provider error).
  */
 export async function transcribeAudio(
+  config: ASRModelConfig,
+  audioBuffer: Buffer | Blob,
+): Promise<ASRTranscriptionResult> {
+  const { signal } = config;
+  throwIfGenerationAborted(signal);
+  let result: ASRTranscriptionResult;
+  try {
+    result = await transcribeWithProvider(config, audioBuffer);
+  } catch (error) {
+    throwIfGenerationAborted(signal);
+    throw error;
+  }
+  throwIfGenerationAborted(signal);
+  return result;
+}
+
+async function transcribeWithProvider(
   config: ASRModelConfig,
   audioBuffer: Buffer | Blob,
 ): Promise<ASRTranscriptionResult> {
@@ -246,6 +272,7 @@ async function transcribeWavOpenAICompatibleASR(
       method: 'POST',
       headers: getOptionalBearerAuthHeaders(config.apiKey),
       body: formData,
+      signal: config.signal,
     },
     audioEndpointPolicy(config),
   );
@@ -371,6 +398,7 @@ async function transcribeCustomOpenAICompatibleASR(
       method: 'POST',
       headers: getOptionalBearerAuthHeaders(config.apiKey),
       body: formData,
+      signal: config.signal,
     },
     audioEndpointPolicy(config),
   );
@@ -405,7 +433,9 @@ async function transcribeOpenAIWhisper(
     // The AI SDK issues the multipart upload through this transport, so the
     // provider request inherits the same redirect + pinned-DNS protection as
     // the raw provider fetches.
-    fetch: createAudioProviderFetch(audioEndpointPolicy(config)) as typeof fetch,
+    // The caller's signal is bound into the transport as well as handed to the
+    // SDK, so it cancels every attempt, including one the SDK retries.
+    fetch: createAudioProviderFetch(audioEndpointPolicy(config), config.signal) as typeof fetch,
   });
 
   // Convert to Buffer or Uint8Array (which is required by the AI SDK)
@@ -428,10 +458,14 @@ async function transcribeOpenAIWhisper(
           language: config.language === 'auto' ? undefined : config.language,
         },
       },
+      // Stops the SDK's retry loop (and its backoff delay) on caller cancel.
+      abortSignal: config.signal,
     });
 
     return { text: result.text || '' };
   } catch (error: unknown) {
+    // A cancellation is never "silence", whatever its message says.
+    if (isGenerationAbortError(error)) throw error;
     // Short/silent audio may cause the SDK to throw — treat as empty transcription
     const errMsg = error instanceof Error ? error.message : '';
     if (errMsg.includes('empty') || errMsg.includes('too short')) {
@@ -498,6 +532,7 @@ async function transcribeQwenASR(
         'X-DashScope-Audio-Format': 'wav',
       },
       body: JSON.stringify(requestBody),
+      signal: config.signal,
     },
     audioEndpointPolicy(config),
   );
@@ -599,6 +634,7 @@ async function transcribeAzureASR(
       method: 'POST',
       headers: { 'Ocp-Apim-Subscription-Key': config.apiKey! },
       body: formData,
+      signal: config.signal,
     },
     audioEndpointPolicy(config),
   );

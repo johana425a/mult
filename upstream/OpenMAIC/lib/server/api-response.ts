@@ -49,6 +49,12 @@ export const API_ERROR_CODES = {
   TRANSCRIPTION_FAILED: 'TRANSCRIPTION_FAILED',
   PARSE_FAILED: 'PARSE_FAILED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
+  // DeepSteam r9: non-retryable classroom input/capacity outcomes. Each asks
+  // the learner for a specific action instead of a generic retry.
+  MODEL_IMAGE_UNVERIFIED: 'model_image_unverified',
+  MODEL_CONTEXT_UNAVAILABLE: 'model_context_unavailable',
+  SOURCE_CONTEXT_LIMIT: 'SOURCE_CONTEXT_LIMIT',
+  OUTPUT_LIMIT: 'OUTPUT_LIMIT',
 } as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES];

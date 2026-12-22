@@ -1,6 +1,11 @@
 /**
  * ActionEngine — Unified execution layer for all agent actions.
  *
+ * DeepSteam modification: an engine is fenced to the stage (course) that was
+ * loaded when it was built, and every animation wait is abortable. Work that
+ * outlives its owner or its AbortSignal rejects with an AbortError instead of
+ * writing into another course's whiteboard or clearing its effects.
+ *
  * Replaces the 28 Vercel AI SDK tools in ai-tools.ts with a single engine
  * that both online (streaming) and offline (playback) paths share.
  *
@@ -68,8 +73,37 @@ const SHAPE_PATHS: Record<string, string> = {
 
 // ==================== Helpers ====================
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait `ms`, settling early (never rejecting) when `signal` aborts. */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+function createAbortError(reason: string): Error {
+  if (typeof DOMException === 'function') return new DOMException(reason, 'AbortError');
+  const error = new Error(reason);
+  error.name = 'AbortError';
+  return error;
+}
+
+/** True for the rejection an ActionEngine uses when retired work is dropped. */
+export function isActionAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
 }
 
 const COMMON_LATEX_COMMAND =
@@ -181,6 +215,8 @@ export class ActionEngine {
   private audioPlayer: AudioPlayer | null;
   private effectTimer: ReturnType<typeof setTimeout> | null = null;
   private widgetMessageCallback: WidgetMessageCallback | null = null;
+  /** Stage (course) this engine acts for; fixed at construction. */
+  private readonly ownerStageId: string | null;
 
   constructor(
     stageStore: StageStore,
@@ -188,6 +224,7 @@ export class ActionEngine {
     widgetMessageCallback?: WidgetMessageCallback | null,
   ) {
     this.stageStore = stageStore;
+    this.ownerStageId = stageStore.getState().stage?.id ?? null;
     this.stageAPI = createStageAPI(stageStore);
     this.audioPlayer = audioPlayer ?? null;
     this.widgetMessageCallback = widgetMessageCallback ?? null;
@@ -196,6 +233,26 @@ export class ActionEngine {
   /** Set callback for sending messages to widget iframe */
   setWidgetMessageCallback(callback: WidgetMessageCallback | null): void {
     this.widgetMessageCallback = callback;
+  }
+
+  /**
+   * Whether the stage this engine was built for is still the loaded one.
+   * After a course switch the old engine must not touch the shared canvas.
+   */
+  isOwnerCurrent(): boolean {
+    return (this.stageStore.getState().stage?.id ?? null) === this.ownerStageId;
+  }
+
+  /** Throw an AbortError when the work was cancelled or its course is gone. */
+  private assertActive(options: ActionExecutionOptions): void {
+    if (options.signal?.aborted) throw createAbortError('Action cancelled');
+    if (!this.isOwnerCurrent()) throw createAbortError('Action owner changed');
+  }
+
+  /** Abortable animation wait; rejects if the action was retired meanwhile. */
+  private async wait(ms: number, options: ActionExecutionOptions): Promise<void> {
+    await delay(ms, options.signal);
+    this.assertActive(options);
   }
 
   /** Clean up timers when the engine is no longer needed */
@@ -212,6 +269,7 @@ export class ActionEngine {
    * Synchronous actions return a Promise that resolves when the action is complete.
    */
   async execute(action: Action, options: ActionExecutionOptions = {}): Promise<void> {
+    this.assertActive(options);
     if (options.silent) {
       if (action.type === 'speech' || action.type === 'spotlight' || action.type === 'laser') {
         return;
@@ -227,6 +285,7 @@ export class ActionEngine {
     // Auto-open whiteboard if a draw/clear/delete action is attempted while it's closed
     if (action.type.startsWith('wb_') && action.type !== 'wb_open' && action.type !== 'wb_close') {
       await this.ensureWhiteboardOpen(options);
+      this.assertActive(options);
     }
 
     switch (action.type) {
@@ -274,26 +333,31 @@ export class ActionEngine {
 
       // Widget actions — post message to iframe
       case 'widget_highlight':
-        return this.executeWidgetHighlight(action as WidgetHighlightAction);
+        return this.executeWidgetHighlight(action as WidgetHighlightAction, options);
       case 'widget_setState':
-        return this.executeWidgetSetState(action as WidgetSetStateAction);
+        return this.executeWidgetSetState(action as WidgetSetStateAction, options);
       case 'widget_annotation':
-        return this.executeWidgetAnnotation(action as WidgetAnnotationAction);
+        return this.executeWidgetAnnotation(action as WidgetAnnotationAction, options);
       case 'widget_reveal':
-        return this.executeWidgetReveal(action as WidgetRevealAction);
+        return this.executeWidgetReveal(action as WidgetRevealAction, options);
     }
   }
 
-  /** Clear all active visual effects */
+  /** Clear all active visual effects (only while this engine's course is loaded) */
   clearEffects(): void {
     if (this.effectTimer) {
       clearTimeout(this.effectTimer);
       this.effectTimer = null;
     }
+    if (!this.isOwnerCurrent()) return;
     useCanvasStore.getState().clearAllEffects();
   }
 
   resetPlaybackVisualState(): void {
+    if (!this.isOwnerCurrent()) {
+      this.clearEffects();
+      return;
+    }
     this.clearEffects();
     useCanvasStore.getState().pauseVideo();
     useCanvasStore.getState().setWhiteboardOpen(false);
@@ -310,8 +374,8 @@ export class ActionEngine {
       clearTimeout(this.effectTimer);
     }
     this.effectTimer = setTimeout(() => {
-      useCanvasStore.getState().clearAllEffects();
       this.effectTimer = null;
+      if (this.isOwnerCurrent()) useCanvasStore.getState().clearAllEffects();
     }, EFFECT_AUTO_CLEAR_MS);
   }
 
@@ -399,6 +463,7 @@ export class ActionEngine {
     }
 
     if (options.signal?.aborted) return;
+    if (!this.isOwnerCurrent()) throw createAbortError('Action owner changed');
     useCanvasStore.getState().playVideo(action.elementId);
 
     // Wait until the video finishes playing, with a safety timeout to prevent
@@ -452,7 +517,7 @@ export class ActionEngine {
     useCanvasStore.getState().setWhiteboardOpen(true);
     if (options.silent) return;
     // Wait for open animation to complete (slow spring: stiffness 120, damping 18, mass 1.2)
-    await delay(WB_OPEN_MS);
+    await this.wait(WB_OPEN_MS, options);
   }
 
   private async executeWbDrawText(
@@ -501,7 +566,7 @@ export class ActionEngine {
 
     if (!options.silent) {
       // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
+      await this.wait(WB_DRAW_MS, options);
     }
   }
 
@@ -532,7 +597,7 @@ export class ActionEngine {
 
     if (!options.silent) {
       // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
+      await this.wait(WB_DRAW_MS, options);
     }
   }
 
@@ -560,7 +625,7 @@ export class ActionEngine {
       wb.data.id,
     );
 
-    if (!options.silent) await delay(WB_DRAW_MS);
+    if (!options.silent) await this.wait(WB_DRAW_MS, options);
   }
 
   private async executeWbDrawLatex(
@@ -599,7 +664,7 @@ export class ActionEngine {
       return;
     }
 
-    if (!options.silent) await delay(WB_DRAW_MS);
+    if (!options.silent) await this.wait(WB_DRAW_MS, options);
   }
 
   private async executeWbDrawTable(
@@ -658,7 +723,7 @@ export class ActionEngine {
       wb.data.id,
     );
 
-    if (!options.silent) await delay(WB_DRAW_MS);
+    if (!options.silent) await this.wait(WB_DRAW_MS, options);
   }
 
   private async executeWbDrawLine(
@@ -695,7 +760,7 @@ export class ActionEngine {
 
     if (!options.silent) {
       // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
+      await this.wait(WB_DRAW_MS, options);
     }
   }
 
@@ -736,7 +801,7 @@ export class ActionEngine {
     if (!options.silent) {
       // Wait for typing animation (base 800ms + 50ms/line, capped at 3s)
       const animMs = wbDrawCodeMs(lines.length);
-      await delay(animMs);
+      await this.wait(animMs, options);
     }
   }
 
@@ -807,7 +872,7 @@ export class ActionEngine {
 
     if (!options.silent) {
       // Wait for edit animation
-      await delay(WB_EDIT_MS);
+      await this.wait(WB_EDIT_MS, options);
     }
   }
 
@@ -819,7 +884,7 @@ export class ActionEngine {
     if (!wb.success || !wb.data) return;
 
     this.stageAPI.whiteboard.deleteElement(action.elementId, wb.data.id);
-    if (!options.silent) await delay(WB_DELETE_MS);
+    if (!options.silent) await this.wait(WB_DELETE_MS, options);
   }
 
   private async executeWbClear(options: ActionExecutionOptions = {}): Promise<void> {
@@ -843,7 +908,15 @@ export class ActionEngine {
 
     // Wait for cascade (base 380ms + 55ms/element, capped at 1400ms)
     const animMs = wbClearMs(elementCount);
-    await delay(animMs);
+    try {
+      await this.wait(animMs, options);
+    } catch (error) {
+      // Cancelled mid-cascade: keep the elements, but do not leave this
+      // course's board stuck in its exit animation. Another course's flag is
+      // never touched.
+      if (this.isOwnerCurrent()) useCanvasStore.getState().setWhiteboardClearing(false);
+      throw error;
+    }
 
     // Actually remove elements
     this.stageAPI.whiteboard.update({ elements: [] }, wb.data.id);
@@ -854,7 +927,7 @@ export class ActionEngine {
     useCanvasStore.getState().setWhiteboardOpen(false);
     if (options.silent) return;
     // Wait for close animation (500ms ease-out tween)
-    await delay(WB_CLOSE_MS);
+    await this.wait(WB_CLOSE_MS, options);
   }
 
   // ==================== Widget Actions ====================
@@ -869,34 +942,46 @@ export class ActionEngine {
   }
 
   /** Execute widget highlight action (quick visual change) */
-  private async executeWidgetHighlight(action: WidgetHighlightAction): Promise<void> {
+  private async executeWidgetHighlight(
+    action: WidgetHighlightAction,
+    options: ActionExecutionOptions = {},
+  ): Promise<void> {
     this.sendWidgetMessage('HIGHLIGHT_ELEMENT', {
       target: action.target,
       content: action.content,
     });
     // Quick delay for visual effect
-    await delay(WIDGET_MS);
+    await this.wait(WIDGET_MS, options);
   }
 
   /** Execute widget setState action */
-  private async executeWidgetSetState(action: WidgetSetStateAction): Promise<void> {
+  private async executeWidgetSetState(
+    action: WidgetSetStateAction,
+    options: ActionExecutionOptions = {},
+  ): Promise<void> {
     this.sendWidgetMessage('SET_WIDGET_STATE', { state: action.state, content: action.content });
     // Quick delay for state change to propagate
-    await delay(WIDGET_MS);
+    await this.wait(WIDGET_MS, options);
   }
 
   /** Execute widget annotation action */
-  private async executeWidgetAnnotation(action: WidgetAnnotationAction): Promise<void> {
+  private async executeWidgetAnnotation(
+    action: WidgetAnnotationAction,
+    options: ActionExecutionOptions = {},
+  ): Promise<void> {
     this.sendWidgetMessage('ANNOTATE_ELEMENT', {
       target: action.target,
       content: action.content,
     });
-    await delay(WIDGET_MS);
+    await this.wait(WIDGET_MS, options);
   }
 
   /** Execute widget reveal action */
-  private async executeWidgetReveal(action: WidgetRevealAction): Promise<void> {
+  private async executeWidgetReveal(
+    action: WidgetRevealAction,
+    options: ActionExecutionOptions = {},
+  ): Promise<void> {
     this.sendWidgetMessage('REVEAL_ELEMENT', { target: action.target, content: action.content });
-    await delay(WIDGET_MS);
+    await this.wait(WIDGET_MS, options);
   }
 }
