@@ -634,6 +634,22 @@ async def internal_classroom_evidence(request: Request):
         raise HTTPException(503, 'The learning record is not available yet.') from None
 
 
+class ClassroomClaim(BaseModel):
+    answer: str = Field(max_length=200_000)
+    tools: list[str] = Field(default_factory=list, max_length=2000)
+    earlier_tools: list[str] = Field(default_factory=list, max_length=20_000)
+    supplied: bool = Field(default=False, strict=True)
+
+
+@app.post('/api/harness/internal/evidence-note')
+async def internal_evidence_note(request: Request, claim: ClassroomClaim):
+    """The note for a classroom message that claims a lookup nobody made (ADR 0024)."""
+    from integration.evidence_guard import classroom_note
+    authenticate_service(request)
+    return {'note': classroom_note(claim.answer, claim.tools, supplied=claim.supplied,
+                                   earlier_tools=claim.earlier_tools)}
+
+
 @app.post('/api/harness/internal/workspace-provider')
 async def internal_workspace_provider(request: Request):
     authenticate_service(request)

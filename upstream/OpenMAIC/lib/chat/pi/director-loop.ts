@@ -1,6 +1,7 @@
 import { convertToLlm, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { LanguageModel } from 'ai';
 import { buildAgent } from '@/lib/agent/runtime/build-agent';
+import { evidenceNote, usedTools } from '@/lib/agent/runtime/harness-agent';
 import { createCallLlmStreamFn } from '@/lib/agent/runtime/stream-fn';
 import type { AgentConfig } from '@/lib/orchestration/registry/types';
 import type { AgentTurnSummary, WhiteboardActionRecord } from '@/lib/orchestration/types';
@@ -263,10 +264,13 @@ export async function runPiDirectorLoop(opts: {
     },
   });
 
+  const historyLength = director.state.messages.length;
   const stopHarnessOutput = process.env.DEEPSTEAM_HARNESS_CORE === '1' ? director.subscribe(async event=>{
     if(event.type !== 'message_end' || event.message.role !== 'assistant')return;
     const content=event.message.content.filter(part=>part.type==='text').map(part=>part.text).join('\n');
-    if(content)await showHarnessText(content);
+    if(!content.trim())return;
+    const note=await evidenceNote(content,usedTools(director.state.messages.slice(historyLength)),{supplied:true});
+    await showHarnessText(note ? `${content}\n\n${note}` : content);
   }) : ()=>{};
 
   try {
