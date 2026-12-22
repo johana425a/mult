@@ -5,6 +5,7 @@ same assertions hold on every platform.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import io
@@ -203,6 +204,26 @@ class WhatTheLearnerReads(ReadingFiles):
         self.assertEqual(result.units, ("# 酶\n\n## 定义\n\n催化剂。", "## 抑制\n\nKm 变大。"))
         self.assertEqual([(row.title, row.locator) for row in result.outline],
                          [("酶", 1), ("定义", 1), ("抑制", 2)])
+
+    def test_a_separate_copy_is_told_apart_by_its_name(self):
+        from deeptutor.api.routers import reading as routes
+
+        store = ReadingStore(self.root / "store")
+        catalog = ReadingCatalogStore(store.root)
+        source = self.word(sections=1, paragraphs=1)
+
+        def add(filename, *, reuse):
+            return asyncio.run(routes._ingest_uploaded_document(store, source, filename=filename, reuse=reuse))
+
+        with patch.object(routes, "_catalog", return_value=catalog):
+            first = add("细胞讲义.docx", reuse=True)
+            renamed = add("细胞讲义 修订.docx", reuse=False)
+            same = add("细胞讲义.docx", reuse=False)
+            again = add("细胞讲义.docx", reuse=False)
+        self.assertEqual([row.title for row in (first, renamed, same, again)],
+                         ["细胞讲义", "细胞讲义 修订", "细胞讲义 (2)", "细胞讲义 (3)"])
+        self.assertEqual(renamed.filename, "细胞讲义 修订.docx")
+        self.assertEqual(len({row.material_id for row in (first, renamed, same, again)}), 4)
 
     def test_what_is_left_out_is_told_to_the_learner_and_to_the_model(self):
         from openpyxl import Workbook

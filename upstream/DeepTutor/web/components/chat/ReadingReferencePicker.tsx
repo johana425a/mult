@@ -20,6 +20,7 @@ import {
   type SelectedReadingReference,
   type SelectedReadingUnit,
 } from "@/lib/reading-references";
+import { unitPlace } from "@/lib/reading-place";
 
 interface ReadingReferencePickerProps {
   open: boolean;
@@ -160,10 +161,7 @@ export default function ReadingReferencePicker({
     if (!activeDetail) return [];
     return Array.from({ length: activeDetail.unit_count }, (_, index) => {
       const locator = index + 1;
-      const fallback = t("{{unit}} {{locator}}", {
-        unit: t(activeDetail.unit),
-        locator,
-      });
+      const fallback = unitPlace(t, activeDetail.unit, locator);
       return {
         locator,
         title: unitTitle(activeDetail, locator, fallback),
@@ -455,10 +453,7 @@ export default function ReadingReferencePicker({
                             {unit.title}
                           </span>
                           <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
-                            {t("{{unit}} {{locator}}", {
-                              unit: t(activeMaterial.unit),
-                              locator: unit.locator,
-                            })}
+                            {unitPlace(t, activeMaterial.unit, unit.locator)}
                           </span>
                         </span>
                       </button>

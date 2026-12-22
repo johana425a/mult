@@ -153,7 +153,7 @@ test("the reader states its position once", () => {
   // mode — a scrolled PDF has no pager to read it off. The paged text view
   // therefore keeps the arrows and drops the sentence, which used to repeat
   // the header's own count 44px underneath it in different words.
-  assert.match(pane, /\{\{unit\}\} \{\{n\}\} \/ \{\{total\}\}/);
+  assert.match(pane, /\{\{place\}\} \/ \{\{total\}\}/);
   assert.doesNotMatch(view, /of \{\{total\}\}/);
   assert.match(view, /Previous \{\{unit\}\}/);
   assert.match(view, /Next \{\{unit\}\}/);

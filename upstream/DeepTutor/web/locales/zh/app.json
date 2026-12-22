@@ -1326,7 +1326,6 @@
   "slide": "页幻灯片",
   "chapter": "章",
   "page": "页",
-  "{{unit}} {{locator}}": "第 {{locator}} {{unit}}",
   "{{count}} reading sections selected": "已选 {{count}} 个精读章节",
   "No reading sections selected": "尚未选择精读章节",
   "reading sections": "个精读章节",
@@ -3016,7 +3015,6 @@
   "Page": "页",
   "Chapter": "章",
   "Slide": "幻灯片",
-  "{{unit}} {{n}} / {{total}}": "第 {{n}} {{unit}} / 共 {{total}}",
   "This document could not be opened.": "这份文档无法打开。",
   "This page could not be rendered.": "这一页无法渲染。",
   "This section has no extractable text.": "这一节没有可提取的文字。",
@@ -5924,5 +5922,10 @@
   "It could not be written again, so this is still the earlier version.": "这次没有重新写成，这里仍是原来的内容。",
   "Nothing usable was found in the selected sources.": "在选中的资料里没有找到能用的内容。",
   "Saved. The summary is being written; you can close this window.": "已保存。摘要正在生成，可以直接关闭这个窗口。",
-  "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.": "这本笔记的文件已损坏。请用备份恢复，或删除这本笔记。"
+  "The file of this notebook is damaged. Restore it from a backup, or delete the notebook.": "这本笔记的文件已损坏。请用备份恢复，或删除这本笔记。",
+  "Slide {{n}}": "第 {{n}} 张幻灯片",
+  "Chapter {{n}}": "第 {{n}} 章",
+  "Section {{n}}": "第 {{n}} 节",
+  "{{place}} / {{total}}": "{{place}} / 共 {{total}}",
+  "There are no words to read aloud here.": "这里没有可以朗读的文字。"
 }
