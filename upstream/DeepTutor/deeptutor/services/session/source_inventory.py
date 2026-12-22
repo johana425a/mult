@@ -44,6 +44,18 @@ logger = logging.getLogger(__name__)
 # reading the full source. Historical sources surface only their identity —
 # the investigator pays the full-text cost only when it needs a source.
 MANIFEST_PREVIEW_CHARS_FRESH = 2000
+_READ_BY_INVESTIGATOR = (
+    "Relevant full text is examined by the Context "
+    "Investigator. Refer to sources by name; never invent source ids or "
+    "call a file/PDF tool to reopen them."
+)
+_READ_BY_ANSWER_LOOP = (
+    "A preview that ends with … is only the beginning of its source, and an earlier source "
+    "shows none of its text. Before you say anything about such a source, read it with the "
+    'teaching tool read_source (arguments {"source_id": "<id>"}), and go on with `offset` until '
+    "you have every part the question needs. Refer to sources by name; never invent source ids "
+    "or look for these files in the workspace."
+)
 # Image attachments flow through the multimodal block path; never list them.
 _IMAGE_MIME_PREFIX = "image/"
 
@@ -202,11 +214,18 @@ def render_manifest(inv: SourceInventory) -> tuple[str, dict[str, str]]:
         "An index of the sources the user has attached in this conversation. "
         "Rows with a `preview` field were attached **this turn**; rows marked "
         "`previously attached (turn N)` were uploaded in earlier turns and show "
-        "only their identity. Relevant full text is examined by the Context "
-        "Investigator. Refer to sources by name; never invent source ids or "
-        "call a file/PDF tool to reopen them."
+        "only their identity. " + _READ_BY_INVESTIGATOR
     )
     return header + "\n\n" + "\n\n".join(rendered_rows), source_index
+
+
+def for_answer_loop(manifest: str) -> str:
+    """The same list for a loop that reads the sources itself.
+
+    The Harness runs no Context Investigator. Told that somebody else reads the
+    full text, a model answers a question about a whole file from its preview.
+    """
+    return manifest.replace(_READ_BY_INVESTIGATOR, _READ_BY_ANSWER_LOOP, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +267,15 @@ def _render_row(entry: SourceEntry) -> str:
         return f"{identity}\n  note: {entry.availability_note}"
     if entry.fresh:
         preview = _clip_preview(entry.full_text)
-        return f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}\n  preview: {preview!r}"
+        cut = (
+            f"  size={entry.char_count} characters, the preview holds the first "
+            f"{MANIFEST_PREVIEW_CHARS_FRESH}"
+            if len(entry.full_text.strip()) > MANIFEST_PREVIEW_CHARS_FRESH
+            else ""
+        )
+        return (
+            f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}{cut}\n  preview: {preview!r}"
+        )
     return (
         f"- id={entry.sid}  type={entry.kind}  name={entry.name!r}"
         f"  size={_format_size(entry.char_count)}  "

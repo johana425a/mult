@@ -741,6 +741,17 @@ def _surface_catalog(pipeline, context):
     return catalog, deferred, sorted(disabled)
 
 
+def _name_source_reader(context, catalog):
+    """Say in the source list that this loop reads the full text itself.
+
+    Without this the list names a Context Investigator that never runs here, and
+    a question about a whole file is answered from its first 2,000 characters.
+    """
+    if 'read_source' in catalog and context.source_manifest:
+        from deeptutor.services.session.source_inventory import for_answer_loop
+        context.source_manifest = for_answer_loop(context.source_manifest)
+
+
 def _teaching_prompt(pipeline, context, messages):
     # Keep teaching, language, safety and persona blocks. DeepTutor's generic
     # loop rules assume a different tool namespace and execution budget.
@@ -1077,6 +1088,7 @@ async def run_pipeline(pipeline, context, stream):
     await pipeline._prepare_deferred_tools(context)
     await pipeline._prepare_kb_manifests(context)
     catalog, deferred, disabled = _surface_catalog(pipeline, context)
+    _name_source_reader(context, catalog)
     reading = context.active_capability in {'reading', 'watching'} or context.metadata.get('reading_material_id') or context.metadata.get('immersive_reading_mode')
     # A session can remember its path after the turn has left mastery.
     # Honor the executor's resolved mode, retaining path-only legacy bindings.

@@ -895,6 +895,10 @@ class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
         )
 
 
+# One call must fit next to the conversation, also with a 64K-token model.
+READ_SOURCE_PAGE_CHARS = 30_000
+
+
 class ReadSourceTool(_PromptHintsMixin, BaseTool):
     """Load the full text of an attached Space source by its manifest id.
 
@@ -910,7 +914,8 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         return ToolDefinition(
             name="read_source",
             description=(
-                "Load the full text of one attached source by id. Use ONLY when "
+                f"Load the text of one attached source by id, {READ_SOURCE_PAGE_CHARS} characters "
+                "at a time. A longer source says at the end how to read on. Use ONLY when "
                 "the preview shown in the Attached Sources manifest is "
                 "insufficient to answer the user's question. For a workspace source in "
                 "personalized learning this also supplies selected original images and "
@@ -928,6 +933,15 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                         "bk- (book reference), rd- (reading unit), hs- (history "
                         "session), qb- (question-bank entry), at- (document attachment), "
                         "wf- (selected workspace source)."
+                    ),
+                ),
+                ToolParameter(
+                    name="offset",
+                    type="integer",
+                    required=False,
+                    description=(
+                        "Character position to read from. Leave it out for the beginning; "
+                        "to read on, use the number given at the end of the previous part."
                     ),
                 ),
             ],
@@ -995,9 +1009,29 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                 sources=[{'type': 'workspace_file', **entry} for entry in visuals.manifest]
                     + [{'type': 'workspace_item', **entry} for entry in workspace_items],
                 model_message={'role': 'user', 'content': visuals.content} if visuals.manifest else None)
+        text = str(full_text)
+        try:
+            offset = max(0, int(kwargs.get("offset") or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        if offset and offset >= len(text):
+            return ToolResult(
+                content=f"Error: this source ends at character {len(text)}; nothing is left to read.",
+                success=False,
+                metadata={"source_id": source_id},
+            )
+        page = text[offset : offset + READ_SOURCE_PAGE_CHARS]
+        end = offset + len(page)
+        if end < len(text):
+            page += (
+                f"\n\n[Characters {offset + 1}-{end} of {len(text)}. The rest has not been read. "
+                f"To read on, call read_source with offset={end}.]"
+            )
+        elif offset:
+            page += f"\n\n[Characters {offset + 1}-{end} of {len(text)}. This is the end of the source.]"
         return ToolResult(
-            content=str(full_text),
-            metadata={"source_id": source_id, "char_count": len(str(full_text))},
+            content=page,
+            metadata={"source_id": source_id, "char_count": len(text), "offset": offset},
         )
 
 
