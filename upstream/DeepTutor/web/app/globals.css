@@ -70,10 +70,14 @@
 
 @layer base {
   /* ────────────────────────────────────────────────────────────────────────
-     Theme palettes — four families:
-       • Default (.theme-snow) → pure-white neutral greys, blue accent
-       • Cream (:root) and Dark (.dark) → warm family, terracotta accent
+     Theme palettes — two scenic light themes and two dark ones:
+       • Moonlit River (.theme-snow) → 春江花月夜: a night river around a
+         moon-white page, river-blue accent
+       • Sunrise River (:root) → 日出江花红胜火: many colours around one red
+       • Dark (.dark) → warm amber near-black, terracotta accent
        • Glass (.theme-glass) → translucent purple on near-black
+     The ids "snow" and "light" are kept for stored preferences. What the two
+     scenic themes draw beyond these tokens is in app/scenic-themes.css.
      Tokens that every theme must publish:
        --background, --foreground, --card / --popover (+ their -foreground),
        --primary (+ -foreground), --secondary, --muted (+ -foreground),
@@ -83,43 +87,51 @@
                      (replaces hardcoded bg-black/40 in components)
    ──────────────────────────────────────────────────────────────────────── */
 
-  /* Cream — near-white warm canvas. Reads as off-white at first glance;
-     the warm tint only surfaces on filled blocks (selected nav, panels)
-     and against the terracotta primary. Inspired by Claude's chrome:
-     keep bg essentially white, save the visible warmth for accents. */
+  /* Sunrise River — "日出江花红胜火，春来江水绿如蓝". Red is the point of
+     colour, not the largest area: the page is warm paper, the frame a sunrise
+     sky, and jade, gold, lilac and rose stand beside the red. `.theme-light`
+     gives the same tokens to a preview tile under any other theme. */
+  .theme-light,
   :root {
     color-scheme: light;
-    --background: #faf9f5;
-    --foreground: #3d3d3a;
-    --card: #ffffff;
-    --card-foreground: #3d3d3a;
-    --popover: #ffffff;
-    --popover-foreground: #3d3d3a;
-    --primary: #b55236;
+    --background: #fffaf4;
+    --foreground: #3a211d;
+    --card: #fffefc;
+    --card-foreground: #3a211d;
+    --popover: #fffefc;
+    --popover-foreground: #3a211d;
+    --primary: #d3222f;
     --primary-foreground: #ffffff;
-    --secondary: #f0eee6;
-    --secondary-foreground: #3d3d3a;
-    --muted: #eae8e0;
-    --muted-foreground: #706d64;
-    --accent: #e8e5db;
-    --accent-foreground: #3d3d3a;
-    --destructive: #c53a2c;
+    --secondary: #fff1e3;
+    --secondary-foreground: #3a211d;
+    --muted: #fdebdd;
+    --muted-foreground: #7f574c;
+    --accent: #fcdccf;
+    --accent-foreground: #3a211d;
+    /* A wine red, so deleting never looks like the theme's own red button. */
+    --destructive: #8a1a4f;
     --destructive-foreground: #ffffff;
-    --border: #dedbd2;
-    --input: #dedbd2;
-    --ring: #c96442;
-    --overlay: rgba(28, 24, 22, 0.42);
-    --success: #237a4b;
-    --success-foreground: #14532d;
-    --success-surface: #ecf8f0;
-    --warning: #a15c00;
+    --border: #f1d4c2;
+    --input: #f1d4c2;
+    --ring: #d3222f;
+    --overlay: rgba(64, 24, 20, 0.42);
+    --success: #0b7a5e;
+    --success-foreground: #0a5341;
+    --success-surface: #e4f6ec;
+    --warning: #a35a00;
     --warning-foreground: #713f12;
-    --warning-surface: #fff7df;
-    --info: #2563eb;
-    --info-foreground: #1e3a8a;
-    --info-surface: #eff6ff;
-    --surface-raised: #ffffff;
-    --shadow-raised: 0 16px 40px rgba(69, 49, 31, 0.12);
+    --warning-surface: #fff3d2;
+    --info: #1f66b5;
+    --info-foreground: #1c3f78;
+    --info-surface: #e8f2fc;
+    --surface-raised: #fffefc;
+    --shadow-raised: 0 16px 40px rgba(150, 52, 32, 0.14);
+    --ds-glow: #ffc46b;
+    --ds-hair: rgba(170, 66, 36, 0.16);
+    --ds-accent2: #11766f;
+    --ds-frame: linear-gradient(180deg, #ffeec9 0%, #ffe0cd 36%, #ffdbdb 68%, #efe2f5 100%);
+    --ds-frame-art: url("/themes/sunrise-river-side.svg");
+    --ds-scene: url("/themes/sunrise-river.svg");
   }
 
   /* Dark — warm near-black, same terracotta family as Cream. */
@@ -156,45 +168,53 @@
     --info-surface: #172641;
     --surface-raised: #2a2826;
     --shadow-raised: 0 16px 44px rgba(0, 0, 0, 0.32);
+    --ds-frame: var(--secondary);
+    --ds-frame-art: none;
+    --ds-scene: none;
   }
 
-  /* Default — pure-white neutral canvas (theme id "snow" kept for stored
-     preferences). No tint anywhere: flat #fff bg, plain grey surfaces and
-     borders. The only chroma is the blue primary on interactive accents,
-     in the spirit of Codex/ChatGPT chrome. */
+  /* Moonlit River — 张若虚《春江花月夜》. The frame is the river at night, the
+     page is what the moon lights: moon-white with a breath of blue, ink for
+     text, river blue for actions, blossom pink as the second colour. */
   .theme-snow {
     color-scheme: light;
-    --background: #ffffff;
-    --foreground: #0d0d0d;
-    --card: #ffffff;
-    --card-foreground: #0d0d0d;
-    --popover: #ffffff;
-    --popover-foreground: #0d0d0d;
-    --primary: #2563eb;
+    --background: #f4f8f9;
+    --foreground: #1b2f3e;
+    --card: #fdfefe;
+    --card-foreground: #1b2f3e;
+    --popover: #fdfefe;
+    --popover-foreground: #1b2f3e;
+    --primary: #23607a;
     --primary-foreground: #ffffff;
-    --secondary: #f7f7f7;
-    --secondary-foreground: #0d0d0d;
-    --muted: #f2f2f2;
-    --muted-foreground: #6e6e6e;
-    --accent: #ececec;
-    --accent-foreground: #0d0d0d;
-    --destructive: #d92d20;
+    --secondary: #e8f0f3;
+    --secondary-foreground: #1b2f3e;
+    --muted: #e1ebef;
+    --muted-foreground: #506776;
+    --accent: #d4e2e8;
+    --accent-foreground: #1b2f3e;
+    --destructive: #b3363f;
     --destructive-foreground: #ffffff;
-    --border: #e5e5e5;
-    --input: #e5e5e5;
-    --ring: #2563eb;
-    --overlay: rgba(0, 0, 0, 0.4);
-    --success: #16794b;
-    --success-foreground: #14532d;
-    --success-surface: #ecfdf3;
-    --warning: #a15c00;
-    --warning-foreground: #713f12;
-    --warning-surface: #fffaeb;
-    --info: #2563eb;
-    --info-foreground: #1e3a8a;
-    --info-surface: #eff6ff;
-    --surface-raised: #ffffff;
-    --shadow-raised: 0 16px 40px rgba(13, 13, 13, 0.12);
+    --border: #cbdbe2;
+    --input: #cbdbe2;
+    --ring: #2f7896;
+    --overlay: rgba(13, 32, 46, 0.46);
+    --success: #1f7a5c;
+    --success-foreground: #14513d;
+    --success-surface: #e2f3ec;
+    --warning: #93600f;
+    --warning-foreground: #684212;
+    --warning-surface: #fbf2d9;
+    --info: #2a62a3;
+    --info-foreground: #1d4272;
+    --info-surface: #e6eff9;
+    --surface-raised: #fdfefe;
+    --shadow-raised: 0 16px 40px rgba(20, 50, 70, 0.16);
+    --ds-glow: #a9cbdb;
+    --ds-hair: rgba(35, 84, 108, 0.16);
+    --ds-accent2: #b5587a;
+    --ds-frame: linear-gradient(180deg, #11253a 0%, #1a3a51 46%, #23495e 74%, #15323f 100%);
+    --ds-frame-art: url("/themes/moonlit-river-side.svg");
+    --ds-scene: url("/themes/moonlit-river.svg");
   }
 
   /* Glass — translucent purple panels on near-black. Slightly brighter
@@ -232,6 +252,12 @@
     --info-surface: rgba(59, 130, 246, 0.16);
     --surface-raised: rgba(35, 32, 51, 0.96);
     --shadow-raised: 0 18px 48px rgba(0, 0, 0, 0.42);
+    /* No glow or second colour here, but both need a value: without one this
+       theme would take Sunrise River's from :root. An unset hairline is worse,
+       card edges then fall back to the text colour, a hard white outline. */
+    --ds-glow: transparent;
+    --ds-hair: var(--border);
+    --ds-accent2: currentcolor;
   }
 
   .theme-glass body {

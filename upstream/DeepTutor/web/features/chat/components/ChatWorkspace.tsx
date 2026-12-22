@@ -2933,6 +2933,7 @@ export default function ChatWorkspace() {
               ) : null}
               <div
                 aria-hidden="true"
+                data-chat-horizon
                 className="shrink-0"
                 style={{
                   flexGrow: hasMessages ? 0 : 1.4,

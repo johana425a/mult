@@ -2166,8 +2166,8 @@ async def reset_settings():
 async def get_themes():
     return {
         "themes": [
-            {"id": "snow", "name": "Default"},
-            {"id": "light", "name": "Cream"},
+            {"id": "snow", "name": "Moonlit River"},
+            {"id": "light", "name": "Sunrise River"},
             {"id": "dark", "name": "Dark"},
             {"id": "glass", "name": "Glass"},
         ]

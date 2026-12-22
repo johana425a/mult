@@ -15,7 +15,9 @@
 const alpha = name => `color-mix(in srgb, var(${name}) calc(<alpha-value> * 100%), transparent)`
 
 module.exports = {
-  darkMode: 'class',
+  // `dark:` also applies on the night sidebar of the light Moonlit River theme
+  // (app/scenic-themes.css). `:where` keeps the specificity `.dark` alone had.
+  darkMode: ['variant', '&:is(.dark *, :where(.theme-snow [data-app-sidebar]) *)'],
   content: [
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
