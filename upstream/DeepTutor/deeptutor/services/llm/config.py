@@ -132,6 +132,7 @@ class LLMConfig:
     context_window_source: str | None = None
     max_output_tokens: int | None = None
     capabilities: dict[str, bool] | None = None
+    profile_name: str = ""
     max_tokens: int = 4096
     temperature: float = 0.7
     max_concurrency: int = 20
@@ -246,6 +247,7 @@ def _get_llm_config_from_resolver() -> LLMConfig:
         context_window_source=resolved.context_window_source,
         max_output_tokens=resolved.max_output_tokens,
         capabilities=resolved.capabilities,
+        profile_name=resolved.profile_name,
     )
 
 

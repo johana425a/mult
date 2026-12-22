@@ -39,7 +39,7 @@ export default function DesktopUninstallCard() {
   };
 
   return (
-    <section aria-labelledby="desktop-uninstall-title" className="mb-8 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
+    <section aria-labelledby="desktop-uninstall-title" className="mt-8 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-start gap-3">
           <PackageX aria-hidden="true" size={21} className="mt-0.5 shrink-0 text-[var(--muted-foreground)]" />

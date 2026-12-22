@@ -460,7 +460,8 @@ class HarnessBridge:
         return {'selection': 'native', 'managed': False, 'provider': model['provider'],
             'provider_label': model['provider_label'], 'model': model['model'], 'route': 'native',
             'available': True, 'resolved_model': model, 'text': {'verified': False},
-            'vision': {'verified': False, 'configured': model.get('capabilities', {}).get('vision') is True},
+            'vision': {'verified': model.get('capabilities', {}).get('vision_verified') is True,
+                       'configured': model.get('capabilities', {}).get('vision') is True},
             'targets': {'learning': 'selected', 'classroom': 'selected'},
             'narration': self._narration(settings),
             **{field: model[field] for field in ('context_window', 'max_output_tokens', 'context_window_source') if field in model}}

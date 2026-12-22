@@ -58,7 +58,6 @@ export default function SettingsOverview() {
           "Language preferences save automatically. Model and provider changes use the Apply button.",
         )}
       />
-      <DesktopUninstallCard />
       <SettingSection title={t("Language")}>
         <SettingRow
           title={t("Interface language")}
@@ -153,6 +152,8 @@ export default function SettingsOverview() {
           </Link>
         ))}
       </SettingSection>}
+      {/* Last: the only item here that takes something away. */}
+      <DesktopUninstallCard />
     </div>
   );
 }

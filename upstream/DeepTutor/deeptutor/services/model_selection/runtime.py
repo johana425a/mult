@@ -34,6 +34,7 @@ def llm_config_from_resolved(resolved: ResolvedLLMConfig) -> LLMConfig:
         context_window_source=resolved.context_window_source,
         max_output_tokens=resolved.max_output_tokens,
         capabilities=resolved.capabilities,
+        profile_name=resolved.profile_name,
     )
 
 
@@ -102,7 +103,7 @@ def reset_llm_selection(token: Token[LLMConfig | None] | None) -> None:
 def resolved_model_snapshot(config: LLMConfig, selection: Any = None) -> dict[str, Any]:
     """Public dispatch identity; never includes transport routes or credentials."""
     from deeptutor.services.llm.capabilities import supports_tools, supports_vision, supports_response_format
-    from deeptutor.services.provider_registry import find_by_name
+    from deeptutor.services.provider_registry import find_by_name, provider_display_name
 
     model = str(getattr(config, "display_model", None) or config.model or "")
     provider = str(config.provider_name or config.binding or "")
@@ -114,7 +115,9 @@ def resolved_model_snapshot(config: LLMConfig, selection: Any = None) -> dict[st
     declared = getattr(config, "capabilities", None) or {}
     value = {
         "provider": provider,
-        "provider_label": spec.label if spec else provider,
+        "provider_label": provider_display_name(
+            spec, provider, getattr(config, "profile_name", "") or ""
+        ),
         "model": model,
         "model_name": model,
         "selection_source": "override" if selection else "default",

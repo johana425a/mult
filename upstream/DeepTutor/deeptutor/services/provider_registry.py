@@ -922,6 +922,19 @@ def find_by_name(name: str | None) -> ProviderSpec | None:
     return None
 
 
+def provider_display_name(spec: ProviderSpec | None, provider: str, profile_name: str = "") -> str:
+    """How the learner reads this provider.
+
+    "Custom" is the kind of a connection, not whose it is, so an endpoint the
+    learner set up goes by the name they gave it in Settings.
+    """
+    if spec is None:
+        return profile_name.strip() or provider
+    if spec.name in {"custom", "custom_anthropic"} and profile_name.strip():
+        return profile_name.strip()
+    return spec.label
+
+
 def normalize_wire_api(value: Any) -> WireAPI:
     """Normalize untrusted catalog values to a supported wire protocol."""
     normalized = str(value or "auto").strip().lower()

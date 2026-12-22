@@ -55,6 +55,7 @@
   "Dashboard": "Dashboard",
   "Question Generator": "Question Generator",
   "Custom": "Custom",
+  "Custom (Anthropic API)": "Custom (Anthropic API)",
   "Generating": "Generating",
   "questions": "questions",
   "extended": "extended",
