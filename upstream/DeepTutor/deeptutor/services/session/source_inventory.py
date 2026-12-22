@@ -726,6 +726,11 @@ async def _load_lineage(
 # ----- Prior-image collection (#1438) -------------------------------------
 
 
+# Ids given to the pictures of an open reading page (``_turn_runtime_shared``
+# and ``reading.page_render``).
+_PAGE_PICTURE_IDS = ("rv-", "rp-")
+
+
 # Images are the one attachment kind with no cross-turn path: the manifest
 # deliberately excludes them (they reach a vision model as multimodal blocks
 # on the upload turn only), so from the second turn onward the model could not
@@ -773,9 +778,15 @@ async def collect_prior_image_attachments(
                 continue
             if not mime.startswith(_IMAGE_MIME_PREFIX):
                 continue
+            # A page picture belonged to the page that was open at the time. The
+            # page that is open now brings its own, so old ones would only fill
+            # the request with pages the learner has left.
+            if att.get("embedded") and str(att.get("id") or "").startswith(_PAGE_PICTURE_IDS):
+                continue
             seen_urls.add(url)
             collected.append(
                 {
+                    **({"embedded": True} if att.get("embedded") else {}),
                     "id": str(att.get("id", "") or ""),
                     "type": "image",
                     "url": url,

@@ -20,6 +20,7 @@ export interface SessionMessage {
     mime_type?: string;
     id?: string;
     extracted_text?: string;
+    embedded?: boolean;
     generated?: boolean;
     size_bytes?: number;
     origin?: "workspace";
@@ -32,6 +33,7 @@ export interface SessionMessage {
   }>;
   metadata?: Record<string, unknown> & {
     orphaned_failed_turn?: OrphanedFailedTurn;
+    unfinished_replacement?: UnfinishedReplacement;
   };
   trace?: MessageTraceMetadata;
   created_at: number;
@@ -40,9 +42,11 @@ export interface SessionMessage {
   parent_message_id?: number | null;
 }
 
-/** A persisted failed turn with a saved user row but no assistant reply. */
+/** A persisted failed or stopped turn with a saved user row but no assistant reply. */
 export interface OrphanedFailedTurn {
   turn_id: string;
+  /** "cancelled" when the learner stopped it; absent from older servers. */
+  status?: string;
   error: string;
   failure_code: string;
   /** Explicit learner-facing cause (newer servers); see lib/learner-failure.ts. */
@@ -51,11 +55,23 @@ export interface OrphanedFailedTurn {
   finished_at: number;
 }
 
+/** The last attempt to replace this answer, which ended without a new one. */
+export interface UnfinishedReplacement {
+  turn_id: string;
+  status: string;
+  error?: string;
+  failure_code?: string;
+  cause_code?: string;
+  retryable?: boolean;
+}
+
 export interface MessageTraceMetadata {
   turn_id?: string | null;
   total?: number;
   last_seq?: number;
   truncated?: boolean;
+  /** Tool calls in the whole turn. The preview of a long one holds fewer. */
+  tool_calls?: number;
   /** Wall-clock start of the whole turn, epoch seconds. Supplied because the
    *  preview keeps only tool and terminal events: the moment the turn began
    *  is never among them, so timing the preview alone starts the clock at the

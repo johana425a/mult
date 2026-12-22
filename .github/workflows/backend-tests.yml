@@ -2,7 +2,8 @@ name: backend-tests
 
 # Runs every Python test file of DeepSteam on GitHub's Windows runner, against the same
 # portable Python runtime the installer ships (staged into runtime/ of the checkout, which
-# is the installation layout). No artifacts are published and nothing is released.
+# is the installation layout), and the tests of the chat page on Linux.
+# No artifacts are published and nothing is released.
 on:
   push:
     branches: [main, 'claude/backend-tests*']
@@ -73,3 +74,32 @@ jobs:
           path: D:\ci\test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  web:
+    name: Chat page suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'  # the runtime of installer/vendor-runtime-manifest.json
+          cache: npm
+          cache-dependency-path: upstream/DeepTutor/web/package-lock.json
+      - name: Contracts between the page, the Host and the backend
+        run: >-
+          node --test tests/background-jobs-notice.test.mjs tests/chat-controls-source.test.mjs
+          tests/chat-user-journeys.test.mjs tests/classroom-retry.test.mjs tests/followup-task-polling.test.mjs
+          tests/learner-failure.test.mjs tests/source-ported-controls.test.mjs
+      - name: Web dependencies
+        working-directory: upstream/DeepTutor/web
+        run: npm ci --no-audit --no-fund
+      - name: Types
+        working-directory: upstream/DeepTutor/web
+        run: npx tsc --noEmit -p .
+      - name: Library tests
+        working-directory: upstream/DeepTutor/web
+        run: npm run test:node
+      - name: Component tests
+        working-directory: upstream/DeepTutor/web
+        run: npm run test:unit

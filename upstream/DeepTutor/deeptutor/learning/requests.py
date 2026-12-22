@@ -1,0 +1,273 @@
+"""What the learner is asking for, read from their own message.
+
+The mastery loop uses these to decide which card a turn may not end without.
+A word alone is not a request: "先出题，不要先讲解" names an explanation to
+refuse it, and an objective called "解释方差" is not asking for one. Each
+message is therefore read clause by clause, without quoted names, and a word
+that is negated in its clause does not count.
+"""
+
+from __future__ import annotations
+
+import re
+
+_QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|《[^》]*》|“[^”]*”|\"[^\"\n]*\"")
+_CLAUSE_RE = re.compile(
+    r"[，,。；;！!？?：:\n]|(?<=\w)\.(?=\s|$)|然后|接着|而不|\b(?:then|but|and then)\b",
+    re.IGNORECASE,
+)
+# "不要只讲解" asks for more than an explanation, so it does not refuse one.
+_NEGATION_RE = re.compile(
+    r"(?:不要|不用|不必|不需要|不想|不再|无需|无须|先不|先别|跳过|省略|少来"
+    r"|(?<![区特分类级个识辨性差])别(?![的人处]))(?!只|仅)"
+    r"|\b(?:don['’]?t|do\s+not|without|no\s+need|not|skip|instead\s+of|rather\s+than|no\s+more)\b"
+    r"(?!\s+(?:only|just))",
+    re.IGNORECASE,
+)
+
+_EXPLANATION_RE = re.compile(
+    r"(?:讲解|解释)(?!了)|讲讲|讲清|讲一|再讲|讲起|先讲|教我|教教我"
+    r"|\b(?:explain|teach\s+me|walk\s+me\s+through)\b",
+    re.IGNORECASE,
+)
+_QUESTION_RE = re.compile(
+    r"出题|考我|考考我|测我|测测我|考一[遍次下]|(?:下|换)一?[道个]?题|换一道"
+    r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做|练(?![了过完]))[^这那该错第]{0,12}?"
+    r"(?:选择题|判断题|测验|小测|[一两二三四五六七八九十几\d]\s*[道个]?题"
+    r"|[一两二三四五六七八九十几\d]\s*道(?![理德路]))"
+    r"|\bquiz\s+me\b|\btest\s+me\b"
+    r"|(?<!\bi )(?<!\bme )\b(?:ask|give|start\s+with|pose)\b.{0,24}?\b(?:questions?|quiz)\b"
+    r"|\banother\s+question\b",
+    re.IGNORECASE,
+)
+_ANOTHER_QUESTION_RE = re.compile(
+    r"换一?道|换一?个?(?=题|问题|\s*$)|另外?(?:出|来|一?[道个])|别的题|下一[道个]?题"
+    r"|再来(?:[一两二三四五六七八九十几\d]+\s*[个道次])?(?=\s*[吧呗]?\s*$)"
+    r"|\b(?:another|a\s+different|a\s+new|the\s+next)\s+(?:question|one)\b",
+    re.IGNORECASE,
+)
+_WRITTEN_QUESTION_RE = re.compile(r"问答题|简答题|论述题|解答题|\bessay\b", re.IGNORECASE)
+_PRACTICE_RE = re.compile(
+    r"变式|再练|同考点|\bmastery_practice\b"
+    r"|\b(?:practice|variant)\s+(?:question|problem|exercise)s?\b",
+    re.IGNORECASE,
+)
+_MICRO_DRILL_RE = re.compile(
+    r"只补|错点|微练习|\bmastery_micro_drill\b|\bmicro[\s-]?drills?\b", re.IGNORECASE
+)
+_NUMBER = (
+    r"\d{1,2}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一两二三四五六七八九几]"
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|few)\b"
+)
+_QUESTION_COUNT_RE = re.compile(
+    rf"(?<![第\d])({_NUMBER})\s*"
+    r"(?:道(?![理德路])|个(?=[吧呗]?(?:\W|$))|[道个]?\s*[^\s，,。；;]{0,4}题"
+    r"|more(?=\W*(?:please\W*)?$)|(?:more\s+)?(?:\w+\s+)?questions?\b)",
+    re.IGNORECASE,
+)
+_NUMERALS = (
+    {word: value for value, word in enumerate("一二三四五六七八九", start=1)}
+    | {word: value for value, word in enumerate("one two three four five six seven eight nine ten".split(), start=1)}
+    | {"两": 2, "几": 3, "few": 3}
+)
+_MOST_EXTRA_QUESTIONS = 10
+# Only means questions once nothing else is left to do.
+_MORE_PRACTICE_RE = re.compile(
+    r"(?:继续|接着|多)练(?!了)|来点题"
+    rf"|\bpracti[cs]e\s+(?:(?:a\s+)?(?:{_NUMBER})\s+)?more\b"
+    rf"|(?<!have )(?<!got )(?:{_NUMBER})\s+more(?=\s*(?:questions?)?\s*(?:please)?\s*$)",
+    re.IGNORECASE,
+)
+# One whole clause that only says "enough". "翻译停止" and "stop codon" are
+# answers, and losing one because it contains such a word would be worse than
+# asking a question too many.
+_STOP_RE = re.compile(
+    r"\s*(?:(?:(?:好|那|就|我们?|今天|现在|先|这次|已经|觉得|差不多|真的|请|有点|可以)\s*)*"
+    r"(?:够了|不(?:想|要|用)再?(?:继续)?(?:练|做|学|写|答|解释|说|出)(?:习|题)?|不再?(?:练|做|学|写|答)(?:习|题)?了"
+    r"|停(?:一?下|止(?:练习|复习|出题))?|(?:练|学|做)?到(?:这里|这儿|此)(?:为止)?|(?:先|就)这样"
+    r"|结束(?=吧|了|练习|复习|学习)(?:练习|复习|学习)?|休息(?:一?下|一?会儿?)?|[累困]了"
+    r"|(?:下次|明天|改天|回头|晚点|待会儿?)(?:再|继续)(?:来|说|学|练|做|继续)?)"
+    r"(?:吧|了|啦|呀|哈|\s)*)+"
+    r"|\s*(?:(?:ok(?:ay)?|please|now|i|we|so|let['’]?s|want\s+to|need\s+to|think)\s+)*"
+    r"(?:stop(?:\s+(?:here|now|practi[cs]ing|asking|studying))*|no\s+more(?:\s+(?:questions?|practice))?"
+    r"|(?:(?:that['’]?s|it['’]?s|i['’]?ve\s+had|have\s+had)\s+)?enough(?:\s+(?:questions?|practice))?"
+    r"|that['’]?s\s+(?:all|it)|take\s+a\s+(?:break|rest)|done\s+for|(?:i['’]?m|i\s+am|we['’]?re)\s+(?:done|tired|finished))"
+    r"(?:\s+(?:for|today|now|please|already|thanks|thank\s+you))*\s*",
+    re.IGNORECASE,
+)
+_CLOSING_RE = re.compile(
+    r"\s*(?:谢谢(?:你|您|老师)?|辛苦了|再见|拜拜|(?:明天|下次|回头)见|thanks|thank\s+you|bye|good\s*night)\s*",
+    re.IGNORECASE,
+)
+_DRILL_ANSWER_RE = re.compile(r"\bmastery_micro_drill_result\b", re.IGNORECASE)
+# "开始" by itself only counts when it is the whole clause: "开始调整第二章" is
+# still about the outline.
+_START_STUDYING_RE = re.compile(
+    r"开始(?:学(?!习?目标|习?路线|习?计划)|上课|讲课|第一|练习|答题|下一个?(?:模块|章|节|课|单元))|(?:进入|切换到|去|直接)学习"
+    r"|^\s*(?:好的?|行|可以|那么|那|现在|我们|咱们|就)*\s*开始(?:吧|了|啦)?\s*$"
+    r"|\b(?:start|begin)\s+(?:learning|studying|the\s+(?:lessons?|course|first))\b"
+    r"|\blet['’]?s\s+(?:start|begin|study|learn)\b(?!\s+(?:by|with)\s+(?:chang|edit|add|remov))",
+    re.IGNORECASE,
+)
+_NEXT_MODULE_RE = re.compile(
+    r"下一个?(?:模块|章|节|课|单元)|\bnext\s+(?:module|chapter|lesson|unit)\b", re.IGNORECASE
+)
+_WHEN_OR_WHY_RE = re.compile(r"什么时候|何时|为什么|为何|\b(?:when|why|how)\b", re.IGNORECASE)
+_GO_ON_RE = re.compile(
+    r"继续|下一|往下|接着学|开始|出发|学新"
+    r"|\b(?:continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|proceed)\b",
+    re.IGNORECASE,
+)
+# The whole message says "fine" or "go on" and nothing else, which is also what
+# the buttons on the cards send. "下一步反应是什么" is a question about the
+# lesson, and its answer must not be traded for the next card.
+_JUST_GO_ON_RE = re.compile(
+    # No two ways to read the same words: this repeats, and an ambiguity doubles
+    # the work with every repetition ("懂了懂了懂了…").
+    r"(?:好的?|行|可以|嗯|是的?|对|那么|那|我们|咱们|我|请|现在|就|都|已经|基本|大概|完全|全部"
+    r"|这个|这里|这题|错点|(?:看|听|搞|弄|读|练)?(?:懂|明白|会|知道|清楚|理解|完)"
+    r"|继续|接着|往下|下一(?:步|个|节|章|课)?|开始|出发|学习?|讲课?|上课|下去|走|知识点|目标|模块|单元|内容"
+    r"|跳到|进入|直接|去|到"
+    r"|吧|了|啦|呀"
+    r"|\b(?:ok(?:ay)?|yes|sure|please|fine|let['’]?s|i|we|can|now|it|this|all|have"
+    r"|see|understand|understood|get|got|know|clear|done|makes\s+sense"
+    r"|continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|begin|proceed|step|one|topic"
+    r"|skip|go|to|the|module|chapter|lesson|unit)\b"
+    r"|[\s,，。.!！~～])+",
+    re.IGNORECASE,
+)
+
+
+def _asks(
+    message: str | None, wanted: re.Pattern[str], *, unless: re.Pattern[str] | None = None
+) -> bool:
+    text = _QUOTED_RE.sub(" ", str(message or ""))
+    for clause in _CLAUSE_RE.split(text):
+        if unless is not None and unless.search(clause):
+            continue
+        for match in wanted.finditer(clause):
+            if not _NEGATION_RE.search(clause[: match.start()]):
+                return True
+    return False
+
+
+def asks_for_explanation(message: str | None) -> bool:
+    """Whether the learner asks to be taught before they are tested."""
+    return _asks(message, _EXPLANATION_RE)
+
+
+def asks_for_question(message: str | None) -> bool:
+    """Whether the learner asks for a question they answer on a card."""
+    return _asks(message, _QUESTION_RE, unless=_WRITTEN_QUESTION_RE)
+
+
+def asks_for_another_question(message: str | None) -> bool:
+    """Whether the learner wants a different question than the one on their card."""
+    return _asks(message, _ANOTHER_QUESTION_RE)
+
+
+def asks_to_start_studying(message: str | None) -> bool:
+    """Whether the learner says the outline is done and the lessons may begin."""
+    return _asks(message, _START_STUDYING_RE, unless=_WHEN_OR_WHY_RE)
+
+
+def asks_for_the_next_module(message: str | None) -> bool:
+    """Whether the learner names the next module as where they want to go."""
+    return _asks(message, _NEXT_MODULE_RE, unless=_WHEN_OR_WHY_RE)
+
+
+def asks_for_practice(message: str | None) -> bool:
+    """Whether the learner asks for an ungraded variant of the last question."""
+    return not answers_micro_drill(message) and _asks(message, _PRACTICE_RE)
+
+
+def asks_for_more_questions(message: str | None) -> int:
+    """How many questions the learner asks for on top of what is due, 0 for none."""
+    if not (
+        asks_for_question(message)
+        or asks_for_another_question(message)
+        or asks_for_practice(message)
+        or _asks(message, _MORE_PRACTICE_RE)
+    ):
+        return 0
+    count = _QUESTION_COUNT_RE.search(_QUOTED_RE.sub(" ", str(message or "")))
+    if count is None:
+        return 1
+    said = count.group(1).lower()
+    if "十" in said:
+        return _MOST_EXTRA_QUESTIONS
+    return min(max(_NUMERALS.get(said) or int(said), 1), _MOST_EXTRA_QUESTIONS)
+
+
+def _clauses(message: str | None) -> list[str]:
+    text = _QUOTED_RE.sub(" ", str(message or ""))
+    return [clause for clause in _CLAUSE_RE.split(text) if re.search(r"\w", clause)]
+
+
+def asks_to_stop(message: str | None) -> bool:
+    """Whether the learner has had enough, for instance of the extra questions."""
+    return any(_STOP_RE.fullmatch(clause) for clause in _clauses(message))
+
+
+def just_leaves(message: str | None) -> bool:
+    """Whether the message only says "enough" or "the next module".
+
+    Then it answers nothing, whatever card is open. "选 A，够了" does.
+    """
+    clauses = _clauses(message)
+    stops = [bool(_STOP_RE.fullmatch(clause)) for clause in clauses]
+    leaves = any(stops) or asks_for_the_next_module(message)
+    return leaves and all(
+        stop or _JUST_GO_ON_RE.fullmatch(clause) or _CLOSING_RE.fullmatch(clause)
+        for stop, clause in zip(stops, clauses, strict=True)
+    )
+
+
+def just_stops(message: str | None) -> bool:
+    """Whether the message only says that this is enough for now."""
+    return just_leaves(message) and not asks_for_the_next_module(message)
+
+
+def asks_for_micro_drill(message: str | None) -> bool:
+    """Whether the learner asks for the next drill on what they got wrong."""
+    if answers_micro_drill(message) or just_goes_on(message):
+        return False
+    return _asks(message, _MICRO_DRILL_RE)
+
+
+def answers_micro_drill(message: str | None) -> bool:
+    """Whether the message carries the pick made on a micro-drill card."""
+    return bool(_DRILL_ANSWER_RE.search(str(message or "")))
+
+
+def asks_to_go_on(message: str | None) -> bool:
+    """Whether the learner wants the next step, whatever it is.
+
+    A finished module has no more questions, so asking for one is asking to go
+    on. Asking for an explanation is not: it may be about what they just did.
+    """
+    return asks_for_question(message) or _asks(message, _GO_ON_RE)
+
+
+def just_goes_on(message: str | None) -> bool:
+    """Whether the message says nothing but "fine", "I get it" or "go on"."""
+    text = str(message or "")
+    return bool(re.search(r"\w", text) and _JUST_GO_ON_RE.fullmatch(text))
+
+
+__all__ = [
+    "answers_micro_drill",
+    "asks_for_another_question",
+    "asks_for_explanation",
+    "asks_for_micro_drill",
+    "asks_for_more_questions",
+    "asks_for_practice",
+    "asks_for_question",
+    "asks_for_the_next_module",
+    "asks_to_go_on",
+    "asks_to_start_studying",
+    "asks_to_stop",
+    "just_goes_on",
+    "just_leaves",
+    "just_stops",
+]

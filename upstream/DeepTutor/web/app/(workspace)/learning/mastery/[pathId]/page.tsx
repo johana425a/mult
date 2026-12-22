@@ -26,6 +26,7 @@ import {
 
 import {
   MASTERY_OPENING_SCOPE,
+  masteryNextStepScope,
   masteryOpeningMessage,
   masterySessionRoute,
 } from "@/lib/mastery-mode";
@@ -473,6 +474,14 @@ export default function MasteryTopicPage() {
                     topic.next.knowledge_point_name,
                   );
                   return;
+                }
+                if (topic.next.action === "chapter_test" && nextCta) {
+                  setPendingPrompt(
+                    zh ? nextCta.zh : nextCta.en,
+                    continuationSessionId
+                      ? masteryNextStepScope(continuationSessionId)
+                      : MASTERY_OPENING_SCOPE,
+                  );
                 }
                 router.push(
                   continuationSessionId

@@ -17,6 +17,7 @@ const { createEmbeddedMediaBridge } = require('./embedded-media.cjs');
 const { createUiToken, publishUiToken } = require('./ui-token.cjs');
 const startupCopy = require('./startup-copy.cjs');
 const { readReport, supportText } = require('./startup-report.cjs');
+const { createServiceWatch, probe: probeService } = require('./service-watch.cjs');
 const { createPreferences, modelUsable, chooseStartRoute, safeRoute, sameDay } = require('./desktop-preferences.cjs');
 const previousInstall = require('./previous-install.cjs');
 
@@ -169,6 +170,12 @@ function recordStartupProgress(phase) {
   try { fs.appendFileSync(path.join(projectLogs, 'desktop', 'startup-events.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8'); } catch {}
 }
 
+function recordServiceEvent(event, services, error = null) {
+  // Fixed event names and service names only, like the two records above.
+  const entry = { timestamp: new Date().toISOString(), phase: event, port: null, services, code: error ? failureCode(error) : 'OK' };
+  try { fs.appendFileSync(path.join(projectLogs, 'desktop', 'startup-events.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8'); } catch {}
+}
+
 function updateStartupStage(stage) {
   if (!['starting', 'opening', 'error-services', 'error-page', 'error-cleanup'].includes(stage)) return;
   startupStage = stage;
@@ -272,6 +279,15 @@ function runLifecycle(action) {
     });
   });
 }
+
+// Only runs while an application page is open. The startup screen has its own
+// retry, so two lifecycle actions never run beside each other.
+const serviceWatch = createServiceWatch({
+  ports: STARTUP_SERVICE_PORTS,
+  check: (port) => probeService(tcp, port),
+  restart: () => runLifecycle('ensure-owned'),
+  report: recordServiceEvent,
+});
 
 function isFrontendPage(value) {
   return applicationOrigin(value) === 'deepsteam://app';
@@ -520,7 +536,7 @@ function rememberRoute(url) {
 function startStartup() {
   if (closing || !window || window.isDestroyed()) return Promise.resolve(false);
   if (startupAttempt) return startupAttempt;
-  startupAttempt = Promise.resolve().then(async () => {
+  startupAttempt = serviceWatch.stop().then(async () => {
     if (bootProblem) return showStartupFailure('error-boot', 'boot', { code: bootProblem.reason.toUpperCase() });
     if (!servicesStarted || startupStage.startsWith('error-')) {
       const rechecking = servicesStarted;
@@ -547,7 +563,9 @@ function startStartup() {
     try {
       const homepage = chooseHomepage();
       await migrateApplicationStorage(); await playStartupExit(); await loadHomepage(await homepage);
-      recordStartupProgress('page_loaded'); return true;
+      recordStartupProgress('page_loaded');
+      if (!closing) serviceWatch.start();
+      return true;
     }
     catch (error) {
       if (closing || error?.code === 'CANCELLED') return false;
@@ -1026,7 +1044,7 @@ else {
     tray?.destroy();
     tray = null;
     // Wait for any in-progress start to record its ownership before cleanup.
-    const wait = startupAttempt || Promise.resolve();
+    const wait = Promise.allSettled([startupAttempt, serviceWatch.stop()]);
     void wait.catch(() => {}).then(() => (bootProblem ? null : runLifecycle('stop-owned'))).catch(() => {}).finally(() => {
       stopped = true;
       tray?.destroy();

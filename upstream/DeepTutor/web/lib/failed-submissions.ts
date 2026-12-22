@@ -17,6 +17,8 @@ export interface FailedSubmissionRecord {
   priorMatchingUserIds?: string[];
   /** The text survived, but its request context could not be stored. */
   retryRequiresReview?: boolean;
+  /** Why the server refused it, so a restored message still says so. */
+  refusalCode?: string;
 }
 
 const LEGACY_KEY = "deeptutor.failedSubmissions";
@@ -302,6 +304,17 @@ export function storeFailedSubmission(
     priorMatchingUserIds: submission.priorMatchingUserIds ?? [],
   };
   return persistRecord(sessionId, record) ? submissionId : null;
+}
+
+/** Remember why the server refused a message that is still stored here. */
+export function noteFailedSubmissionRefusal(
+  sessionId: string,
+  submissionId: string,
+  refusalCode: string,
+): void {
+  const record = readFailedSubmissions(sessionId)
+    .find((item) => item.submissionId === submissionId);
+  if (record) persistRecord(sessionId, { ...record, refusalCode });
 }
 
 /** Read the union of shared local, this tab's fallback, and old formats. */

@@ -84,12 +84,17 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
 const originalConsoleError = console.error;
 const actWarning =
   /(?:not wrapped in act|testing environment is not configured to support act)/i;
+/** Two siblings with one key leave stale copies of a component on the page. */
+const sharedKeyWarning = /two children with the same key/i;
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     const message = args.map(String).join(" ");
     if (actWarning.test(message)) {
       throw new Error(`Unexpected React act warning: ${message}`);
+    }
+    if (sharedKeyWarning.test(message)) {
+      throw new Error(`Siblings share a React key: ${message}`);
     }
     originalConsoleError(...args);
   });

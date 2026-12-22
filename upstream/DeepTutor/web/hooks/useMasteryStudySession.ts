@@ -27,6 +27,9 @@ import { courseSessionConfiguration } from "@/lib/course-session-scope";
 import type { MasteryMode } from "@/lib/mastery-mode";
 import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
 
+/** How long to wait before reading the map again after a failed read. */
+const TOPIC_RETRY_DELAYS_MS = [600, 2000, 6000];
+
 /**
  * Resolves which topic and which chat session a study route is showing.
  *
@@ -84,17 +87,30 @@ export function useMasteryStudySession(
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the route-owned request state before fetching.
     setTopicError(null);
     const topicMode = controlMode;
-    void fetchMasteryTopic(pathId, { cache: "no-store" }, topicMode)
-      .then((result) => {
-        if (active) setTopic(result);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        // Never show the transport's text (HTTP details, English logs).
-        setTopicError(t("The learning map could not be loaded"));
-      });
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = (attempt: number) => {
+      void fetchMasteryTopic(pathId, { cache: "no-store" }, topicMode)
+        .then((result) => {
+          if (!active) return;
+          setTopic(result);
+          setTopicError(null);
+        })
+        .catch(() => {
+          if (!active) return;
+          // Never show the transport's text (HTTP details, English logs).
+          setTopicError(t("The learning map could not be loaded"));
+          // An open course keeps the map it has, and nothing else asks for
+          // this revision again: one failed read would leave the learner in
+          // front of a chapter that is already over.
+          const delay = TOPIC_RETRY_DELAYS_MS[attempt];
+          if (delay === undefined) return;
+          retry = setTimeout(() => load(attempt + 1), delay);
+        });
+    };
+    load(0);
     return () => {
       active = false;
+      clearTimeout(retry);
     };
   }, [activity.revision, controlMode, pathId, t]);
 

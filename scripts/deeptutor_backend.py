@@ -102,5 +102,11 @@ async def record_student_answer(payload: AnswerRecord, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
+    from deeptutor.services.config.runtime_settings import HTTP_KEEP_ALIVE_TIMEOUT, get_ws_max_size
+    # As in DeepTutor's own launchers. With uvicorn's defaults a message over
+    # 16 MB (an attachment of about 12 MB, below the 20 MB the composer allows)
+    # cut the connection, and the server closed idle connections at the moment
+    # the interface reused them, which failed single requests at random.
     uvicorn.run(app, host="127.0.0.1", port=8011, access_log=False, proxy_headers=False,
-                loop="integration.server_event_loop:server_loop_factory")
+                loop="integration.server_event_loop:server_loop_factory",
+                ws_max_size=get_ws_max_size(), timeout_keep_alive=HTTP_KEEP_ALIVE_TIMEOUT)

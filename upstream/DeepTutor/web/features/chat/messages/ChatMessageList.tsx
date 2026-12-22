@@ -72,6 +72,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
+import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { turnAnchorKey } from "@/lib/chat-outline";
 import { readingPassageHref } from "@/lib/reading-citations";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -86,6 +87,7 @@ import {
 } from "@/components/chat/home/AskUserOptions";
 import { MasteryQuestionCard } from "@/components/chat/home/MasteryQuestionCard";
 import { MasteryExplainCard } from "@/components/chat/home/MasteryExplainCard";
+import { lastMessageWithLearningCard } from "@/lib/mastery-explain";
 import {
   collectMasteryGrades,
   collectMasterySkips,
@@ -117,14 +119,16 @@ import {
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import {
   hasStoredTrace,
+  omittedToolCalls,
   type MessageTraceMetadata,
 } from "@/features/chat/trace/memory";
-import type { OrphanedFailedTurn } from "@/lib/session-api";
+import type { OrphanedFailedTurn, UnfinishedReplacement } from "@/lib/session-api";
 import {
   classifyTurnFailure,
   continueCommand,
   failureInputFromEvent,
   learnerFailureCopy,
+  learnerKeptAnswerText,
   learnerStoppedText,
   submissionFailureKind,
   type LearnerFailureKind,
@@ -175,6 +179,7 @@ interface ChatMessageItem {
   /** Why the submission did not become a turn (learner-failure code). */
   failedSubmissionCode?: string;
   orphanedFailedTurn?: OrphanedFailedTurn;
+  unfinishedReplacement?: UnfinishedReplacement;
 }
 
 interface NotebookReferenceGroup {
@@ -673,6 +678,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   openMasteryQuestion,
   hostsOpenQuestion = false,
   hasLaterAnswer = false,
+  hasLaterCard = false,
   researchRequestSnapshot,
   onTraceToggle,
   masteryGrades,
@@ -701,7 +707,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   researchRequestSnapshot?: MessageRequestSnapshot | null;
   /** Notified when a persisted trace is opened or collapsed. Takes the id so
    *  the list can hand one callback to every row — see ``handleTraceToggle``. */
-  onTraceToggle?: (messageId: number, open: boolean) => void;
+  onTraceToggle?: (messageId: number, open: boolean) => void | Promise<void>;
   onConfirmOutline?: (
     outline: Array<{ title: string; overview: string }>,
     topic: string,
@@ -751,6 +757,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   hostsOpenQuestion?: boolean;
   /** A later answer follows this message. */
   hasLaterAnswer?: boolean;
+  /** The course posed its next card further down. */
+  hasLaterCard?: boolean;
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
@@ -1105,13 +1113,14 @@ export const AssistantMessage = memo(function AssistantMessage({
       processSettled,
     ],
   );
+  const unlistedToolCalls = omittedToolCalls(msg);
   const headerProcessSummary = useMemo(() => {
     if (!headerProcess) return undefined;
-    const toolCalls = countProcessToolCalls(headerProcess.segments);
+    const toolCalls = countProcessToolCalls(headerProcess.segments) + unlistedToolCalls;
     return toolCalls > 0
       ? t("{{count}} tool calls", { count: toolCalls })
       : undefined;
-  }, [headerProcess, t]);
+  }, [headerProcess, unlistedToolCalls, t]);
 
   const researchInProgress =
     outlineStatus === "researching" ||
@@ -1255,6 +1264,7 @@ export const AssistantMessage = memo(function AssistantMessage({
               <div key={block.key}>
                 <MasteryExplainCard
                   prompt={block.segment.data.prompt}
+                  teachingText={block.segment.data.teachingText}
                   focus={block.segment.data.focus}
                   sourceFooter={block.segment.data.sourceFooter}
                   readOnly={block.segment.data.kind === "reteach"}
@@ -1265,6 +1275,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                   pointId={block.segment.data.pointId}
                   options={block.segment.data.options}
                   submitted={submittedExplains.has(block.key)}
+                  replaced={hasLaterCard}
                   onSubmit={(text) =>
                     submitExplain(
                       block.key,
@@ -2121,6 +2132,67 @@ function TurnFailureLine({
   );
 }
 
+/** Another mode replays its turn with Resend, which keeps the mode's own request. */
+function isChatQuestion(question: { capability?: string }): boolean {
+  return !question.capability || question.capability === "chat";
+}
+
+/** Says that the learner stopped this turn. One that wrote nothing offers to ask again. */
+function StoppedLine({ language, onRegenerate }: { language?: string; onRegenerate?: () => void }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
+      <Square className="h-3.5 w-3.5" aria-hidden="true" />
+      <span>{learnerStoppedText(i18n?.language || language)}</span>
+      {onRegenerate ? (
+        <button
+          type="button"
+          onClick={onRegenerate}
+          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[var(--primary)]/10"
+        >
+          {t("Regenerate")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Says, under an answer, that regenerating it did not bring a new one. */
+function KeptAnswerLine({
+  attempt,
+  language,
+  hasUnfinishedVersion,
+}: {
+  attempt: UnfinishedReplacement;
+  language?: string;
+  hasUnfinishedVersion: boolean;
+}) {
+  const { i18n } = useTranslation();
+  const { kind } = classifyTurnFailure({
+    cause: attempt.cause_code,
+    code: attempt.failure_code,
+    content: attempt.error,
+    retryable: attempt.retryable,
+  });
+  return (
+    <div
+      role="status"
+      data-kept-answer={attempt.status}
+      className="mt-3 flex w-full max-w-[min(560px,92%)] items-center gap-2 text-[12px] leading-[1.5] text-[var(--muted-foreground)]"
+    >
+      <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        {learnerKeptAnswerText({
+          kind,
+          language: i18n?.language || language,
+          stopped: attempt.status === "cancelled",
+          hasUnfinishedVersion,
+        })}
+      </span>
+    </div>
+  );
+}
+
 export const ChatMessageList = memo(function ChatMessageList({
   messages,
   isStreaming,
@@ -2271,13 +2343,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   // outright: every message in the conversation re-rendered on every streamed
   // delta of the turn at the bottom.
   const handleTraceToggle = useCallback(
-    (messageId: number, open: boolean) => {
-      if (open) {
-        void onLoadMessageTrace?.(messageId);
-      } else {
-        onReleaseMessageTrace?.(messageId);
-      }
-    },
+    (messageId: number, open: boolean) =>
+      open ? onLoadMessageTrace?.(messageId) : onReleaseMessageTrace?.(messageId),
     [onLoadMessageTrace, onReleaseMessageTrace],
   );
 
@@ -2330,6 +2397,10 @@ export const ChatMessageList = memo(function ChatMessageList({
         ? lastMessagePosing(visibleMessages, openMasteryQuestion.questionId)
         : -1,
     [openMasteryQuestion, visibleMessages],
+  );
+  const lastCardIndex = useMemo(
+    () => lastMessageWithLearningCard(visibleMessages),
+    [visibleMessages],
   );
 
   const outlineStatusByIndex = useMemo(() => {
@@ -2466,7 +2537,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
-                editDisabled={isStreaming}
+                editDisabled={isStreaming || isWaitingForAnswer(messageRows.at(-1)?.msg.events)}
                 siblingInfo={sib}
                 onSwitchBranch={onSwitchBranch}
                 availableKbNames={availableKbNames}
@@ -2491,7 +2562,14 @@ export const ChatMessageList = memo(function ChatMessageList({
                   }
                 />
               ) : null}
-              {orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
+              {orphanedFailure?.status === "cancelled" ? (
+                <StoppedLine
+                  language={language}
+                  onRegenerate={!isStreaming && isChatQuestion(msg) && rowIndex === messageRows.length - 1
+                    ? () => onRegenerateMessage()
+                    : undefined}
+                />
+              ) : orphanedFailure && !(retryingSilently && rowIndex === messageRows.length - 1) ? (
                 <TurnFailureLine
                   kind={classifyTurnFailure({
                     cause: orphanedFailure.cause_code,
@@ -2516,7 +2594,8 @@ export const ChatMessageList = memo(function ChatMessageList({
 
         const isActiveAssistant =
           isStreaming && i === lastRenderedAssistantIndex;
-        const msgDone = !isActiveAssistant;
+        // A reload shows a turn that is parked on a question without a stream.
+        const msgDone = !isActiveAssistant && !isWaitingForAnswer(msg.events);
         const showActions = msgDone && hasVisibleMarkdownContent(msg.content);
         const events = msg.events ?? [];
         const terminalError = [...events].reverse().find(
@@ -2537,11 +2616,11 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showRegenerate =
           !isStreaming &&
           isLastAssistant &&
-          Boolean(pairedUserMessage) &&
-          (!pairedUserMessage?.capability ||
-            pairedUserMessage?.capability === "chat") &&
+          Boolean(pairedUserMessage && isChatQuestion(pairedUserMessage)) &&
           (showActions || terminalErrorRetryable);
+        // One way to ask again is enough: both buttons look the same.
         const showResend =
+          !showRegenerate &&
           !isStreaming &&
           isLastAssistant &&
           canResendLastTurn &&
@@ -2555,6 +2634,10 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showDelete = deletableTurnUserId != null;
 
         const costSummary = msgDone ? messageUsage(msg.events) : null;
+        // An answer has other versions when regenerating it did not finish.
+        const versions = msgDone && msg.id !== undefined
+          ? siblingsByMessageId.get(msg.id)
+          : undefined;
 
         return (
           <div
@@ -2582,6 +2665,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 openMasteryQuestion={openMasteryQuestion}
                 hostsOpenQuestion={i === openQuestionIndex}
                 hasLaterAnswer={i < lastRenderedAssistantIndex}
+                hasLaterCard={i < lastCardIndex}
                 researchRequestSnapshot={
                   pairedUserMessage?.requestSnapshot ?? null
                 }
@@ -2601,10 +2685,14 @@ export const ChatMessageList = memo(function ChatMessageList({
               // card with an inline retry instead of leaving a bare trace.
               if (isActiveAssistant) return null;
               if (stopped) return (
-                <div role="status" className="mt-3 flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{learnerStoppedText(i18n?.language || language)}</span>
-                </div>
+                <StoppedLine
+                  language={language}
+                  // Without text there is no action row under the reply to offer it.
+                  onRegenerate={!showActions && !isStreaming && isLastAssistant &&
+                    pairedUserMessage && isChatQuestion(pairedUserMessage)
+                    ? () => onRegenerateMessage()
+                    : undefined}
+                />
               );
               if (!terminalError && !emptyResponse) return null;
               if (retryingSilently && isLastAssistant) return null;
@@ -2634,11 +2722,28 @@ export const ChatMessageList = memo(function ChatMessageList({
                 />
               );
             })()}
-            <div className="mt-2"><ResolvedModelBadge value={messageResolvedModel(msg)} /></div>
-            {(showActions || costSummary || showDelete) && (
+            {msg.unfinishedReplacement && !isStreaming && !terminalError &&
+              rowIndex === messageRows.length - 1 ? (
+              <KeptAnswerLine
+                attempt={msg.unfinishedReplacement}
+                language={language}
+                hasUnfinishedVersion={Boolean(versions)}
+              />
+            ) : null}
+            <div className="mt-2">
+              {/* A turn that wrote nothing may have ended before any model was asked. */}
+              <ResolvedModelBadge value={messageResolvedModel(msg)} showUnknown={hasVisibleMarkdownContent(msg.content)} />
+            </div>
+            {(showActions || costSummary || showDelete || versions) && (
               <div className="mt-3 flex items-center">
-                {(showActions || showDelete) && (
+                {(showActions || showDelete || versions) && (
                   <div className="flex items-center gap-1">
+                    {versions && (
+                      <BranchNavigator
+                        info={versions}
+                        onSwitch={(childId) => onSwitchBranch?.(versions.parentId, childId)}
+                      />
+                    )}
                     {showActions && (
                       <CopyActionButton
                         content={msg.content}

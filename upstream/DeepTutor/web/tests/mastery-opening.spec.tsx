@@ -9,7 +9,7 @@ import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
 import { useMasteryOpening } from "@/hooks/useMasteryOpening";
 import { isMasteryDraftSendReady } from "@/lib/mastery-study-route";
 import { setPendingPrompt } from "@/lib/pending-prompt";
-import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
+import { MASTERY_OPENING_SCOPE, masteryNextStepScope } from "@/lib/mastery-mode";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");
@@ -136,6 +136,7 @@ function Harness({
       </span>
       <span data-testid="error">{session.sessionError}</span>
       <span data-testid="server-id">{state.sessionId ?? "none"}</span>
+      <span data-testid="mastered">{session.topic?.map.counts.mastered}</span>
     </>
   );
 }
@@ -289,6 +290,29 @@ describe("mastery opening binding", () => {
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
   });
 
+  it("reads the learning map again when one read of it fails", async () => {
+    mocks.topic.mockResolvedValue(topic("topic_created"));
+    const rendered = render(view("topic_created"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mastered")).toHaveTextContent("0"),
+    );
+
+    const moved = topic("topic_created");
+    moved.map.counts.mastered = 1;
+    mocks.topic.mockReset();
+    mocks.topic
+      .mockRejectedValueOnce(new Error("HTTP 500"))
+      .mockResolvedValue(moved);
+    // The chapter moved on, and this is the only announcement of it.
+    mocks.revision++;
+    rendered.rerender(view("topic_created"));
+
+    await waitFor(
+      () => expect(screen.getByTestId("mastered")).toHaveTextContent("1"),
+      { timeout: 3000 },
+    );
+  });
+
   it("discards an in-flight session snapshot after switching paths", async () => {
     const pending = deferred<Record<string, unknown>>();
     mocks.topic.mockImplementation((id: string) =>
@@ -325,6 +349,35 @@ describe("mastery opening binding", () => {
     expect(starts()).toHaveLength(1);
     expect(screen.getByTestId("error")).toBeEmptyDOMElement();
   });
+});
+
+it("says the step the learner started in the conversation it was started for", () => {
+  const submit = vi.fn(() => true);
+  function Conversation({ id, loading = false }: { id: string; loading?: boolean }) {
+    useMasteryOpening({
+      pathId: "topic",
+      topicReady: true,
+      hasMessages: true,
+      sessionLoading: loading,
+      sessionError: null,
+      sessionMode: "study",
+      isStreaming: false,
+      submit,
+      sessionKey: id,
+    });
+    return null;
+  }
+  setPendingPrompt("Start the chapter test", masteryNextStepScope("lesson"));
+  const other = render(<Conversation id="other" />);
+  expect(submit).not.toHaveBeenCalled();
+  other.unmount();
+
+  const lesson = render(<StrictMode><Conversation id="lesson" loading /></StrictMode>);
+  expect(submit).not.toHaveBeenCalled();
+  lesson.rerender(<StrictMode><Conversation id="lesson" /></StrictMode>);
+  lesson.rerender(<StrictMode><Conversation id="lesson" /></StrictMode>);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledWith("Start the chapter test");
 });
 
 it("only admits the exact committed draft and configuration", () => {

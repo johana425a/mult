@@ -75,6 +75,17 @@ class LongConversation(unittest.TestCase):
         self.assertEqual(lr.unmet(UnifiedContext(session_id='s', user_message='什么是 Vmax？', metadata={
             lr.MESSAGES_KEY: result.learner_messages}), '| a | b |\n|---|---|\n| 1 | 2 |'), ['从现在开始不要用表格。'])
 
+    def test_the_builder_says_how_far_the_summary_reaches(self):
+        """The Host needs it to know when a session has received everything (passGap)."""
+        asyncio.run(self.fill())
+        with patch.object(ContextBuilder, '_summarize', side_effect=RuntimeError('offline')):
+            self.assertEqual(self.build().summary_covers, 0, 'dropped rows are not summarised rows')
+        for _ in range(2):
+            result = self.build()
+            kept = sum(row['role'] == 'user' for row in result.conversation_history)
+            self.assertGreater(kept, 0)
+            self.assertEqual(result.summary_covers, len(result.learner_messages) - kept)
+
     def test_quiz_and_drawing_text_carries_them_too(self):
         asyncio.run(self.fill())
         result = self.build()

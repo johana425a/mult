@@ -6,6 +6,10 @@ export const TEACH_FIRST_PROFILE_LABEL: LocalizedCopy = {
 };
 
 export const NEXT_LABELS: Record<string, LocalizedCopy> = {
+  chapter_test: {
+    zh: "回答一道本章的题，通过后完成这一章",
+    en: "Answer one question on this module to finish it",
+  },
   probe: {
     zh: "先用一道探查题看看你是否已经掌握",
     en: "Start with a probe and test out if you already know it",
@@ -34,6 +38,7 @@ export const NEXT_LABELS: Record<string, LocalizedCopy> = {
 };
 
 export const NEXT_CTA_LABELS: Record<string, LocalizedCopy> = {
+  chapter_test: { zh: "开始章节测试", en: "Start the chapter test" },
   teach: { zh: "开始学习这个知识点", en: "Learn this knowledge point" },
   review: { zh: "开始本次复习", en: "Start this review" },
   answer_pending: {

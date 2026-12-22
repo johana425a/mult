@@ -22,6 +22,21 @@ it("keeps an accessible description connected before the visual hint opens", () 
   expect(document.getElementById(describedBy!)).toHaveTextContent("Open settings");
 });
 
+it("keeps the hidden description out of the page layout", () => {
+  // An absolutely placed label in a scrolling list made the reading page
+  // taller than its window, and the page slid up while the learner was reading.
+  render(
+    <Tooltip label="Copy">
+      <button type="button">C</button>
+    </Tooltip>,
+  );
+  const button = screen.getByRole("button", { name: "C" });
+  const label = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  expect(label.hidden).toBe(true);
+  expect(label.className).toBe("");
+  expect(button).toHaveAccessibleDescription("Copy");
+});
+
 it("renders through a body portal and keeps keyboard focus visible", async () => {
   const { container } = render(
     <div className="overflow-hidden">

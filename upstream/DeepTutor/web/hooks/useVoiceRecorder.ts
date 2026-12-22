@@ -2,6 +2,7 @@
 
 import { calmActionError } from "@/lib/learner-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import { stripAudioMimeParameters } from "@/lib/voice-mime";
@@ -14,6 +15,7 @@ export type RecorderState = "idle" | "recording" | "transcribing";
  * provider), and hands the transcript back through ``onTranscript``.
  */
 export function useVoiceRecorder(onTranscript: (text: string) => void) {
+  const { t } = useTranslation();
   const [state, setState] = useState<RecorderState>("idle");
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -35,14 +37,21 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
-      setError("Recording is not supported in this browser.");
+      setError(t("Voice recording is not available here."));
       return;
     }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setError("Microphone permission denied.");
+    } catch (failure) {
+      const name = failure instanceof Error || failure instanceof DOMException ? failure.name : "";
+      setError(
+        name === "NotAllowedError"
+          ? t("DeepSteam may not use the microphone. Allow desktop apps to use it in the Windows privacy settings, then try again.")
+          : name === "NotFoundError"
+            ? t("No microphone was found. Connect one and try again.")
+            : t("The microphone could not be started. Another program may be using it."),
+      );
       return;
     }
     streamRef.current = stream;
@@ -93,7 +102,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
     recorder.start();
     recorderRef.current = recorder;
     setState("recording");
-  }, [releaseStream, state]);
+  }, [releaseStream, state, t]);
 
   const stop = useCallback(() => {
     const recorder = recorderRef.current;

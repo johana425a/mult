@@ -28,10 +28,26 @@ export function useAutoSizedTextarea(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    const natural = el.scrollHeight;
-    const bounded = Math.min(Math.max(natural, min), max);
-    el.style.height = `${bounded}px`;
-    el.style.overflowY = natural > max ? "auto" : "hidden";
+    const fit = () => {
+      el.style.height = "auto";
+      const natural = el.scrollHeight;
+      const bounded = Math.min(Math.max(natural, min), max);
+      el.style.height = `${bounded}px`;
+      el.style.overflowY = natural > max ? "auto" : "hidden";
+    };
+    fit();
+
+    // A panel that is still opening gives the box almost no width: the
+    // placeholder wraps into many lines and the height stays at the maximum.
+    // Fit again whenever the width changes, not only when the text does.
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [ref, value, min, max]);
 }

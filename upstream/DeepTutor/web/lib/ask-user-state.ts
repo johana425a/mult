@@ -107,6 +107,13 @@ function askUserToolCallId(event: StreamEvent): string {
   return typeof meta?.tool_call_id === "string" ? meta.tool_call_id.trim() : "";
 }
 
+/** A stopped or failed turn has ended: it cannot take an answer any more. */
+export function endsTurnUnfinished(event: StreamEvent): boolean {
+  const meta = asRecord(event.metadata);
+  return (event.type === "done" || (event.type === "error" && meta?.turn_terminal === true)) &&
+    typeof meta?.status === "string" && meta.status !== "completed";
+}
+
 function pendingCards(
   events: StreamEvent[] | undefined,
   turnId: string | null | undefined,
@@ -118,6 +125,11 @@ function pendingCards(
   for (const event of events ?? []) {
     if (!eventBelongsToTurn(event, turnId)) continue;
     const meta = asRecord(event.metadata);
+
+    if (endsTurnUnfinished(event)) {
+      for (const card of pending) if (!card.startsWith("mastery:")) pending.delete(card);
+      continue;
+    }
 
     if (event.type === "tool_result") {
       const posed = readPosedQuestion(event);
@@ -164,6 +176,11 @@ export function hasPendingAskUser(
   turnId?: string | null,
 ): boolean {
   return pendingCards(events, turnId, false).size > 0;
+}
+
+/** The turn itself is parked on a question: it has not ended, and nothing runs. */
+export function isWaitingForAnswer(events: StreamEvent[] | undefined): boolean {
+  return hasPendingAskUser(events) && !events?.some((event) => event.type === "done");
 }
 
 export function hasPendingAskUserInMessages(

@@ -23,9 +23,22 @@ import re
 from typing import Any
 
 from deeptutor.capabilities.mastery.cards import CARD_TOOL_NAMES
+from deeptutor.capabilities.mastery.guidance import next_action
+from deeptutor.capabilities.mastery.mode import OUTLINE
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
+from deeptutor.capabilities.mastery.turn_policy import set_turn_policy
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
+from deeptutor.learning.control_plane import next_step
+from deeptutor.learning.requests import (
+    answers_micro_drill,
+    asks_for_another_question,
+    asks_for_explanation,
+    asks_for_micro_drill,
+    asks_for_practice,
+    asks_for_question,
+    just_goes_on,
+)
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
 from deeptutor.tools.mastery_nav import MASTERY_NAV_TOOL_NAMES
 
@@ -124,6 +137,16 @@ def _control_requires_assess(control_state: str) -> bool:
     return str(control_state or "") == "assess"
 
 
+def _offers(context: UnifiedContext, tool: str) -> bool:
+    """Whether the tutor has *tool* this turn.
+
+    A finish must never be refused for a step that needs a tool it was not
+    given: the turn cannot meet that, and the reply it did write is lost.
+    """
+    policy = context.metadata.get("mastery_policy")
+    return policy is None or tool in (getattr(policy, "allowed_tools", ()) or ())
+
+
 def _learner_message(context: UnifiedContext) -> str | None:
     """What the learner said this turn, for checking a verdict against it.
 
@@ -176,11 +199,18 @@ def _looks_like_plain_choice_quiz(text: str) -> bool:
     return len(labels) >= 3 and any(_PLAIN_QUIZ_PROMPT_RE.search(line) for line in prompt_lines)
 
 
-#: Unmet finish requirements that a question card satisfies, so
-#: ``settle_finish`` may pose one server-side.
-_CARD_REQUIREMENTS = frozenset(
-    {"review_quiz", "mastered_next_quiz", "unposed_question", "prose_quiz"}
-)
+#: Unmet finish requirements that a card satisfies, with the tool whose card
+#: ``settle_finish`` may pose server-side.
+_SETTLED_WITH = {
+    "review_quiz": "mastery_quiz",
+    "mastered_next_quiz": "mastery_quiz",
+    "quiz_request": "mastery_quiz",
+    "practice_request": "mastery_quiz",
+    "unposed_question": "mastery_quiz",
+    "prose_quiz": "mastery_quiz",
+    "explain_request": "mastery_explain",
+    "explain_step": "mastery_explain",
+}
 
 
 def _strip_prose_quiz(text: str) -> str:
@@ -209,14 +239,14 @@ def _strip_prose_quiz(text: str) -> str:
 SETTLED_CARDS_KEY = "_settled_cards"
 
 
-def _queue_settled_card(context: Any, result: Any) -> None:
+def _queue_settled_card(context: Any, tool_name: str, result: Any) -> None:
     metadata = getattr(result, "metadata", None)
     target = getattr(context, "metadata", None)
     if not isinstance(metadata, dict) or not metadata or not isinstance(target, dict):
         return
     target.setdefault(SETTLED_CARDS_KEY, []).append(
         {
-            "tool_name": "mastery_quiz",
+            "tool_name": tool_name,
             "content": str(getattr(result, "content", "") or ""),
             "metadata": dict(metadata),
         }
@@ -266,6 +296,38 @@ def _announces_an_unposed_question(text: str) -> bool:
     if body[-1] in _DANGLING_LEAD_IN_CHARS:
         return True
     return bool(_QUESTION_PROMISE_RE.search(body[-_PROMISE_TAIL_CHARS:]))
+
+
+def _keeps_the_open_question(context: UnifiedContext) -> bool:
+    """Whether a card from an earlier turn is still the learner's to answer.
+
+    They may ask about it first. A reply to that naturally speaks of "this
+    question" or goes through its options, and demanding a card for such a
+    reply replaced the very question they were asking about.
+    """
+    policy = context.metadata.get("mastery_policy")
+    return "mastery_grade" in (
+        getattr(policy, "allowed_tools", ()) or ()
+    ) and not asks_for_another_question(_learner_message(context))
+
+
+def _next_card(context: UnifiedContext) -> str:
+    """The control action the next card has to carry out, ``""`` when unknown."""
+    return str(getattr(context.metadata.get("mastery_policy"), "pending_action", "") or "")
+
+
+def _poses_next(context: UnifiedContext) -> bool:
+    """Whether the next step is a question card the tutor can pose now."""
+    return _offers(context, "mastery_quiz") and _next_card(context) in {"", "quiz"}
+
+
+def _explains_next(context: UnifiedContext) -> bool:
+    """Whether the next step is a card for the learner's own explanation."""
+    return _offers(context, "mastery_explain") and _next_card(context) in {
+        "explain",
+        "restate",
+        "assess",
+    }
 
 
 _WRONG_ANSWERS_SHOWN = 30
@@ -417,8 +479,11 @@ class MasteryLoopCapability:
         if tool_name in MASTERY_TOOL_NAMES:
             updated = dict(kwargs)
             updated["_mastery_loop_state"] = state
-            updated["_mastery_card_grade"] = context.metadata.get("mastery_card_grade")
             updated["_mastery_card_skip"] = context.metadata.get("mastery_card_skip")
+            # An explanation of theirs may well say "解释" too.
+            updated["_mastery_wants_teaching"] = asks_for_explanation(
+                _learner_message(context)
+            ) and not (_next_card(context) == "assess" and _can_be_assessed(context))
             if tool_name in CARD_TOOL_NAMES and state.get("card_tool_used"):
                 updated["_mastery_card_already"] = True
             if tool_name == "mastery_quiz":
@@ -465,22 +530,20 @@ class MasteryLoopCapability:
                 updated["_workspace_root"] = str(getattr(getattr(context.runtime, "workspace", None), "root", "") or "")
                 updated["_end_turn_on_card"] = _card_end_marker(context)
             updated["_mastery_path_id"] = path_id
-            updated["_mastery_explain_intent"] = bool(
-                re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
-            )
-            updated["_mastery_micro_result_intent"] = bool(
-                re.search(r"mastery_micro_drill_result", str(context.user_message or ""), re.I)
-            )
+            updated["_mastery_micro_result_intent"] = answers_micro_drill(context.user_message)
+            # Only ``post_fallback_quiz`` may set this one.
+            updated.pop("_mastery_fallback", None)
             updated["_mastery_pending_assess_kind"] = str(
                 context.metadata.get("mastery_pending_assess_kind") or ""
             )
             updated["_mastery_lesson_coverage"] = str(
                 context.metadata.get("mastery_lesson_coverage") or ""
             )
-            updated["_mastery_lesson_brief"] = str(
-                context.metadata.get("mastery_lesson_brief") or ""
+            updated["_mastery_lesson_excerpts"] = str(
+                context.metadata.get("mastery_lesson_excerpts") or ""
             )
             updated["_mastery_policy"] = context.metadata.get("mastery_policy")
+            updated["_refresh_turn_policy"] = _policy_refresher(context)
             updated["_mastery_llm_selection"] = (
                 context.metadata.get("_resolved_llm_selection")
                 or context.metadata.get("llm_selection")
@@ -499,7 +562,12 @@ class MasteryLoopCapability:
             # has to survive down to the tools, or every pre-modes conversation
             # (and every CLI / SDK turn, which pass none) would be enforced as
             # a study session and lose tools it has always been able to call.
-            updated["_mastery_session_mode"] = context.metadata.get("mastery_session_mode")
+            # A path without an outline is an outline sitting whatever was
+            # recorded, so building one is not refused there.
+            outline = getattr(context.metadata.get("mastery_policy"), "mode", "") == OUTLINE
+            updated["_mastery_session_mode"] = (
+                OUTLINE if outline else context.metadata.get("mastery_session_mode")
+            )
             updated["_mastery_review_handoff"] = bool(context.metadata.get("mastery_review_handoff"))
             updated["_session_id"] = str(context.session_id or "").strip()
             updated["_turn_id"] = str(context.metadata.get("turn_id") or "").strip()
@@ -575,13 +643,18 @@ class MasteryLoopCapability:
             context.metadata.get("mastery_pending_assess_kind") or ""
         )
         control_state = str(context.metadata.get("mastery_control_state") or "")
-        if _control_requires_assess(control_state) and state.get("assessed_turn") != turn_id:
+        can_assess = _offers(context, "mastery_assess") and _can_be_assessed(context)
+        if (
+            _control_requires_assess(control_state)
+            and state.get("assessed_turn") != turn_id
+            and can_assess
+        ):
             state["unmet_requirement"] = "assess_required"
             return (
                 "The control plane requires mastery_assess now. Grade the "
                 "learner's answer before posing another card."
             )
-        if pending_assess_kind and state.get("assessed_turn") != turn_id:
+        if pending_assess_kind and state.get("assessed_turn") != turn_id and can_assess:
             state["unmet_requirement"] = "pending_assess"
             return (
                 "The learner has answered a long-answer card "
@@ -591,7 +664,7 @@ class MasteryLoopCapability:
         if (
             state.get("status_assess_required")
             and state.get("assessed_turn") != turn_id
-            and _can_be_assessed(context)
+            and can_assess
         ):
             state["unmet_requirement"] = "status_assess"
             return (
@@ -599,20 +672,47 @@ class MasteryLoopCapability:
                 "mastery_assess for that objective now; do not call explain, "
                 "quiz, or micro drill first."
             )
+        message = _learner_message(context)
+        wants_question = asks_for_question(message) or asks_for_another_question(message)
         if (
-            re.search(r"(讲解|解释|讲讲|教我|explain)", str(context.user_message or ""), re.I)
-            and state.get("explain_called_turn") != turn_id
-            and state.get("assessed_turn") != turn_id
+            (asks_for_explanation(message) or wants_question)
+            and _explains_next(context)
+            and not state.get("card_posted")
+            # An explanation that was judged may contain these words. A request
+            # the tutor tried to judge was refused and is still open.
+            and not (state.get("assessed_turn") == turn_id and _can_be_assessed(context))
         ):
             state["unmet_requirement"] = "explain_request"
+            state["lesson_text"] = final_text
             return (
-                "This is an explanation request. Call mastery_explain with the ask "
-                "and scoring points; do not pose a quiz in its place."
+                "The learner asked for this step and has no card to answer yet. Call "
+                "mastery_explain with the ask and scoring points. This objective is "
+                "checked by their own explanation, so do not pose a quiz in its place."
+            )
+        carded = bool(state.get("card_posted"))
+        goes_on = just_goes_on(message) and not carded
+        if goes_on and _explains_next(context):
+            # A lesson that ends without its card leaves an explanation nobody
+            # may judge, and "I get it" sent from a card has closed that card.
+            # The lesson itself is good: ``settle_finish`` puts it on the card
+            # that was missing.
+            state["unmet_requirement"] = "explain_step"
+            state["lesson_text"] = final_text
+            return None
+        if (goes_on or (wants_question and not carded)) and any(
+            _next_card(context) == action and _offers(context, f"mastery_{action}")
+            for action in ("reteach", "micro_drill")
+        ):
+            state["unmet_requirement"] = "next_step"
+            return (
+                "The learner is waiting for the next step, and it is a card. "
+                + next_action(context.metadata.get("mastery_policy"))
             )
         if (
             state.get("explain_posted_turn")
             and state.get("explain_posted_turn") != turn_id
             and state.get("assessed_turn") != turn_id
+            and can_assess
         ):
             state["unmet_requirement"] = "explain_answered"
             return (
@@ -620,7 +720,8 @@ class MasteryLoopCapability:
                 "to grade that answer; do not pose a quiz in its place."
             )
         if (
-            re.search(r"(只补|错点|微练习|mastery_micro_drill|micro)", str(context.user_message or ""), re.I)
+            asks_for_micro_drill(message)
+            and _offers(context, "mastery_micro_drill")
             and state.get("micro_drill_posted_turn") != turn_id
         ):
             state["unmet_requirement"] = "micro_request"
@@ -629,11 +730,14 @@ class MasteryLoopCapability:
                 "mastery_practice is not a substitute."
             )
         if (
-            re.search(r"(变式|再练|同考点|practice|微练习|错点)", str(context.user_message or ""), re.I)
+            asks_for_practice(message)
+            and _offers(context, "mastery_practice")
             and not state.get("practice_posted")
             and not state.get("card_posted")
         ):
-            state["unmet_requirement"] = "practice_request"
+            state["unmet_requirement"] = (
+                "practice_open" if _keeps_the_open_question(context) else "practice_request"
+            )
             return (
                 "This is a practice request. Call mastery_practice with one question "
                 "on the current objective; do not answer with a prose question."
@@ -643,19 +747,19 @@ class MasteryLoopCapability:
             return (
                 "A question is still open on the card. Do not ask the learner "
                 "which path to take and do not end on a plan. If they answered, "
-                "call mastery_grade; otherwise call mastery_skip_question to "
-                "drop it, then continue with the next mastery step."
+                "call mastery_grade. If they want a different question, call "
+                "mastery_quiz with one; it replaces the open question ungraded."
             )
+        keeps_open_question = _keeps_the_open_question(context)
         if (
             context.metadata.get("mastery_session_mode") == "review"
+            and not keeps_open_question
             and not state.get("card_posted")
             and not state.get("quiz_awaiting_grade")
             and not _turn_has_graded(context)
         ):
-            policy = context.metadata.get("mastery_policy")
-            allowed = set(getattr(policy, "allowed_tools", ()) or ())
-            if policy is not None and "mastery_quiz" not in allowed:
-                if "mastery_assess" in allowed and _can_be_assessed(context):
+            if not _offers(context, "mastery_quiz"):
+                if _offers(context, "mastery_assess") and _can_be_assessed(context):
                     state["unmet_requirement"] = "review_assess"
                     return (
                         "This review turn is in an assess state with no learner "
@@ -685,12 +789,26 @@ class MasteryLoopCapability:
             state.get("grade_mastered")
             or (isinstance(card_grade, dict) and card_grade.get("mastered"))
         )
-        if mastered_now and not state.get("card_posted"):
+        if mastered_now and not state.get("card_posted") and _poses_next(context):
             state["unmet_requirement"] = "mastered_next_quiz"
             return (
                 "This objective is now mastered. Do not end on feedback prose. "
                 "Call mastery_status, then immediately pose the next objective's "
                 "question with mastery_quiz so the learner has a card to answer."
+            )
+        if (
+            (wants_question or goes_on)
+            and _poses_next(context)
+            and not state.get("card_posted")
+            and not state.get("quiz_requested")
+            and not state.get("quiz_awaiting_grade")
+            and not keeps_open_question
+        ):
+            state["unmet_requirement"] = "quiz_request"
+            return (
+                "The learner asked for a question and has no card to answer yet. "
+                "Pose it with mastery_quiz; that call ends the turn. Keep your "
+                "teaching in 'teaching_text' or in the text before the call."
             )
         if state.get("quiz_requested") and not state.get("card_posted"):
             state["unmet_requirement"] = "quiz_not_posted"
@@ -701,6 +819,11 @@ class MasteryLoopCapability:
                 "question delivery. If delivery remains unsuccessful, this turn must "
                 "fail rather than report successful completion."
             )
+        if keeps_open_question or not _offers(context, "mastery_quiz"):
+            # Their question is on its card already; an outline sitting and a
+            # finished module have none to pose. Either way there is nothing to
+            # demand for a sentence that sounds like one.
+            return None
         if not state.get("card_posted") and (
             _announces_an_unposed_question(final_text)
             or _claims_card_delivery(final_text)
@@ -751,7 +874,8 @@ class MasteryLoopCapability:
         Returns ``True`` when this capability accepts the finish. It never
         raises and never asks the learner to retry: a turn that needed a
         question card gets one posed by the server (see
-        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_quiz`), and
+        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_quiz` and
+        :func:`~deeptutor.capabilities.mastery.tools.post_fallback_explain`), and
         any other unmet step is waived for this turn and logged for the audit
         scripts — the control plane still holds it, so the next turn picks it
         up. ``CAPABILITY_FINISH_REJECTED`` therefore never reaches the learner
@@ -775,16 +899,25 @@ class MasteryLoopCapability:
         )
         try:
             card_done = state.get("card_posted") or state.get("card_tool_used")
-            if requirement in _CARD_REQUIREMENTS and card_done:
+            tool_name = _SETTLED_WITH.get(requirement, "")
+            if tool_name and card_done:
                 return True
-            if requirement in _CARD_REQUIREMENTS:
-                from deeptutor.capabilities.mastery.tools import post_fallback_quiz
+            if tool_name:
+                from deeptutor.capabilities.mastery import tools
 
-                kwargs = self.augment_kwargs("mastery_quiz", {}, context)
-                posted = await post_fallback_quiz(kwargs, requirement=requirement)
+                post = {
+                    "mastery_quiz": tools.post_fallback_quiz,
+                    "mastery_explain": tools.post_fallback_explain,
+                }[tool_name]
+                kwargs = self.augment_kwargs(tool_name, {}, context)
+                if tool_name == "mastery_explain":
+                    kwargs["teaching_text"] = state.pop("lesson_text", "")
+                posted = await post(kwargs, requirement=requirement)
                 if posted is not None:
+                    card = (getattr(posted, "metadata", None) or {}).get("mastery_explain") or {}
+                    state["lesson_on_card"] = bool(card.get("teaching_text"))
                     state["fallback_card_posted"] = True
-                    _queue_settled_card(context, posted)
+                    _queue_settled_card(context, tool_name, posted)
                 return True
             from deeptutor.learning.question_contract import record_card_recovery
 
@@ -820,9 +953,20 @@ class MasteryLoopCapability:
         if not self.is_active(context):
             return None
         state = context.extension("mastery")
+        if state.pop("lesson_on_card", False):
+            # ``settle_finish`` moved this reply onto the card it posted.
+            state["card_posted"] = False
+            return ""
         cleaned = _strip_inline_citations(final_text)
         control_state = str(context.metadata.get("mastery_control_state") or "")
-        if control_state in {"study_explain", "wrong_reteach", "study_restate"} and cleaned.strip():
+        message = _learner_message(context)
+        if (
+            control_state in {"study_explain", "wrong_reteach", "study_restate"}
+            # The answer to a question of their own is not a lesson, and the
+            # parts of a lesson are looked for by their Chinese names.
+            and (just_goes_on(message) or asks_for_explanation(message))
+            and re.search(r"[\u4e00-\u9fff]", cleaned)
+        ):
             from deeptutor.learning.teaching_structure import (
                 teaching_structure_missing,
                 teaching_structure_note,
@@ -904,10 +1048,10 @@ class MasteryLoopCapability:
         ):
             return without_status
         payload = json.loads(result.content)
-        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
-        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         if payload.get("pending_interaction", {}).get("status") != "answered":
             await self._note_help_request(context, payload)
+        # DeepSteam (ADR-0024): this read counts as the turn's lookup of the state.
+        context.metadata.setdefault("server_read_tools", []).append("mastery_status")
         brief_text = ""
         control = payload.get("control") if isinstance(payload.get("control"), dict) else {}
         if payload.get("pending_interaction") or control.get("has_pending_question"):
@@ -915,8 +1059,9 @@ class MasteryLoopCapability:
         if control.get("has_pending_question"):
             brief_text = (
                 "[A question is already on the learner's card] "
-                "Do not pose another question. Give feedback on the open card "
-                "or ask the learner to answer it."
+                "Answer what they said and leave it open. If their message answers "
+                "it, call mastery_grade. Only when they ask for a different question, "
+                "pose one with mastery_quiz; it replaces the open one ungraded."
             )
         state_id = str(control.get("state_id") or "")
         if state_id in {"study_explain", "wrong_reteach", "study_restate", "chapter_test"}:
@@ -957,6 +1102,9 @@ class MasteryLoopCapability:
                     context.metadata["mastery_lesson_coverage"] = brief.coverage
                     context.metadata["mastery_lesson_missing"] = list(brief.missing)
                     context.metadata["mastery_lesson_brief"] = brief_text
+                    context.metadata["mastery_lesson_excerpts"] = "\n".join(
+                        excerpt.text for excerpt in brief.excerpts
+                    )
                 except Exception:
                     logger.debug("lesson brief build failed", exc_info=True)
         return PromptBlock(
@@ -1012,22 +1160,18 @@ class MasteryLoopCapability:
     def _skip_seed(self, context: UnifiedContext) -> str:
         """State that the learner's declined question is already gone.
 
-        Without this the tutor reads "let's skip this question" and reaches for
-        ``mastery_skip_question`` — which now finds nothing open and reports so,
-        costing a round to learn what the runtime already did. Worse, a tutor
-        that does not know the question is gone tends to re-pose it.
+        A tutor that does not know the question is gone tends to re-pose it.
         """
         skip = context.metadata.get("mastery_card_skip")
         if not isinstance(skip, dict) or not skip.get("skipped"):
             return ""
         return (
             "[Mastery] The learner declined the open question and the engine has "
-            "already dropped it — do not call mastery_skip_question, and do not "
-            "pose that same question again. Nothing was graded and no mastery "
-            "credit was given, so the objective's gate is exactly where it was. "
-            "Answer whatever they asked, then continue the objective from "
-            "mastery_status.next — with a different question when you are ready "
-            "to ask one."
+            "already dropped it, so do not pose that same question again. Nothing "
+            "was graded and no mastery credit was given, so the objective's gate "
+            "is exactly where it was. Answer whatever they asked, then continue "
+            "from mastery_status.do_next, with a different question when the next "
+            "step is one."
         )
 
     def _grade_seed(self, context: UnifiedContext) -> str:
@@ -1046,18 +1190,20 @@ class MasteryLoopCapability:
             "explanation the question was registered with, so do not restate the "
             "answer key and do not call mastery_grade for it again.",
         ]
-        if grade.get("mastered"):
-            lines.append(
-                "This cleared the objective's gate. Say what the attempt showed, "
-                "then continue with mastery_status.next."
+        step = grade.get("next") if isinstance(grade.get("next"), dict) else {}
+        do_next = next_action(
+            context.metadata.get("mastery_policy"),
+            objective_id=str(step.get("knowledge_point_id") or ""),
+            objective_name=str(step.get("knowledge_point_name") or ""),
+        ) or "Continue from mastery_status.do_next."
+        lines.append(
+            (
+                "This cleared the objective's gate. Say what the attempt showed. "
+                if grade.get("mastered")
+                else "The gate is not cleared yet. Say what the attempt showed. "
             )
-        else:
-            lines.append(
-                "The gate is not cleared yet. Say what the attempt showed, teach "
-                "the gap if there is one, and pose the next question with "
-                "mastery_quiz when you are ready — that call ends the turn, so "
-                "put it last."
-            )
+            + do_next
+        )
         return "\n".join(lines)
 
 
@@ -1069,6 +1215,24 @@ def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:
         context.extension("mastery")["card_tool_used"] = True
 
     return mark
+
+
+def _policy_refresher(context: UnifiedContext) -> Callable[[Any], Any]:
+    """Return the callback for a tool that moved the path to another step.
+
+    What may run, what the finish guards demand and which objective the next
+    card is for all follow the step, so they change together.
+    """
+
+    def refresh(progress: Any) -> Any:
+        set_turn_policy(context, progress)
+        policy = context.metadata["mastery_policy"]
+        context.extension("mastery")["next_kp_required"] = next_step(
+            progress, mode=policy.mode
+        ).knowledge_point_id
+        return policy
+
+    return refresh
 
 
 def _path_binder(context: UnifiedContext) -> Callable[[str], None]:

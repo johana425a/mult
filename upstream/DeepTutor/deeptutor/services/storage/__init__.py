@@ -2,6 +2,8 @@ from deeptutor.services.storage.attachment_store import (
     AttachmentStore,
     LocalDiskAttachmentStore,
     get_attachment_store,
+    parse_attachment_url,
+    read_attachment,
 )
 from deeptutor.services.storage.file_library import (
     FileLibraryStore,
@@ -14,4 +16,6 @@ __all__ = [
     "LocalDiskAttachmentStore",
     "get_attachment_store",
     "get_file_library_store",
+    "parse_attachment_url",
+    "read_attachment",
 ]

@@ -15,6 +15,7 @@
  */
 
 import type { StreamEvent } from "@/features/chat/model/protocol";
+import { readPosedQuestion } from "@/lib/mastery-question";
 import { toolResultPayload } from "@/lib/tool-event";
 
 /** Tool-metadata key the explanation card travels under. */
@@ -44,6 +45,8 @@ export interface LearningFeedback {
 export interface MasteryExplainData {
   /** What the learner is being asked to explain, in markdown. */
   prompt: string;
+  /** The lesson to read before answering, in markdown. */
+  teachingText?: string;
   /** The points a good explanation should cover, in the order written. */
   focus: string[];
   /** Provenance line for the prompt, printed as written (it may be multi-line). */
@@ -112,6 +115,7 @@ export function readExplainCard(
   if (!raw) return null;
   const prompt = text(raw.prompt).trim();
   if (!prompt) return null;
+  const teachingText = text(raw.teaching_text).trim();
   const sourceFooter = text(raw.source_footer).trim();
   const knowledgePointId = text(raw.knowledge_point_id).trim();
   const kind = text(raw.kind).trim();
@@ -169,6 +173,7 @@ export function readExplainCard(
   return {
     prompt,
     focus: parseFocus(raw.focus),
+    ...(teachingText ? { teachingText } : {}),
     ...(sourceFooter ? { sourceFooter } : {}),
     ...(knowledgePointId ? { knowledgePointId } : {}),
     ...(rubric ? { rubric } : {}),
@@ -178,4 +183,22 @@ export function readExplainCard(
     ...(options.length ? { options } : {}),
     ...(pointId ? { pointId } : {}),
   };
+}
+
+/**
+ * The last message that shows a card of the course, or -1.
+ *
+ * The course has one next step, so an explanation card above that message is
+ * history: its answer would reach a tutor who has moved on. A plain reply in
+ * between, such as the answer to a side question, does not close the card.
+ */
+export function lastMessageWithLearningCard(
+  messages: readonly { role: string; events?: readonly StreamEvent[] }[],
+): number {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.role !== "assistant") continue;
+    if (message.events?.some((event) => readExplainCard(event) || readPosedQuestion(event))) return index;
+  }
+  return -1;
 }

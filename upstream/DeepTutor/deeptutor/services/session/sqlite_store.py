@@ -40,6 +40,7 @@ from deeptutor.services.session.protocol import (
 )
 from deeptutor.utils.secret_files import ensure_private_directory, ensure_private_file
 
+from . import replaced_answer
 from .ask_user_trace import select_ask_user_events
 from .event_preview import (
     CARD_LIST_METADATA_KEYS,
@@ -525,6 +526,7 @@ class SQLiteSessionStore:
                 );
                 """
             )
+            conn.executescript(replaced_answer.SCHEMA)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "preferences_json" not in columns:
                 conn.execute("ALTER TABLE sessions ADD COLUMN preferences_json TEXT DEFAULT '{}'")
@@ -1290,6 +1292,40 @@ class SQLiteSessionStore:
     ) -> str:
         return await self._run(self._reserve_submission_sync, submission_id, digest, session_id)
 
+    def _release_unstarted_sync(
+        self, session_id: str, submission_id: str | None, created_session: bool
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if submission_id:
+                conn.execute(
+                    "DELETE FROM turn_submissions"
+                    " WHERE client_submission_id = ? AND session_id = ? AND turn_id IS NULL",
+                    (submission_id, session_id),
+                )
+            if created_session:
+                conn.execute(
+                    """
+                    DELETE FROM sessions WHERE id = ?
+                        AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = sessions.id)
+                        AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM turn_submissions WHERE session_id = sessions.id
+                        )
+                    """,
+                    (session_id,),
+                )
+
+    async def release_unstarted(
+        self, session_id: str, submission_id: str | None = None, *, created_session: bool = False
+    ) -> None:
+        """Undo what a refused start left behind before a turn existed.
+
+        The submission can then be sent again with another model, and a new
+        conversation that holds nothing does not stay in the list.
+        """
+        await self._run(self._release_unstarted_sync, session_id, submission_id, created_session)
+
     def _submission_turn_sync(self, submission_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -1468,6 +1504,8 @@ class SQLiteSessionStore:
                         # the original tip before rebinding the submission,
                         # in this same BEGIN IMMEDIATE transaction.
                         answer_id = old["assistant_message_id"]
+                        if answer_id is None and user is not None:
+                            answer_id = replaced_answer.kept_answer(conn, old, user["id"])
                         if answer_id is not None and (user is None or not conn.execute(
                             """SELECT 1 FROM messages WHERE session_id=? AND id=?
                                AND role='assistant' AND parent_message_id=?""",
@@ -1483,7 +1521,7 @@ class SQLiteSessionStore:
                                 raise RuntimeError("This conversation continued. Reload it before retrying.")
                             replay_fields.update({
                                 SUBMISSION_USER_FIELD: user["id"],
-                                SUBMISSION_ASSISTANT_FIELD: old["assistant_message_id"],
+                                SUBMISSION_ASSISTANT_FIELD: answer_id,
                                 SUBMISSION_PREVIOUS_TURN_FIELD: old["id"],
                             })
                 active = conn.execute(
@@ -1639,7 +1677,7 @@ class SQLiteSessionStore:
                 """
                 SELECT t.*, 0 AS last_seq
                 FROM turns t
-                WHERE t.session_id = ? AND t.status = 'failed'
+                WHERE t.session_id = ? AND t.status IN ('failed', 'cancelled')
                   AND t.assistant_message_id IS NULL
                 ORDER BY t.created_at, t.id
                 """,
@@ -1714,6 +1752,8 @@ class SQLiteSessionStore:
                     turn_id,
                 ),
             )
+            if status in TERMINAL_TURN_STATUSES:
+                replaced_answer.settle(conn, turn_id)
         return cur.rowcount > 0
 
     async def transition_turn(
@@ -2123,7 +2163,9 @@ class SQLiteSessionStore:
                     "SELECT id FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
                     (session_id,),
                 ).fetchone()
-                resolved_parent_id = int(last_row["id"]) if last_row is not None else None
+                resolved_parent_id = replaced_answer.shown_version(
+                    conn, session_id, int(last_row["id"]) if last_row is not None else None
+                )
             else:
                 # Caller pinned a parent explicitly — including ``None``,
                 # which means "attach at the session root" (used by edits
@@ -2357,7 +2399,7 @@ class SQLiteSessionStore:
         # Only a question left without an answer may use the latest turn.
         # Never borrow another branch's receipt for a selected answer.
         row = conn.execute(
-            """SELECT t.id, t.assistant_message_id, t.status, e.metadata_json
+            """SELECT t.id, t.rowid AS position, t.assistant_message_id, t.status, e.metadata_json
                FROM turns t LEFT JOIN turn_events e
                  ON e.turn_id=t.id AND e.seq=1 AND e.type='session' AND e.source='turn_runtime'
                WHERE t.session_id=? AND t.id=COALESCE(?, (
@@ -2368,6 +2410,17 @@ class SQLiteSessionStore:
         if row is None or row["assistant_message_id"] != answer_id:
             return "workspace"
         if answer_id is None and row["status"] not in {"failed", "cancelled"}:
+            return "workspace"
+        # A retry that produced nothing gave this answer back. Its narrower
+        # grant still holds for the next one.
+        if conn.execute(
+            """SELECT 1 FROM turns t JOIN turn_events e
+                 ON e.turn_id=t.id AND e.seq=1 AND e.type='session' AND e.source='turn_runtime'
+               WHERE t.session_id=? AND t.rowid>? AND t.assistant_message_id IS NULL
+                 AND json_extract(e.metadata_json, '$.regenerated_from_message_id')=?
+                 AND json_extract(e.metadata_json, '$.workspace_access') IS NOT 'full'""",
+            (session_id, row["position"], question_id),
+        ).fetchone():
             return "workspace"
         # A direct first attempt already has its grant on the bound user row.
         if original_turn_id and row["id"] == original_turn_id:
@@ -2410,20 +2463,25 @@ class SQLiteSessionStore:
                 return self._serialize_message(row), row["previous_turn"]
         return await self._run(read)
 
-    async def remove_regeneration_answer(self, session_id, question_id, answer_id):
-        """Do not remove a stale target if another client continued it during admission."""
-        def remove():
+    async def set_aside_answer(
+        self, session_id: str, question_id: int, answer_id: int, turn_id: str
+    ) -> bool:
+        """Hold the answer that ``turn_id`` regenerates until that turn has ended."""
+        def move():
             with self._connect() as conn:
-                result = conn.execute(
-                    """DELETE FROM messages WHERE session_id=? AND id=? AND role='assistant'
-                       AND parent_message_id=? AND NOT EXISTS (
-                           SELECT 1 FROM messages c WHERE c.session_id=? AND c.parent_message_id=?
-                       )""",
-                    (session_id, answer_id, question_id, session_id, answer_id),
-                )
-                conn.commit()
-                return result.rowcount == 1
-        return await self._run(remove)
+                return replaced_answer.set_aside(conn, session_id, question_id, answer_id, turn_id)
+        return await self._run(move)
+
+    async def existing_message_ids(self, message_ids: Sequence[int]) -> set[int]:
+        def read():
+            with self._connect() as conn:
+                return {
+                    row["id"] for row in conn.execute(
+                        "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?))",
+                        (json.dumps(list(message_ids)),),
+                    )
+                }
+        return await self._run(read)
 
     def _delete_turn_by_message_sync(self, session_id: str, message_id: int) -> dict[str, Any]:
         with self._connect() as conn:
@@ -2445,17 +2503,19 @@ class SQLiteSessionStore:
 
             role = msg["role"]
             paired_msg = None
+            versions: list[sqlite3.Row] = []
             if role == "user":
-                paired_msg = conn.execute(
+                # A question goes with every version of its answer. One left
+                # behind would stay on screen without the question.
+                versions = conn.execute(
                     """
                     SELECT id, session_id, role, attachments_json, metadata_json, created_at, parent_message_id
                     FROM messages
                     WHERE session_id = ? AND role = 'assistant' AND parent_message_id = ?
                     ORDER BY id ASC
-                    LIMIT 1
                     """,
                     (session_id, int(message_id)),
-                ).fetchone()
+                ).fetchall()
             elif role == "assistant":
                 paired_msg = conn.execute(
                     """
@@ -2524,6 +2584,9 @@ class SQLiteSessionStore:
                 turn_id = turn_row["id"]
                 was_active = turn_row["status"] in ACTIVE_TURN_STATUSES
 
+            if role == "user" and replaced_answer.is_being_replaced(conn, session_id, int(message_id)):
+                was_active = True
+
             if was_active:
                 return {
                     "deleted": False,
@@ -2547,22 +2610,23 @@ class SQLiteSessionStore:
                 if sibling is not None:
                     paired_msg = None
 
+            rows_to_delete = [msg, *([paired_msg] if paired_msg is not None else versions)]
             attachment_ids: list[str] = []
-            for m in [msg, paired_msg]:
-                if m is not None:
-                    atts = _json_loads(m["attachments_json"], [])
-                    for att in atts:
-                        aid = att.get("id") or att.get("attachment_id")
-                        if aid:
-                            attachment_ids.append(aid)
+            for m in rows_to_delete:
+                for att in _json_loads(m["attachments_json"], []):
+                    aid = att.get("id") or att.get("attachment_id")
+                    if aid:
+                        attachment_ids.append(aid)
 
+            # Events and submission links follow their turn (foreign keys).
             if turn_id is not None:
-                conn.execute("DELETE FROM turn_events WHERE turn_id = ?", (turn_id,))
                 conn.execute("DELETE FROM turns WHERE id = ?", (turn_id,))
+            conn.executemany(
+                "DELETE FROM turns WHERE session_id = ? AND assistant_message_id = ?",
+                [(session_id, m["id"]) for m in versions],
+            )
 
-            ids_to_delete = [int(message_id)]
-            if paired_msg is not None:
-                ids_to_delete.append(int(paired_msg["id"]))
+            ids_to_delete = [int(m["id"]) for m in rows_to_delete]
 
             # Splice the deleted rows out of the parent-pointer tree: children
             # of a deleted row inherit its parent, in descending id order so a
@@ -2583,6 +2647,17 @@ class SQLiteSessionStore:
                 f"DELETE FROM messages WHERE id IN ({','.join('?' * len(ids_to_delete))})",  # nosec B608
                 tuple(ids_to_delete),
             )
+            # An edited question names the same stored files as the question it
+            # replaces. A file goes only with the last message that shows it.
+            attachment_ids = [
+                aid
+                for aid in dict.fromkeys(attachment_ids)
+                if conn.execute(
+                    "SELECT 1 FROM messages WHERE session_id = ? AND instr(attachments_json, ?) LIMIT 1",
+                    (session_id, aid),
+                ).fetchone()
+                is None
+            ]
 
             session_row = conn.execute(
                 "SELECT summary_up_to_msg_id FROM sessions WHERE id = ?",
@@ -2680,7 +2755,8 @@ class SQLiteSessionStore:
         stats = conn.execute(
             """
             SELECT COUNT(*) AS total, COALESCE(MAX(seq), 0) AS last_seq,
-                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at
+                   MIN(timestamp) AS started_at, MAX(timestamp) AS ended_at,
+                   COUNT(CASE WHEN type = 'tool_call' THEN 1 END) AS tool_calls
             FROM turn_events WHERE turn_id = ?
             """,
             (turn_id,),
@@ -2729,6 +2805,7 @@ class SQLiteSessionStore:
             "total": total,
             "last_seq": int(stats["last_seq"]),
             "truncated": compacted or total != len(preview),
+            "tool_calls": int(stats["tool_calls"]),
             # How long the turn actually took, measured over *every* event
             # rather than the preview. The preview deliberately keeps only
             # tool and terminal events, so the moment the turn began — the
@@ -2753,6 +2830,7 @@ class SQLiteSessionStore:
             "total": len(events),
             "last_seq": max([int(event.get("seq") or 0) for event in events] or [0]),
             "truncated": omitted,
+            "tool_calls": sum(event.get("type") == "tool_call" for event in events),
             **_trace_bounds(min(stamps, default=None), max(stamps, default=None)),
         }
 
@@ -2872,6 +2950,7 @@ class SQLiteSessionStore:
                     leaf = conn.execute(
                         "SELECT MAX(id) FROM messages WHERE session_id=?", (session_id,)
                     ).fetchone()[0]
+                    leaf = replaced_answer.shown_version(conn, session_id, leaf)
                 rows = conn.execute(
                     """WITH RECURSIVE path(id, parent_id, role, depth) AS (
                         SELECT id, parent_message_id, role, 0 FROM messages WHERE session_id=? AND id=?

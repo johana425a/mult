@@ -942,7 +942,7 @@ class AgenticLoopPipeline:
             # resolved by the capability is the only tool authority.
             policy = context.metadata.get("mastery_policy")
             if policy is not None:
-                allowed = set(policy.allowed_tools)
+                allowed = set(policy.offered_tools)
                 composed = [name for name in composed if name in allowed]
             else:
                 composed = mastery_tool_surface(composed, _mastery_state_id(context))

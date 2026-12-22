@@ -12,6 +12,7 @@ import { bookRoute } from "@/lib/learning-routes";
 import { useTranslation } from 'react-i18next'
 
 import { BookApiError, bookApi, type BookWsEvent } from '@/lib/book-api'
+import { bookHealthKey, isWritten } from '@/lib/book-activity'
 import { bookErrorMessage } from '@/lib/book-errors'
 import { learnerActionNotice } from '@/lib/learner-failure'
 import type {
@@ -676,7 +677,7 @@ function BookPageInner() {
       if (
         canEditBook &&
         detail.book.status !== 'paused' &&
-        page.status !== 'ready' &&
+        !isWritten(page) &&
         page.status !== 'generating'
       ) {
         void compilePage(pageId)
@@ -1121,7 +1122,7 @@ function BookPageInner() {
               />
               <BookHealthBanner
                 bookId={selectedBookId}
-                refreshKey={detail?.book.updated_at}
+                refreshKey={bookHealthKey(detail)}
                 expectedRevision={expectedRevision}
                 onRevisionChange={applyBookRevision}
                 explorationFailed={!!detail?.book.metadata?.exploration_failed}
@@ -1229,7 +1230,7 @@ function BookPageInner() {
         {displayView === 'reader' && !chatOpen && (
           <button
             onClick={() => setChatOpen(true)}
-            className="absolute bottom-4 right-4 inline-flex items-center gap-2 rounded-full bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] shadow-lg hover:opacity-90"
+            className="absolute bottom-20 right-4 inline-flex items-center gap-2 rounded-full bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] shadow-lg hover:opacity-90"
           >
             <MessageSquare className="h-4 w-4" />
             {t('Chat')}
