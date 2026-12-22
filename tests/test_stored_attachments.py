@@ -42,7 +42,7 @@ class StoredAttachmentTests(unittest.TestCase):
 
     def test_every_reader_sees_the_stored_picture(self):
         with patch("deeptutor.services.config.load_config_with_main", return_value={}):
-            from deeptutor.api.routers.quiz_judge import _build_multimodal_user_content
+            from deeptutor.api.routers.quiz_judge import _picture_parts
         from deeptutor.services.llm.multimodal import _resolve_local_attachment_url
         from deeptutor.services.subagent.images import _image_bytes
 
@@ -50,13 +50,13 @@ class StoredAttachmentTests(unittest.TestCase):
         self.assertEqual((encoded, "image/png"), _resolve_local_attachment_url(self.url))
         self.assertEqual(b"png", _image_bytes(NS(base64="", url=self.url)))
         # A stored picture that is gone is left out; an external one is the provider's to fetch.
-        content = asyncio.run(_build_multimodal_user_content(text="批改", image_records=[
+        content = _picture_parts([
             {"url": self.url, "filename": "我的 图.png"},
             {"url": self.url.replace("a1", "a2")},
             {"url": "https://example.com/a.png"},
-        ]))
+        ])
         self.assertEqual([f"data:image/png;base64,{encoded}", "https://example.com/a.png"],
-                         [part["image_url"]["url"] for part in content[1:]])
+                         [part["image_url"]["url"] for part in content])
 
 
 if __name__ == "__main__":

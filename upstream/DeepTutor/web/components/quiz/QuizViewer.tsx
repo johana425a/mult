@@ -751,6 +751,7 @@ export default function QuizViewer({
           mime_type: image.mime,
         })),
         language: judgeLanguage,
+        session_id: sessionId ?? null,
       },
       {
         onChunk: (chunk) => {
@@ -762,7 +763,7 @@ export default function QuizViewer({
             };
           });
         },
-        onDone: (finalText) => {
+        onDone: (finalText, whole) => {
           setJudgments((prev) => {
             const current = prev[idx] ?? EMPTY_JUDGMENT;
             return {
@@ -785,7 +786,7 @@ export default function QuizViewer({
               () => {},
             );
           }
-          const judged = judgedVerdict(finalText);
+          const judged = whole ? judgedVerdict(finalText) : null;
           if (judged) recordVerdict(idx, answer, judged);
         },
         onError: (message) => {
@@ -801,7 +802,7 @@ export default function QuizViewer({
       },
     );
     judgeHandlesRef.current.set(idx, handle);
-  }, [answers, entryIds, idx, language, q, recordVerdict]);
+  }, [answers, entryIds, idx, language, q, recordVerdict, sessionId]);
 
   const handleStopAiJudge = useCallback(() => {
     judgeHandlesRef.current.get(idx)?.cancel();

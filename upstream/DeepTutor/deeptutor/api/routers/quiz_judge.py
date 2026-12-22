@@ -18,7 +18,14 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from deeptutor.runtime.agentic.think_stream import AnswerOnly
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.llm.config import get_llm_config
+from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.reasoning_params import WAITED_FOR_RETRIES
+from deeptutor.services.model_selection.conversation import (
+    conversation_llm_scope,
+    session_llm_selection,
+)
+from deeptutor.services.session.turn_rejection import TurnModelRequired
 from deeptutor.services.settings.interface_settings import get_response_language
 from integration.model_failures import failure_details
 
@@ -26,6 +33,17 @@ logger = logging.getLogger(__name__)
 _config = load_config_with_main("main.yaml", PROJECT_ROOT)
 
 router = APIRouter()
+
+# Sentences of ours, translated in web/locales/*/standalone.json.
+NO_MODEL = (
+    "The model of this conversation cannot be used. "
+    "Choose another one and send a message with it, then ask for the judgment again."
+)
+CANNOT_SEE = (
+    "This answer is only a picture, and the current model cannot read pictures. "
+    "Type the answer, or choose a model that reads pictures."
+)
+PICTURE_GONE = "The picture of this answer could not be found. Add it again or type the answer."
 
 
 _JUDGE_SYSTEM_PROMPTS = {
@@ -91,9 +109,11 @@ def _build_judge_user_prompt(
     correct_answer: str,
     explanation: str,
     user_answer: str,
-    has_image: bool,
     image_count: int = 0,
+    unseen_count: int = 0,
 ) -> str:
+    """The question and the answer. Of its pictures, *image_count* are sent along;
+    *unseen_count* are not, which the model has to know to judge fairly."""
     options_block = ""
     if options:
         try:
@@ -119,13 +139,19 @@ def _build_judge_user_prompt(
                 else "（仅提交了图片，无文字作答）"
             )
         )
-        if has_image:
+        if image_count:
             count_text = (
                 f"学习者另附了 {image_count} 张图片作为作答内容"
                 if image_count > 1
                 else "学习者另附了一张图片作为作答内容"
             )
             parts.append(f"{count_text}，请结合图片中的文字/公式/草图一并判定。")
+        if unseen_count:
+            parts.append(
+                f"学习者还附了 {unseen_count} 张图片，但你看不到。只评判你能看到的作答："
+                "结论之后先说明有图片没有看到、评判可能不完整，"
+                "不要猜测图片内容，也不要把可能写在图片里的内容算作缺漏。"
+            )
         parts.append("请针对该学习者的具体作答给出 AI 评判。")
     else:
         parts = [
@@ -146,7 +172,7 @@ def _build_judge_user_prompt(
                 else "(only an image was submitted, no typed answer)"
             )
         )
-        if has_image:
+        if image_count:
             if image_count > 1:
                 parts.append(
                     f"The learner attached {image_count} images as part of the answer. "
@@ -157,16 +183,19 @@ def _build_judge_user_prompt(
                     "The learner attached an image as part of the answer. "
                     "Read its text/formulas/sketches and factor it into the judgment."
                 )
+        if unseen_count:
+            parts.append(
+                f"The learner attached {unseen_count} image(s) that you cannot see. "
+                "Judge only what you can see: right after the verdict, say that pictures were "
+                "not read and the judgment may be incomplete. Do not guess what they show, and "
+                "do not count as missing what they may contain."
+            )
         parts.append("Produce an AI judgment that addresses this learner's specific answer.")
     return "\n\n".join(parts)
 
 
-async def _build_multimodal_user_content(
-    *,
-    text: str,
-    image_records: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    """Compose an OpenAI-style content-parts array with text + image blocks.
+def _picture_parts(image_records: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """The pictures of an answer as the image blocks of an OpenAI-style message.
 
     For ``url``-only records we resolve local AttachmentStore paths to
     base64 here (most providers can fetch external URLs themselves, but
@@ -176,7 +205,7 @@ async def _build_multimodal_user_content(
     """
     from deeptutor.services.storage import parse_attachment_url, read_attachment
 
-    content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+    content: list[dict[str, Any]] = []
 
     for record in image_records:
         b64 = record.get("base64") or ""
@@ -209,6 +238,27 @@ def _guess_image_mime(filename: str | None) -> str:
     }.get(ext, "image/png")
 
 
+async def _chosen_model(session_id: Any) -> dict[str, Any] | None:
+    """The model that the learner chose for the conversation of the quiz."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    from deeptutor.services.session import get_session_store
+
+    return session_llm_selection(await get_session_store().get_session(session_id))
+
+
+def _reads_pictures() -> bool:
+    """Whether the model in scope declares, or has shown, that it reads pictures."""
+    from integration.model_image_verification import require_verified_image_config
+
+    config = get_llm_config()
+    try:
+        require_verified_image_config(config)
+    except ValueError:
+        return False
+    return True
+
+
 @router.websocket("/questions/judge")
 async def websocket_quiz_judge(websocket: WebSocket):
     """Stream an AI judgment for a single quiz answer.
@@ -235,12 +285,13 @@ async def websocket_quiz_judge(websocket: WebSocket):
             "user_answer_image": str | null,  # legacy single-image form
             "image_filename": str | null,     # legacy filename for the above
             "language": "zh" | "en" | "de" | "uk",
+            "session_id": str,  # the conversation, whose model gives the judgment
         }
 
     Server → Client (streaming):
         {"type": "started"}
         {"type": "text", "content": "..."}        # zero or more
-        {"type": "done"}
+        {"type": "done", "unseen_pictures": 0}    # above 0 it is no verdict
         {"type": "error", "content": "..."}
     """
     from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
@@ -348,23 +399,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 }
             )
 
-    has_image = bool(image_records)
-
-    options_value = data.get("options") if isinstance(data.get("options"), dict) else None
-    system_prompt = _JUDGE_SYSTEM_PROMPTS.get(requested_language, _JUDGE_SYSTEM_PROMPTS["en"])
-    user_prompt = _build_judge_user_prompt(
-        language=requested_language,
-        question=question_text,
-        question_type=data.get("question_type") or "",
-        options=options_value,
-        correct_answer=data.get("correct_answer") or "",
-        explanation=data.get("explanation") or "",
-        user_answer=user_answer,
-        has_image=has_image,
-        image_count=len(image_records),
-    )
-
-    if not (user_answer.strip() or has_image):
+    if not (user_answer.strip() or image_records):
         await safe_send(
             {
                 "type": "error",
@@ -382,41 +417,44 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 pass
         return
 
+    options_value = data.get("options") if isinstance(data.get("options"), dict) else None
+    system_prompt = _JUDGE_SYSTEM_PROMPTS.get(requested_language, _JUDGE_SYSTEM_PROMPTS["en"])
+
     await safe_send({"type": "started"})
 
-    # Build a multimodal user message when ≥1 image was attached. We pass
-    # the full ``messages`` array to ``factory.stream`` so it forwards the
-    # content-parts unchanged (the single-image ``image_data`` kwarg only
-    # supports one image).
-    stream_kwargs: dict[str, Any] = {}
-    if has_image:
-        from deeptutor.services.llm import config as _llm_config_mod
-        from deeptutor.services.llm.capabilities import supports_vision
-
-        llm_cfg = _llm_config_mod.get_llm_config()
-        binding = getattr(llm_cfg, "binding", "openai") or "openai"
-        model = getattr(llm_cfg, "model", "") or ""
-        if supports_vision(binding, model):
-            user_content = await _build_multimodal_user_content(
-                text=user_prompt,
-                image_records=image_records,
-            )
+    async def judge() -> None:
+        """Stream the judgment by the model that is in scope."""
+        pictures = await asyncio.to_thread(_picture_parts, image_records)
+        if not pictures and not user_answer.strip():
+            await safe_send({"type": "error", "content": PICTURE_GONE})
+            return
+        if pictures and not _reads_pictures():
+            pictures = []
+            if not user_answer.strip():
+                await safe_send({"type": "error", "content": CANNOT_SEE})
+                return
+        unseen = len(image_records) - len(pictures)
+        user_prompt = _build_judge_user_prompt(
+            language=requested_language,
+            question=question_text,
+            question_type=data.get("question_type") or "",
+            options=options_value,
+            correct_answer=data.get("correct_answer") or "",
+            explanation=data.get("explanation") or "",
+            user_answer=user_answer,
+            image_count=len(pictures),
+            unseen_count=unseen,
+        )
+        # With pictures, the full ``messages`` array goes to ``factory.stream``,
+        # which forwards the content parts unchanged (the single-image
+        # ``image_data`` kwarg only supports one image).
+        stream_kwargs: dict[str, Any] = {}
+        if pictures:
             stream_kwargs["messages"] = [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
+                {"role": "user", "content": [{"type": "text", "text": user_prompt}, *pictures]},
             ]
-        else:
-            # Vision-incapable model — fall back to text-only judge so the
-            # learner still gets feedback on their typed answer.
-            logger.info(
-                "Judge: %s/%s does not support vision; dropping %d image(s)",
-                binding,
-                model,
-                len(image_records),
-            )
-
-    answer, said = AnswerOnly(), False
-    try:
+        answer, said = AnswerOnly(), False
         async with asyncio.timeout(2 * 60):
             async for chunk in llm_stream(
                 prompt=user_prompt,
@@ -433,8 +471,17 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 await safe_send({"type": "text", "content": text})
         # Thoughts without a verdict are no verdict.
         await safe_send(
-            {"type": "done"} if said else {"type": "error", "content": "AI judge failed."}
+            {"type": "done", "unseen_pictures": unseen}
+            if said
+            else {"type": "error", "content": "AI judge failed."}
         )
+
+    try:
+        with conversation_llm_scope(await _chosen_model(data.get("session_id"))):
+            await judge()
+    except (TurnModelRequired, LLMConfigError):
+        logger.warning("AI judge has no usable model", exc_info=True)
+        await safe_send({"type": "error", "content": NO_MODEL})
     except TimeoutError:
         await safe_send({"type": "error", "content": "AI judge timed out. Please try again."})
     except WebSocketDisconnect:

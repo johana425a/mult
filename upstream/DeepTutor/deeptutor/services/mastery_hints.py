@@ -41,6 +41,7 @@ import re
 import time
 from typing import Any
 
+from deeptutor.services.model_selection.conversation import session_llm_selection
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 from deeptutor.services.singleflight_cache import AsyncSingleFlightTTLCache
 from deeptutor.utils.plain_math import plain_math
@@ -116,6 +117,7 @@ class _Material:
     revision: int
     transcript: list[tuple[str, str]]
     anchor: str
+    model: dict[str, Any] | None = None
 
     def __bool__(self) -> bool:
         return bool(self.waypoint)
@@ -159,24 +161,26 @@ def _load_position(path_id: str) -> tuple[str, str, str, str, str, str, int, str
     )
 
 
-async def _load_transcript(session_id: str) -> tuple[list[tuple[str, str]], str]:
-    """The tail of the conversation, plus an anchor for where it has got to.
+async def _load_transcript(
+    session_id: str,
+) -> tuple[list[tuple[str, str]], str, dict[str, Any] | None]:
+    """The tail of the conversation, an anchor for where it has got to, and its model.
 
     The anchor is what the cache keys on. It is derived from the transcript
     itself rather than from a timestamp so that reopening a finished session
     reuses its hint instead of writing a new one every visit.
     """
     if not session_id:
-        return ([], "")
+        return ([], "", None)
     try:
         from deeptutor.services.session import get_session_store
 
         session = await get_session_store().get_session_with_messages(session_id)
     except Exception:
         logger.debug("ask-hint: session %s unreadable", session_id, exc_info=True)
-        return ([], "")
+        return ([], "", None)
     if not session:
-        return ([], "")
+        return ([], "", None)
     messages = [
         message
         for message in (session.get("messages") or [])
@@ -187,13 +191,13 @@ async def _load_transcript(session_id: str) -> tuple[list[tuple[str, str]], str]
         content = " ".join(str(message.get("content") or "").split())
         if content:
             tail.append((str(message.get("role")), content[:_MAX_MESSAGE_CHARS]))
-    return (tail, f"{len(messages)}")
+    return (tail, f"{len(messages)}", session_llm_selection(session))
 
 
 async def _collect(path_id: str, session_id: str) -> _Material:
     position = await asyncio.to_thread(_load_position, path_id)
     path_name, goal, module_name, waypoint, kp_type, status, revision, kp_id = position
-    transcript, anchor = await _load_transcript(session_id)
+    transcript, anchor, model = await _load_transcript(session_id)
     return _Material(
         path_name=path_name,
         goal=goal,
@@ -204,6 +208,7 @@ async def _collect(path_id: str, session_id: str) -> _Material:
         revision=revision,
         transcript=transcript,
         anchor=f"{kp_id}:{anchor}",
+        model=model,
     )
 
 
@@ -353,7 +358,7 @@ async def _generate(path_id: str, session_id: str, key_hint: str) -> AskHint:
 
         # Same call class as titles and starter lines — short, frequent, and
         # nobody asked for it — so it runs on the task model when one is set.
-        with task_llm_scope(TaskKind.MASTERY_ASK_HINT):
+        with task_llm_scope(TaskKind.MASTERY_ASK_HINT, material.model):
             raw = await asyncio.wait_for(
                 complete(
                     prompt=_render(material, zh),

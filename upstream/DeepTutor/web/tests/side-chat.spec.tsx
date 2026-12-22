@@ -95,6 +95,21 @@ describe("a conversation beside the main chat", () => {
     expect(line().open).toBe(false);
   });
 
+  it("remembers the model of its last question", () => {
+    const chat = sideChat();
+    const question = { type: "start_turn", content: "Why?" };
+    const model = { profile_id: "own", model_id: "b" };
+    chat.runner.ask({ ...question, llm_selection: model } as never, { role: "user", content: "Why?" });
+    [session(), done()].forEach((e) => line().receive(e));
+    expect(chat.state.llmSelection).toEqual(model);
+    // A message that names none leaves the server's memory of it as it is.
+    chat.ask();
+    [session(), done()].forEach((e) => line().receive(e));
+    expect(chat.state.llmSelection).toEqual(model);
+    chat.runner.ask({ ...question, llm_selection: null } as never, { role: "user", content: "Why?" });
+    expect(chat.state.llmSelection).toBeNull();
+  });
+
   it("does not send a second question while an answer is written", () => {
     const chat = sideChat();
     chat.ask();

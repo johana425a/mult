@@ -19,7 +19,7 @@ import {
   shouldAppendEventContent,
 } from "@/lib/stream";
 
-import type { StartTurnMessage, StreamEvent, SubmitUserReplyMessage } from "../model/protocol";
+import type { LLMSelection, StartTurnMessage, StreamEvent, SubmitUserReplyMessage } from "../model/protocol";
 
 /**
  * One conversation beside the main chat: the Little Tutor, a quiz follow-up,
@@ -55,6 +55,9 @@ export interface SideChatState {
   activeTurnId: string | null;
   /** The model that writes the current answer, once the server named it. */
   resolvedModel: unknown;
+  /** The model chosen for this chat, null for the default one. Not known
+   *  before its first question. */
+  llmSelection?: LLMSelection | null;
   /** Counts once `isStreaming` is false. */
   end: SideChatEnd | null;
 }
@@ -75,6 +78,7 @@ export function emptySideChat(): SideChatState {
 export interface SavedSideChat {
   sessionId: string;
   messages: SideChatMessage[];
+  llmSelection?: LLMSelection | null;
   /** The turn that is still running, if any. Its answer is not saved yet. */
   activeTurnId?: string | null;
 }
@@ -94,6 +98,7 @@ export function savedSideChat(sessionId: string, session: SessionDetail): SavedS
       trace: message.trace,
       resolvedModel: message.metadata?.resolved_model,
     })),
+    llmSelection: session.preferences?.llm_selection ?? null,
     activeTurnId: session.active_turns?.[0]?.turn_id,
   };
 }
@@ -236,6 +241,7 @@ export class SideChatRunner {
       ...emptySideChat(),
       sessionId: saved.sessionId,
       messages: saved.messages,
+      llmSelection: saved.llmSelection,
       isStreaming: turnId !== null,
       activeTurnId: turnId,
     });
@@ -326,9 +332,11 @@ export class SideChatRunner {
   private start(messages: SideChatMessage[]): void {
     if (!this.request) return;
     const client = this.open();
+    const { llm_selection: llmSelection = this.current.llmSelection } = this.request.message;
     this.set({
       ...this.current,
       messages,
+      llmSelection,
       isStreaming: true,
       currentStage: "",
       activeTurnId: null,
