@@ -27,6 +27,11 @@ UNUSED_FOLDERS = {
 UNUSED_FILES = {
     SITE_PACKAGES + 'PyWin32.chm': 'pywin32 help file',
     SITE_PACKAGES + 'cv2/opencv_videoio_ffmpeg500_64.dll': 'OpenCV video files; only still images are read (OCR)',
+    # The Windows wheel of LiteLLM damages these copies (CRLF), so tiktoken would replace them.
+    **{SITE_PACKAGES + 'litellm/litellm_core_utils/tokenizers/' + name:
+       'tokenizer tables; runtime/tiktoken-cache holds the verified ones (scripts/offline_tokenizer.py)'
+       for name in ('9b5ad71b2ce5302211f9c61530b329a4922fc6a4', 'ec7223a39ce59f226a68acc30dc1af2788490e15',
+                    'fb374d419588a4632f3f557e76b4b70aebbca790')},
 }
 
 # botocore describes every AWS service. LiteLLM can only reach Bedrock and the sign-in services.
@@ -39,6 +44,9 @@ LOCALE_FOLDERS = ('runtime/desktop/locales/', 'runtime/chromium/chrome-win64/loc
 LOCALES_KEPT = frozenset({'en-US', 'en-GB', 'zh-CN', 'zh-TW', 'ja', 'ko', 'de', 'fr', 'es', 'es-419',
                           'pt-BR', 'pt-PT', 'ru', 'vi', 'ar'})
 
+# The classroom server runs its compiled .next folder. What it reads beside that is Markdown,
+# JSON, JavaScript and public/, never the TypeScript it was compiled from.
+CLASSROOM_SOURCE = re.compile(r'runtime/openmaic-standalone/(?!public/).+\.tsx?$')
 DEVELOPMENT_FILE = re.compile(r'(?:\.d\.[cm]?ts|\.map|\.pdb)$')
 
 
@@ -60,6 +68,8 @@ def unused_reason(name: str) -> str | None:
                 return 'browser languages the app does not offer'
     if name.startswith('runtime/') and '/node_modules/' in name and DEVELOPMENT_FILE.search(name):
         return 'type declarations, source maps and debug symbols'
+    if '/node_modules/' not in name and CLASSROOM_SOURCE.match(name):
+        return 'TypeScript sources of the compiled classroom'
     return None
 
 
