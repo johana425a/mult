@@ -847,5 +847,8 @@
   "The model could not accept this request as sent. It was not retried unchanged.": "模型服务没有接受这次请求。请换一个模型，或者检查模型设置。",
   "The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.": "和模型服务的连接中断了。请检查网络或代理后再试。",
   "The saved model selection changed or expired. Select the intended model again.": "之前选择的模型已经变了或失效，请重新选择模型。",
-  "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "这次的内容对所选模型来说太长，它一次最多读 {{count}} 个 token。请缩小阅读范围，或者换一个上下文更大的模型。"
+  "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "这次的内容对所选模型来说太长，它一次最多读 {{count}} 个 token。请缩小阅读范围，或者换一个上下文更大的模型。",
+  "First choose a file above and press “Use the current reading range”.": "请先在上面选一个文件，再点“使用当前阅读范围”。",
+  "First choose a material.": "请先选择一份资料。",
+  "Now write what you want to learn.": "再写下你想学到什么，就能生成。"
 }

@@ -965,7 +965,15 @@ export function EducationStudio() {
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border)] pt-5">
                     <p className="max-w-sm text-xs leading-relaxed text-[var(--muted-foreground)]">
                       {configured
-                        ? standaloneCopy("Generation sends the selected materials and learning goals to the model above. The model is fixed when the task starts.")
+                        ? standaloneCopy(
+                            // The button is off until both are there, so say which one is missing.
+                            !materialId
+                              ? sourcePicker?.kind === 'workspace'
+                                ? "First choose a file above and press “Use the current reading range”."
+                                : "First choose a material."
+                              : !goal.trim()
+                                ? "Now write what you want to learn."
+                                : "Generation sends the selected materials and learning goals to the model above. The model is fixed when the task starts.")
                         : standaloneCopy("Try the example or configure your own model to generate a classroom.")}
                     </p>
                     {configured ? (
