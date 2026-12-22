@@ -29,11 +29,15 @@ flowchart TD
 | OpenMAIC のイベント変換 | [`harness-agent.ts`](../upstream/OpenMAIC/lib/agent/runtime/harness-agent.ts) |
 | 作業画面と授業の進行管理 | [`runner.ts`](../upstream/OpenMAIC/lib/server/agent-runtime/runner.ts)、[`director-loop.ts`](../upstream/OpenMAIC/lib/chat/pi/director-loop.ts) |
 | Harness の再起動と状態ファイルの保護 | [`harness_recovery.py`](../integration/harness_recovery.py)、[`state_files.mjs`](../integration/harness/state_files.mjs) |
+| ウィンドウを開いている間に終わったサービスの再起動 | [`service-watch.cjs`](../desktop/service-watch.cjs) |
 | 回答の根拠の検査と未確認の注記 | [`evidence_guard.py`](../integration/evidence_guard.py)、[`learner_record.py`](../integration/learner_record.py)（学習者の記録についての判定） |
 | 学習者の指示の抽出と照合 | [`learner_requirements.py`](../integration/learner_requirements.py) |
 | 会話をモデルの上限に収める要約 | [`compaction.mjs`](../integration/harness/compaction.mjs) |
 | 認証付きの内部 API とファイルリンク | [`portal/app.py`](../portal/app.py) |
 | 埋め込み授業画面のデータ保存 | [`deepsteam-local-pool.ts`](../upstream/OpenMAIC/lib/persistence/deepsteam-local-pool.ts) |
+| 本文に書かれたツールの呼び出しと思考の読み取り | [`model_text_protocols.py`](../integration/model_text_protocols.py) |
+| この環境で使える機能の判断 | [`capability_availability.py`](../upstream/DeepTutor/deeptutor/runtime/capability_availability.py) |
+| 再生成が終わるまでの元の回答の保管 | [`replaced_answer.py`](../upstream/DeepTutor/deeptutor/services/session/replaced_answer.py) |
 | サービスが返す文の翻訳 | [`service-message.ts`](../upstream/DeepTutor/web/lib/service-message.ts) |
 | 操作に伴う動き | [`interaction-motion.ts`](../upstream/DeepTutor/web/shared/ui/interaction-motion.ts) |
 | 拡張機能と修復処理の管理 | [`extensions.mjs`](../integration/harness/extensions.mjs)、[`repairs.mjs`](../integration/harness/repairs.mjs)、[`repair_bundle.py`](../scripts/repair_bundle.py) |
@@ -150,5 +154,13 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0045 | [モデルが書いたままの図を描く](adr-0045-drawings-as-models-write-them.md) |
 | 0046 | [読めない資料と、応答しないベクトルサービスに耐える知識ベース](adr-0046-knowledge-base-reliability.md) |
 | 0047 | [ノートを必ず残し、最後まで読む](adr-0047-notes-kept-and-read-in-full.md) |
+| 0050 | [チャット画面の設定、調査の終わり、会話が属する画面](adr-0050-settings-and-surfaces-in-chat.md) |
 | 0051 | [読む画面の文字の並びと、スタイルを作る範囲](adr-0051-reader-text-layout.md) |
+| 0052 | [授業を作る資料の図・範囲・容量](adr-0052-pictures-and-range-of-a-lesson.md) |
+| 0053 | [設定画面の言葉と状態](adr-0053-settings-in-the-learners-words.md) |
+| 0054 | [終了は必ず終わる](adr-0054-quitting-always-ends.md) |
+| 0055 | [生成した画像と動画はその場で表示する](adr-0055-generated-media-is-shown.md) |
+| 0056 | [チャットの Web 検索は、設定で選んだ検索サービスを使う](adr-0056-chat-web-search-with-the-learners-service.md) |
+| 0057 | [OpenAI のモデルが受け付ける設定は、名前の版番号で判断する](adr-0057-what-openai-models-accept.md) |
+| 0058 | [記述の答えは、言葉ではなく意味で判定する](adr-0058-written-answers-are-judged-by-meaning.md) |
 | 0060 | [授業は選んだ教材から始め、カードには実際に読んだ箇所だけを載せる](adr-0060-lesson-sources.md) |

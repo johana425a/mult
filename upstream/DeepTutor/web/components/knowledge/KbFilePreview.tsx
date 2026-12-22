@@ -9,7 +9,6 @@ import {
   Copy,
   Download,
   FileText,
-  Loader2,
   Maximize2,
   Minimize2,
   PanelLeftClose,
@@ -17,22 +16,12 @@ import {
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
+import PreviewLoading from "@/components/chat/preview/PreviewLoading";
 import {
   previewKindFor,
   resolveSourceUrl,
   type FilePreviewSource,
 } from "@/components/chat/preview/previewerFor";
-
-// Full-size loading placeholder. Crucially, giving each dynamic() its own
-// `loading` keeps chunk-load suspension *inside* the preview pane. Without it,
-// the suspension bubbles up to the route-level <Suspense> wrapping the whole
-// page, so first-preview / file-type-switch flashed the entire page to a
-// spinner.
-const PreviewLoading = () => (
-  <div className="flex h-full w-full items-center justify-center bg-[var(--background)]">
-    <Loader2 className="h-4 w-4 animate-spin text-[var(--muted-foreground)]" />
-  </div>
-);
 
 // Reuse the chat renderers — they're pure presentation given (url, filename)
 // and don't carry chat-specific state. next/dynamic's compiler requires the

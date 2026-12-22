@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import ts from "typescript";
 
 const root = process.cwd();
 const portablePath = (value: string) => value.replaceAll("\\", "/");
@@ -89,6 +90,45 @@ test("the canonical tooltip owns every tooltip role and guards import paths", ()
   const eslintConfig = fs.readFileSync(path.join(root, "eslint.config.mjs"), "utf8");
   assert.match(eslintConfig, /no-restricted-imports/);
   assert.match(eslintConfig, /JSXAttribute\[name\.name='title'\]/);
+});
+
+test("every lazily loaded component waits inside its own boundary", () => {
+  // next/dynamic adds a boundary only when it is given `loading` or
+  // `ssr: false`. Without one, the wait blanks the whole page.
+  const violations: string[] = [];
+  let checked = 0;
+  for (const file of allSources) {
+    const source = fs.readFileSync(file, "utf8");
+    const importName = /import\s+(\w+)\s+from\s+["']next\/dynamic["']/.exec(source)?.[1];
+    if (!importName) continue;
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && node.expression.getText(tree) === importName) {
+        checked += 1;
+        const options = node.arguments[1];
+        const bounded =
+          options !== undefined &&
+          ts.isObjectLiteralExpression(options) &&
+          options.properties.some((property) => {
+            const name = property.name?.getText(tree);
+            if (name === "loading") return true;
+            return (
+              name === "ssr" &&
+              ts.isPropertyAssignment(property) &&
+              property.initializer.kind === ts.SyntaxKind.FalseKeyword
+            );
+          });
+        if (!bounded) {
+          const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
+          violations.push(`${portablePath(path.relative(root, file))}:${line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+  }
+  assert.ok(checked > 0);
+  assert.deepEqual(violations, []);
 });
 
 test("tracked source contains no editor backups or generated trash", () => {
