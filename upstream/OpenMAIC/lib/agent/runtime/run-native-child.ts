@@ -11,6 +11,7 @@ import type {
   StreamFn,
 } from '@earendil-works/pi-agent-core';
 import { buildAgent } from './build-agent';
+import { usedTools } from './harness-agent';
 
 const EMPTY_USAGE = {
   input: 0,
@@ -31,6 +32,8 @@ export interface NativeChildRunResult {
   executionCount: number;
   dispatchedActionCount: number;
   providerTransportCount: number;
+  /** Tools that worked in this run; see `usedTools`. */
+  evidenceTools: string[];
 }
 
 export interface RunNativeChildOptions {
@@ -333,6 +336,7 @@ export async function runNativeChild(opts: RunNativeChildOptions): Promise<Nativ
     executionCount,
     dispatchedActionCount,
     providerTransportCount,
+    evidenceTools: usedTools(messages),
   };
   if (externallyCancelled) {
     return { ...base, status: 'cancelled', stopReason: 'aborted' };

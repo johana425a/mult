@@ -166,6 +166,11 @@ class AgentLoopState:
     tool_steps: int = 0
     reasoning_budget_recoveries: int = 0
     sources: list[dict[str, Any]] = field(default_factory=list)
+    # DeepSteam (ADR-0024): what this turn's successful tools prove, whether
+    # source text came with the prompt, and the prose of earlier rounds.
+    evidence: set[str] = field(default_factory=set)
+    source_supplied: bool = False
+    earlier_prose: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -272,6 +277,20 @@ def _reasoning_item_text(item: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _evidence_guard() -> Any:
+    # Imported on use, like the Harness bridge in ``pipeline.run``.
+    from integration import evidence_guard
+
+    return evidence_guard
+
+
+def _source_in_prompt(context: UnifiedContext) -> bool:
+    """Whether textbook excerpts or images were handed over with this turn."""
+    if "[excerpt " in str(context.metadata.get("mastery_lesson_brief") or ""):
+        return True
+    return any(getattr(item, "type", "") == "image" for item in context.attachments or [])
+
+
 class AgentLoop:
     """Run one chat turn as a single agent loop over one conversation."""
 
@@ -317,6 +336,7 @@ class AgentLoop:
         )
         async with self.stream.stage(self.stage, source=self.source):
             seed_block = await self.pipeline._retrieve_kb_seed_block(self.context, self.stream)
+            state.source_supplied = bool(seed_block.strip()) or _source_in_prompt(self.context)
             capability_seed = self.pipeline._capability_pre_loop_seed(self.context)
             seed_block = "\n\n".join(
                 block
@@ -333,6 +353,8 @@ class AgentLoop:
                 kb_seed=seed_block,
                 include_tool_manifest=bool(self.tool_schemas),
             )
+            if messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+                messages[0]["content"] += _evidence_guard().PROMPT_RULE
             try:
                 outcome = await self._run_loop(
                     messages=messages,
@@ -421,6 +443,7 @@ class AgentLoop:
         settlement_started = False
         reasoning_only_recoveries = 0
         finish_redirect_used = False
+        evidence_redirect_used = False
         continued_answer_parts: list[str] = []
         while True:
             settling = state.exploration_rounds >= exploration_budget
@@ -629,12 +652,27 @@ class AgentLoop:
                 finish_redirect = self.pipeline._capability_finish_instruction(
                     self.context, final_text
                 )
+                evidence_missing = await self._missing_evidence(
+                    _join_answer_parts(continued_answer_parts, final_text), state
+                )
+                redirects = []
                 if finish_redirect and not finish_redirect_used:
-                    await self._discard_deferred_output(result)
                     finish_redirect_used = True
+                    redirects.append(finish_redirect)
+                if evidence_missing and not evidence_redirect_used and not continued_answer_parts:
+                    # The answer claims, or was asked for, a lookup that no tool
+                    # made. Withdraw it once so the model can really look.
+                    evidence_redirect_used = True
+                    redirects.append(
+                        _evidence_guard().correction_prompt(
+                            evidence_missing, getattr(self.context, "language", "en")
+                        )
+                    )
+                if redirects:
+                    await self._discard_deferred_output(result)
                     if result.text:
                         messages.append(_assistant_round_message(result))
-                    self._append_loop_instruction(messages, finish_redirect)
+                    self._append_loop_instruction(messages, "\n\n".join(redirects))
                     continue
                 # A capability may settle what the model left undone (mastery
                 # poses the missing question card server-side). Asked at every
@@ -648,7 +686,10 @@ class AgentLoop:
                 final_override = self.pipeline._capability_final_text_override(
                     self.context, final_text
                 )
+                note = self._unverified_note(evidence_missing)
                 if final_override is not None:
+                    if note and final_override.strip():
+                        final_override = f"{final_override.rstrip()}\n\n{note}"
                     await self._discard_deferred_output(result)
                     if not self.context.capability_output.answer_published:
                         await self.pipeline._emit_protocol_fallback_final_response(
@@ -663,9 +704,12 @@ class AgentLoop:
                 await self._release_deferred_output(result)
                 # Finish: the text streamed live this round IS the answer.
                 messages.append(_assistant_round_message(result))
+                final_text, visible_text = await self._publish_note(
+                    note, final_text, result.visible_text
+                )
                 return await self._finalize_finish(
                     final_text,
-                    visible_text=result.visible_text,
+                    visible_text=visible_text,
                     continued_answer_parts=continued_answer_parts,
                     provider_response_state=_provider_response_state(
                         result.response_output_items,
@@ -710,6 +754,7 @@ class AgentLoop:
                 # capabilities act on it (partner_group saves the formal answer
                 # from the very round it classifies).
                 await self._release_deferred_output(result)
+                state.earlier_prose.append(self._clean(result.text))
             assistant = assistant_message_with_tool_calls(
                 result.text,
                 result.tool_calls,
@@ -733,6 +778,8 @@ class AgentLoop:
             )
             state.tool_steps += 1
             state.sources.extend(dispatch.sources)
+            for used in getattr(dispatch, "succeeded_tools", ()):
+                state.evidence |= _evidence_guard().evidence_of(used)
             messages.extend(dispatch.tool_messages)
             extend_transient_model_messages(self._transient_model_messages, dispatch.model_messages)
 
@@ -825,6 +872,32 @@ class AgentLoop:
         )
         messages[:] = prefix
         return len(messages)
+
+    async def _missing_evidence(self, final_text: str, state: AgentLoopState) -> str:
+        """Name the lookup this answer claims but no tool made (ADR-0024)."""
+        buffers = getattr(self.pipeline, "_capability_buffers_visible_output", None)
+        if not final_text.strip() or (callable(buffers) and buffers(self.context)):
+            return ""  # private protocol output is not a prose answer
+        return await _evidence_guard().missing_for_turn(
+            self.context,
+            "\n".join([*state.earlier_prose, final_text]),
+            state.evidence,
+            supplied=state.source_supplied,
+        )
+
+    def _unverified_note(self, missing: str) -> str:
+        if not missing:
+            return ""
+        return _evidence_guard().unverified_note(missing, getattr(self.context, "language", "en"))
+
+    async def _publish_note(
+        self, note: str, final_text: str, visible_text: str
+    ) -> tuple[str, str]:
+        """Show the server's note under an answer that has already streamed."""
+        if not note:
+            return final_text, visible_text
+        await self.pipeline._emit_protocol_fallback_final_response(self.stream, f"\n\n{note}")
+        return f"{final_text.rstrip()}\n\n{note}", f"{visible_text.rstrip()}\n\n{note}"
 
     async def _deliver_settled_cards(self) -> None:
         deliver = getattr(self.pipeline, "_deliver_settled_cards", None)
@@ -952,9 +1025,17 @@ class AgentLoop:
             result.text.strip() and not self._clean(result.text)
         )
         messages.append(_assistant_round_message(result))
+        # No round is left for a correction here, so a claim without evidence
+        # goes straight to the note.
+        note = self._unverified_note(
+            await self._missing_evidence(
+                _join_answer_parts(continued_answer_parts or [], self._clean(result.text)), state
+            )
+        )
+        final_text, visible_text = await self._publish_note(note, result.text, result.visible_text)
         return await self._finalize_finish(
-            result.text,
-            visible_text=result.visible_text,
+            final_text,
+            visible_text=visible_text,
             continued_answer_parts=continued_answer_parts,
             empty_response_kind=("reasoning_only" if reasoning_without_answer else None),
             provider_response_state=_provider_response_state(

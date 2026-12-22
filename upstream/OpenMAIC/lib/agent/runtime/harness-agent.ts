@@ -56,6 +56,28 @@ const questionText = (envelope:any) => (envelope.questions || []).map((question:
   `${index+1}. ${question.question || question.title || question.prompt || ''}` +
   (question.options?.length ? '\n'+question.options.map((option:any,i:number)=>`${option.id || i+1}: ${option.label || option}`).join('\n') : '') +
   (question.multiSelect ? '\n(You may select more than one option.)' : '')).join('\n\n');
+/** Names of the tools that really worked, including the ones a child teacher reported (ADR 0024). */
+export function usedTools(messages: readonly any[]): string[] {
+  return messages.filter(row=>row?.role==='toolResult' && !row.isError).flatMap(row=>{
+    // exec reports a failed run in its result text, not as a tool error.
+    if(row.toolName==='exec' && /^\s*\{"status":"(?:failed|cancelled)"/.test(textOf(row))) return [];
+    // The workbench's own "read" opens a skill guide; the Host's "read" opens a file.
+    const name=row.toolName==='read' && !row.details?.harness ? 'read_skill' : String(row.toolName);
+    return [name,...(Array.isArray(row.details?.evidenceTools) ? row.details.evidenceTools : [])];
+  });
+}
+/**
+ * The note to show under text that claims a lookup nobody made, or ''. The rule
+ * lives in integration/evidence_guard.py. A portal that cannot answer must not
+ * end the lesson, so the text then stays as the model wrote it.
+ */
+export async function evidenceNote(answer: string, tools: string[], options: {supplied?: boolean; earlier?: string[]} = {}): Promise<string> {
+  if(!answer.trim()) return '';
+  try {
+    const value=await harnessRequest('evidence-note',{answer,tools,supplied:options.supplied===true,earlier_tools:options.earlier || []},AbortSignal.timeout(5000));
+    return typeof value.note==='string' ? value.note : '';
+  } catch(error) { console.warn('Evidence check unavailable:',safeError(error)); return ''; }
+}
 const nativeQuestions = (questions:any[]) => questions.map((question,index)=>({...question,
   question:question.question || question.title || question.prompt,
   ...(question.options?.length ? {options:question.options.map((option:any,i:number)=>({
@@ -206,7 +228,13 @@ export function createHarnessAgent(opts: BuildAgentOptions): Agent {
         currentTask=value.task;cursor=value.next_seq;
         for(const event of value.events||[]) {
           if(event.type==='execution/provider-call') opts.onProviderTransport?.(event.count);
-          if(event.type==='assistant/message') await liveText(event.stream_id || String(event.seq),event.text||'',true);
+          if(event.type==='assistant/message') {
+            const text=event.text||'';
+            // Classroom teachers get their note where their speech is parsed.
+            const note=surface.surface==='openmaic-workbench' && !inherited ? await evidenceNote(text,usedTools(state.messages.slice(history.length)),
+              {supplied:request.interaction.images.length>0 || prompt.length>400,earlier:usedTools(history)}) : '';
+            await liveText(event.stream_id || String(event.seq),note ? `${text}\n\n${note}` : text,true);
+          }
           if(event.type==='deliverables/presented') {
             const secret=await token();
             const links=(event.files||[]).map((file:any,index:number)=>{
