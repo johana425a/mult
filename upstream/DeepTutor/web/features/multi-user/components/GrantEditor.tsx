@@ -592,7 +592,7 @@ export function GrantEditor({
                             (extension) => (
                               <CheckRow
                                 key={extension.id}
-                                label={extension.name}
+                                label={t(extension.name)}
                                 description={`${extension.id} · ${extension.version}`}
                                 checked={Boolean(
                                   grant.learning_policy?.reading.extensions.includes(

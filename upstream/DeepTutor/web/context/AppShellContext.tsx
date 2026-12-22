@@ -42,6 +42,7 @@ import {
   readStoredCodeBlockTheme,
   readStoredCodeBlockWrapLongLines,
   readStoredLanguage,
+  readStoredResponseLanguage,
   writeStoredResponseLanguage,
   readStoredSidebarCollapsed,
   writeStoredActiveSessionId,
@@ -73,6 +74,37 @@ interface AppShellContextValue {
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
+
+/**
+ * Take over the reply language the server settled on since the last visit.
+ *
+ * It can change without this browser: an unpicked one follows the interface
+ * language. The browser's copy went on being sent with every turn until the
+ * settings page happened to be opened.
+ */
+async function adoptSavedReplyLanguage(signal: AbortSignal): Promise<void> {
+  try {
+    const response = await apiFetch(apiUrl("/api/settings/ui"), {
+      signal,
+      skipAuthRedirect: true,
+    });
+    if (!response.ok) return;
+    const saved = (await response.json()) as {
+      language?: unknown;
+      response_language?: unknown;
+    };
+    // Settings for another interface language are not this browser's settings.
+    const language = readStoredLanguage();
+    if (saved.language !== language) return;
+    if (typeof saved.response_language !== "string") return;
+    const reply = resolveResponseLanguage(saved.response_language, language);
+    if (!signal.aborted && reply !== readStoredResponseLanguage()) {
+      writeStoredResponseLanguage(reply);
+    }
+  } catch {
+    // Offline or signed out: the stored copy stays in use.
+  }
+}
 
 export function AppShellProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
@@ -131,6 +163,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) {
           setLanguageReady(true);
         }
+        await adoptSavedReplyLanguage(controller.signal);
         return;
       }
       fallbackTimer = setTimeout(() => {

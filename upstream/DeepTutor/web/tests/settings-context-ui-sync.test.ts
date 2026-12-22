@@ -139,6 +139,18 @@ test("settings-context: persistUiSettingsPatch can save theme without sending co
   });
 });
 
+test("settings-context: a new interface language reports the reply language that follows it", async () => {
+  const read = (settingsContext as any).fetchReplyLanguage;
+  const answer = (body: unknown, ok = true) => async () => ({ ok, json: async () => body }) as Response;
+
+  assert.equal(await read(answer({ language: "zh", response_language: "zh" })), "zh");
+  assert.equal(await read(answer({ language: "zh", response_language: "ja" })), "ja");
+  assert.equal(await read(answer({ language: "zh" })), "zh");
+  // The preference itself is saved, so a failed read is no error.
+  assert.equal(await read(answer({}, false)), null);
+  assert.equal(await read(async () => { throw new Error("offline"); }), null);
+});
+
 test("settings-context: syncLoadedCodeBlockSettingsToAppShell handles string boolean representations from backend", () => {
   const sync = (settingsContext as any).syncLoadedCodeBlockSettingsToAppShell;
 

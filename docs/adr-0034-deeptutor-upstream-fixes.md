@@ -33,6 +33,9 @@ v1.7.7 へ丸ごと入れ替えると、DeepSteam が作り直した会話の実
 - Windows では、保存先のパス全体が 260 文字以上になると保存に失敗します。論文のように長い名前のファイルを添付すると起こりました。パスの長さに合わせて名前を短くし、保存先の移動で短くする長さが変わっても、添付の ID で見つけられるようにしました（`services/storage/attachment_store.py`）。
 - 同じ場所への一時ファイルの名前を保存ごとに変え、ほかのプロセスがファイルを開いている間は短い間隔で置き換えを再試行します。
 
+- 回答の言語は、初回起動のときにシステムの言語で保存していました。画面の言語を中国語に変えても、回答は元の言語のままでした。学習者が回答の言語を選ぶまでは、画面の言語に合わせます。初回起動で保存した値には印（`response_language_is_default`）を付け、本人が選ぶと印を外します。既存の環境では、値が初回起動のままなら一度だけ印を付けます（`services/settings/interface_settings.py`、`scripts/initialize_deepsteam.py`）。画面側は起動時に、保存済みの回答の言語を読み直します。
+- 読書の拡張機能の名前は、管理画面で英語のまま表示していました。画面の言語で表示します。
+
 ## 入っていない部品を使う選択肢
 
 インストール版には、一部の外部サービスのパッケージを入れていません。
@@ -54,6 +57,8 @@ v1.7.7 へ丸ごと入れ替えると、DeepSteam が作り直した会話の実
 ## 確認
 
 `tests/test_deeptutor_conversation_fixes.py` が、上の動作を利用者から見た結果で確認します。変更前のソースではほとんどが失敗します。
+
+`tests/test_reply_language_default.py` が、回答の言語の決め方を確認します。
 
 `tests/test_deeptutor_unavailable_choices.py` と `web/tests/partner-unavailable-channels.spec.tsx` が、使えない選択肢の扱いを確認します。
 
