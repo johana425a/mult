@@ -568,9 +568,9 @@
     },
     {
       "path": "docs/adr-0024-evidence-before-claims.md",
-      "bytes": 8823,
-      "sha256": "fd45a5ac97e4eb8597dadaebccf6527a3467433d82fd76b560c3f1a15ffdd779",
-      "git_blob_sha": "8eeb265e62fbe47fbd8d567c94b2c3ca3a53d21a"
+      "bytes": 10475,
+      "sha256": "9bacd968281a972d8146847c3d2c6bb9ed533e843b3a8504a94364d9ad8b6c11",
+      "git_blob_sha": "cacf9cd33c7b4474c6dfa82e9c15db7446114203"
     },
     {
       "path": "docs/adr-0025-host-recovery-and-state-files.md",
@@ -1360,15 +1360,15 @@
     },
     {
       "path": "integration/evidence_guard.py",
-      "bytes": 38399,
-      "sha256": "8a822f861fae7fddd4b212a3d64819657dd78e98ba3bb39e7d04b80fc2ef993e",
-      "git_blob_sha": "c9f7829fc21a4e9dfbe7d44f6df2322778199068"
+      "bytes": 45732,
+      "sha256": "b36d6a6053c209e989162892322d883178900a964fbe0fe5fa561507ef0548c6",
+      "git_blob_sha": "cd7b5e96a1dcf1615b3c2e9c47c84a1b3048823e"
     },
     {
       "path": "integration/evidence_text.py",
-      "bytes": 3133,
-      "sha256": "8641970b9b0fa4bab39bf69f3f5a78d3d2d6bb354e24b6ffdf25bb7bc3a14f40",
-      "git_blob_sha": "7bf6cdfc60210974f454219100be9098354e19cd"
+      "bytes": 4194,
+      "sha256": "d362c34852ae4f0d49a51b202daa72d8dc8ac4f9508bb3faed4f04c467447f1d",
+      "git_blob_sha": "9c7a29d3eba72d4608631e0ca148055b9fe3da40"
     },
     {
       "path": "integration/execution_workspace_binding.py",
@@ -1774,9 +1774,9 @@
     },
     {
       "path": "integration/learner_record.py",
-      "bytes": 22137,
-      "sha256": "662c7c33e61db3625156b481fd7733d4a08ba90a175c1f2cb3d6eb99952a16de",
-      "git_blob_sha": "e35b8426ce1406cf86798aab5a6814b07bbb59b9"
+      "bytes": 23221,
+      "sha256": "2529b875a2ebf49db55b9d4b6a1988be6a4bebde35b09ae23c252c78ec633de0",
+      "git_blob_sha": "e31aded5920db2662fb6e9071cf7e0202839424b"
     },
     {
       "path": "integration/learner_requirements.py",
@@ -7420,15 +7420,15 @@
     },
     {
       "path": "tests/test_evidence_guard.py",
-      "bytes": 22132,
-      "sha256": "e9d45bbcee9884c34df6534763d08ce87e42455e2eed01d3ce69119b19775348",
-      "git_blob_sha": "9dca7aaa2b8971597a213efbbedfcfec83e3573c"
+      "bytes": 24027,
+      "sha256": "43ef059b768b7e0a29cb3a38424efc8cbab6b9a8c4875aa2907ac0a688da0a73",
+      "git_blob_sha": "c2df07ed07a5b440ec499ca797916f637d704a68"
     },
     {
       "path": "tests/test_evidence_wording.py",
-      "bytes": 28631,
-      "sha256": "e662b81fb3c30724769dbdbc6fa8ed464043bdf33a0f6f28d3d53c0d176f8cb3",
-      "git_blob_sha": "c66cb58369ba8d3b58c8ab0e31a7432d3359b43d"
+      "bytes": 53444,
+      "sha256": "5a735d24fea51723f70e6eef8d165b82610b2c6fdb759f2a292be66fcb083081",
+      "git_blob_sha": "acc160fd1b24dd99757aa0810172b15b134ab097"
     },
     {
       "path": "tests/test_execution_portal.py",
@@ -7498,9 +7498,9 @@
     },
     {
       "path": "tests/test_harness_turn_journeys.py",
-      "bytes": 92775,
-      "sha256": "bbdca331bd463390c18d2eabb02b18a59e2adf560b9d3c817fc2a0ea67738d8f",
-      "git_blob_sha": "93bb08dd9aed55a83a3f749fbd340cc48ca1bc85"
+      "bytes": 93740,
+      "sha256": "9e3d817d7584126bdcb59ee6443cb86a43333b3cd70dff644a84019a2394493b",
+      "git_blob_sha": "0ef01afc76a1116c6c795117ebf51fef5236eb02"
     },
     {
       "path": "tests/test_history_preview.py",
