@@ -162,3 +162,53 @@ def test_a_later_judgement_replaces_the_open_one(bank):
     asyncio.run(store.upsert_notebook_entries(session_id, [item]))
     row = next(row for row in entries(store) if row["question_id"] == "q_3")
     assert (row["result"], row["is_correct"], row["resolved"]) == ("correct", True, True)
+
+
+def judged(bank, question_id, result, answer="我的回答"):
+    """Send one verdict for a stored question; the row and whether it is a mistake."""
+    store, session_id, _ = bank
+    item = {"question_id": question_id, "question": "题目", "user_answer": answer,
+            "result": result, "turn_id": "t1", "is_correct": result == "correct"}
+    asyncio.run(store.upsert_notebook_entries(session_id, [item]))
+    row = next(row for row in entries(store) if row["question_id"] == question_id)
+    mistakes = {row["question_id"] for row in entries(store, mistakes_only=True)}
+    return row, question_id in mistakes
+
+
+def test_a_first_verdict_is_not_an_improvement(bank):
+    row, mistake = judged(bank, "q_3", "correct")
+    assert (row["score_trend"], mistake) == ("new", False)
+
+
+def test_a_corrected_verdict_takes_the_mistake_back(bank):
+    """Earlier versions stored every written answer as wrong; "I got it right" repairs it."""
+    row, mistake = judged(bank, "q_2", "correct")
+    assert (row["score_trend"], mistake) == ("new", False)
+    row, mistake = judged(bank, "q_2", "incorrect")
+    assert (row["score_trend"], mistake) == ("new", True)
+    _, mistake = judged(bank, "q_2", "ungraded")
+    assert not mistake
+
+
+def test_a_photographed_answer_is_the_same_answer_too(bank):
+    store, session_id, _ = bank
+    item = {"question_id": "q_5", "question": "画出曲线。", "turn_id": "t1", "is_correct": False,
+            "user_answer_images": [{"id": "a", "url": "/a.png"}]}
+    asyncio.run(store.upsert_notebook_entries(session_id, [item]))
+    asyncio.run(store.upsert_notebook_entries(session_id, [{**item, "is_correct": True}]))
+    assert "q_5" not in {row["question_id"] for row in entries(store, mistakes_only=True)}
+
+
+def test_a_better_answer_keeps_the_mistake_on_record(bank):
+    row, mistake = judged(bank, "q_2", "correct", answer="酶作用的物质")
+    assert (row["score_trend"], mistake) == ("improved", True)
+    row, _ = judged(bank, "q_2", "incorrect", answer="不知道")
+    assert row["score_trend"] == "declined"
+
+
+def test_a_mistake_already_practised_stays_on_record(bank):
+    store, _, _ = bank
+    row = next(row for row in entries(store) if row["question_id"] == "q_2")
+    with store._connect() as conn:
+        conn.execute("UPDATE practice_review_state SET review_count = 1 WHERE entry_id = ?", (row["id"],))
+    assert judged(bank, "q_2", "correct")[1]
