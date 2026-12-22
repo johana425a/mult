@@ -307,9 +307,20 @@ class TurnApplicationService:
                     "retryable": bool(turn.get("retryable")),
                 }
                 if status == "failed":
-                    from deeptutor.services.llm.turn_recovery import normalize_cause, terminal_retryable
+                    from deeptutor.services.llm.turn_recovery import (
+                        auto_retry_flags_from_events,
+                        normalize_cause,
+                        terminal_retryable,
+                    )
 
                     metadata["retryable"] = terminal_retryable(metadata["error_code"])
+                    # A page that read further than the saved journal gets this
+                    # frame only: it must also learn what may not run twice.
+                    metadata.update(
+                        auto_retry_flags_from_events(
+                            await store.get_events(turn_id, 0), code=metadata["error_code"]
+                        )
+                    )
                     cause = normalize_cause(metadata["error_code"])
                     if cause:
                         metadata["cause_code"] = cause
@@ -520,10 +531,8 @@ class TurnApplicationService:
         ``_begin_turn_sync`` counts as active, so any of them left behind by a
         lost worker blocks the whole session, not just the card on screen.
 
-        Mirrors :class:`TurnRecoveryService`'s terminal write (CAS on status
-        with the fencing token, ``worker_lost`` failure code, error+done
-        events) so whatever raced us wins cleanly and subscribed clients
-        stop deterministically. Returns ``True`` when a zombie was reaped.
+        The write itself belongs to ``end_lost_turn``, which the periodic
+        recovery uses too. Returns ``True`` when a zombie was reaped.
         """
         store, _runtime = self._resolve()
         try:
@@ -536,51 +545,13 @@ class TurnApplicationService:
             "waiting_input",
         }:
             return False
-        # Shown to the learner when the chat reopens: calm, localized copy.
-        from deeptutor.services.llm.turn_recovery import worker_lost_failure
+        from deeptutor.runtime.coordination.recovery import end_lost_turn
 
-        language = "en"
-        with contextlib.suppress(Exception):
-            session = await store.get_session(str(turn.get("session_id") or ""))
-            language = str(((session or {}).get("preferences") or {}).get("language") or "en")
-        failure = worker_lost_failure(language)
-        error = failure["content"]
-        retry_flags: dict[str, Any] = {}
-        with contextlib.suppress(Exception):
-            # Tools or cards that already ran must not rerun on a silent regenerate.
-            from deeptutor.services.llm.turn_recovery import auto_retry_flags_from_events
-
-            retry_flags = auto_retry_flags_from_events(await store.get_turn_events(turn_id))
-        from deeptutor.runtime.coordination.recovery import worker_lost_events
-
-        events = worker_lost_events(turn, failure, retry_flags)
         try:
-            transitioned = await store.transition_turn(
-                turn_id,
-                "failed",
-                expected_status=str(turn["status"]),
-                fencing_token=int(turn.get("fencing_token") or 0),
-                error=error,
-                failure_code="worker_lost",
-                retryable=True,
-            )
-            if not transitioned:
-                # A recovery pass or a late executor write beat us to it.
-                return False
-            await store.append_events(
-                turn_id,
-                events,
-                fencing_token=int(turn.get("fencing_token") or 0),
-            )
+            return await end_lost_turn(self.coordinator, store, turn)
         except Exception:
+            logger.warning("Could not end unowned turn %s", turn_id, exc_info=True)
             return False
-        from deeptutor.services.session.recovered_answer import save_recovered_answer
-
-        await save_recovered_answer(store, turn_id)
-        for event in events:
-            with contextlib.suppress(Exception):
-                await self.coordinator.publish_event(turn_id, event)
-        return True
 
     async def submit_user_input(
         self,
