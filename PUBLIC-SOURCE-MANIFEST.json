@@ -7792,9 +7792,9 @@
     },
     {
       "path": "tests/test_user_journeys_backend.py",
-      "bytes": 96440,
-      "sha256": "4822510dcfe1d63a9cfeb1afc5e2cd522521df5131273704fe6b047b2532feaf",
-      "git_blob_sha": "67abe2efab08a6e12c51b8922fd0e9a87c154852"
+      "bytes": 96748,
+      "sha256": "9847a95f75650cbae59c769d8e89d5d57fa38d00fd17cc8a4f46d83b5e86c1bd",
+      "git_blob_sha": "2e16515089fdae58bd07bde878ad37c9a3528cf7"
     },
     {
       "path": "tests/test_windows_registry_proxy_preservation.py",

@@ -768,6 +768,10 @@ class AttachedDocumentTests(JourneyCase):
         self.enterContext(patch(
             "deeptutor.utils.document_extractor._embedded_images_for_document", return_value=(picture,)))
         self.enterContext(patch("integration.model_image_verification.require_verified_image_config"))
+        # A text-only model is not sent the pictures of a document (ADR 0037).
+        self.enterContext(patch(
+            "deeptutor.services.model_selection.runtime.resolve_model_selection",
+            return_value=(NS(model="offline"), None, {"model_id": "offline", "capabilities": {"vision": True}})))
         turn = await self.app.send("图里是什么", attachments=[self.document])
         await self.assertJourneyHealthy(turn["id"], status="completed")
         first = [(a.id, a.url) for a in self.cap.contexts[-1].attachments]
