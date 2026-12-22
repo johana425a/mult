@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from storage_paths import select_storage
 from runtime_paths import node_executable, python_executable
-from runtime_lifecycle import operation_lock, record_child
+from runtime_lifecycle import operation_lock, record_child, terminate_owned
 
 STORAGE = select_storage(ROOT)
 STATE = STORAGE.process_root / "harness-state"
@@ -26,6 +26,13 @@ TOKEN = STATE / "control-token"
 RECORD = STATE / "runtime.json"
 PORT = 3796
 BASE = "http://127.0.0.1:3796"
+# Exit code: this installation's own Host holds the port but does not answer.
+HOST_HUNG = 3
+
+
+class HostHung(RuntimeError):
+    pass
+
 
 def http(path: str, value=None):
     headers = {}
@@ -95,11 +102,18 @@ def status():
     except Exception:
         return {"running": False, "port": PORT}
 
-def start():
+def start(replace_hung=False):
     with _launch_lock():
-        return _start()
+        return _start(replace_hung)
 
-def _start():
+def _hung_host():
+    """The recorded Host when it still owns the port; None for any other program."""
+    try:
+        return _owned_listener(json.loads(RECORD.read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, psutil.Error):
+        return None
+
+def _start(replace_hung=False):
     current = status()
     if current["running"]:
         # A successful public health read does not verify IPC authentication.
@@ -107,7 +121,14 @@ def _start():
         return current
     with socket.socket() as sock:
         if sock.connect_ex(("127.0.0.1", PORT)) == 0:
-            raise RuntimeError("Harness port is occupied")
+            hung = _hung_host()
+            if hung is None:
+                raise RuntimeError("Harness port is occupied")
+            if not replace_hung:
+                raise HostHung("The Harness host does not answer")
+            # The caller has watched it stay silent. Its saved tasks come back
+            # as resumable interruptions in the new process.
+            terminate_owned(hung)
     STORAGE.prepare(STATE, PROFILE, STORAGE.logs, STORAGE.temporary)
     private_directory(STATE)
     _ensure_token()
@@ -179,13 +200,17 @@ def _stop(expected_pid=None, expected_created=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "stop", "status"))
+    parser.add_argument("--replace-hung", action="store_true")
     parser.add_argument("--expected-pid", type=int)
     parser.add_argument("--expected-created", type=float)
     args = parser.parse_args()
     try:
         result = stop(args.expected_pid, args.expected_created) if args.action == "stop" else (
-            start() if args.action == "start" else status())
+            start(args.replace_hung) if args.action == "start" else status())
         print(json.dumps(result, ensure_ascii=False))
+    except HostHung as error:
+        print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+        sys.exit(HOST_HUNG)
     except Exception as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         sys.exit(1)

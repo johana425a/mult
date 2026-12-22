@@ -31,7 +31,8 @@ class TurnAccessTests(unittest.IsolatedAsyncioTestCase):
         host, native = AsyncMock(), AsyncMock()
         namespace = dict(Request=object, HarnessError=ValueError, json=json, authenticate_service=Mock(),
                          execution_workspace_binding=AsyncMock(return_value="host-ws"),
-                         harness_bridge=lambda: NS(transport=NS(host=host, native_service=native)))
+                         harness_bridge=lambda: NS(transport=NS(host=host, native_service=native)),
+                         execution_host=host, TASK_BODY_LIMIT=1024 * 1024)
         exec(compile(tree, str(path), "exec"), namespace)
         def request(data):
             return NS(body=AsyncMock(return_value=json.dumps(data).encode()))

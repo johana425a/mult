@@ -1,11 +1,12 @@
 /** Recoverable multi-file configuration publication, with edit conflict checks. */
-import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
+import {readFile,mkdir} from 'node:fs/promises';
+import { writeStateFile } from './state_files.mjs';
 import {dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 const encode=value=>JSON.stringify(value,null,2);
 const digest=value=>value===null?null:createHash('sha256').update(value).digest('hex');
 const read=async path=>{try{return await readFile(path,'utf8');}catch(error){if(error.code==='ENOENT')return null;throw error;}};
-const atomic=async(path,data)=>{await mkdir(dirname(path),{recursive:true});const temp=path+'.'+randomUUID()+'.tmp';await writeFile(temp,data,{mode:0o600});await rename(temp,path);};
+const atomic=async(path,data)=>{await mkdir(dirname(path),{recursive:true});await writeStateFile(path,data,{mode:0o600});};
 export function configurationTransaction(journalPath,paths,{afterWrite=()=>{}}={}) {
   async function recover() {
     const raw=await read(journalPath);if(!raw)return;

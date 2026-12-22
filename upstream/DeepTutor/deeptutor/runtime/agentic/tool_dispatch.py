@@ -132,6 +132,9 @@ class DispatchOutcome:
     tool_messages: list[dict[str, Any]] = field(default_factory=list)
     model_messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
     tool_metadata_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Names of the tools that ran and reported success. DeepSteam's evidence
+    # guard counts only these: a failed, skipped or blocked call is no lookup.
+    succeeded_tools: tuple[str, ...] = ()
     terminate: bool = False
     terminate_payload: dict[str, Any] | None = None
     pause: bool = False
@@ -998,6 +1001,11 @@ async def _collect_outcome(
         tool_messages=tool_messages,
         model_messages=model_messages,
         tool_metadata_by_id=tool_metadata_by_id,
+        succeeded_tools=tuple(
+            name
+            for (_id, name, _args), result in zip(prepared, results, strict=False)
+            if result.get("success")
+        ),
         terminate=terminate,
         terminate_payload=terminate_payload,
         pause=pause,

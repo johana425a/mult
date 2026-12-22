@@ -1,7 +1,8 @@
 /** File-backed source coverage survives context compaction and task restarts. */
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { readStateFile, writeStateFile } from './state_files.mjs';
 
 export async function createTaskLedger(profile, options = {}) {
   const root = join(profile, 'source-ledgers');
@@ -10,9 +11,8 @@ export async function createTaskLedger(profile, options = {}) {
   function pathFor(id) { return join(root, createHash('sha256').update(id).digest('hex') + '.json'); }
   async function load(id) {
     if (!cache.has(id) && !loads.has(id)) loads.set(id, (async () => {
-      let value;
-      try { value = JSON.parse(await readFile(pathFor(id), 'utf8')); }
-      catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
+      // An empty ledger claims nothing was read, so sources are read again.
+      const value = await readStateFile(pathFor(id));
       cache.set(id, value ?? { schema: 1, session_id: id, manifest_complete: false, sources: {}, summary: '', next_steps: [] });
     })().finally(() => loads.delete(id)));
     if (loads.has(id)) await loads.get(id);
@@ -22,10 +22,7 @@ export async function createTaskLedger(profile, options = {}) {
     ledger.updated_at = new Date().toISOString();
     const content = JSON.stringify(ledger);
     const previous = writes.get(id) ?? Promise.resolve();
-    const job = previous.then(async () => {
-      const path = pathFor(id); const temporary = path + '.' + randomUUID() + '.tmp';
-      await writeFile(temporary, content, 'utf8'); await rename(temporary, path);
-    });
+    const job = previous.then(() => writeStateFile(pathFor(id), content));
     writes.set(id, job.catch(() => {})); await job;
   }
   const normalized = path => String(path).replaceAll('\\','/').replace(/^\.\//,'');

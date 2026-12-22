@@ -85,6 +85,14 @@ class ClassroomEvidencePortalTests(unittest.TestCase):
         self.assertEqual(sent['lesson_title'], 'Imported')
         self.assertNotIn('objective_id', sent)
 
+    def test_a_claim_without_a_lookup_gets_the_note(self):
+        def note(tools, headers=self.headers):
+            return self.client.post('/api/harness/internal/evidence-note', headers=headers,
+                                    json={'answer': '以上内容已核实。', 'tools': tools})
+        self.assertIn('未经查证', note([]).json()['note'])
+        self.assertEqual(note(['web_search']).json(), {'note': ''})
+        self.assertEqual(note([], headers={}).status_code, 401)
+
     def test_only_the_classroom_service_may_report(self):
         self.assertEqual(self.post({'classroom_id': 'room_1', 'answers': [answer()]}, headers={}).status_code, 401)
         self.bridge.record_classroom_answers.assert_not_awaited()
