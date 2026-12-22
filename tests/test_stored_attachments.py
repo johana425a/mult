@@ -32,6 +32,8 @@ class StoredAttachmentTests(unittest.TestCase):
         self.assertIn("dt_workspace=", self.url)
         self.assertEqual(("s", "a1", "我的 图.png"), parse_attachment_url(self.url))
         self.assertEqual(b"png", read_attachment(self.url))
+        # A message saved by an earlier version names the same file by its old address.
+        self.assertEqual(b"png", read_attachment(self.url.replace("/files/", "/api/", 1)))
         for url in ("", "https://example.com/a.png", "/files/attachments/s/a1", "/files/outputs/s/a1/a.png",
                     "/files/attachments/s/a1/gone.png", "/files/attachments/..%2F../a1/secret.txt",
                     "/files/attachments/s/a1/..%2F..%2Fsecret.txt"):

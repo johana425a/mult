@@ -64,6 +64,7 @@ class ZulipConfig(DeliveryOverrides):
 class ZulipChannel(BaseChannel):
     name = "zulip"
     display_name = "Zulip"
+    required_modules = ("zulip",)
 
     @classmethod
     def default_config(cls) -> dict[str, Any]:

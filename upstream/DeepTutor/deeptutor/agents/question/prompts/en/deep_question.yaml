@@ -1,6 +1,7 @@
 status:
-  topic_required: "Topic is required for custom question generation."
+  topic_required: "Write what you want to practise first, then generate questions."
   parsing_uploaded: "Parsing uploaded exam paper and extracting templates..."
   parsing_directory: "Loading parsed exam paper and extracting templates..."
-  mimic_needs_paper: "Mimic mode requires either an uploaded PDF or a parsed exam directory."
+  mimic_needs_paper: "Attach an exam paper (PDF or Word) first, so that the questions can follow it."
+  mimic_paper_unreadable: "This exam paper could not be read, so no questions were generated. Check that the file opens and has no password, or paste the questions into the chat."
   llm_call_failed: "LLM call failed."

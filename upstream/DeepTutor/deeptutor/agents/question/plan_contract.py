@@ -18,6 +18,12 @@ class QuizPlanningError(RuntimeError):
     retryable = False
 
 
+class QuizGenerationError(QuizPlanningError):
+    """No question of the plan could be used; the text is written for the learner."""
+    error_code = 'quiz_questions_invalid'
+    phase = 'quizzing'
+
+
 def plan_payload(raw):
     """Accept equivalent JSON envelopes, never invent missing topic content."""
     data = parse_json_response(raw, fallback={})

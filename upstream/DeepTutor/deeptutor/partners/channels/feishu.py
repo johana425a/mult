@@ -407,6 +407,7 @@ class FeishuChannel(BaseChannel):
 
     name = "feishu"
     display_name = "Feishu"
+    required_modules = ("lark_oapi",)
 
     # One CardKit content update costs a round trip (~0.5s on a warm
     # connection, ~2s cold). Coalescing already sends the full text each time,

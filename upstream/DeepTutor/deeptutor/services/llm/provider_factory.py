@@ -143,11 +143,27 @@ def build_isolated_provider(config: LLMConfig) -> LLMProvider:
 
 
 def _schedule_close(provider: LLMProvider, loop: asyncio.AbstractEventLoop) -> None:
+    """Close *provider* on *loop*, the loop whose tasks and sockets it owns.
+
+    A worker thread running its own loop (``asyncio.run``) shares this pool, so
+    the closing caller may be on another thread. A closed loop has nothing left
+    to await on; its client is simply dropped. The close coroutine is created
+    on *loop* itself, so a loop that never runs again leaves none unawaited.
+    """
+
     async def _close() -> None:
         with contextlib.suppress(Exception):
             await provider.aclose()
 
-    loop.create_task(_close())
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is loop:
+        loop.create_task(_close())
+        return
+    with contextlib.suppress(RuntimeError):  # the loop is (or just got) closed
+        loop.call_soon_threadsafe(lambda: loop.create_task(_close()))
 
 
 def _retire(provider: LLMProvider) -> bool:
@@ -156,6 +172,14 @@ def _retire(provider: LLMProvider) -> bool:
         _retired.add(id(provider))
         return False
     return True
+
+
+def _retire_pool() -> list[tuple[LLMProvider, asyncio.AbstractEventLoop]]:
+    """Empty the pool and return the clients that are safe to close, with their loops."""
+    with _provider_pool_lock:
+        entries = list(_provider_pool.items())
+        _provider_pool.clear()
+        return [(provider, key[0]) for key, provider in entries if _retire(provider)]
 
 
 @contextlib.contextmanager
@@ -198,41 +222,38 @@ def get_runtime_provider(config: LLMConfig | None = None) -> LLMProvider:
             _provider_pool.move_to_end(key)
             return cached
 
+        # Entries of loops that have finished (each ``asyncio.run`` in a worker
+        # thread leaves one) must not push live clients out of the pool.
+        for stale in [entry for entry in _provider_pool if entry[0].is_closed()]:
+            del _provider_pool[stale]
+
         provider = _build_runtime_provider(llm_config)
         _provider_pool[key] = provider
         _provider_pool.move_to_end(key)
         while len(_provider_pool) > _PROVIDER_POOL_MAXSIZE:
-            _, evicted = _provider_pool.popitem(last=False)
+            evicted_key, evicted = _provider_pool.popitem(last=False)
             if _retire(evicted):
-                _schedule_close(evicted, loop)
+                _schedule_close(evicted, evicted_key[0])
         return provider
 
 
 async def close_runtime_provider_pool() -> None:
     """Close every pooled SDK client during shutdown or config reload."""
-    with _provider_pool_lock:
-        providers = [provider for provider in _provider_pool.values() if _retire(provider)]
-        _provider_pool.clear()
-    if providers:
-        await asyncio.gather(*(provider.aclose() for provider in providers), return_exceptions=True)
+    loop = asyncio.get_running_loop()
+    owned = []
+    for provider, owner in _retire_pool():
+        if owner is loop:
+            owned.append(provider.aclose())
+        else:
+            _schedule_close(provider, owner)
+    if owned:
+        await asyncio.gather(*owned, return_exceptions=True)
 
 
 def reset_runtime_provider_pool() -> None:
     """Clear the pool from synchronous cache-invalidation call sites."""
-    with _provider_pool_lock:
-        providers = [provider for provider in _provider_pool.values() if _retire(provider)]
-        _provider_pool.clear()
-    if not providers:
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        for provider in providers:
-            with contextlib.suppress(Exception):
-                asyncio.run(provider.aclose())
-        return
-    for provider in providers:
-        _schedule_close(provider, loop)
+    for provider, owner in _retire_pool():
+        _schedule_close(provider, owner)
 
 
 def runtime_provider_pool_size() -> int:

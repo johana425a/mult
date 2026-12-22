@@ -296,7 +296,7 @@ class TurnContext(unittest.IsolatedAsyncioTestCase):
             return {'role': 'user', 'capability': capability, 'attachments': [attachment]}
         self.assertEqual(await self.judge(self.CITES, rows=[row(type='image')]), '')
         self.assertEqual(await self.judge(self.CITES, rows=[row(type='file', extracted_text='Km = 5')]), '')
-        self.assertEqual(await self.judge(self.CITES, rows=[row(type='file', extracted_text='长' * 5000)]), MATERIAL)
+        self.assertEqual(await self.judge(self.CITES, rows=[row(type='file', extracted_text='长' * 50000)]), MATERIAL)
         self.assertEqual(await self.judge(self.CITES, rows=[row('deep_solve', type='file', extracted_text='长' * 5000)]), '')
         self.assertEqual(await self.judge(self.CITES, rows=[row(type='file')]), MATERIAL)
 

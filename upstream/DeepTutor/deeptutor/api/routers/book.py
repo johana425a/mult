@@ -592,20 +592,26 @@ async def estimate_basis(depth: str = "standard") -> dict[str, Any]:
 
 
 @router.get("/books/block-types")
-async def block_types() -> dict[str, list[dict[str, str | bool]]]:
+async def block_types() -> dict[str, Any]:
     from deeptutor.book.agents.page_planner import (
         PLANNABLE_BLOCK_TYPES,
         PLANNER_DEFAULT_BLOCK_TYPES,
+        runnable_block,
     )
 
+    planned = {runnable_block(block_type)[0] for block_type in PLANNER_DEFAULT_BLOCK_TYPES}
+    catalog = sorted(PLANNABLE_BLOCK_TYPES, key=lambda item: item.value)
     return {
         "block_types": [
-            {
-                "value": block_type.value,
-                "planner_default": block_type in PLANNER_DEFAULT_BLOCK_TYPES,
-            }
-            for block_type in sorted(PLANNABLE_BLOCK_TYPES, key=lambda item: item.value)
-        ]
+            {"value": block_type.value, "planner_default": block_type in planned}
+            for block_type in catalog
+            if runnable_block(block_type)[0] == block_type
+        ],
+        # The reader's own menus list more than the planner does, so they are
+        # told what to leave out.
+        "unavailable": [
+            block_type.value for block_type in catalog if runnable_block(block_type)[0] != block_type
+        ],
     }
 
 
@@ -806,7 +812,16 @@ async def get_page(book_id: str, page_id: str) -> dict[str, Any]:
     page = engine.load_page(book_id, page_id)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
-    return {"page": page.model_dump(mode="json")}
+    book = engine.load_book(book_id)
+    overview = engine.generation_overview(book) if book is not None else None
+    return {
+        "page": page.model_dump(mode="json"),
+        "generation": (
+            {key: overview[key] for key in ("working", "interrupted", "started_at")}
+            if overview is not None
+            else None
+        ),
+    }
 
 
 @router.delete("/books/{book_id}")
@@ -1189,9 +1204,7 @@ async def quiz_attempt(req: QuizAttemptRequest) -> dict[str, Any]:
             metadata = book.metadata if isinstance(book.metadata, dict) else {}
             page_sessions = metadata.get("page_chat_sessions")
             session_id = str(
-                (page_sessions.get(req.page_id) if isinstance(page_sessions, dict) else "")
-                or book.chat_session_id
-                or ""
+                (page_sessions.get(req.page_id) if isinstance(page_sessions, dict) else "") or ""
             ).strip()
             has_session = bool(session_id and await store.get_session(session_id) is not None)
             from deeptutor.learning.assessment import (
@@ -1371,6 +1384,16 @@ async def refresh_fingerprints(
     """
     resolved = _resolve_book_or_404(book_id, edit=True)
     engine = resolved.engine
+    # Run the engine's refusal gate before claiming the canonical revision:
+    # the claim bumps book.revision, so a refusal discovered only afterwards
+    # would strand the client's expected_revision on a version its own failed
+    # attempt advanced — and the force retry would 409 forever.
+    try:
+        book_exists = engine.check_refresh_kb_fingerprints(book_id, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not book_exists:
+        raise HTTPException(status_code=404, detail="Book not found")
     revision = _claim_content_mutation(
         resolved,
         book_id,
@@ -1381,6 +1404,8 @@ async def refresh_fingerprints(
     try:
         result = engine.refresh_kb_fingerprints(book_id, force=force)
     except ValueError as exc:
+        # Only reachable when a concurrent drift mark lands between the
+        # preflight and this call; degrade to the same 409.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="Book not found")

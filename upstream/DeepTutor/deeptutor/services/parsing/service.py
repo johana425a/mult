@@ -101,7 +101,15 @@ class ParseService:
         supported = get_parser(engine_name).supported_formats()
         return not supported or _matches_supported_format(source_path, supported)
 
-    def parse(self, source_path: str | Path, *, engine=None, on_output=None) -> ParsedDocument:
+    def parse(
+        self, source_path: str | Path, *, engine=None, on_output=None, pictures: bool = True
+    ) -> ParsedDocument:
+        """Parse with the active engine; see :meth:`_parse`.
+
+        ``pictures=False`` is for a caller that only reads the text. An engine
+        that renders page images one by one can then leave them out: for a
+        200-page PDF they took 50 of 55 seconds.
+        """
         from deeptutor.knowledge.indexing_run import _redact, current_run, failure_code
 
         run = current_run()
@@ -117,7 +125,7 @@ class ParseService:
                 on_output(line)
 
         try:
-            result = self._parse(source, engine=engine, on_output=output)
+            result = self._parse(source, engine=engine, on_output=output, pictures=pictures)
             if run:
                 run.check()
                 run.document(
@@ -135,6 +143,7 @@ class ParseService:
         *,
         engine: Optional[str] = None,
         on_output: Optional[Callable[[str], None]] = None,
+        pictures: bool = True,
     ) -> ParsedDocument:
         """Parse ``source_path`` with the active (or requested) engine.
 
@@ -182,6 +191,12 @@ class ParseService:
         cache_root = self._cache_root()
 
         hit = cache.lookup(cache_root, source_hash, sig)
+        text_config = getattr(parser, "text_config", None)
+        if hit is None and not pictures and callable(text_config):
+            # A full parse that already exists serves the text as well.
+            config = text_config(config)
+            sig = parser.signature(config).hash()
+            hit = cache.lookup(cache_root, source_hash, sig)
         if hit is not None:
             try:
                 markdown, blocks, asset_dir = cache.load_ir(hit)

@@ -21,6 +21,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from deeptutor.core.assessment import result_of
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.memory.paths import Surface
 from deeptutor.services.memory.snapshot.entity import Entity, EntityStamp
@@ -524,12 +525,10 @@ def read_quiz_entities() -> list[Entity]:
         try:
             with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
                 conn.row_factory = sqlite3.Row
+                # Every column: a workspace that has not been opened since the
+                # update has no ``result`` yet, and naming it would lose them all.
                 rows = conn.execute(
-                    "SELECT id, session_id, turn_id, question_id, question, "
-                    "question_type, options_json, correct_answer, explanation, "
-                    "difficulty, user_answer, is_correct, bookmarked, "
-                    "created_at FROM notebook_entries "
-                    "ORDER BY created_at DESC"
+                    "SELECT * FROM notebook_entries ORDER BY created_at DESC"
                 ).fetchall()
                 for r in rows:
                     qid = r["question_id"] or f"row_{r['id']}"
@@ -538,7 +537,9 @@ def read_quiz_entities() -> list[Entity]:
                     user_answer = (r["user_answer"] or "").strip()
                     correct = (r["correct_answer"] or "").strip()
                     explanation = (r["explanation"] or "").strip()
-                    is_correct = bool(int(r["is_correct"] or 0))
+                    is_correct: bool | None = bool(int(r["is_correct"] or 0))
+                    if result_of(dict(r)) == "ungraded":
+                        is_correct = None  # Waiting for a judgement is not a mistake.
                     content = "\n\n".join(
                         part
                         for part in (

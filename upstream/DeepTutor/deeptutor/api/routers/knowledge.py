@@ -1410,25 +1410,31 @@ def _knowledge_health():
         return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
 
 
+def _rag_providers_payload() -> dict:
+    from deeptutor.services.config import get_kb_config_service
+    from deeptutor.services.rag.service import RAGService
+
+    providers = RAGService.list_providers()
+    kb_config = get_kb_config_service()
+    for provider in providers:
+        modes = provider.get("modes") or []
+        if modes:
+            stored = kb_config.get_provider_mode(provider["id"])
+            if stored in modes:
+                provider["default_mode"] = stored
+        # Whether an existing index for this engine can be linked in place
+        # (self-contained on disk). Drives the "link existing folder" UI.
+        provider["linkable"] = provider.get("id") in LINKABLE_PROVIDERS
+    return {"providers": providers}
+
+
 @router.get("/knowledge-bases/rag-providers")
 async def get_rag_providers():
     """Get list of available RAG providers (with the active per-engine mode)."""
     try:
-        from deeptutor.services.config import get_kb_config_service
-        from deeptutor.services.rag.service import RAGService
-
-        providers = RAGService.list_providers()
-        kb_config = get_kb_config_service()
-        for provider in providers:
-            modes = provider.get("modes") or []
-            if modes:
-                stored = kb_config.get_provider_mode(provider["id"])
-                if stored in modes:
-                    provider["default_mode"] = stored
-            # Whether an existing index for this engine can be linked in place
-            # (self-contained on disk). Drives the "link existing folder" UI.
-            provider["linkable"] = provider.get("id") in LINKABLE_PROVIDERS
-        return {"providers": providers}
+        # Engine discovery probes packages and config files; keep it off the
+        # event loop so health checks stay responsive (#3374).
+        return await asyncio.to_thread(_rag_providers_payload)
     except Exception as e:
         logger.error(f"Error getting RAG providers: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1724,7 +1730,9 @@ async def get_lightrag_model_options() -> dict[str, Any]:
     """Return accessible catalog models with supported role capabilities."""
     from deeptutor.services.rag.pipelines.lightrag.roles import model_options
 
-    return model_options()
+    # Catalog reads take an inter-process file lock and may write migrated
+    # defaults; run them off the event loop so health probes stay live (#3374).
+    return await asyncio.to_thread(model_options)
 
 
 @router.put("/knowledge-bases/rag-pipelines/lightrag/config", dependencies=[Depends(require_admin)])
@@ -1834,7 +1842,9 @@ async def get_rag_pipeline_preflight(provider: str):
     try:
         from deeptutor.services.rag.preflight import engine_preflight
 
-        return engine_preflight(provider)
+        # Preflight imports optional engine packages (e.g. llama_index for
+        # BM25), which can take a long time on a cold start (#3374).
+        return await asyncio.to_thread(engine_preflight, provider)
     except Exception as e:
         logger.error(f"Error running preflight for '{provider}': {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -1894,7 +1904,9 @@ async def get_rag_model_options(kinds: str = "llm,embedding"):
         requested = [
             k.strip() for k in kinds.split(",") if k.strip() in _ENGINE_MODEL_KINDS
         ] or list(_ENGINE_MODEL_KINDS)
-        return _model_options_payload(requested)
+        # The catalog read takes an inter-process file lock; keep it off the
+        # event loop (#3374).
+        return await asyncio.to_thread(_model_options_payload, requested)
     except Exception as e:
         logger.error(f"Error reading model options: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -3056,10 +3068,8 @@ def _resolve_kb_raw_dir(kb_name: str, *, allow_unsupported: bool = False) -> Pat
     return kb_path / "raw"
 
 
-def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
-    """Resolve a raw KB file while preventing traversal outside raw/."""
-    raw_dir = _resolve_kb_raw_dir(kb_name)
-    assert raw_dir is not None  # allow_unsupported=False guarantees a path
+def _resolve_raw_file_or_404(raw_dir: Path, filename: str) -> Path:
+    """Resolve a raw KB file within ``raw_dir`` while preventing traversal outside it."""
     if not raw_dir.exists():
         raise HTTPException(status_code=404, detail="File not found")
 
@@ -3074,6 +3084,13 @@ def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
         raise HTTPException(status_code=404, detail="File not found")
 
     return target
+
+
+def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
+    """Resolve a raw KB file while preventing traversal outside raw/."""
+    raw_dir = _resolve_kb_raw_dir(kb_name)
+    assert raw_dir is not None  # allow_unsupported=False guarantees a path
+    return _resolve_raw_file_or_404(raw_dir, filename)
 
 
 @router.get("/knowledge-bases/{kb_name}/files")
@@ -3305,21 +3322,24 @@ async def delete_kb_file(kb_name: str, filename: str):
     rejected. Vectors are not pruned here; ``was_indexed`` tells the caller
     whether a re-index is needed to purge the file from retrieval.
     """
-    manager, kb_name, _ = _writable_kb(kb_name)
-    kb_entry = _load_kb_entry_or_404(manager, kb_name)
-    _assert_kb_writable_or_409(kb_name, kb_entry)
-    target = _resolve_kb_raw_file_or_404(kb_name, filename)
+    manager, resolved_name, _ = _writable_kb(kb_name)
+    kb_entry = _load_kb_entry_or_404(manager, resolved_name)
+    _assert_kb_writable_or_409(resolved_name, kb_entry)
 
-    kb_dir = manager.get_knowledge_base_path(kb_name)
+    kb_dir = manager.get_knowledge_base_path(resolved_name)
+    raw_dir = kb_dir / "raw"
+    target = _resolve_raw_file_or_404(raw_dir, filename)
+
     provider = _validate_registered_provider(kb_entry.get("rag_provider") or DEFAULT_PROVIDER)
     if provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
         from deeptutor.services.rag.factory import get_pipeline
 
         await get_pipeline(provider, kb_base_dir=str(manager.base_dir)).remove_document(
-            kb_name,
+            resolved_name,
             target.name,
         )
-    VisualAssetStore(kb_dir).remove_source(target.relative_to(kb_dir / "raw").as_posix())
+    # Source figures are dropped by remove_raw_document, the layer every
+    # deletion path (this route and both source syncs) shares.
     removal = remove_raw_document(Path(kb_dir), target)
     return {
         "status": "ok",

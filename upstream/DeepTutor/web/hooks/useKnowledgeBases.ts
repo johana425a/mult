@@ -41,6 +41,7 @@ import {
   type KnowledgeBase,
   type ProgressInfo,
   kbHasLiveProgress,
+  offeredEngines,
 } from "@/lib/knowledge-helpers";
 import { useKnowledgeProgress } from "@/hooks/useKnowledgeProgress";
 import { useKnowledgeHistory } from "@/hooks/useKnowledgeHistory";
@@ -113,9 +114,8 @@ export function useKnowledgeBases() {
         // Keep the array reference stable across the 4s indexing poll when
         // nothing changed, so consumers keyed on `providers` don't re-fire.
         setProviders((prev) => {
-          const next = providerList.length
-            ? providerList
-            : DEFAULT_PROVIDER_FALLBACK;
+          const offered = offeredEngines(providerList, typedKbs);
+          const next = offered.length ? offered : DEFAULT_PROVIDER_FALLBACK;
           return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
         });
 
