@@ -1465,13 +1465,16 @@ export async function createWorkspaceAdapter(ctx, options) {
         const route = await configureRoute(rawRoute); operation.signal.throwIfAborted(); runRoutes.set(sessionId, route);
         modelStates[sessionId] = { ...modelStates[sessionId], llm_selection: selection, access_level: turnAccess,
           execution_selection: rawRoute.llm_selection ?? selection, execution_snapshot: rawRoute.resolved_model,
-          task_context: savedContext(input.task_context), runs: [
+          task_context: input.task_context ?? null, runs: [
           ...(modelStates[sessionId]?.runs ?? []),
           { start_seq: agent.session.seq, run_id: runId, access_level: turnAccess,
             has_runtime_context: typeof input.task_context?.interaction?.runtime_context === 'string' && Boolean(input.task_context.interaction.runtime_context),
             ...(rawRoute.resolved_model ? { resolved_model: rawRoute.resolved_model } : {}) },
         ] };
         await surfaces.configure(agent, input.task_context?.interaction);
+        // Copy only now: configure() completes this turn's instructions and
+        // output folder, and the agent reads them from the saved copy.
+        modelStates[sessionId].task_context = savedContext(input.task_context);
         requestLanguages.set(sessionId, /[\u3400-\u9fff]/u.test(input.text) ? 'zh' : input.task_context?.interaction?.language);
         // The SDK can emit a blocked step for a child's post-stop notice.
         // Keep the exact cut-off with this run for both live and cold replay.
