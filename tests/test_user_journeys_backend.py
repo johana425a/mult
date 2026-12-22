@@ -1521,6 +1521,84 @@ class RestartTests(JourneyCase):
                 self.assertIsInstance(event["timestamp"], float)
                 self.assertEqual(turn_id, event["turn_id"])
 
+    async def killed(self):
+        """The process dies: it writes nothing more, and a new one starts on its data."""
+        for execution in list(self.app.runtime._executions.values()):
+            execution.lease_lost = True
+            execution.task.cancel()
+        await self.worker_stopped()
+        self.app = Journey(self.db, self.cap)
+
+    async def saved(self, turn_id, text):
+        async def reached():
+            return self.answer_of(await self.app.store.get_events(turn_id, 0)) == text
+
+        await self.wait_until(reached, f"{text!r} is on disk while the answer still runs")
+
+    async def test_a_killed_app_keeps_the_answer_and_the_next_start_ends_the_turn(self):
+        from deeptutor.runtime.coordination.recovery import TurnRecoveryService
+
+        self.cap.script(hang("第一句。", "第二句。"))
+        turn = await self.app.send("问题")
+        await self.saved(turn["id"], "第一句。第二句。")
+        page_read = (await self.app.coordinator.read_events(turn["id"]))[-1]["seq"]
+        await self.killed()
+        self.assertEqual("running", (await self.app.store.get_turn(turn["id"]))["status"])
+        # A conversation of the new process is running meanwhile, and stays so.
+        await self.app.store.create_session(session_id="other")
+        self.cap.script(hang("还在写"))
+        alive = await self.app.send("另一问", session_id="other")
+        # The page is back before the recovery pass, and waits.
+        waiting = asyncio.create_task(self.app.stream(turn["id"], page_read))
+        ahead = asyncio.create_task(self.app.stream(turn["id"], page_read + 40))
+        recovery_pass = TurnRecoveryService(self.app.coordinator, self.app.store)
+        self.assertEqual(1, await recovery_pass.recover_once())
+        self.assertEqual(0, await recovery_pass.recover_once())
+        self.assertEqual("running", (await self.app.store.get_turn(alive["id"]))["status"])
+        await self.app.service.cancel_turn(alive["id"], command_id="stop")
+        await self.app.settle(alive["id"])
+
+        events = await self.app.stream(turn["id"])
+        self.assertEqual(list(range(1, len(events) + 1)), [event["seq"] for event in events])
+        await self.assertJourneyHealthy(turn["id"], status="failed", retryable=True, events=events)
+        rows = await self.app.store.get_messages("s")
+        self.assertEqual(["问题", "第一句。第二句。"], [row["content"] for row in rows])
+        self.assertTrue(rows[1]["metadata"]["resolved_model"])
+        # The open page hears the end too, numbered right after what it has read,
+        # also when it had read more than the killed process could save.
+        for reader, cursor in ((waiting, page_read), (ahead, page_read + 40)):
+            ending = await reader
+            self.assertEqual(cursor + 1, ending[0]["seq"])
+            self.assertEqual("done", ending[-1]["type"])
+            self.assertEqual("worker_lost", ending[-1]["metadata"]["error_code"])
+            # What ran after the last save is unknown: never start it again silently.
+            self.assertIs(False, ending[-1]["metadata"]["auto_retry"])
+        await self.assertNextSendWorks()
+
+    async def test_a_running_answer_goes_on_when_saving_it_fails_for_a_while(self):
+        going = asyncio.Event()
+
+        async def answer(context, bus):
+            await bus.content("前半，", source="chat")
+            await going.wait()
+            await bus.content("后半。", source="chat")
+
+        self.cap.script(answer)
+        turn = await self.app.send("问题")
+        real, refused = self.app.store.append_events, []
+
+        async def append_events(*args, **kwargs):
+            if len(refused) < 2:
+                refused.append(1)
+                raise sqlite3.OperationalError("database is locked")
+            return await real(*args, **kwargs)
+
+        self.app.store.append_events = append_events
+        await self.saved(turn["id"], "前半，")
+        self.assertEqual(2, len(refused))
+        going.set()
+        await self.assertJourneyHealthy(turn["id"], status="completed", answer="前半，后半。")
+
     async def test_worker_lost_after_a_tool_ran_is_never_auto_regenerated(self):
         from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 

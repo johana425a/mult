@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _SUBSCRIPTION_POLL_SECONDS = 5.0
+# How much of a running answer a killed process may lose.
+_SAVE_STREAM_SECONDS = 1.0
 
 
 def _row_language(turn: dict[str, Any] | None, text: str = "") -> str:
@@ -247,6 +249,11 @@ class TurnLifecycle:
         )
         renew_at = time.monotonic() + renew_interval
         command_cursor = "0-0"
+        # Redis keeps the journal outside this process; the in-memory one would
+        # be lost with it, and with it the answer the learner is reading.
+        journal_is_local = getattr(self.coordinator, "mode", "") == "memory"
+        save_at = time.monotonic() + _SAVE_STREAM_SECONDS
+        saving: asyncio.Task[None] | None = None
         try:
             while execution.task is None or not execution.task.done():
                 commands = await self.coordinator.read_commands(
@@ -324,6 +331,14 @@ class TurnLifecycle:
                     lease = renewed
                     execution.lease = renewed
                     renew_at = time.monotonic() + renew_interval
+                if (
+                    journal_is_local
+                    and time.monotonic() >= save_at
+                    and (saving is None or saving.done())
+                ):
+                    # Not awaited: a slow disk must not hold up Stop or the lease.
+                    saving = asyncio.create_task(self._save_stream_so_far(execution))
+                    save_at = time.monotonic() + _SAVE_STREAM_SECONDS
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             raise
@@ -334,6 +349,21 @@ class TurnLifecycle:
             execution.lease_lost = True
             if execution.task is not None:
                 execution.task.cancel()
+        finally:
+            if saving is not None:
+                await asyncio.wait({saving})
+
+    async def _save_stream_so_far(self, execution: _TurnExecution) -> None:
+        """Keep a running answer, so that a killed process loses only its last moment."""
+        if execution.lease_lost:
+            return
+        try:
+            await self._flush_buffered_events(execution)
+        except Exception:
+            # The next pass, and at the latest the end of the turn, writes them.
+            logger.warning(
+                "Turn %s: could not save the stream so far", execution.turn_id, exc_info=True
+            )
 
     async def cancel_turn(self, turn_id: str) -> bool:
         async with self._lock:
