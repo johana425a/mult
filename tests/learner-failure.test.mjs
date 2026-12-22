@@ -20,7 +20,7 @@ const {
 
 const KINDS = ['connection', 'busy', 'incomplete', 'rejected', 'source_changed',
   'setup_changed', 'topic_changed', 'tool_unavailable', 'input_required', 'usage_limit',
-  'setup_needed', 'model_missing', 'model_needed', 'too_long', 'unsent'];
+  'setup_needed', 'model_missing', 'model_needed', 'too_long', 'image_unsupported', 'unsent'];
 
 test('every TurnFailureCode of the turn protocol has a learner kind', () => {
   const protocol = read('upstream/DeepTutor/web/contracts/generated/turn-protocol.ts');
@@ -75,6 +75,8 @@ test('backend codes and DeepSteam prefixes map to the documented kinds', () => {
     [{ code: 'AUTH', retryable: true }, 'setup_needed', false],
     [{ cause: 'model_selection_required', reason: 'start_turn_rejected', retryable: true }, 'model_needed', false],
     [{ code: 'QUOTA', retryable: true }, 'usage_limit', false],
+    [{ code: 'image_input_unsupported', retryable: false }, 'image_unsupported', false],
+    [{ code: 'model_vision_unsupported' }, 'image_unsupported', false],
   ];
   for (const [input, kind, autoRetry] of cases) {
     const result = classifyTurnFailure(input);
@@ -135,7 +137,9 @@ test('every backend recovery and Harness model code is mapped', () => {
   const failureCodes = [...recovery.match(/_FAILURE_CODES = \{([\s\S]*?)\}/)[1].matchAll(/"([a-z_]+)"/g)]
     .map((m) => m[1]);
   const harness = read('integration/model_failures.py');
-  const modelCodes = [...harness.matchAll(/code='([a-z_]+)'/g)].map((m) => m[1]);
+  const runtime = read('integration/unified_model_runtime.py');
+  const modelCodes = [...harness.matchAll(/code='([a-z_]+)'/g), ...runtime.matchAll(/'code': '(model_[a-z_]+)'/g),
+    ...recovery.matchAll(/^[A-Z_]+ = "([a-z]+_[a-z_]+)"/gm)].map((m) => m[1]);
   const all = [...new Set([...sets, ...failureCodes, ...modelCodes])];
   assert.ok(all.length >= 25, String(all.length));
   for (const code of all) {

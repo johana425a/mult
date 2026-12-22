@@ -2652,7 +2652,10 @@ export const ChatMessageList = memo(function ChatMessageList({
                 hasUnfinishedVersion={Boolean(versions)}
               />
             ) : null}
-            <div className="mt-2"><ResolvedModelBadge value={messageResolvedModel(msg)} /></div>
+            <div className="mt-2">
+              {/* A turn that wrote nothing may have ended before any model was asked. */}
+              <ResolvedModelBadge value={messageResolvedModel(msg)} showUnknown={hasVisibleMarkdownContent(msg.content)} />
+            </div>
             {(showActions || costSummary || showDelete || versions) && (
               <div className="mt-3 flex items-center">
                 {(showActions || showDelete || versions) && (

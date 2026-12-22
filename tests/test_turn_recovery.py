@@ -175,6 +175,9 @@ class ClassificationTests(unittest.TestCase):
         for code, expected, retryable in (
             ("CONTEXT_WINDOW_EXCEEDED", recovery.CONTENT_TOO_LONG, False),
             ("model_not_found", recovery.MODEL_NOT_FOUND, True),
+            ("model_selection_unavailable", recovery.MODEL_REQUIRED, True),
+            ("model_not_allowed", recovery.MODEL_REQUIRED, True),
+            ("model_tools_unsupported", recovery.MODEL_REQUIRED, True),
         ):
             cause = recovery.cause_of(code=code)
             self.assertEqual(cause, expected)

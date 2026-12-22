@@ -54,6 +54,8 @@ export type LearnerFailureKind =
   | "model_needed"
   /** The message itself is longer than the selected model can read. */
   | "too_long"
+  /** The selected model reads text only and the message has a picture. */
+  | "image_unsupported"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -190,8 +192,16 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   context_window_exceeded: "too_long",
   model_context_exceeded: "too_long",
   content_too_long: "too_long",
+  image_input_unsupported: "image_unsupported",
+  model_vision_unsupported: "image_unsupported",
   model_not_found: "model_missing",
   model_selection_required: "model_needed",
+  model_selection_unavailable: "model_needed",
+  model_not_allowed: "model_needed",
+  model_tools_unsupported: "model_needed",
+  model_json_unsupported: "rejected",
+  model_execution_capacity: "busy",
+  model_execution_expired: "incomplete",
   model_authentication_required: "setup_needed",
   provider_auth_required: "setup_needed",
   authentication_error: "setup_needed",
@@ -248,6 +258,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_missing",
   "model_needed",
   "too_long",
+  "image_unsupported",
   "usage_limit",
   "input_required",
 ]);
@@ -264,6 +275,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_missing",
   "model_needed",
   "too_long",
+  "image_unsupported",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -485,6 +497,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   too_long: {
     zh: "这次的内容超过了当前模型一次能读的长度。分成几段发送、作为文件附上，或者换一个上下文更长的模型就好，你的问题已经保留。",
     en: "This is more text than the current model can read at once. Send it in parts, attach it as a file, or pick a model with a larger context; your question is kept.",
+  },
+  image_unsupported: {
+    zh: "当前模型只能读文字，看不了图片。换一个支持图片的模型，或者去掉图片再问就好，你的问题已经保留。",
+    en: "The current model reads text only and can't see images. Pick a model that supports images, or ask without the image; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",

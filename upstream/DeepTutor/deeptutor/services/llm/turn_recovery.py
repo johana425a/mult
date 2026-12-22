@@ -553,6 +553,10 @@ _CAUSE_ALIASES: dict[str, str] = {
     "context_window_exceeded": CONTENT_TOO_LONG,
     MODEL_NOT_FOUND: MODEL_NOT_FOUND,
     MODEL_REQUIRED: MODEL_REQUIRED,
+    # The chosen model disappeared, or cannot run a turn, after it was admitted.
+    "model_selection_unavailable": MODEL_REQUIRED,
+    "model_not_allowed": MODEL_REQUIRED,
+    "model_tools_unsupported": MODEL_REQUIRED,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
