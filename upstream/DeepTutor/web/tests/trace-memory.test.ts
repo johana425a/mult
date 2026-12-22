@@ -47,7 +47,7 @@ test("trace previews keep semantic state and bound legacy payloads", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  What a settled message is rendered from (ADR 0030)                 */
+/*  What a settled message is rendered from (ADR 0036)                 */
 /* ------------------------------------------------------------------ */
 
 const LONG = "米氏常数".repeat(15_000); // 180 KB in UTF-8.
