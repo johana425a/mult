@@ -280,9 +280,9 @@
     },
     {
       "path": "desktop/starting.html",
-      "bytes": 97404,
-      "sha256": "2ba4197d39024188193f347511b0e607377c0109d2f59eabf9591f650e5c17bd",
-      "git_blob_sha": "9a11ce6894d75a2d052b736ad41db1eb3dd397e6"
+      "bytes": 87206,
+      "sha256": "c12349d9b677dc8a517492b705ccbe3d04b3d4c91c073043abc4ff0c8c9c399a",
+      "git_blob_sha": "fb3fcdea7deccf1d79c9f7978e79322c398f38f9"
     },
     {
       "path": "desktop/startup-copy.cjs",
@@ -310,9 +310,9 @@
     },
     {
       "path": "desktop/startup.test.cjs",
-      "bytes": 44301,
-      "sha256": "e510de934baecb1dff953a169c1ad530712b07feaff41d6c15e3b769e13d722a",
-      "git_blob_sha": "991dbde8f591589246a4269bfea07db4b41c4578"
+      "bytes": 44692,
+      "sha256": "bfc2bcf007711f8df5f0f3b2e069832460a58307e30f28169c156e77192457c2",
+      "git_blob_sha": "1fb727ed450d9d68e2182236b1ed3261ebb2f3db"
     },
     {
       "path": "desktop/storage-migration.cjs",
