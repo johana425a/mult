@@ -93,6 +93,20 @@ class ReplyLanguageDefault(unittest.TestCase):
             router.patch_ui_settings(language="zh")
             self.assertEqual(self.languages(), ("zh", "zh"))
 
+    def test_a_partner_without_its_own_language_follows_the_app(self):
+        from types import SimpleNamespace
+
+        from deeptutor.services.partners.runtime import PartnerRunner
+
+        def language(chosen):
+            return PartnerRunner("p", SimpleNamespace(language=chosen), None)._language()
+
+        self.start()
+        ui.set_ui_setting("response_language", "zh")
+        self.assertEqual((language(""), language("en"), language("zh")), ("zh", "en", "zh"))
+        ui.set_ui_setting("response_language", "en")
+        self.assertEqual((language(""), language("zh")), ("en", "zh"))
+
 
 if __name__ == "__main__":
     unittest.main()

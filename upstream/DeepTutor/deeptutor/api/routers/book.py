@@ -26,6 +26,7 @@ from deeptutor.book.export import export_filename, render_book_markdown
 from deeptutor.book.models import (
     BlockType,
     BookProposal,
+    BookStatus,
     ContentType,
     LearningCapture,
     LearningCaptureStatus,
@@ -318,6 +319,37 @@ def _book_payload(book: Any, resolved: ResolvedBook) -> dict[str, Any]:
         metadata["page_chat_sessions"] = resolved.learning.load_page_chat_sessions(book.id)
         data["metadata"] = metadata
     return data
+
+
+def _draft_inputs(engine: Any, book: Any, resolved: ResolvedBook) -> dict[str, Any] | None:
+    """What an unconfirmed book was created from, so its form can show it again.
+
+    DeepSteam: without this the form of a draft started empty and said the book
+    relied on general knowledge while the learner's files were behind it. The
+    text of a workspace file stays here: a new proposal reads the file again.
+    """
+    if resolved.is_shared or book.status != BookStatus.DRAFT:
+        return None
+    inputs = engine.storage.load_inputs(book.id)
+    if inputs is None:
+        return None
+    sources = []
+    for source in inputs.source_refs:
+        metadata = dict(source.get("metadata") or {})
+        row = {key: source.get(key) for key in ("kind", "source_id", "label", "excerpt")}
+        row["available"] = bool(source.get("available", True))
+        row["partial"] = bool(metadata.get("partial") and not metadata.get("locator"))
+        if row["kind"] == "workspace_file":
+            row["excerpt"] = ""
+            address = ("workspace_id", "content_workspace_id", "path", "locator")
+            metadata = {key: metadata[key] for key in address if key in metadata}
+        sources.append({**row, "metadata": metadata})
+    return {
+        "user_intent": inputs.user_intent,
+        "source_mode": inputs.source_mode,
+        "language": inputs.language,
+        "sources": sources,
+    }
 
 
 def _claim_content_mutation(
@@ -800,15 +832,16 @@ async def get_book(book_id: str, include_blocks: bool = True) -> dict[str, Any]:
         await engine.maybe_resume_on_open(book_id)
     book = engine.load_book(book_id) or book
 
-    def _read() -> tuple[Any, list[Any], Any]:
+    def _read() -> tuple[Any, list[Any], Any, Any]:
         return (
             engine.load_spine(book_id),
             engine.list_pages(book_id),
             resolved.load_progress(book_id),
+            _draft_inputs(engine, book, resolved),
         )
 
     # A compiled book is hundreds of KB across one file per page.
-    spine, pages, progress = await asyncio.to_thread(_read)
+    spine, pages, progress, inputs = await asyncio.to_thread(_read)
     return {
         "book": _book_payload(book, resolved),
         "spine": spine.model_dump(mode="json") if spine else None,
@@ -817,6 +850,7 @@ async def get_book(book_id: str, include_blocks: bool = True) -> dict[str, Any]:
         ],
         "progress": progress.model_dump(mode="json"),
         "generation": engine.generation_summary(book_id, book=book, pages=pages),
+        "inputs": inputs,
     }
 
 

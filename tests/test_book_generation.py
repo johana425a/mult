@@ -11,12 +11,14 @@ from contextlib import nullcontext
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 
+from deeptutor.api.routers import book as book_router  # noqa: E402
 from deeptutor.book import engine as engine_module  # noqa: E402
 from deeptutor.book.agents import spine_synthesizer  # noqa: E402
 from deeptutor.book.agents.page_planner import _named_block_type  # noqa: E402
@@ -27,8 +29,8 @@ from deeptutor.book.errors import OutlineUnavailable  # noqa: E402
 from deeptutor.book.evidence import balanced_slice, best_passage, excerpt_of  # noqa: E402
 from deeptutor.book.inputs import BookInputs  # noqa: E402
 from deeptutor.book.models import (  # noqa: E402
-    Block, BlockStatus, BlockType, Book, BookProposal, Chapter, ExplorationReport, Page, PageStatus,
-    SourceChunk, Spine)
+    Block, BlockStatus, BlockType, Book, BookProposal, BookStatus, Chapter, ExplorationReport, Page, PageStatus,
+    Progress, SourceChunk, Spine)
 from deeptutor.book.overview_copy import overview_copy  # noqa: E402
 from deeptutor.book.storage import BookStorage  # noqa: E402
 
@@ -111,6 +113,45 @@ class ABook(unittest.IsolatedAsyncioTestCase):
 
     def first(self, kind: BlockType) -> Block:
         return next(block for block in self.page().blocks if block.type == kind)
+
+
+class ADraftShowsWhatItWasMadeFrom(ABook):
+    """The form of a draft says which materials are behind it, also after it was reopened."""
+
+    def setUp(self):
+        super().setUp()
+        units = [{'kind': 'line', 'text': '很长的讲义'}]
+        place = {'workspace_id': 'ws', 'content_workspace_id': '', 'units': units, 'document': {'bytes': 9}}
+        self.storage.save_inputs('b1', BookInputs(
+            user_intent='学会酶动力学', source_mode='materials', language='zh', source_refs=[
+                {'id': '1', 'kind': 'workspace_file', 'source_id': '讲义/课本.pdf', 'label': '课本.pdf', 'excerpt': '全文' * 99,
+                 'available': True, 'metadata': {**place, 'path': '讲义/课本.pdf', 'partial': True}},
+                {'id': '2', 'kind': 'workspace_file', 'source_id': '坏.pdf', 'label': '坏.pdf', 'available': False,
+                 'metadata': {**place, 'path': '坏.pdf', 'read_error': 'workspace_document_unavailable'}},
+                {'id': '3', 'kind': 'notebook', 'source_id': 'n1', 'label': '错题', 'excerpt': '摘录', 'metadata': {'record_count': 3}}]))
+
+    async def opened(self, **owner):
+        resolved = SimpleNamespace(
+            engine=self.engine, is_shared=owner.get('shared', False), load_progress=lambda book_id: Progress(book_id=book_id),
+            capabilities=dict, learning=SimpleNamespace(load_page_chat_sessions=lambda _id: {}))
+        with mock.patch.object(book_router, '_resolve_book_or_404', return_value=resolved):
+            return await book_router.get_book('b1', include_blocks=False)
+
+    async def test_the_sources_come_back_without_the_text_of_the_files(self):
+        inputs = (await self.opened())['inputs']
+        self.assertEqual((inputs['user_intent'], inputs['source_mode']), ('学会酶动力学', 'materials'))
+        book, broken, notes = inputs['sources']
+        self.assertEqual((book['label'], book['available'], book['partial']), ('课本.pdf', True, True))
+        self.assertEqual(book['metadata'], {'workspace_id': 'ws', 'content_workspace_id': '', 'path': '讲义/课本.pdf'})
+        self.assertEqual((book['excerpt'], broken['available']), ('', False))
+        self.assertEqual((notes['excerpt'], notes['metadata']), ('摘录', {'record_count': 3}))
+
+    async def test_only_the_owner_of_a_draft_gets_them(self):
+        self.assertIsNone((await self.opened(shared=True))['inputs'])
+        book = self.storage.load_book('b1')
+        book.status = BookStatus.READY
+        self.storage.save_book(book)
+        self.assertIsNone((await self.opened())['inputs'])
 
 
 class WhatTheReaderDoesMeanwhile(ABook):

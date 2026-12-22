@@ -12,7 +12,7 @@ const pdf = vi.hoisted(() => ({ ratios: new Map<number, number>(), failures: 0, 
 // replaced. Page heights still come from PdfPage's measured aspect ratios.
 vi.mock("@/lib/pdfjs-loader", () => ({
   outputScale: () => 1,
-  pdfjsWasmUrl: () => "/pdfjs/wasm/",
+  pdfjsAssetUrls: () => ({}),
   loadPdfjs: async () => ({
     getDocument: (options: {url: string; withCredentials: boolean; disableStream: boolean; disableAutoFetch: boolean; rangeChunkSize: number}) => {
       pdf.requests.push(options);

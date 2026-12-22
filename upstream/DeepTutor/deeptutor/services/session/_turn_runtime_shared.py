@@ -729,6 +729,11 @@ def _reading_viewport_image_attachments(material_id: str, viewport: dict[str, An
         locator = 0
     if not material_id or locator <= 0:
         return embedded[:READING_VIEWPORT_MAX_IMAGES]
+    from deeptutor.reading.pdf_on_demand import page_picture_name
+
+    if any(record["filename"] == page_picture_name(locator) for record in embedded):
+        # DeepSteam: the whole page is among them already, at a higher resolution.
+        return embedded[:READING_VIEWPORT_MAX_IMAGES]
     rendered = _reading_viewport_page_render(material_id, locator)
     if rendered is None:
         return embedded[:READING_VIEWPORT_MAX_IMAGES]
@@ -747,9 +752,14 @@ def _reading_viewport_image_records(material_id: str, viewport: dict[str, Any]) 
         import base64
 
         from deeptutor.reading import ReadingStore
+        from deeptutor.reading.pdf_on_demand import page_picture_name
 
         store = ReadingStore()
-        rows = store.media_items_at(material_id, locator)
+        # The whole page first: it shows every figure, also those past the limit.
+        rows = sorted(
+            store.media_items_at(material_id, locator),
+            key=lambda row: row.get("name") != page_picture_name(locator),
+        )
         records: list[dict] = []
         for index, row in enumerate(rows[:READING_VIEWPORT_MAX_IMAGES], start=1):
             path = store.media_path(material_id, str(row.get("name") or ""))

@@ -82,7 +82,7 @@ class TextOnlyModelPictures(unittest.IsolatedAsyncioTestCase):
             with (
                 patch.object(module, "resolve_material_id", return_value="abc"),
                 patch("deeptutor.multi_user.learning_access.learning_material_allowed", return_value=True),
-                patch.object(capability, "_embedded_image_count", return_value=2),
+                patch.object(capability, "_page_pictures", return_value=(2, False)),
                 patch.object(capability, "_page_render_attached", return_value=True),
                 patch.object(capability, "_figure_caption_line", return_value=""),
             ):

@@ -71,6 +71,7 @@ module_summary` を組み合わせてはいけません。
 | `module_summary` | done/review/continue を確認 | `next_module` または `review_due` | 確認を保存済み |
 | `module_summary` | 学習者が「続けて」と書く | 次のモジュールの最初の段階を導出 | 回答の開始時に `turn_policy` が行います |
 | `module_summary` | 学習者が練習を頼む | 同じモジュールを頼まれた数だけ、最も弱い項目から | 二問以上か変化問題を頼まれたとき、または最後のモジュール。残りは `extra_questions` |
+| `review_due` | 学習者が期限の来た復習を飛ばす | 学習モードは学習中の項目、復習モードは次の復習 | その項目は 6 時間、後に回す。期限と習得の記録は変えない（ADR 0035） |
 | `review_due`（`ack_review`） | 学習者が練習を頼む | `review_due`（`quiz`）を頼まれた数だけ | 回答の開始時に `turn_policy` が `extra_questions` を保存 |
 | `review_due`（`quiz`、頼まれた分） | 学習者が「もう十分」と書く | `review_due`（`ack_review`） | 回答の開始時に `turn_policy` が `extra_questions` を 0 に戻す。開いている追加の問題は飛ばした扱い |
 | 大綱以外のすべて | 学習者が「もう十分」とだけ書く | 変わらない | その回答に限り、カードのツールを外す（`LEARNER_STOPS`） |

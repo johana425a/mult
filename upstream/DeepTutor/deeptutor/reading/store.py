@@ -1127,8 +1127,11 @@ class ReadingStore:
         return [row for row in rows if isinstance(row, dict) and row.get("name")]
 
     def media_items_at(self, material_id: str, locator: int) -> list[dict[str, Any]]:
-        """Embedded images attached to one locator, in extraction order."""
-        return [row for row in self.media_items(material_id) if row.get("locator") == locator]
+        """Images of one locator, in extraction order, each page picture once."""
+        from .pdf_on_demand import without_page_copies
+
+        rows = [row for row in self.media_items(material_id) if row.get("locator") == locator]
+        return without_page_copies(rows, locator)
 
     def media_path(self, material_id: str, name: str) -> Path | None:
         """Resolve a media file by index-validated name (no traversal)."""

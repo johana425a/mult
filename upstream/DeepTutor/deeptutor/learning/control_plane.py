@@ -480,21 +480,29 @@ def _review_order(progress: LearningProgress) -> tuple[list[ReviewTask], int]:
 
     What is due comes first. A learner may also review early; then the
     objective left alone the longest comes next, so the sitting goes round
-    instead of asking the one just answered again.
+    instead of asking the one just answered again. What they skipped in this
+    sitting comes last.
     """
+
+    def skipped(task: ReviewTask) -> bool:
+        return learning_policy.skipped_this_sitting(progress, task.knowledge_point_id)
 
     def reviewable(task: ReviewTask) -> bool:
         kp, _, _ = learning_policy.find_knowledge_point(progress, task.knowledge_point_id)
         return bool(task.state) and kp is not None and learning_policy.is_mastered(progress, kp)
 
-    due = [task for task in learning_policy.due_reviews(progress) if reviewable(task)]
+    due = [
+        task
+        for task in learning_policy.due_reviews(progress)
+        if reviewable(task) and not skipped(task)
+    ]
     waiting = {task.knowledge_point_id for task in due}
     early = [
         task
         for task in (progress.review_queue or [])
         if task.knowledge_point_id not in waiting and reviewable(task)
     ]
-    early.sort(key=lambda task: task.state.last_review_at or 0.0)
+    early.sort(key=lambda task: (skipped(task), task.state.last_review_at or 0.0))
     return [*due, *early], len(due)
 
 
@@ -652,7 +660,9 @@ def build_state(
                 (
                     task
                     for task in (progress.review_queue or [])
-                    if task.state and float(getattr(task, "forgetting_risk", 0.0) or 0.0) >= 0.7
+                    if task.state
+                    and float(getattr(task, "forgetting_risk", 0.0) or 0.0) >= 0.7
+                    and not learning_policy.skipped_this_sitting(progress, task.knowledge_point_id)
                 ),
                 key=lambda task: -float(getattr(task, "forgetting_risk", 0.0) or 0.0),
             )[:3]

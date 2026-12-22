@@ -387,7 +387,7 @@ export function citationTargetFromHref(
   };
 }
 
-/** Locators grounded by successful reading-tool results for one turn. */
+/** Locators the model really had for one turn: quoted to it, or read by a tool. */
 export function verifiedReadingLocators(
   events: ReadingEvidenceEvent[] | null | undefined,
   materialId: string | null | undefined,
@@ -397,13 +397,17 @@ export function verifiedReadingLocators(
   if (!materialId) return verified;
   const expected = materialId.toLowerCase();
   for (const event of events ?? []) {
-    if (event.type !== "tool_result" || !event.metadata) continue;
+    if (!event.metadata) continue;
     const outer = event.metadata as Record<string, unknown>;
+    // The server puts the page on screen into the question itself.
+    const quoted = event.type === "progress" ? outer.reading_evidence : null;
     const tool = String(outer.tool ?? outer.tool_name ?? "");
-    if (!READING_EVIDENCE_TOOLS.has(tool)) {
+    if (!quoted && (event.type !== "tool_result" || !READING_EVIDENCE_TOOLS.has(tool))) {
       continue;
     }
-    const metadata = toolResultMetadata(outer);
+    const metadata = quoted
+      ? (quoted as Record<string, unknown>)
+      : toolResultMetadata(outer);
     if (!metadata) continue;
     if (String(metadata.material_id ?? "").toLowerCase() !== expected) continue;
     if (materialRevision) {

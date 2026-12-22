@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { configureTypeIncludes } from "./next-type-includes.mjs";
+import { copyFigureAssets } from "./copy-figure-assets.mjs";
 import { copyPdfjsAssets } from "./copy-pdfjs-assets.mjs";
 
 const webRoot = path.resolve(
@@ -94,6 +95,7 @@ if (isEntry) {
   let result;
   try {
     copyPdfjsAssets();
+    copyFigureAssets();
     // On Vercel (process.env.VERCEL === "1") do NOT force --webpack: the
     // post-build validator expects Turbopack's output layout and fails with
     // ENOENT routes-manifest-deterministic.json otherwise (see issue #1428).

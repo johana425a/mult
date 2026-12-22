@@ -624,6 +624,9 @@ class LearningProgress(BaseModel):
     # and nothing is due. Each answered or skipped question takes one off.
     extra_questions: int = Field(default=0, ge=0)
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Due reviews the learner skipped, and when. They stay due; only this
+    # sitting does not ask them again.
+    skipped_reviews: dict[str, float] = Field(default_factory=dict)
     # Reusable teaching text keyed by objective; revision invalidates it.
     teaching_cache: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Practice-only queue for uncovered micro-drill points.

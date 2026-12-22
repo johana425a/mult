@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
+from deeptutor.learning import policy as learning_policy
 from deeptutor.learning.control_plane import (
     CHOSEN_REVIEW,
     MODULE_REVIEW,
@@ -50,7 +51,7 @@ if TYPE_CHECKING:
 
 # Answering the same question again within this window repeats a key the learner
 # has just been shown. The scheduler draws the same line for a review sitting.
-_SAME_SITTING_SECONDS = 6 * 3600
+_SAME_SITTING_SECONDS = learning_policy.SAME_SITTING_SECONDS
 # Long enough for a course title, short enough that a list row stays a row.
 # Matches the cap module and objective names already use.
 _MAX_PATH_NAME_LEN = 200
@@ -317,6 +318,23 @@ def _unpin_review(progress: LearningProgress) -> bool:
     return True
 
 
+def _pass_over_review(progress: LearningProgress, kp_id: str) -> None:
+    """Do not ask a skipped review again in this sitting.
+
+    The review stays due, so the same objective came back after every skip and
+    the learner never reached the one they were still learning. An objective
+    that is not mastered yet is what they are learning: it stays the next one.
+    """
+    kp, _, _ = learning_policy.find_knowledge_point(progress, kp_id)
+    if kp is None or not learning_policy.is_mastered(progress, kp):
+        return
+    progress.skipped_reviews = {
+        key: at
+        for key, at in progress.skipped_reviews.items()
+        if learning_policy.skipped_this_sitting(progress, key)
+    } | {kp_id: time.time()}
+
+
 class LearningService:
     def __init__(self, store: LearningStore | None = None) -> None:
         self._store = store or LearningStore()
@@ -408,6 +426,9 @@ class LearningService:
         for key in list(progress.explained_objectives):
             if key not in new_kp_ids:
                 del progress.explained_objectives[key]
+        for key in list(progress.skipped_reviews):
+            if key not in new_kp_ids:
+                del progress.skipped_reviews[key]
         progress.diagnostic_asked = [
             kp_id for kp_id in progress.diagnostic_asked if kp_id in new_kp_ids
         ]
@@ -1587,7 +1608,12 @@ class LearningService:
         self._store.mutate(book_id, note)
 
     def abandon_active_question(
-        self, book_id: str, *, review_reset: bool = False, replaced: bool = False
+        self,
+        book_id: str,
+        *,
+        review_reset: bool = False,
+        replaced: bool = False,
+        skipped: bool = True,
     ) -> tuple[LearningProgress, bool]:
         """Drop the outstanding question so the path can move on.
 
@@ -1600,6 +1626,8 @@ class LearningService:
         unanswered question is normally resumable across turns, so only the
         learner can say this one is not. ``replaced`` says another question
         takes its place, so it uses up none of the extra ones asked for.
+        ``skipped`` is false when the learner only went elsewhere: a review
+        they skip is not asked again in this sitting.
 
         Returns the progress and whether anything was outstanding.
         """
@@ -1618,6 +1646,8 @@ class LearningService:
                     skip_diagnostic_question(tx.progress, question.knowledge_point_id)
                 tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
                 _unpin_review(tx.progress)
+                if question and skipped:
+                    _pass_over_review(tx.progress, question.knowledge_point_id)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
@@ -1642,6 +1672,7 @@ class LearningService:
             progress.review_queue = []
             progress.learner_mastery_overrides = {}
             progress.deferred_objectives = {}
+            progress.skipped_reviews = {}
             progress.explained_objectives = {}
             progress.teaching_cache = {}
             progress.micro_drill_queue = []

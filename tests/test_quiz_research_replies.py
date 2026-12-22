@@ -207,6 +207,7 @@ async def test_only_text_written_for_the_learner_reaches_the_answer(pipeline, ow
     assert not stream._history  # the orchestrator reports it, and may still retry
     await pipeline()._emit_visible_failure(stream, own)
     assert str(own) in text_of(stream)
+    assert text_of(stream).startswith('\n\n')  # never glued to what stood there before
 
 
 @pytest.mark.parametrize('config,message,said', [

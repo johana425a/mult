@@ -25,6 +25,13 @@
 11. **「練習を追加」が、間違えた問題と関係のない問題を章の末尾に置く。**
 12. **章を書いている間の操作は、一度は断られる。** 章を書き始めると版が進み、自分の本でも「ほかの人が変更した」と出ました。
 
+**本を作る画面**
+
+13. **自分のファイルを選んで作っても、案には「資料は選ばれていません。一般的な知識で書きます」と出る。** 画面は知識ベースだけを見ていました。案ができると画面が作り直され、学びたいこと、資料、深さも空に戻りました。
+14. **学習目標を追加できない。** 一文字ごとに行を整えていたので、改行と語の後の空白が、打った瞬間に消えました。学習パートナーの設定にも同じ欄がありました。授業計画の欄は、中国語の「，」「、」「｜」を区切りと認めませんでした。
+15. **新しい案を作っている間に、古い案を確定できる。**
+16. **本の目次に `key_idea` などの内部の名前が出る。** モデルを使わずに作る導入の部分には、「モデルの記録なし」と出ました。どちらも出しません。
+
 ## 決定
 
 | 動作 | 担当するモジュール |
@@ -36,6 +43,8 @@
 | 書いている間の読む人の変更 | `deeptutor/book/storage.py`（`refresh_page`） |
 | 前の版を残す | `deeptutor/book/compiler.py`（`keep_version`、`_settle_version`） |
 | 読む人が頼んだ一つのブロック | `deeptutor/book/compiler.py`（`write_block`） |
+| 下書きの元になった資料と希望 | `deeptutor/api/routers/book.py`（`_draft_inputs`）、`web/lib/book-draft-inputs.ts` |
+| 一行に一つずつ書く欄 | `web/shared/ui/LinesTextarea.tsx` |
 | 版だけが古いときのやり直し | `web/app/(workspace)/learning/books/BooksRoute.tsx` |
 
 - 選んだファイルは最後まで読みます（ADR 0044）。一冊で合わせて 600,000 字までです。
@@ -49,6 +58,8 @@
 - 問題の番号には、問題文から作った印を付けます。書き直した問題の下に、前の問題への答えは出ません。
 - 自分だけの本では、版だけが古いとき、画面が新しい版を読んで一度だけやり直します。共有の本では、これまでどおり、先に変更を見てもらいます。
 - 途中までしか読んでいない資料、読めなかった資料、見ていない図の数は、本の概要に出します。
+- 案には、その下書きが使う資料をすべて出し、読めなかったもの、途中までのものにはそう書きます。資料を替えられるのはこの時点だけだからです。ファイルの本文は画面に送りません。共有の本では何も送りません。
+- 「編集」からは、同じ希望と同じ資料で作り直せます。前の下書きは消しません。
 - 資料を読めずに作った本を「作り直す」と、先に資料を読み直します。
 
 ## 制限
@@ -59,4 +70,4 @@
 
 ## 確認
 
-`tests/test_book_generation.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`
+`tests/test_book_generation.py`、`tests/test_local_documents_in_full.py`、`tests/test_visualization_payloads.py`、`web/tests/book-workspace-sources.spec.tsx`、`web/tests/lines-textarea.spec.tsx`

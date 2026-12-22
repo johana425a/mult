@@ -378,7 +378,7 @@ class ControlPlaneTests(unittest.TestCase):
                 self.progress = SimpleNamespace(
                     control_state="study_quiz", extra_questions=2,
                     pending_question=SimpleNamespace(knowledge_point_id="k1"),
-                    focus_objective_id="", focus_reason="", diagnostic_state="done",
+                    focus_objective_id="", focus_reason="", diagnostic_state="done", modules=[],
                 )
                 self.touches = 0
                 self.emitted = []

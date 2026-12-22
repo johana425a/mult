@@ -268,7 +268,8 @@ export default function BlockRenderer({
   return (
     <div className="group relative" data-block-id={block.id}>
       {block.type !== "user_note" && block.type !== "concept_graph" && (
-        <ResolvedModelBadge value={block.metadata?.resolved_model} className="mb-2" />
+        // The overview is put together without a model: nothing to name there.
+        <ResolvedModelBadge value={block.metadata?.resolved_model} showUnknown={false} className="mb-2" />
       )}
       {keptEarlierVersion && (
         <div

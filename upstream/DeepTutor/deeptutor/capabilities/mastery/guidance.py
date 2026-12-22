@@ -94,7 +94,7 @@ def next_action(control: Any, *, objective_id: str = "", objective_name: str = "
     blockers = getattr(control, "blockers", ()) or ()
     if REVIEW_EARLY in blockers:
         return (
-            "No review is due today, so this is extra practice. Say so, and that "
+            "No other review is due now, so this is extra practice. Say so, and that "
             f"{MODE_BUTTONS} lead back to studying. The next question is on{target}: {_POSE}"
         )
     if getattr(control, "state_id", "") == "chapter_test":

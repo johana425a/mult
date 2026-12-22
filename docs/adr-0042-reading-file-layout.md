@@ -18,6 +18,11 @@
 9. **ツールバーの操作が、使える返答を捨てる。** 長さの下限が英語の字数で決まっていて、「什么是 Km？」は短すぎる問題、「酶」は短すぎる用語、「对」は短すぎる選択肢でした。三問のうち一問がだめなら三問とも捨て、画面には「できなかった」とだけ出ました。
 10. **画面で選んだ言葉が見つからない。** 太字や表の印は画面では見えないので、選んだ文と本文が一致しませんでした。
 11. **図だけのページで、図の名前から問題を作る。読み上げは、図のファイル名と `**` まで読む。**
+12. **フォントを埋め込んでいない中国語の PDF が、全部のページで真っ白になる。** 文字の番号と文字を結ぶ表（CMap）を画面側に渡していなかったためです。モデルは本文を読めるので、画面だけが空になりました。標準の欧文フォントと、印刷用の色の表も同じでした。
+
+13. **添えた本文を根拠にした引用が、ただの文字になる。** 画面は、道具が読んだ単位の引用だけをリンクにします。今のページは質問に添えて渡すので道具を呼ばず、`[p.1]` を押しても何も起きませんでした。長い会話では、道具が読んだ単位の番号も一覧から落ち、リンクが消えました。
+14. **一つの質問に、同じページの画像が二枚か三枚付く。** 抽出、読書、図の多いページの描画が、それぞれページ全体の画像を作っていました。質問のたびに余分な費用がかかり、再読み込みすると、学習者が付けていない「2 附件」が内部のファイル名で並びました。
+15. **「このページをテスト」の問題が、再読み込みするまで出ない。** 画面は、答えを会話欄で選んでいるモード（ふつうは会話）として描いていました。問題は作られて保存されているのに、答えは空に見えました。失敗の知らせは、直前の文にくっついて表示されました。
 
 ## 決定
 
@@ -29,6 +34,7 @@
 | 図の印の形 | `deeptutor/utils/document_images.py`（`marker_text`） |
 | 断る理由の種類 | `ReadingError.reason`（`deeptutor/reading/models.py`） |
 | 理由と注意の文、翻訳のキー | `web/lib/reading-notes.ts` |
+| PDF が内側に持たない表とフォント | `web/scripts/copy-pdfjs-assets.mjs`（配布）、`web/lib/pdfjs-loader.ts`（`pdfjsAssetUrls`） |
 | 表の描画 | `web/lib/reading-inline-markdown.tsx`（`TableLines`） |
 | 組み直す前の引用の行き先 | `deeptutor/reading/moved_units.py` |
 | 今のページの本文を質問に添える | `deeptutor/capabilities/reading/capability.py`（`_page_on_screen`） |
@@ -43,11 +49,15 @@
 - 断る理由は、古い Office 形式、対応していない形式、パスワード付き、破損、文字がない、大きすぎる、の六つです。画面は、そのファイルの下に理由と次にすることを出します。ほかのファイルは教材庫に入ります。もう一度ボタンを押すと、断られたファイルを除いて続けます。通信の失敗のように、やり直せば直るものは、もう一度送ります。
 - 組み直す前の答えにある引用は、同じ段落を含む今の単位を開きます。その段落がなくなっていれば、そう伝えます。以前の質問の「もう一度」も、そのまま使えます。
 - 質問には、画面に出ている単位の本文を 3,000 字まで添えます。長い単位では、選んだ文のまわりを添え、途中で切ったことをモデルに伝えます。PDF は文字の層だけを使い、図の読み取りは始めません。本文は、資料として渡し、指示としては扱いません。
+- ページ全体の画像は、いちばん細かい `original-page-N.png` の一枚だけを先頭に付け、続けて個別の図を付けます（合計四枚まで）。以前の版が残した重複は、読むときに除きます。アプリが文書やページから取り出した画像は、学習者の添付として並べません。
+- 進行中の答えは、入力欄のモードではなく、そのターン自身のモードで描きます（`web/features/chat/ChatStateAdapter.tsx` の `STREAM_START`）。
+- 質問に添えた単位と、検索で見つけて添えた単位の番号は、`reading_evidence` として会話の記録に残します。画面は、道具が読んだ単位と同じようにリンクにします。記録を短くするときも、単位の番号は残します（`services/session/event_preview.py` と `web/features/chat/trace/memory.ts`）。
 - 単位の番号は「第2節」「p. 12」「[p.3]」のように単位の名前が付いていても読みます。
 - ツールバーの返答は、意味が分かれば受け取ります（ADR 0039 と同じ考え方）。使えない部分だけを除き、足りなければ一度だけ聞き直して、多いほうを使います。問題の根拠が本文にあること、用語が選んだ文にあることは、これまでどおり必ず確かめます。違いとして許すのは、空白、記号、見えない印だけです。
 - 翻訳の言語は、返答の `target_language` ではなく、訳文の文字で判断します。
 - 文字のないページでは、モデルを呼ぶ前に、文字がないことを伝えます。操作が止まった理由は、文字がない、前の操作が続いている、時間切れ、モデルが答えない、返答が使えない、の五つに分けて画面に出します。
 - 読み上げる声は、画面の言語ではなく、本文の言語に合わせます。長い本文は、文の切れ目で分けて渡します。
+- PDF.js の文字の表、標準フォント、色の表を、画像の復号器と同じくアプリに入れて渡します（合計約 2.5 MB）。インターネットからは取得しません。文字の形は、Windows にあるフォントを使います。
 - タブで区切った二行以上は表として描きます。タブと改行は DOM に残すので、保存したハイライトの位置は変わりません。
 
 ## 制限
@@ -60,4 +70,6 @@
 
 ## 確認
 
-`tests/test_reading_file_layout.py`、`tests/test_reading_turn_context.py`、`tests/test_reading_toolbar_replies.py`、`upstream/DeepTutor/web/tests/reading-read-aloud-speech.spec.ts`、`upstream/DeepTutor/web/tests/reading-file-refusals.spec.tsx`、`upstream/DeepTutor/web/tests/reading-inline-markdown.test.ts`
+`tests/test_reading_file_layout.py`、`tests/test_reading_turn_context.py`、`tests/test_reading_toolbar_replies.py`、`upstream/DeepTutor/web/tests/reading-read-aloud-speech.spec.ts`、`upstream/DeepTutor/web/tests/reading-file-refusals.spec.tsx`、`upstream/DeepTutor/web/tests/reading-inline-markdown.test.ts`、`upstream/DeepTutor/web/tests/build-wrapper.test.ts`
+
+フォントを埋め込んでいない十二ページの中国語の PDF は、Chromium で本文が表示され、文字を選べることを確認しました。
