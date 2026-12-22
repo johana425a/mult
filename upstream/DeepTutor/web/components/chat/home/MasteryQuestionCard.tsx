@@ -298,12 +298,12 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
 
   return (
     <>
-      {question.teachingText ? (
+      {question.teachingText && (grade || !question.teachingAfter) ? (
         <div className="mt-4 mb-3 text-[14.5px] leading-[1.85] text-[var(--foreground)]">
           <MarkdownRenderer content={question.teachingText} />
         </div>
       ) : null}
-      {question.sourceFooter ? (
+      {question.sourceFooter && (grade || !question.teachingAfter) ? (
         <details className="mb-3 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
           <summary className="cursor-pointer select-none">
             {t("Source notes ({{count}})", {
@@ -446,6 +446,11 @@ export const MasteryQuestionCard = memo(function MasteryQuestionCard({
               </span>
             ) : null}
           </div>
+          {grade.isCorrect && grade.independent === false && !question.visual ? (
+            <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
+              {t("This one does not count towards mastery: the lesson, a hint or the same question came just before.")}
+            </div>
+          ) : null}
           {!grade.isCorrect && grade.explanation ? (
             <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
               {t("Knowledge explanation")}

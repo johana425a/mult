@@ -16,10 +16,8 @@ from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
 from deeptutor.learning.control_plane import (
-    MODULE_REVIEW,
     build_state,
     next_step,
-    weakest_objective,
 )
 from deeptutor.learning.module_summary import build_module_summary
 from deeptutor.learning import prompts as learning_prompts
@@ -1458,13 +1456,9 @@ async def module_summary_action(book_id: str, body: dict):
             raise HTTPException(status_code=409, detail="Route already complete")
         await asyncio.to_thread(LearningService(store).open_next_module, book_id, module.id)
     elif action == "review":
-        focus_id = weakest_objective(progress, module)
-        if focus_id:
-            def focus(tx):
-                tx.progress.focus_objective_id = focus_id
-                tx.progress.focus_reason = MODULE_REVIEW
-                tx.touch()
-            await asyncio.to_thread(store.mutate, book_id, focus)
+        _, focus_id = await asyncio.to_thread(
+            LearningService(store).review_module, book_id, module.id
+        )
     if session_id:
         await get_session_store().update_session_preferences(
             session_id, {"mastery_summary_ack": f"{module.id}:{action}"}

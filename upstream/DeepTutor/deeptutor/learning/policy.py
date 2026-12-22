@@ -305,7 +305,9 @@ def next_objective(
 
     deferred_ids = set(progress.deferred_objectives)
     focus_id = str(progress.focus_objective_id or "").strip()
-    if focus_id and focus_id not in deferred_ids:
+    # Setting an objective aside clears its focus. An explanation asked for since
+    # then is waited for, or its card could not be posed again.
+    if focus_id and (focus_id not in deferred_ids or progress.focus_reason == "explanation"):
         focus_kp, focus_module_id, focus_module_name = find_knowledge_point(progress, focus_id)
         if focus_kp is not None and not is_mastered(progress, focus_kp):
             return NextStep(

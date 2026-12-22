@@ -43,6 +43,16 @@ describe("MasteryExplainCard structured feedback", () => {
     expect(screen.getByText("为什么 EMB 用乳糖？")).toBeTruthy();
   });
 
+  it("puts the lesson above the question it prepares", () => {
+    render(
+      <MasteryExplainCard prompt="什么是机会成本？" teachingText="放弃的最佳选择就是成本。" focus={[]} onSubmit={() => undefined} />,
+    );
+    const lesson = screen.getByText("放弃的最佳选择就是成本。");
+    const ask = screen.getByText("什么是机会成本？");
+    expect(lesson.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
+  });
+
   it("labels restate and chapter-test cards", () => {
     const { rerender } = render(
       <MasteryExplainCard prompt="Say it" focus={[]} kind="restate" onSubmit={() => undefined} />,

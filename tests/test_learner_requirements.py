@@ -159,6 +159,12 @@ class CollectTests(unittest.TestCase):
                 self.assertEqual(texts(text, '什么是酶？'), [])
                 self.assertEqual(lines(text, '什么是酶？'), ['- ' + text])
 
+    def test_a_wish_for_every_explanation_is_no_exercise(self):
+        for text in ('写出解题过程，不要跳步', '解释的时候慢一点，不要跳步', '解释酶的机制都用中文，不要用表格'):
+            self.assertEqual(texts(text, '继续'), [text])
+        self.assertEqual(texts('修改一下我的要求\n以后都用英文回答我\n不要用表格', '继续')[-2:], ['以后都用英文回答我', '不要用表格'])
+        self.assertIn('以后不要用表格', texts('翻译一下的时候顺便讲语法\n以后不要用表格\n什么是定语从句？', '继续'))
+
     def test_a_long_text_in_front_of_a_request_is_never_cut_silently(self):
         block = lr.prompt_block(context('这是我的笔记。' * 200 + '\n翻译这句：以后请用中文回答', '继续'))
         self.assertIn('[…]', block)

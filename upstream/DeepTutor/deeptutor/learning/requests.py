@@ -32,8 +32,8 @@ _EXPLANATION_RE = re.compile(
 )
 _QUESTION_RE = re.compile(
     r"出题|考我|考考我|测我|测测我|考一[遍次下]|(?:下|换)一?[道个]?题|换一道"
-    r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做)[^这那该错]{0,12}?"
-    r"(?:选择题|判断题|测验|小测|[一两二三几\d]\s*[道个]?题|[一两二三几]道)"
+    r"|(?:出(?![现处自错])|来(?![自做])|给我|问我|让我做|想做|练(?![了过完]))[^这那该错第]{0,12}?"
+    r"(?:选择题|判断题|测验|小测|[一两二三四五六七八九十几\d]\s*[道个]?题|[一两二三四五六七八九十几]道)"
     r"|\bquiz\s+me\b|\btest\s+me\b"
     r"|\b(?:ask|give|start\s+with|pose)\b.{0,24}?\b(?:question|quiz)\b"
     r"|\banother\s+question\b",
@@ -53,11 +53,18 @@ _PRACTICE_RE = re.compile(
 _MICRO_DRILL_RE = re.compile(
     r"只补|错点|微练习|\bmastery_micro_drill\b|\bmicro[\s-]?drills?\b", re.IGNORECASE
 )
+_QUESTION_COUNT_RE = re.compile(
+    r"(?<![第\d])(\d{1,2}|[一两二三四五六七八九十])\s*(?:[道个]|more\b|(?:practice\s+)?questions?\b)?\s*"
+    r"(?:[^\s，,。；;]{0,4}题|(?:more\s+)?(?:\w+\s+)?questions?\b)",
+    re.IGNORECASE,
+)
+_NUMERALS = {word: value for value, word in enumerate("一二三四五六七八九十", start=1)} | {"两": 2}
+_MOST_EXTRA_QUESTIONS = 10
 _DRILL_ANSWER_RE = re.compile(r"\bmastery_micro_drill_result\b", re.IGNORECASE)
 # "开始" by itself only counts when it is the whole clause: "开始调整第二章" is
 # still about the outline.
 _START_STUDYING_RE = re.compile(
-    r"开始(?:学(?!习?目标|习?路线|习?计划)|上课|讲课|第一|练习|答题)|(?:进入|切换到|去|直接)学习"
+    r"开始(?:学(?!习?目标|习?路线|习?计划)|上课|讲课|第一|练习|答题|下一个?(?:模块|章|节|课|单元))|(?:进入|切换到|去|直接)学习"
     r"|^\s*(?:好的?|行|可以|那就?|那么|现在|我们|咱们|就)*\s*开始(?:吧|了|啦)?\s*$"
     r"|\b(?:start|begin)\s+(?:learning|studying|the\s+(?:lessons?|course|first))\b"
     r"|\blet['’]?s\s+(?:start|begin|study|learn)\b(?!\s+(?:by|with)\s+(?:chang|edit|add|remov))",
@@ -67,6 +74,20 @@ _WHEN_OR_WHY_RE = re.compile(r"什么时候|何时|为什么|为何|\b(?:when|wh
 _GO_ON_RE = re.compile(
     r"继续|下一|往下|接着学|开始|出发|学新"
     r"|\b(?:continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|proceed)\b",
+    re.IGNORECASE,
+)
+# The whole message says "fine" or "go on" and nothing else, which is also what
+# the buttons on the cards send. "下一步反应是什么" is a question about the
+# lesson, and its answer must not be traded for the next card.
+_JUST_GO_ON_RE = re.compile(
+    r"(?:好的?|行|可以|嗯+|是的?|对|那就?|那么|我们|咱们|我|请|现在|就|都|已经|基本|大概|完全|全部"
+    r"|这个|这里|这题|错点|(?:看|听|学|搞|弄|读|练)?(?:懂|明白|会|知道|清楚|理解|完)了?"
+    r"|继续|接着|往下|下一(?:步|个|节|章|课)?|开始|出发|学习?|讲课?|上课|下去|走|知识点|目标|模块|内容"
+    r"|吧|了|啦|呀"
+    r"|\b(?:ok(?:ay)?|yes|sure|please|fine|let['’]?s|i|we|can|now|it|this|all|have"
+    r"|see|understand|understood|get|got|know|clear|done|makes\s+sense"
+    r"|continue|next|go\s+on|move\s+on|carry\s+on|keep\s+going|start|begin|proceed|step|one|topic)\b"
+    r"|[\s,，。.!！~～])+",
     re.IGNORECASE,
 )
 
@@ -109,9 +130,26 @@ def asks_for_practice(message: str | None) -> bool:
     return not answers_micro_drill(message) and _asks(message, _PRACTICE_RE)
 
 
+def asks_for_more_questions(message: str | None) -> int:
+    """How many questions the learner asks for on top of what is due, 0 for none."""
+    if not (
+        asks_for_question(message)
+        or asks_for_another_question(message)
+        or asks_for_practice(message)
+    ):
+        return 0
+    count = _QUESTION_COUNT_RE.search(_QUOTED_RE.sub(" ", str(message or "")))
+    if count is None:
+        return 1
+    said = count.group(1)
+    return min(max(_NUMERALS.get(said) or int(said), 1), _MOST_EXTRA_QUESTIONS)
+
+
 def asks_for_micro_drill(message: str | None) -> bool:
     """Whether the learner asks for the next drill on what they got wrong."""
-    return not answers_micro_drill(message) and _asks(message, _MICRO_DRILL_RE)
+    if answers_micro_drill(message) or just_goes_on(message):
+        return False
+    return _asks(message, _MICRO_DRILL_RE)
 
 
 def answers_micro_drill(message: str | None) -> bool:
@@ -128,13 +166,21 @@ def asks_to_go_on(message: str | None) -> bool:
     return asks_for_question(message) or _asks(message, _GO_ON_RE)
 
 
+def just_goes_on(message: str | None) -> bool:
+    """Whether the message says nothing but "fine", "I get it" or "go on"."""
+    text = str(message or "")
+    return bool(re.search(r"\w", text) and _JUST_GO_ON_RE.fullmatch(text))
+
+
 __all__ = [
     "answers_micro_drill",
     "asks_for_another_question",
     "asks_for_explanation",
     "asks_for_micro_drill",
+    "asks_for_more_questions",
     "asks_for_practice",
     "asks_for_question",
     "asks_to_go_on",
     "asks_to_start_studying",
+    "just_goes_on",
 ]

@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
+from deeptutor.learning.control_plane import MODULE_REVIEW, weakest_objective
 from deeptutor.learning.grading import classify_error, grade_answer
 from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
@@ -1095,6 +1096,7 @@ class LearningService:
                 and tx.progress.pending_question.question_id == pending.question_id
             ):
                 tx.progress.pending_question = None
+            tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
             interaction.status = InteractionStatus.GRADED
             interaction.user_answer = raw_answer
             interaction.session_id = session_id or interaction.session_id
@@ -1486,6 +1488,32 @@ class LearningService:
         result = self._store.mutate(book_id, move)
         return result[0] if isinstance(result, tuple) else result
 
+    def review_module(self, book_id: str, module_id: str = "") -> tuple[LearningProgress, str]:
+        """Pin the weakest objective of a finished module for one more question."""
+
+        def pin(tx):
+            progress = tx.progress
+            wanted = module_id or progress.current_module_id
+            module = next((m for m in progress.modules if m.id == wanted), None)
+            focus_id = weakest_objective(progress, module)
+            if focus_id:
+                progress.focus_objective_id = focus_id
+                progress.focus_reason = MODULE_REVIEW
+                tx.touch()
+            return focus_id
+
+        return self._store.mutate(book_id, pin)
+
+    def ask_extra_questions(self, book_id: str, count: int) -> LearningProgress:
+        """Go on reviewing although the target is reached and nothing is due."""
+
+        def ask(tx):
+            tx.progress.extra_questions = count
+            tx.touch()
+
+        progress, _ = self._store.mutate(book_id, ask)
+        return progress
+
     def set_review_focus(self, book_id: str, objective_id: str) -> LearningProgress:
         """Pin the next question to the review item the learner clicked."""
 
@@ -1537,6 +1565,7 @@ class LearningService:
                 abandoned = True
             if not abandoned:
                 return False
+            tx.progress.extra_questions = max(0, tx.progress.extra_questions - 1)
             if review_reset:
                 tx.progress.control_state = "review_due"
             tx.touch()
@@ -1562,6 +1591,7 @@ class LearningService:
             progress.learner_mastery_overrides = {}
             progress.deferred_objectives = {}
             progress.explained_objectives = {}
+            progress.extra_questions = 0
             progress.pending_question = None
             progress.feynman_retries = {}
             progress.feynman_explanations = {}

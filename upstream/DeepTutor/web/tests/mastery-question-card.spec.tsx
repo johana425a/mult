@@ -44,6 +44,27 @@ describe("MasteryQuestionCard", () => {
     await user.click(screen.getByRole("button", { name: "Review or challenge this assessment" }));
     expect(onChallenge).toHaveBeenCalledWith("q-free");
   });
+  it("holds a lesson back until the question is answered", () => {
+    const lesson = "Precision counts false positives.";
+    const ask = question({ teachingText: lesson, teachingAfter: true, sourceFooter: "- book.md" });
+    const props = { question: ask, answered: false, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(<MasteryQuestionCard {...props} grade={null} />);
+    expect(screen.queryByText(lesson)).toBeNull();
+    expect(screen.queryByText(/Source notes/)).toBeNull();
+    const grade = { questionId: "q-free", isCorrect: true, learnerAnswer: "", correctLabel: "", correctBody: "", explanation: "" };
+    rerender(<MasteryQuestionCard {...props} grade={grade} answered />);
+    expect(screen.getByText(lesson)).toBeInTheDocument();
+    rerender(<MasteryQuestionCard {...props} question={{ ...ask, teachingAfter: false }} grade={null} />);
+    expect(screen.getByText(lesson)).toBeInTheDocument();
+  });
+  it("says when a correct answer does not count", () => {
+    const grade = { questionId: "q-free", isCorrect: true, learnerAnswer: "", correctLabel: "", correctBody: "", explanation: "" };
+    const props = { question: question(), answered: true, submittedAnswer: "", onSubmit: () => true };
+    const { rerender } = render(<MasteryQuestionCard {...props} grade={grade} />);
+    expect(screen.queryByText(/does not count towards mastery/)).toBeNull();
+    rerender(<MasteryQuestionCard {...props} grade={{ ...grade, independent: false }} />);
+    expect(screen.getByText(/does not count towards mastery/)).toBeInTheDocument();
+  });
   it("enables submit from a free-text-only question", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(() => true);

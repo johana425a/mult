@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 from typing import Iterable
 
+from deeptutor.learning.pending import option_key
+
 SUPPORTED_TYPES = {
     "choice",
     "calculation",
@@ -22,16 +24,69 @@ SUPPORTED_TYPES = {
     "essay",
 }
 
-_PLACEHOLDER_RE = re.compile(
-    r"某(分子|蛋白|多肽|物质|化合物|结构|细胞|细菌|生物|基因|反应|过程)"
-)
+# "某分子" stands where the learner needs a name. "某生物的基因型为 AaBb" is an
+# ordinary exercise: the conditions say all there is to know about it.
+_PLACEHOLDER_RE = re.compile(r"某(?:分子|蛋白|多肽|物质|化合物|结构)")
+_PLACEHOLDER_WITHOUT_DATA_RE = re.compile(r"某(?:细胞|细菌|生物|基因|反应|过程)")
+_DATA_RE = re.compile(r"[0-9A-Za-z]")
 _VAGUE_OPTION_RE = re.compile(r"(以上|上述).*(都|均|全).*(对|正确|错|不正确)|以上都不对|以上都对")
-_NAMED_LATIN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+\-]{1,}")
-_NAMED_CHEM_RE = re.compile(r"(氨基|羧基|羟基|羰基|甲基|磷酸基|巯基|残基|侧链|基团)")
-_NAMED_CJK_RE = re.compile(
-    r"(分子|细胞|微生物|蛋白|酶|细菌|病毒|基因|DNA|RNA|培养基|细胞膜|结构|反应|途径|实验|溶液|离子|化合物|葡萄糖|氨基酸|底物|产物|核糖体|ATP|NADH|菌丝|霉菌|真菌|酵母|噬菌体|噬菌斑|效价|溶原|前噬菌体|放线菌|蓝细菌|支原体|立克次氏体|衣原体|芽孢|荚膜|鞭毛)"
+
+# What a stem says around its subject: how to answer, what to pick, words that
+# point somewhere else. A stem made of nothing but these names nothing. The
+# list is about how questions are put, so it holds for every subject; a list of
+# subject words refused everything outside the one it was written for.
+_POINTING = r"(?:这|那|该|此|上述|以上|以下|下列|下述|下面|上面|前面|刚才|刚刚|前述)"
+_POINTING_LINK = r"(?:一|两|几|些|个|种|类|条|项|道|段|位|者|讲|说|学|到|过|的)*"
+_FRAME_WORDS = (
+    # pointing words, with the noun they carry
+    r"这样|那样|如下",
+    _POINTING + _POINTING_LINK + r"(?:概念|知识点|内容|问题|题目|题|说法|叙述|表述|描述|观点"
+    r"|原理|过程|现象|结论|理论|方法|对象|事物|东西|例子|情况|目标|主题|部分|选项|判断|句子"
+    r"|话|框架|要点)",
+    _POINTING + _POINTING_LINK,
+    r"它们|他们|她们|它|其中|其|两者|二者|三者|前者|后者|各项|各个",
+    # what to pick
+    r"哪一?(?:个|项|种|些|类|条|组|位|者)|哪|说法|叙述|表述|描述|选项|判断|答案",
+    r"不正确|正确|错误|恰当|合适|合理|准确|符合题意|对的|错的|不对|是否|选出|选择|单选|多选|最",
+    # what to do, and how
+    r"请|试|简要|简单|详细|分别|具体|用?你?自己的(?:话|语言)|一下|一句话",
+    r"说明|解释|论述|阐述|分析|描述|概括|总结|归纳|复述|介绍|讨论|评价|比较|对比|回答|作答"
+    r"|谈谈|说说|讲讲|讲解|写出|列出|指出|举例",
+    r"为什么|为何|是什么|什么|如何|怎样|怎么样?|多少|吗|呢|么|会|能|可以|应该|应当",
+    r"关于|对于|有关|根据|结合|针对|定义|含义|意思",
+    r"的|地|得|了|是|在|有|和|与|及|或|并|把|被|对|属于|中|里",
 )
-_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_GENERIC_NOUN_RE = re.compile(
+    r"概念|原理|内容|过程|知识点|知识|题目|题干|问题|要点|特点|作用|意义|原因|理由|结果|结论"
+    r"|区别|差异|异同|联系|关系|影响|变化|理解|看法|观点|道理|机制|步骤|方法|现象|情况|主题"
+)
+_ENGLISH_FRAME_RE = re.compile(
+    r"(?<![A-Za-z])(?:a|an|the|of|in|on|to|for|from|by|with|about|and|or|not|as|at|is|are|was"
+    r"|were|be|do|does|did|can|could|should|would|will|which|what|who|when|where|why|how"
+    r"|following|statements?|options?|choices?|answers?|items?|correct|incorrect|true|false"
+    r"|right|wrong|best|most|this|that|these|those|it|its|they|them|their|above|below|one|ones"
+    r"|all|any|each|please|explain|describe|define|discuss|state|summari[sz]e|restate|compare"
+    r"|contrast|choose|select|pick|name|list|give|tell|me|you|your|own|words?|concepts?|ideas?"
+    r"|topics?|questions?|terms?|reasons?|detail|briefly)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+_FRAME_RE = re.compile("|".join(_FRAME_WORDS))
+_WHAT_IS_RE = re.compile(r"什么是|何谓|何为")
+_CONTENT_RE = re.compile(r"[^\W_]")
+
+
+def names_something(prompt: str) -> bool:
+    """Whether a stem says what it is about, in any subject.
+
+    "下面哪个说法是正确的？" and "请解释这个概念" are all frame and no subject.
+    Wording decides nothing else here: a doubtful stem passes, because a
+    refused question costs the learner the card.
+    """
+    text = _ENGLISH_FRAME_RE.sub(" ", str(prompt or ""))
+    rest = _FRAME_RE.sub(" ", text)
+    if not _WHAT_IS_RE.search(text):
+        rest = _GENERIC_NOUN_RE.sub(" ", rest)
+    return bool(_CONTENT_RE.search(rest))
 
 
 def is_vague_option(body: str) -> bool:
@@ -87,7 +142,7 @@ def infer_question_type(prompt: str) -> str:
         return "definition"
     if re.search(r"(比较|区别|异同|差异|对比)", text):
         return "comparison"
-    if re.search(r"(实验|设计|方案|对照|变量)", text):
+    if re.search(r"(实验|对照)", text):
         return "experiment"
     if re.search(r"(计算|求|多少|应为)", text) and re.search(r"\d", text):
         return "calculation"
@@ -101,7 +156,13 @@ def validate_question(
     options: Iterable[object] | None = None,
     expected: str = "",
 ) -> ContractResult:
-    """Validate one question before it becomes a card."""
+    """Validate one question before it becomes a card.
+
+    An issue refuses the card, so it is kept for what would leave the learner
+    unable to answer: nothing named, a key that fits no option, two options
+    that read the same, a calculation without values. Length and phrasing are
+    not checked. "解释牛顿第一定律。" is short and complete.
+    """
     text = str(prompt or "").strip()
     qtype = str(question_type or "").strip().lower()
     option_list = list(options or [])
@@ -110,27 +171,22 @@ def validate_question(
 
     if not text:
         issues.append(_issue("empty-prompt", "题干为空。"))
-    elif len(text) < 10:
-        issues.append(_issue("short-prompt", "题干过短，无法构成一道可作答的题。"))
     elif len(text) > 4000:
         issues.append(_issue("long-prompt", "题干超过 4000 字，需拆分或删减。"))
 
-    placeholder = _PLACEHOLDER_RE.search(text)
-    if placeholder:
+    if _PLACEHOLDER_RE.search(text) or (
+        _PLACEHOLDER_WITHOUT_DATA_RE.search(text) and not _DATA_RE.search(text)
+    ):
         issues.append(
             _issue(
                 "unnamed-object",
                 "题干用了未命名的对象（如“某分子”）。请点名具体分子、基团、结构或过程。",
             )
         )
-
-    has_latin = bool(_NAMED_LATIN_RE.search(text))
-    has_chem = bool(_NAMED_CHEM_RE.search(text))
-    has_named_cjk = bool(_NAMED_CJK_RE.search(text))
-    if not (has_latin or has_chem or has_named_cjk):
-        issues.append(_issue("no-entity", "题干没有点名任何对象。"))
-    if placeholder and not (has_latin or has_chem):
-        warnings.append(_issue("vague-context", "题干上下文可能不足，建议补充具体实体。"))
+    elif text and not names_something(text):
+        issues.append(
+            _issue("no-entity", "题干没有说明问的是什么。请在题干里写出具体的对象或主题。")
+        )
 
     if qtype not in SUPPORTED_TYPES:
         issues.append(
@@ -150,7 +206,7 @@ def validate_question(
             issues.append(_issue("choice-labels", "选择题选项 label 重复。"))
         if any(not body for body in bodies):
             issues.append(_issue("choice-empty", "选择题存在空选项。"))
-        normalized = [re.sub(r"\s+", "", body).casefold() for body in bodies if body]
+        normalized = [option_key(body) for body in bodies if body]
         if len(normalized) != len(set(normalized)):
             issues.append(_issue("choice-duplicate", "选择题选项正文重复。"))
         if any(_VAGUE_OPTION_RE.search(body) for body in bodies):
@@ -167,24 +223,9 @@ def validate_question(
             issues.append(_issue("calculation-values", "计算题缺少数值条件。"))
         if not re.search(r"(求|计算|多少|应为|浓度|体积|质量|速率|能量)", text):
             issues.append(_issue("calculation-ask", "计算题没有明确要求计算的量。"))
-    elif qtype == "definition":
-        if not re.search(r"(定义|是指|是什么|含义|概念)", text):
-            issues.append(_issue("definition-ask", "定义题没有明确要求解释的术语。"))
-    elif qtype == "comparison":
-        if not re.search(r"(比较|区别|异同|差异|对比)", text):
-            issues.append(_issue("comparison-ask", "比较题没有明确比较动作。"))
-        if not re.search(r"(与|和|及|vs|VS|相比)", text):
-            issues.append(_issue("comparison-sides", "比较题没有点名比较双方。"))
     elif qtype == "experiment":
-        if not re.search(r"(实验|设计|方案|步骤|对照|变量)", text):
-            issues.append(_issue("experiment-ask", "实验题没有明确实验任务。"))
         if not re.search(r"(对照|变量|重复|分组)", text):
             warnings.append(_issue("experiment-controls", "实验题未提及对照或变量。"))
-    elif qtype == "essay":
-        if len(text) < 30:
-            issues.append(_issue("essay-short", "问答题题干过短，评分要点难以对应。"))
-        if not re.search(r"(说明|论述|分析|解释|为什么|如何|请分条|作答)", text):
-            issues.append(_issue("essay-ask", "问答题没有明确作答要求。"))
 
     return ContractResult(
         ok=not issues,

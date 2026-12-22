@@ -522,7 +522,7 @@ async def test_repair_question_tool_voids_wrong_key_from_question_bank(
         await MasteryQuizTool().execute(
             _mastery_path_id=path_id,
             knowledge_point_id=kp_id,
-            question="Which statement is true?",
+            question="Which statement about truth tables is true?",
             expected_answer="B",
             question_type="choice",
             options=[
