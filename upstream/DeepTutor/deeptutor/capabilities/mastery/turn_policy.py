@@ -7,6 +7,7 @@ need it, so all three call :func:`prepare_turn_policy`; the first call wins.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from deeptutor.capabilities.mastery.mode import OUTLINE, REVIEW, STUDY, normalize_mode
 from deeptutor.core.context import UnifiedContext
@@ -15,16 +16,52 @@ from deeptutor.learning.models import LearningProgress
 
 def set_turn_policy(context: UnifiedContext, progress: LearningProgress) -> None:
     """Point the rest of the turn at the path as it stands in *progress*."""
+    from deeptutor.learning.control_plane import ACTION_TOOLS, LEARNER_STOPS
     from deeptutor.learning.mastery_policy import resolve_mastery_policy
+    from deeptutor.learning.requests import just_stops
 
     metadata = context.metadata
-    metadata["mastery_policy"] = resolve_mastery_policy(
+    policy = resolve_mastery_policy(
         progress,
         mode=normalize_mode(metadata.get("mastery_session_mode")),
         has_materials=bool(
             metadata.get("mastery_topic_source_index") or metadata.get("source_index")
         ),
     )
+    finished = policy.pending_action in ("ack_review", "ack_summary")
+    if policy.state_id != "outline" and not finished and just_stops(_request(context)):
+        # Whatever the path would ask next can wait. An open card stays open.
+        cards = {*ACTION_TOOLS.values(), "mastery_grade"}
+        policy = replace(
+            policy,
+            pending_action="",
+            allowed_actions=(),
+            allowed_tools=tuple(tool for tool in policy.allowed_tools if tool not in cards),
+            follow_up_tools=(),
+            blockers=(LEARNER_STOPS,),
+        )
+    metadata["mastery_policy"] = policy
+
+
+def _request(context: UnifiedContext) -> str:
+    """The learner's message, unless it is the answer to a card."""
+    if context.metadata.get("mastery_card_answered"):
+        return ""
+    said = context.metadata.get("learner_message")
+    return str(context.user_message if said is None else said)
+
+
+def declined_question(progress: LearningProgress | None, message: str) -> str:
+    """The open extra question the learner drops by saying "enough", or ``""``.
+
+    They asked for it on top of what the path needs. A question of the path
+    itself stays open, so that they find it again when they come back.
+    """
+    from deeptutor.learning.requests import just_leaves
+
+    if progress is None or progress.pending_question is None or not progress.extra_questions:
+        return ""
+    return progress.pending_question.question_id if just_leaves(message) else ""
 
 
 def _leaves_for_study(progress: LearningProgress, message: str, mode: str) -> bool:
@@ -71,6 +108,9 @@ def _load(path_id: str, message: str, mode: str) -> LearningProgress:
     progress = store.load(path_id)
     if progress is None:
         return LearningProgress(book_id=path_id)
+    if declined_question(progress, message):
+        # The card's own skip runs before this; other entry points have none.
+        progress, _ = LearningService(store).abandon_active_question(path_id)
     more = asks_for_more_questions(message)
     if progress.extra_questions and (asks_to_stop(message) or asks_for_the_next_module(message)):
         progress = LearningService(store).ask_extra_questions(path_id, 0)
@@ -98,8 +138,7 @@ async def prepare_turn_policy(context: UnifiedContext) -> None:
     path_id = str(metadata.get("mastery_path_id") or "")
     if not path_id or metadata.get("mastery_policy") is not None:
         return
-    said = metadata.get("learner_message")
-    message = str(context.user_message if said is None else said)
+    message = _request(context)
     mode = normalize_mode(metadata.get("mastery_session_mode"))
     progress = await asyncio.to_thread(_load, path_id, message, mode)
     if _leaves_for_study(progress, message, mode):

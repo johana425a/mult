@@ -353,6 +353,7 @@ class TurnExecutor:
             *,
             path_id: str,
             skip: dict[str, Any],
+            message: str = "",
         ) -> dict[str, Any] | None: ...
 
         async def _publish_mastery_path_change(
@@ -1292,6 +1293,7 @@ class TurnExecutor:
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     skip=payload.get("mastery_skip") or {},
+                    message="" if payload.get("mastery_answer") else raw_user_content,
                 )
 
             # Agentic actions receive workspace behavior through loop

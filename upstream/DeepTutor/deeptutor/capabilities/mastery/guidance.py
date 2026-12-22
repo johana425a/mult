@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from deeptutor.capabilities.mastery.mode import MODE_BUTTONS
-from deeptutor.learning.control_plane import REVIEW_EARLY, ROUTE_COMPLETE
+from deeptutor.learning.control_plane import LEARNER_STOPS, REVIEW_EARLY, ROUTE_COMPLETE
 
 _POSE = "pose it with mastery_quiz, last, because that call ends the turn."
 
@@ -20,6 +20,12 @@ _ROUTE_COMPLETE = (
     "next module, so do not promise one and pose no question this turn. "
     "They can write that they want another question; "
     f"{MODE_BUTTONS} let them review, or extend the outline."
+)
+
+_STOPPING = (
+    "The learner has had enough for now. Say in a sentence or two what they did, that it is "
+    "saved, and that writing that they want to continue picks up here. A card that is still "
+    "open waits for them. Pose no card and ask nothing this turn."
 )
 
 _OUTLINE = (
@@ -71,6 +77,8 @@ def next_action(control: Any, *, objective_id: str = "", objective_name: str = "
     name = str(getattr(control, "objective_name", "") or "") if kp_id else ""
     if kp_id == objective_id and objective_name:
         name = objective_name
+    if LEARNER_STOPS in (getattr(control, "blockers", ()) or ()):
+        return _STOPPING
     target = f" 「{name}」 (knowledge_point_id={kp_id})" if name and kp_id else " this objective"
     if getattr(control, "state_id", "") == "outline":
         return _OUTLINE

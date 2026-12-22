@@ -554,9 +554,13 @@ class ControlPlaneTests(unittest.TestCase):
                 self.transition_args = (turn_id, status, kwargs)
                 return self.transition_result
 
+            async def get_events(self, turn_id, after_seq=0):
+                return []
+
             async def append_events(self, turn_id, events, **kwargs):
                 self.events += 1
                 self.append_args = (turn_id, kwargs)
+                return events
 
             async def update_session_preferences(self, *args, **kwargs):
                 return None
@@ -586,6 +590,9 @@ class ControlPlaneTests(unittest.TestCase):
         class Coordinator:
             async def get_lease(self, turn_id):
                 return None
+
+            async def read_events(self, turn_id, after_seq=0):
+                return []
 
             async def publish_event(self, turn_id, event):
                 return None
