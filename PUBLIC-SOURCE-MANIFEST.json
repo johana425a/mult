@@ -916,9 +916,9 @@
     },
     {
       "path": "docs/adr-0070-study-turns-in-the-harness.md",
-      "bytes": 6025,
-      "sha256": "9aed09c66234dbdec820cb9db84399141373ad4fd98a6eb66a1f29b16efea0e5",
-      "git_blob_sha": "60b75dec0bdd9bfe8034117dfeb58ea9431cd744"
+      "bytes": 6210,
+      "sha256": "6e479e66d31ae412960c0715998c4c7d0f4cebaf84d449a0ddfb9e904d4e3003",
+      "git_blob_sha": "83d53807941238e2c1421772e68079c45c987cf0"
     },
     {
       "path": "docs/adr-0071-unsent-messages.md",
@@ -8290,9 +8290,9 @@
     },
     {
       "path": "tests/test_history_preview.py",
-      "bytes": 12029,
-      "sha256": "a1aad051ba2ed716246ca5f2203d45a797b296e356669bfc7c7657edf0d55dc1",
-      "git_blob_sha": "0b538999b693d7d234e39589739b208749d430b9"
+      "bytes": 13502,
+      "sha256": "98267e17b0372b6079196821350da45b7aa4fca26fe36a6f54c72b259d63c1d9",
+      "git_blob_sha": "ed38a98eb7920c56003146741494defc0a43bbf1"
     },
     {
       "path": "tests/test_host_recovery.py",
@@ -52663,9 +52663,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/pocketbase_store.py",
-      "bytes": 72377,
-      "sha256": "66826e8cd0cd85b5bcff915a65758f70f6b6da1e3e24b52082e30a5de6213a04",
-      "git_blob_sha": "c8c5c9877c25a3a90eedf1823ff48a6326d40f66"
+      "bytes": 72561,
+      "sha256": "44289a9e2e92ce752ca19c55b915fa294fbe027ead55af6947489c1112321772",
+      "git_blob_sha": "782edb4881be3f150dabdd6fc6ebd463e374246f"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/protocol.py",
@@ -52711,9 +52711,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/sqlite_store.py",
-      "bytes": 225567,
-      "sha256": "ec2f5abfde740fc14fbb370f6ec0483266b78d0f295b4dc345b88ed33f23ed7a",
-      "git_blob_sha": "d69bd90e155978e707364c1f7965a6ab1583f65d"
+      "bytes": 225775,
+      "sha256": "dd9fa32f486ccf9232e570222d74294d718a793f6584951dd0906c94e3b59240",
+      "git_blob_sha": "f18b6778d68ca059ce15d9124e0f7f644d94c649"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/session/turn_rejection.py",
@@ -59119,9 +59119,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/hooks/useNextLine.ts",
-      "bytes": 1915,
-      "sha256": "5ff2ea4e45a4c57459fea50e73576f0a6ec589300e1725f35fd81f1a3e29ad4b",
-      "git_blob_sha": "f6828f26953ec37f90c531f703d175ac022a5b6e"
+      "bytes": 2127,
+      "sha256": "77214e1224670d8939b76b83177096e5331a6c33437196c12dc12d29259a79d0",
+      "git_blob_sha": "77fb1e9fa8912c00964f8f3ab5d86dda0c3c2530"
     },
     {
       "path": "upstream/DeepTutor/web/hooks/useOnScreen.ts",
@@ -60787,9 +60787,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/lib/trace-timing.ts",
-      "bytes": 3960,
-      "sha256": "c375e503d8160945060190632be5aaacb03b4cad93052eac8597db987d5b3ea7",
-      "git_blob_sha": "4876f93a9f24072eebad2583eab32647c8a15468"
+      "bytes": 4077,
+      "sha256": "b35c9f9252fb0197be69b8e03ff4c83840ab84463dc96fe4cf76917bf62da3b5",
+      "git_blob_sha": "69ca27edbd2f6cb22f3cc7152b0d8a7bd1c7635e"
     },
     {
       "path": "upstream/DeepTutor/web/lib/trace-tools.ts",
@@ -63595,9 +63595,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/next-line.spec.tsx",
-      "bytes": 2822,
-      "sha256": "787a70c06f03a0431876b433daa5ecc216178f754832986007f65782efbb8058",
-      "git_blob_sha": "c541001971de208a8387754d8c112d3051600458"
+      "bytes": 3480,
+      "sha256": "ec9c19f4e1ce8a4882316719dccdf7bf173dc7e3136557b12ca4a79e91a6b59c",
+      "git_blob_sha": "038b8b71aa0fcc997d0e54f2013476dd70614f4e"
     },
     {
       "path": "upstream/DeepTutor/web/tests/next-message-controls.spec.tsx",
@@ -64705,9 +64705,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/trace-timing.test.ts",
-      "bytes": 4291,
-      "sha256": "cbb21e486a8022b49f1548b9ec6e90303f04b4d8b5f3bbd7955f440e841062f8",
-      "git_blob_sha": "d71bba0b4cf376f70136044e0c02a9c236a47e38"
+      "bytes": 4528,
+      "sha256": "996898959c90ff5bf7ec8fba9194c0ed83dd32dd4270f7b21c0f2d0539d7a581",
+      "git_blob_sha": "f285832d0736257146e33d30170888f99f2e55a4"
     },
     {
       "path": "upstream/DeepTutor/web/tests/trace-tools.test.ts",
