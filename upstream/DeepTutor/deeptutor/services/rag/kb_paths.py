@@ -13,10 +13,10 @@ results.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from deeptutor.knowledge.kb_types import external_root_of
+from deeptutor.services.config.catalog_lock import CatalogUnreadable, read_catalog
 
 KB_CONFIG_FILENAME = "kb_config.json"
 
@@ -36,15 +36,11 @@ def resolve_kb_dir(kb_base_dir: str | Path, kb_name: str) -> Path:
 
 def _external_path(base: Path, kb_name: str) -> str | None:
     """Read a KB entry's external pointer from ``kb_config.json``, if any."""
-    cfg = base / KB_CONFIG_FILENAME
-    if not cfg.exists():
-        return None
     try:
-        with open(cfg, encoding="utf-8") as handle:
-            entry = json.load(handle).get("knowledge_bases", {}).get(kb_name, {})
-    except Exception:
+        catalog = read_catalog(base / KB_CONFIG_FILENAME)
+    except CatalogUnreadable:
         return None
-    return external_root_of(entry)
+    return external_root_of(catalog.get("knowledge_bases", {}).get(kb_name, {}))
 
 
 __all__ = ["resolve_kb_dir"]

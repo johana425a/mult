@@ -74,6 +74,7 @@ from deeptutor.multi_user.knowledge_access import (
     list_visible_knowledge_bases as list_visible_kb_access,
 )
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
+from deeptutor.services.config.catalog_lock import read_catalog
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
@@ -275,7 +276,7 @@ def _mark_kb_queued_for_processing(
     from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicyError
     from deeptutor.services.rag.pipelines.lightrag.write_lock import write_ownership
 
-    entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
+    entry = manager.get_kb_entry(kb_name) or {}
     ownership = (
         write_ownership(Path(manager.base_dir) / kb_name)
         if entry.get("rag_provider") == LIGHTRAG_PROVIDER
@@ -771,8 +772,7 @@ def _resolve_registered_kb_name(manager: KnowledgeBaseManager, kb_name: str | No
 
 
 def _load_kb_entry_or_404(manager: KnowledgeBaseManager, kb_name: str) -> dict:
-    manager.config = manager._load_config()
-    kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name)
+    kb_entry = manager.get_kb_entry(kb_name)
     if kb_entry is None:
         raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
     return kb_entry
@@ -1241,12 +1241,7 @@ def _knowledge_health():
         base_dir = current_kb_base_dir()
         config_file = base_dir / "kb_config.json"
         config_exists = config_file.exists()
-        config = (
-            json.loads(config_file.read_text(encoding="utf-8").strip() or "{}")
-            if config_exists
-            else {}
-        )
-        kb_count = len(config.get("knowledge_bases", {}))
+        kb_count = len(read_catalog(config_file).get("knowledge_bases", {}))
         return {
             "status": "ok",
             "config_file": str(config_file),
@@ -3598,24 +3593,22 @@ async def _create_knowledge_base_owned(
             },
         )
         # Also store rag_provider in config (reload and update)
-        manager.config = manager._load_config()
-        if name in manager.config.get("knowledge_bases", {}):
-            manager.config["knowledge_bases"][name]["rag_provider"] = rag_provider
-            manager.config["knowledge_bases"][name]["needs_reindex"] = False
+        with manager.catalog_transaction() as catalog:
+            kb_entry = catalog["knowledge_bases"][name]
+            kb_entry["rag_provider"] = rag_provider
+            kb_entry["needs_reindex"] = False
             if embedding_selection:
                 from deeptutor.services.rag.embedding_binding import binding_fields
 
-                manager.config["knowledge_bases"][name].update(
-                    binding_fields(embedding_selection, embedding_config)
-                )
+                kb_entry.update(binding_fields(embedding_selection, embedding_config))
             if rag_provider == PAGEINDEX_OSS_PROVIDER and pageindex_mode:
-                manager.config["knowledge_bases"][name]["pageindex_mode"] = pageindex_mode
+                kb_entry["pageindex_mode"] = pageindex_mode
             if search_mode:
-                manager.config["knowledge_bases"][name]["search_mode"] = search_mode
+                kb_entry["search_mode"] = search_mode
             if indexing_snapshot is not None and files:
                 pending_policy = indexing_snapshot.persisted_policy()
                 pending_policy["policy"] = "pending_pinned"
-                manager.config["knowledge_bases"][name]["pending_indexing_policy"] = pending_policy
+                kb_entry["pending_indexing_policy"] = pending_policy
             manager._save_config()
 
         progress_tracker = ProgressTracker(name, kb_base_dir)
@@ -3899,28 +3892,27 @@ async def run_reindex_task(
                         f"Re-index terminal state was not persisted for '{kb_name}'."
                     )
                 manager = KnowledgeBaseManager(base_dir=str(base_path))
-                # ProgressTracker persists through its own manager instance. Refresh
-                # this cached instance before clearing flags so stale processing
-                # state cannot overwrite the completed status it just wrote.
-                manager.config = manager._load_config()
-                # Clear the legacy mismatch / needs_reindex flags now that an
-                # index version matching the active config exists on disk.
-                kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
-                if kb_entry.get("status") != ("processing" if candidate_root else "ready"):
-                    raise RuntimeError(
-                        f"Re-index terminal state was not persisted for '{kb_name}'."
-                    )
-                if candidate_root is not None:
-                    return
-                mutated = False
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("needs_reindex"):
-                    kb_entry["needs_reindex"] = False
-                    mutated = True
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("embedding_mismatch"):
-                    kb_entry.pop("embedding_mismatch", None)
-                    mutated = True
-                if mutated:
-                    manager._save_config()
+                # ProgressTracker persists through its own manager instance. The
+                # transaction starts from the completed status it just wrote.
+                with manager.catalog_transaction() as catalog:
+                    # Clear the legacy mismatch / needs_reindex flags now that an
+                    # index version matching the active config exists on disk.
+                    kb_entry = catalog["knowledge_bases"].get(kb_name) or {}
+                    if kb_entry.get("status") != ("processing" if candidate_root else "ready"):
+                        raise RuntimeError(
+                            f"Re-index terminal state was not persisted for '{kb_name}'."
+                        )
+                    if candidate_root is not None:
+                        return
+                    mutated = False
+                    if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("needs_reindex"):
+                        kb_entry["needs_reindex"] = False
+                        mutated = True
+                    if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("embedding_mismatch"):
+                        kb_entry.pop("embedding_mismatch", None)
+                        mutated = True
+                    if mutated:
+                        manager._save_config()
 
             with _tell_waits(progress_tracker):
                 success = await rag_service.initialize(
@@ -4096,10 +4088,12 @@ async def reindex_knowledge_base(
         ):
             from deeptutor.services.rag.embedding_binding import binding_fields
 
-            kb_entry.update(binding_fields(embedding_selection, embedding_config))
-            kb_entry["needs_reindex"] = False
-            kb_entry["status"] = "ready"
-            manager._save_config()
+            with manager.catalog_transaction() as catalog:
+                kb_entry = catalog["knowledge_bases"][kb_name]
+                kb_entry.update(binding_fields(embedding_selection, embedding_config))
+                kb_entry["needs_reindex"] = False
+                kb_entry["status"] = "ready"
+                manager._save_config()
             return {
                 "message": "Embedding model updated for the empty knowledge base.",
                 "task_id": None,

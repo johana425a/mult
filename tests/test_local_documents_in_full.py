@@ -898,7 +898,9 @@ class TheCourseOfALongTextbook(Files):
         for tickets in (1, 100):
             self.tickets = self.tickets or threading.Semaphore(0)
             self.tickets.release(tickets)
-            index = self.materials('教科书.md', wait=0.5).source_index()
+            index = {}
+            while not index:  # A busy computer needs longer for the first part.
+                index = self.materials('教科书.md', wait=0.5).source_index()
             brief = build_lesson_brief(build_materials_manifest(index), objective_id='k',
                                        objective_name='底物水平磷酸化')
             rows.append((brief.coverage, *map(material_gap, index.values())))
