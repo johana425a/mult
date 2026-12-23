@@ -60,6 +60,8 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 没有 D 盘的电脑上，出题和写报告以前一开始就会失败，因为普通的 Windows 不接受太长的文件路径。装在 D 盘时，写报告时查网页、从试卷 PDF 出题和音频讲解也会失败。这些都修好了。
 - Windows 账号名里有带重音的字母（比如 José），或者在英文、日文的 Windows 上装进中文名字的文件夹，以前会装不好或者打不开。现在都可以了。
 - 因为端口被占用而打不开时，提示会说对原因，让你退出另一个版本的 DeepSteam，或者重启电脑。以前会错怪“python.exe”，或者说文件夹没有权限。
+- 有些杀毒软件、备份和搜索程序会马上打开刚写好的文件。以前碰上这种情况，安装会中断，软件可能打不开，提问和添加资料也可能报错。现在安装程序和软件都会等一下再试。
+- 很慢的电脑上，以前有一个部分 60 秒内没启动好就会被强行关掉，整个软件都打不开。现在只要它还在动，就会继续等。
 
 **OpenAI、DeepSeek 和其他模型服务**
 
@@ -95,6 +97,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 - 便宜的小模型（例如 `gpt-6-luna`）偶尔还会讲错或算错，回答下面的“更正”也不能保证全部找出来。重要的内容，建议用 `gpt-6.2-sol` 这一级的模型。
 - 旧版里已经排好计划的书，点“强制重新生成”仍然照旧的计划写。想按新的字数和要求写，请新建一本书。
 - 模型公司限制使用次数时，聊天里还看不到什么时候恢复。
+- 有的模型看不了图，软件却不知道，例如经 OpenRouter 用 glm-4.6 或 kimi-k2。给它发过图片以后，这个对话后面的问题都会失败。新开一个对话，或者换一个能看图的模型就行。
 - 做互动课时说好要几页幻灯片，内容放不下的那一页会分成两页，所以可能多出一页。
 - 正在等模型回答的那一刻软件被强行关掉，这一次提问可能会多收一次费。
 - 用 Ollama 时，它默认只给模型 4K 的上下文，装不下 DeepSteam 的一次提问。请先在 Ollama 的设置里把 Context length 调到 32K 以上。
@@ -105,6 +108,7 @@ r11.9 Super 是 r11.7 之后第一个公开的版本。r11.8 和 r11.8.1 没有�
 ### 没有测试过的
 
 - 家用的 Windows 电脑，以及笔记本合上再打开以后的情况
+- 真实的杀毒软件和备份程序。测试时用的是一个自己写的程序，它会把每个新文件都占住一会儿
 - 真实的 Claude、Gemini、Azure 模型，以及用 ChatGPT 账号登录的连接。Kimi、GLM、通义、火山引擎等只用模拟的服务测试过
 - 真实的语音服务和图片生成服务，以及 YouTube、哔哩哔哩这类网上的视频
 - 微软的 Word。导入和导出的 Word 文件是用 LibreOffice 打开检查的
@@ -121,6 +125,7 @@ r11.7 の公開後に `main` へ入った変更をすべて含む版です。r11
 - **長い会話と授業を軽く**　置き換わった古い状態を送り直さず、授業の操作の定義を最初から渡します（[ADR 0110](https://github.com/johana425a/mult/blob/main/docs/adr-0110-what-every-request-carries.md)）。
 - **一つの実行基盤**　モデルへの接続とバックグラウンドの作業を Host がまとめて受け持ち、資料の読み取りも入口を一つにしました。アプリを閉じた後も、続きから進めます（[ADR 0100](https://github.com/johana425a/mult/blob/main/docs/adr-0100-the-host-calls-the-model.md)、[ADR 0104](https://github.com/johana425a/mult/blob/main/docs/adr-0104-one-scheduler-for-background-work.md)）。
 - **選べるサービスのどれでも質問できる**　設定で選べるサービスのうち 24 種類（AiHubMix、StepFun、Xiaomi MiMo、Ollama など）は、接続の確認に合格しても質問できませんでした。どれでも質問できるようにしました（[ADR 0101](https://github.com/johana425a/mult/blob/main/docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md)）。
+- **ほかのプログラムが開いているファイルと、遅いパソコン**　ウイルス対策ソフトなどが書いたばかりのファイルを開いているときも、インストールと起動が止まらないようにしました（[ADR 0034](https://github.com/johana425a/mult/blob/main/docs/adr-0034-deeptutor-upstream-fixes.md)）。起動に時間のかかるパソコンでは、動いている間は待ちます（[ADR 0025](https://github.com/johana425a/mult/blob/main/docs/adr-0025-host-recovery-and-state-files.md)）。
 - **旧版からの引き継ぎ**　引き継いだ会話が開かない問題を直し、API キーと ChatGPT のサインインも引き継ぎます。入力し直すのは、MCP サーバーの設定に書いたトークンだけです（[ADR 0108](https://github.com/johana425a/mult/blob/main/docs/adr-0108-stored-conversations-in-their-folders.md)、[ADR 0091](https://github.com/johana425a/mult/blob/main/docs/adr-0091-keys-sealed-for-the-windows-account.md)）。
 
 r11.8 と r11.8.1 の下書きは使わないでください。旧版から引き継いだ会話が開けなくなります。
@@ -129,4 +134,4 @@ r11.8 と r11.8.1 の下書きは使わないでください。旧版から引�
 
 ## English summary
 
-Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model, and 24 services of the settings list that never took a question, such as AiHubMix, StepFun and Ollama, now do. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
+Pre-release of DeepSteam r11.9 Super for Windows 10/11 x64, the first public version after r11.7. It fixes three causes of wrong explanations that the same model did not give when asked directly, reads every material once and to its end, writes books in the length, language and form that was asked for, no longer sends outdated state with every question, and goes on with reading, books, uploads and memory updates after the app was closed or killed. One part of the app now makes every connection to a model, and 24 services of the settings list that never took a question, such as AiHubMix, StepFun and Ollama, now do. Installing and starting go on when a virus scanner holds a new file open for a moment, and when the computer is slow. Learning records, chats, workspaces, settings, API keys and the ChatGPT sign-in come over from r11.6.8, r11.7 or r11.8.1 on first launch; the older installation stays unchanged. Tokens in MCP server settings must be entered again. Do not install the drafts of r11.8 and r11.8.1. Not yet checked on a home computer, nor with Claude, Gemini, Azure or a ChatGPT account.
