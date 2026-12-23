@@ -34,4 +34,6 @@
 
 `integration/harness/test/model_connections.test.mjs` は、待ち時間、停止、プロキシを確かめます。また、実際の Host で一つの依頼を最後まで行い、キーがどのファイルにもログにも残らないことを確かめます。
 
+`tests/test_direct_models_chain.py` は、実際の DeepTutor、ポータル、Host をつなぎ、ファイルを読む会話、停止、機能からの呼び出しを両方の道で行います。提供元に届く要求が等しいことと、どの要求がどの道を通ったかを確かめます。
+
 本物の提供元と Windows では、まだ確かめていません。
