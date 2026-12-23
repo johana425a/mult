@@ -24,6 +24,7 @@ import re
 import unicodedata
 from typing import Iterable, Literal, Sequence
 
+from deeptutor.reading._grounding import plain_exponents
 from deeptutor.reading.models import SearchHit
 
 MatchMode = Literal["exact", "normalised", "terms"]
@@ -41,9 +42,21 @@ _TERM_SPLIT = re.compile(r"\W+", re.UNICODE)
 # Terms this short carry no signal in the ranking fallback (English stop-ish
 # noise and single CJK particles), so they are dropped rather than diluting it.
 _MIN_TERM_LEN = 2
+
+
 def _has_unsegmented_script(text: str) -> bool:
     """Recognize scripts that omit spaces without storing sample text."""
     return any(unicodedata.name(char, "").startswith(("CJK ", "HIRAGANA ", "KATAKANA ")) for char in text)
+
+
+def _words_between(term: str) -> list[str]:
+    """Words of two or more characters that a CJK term holds, such as "ChatGPT".
+
+    A number is not one: its digits belong to the label around it, as in a
+    chapter number.
+    """
+    apart = "".join(" " if _has_unsegmented_script(char) else char for char in term)
+    return [word for word in apart.split() if len(word) >= _MIN_TERM_LEN and not word.isdigit()]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +81,7 @@ class SearchResult:
 
 def normalise(text: str) -> str:
     """Collapse whitespace and soften punctuation for tolerant comparison."""
-    return _WS_RUN.sub(" ", _SOFT_PUNCT.sub("", text or "")).strip().lower()
+    return _WS_RUN.sub(" ", _SOFT_PUNCT.sub("", plain_exponents(text or ""))).strip().lower()
 
 
 def terms_of(query: str) -> tuple[str, ...]:
@@ -77,13 +90,19 @@ def terms_of(query: str) -> tuple[str, ...]:
     CJK runs have no word separators, so ``\\W+`` alone would yield one giant
     term and the ranking layer would degenerate into exact matching. Runs of
     three or more CJK characters are therefore expanded into overlapping
-    bigrams, which is what lets a Chinese query match partially.
+    bigrams, which is what lets a Chinese query match partially. A word inside
+    such a run is one term, and its own bigrams ("ch", "ha", "at") are left out:
+    they match almost any Latin text and outrank the pages the query is about.
     """
     raw = [term for term in _TERM_SPLIT.split((query or "").lower()) if term]
     expanded: list[str] = []
     for term in raw:
         if len(term) >= 3 and _has_unsegmented_script(term):
-            expanded.extend(term[i : i + 2] for i in range(len(term) - 1))
+            expanded.extend(_words_between(term))
+            pairs = (term[i : i + 2] for i in range(len(term) - 1))
+            expanded.extend(
+                pair for pair in pairs if pair.isdigit() or _has_unsegmented_script(pair)
+            )
         elif len(term) >= _MIN_TERM_LEN:
             expanded.append(term)
     # Preserve first-seen order while de-duplicating overlapping bigrams.

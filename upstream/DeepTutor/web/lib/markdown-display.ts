@@ -1,5 +1,6 @@
 "use client";
 
+import { maskFormulas } from "@/lib/latex-normalize";
 import { maskCodeBlocks, maskCodeSpans, maskSpans } from "@/lib/markdown-code";
 import { linkTarget } from "@/lib/markdown-file-link";
 
@@ -166,6 +167,18 @@ const LINK_TARGET_REGEX = /(?<=\]\()<[^<>\n]*>(?=\s*\))/g;
 const INDENTED_BLOCK_REGEX = /(?<=^|\n[ \t]*\n)(?:(?: {4}|\t)[^\n]*(?:\n|$))+/g;
 const CHECKBOX_REGEX = /^<input\b[^>]*\btype\s*=\s*["']?checkbox\b/i;
 const HTML_ATTR_VALUE = /(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/.source;
+// What Markdown itself reads as a tag: a name, then attributes and nothing else.
+const HTML_TAG_REGEX = new RegExp(
+  String.raw`^<\/?[A-Za-z][\w-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*${HTML_ATTR_VALUE})?)*\s*\/?>$`,
+);
+// `x<y and z>w`: written like a tag, but no tag follows its text that closely
+// with attributes that have no value.
+const BARE_WORDS_TAG_REGEX = /^<[A-Za-z][\w-]*(?:\s+[A-Za-z_:][\w:.-]*)+\s*>$/;
+const OPERAND_REGEX = /[\p{L}\p{N})\]}%‰′]$/u;
+const BLOCK_START = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*/.source;
+const BLOCK_START_REGEX = new RegExp(`${BLOCK_START}$`);
+const HTML_BLOCK_REGEX = new RegExp(`${BLOCK_START}<[A-Za-z/!?]`, "m");
+const AUTOLINK_REGEX = /^<(?:[A-Za-z][A-Za-z\d+.-]+:[^\s<>]*|[^\s<>@]+@[^\s<>@]+)>$/;
 const HTML_EVENT_ATTR_REGEX = new RegExp(
   String.raw`\s+on[a-z]+\s*=\s*${HTML_ATTR_VALUE}`,
   "gi",
@@ -262,6 +275,19 @@ function sanitizeAllowedHtmlTag(tag: string): string {
     .replace(HTML_UNSAFE_URL_ATTR_REGEX, "");
 }
 
+/**
+ * The words from `<` to `>` in `pH<pKa 时…，pH>pKa` as the renderer has to get
+ * them to show them as text, or `null` when they are a tag.
+ */
+function comparisonText(match: string, before: string, hasHtml: boolean): string | null {
+  const isTag = HTML_TAG_REGEX.test(match)
+    ? !(BARE_WORDS_TAG_REGEX.test(match) && OPERAND_REGEX.test(before))
+    : BLOCK_START_REGEX.test(before);
+  if (isTag) return null;
+  // Markdown leaves alone what is not written as a tag, except inside of HTML.
+  return hasHtml || HTML_TAG_REGEX.test(match) ? ` < ${match.slice(1)}` : match;
+}
+
 /** Show every tag the renderer does not know as code; a run of them is one piece of code. */
 function escapeUnknownHtmlTags(content: string): string {
   if (!content || (!content.includes("<") && !content.includes(">"))) {
@@ -269,18 +295,23 @@ function escapeUnknownHtmlTags(content: string): string {
   }
   const blocks = maskCodeBlocks(content, "TAG_BLOCK");
   const spans = maskCodeSpans(blocks.masked, "TAG_SPAN");
-  const targets = maskSpans(spans.masked, LINK_TARGET_REGEX, "TAG_TARGET");
+  const formulas = maskFormulas(spans.masked, "TAG_FORMULA");
+  const targets = maskSpans(formulas.masked, LINK_TARGET_REGEX, "TAG_TARGET");
+  const hasHtml = HTML_BLOCK_REGEX.test(targets.masked);
   const escaped = targets.masked
-    .replace(HTML_LIKE_TAG_REGEX, (match, name: string) =>
-      ALLOWED_HTML_TAGS.has(String(name).toLowerCase()) || CHECKBOX_REGEX.test(match)
-        ? sanitizeAllowedHtmlTag(match)
-        : `\u0001${match}\u0002`,
-    )
+    .replace(HTML_LIKE_TAG_REGEX, (match: string, name: string, at: number, text: string) => {
+      if (AUTOLINK_REGEX.test(match)) return match;
+      const before = text.slice(text.lastIndexOf("\n", at) + 1, at);
+      const comparison = comparisonText(match, before, hasHtml);
+      return ALLOWED_HTML_TAGS.has(name.toLowerCase()) || CHECKBOX_REGEX.test(match)
+        ? sanitizeAllowedHtmlTag(comparison ?? match)
+        : (comparison ?? `\u0001${match}\u0002`);
+    })
     .replace(/\u0002\u0001/g, "")
     // Two pieces of code that touch would be read as one with other borders.
     .replace(/(?<=\u0000)\u0001|\u0002(?=\u0000)/g, (edge) => (edge === "\u0001" ? " `" : "` "))
     .replace(/[\u0001\u0002]/g, "`");
-  return blocks.restore(spans.restore(targets.restore(escaped)));
+  return blocks.restore(spans.restore(formulas.restore(targets.restore(escaped))));
 }
 
 export function escapeUnknownHtmlTagsForDisplay(content: string): string {

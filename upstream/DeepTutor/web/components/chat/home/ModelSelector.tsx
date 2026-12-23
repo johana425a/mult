@@ -138,6 +138,7 @@ export default function ModelSelector({
   allowSystemDefault = true,
   systemDefaultLabel,
   systemDefaultDetail,
+  chosenLabel,
   helperText,
   placement = "top",
   pinned = true,
@@ -153,6 +154,8 @@ export default function ModelSelector({
   allowSystemDefault?: boolean;
   systemDefaultLabel?: string;
   systemDefaultDetail?: string;
+  /** What a model picked here applies to, where one word says it, such as this conversation. */
+  chosenLabel?: string;
   helperText?: string;
   placement?: "top" | "bottom";
   /** Optional always-visible label for surfaces outside the composer. */
@@ -190,6 +193,8 @@ export default function ModelSelector({
   });
 
   const defaultLabel = systemDefaultLabel || t("Follow global default", { defaultValue: "Follow global default" });
+  // Where the shown model comes from: the settings, or a choice made here.
+  const origin = value ? (chosenLabel ?? t("Chosen here")) : defaultLabel;
   const defaultDetail =
     systemDefaultDetail || t("Use the active default model from Settings");
   const canRefresh = error && Boolean(onRefresh);
@@ -203,7 +208,7 @@ export default function ModelSelector({
         ? t("Refresh models")
         : t("Models unavailable")
       : selectedPresentation
-        ? `${selectedPresentation.providerLabel} · ${selectedPresentation.modelLabel} · ${!value ? defaultLabel : t("This conversation", { defaultValue: "This conversation" })}`
+        ? `${selectedPresentation.providerLabel} · ${selectedPresentation.modelLabel} · ${origin}`
         : value ? t("Selected model unavailable", { defaultValue: "Selected model unavailable" }) : t("Select model");
   const menuPlacementClass =
     placement === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";
@@ -258,7 +263,7 @@ export default function ModelSelector({
           <span data-model-selector-label className="ml-1.5 inline-flex min-w-0 max-w-[min(260px,calc(100vw-230px))] items-center gap-1 text-left">
             <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
               <span data-model-name className="block leading-5">{selectedPresentation && !loading && !error ? selectedPresentation.modelLabel : label}</span>
-              {selectedPresentation && !loading && !error && <span className="block text-[10px] font-normal leading-3 text-[var(--muted-foreground)]">{selectedPresentation.providerLabel} · {!value ? defaultLabel : t("This conversation", { defaultValue: "This conversation" })}</span>}
+              {selectedPresentation && !loading && !error && <span className="block text-[10px] font-normal leading-3 text-[var(--muted-foreground)]">{selectedPresentation.providerLabel} · {origin}</span>}
             </span>
             <ChevronDown
               size={13}

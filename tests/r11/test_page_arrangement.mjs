@@ -78,4 +78,37 @@ const by=page=>Object.fromEntries(page.elements.map(element=>[element.id,element
   const on=by(page);
   assert(on.table.left>on.why.left+on.why.width-1&&on.caption.top>=on.table.top+on.table.height-0.01&&on.end.top>on.caption.top);
 }
+{ // A formula that was written beside the title stays there when a line of its own would push the page over its end.
+  const curve={...title,width:530,content:'<p style="font-size:32px"><strong>氧解离曲线为什么是 S 形？</strong></p>'};
+  const hill=formula('hill',608,50,332,'Y=\\frac{(p\\mathrm{O}_2)^n}{P_{50}^{n}+(p\\mathrm{O}_2)^n}');
+  const read=(count,top=130)=>text('read',60,top,880,Array.from({length:count},(_,index)=>`第 ${index+1} 步：先从坐标纸上读出这一点的氧分压和饱和度，再代入上面的关系式核对一次。`),30*count);
+  const [page,...more]=pagesOf([curve,hill,read(10)]);
+  assert.equal(more.length,0);
+  const on=by(page);
+  assert(on.hill.left>=on.title.left+on.title.width&&on.hill.top<on.title.top+on.title.height,'The formula stands beside the title');
+  assert(on.read.top>=on.hill.top+on.hill.height&&on.read.top>=on.title.top+on.title.height);
+  assert.equal(on.title.content,curve.content);
+  // With room for its own line it gets that line, as before.
+  const roomy=by(pagesOf([curve,hill,read(6)])[0]);
+  assert(roomy.hill.top>=roomy.title.top+roomy.title.height&&roomy.hill.width===roomy.read.width);
+  // Written below the title it is not moved up; two things beside the title, or a formula too wide for the place, are not squeezed in.
+  const wide=formula('hill',608,50,332,'Y=\\frac{(p\\mathrm{O}_2)^{2.8}}{26^{2.8}+(p\\mathrm{O}_2)^{2.8}}=\\frac{40^{2.8}}{26^{2.8}+40^{2.8}}\\approx 0.77');
+  for(const parts of [[{...hill,left:60,top:130,width:880},read(10,210)],[hill,text('note',608,90,332,'n=2.8'),read(10)],[wide,read(10)]])
+    assert.equal(layoutGeneratedSlidePages({type:'slide',elements:[curve,...parts]}).length,2);
+}
+{ // Short labels with their formulas in the column beside a picture share a line as they were written, so the picture keeps its size.
+  const figure={id:'figure',type:'image',left:60,top:145,width:250,height:353,rotate:0,fixedRatio:true,
+    src:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="339"></svg>')};
+  const row=(at,label,latex)=>[text(`l${at}`,330,250+71*at,200,label,58),formula(`f${at}`,530,250+71*at,250,latex)];
+  const [page,...more]=pagesOf([title,figure,text('how',330,145,610,'<strong>作图：</strong>以 1/v 对 1/[S] 作图，比较抑制前后线的斜率与截距变化。',94),
+    ...row(0,'纵轴截距','1/V_{\\max}'),...row(1,'横轴截距','-1/K_m'),...row(2,'斜率','K_m/V_{\\max}'),text('end',330,463,610,'三处都读出来再判断抑制类型。',58)]);
+  assert.equal(more.length,0);
+  const on=by(page);
+  for(const at of [0,1,2]) {
+    const label=on[`l${at}`],value=on[`f${at}`];
+    assert(value.left>=label.left+label.width-0.01&&value.top<label.top+label.height&&label.top<value.top+value.height,`Formula ${at} stands beside its label`);
+    assert(!at||label.top>=on[`l${at-1}`].top+on[`l${at-1}`].height-0.01);
+  }
+  assert(on.figure.width>430&&on.end.top>on.l2.top+on.l2.height-0.01);
+}
 console.log('PASS: pages keep columns, headings and letters; one line too much gets no page of its own');

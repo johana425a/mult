@@ -18,6 +18,8 @@ export interface BookHealthBannerProps {
   /** Retrieval failed while this book was planned — it was written from the
    *  proposal alone, with none of the selected sources behind it. */
   explorationFailed?: boolean;
+  /** The banner of a stopped book already says why, and what to do about it. */
+  failuresExplained?: boolean;
 }
 
 interface KbDrift {
@@ -55,6 +57,7 @@ export default function BookHealthBanner({
   onRevisionChange,
   onRecompile,
   explorationFailed = false,
+  failuresExplained = false,
 }: BookHealthBannerProps) {
   const { t, i18n } = useTranslation();
   const [kbDrift, setKbDrift] = useState<KbDrift | null>(null);
@@ -117,9 +120,10 @@ export default function BookHealthBanner({
   const failedPages = generation?.failed_pages ?? 0;
   const failedBlocksFromPages = generation?.failed_blocks || 0;
   const hasGenerationIssues =
-    failedPages > 0 ||
-    failedBlocksFromPages > 0 ||
-    Object.keys(generation?.failure_categories || {}).length > 0;
+    !failuresExplained &&
+    (failedPages > 0 ||
+      failedBlocksFromPages > 0 ||
+      Object.keys(generation?.failure_categories || {}).length > 0);
 
   /**
    * Why generation failed, said in words.

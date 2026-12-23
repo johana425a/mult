@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import { withClassroomWrite } from '@/lib/server/classroom-lifecycle';
 import { CLASSROOMS_DIR } from '@/lib/server/classroom-storage';
 
 function extensionForMime(mime: string): string {
@@ -45,9 +46,9 @@ export async function persistClassroomMediaBytes(input: {
   const hash = createHash('sha256').update(input.bytes).digest('hex');
   const filename = `${input.prefix ?? 'generated'}-${hash}.${extensionForMime(input.mime)}`;
   const mediaDir = path.join(CLASSROOMS_DIR, input.stageId, 'media');
-  await fs.mkdir(mediaDir, { recursive: true });
+  await withClassroomWrite(input.stageId, () => fs.mkdir(mediaDir, { recursive: true }));
   if (input.signal?.aborted) throw new Error('aborted');
-  await fs.writeFile(path.join(mediaDir, filename), input.bytes);
+  await withClassroomWrite(input.stageId, () => fs.writeFile(path.join(mediaDir, filename), input.bytes));
   if (input.signal?.aborted) throw new Error('aborted');
   return `/api/classroom-media/${input.stageId}/media/${filename}`;
 }

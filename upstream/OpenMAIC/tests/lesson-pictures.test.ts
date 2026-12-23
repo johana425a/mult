@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bindSourceImages } from '@/lib/server/classroom-source-references.cjs';
-import { compactAdjacentSlides, continuedTitle } from '@/lib/server/classroom-compact-scenes.cjs';
+import { compactAdjacentSlides, continuedTitle, numberContinuedPages } from '@/lib/server/classroom-compact-scenes.cjs';
 import { buildClassroomSourceImages, picturesForPages, validClassroomImageSources } from '@/lib/server/classroom-image-sources';
 import { createSourceContract, materialFirst, sourcePrompt, wrapGroundedAiCall } from '@/lib/server/source-grounding';
 import type { ClassroomImageSource } from '@/lib/types/generation';
@@ -85,5 +85,8 @@ describe('pages with pictures and pages that continue', () => {
     const scenes = [slide('a', 'o', '作图'), slide('b', 'o_page_2', '作图（续 2）'), slide('c', 'o_page_3', '作图（续 3）')];
     const joined = compactAdjacentSlides(scenes, (content: { elements: unknown[] }) => content.elements.length > 3 ? [{}, {}] : [content]);
     expect(joined.map((scene: { title: string }) => scene.title)).toEqual(['作图', '作图（续 2）']);
+    // A continued page that was made again and needed two pages carries two marks until it is numbered.
+    const again = [slide('a', 'o', '作图'), slide('b', 'o_page_2', '作图（续 2）'), slide('c', 'o_page_2_page_2', '作图（续 2）（续 2）')];
+    expect(numberContinuedPages(again).map((scene: { title: string }) => scene.title)).toEqual(['作图', '作图（续 2）', '作图（续 3）']);
   });
 });

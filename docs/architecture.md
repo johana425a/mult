@@ -231,3 +231,4 @@ Partner が回答を保存する際には、公開形式の結果辞書と正式
 | 0102 | [モデルの設定と、モデルへの共通の決まりを一か所に置く](adr-0102-one-place-for-settings-and-rules.md) |
 | 0103 | [資料は一つの入口で一度だけ読み、全機能が同じ結果を使う](adr-0103-one-reading-of-a-document.md) |
 | 0104 | [裏で動く作業は、Harness の一つの台帳が順番と状態を管理する](adr-0104-one-scheduler-for-background-work.md) |
+| 0106 | [消した授業は何も残さず、教室のホームの資料はアプリの中で読む](adr-0106-nothing-left-of-a-deleted-lesson.md) |

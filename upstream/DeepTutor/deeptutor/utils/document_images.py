@@ -26,7 +26,8 @@ text keeps an unnumbered note so their existence is not silently erased.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import hashlib
 import io
 import logging
 import posixpath
@@ -235,6 +236,97 @@ def _normalise_ext(ext: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# DeepSteam: Word, PowerPoint and Excel through its document reader
+# ---------------------------------------------------------------------------
+
+_IMAGE_SIGNATURES = (
+    (b"\x89PNG", ".png"),
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"GIF8", ".gif"),
+    (b"BM", ".bmp"),
+    (b"\x01\x00\x00\x00", ".emf"),
+    (b"\xd7\xcd\xc6\x9a", ".wmf"),
+    (b"\x01\x00\x09\x00", ".wmf"),
+)
+_WORD_PARTS = ("header", "footer", "footnotes", "endnotes", "comments")
+_UNREAD = {
+    "chart": "图表",
+    "diagram": "SmartArt 图形",
+    "OLEObject": "嵌入的对象（例如公式）",
+    "altChunk": "嵌入的文档",
+    "sym": "特殊符号",
+}
+
+
+def _image_extension(data: bytes) -> str:
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return next((ext for sign, ext in _IMAGE_SIGNATURES if data.startswith(sign)), "")
+
+
+def read_office_units(
+    data: bytes, suffix: str, *, budget: ImageBudget | None = None
+) -> tuple[list[tuple[dict[str, Any], str]], ImageCollection] | None:
+    """Where each piece of an Office file stands, its text with image markers, and the images.
+
+    The chat, the previews and a goal made from one file of a knowledge base come
+    through this module; the reading area, the folders and the knowledge bases read
+    through DeepSteam's document reader. Both have to find the same words: rows of
+    a table, numbers of a list, formulas, charts, footnotes, speaker notes.
+    ``None`` when that reader refuses the file; the walks below take what they can.
+    """
+    from scripts.workspace_document_reader import Document
+
+    try:
+        document = Document(data, suffix, "off")
+    except Exception as exc:
+        logger.info("the document reader refused a %s file: %s", suffix, exc)
+        return None
+
+    budget = budget or ImageBudget()
+    images: list[EmbeddedImage] = []
+    seen: dict[bytes, EmbeddedImage | None] = {}
+
+    def picture(content: bytes) -> EmbeddedImage | None:
+        ext = _image_extension(content)
+        if ext in {".emf", ".wmf"}:
+            budget.register_vector_skip()
+            return None
+        if not ext:
+            # An SVG stands beside the same picture as a PNG.
+            if b"<svg" not in content[:4096]:
+                budget.register_other_skip()
+            return None
+        image = budget.try_admit(ext, content)
+        if image is not None:
+            images.append(image)
+        return image
+
+    units: list[tuple[dict[str, Any], str]] = []
+    for row in document.rows:
+        lines = [row["text"].strip("\n")]
+        part = posixpath.basename(str(row["locator"].get("part") or ""))
+        name = next((name for name in _WORD_PARTS if part.startswith(name)), "")
+        if name:
+            lines.insert(0, f"[{name.capitalize()}]" if lines[0].strip() else "")
+        # A logo in the head of every page is decoration.
+        for asset in row["assets"] if name not in {"header", "footer"} else ():
+            content = document.assets[asset["id"]]
+            key = hashlib.sha256(content).digest()
+            if key not in seen:
+                seen[key] = picture(content)
+            if (image := seen[key]) is not None:
+                lines.append(build_marker(image))
+        codes = {item.rsplit("_", 1)[-1] for item in row.get("unresolved") or ()}
+        unread = [name for code, name in _UNREAD.items() if code in codes]
+        if unread:
+            lines.append(f"[此处未能读取：{'、'.join(unread)}]")
+        text = "\n".join(line for line in lines if line.strip())
+        units.append((row["locator"], text))
+    return units, _collection_from(budget, images)
+
+
+# ---------------------------------------------------------------------------
 # DOCX
 # ---------------------------------------------------------------------------
 
@@ -248,6 +340,12 @@ def extract_docx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Docx
     the text around them.
     """
     budget = budget or ImageBudget()
+    read = read_office_units(data, ".docx", budget=replace(budget))
+    if read is not None:
+        units, collection = read
+        return DocxRich(
+            paragraphs=tuple(text for _, text in units if text), collection=collection
+        )
     images: list[EmbeddedImage] = []
     by_target: dict[str, EmbeddedImage] = {}
     attempted: set[str] = set()
@@ -379,6 +477,12 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
     stays out). The raw-OOXML fallback additionally catches background fills
     when python-pptx is missing or fails.
     """
+    budget = budget or ImageBudget()
+    read = read_office_units(data, ".pptx", budget=replace(budget))
+    if read is not None:
+        units, collection = read
+        return PptxRich(slides=tuple(text for _, text in units), collection=collection)
+
     try:
         from pptx import Presentation
     except ImportError:
@@ -389,7 +493,6 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
     except Exception:
         return _extract_pptx_rich_ooxml(data, budget=budget)
 
-    budget = budget or ImageBudget()
     images: list[EmbeddedImage] = []
     slides: list[str] = []
     for slide in prs.slides:
@@ -648,6 +751,7 @@ __all__ = [
     "find_markers",
     "marker_text",
     "image_index_from_name",
+    "read_office_units",
     "reading_image_budget",
     "extract_docx_rich",
     "extract_pptx_rich",

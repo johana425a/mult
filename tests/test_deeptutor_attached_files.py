@@ -146,6 +146,11 @@ class ManifestTests(unittest.TestCase):
         marked = whole.replace("第 2 种酶。", "第 2 种酶。\n[图片 1: image-01.jpg]")
         self.manifest(attachment("long.pdf", within_quota(marked, 2_000)[0]))
         self.assertEqual(self.index["at-a1"], marked)
+        # A version before this one read the same file a little differently.
+        older, newer = (whole.replace("第 2 种酶。", f"第 2 种酶，每毫升 {count} 个。") for count in ("106", "10⁶"))
+        with mock.patch.dict(read, {"text": newer}):
+            self.manifest(attachment("long.pdf", within_quota(older, 2_000)[0]))
+            self.assertEqual(self.index["at-a1"], older)
         # Positions that the model knows must stay true, and what is not cut needs no look at the file.
         for change in ({"text": "An other reader wrote this. " * 900}, {"text": ""}, {"engine": "mineru"}, {"path": ""}):
             with self.subTest(change), mock.patch.dict(read, change):

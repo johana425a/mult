@@ -16,7 +16,7 @@ import { useI18n } from '@/lib/hooks/use-i18n';
 import { useSettingsStore } from '@/lib/store/settings';
 import { getThinkingConfigKey } from '@/lib/ai/thinking-config';
 import type { SettingsSection } from '@/lib/types/settings';
-import { PDF_PROVIDERS, selectablePdfProviders } from '@/lib/pdf/constants';
+import { documentReaderName, isDocumentReaderReady, selectablePdfProviders } from '@/lib/pdf/constants';
 import type { PDFProviderId } from '@/lib/pdf/types';
 import { getAcceptStringForProviders, isMimeSupportedByProviders } from '@/lib/document/mime';
 import {
@@ -238,19 +238,14 @@ export function GenerationToolbar({
               <SelectContent>
                 {selectablePdfProviders().map((provider) => {
                   const cfg = pdfProvidersConfig[provider.id];
-                  // AliDocMind authenticates with an AK/SK pair rather than a
-                  // single apiKey — recognize either credential shape.
-                  const hasCredentials =
-                    !!cfg?.apiKey || (!!cfg?.accessKeyId && !!cfg?.accessKeySecret);
-                  const available =
-                    !provider.requiresApiKey || hasCredentials || !!cfg?.isServerConfigured;
+                  const available = isDocumentReaderReady(provider.id, cfg);
                   return (
                     <SelectItem key={provider.id} value={provider.id} disabled={!available}>
                       <div className={cn('flex items-center gap-1.5', !available && 'opacity-50')}>
                         {provider.icon && (
-                          <img src={provider.icon} alt={provider.name} className="w-3.5 h-3.5" />
+                          <img src={provider.icon} alt="" className="w-3.5 h-3.5" />
                         )}
-                        {provider.name}
+                        {documentReaderName(provider.id, t)}
                         {cfg?.isServerConfigured && (
                           <span className="text-[9px] px-1 py-0 rounded border text-muted-foreground">
                             {t('settings.serverConfigured')}

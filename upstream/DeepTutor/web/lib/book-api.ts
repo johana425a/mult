@@ -30,6 +30,8 @@ export class BookApiError extends Error {
     public readonly status: number,
     public readonly code?: string,
     public readonly currentRevision?: number,
+    /** The server's own sentence, without the path and the status. */
+    public readonly detail: string = message,
   ) {
     super(message);
     this.name = "BookApiError";
@@ -90,6 +92,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       res.status,
       code,
       currentRevision,
+      detail,
     );
   }
   return (await res.json()) as T;

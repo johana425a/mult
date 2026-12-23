@@ -1328,7 +1328,6 @@
   "Regenerating…": "Regenerating…",
   "{{count}} block failed": "{{count}} block failed",
   "{{count}} blocks failed": "{{count}} blocks failed",
-  "Regenerate page": "Regenerate page",
   "Retry block": "Retry block",
   "Compiling page…": "Compiling page…",
   "Insert block": "Insert block",
@@ -4298,6 +4297,7 @@
   "The account could not be connected. Please start a new connection.": "The account could not be connected. Please start a new connection.",
   "Sign in with your Invidious account, then approve read-only access to return here. Your DeepTutor login is separate.": "Sign in with your Invidious account, then approve read-only access to return here. Your DeepSteam login is separate.",
   "{{action}} · failed": "{{action}} · failed",
+  "{{action}} · not approved, not run": "{{action}} · not approved, not run",
   "{{count}} tool calls": "{{count}} tool calls",
   "Working notes": "Working notes",
   "Personalized Learning": "Personalized Learning",
@@ -5647,6 +5647,7 @@
   "Keep original": "Keep original",
   "Ignore": "Ignore",
   "This conversation": "This conversation",
+  "Chosen here": "Chosen here",
   "Default model could not be saved": "Default model could not be saved",
   "Set selected model as global default": "Set selected model as global default",
   "Gate": "Gate",
@@ -6193,5 +6194,8 @@
   "Put it back": "Put it back",
   "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model.",
   "{{read}} of {{count}} documents": "{{read}} of {{count}} documents",
-  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them."
+  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them.",
+  "This chapter could not be written.": "This chapter could not be written.",
+  "Write the missing parts": "Write the missing parts",
+  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters."
 }

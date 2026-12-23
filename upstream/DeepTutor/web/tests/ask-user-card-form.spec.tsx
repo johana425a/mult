@@ -259,3 +259,35 @@ describe("the answered card", () => {
     expect(screen.getByText("Deep dive")).toBeVisible();
   });
 });
+
+describe("a card with several questions", () => {
+  const goal = question("goal", "What is it for?", ["Exam", "Curiosity"]);
+  const level = question("level", "Where do you stand?", ["Beginner", "Advanced"]);
+
+  it("offers to send the answers on whichever question the last one was given", async () => {
+    const submit = vi.fn();
+    const user = userEvent.setup();
+    render(<AskUserOptions data={card([pace, goal, level])} onSubmit={submit} />);
+
+    // Out of order, so that the last answer falls on the middle question.
+    await user.click(screen.getByRole("button", { name: /Steady pace/ }));
+    await user.click(screen.getByRole("button", { name: "Next question" }));
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    await user.click(screen.getByRole("button", { name: /Exam/ }));
+
+    expect(screen.queryByRole("button", { name: "Next question" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Submit answers" }));
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit.mock.calls[0][0].answers).toEqual([
+      { questionId: "pace", text: "Steady pace" },
+      { questionId: "goal", text: "Exam" },
+      { questionId: "level", text: "Advanced" },
+    ]);
+  });
+
+  it("goes on to the next question while one is still open", () => {
+    render(<AskUserOptions data={card([pace, goal, level])} onSubmit={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Next question" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Submit answers" })).toBeNull();
+  });
+});

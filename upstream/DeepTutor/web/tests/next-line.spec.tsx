@@ -50,6 +50,20 @@ describe("useNextLine", () => {
     expect(view.result.current).toBe("after 3");
   });
 
+  it("is asked for again when a correction is put below the answer", async () => {
+    const view = renderHook((props: Props) => useNextLine(props), { initialProps: at(2) });
+    await wait();
+    // Another list with the same answers asks nothing.
+    view.rerender(at(2, { messages: [...messages] }));
+    await wait();
+    expect(ask).toHaveBeenCalledTimes(1);
+    ask.mockResolvedValue("after the correction");
+    view.rerender(at(2, { messages: messages.map((item) =>
+      (item.id === 2 ? { ...item, content: `${item.content}\n\n**更正**：…` } : item)) }));
+    await wait();
+    expect(view.result.current).toBe("after the correction");
+  });
+
   it("asks nothing while an answer is written or not saved yet", async () => {
     const view = renderHook((props: Props) => useNextLine(props), {
       initialProps: at(2, { isStreaming: true }),

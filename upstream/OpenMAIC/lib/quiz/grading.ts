@@ -8,6 +8,23 @@ export interface QuestionResult {
   aiComment?: string;
 }
 
+export type QuizVerdict = 'correct' | 'partial' | 'incorrect';
+
+/**
+ * What a graded question is called on the report and to the classroom's teacher.
+ *
+ * DeepSteam 2026-12-23 (ADR 0105): a short answer passes from 80 % of its
+ * points, which is what `status` and the learner's record keep. An answer that
+ * lost points was shown as fully correct all the same. This reads the points,
+ * so reports saved before are named the same way.
+ */
+export function quizVerdict(
+  result: Pick<QuestionResult, 'status' | 'earned'>,
+  points: number = 1,
+): QuizVerdict {
+  return result.earned > 0 && result.earned < points ? 'partial' : result.status;
+}
+
 export function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   const sa = [...a].sort();
