@@ -279,7 +279,10 @@ def _render_report(
         lines.extend(
             [
                 "",
-                "No recent arXiv preprints were found for these queries. "
+                "arXiv was not searched completely (see the query errors). This does not mean "
+                "that there is no recent work; try again later."
+                if query_errors
+                else "No recent arXiv preprints were found for these queries. "
                 "Try a narrower focus or a longer year range.",
             ]
         )

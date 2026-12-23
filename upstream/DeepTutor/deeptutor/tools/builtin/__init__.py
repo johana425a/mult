@@ -584,7 +584,7 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
                 ToolParameter(
                     name="years_limit",
                     type="integer",
-                    description="Only include preprints from the last N years.",
+                    description="Only include preprints from the last N years; 0 for any year.",
                     required=False,
                     default=3,
                 ),
@@ -602,23 +602,28 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.paper_search_tool import ArxivSearchTool
 
+        years = kwargs.get("years_limit", 3)
         try:
             papers = await ArxivSearchTool().search_papers(
                 query=kwargs.get("query", ""),
                 max_results=kwargs.get("max_results", 3),
-                years_limit=kwargs.get("years_limit", 3),
+                years_limit=years,
                 sort_by=kwargs.get("sort_by", "relevance"),
             )
-        except Exception:
+        except Exception as exc:
             return ToolResult(
-                content="arXiv search is temporarily unavailable (rate-limited or network error). Please try again later.",
+                content=f"arXiv was not searched ({exc}). This does not mean that there are no such "
+                "papers. Say that the search failed, or use another source.",
                 sources=[],
                 metadata={"provider": "arxiv", "papers": [], "error": True},
                 success=False,
             )
         if not papers:
             return ToolResult(
-                content="No arXiv preprints found for this query.",
+                content="No arXiv preprints found for this query."
+                if not years
+                else f"No arXiv preprints of the last {years} years found for this query. Older ones "
+                "were not counted: search again with years_limit 0 for any year.",
                 sources=[],
                 metadata={"provider": "arxiv", "papers": []},
             )
