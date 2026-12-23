@@ -164,9 +164,12 @@ class ModelTestFailureCodeTests(unittest.TestCase):
         end, asked = self._tested(tools=(400, "registry.ollama.ai/library/small does not support tools"))
         self.assertEqual(("failed", "model_tools_unsupported"), (end["type"], end.get("code")), end)
         self.assertEqual([False, True], asked)
-        end, asked = self._tested(provider="ollama", window=4096)
-        self.assertEqual(("failed", "model_window_too_small"), (end["type"], end.get("code")), end)
-        self.assertEqual([False], asked)
+        # Ollama is often set up as "OpenAI compatible", and may have another port.
+        for provider in ("ollama", "custom"):
+            with self.subTest(provider=provider):
+                end, asked = self._tested(provider=provider, window=4096)
+                self.assertEqual(("failed", "model_window_too_small"), (end["type"], end.get("code")), end)
+                self.assertEqual([False], asked)
 
     def test_the_website_of_the_service_does_not_pass(self):
         """Without /v1 a relay answers with its start page. The test passed, and every question failed."""

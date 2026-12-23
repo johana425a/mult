@@ -13,7 +13,7 @@ import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
 import { postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
-import { refuseWhatIsCut } from './ollama_window.mjs';
+import { refuseWhatIsCut, showsOllama } from './ollama_window.mjs';
 import { connectionName, modelSeats, takeSeat } from './model_seats.mjs';
 
 export const PLAN_VERSION = 1;
@@ -85,7 +85,7 @@ const withoutStatus = request => ({ ...request, input: request.input.map(item =>
 }) });
 
 export class ModelConnections {
-  #seatOf = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
+  #sent = new WeakMap(); #open = new Map(); #keys = new Map(); #limits = new RequestLimits(); #thoughts = new KeptThoughts();
   #noFormat = new Set(); #noNamedTool = new Set(); #noStatus = new Set(); #noPictures = new Set(); #responses = new Map();
   /** Whether a model's service marks the end of its answers. */
   #marksEnd = new Map();
@@ -187,9 +187,9 @@ export class ModelConnections {
       const ready = path === '/responses' && this.#noStatus.has(model) ? withoutStatus(request) : request;
       try {
         const response = await this.#limits.send(plan.base_url, ready, extras, sent => this.#post(plan, path, sent, both));
-        const seat = this.#seatOf.get(response);
+        const { seat, signed } = this.#sent.get(response);
         try {
-          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort() });
+          const { ended, ...answer } = await read(response, out, { ...this.times, abort: () => stalled.abort(), signed });
           if (this.#brokeOff(model, ended)) throw new ProviderError('The stream ended before the answer was complete', { network: true });
           if (answer.finish === 'content_filter') throw new ProviderError(DECLINED, { status: 400 });
           seat.release('answered');
@@ -233,7 +233,7 @@ export class ModelConnections {
         const url = plan.base_url + path, way = { headers: { ...plan.headers, Authorization: `Bearer ${key}` }, network: plan.network, signal };
         await refuseWhatIsCut(url, body, way);
         const response = await this.post(url, { ...way, body });
-        this.#seatOf.set(response, seat);
+        this.#sent.set(response, { seat, signed: signature => showsOllama(url, signature) ? refuseWhatIsCut(url, body, way) : undefined });
         return response;
       } catch (error) {
         const inLine = seat.release(error);

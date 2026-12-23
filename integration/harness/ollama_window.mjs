@@ -14,13 +14,21 @@ import { ProviderError } from './model_failures.mjs';
 import { wayOut } from './model_network.mjs';
 import { requestTokens } from './token_estimate.mjs';
 
-/** Ollama's own port. A connection is often set up as "OpenAI compatible", so its name says nothing. */
-const PORT = '11434';
+/** Ollama's own port. A connection is often set up as "OpenAI compatible", so its name says nothing. On any other port
+ * Ollama is known by the signature under each of its answers: nobody else is asked anything for it. */
+const PORT = '11434', SIGNATURE = 'fp_ollama';
 const LOOK_MS = 2_000;
 /** The size of a request is an estimate, and the answer needs room as well. */
 const FULL = 0.9;
 
-const isOllama = url => { try { return new URL(url).port === PORT; } catch { return false; } };
+const signed = new Set();
+const isOllama = url => { try { const { port, origin } = new URL(url); return port === PORT || signed.has(origin); } catch { return false; } };
+/** Who signed an answer. True when it is the first that shows Ollama here: its question was not measured. */
+export function showsOllama(url, signature) {
+  if (signature !== SIGNATURE || isOllama(url)) return false;
+  signed.add(new URL(url).origin);
+  return true;
+}
 /** Whether a request to this address may be cut. Texts for an index are not one conversation. */
 export const mayBeCut = url => isOllama(url) && /\/(?:chat\/completions|responses)$/.test(new URL(url).pathname);
 /** Ollama lists `qwen3` as `qwen3:latest`. */

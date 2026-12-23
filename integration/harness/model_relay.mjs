@@ -15,7 +15,7 @@ import { request } from 'undici';
 import { wayOut } from './model_network.mjs';
 import { isCertificateCode, ProviderError } from './model_failures.mjs';
 import { connectionName, SEAT_NEEDED, takeSeat, tellAsked, workOf } from './model_seats.mjs';
-import { mayBeCut, refuseWhatIsCut } from './ollama_window.mjs';
+import { mayBeCut, refuseWhatIsCut, showsOllama } from './ollama_window.mjs';
 
 export const RELAY_HEADER = 'x-deepsteam-relay', ENVELOPE_HEADER = 'x-deepsteam-envelope';
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'expect']);
@@ -110,6 +110,7 @@ export async function relayModelRequest(req, res, signal, seats) {
   const refusal = [];
   let size = 0;
   if (answer.statusCode >= 400) answer.body.on('data', part => { if (size < REFUSAL_BYTES) refusal.push(part); size += part.length; });
+  else answer.body.once('data', part => showsOllama(envelope.url, /"system_fingerprint"\s*:\s*"([^"]*)"/.exec(part)?.[1]));
   // An answer that breaks off must break off for the caller too, never end quietly.
   let broken = null;
   const cutNow = () => { if (seat.signal.reason.midway) answer.body.destroy(seat.signal.reason); };

@@ -183,6 +183,7 @@ export async function readChat(response, out, limits) {
   const hasOutput = event => { const delta = event.choices?.[0]?.delta; return Boolean(delta && (delta.content || delta.reasoning_content || delta.reasoning || delta.tool_calls)); };
   for await (const event of untilSilent(chatEvents(response), hasOutput, limits)) {
     if (event === END) { ended = true; continue; }
+    if (event.system_fingerprint) await limits?.signed?.(event.system_fingerprint);
     // OpenRouter names a provider that failed midway beside the last piece.
     const error = event.error || event.choices?.[0]?.error;
     if (error) throw failed(error);

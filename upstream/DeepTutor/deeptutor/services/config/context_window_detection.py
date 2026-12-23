@@ -19,7 +19,7 @@ from deeptutor.services.llm.context_window import (
     known_context_window,
 )
 from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
-from deeptutor.services.llm.utils import build_auth_headers
+from deeptutor.services.llm.utils import build_auth_headers, is_local_llm_server
 
 logger = logging.getLogger(__name__)
 
@@ -172,12 +172,15 @@ async def loaded_ollama_window(llm_config: LLMConfig) -> int | None:
     The learner sets this size in Ollama. It has nothing to do with what the
     model could hold, and Ollama leaves out what does not fit without a word.
     """
-    address = urlsplit(str(llm_config.base_url or llm_config.effective_url or "").strip())
+    # A connection is often set up as "OpenAI compatible", so every program on this computer is asked.
+    base_url = str(llm_config.base_url or llm_config.effective_url or "").strip()
+    address = urlsplit(base_url)
     try:
         own_port = address.port == 11434
     except ValueError:
         return None
-    if not address.netloc or not (own_port or "ollama" in (llm_config.binding, llm_config.provider_name)):
+    named = "ollama" in (llm_config.binding, llm_config.provider_name)
+    if not address.netloc or not (own_port or named or is_local_llm_server(base_url)):
         return None
     running = await _read_json(f"{address.scheme}://{address.netloc}/api/ps", llm_config)
     models = running.get("models") if isinstance(running, Mapping) else None
