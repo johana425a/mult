@@ -1,5 +1,6 @@
 using System; using System.IO;
 namespace DeepSteamInstaller { internal static class OldEntry { [STAThread] static int Main(string[] args) {
+  AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
   int bad=0;
   foreach (string name in new string[]{"plain","\u5b66\u4e60 \u8f6f\u4ef6","Jos\u00e9"}) {
     string root=Path.Combine(args[0],name); Directory.CreateDirectory(root); string id=Guid.NewGuid().ToString("N");

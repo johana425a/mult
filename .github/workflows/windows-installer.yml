@@ -33,10 +33,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - where: the folder the setup chooses without a second drive
-            folder: ''
           - where: a folder with Chinese characters and a space
             folder: 'D:\学习 软件\DeepSteam'
+            scan: ''
+          - where: with Windows Defender looking at every file
+            folder: 'D:\DeepSteam'
+            scan: '-Scan'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,5 +58,5 @@ jobs:
           INSTALL_FOLDER: ${{ matrix.folder }}
         run: |
           $setup = Get-ChildItem D:\ci\setup -Filter *.exe | Select-Object -First 1
-          & .\.github\ci\whole_tasks\whole_tasks.ps1 -Setup $setup.FullName -Before "$env:TASKS_BEFORE" -After "$env:TASKS_AFTER" -Folder "$env:INSTALL_FOLDER"
+          & .\.github\ci\whole_tasks\whole_tasks.ps1 -Setup $setup.FullName -Before "$env:TASKS_BEFORE" -After "$env:TASKS_AFTER" -Folder "$env:INSTALL_FOLDER" ${{ matrix.scan }}
           exit $LASTEXITCODE

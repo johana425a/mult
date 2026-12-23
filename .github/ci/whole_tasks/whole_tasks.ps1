@@ -1,10 +1,19 @@
 # Whole tasks with a scripted model in the installed program, on a computer like a learner's:
 # long paths are off and there is no second drive, so the setup's own folder is the long one.
-param([Parameter(Mandatory = $true)][string]$Setup, [string]$Before = 'quiz report', [string]$After = '', [string]$Folder = '')
+param([Parameter(Mandatory = $true)][string]$Setup, [string]$Before = 'quiz report', [string]$After = '', [string]$Folder = '', [switch]$Scan)
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' LongPathsEnabled 0 -Type DWord
 Write-Host "LongPathsEnabled: $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem').LongPathsEnabled)"
+# Windows Defender looks at every file, as on a computer at home.
+if ($Scan) {
+    $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
+    if ($excluded.Count) { Remove-MpPreference -ExclusionPath $excluded }
+    Start-Sleep -Seconds 5
+    Set-MpPreference -DisableRealtimeMonitoring $false
+    Start-Sleep -Seconds 10
+}
+Write-Host "Defender looks at every file: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 $source = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $root = if ($Folder) { $Folder } else { Join-Path $env:LOCALAPPDATA 'Programs\DeepSteam' }
 New-Item -ItemType Directory -Force (Split-Path $root) | Out-Null
