@@ -12,7 +12,7 @@
     "PACKAGE-MANIFEST.json",
     "PUBLIC-SOURCE-MANIFEST.json"
   ],
-  "file_count": 12920,
+  "file_count": 12921,
   "files": [
     {
       "path": ".gitattributes",
@@ -1096,9 +1096,9 @@
     },
     {
       "path": "docs/adr-0100-the-host-calls-the-model.md",
-      "bytes": 7488,
-      "sha256": "996389edff52943887bccba28193d6db4ad684d1f872baf4c47caf53a3f00f3d",
-      "git_blob_sha": "9ddf12bf63b284e826dc07a06fdbceaafb4ee114"
+      "bytes": 8491,
+      "sha256": "054a65cc24c52d143f5bc6a606f244c976bdabd722b790d932db955ae7b3d242",
+      "git_blob_sha": "59031f2d1f66fed989e69591b57ce0ae0976c11f"
     },
     {
       "path": "docs/adr-0101-one-name-for-a-failure-and-one-record-of-use.md",
@@ -2068,9 +2068,9 @@
     },
     {
       "path": "integration/harness/model_answers.mjs",
-      "bytes": 15670,
-      "sha256": "154dae805fd8ecc4c771026a8925cfd2e858387917a3ecb7b4544ee1783b3666",
-      "git_blob_sha": "348ac2188c7ea879e20ec8fbbbe261c7c07428e4"
+      "bytes": 16347,
+      "sha256": "09caf6c958f1ce77f7609e63c8530654c4abaefe9a118d3986991e7c52740723",
+      "git_blob_sha": "6043f2918730014a8eea32ae686b40643b8947ba"
     },
     {
       "path": "integration/harness/model_calls.mjs",
@@ -2080,9 +2080,9 @@
     },
     {
       "path": "integration/harness/model_connections.mjs",
-      "bytes": 12359,
-      "sha256": "4e030e998a0bb3763ef6af49c88a07a74054e65c23fe196ff31669e81e662a06",
-      "git_blob_sha": "b0d75cc38e6c626392f9466f91451883e2213fca"
+      "bytes": 13019,
+      "sha256": "052d4fcf5c289a5b8242bc9438951969630027dc760bc48ee655bdbb2b311b69",
+      "git_blob_sha": "6077fd8bb5a7a8ed217537df605906aab3468ff7"
     },
     {
       "path": "integration/harness/model_failures.mjs",
@@ -2266,9 +2266,9 @@
     },
     {
       "path": "integration/harness/test/model_connections.test.mjs",
-      "bytes": 13101,
-      "sha256": "f1fd187e0a9a19f528a86ac26d72d94c79872c45d2c8dda3d3392dc9104b0de8",
-      "git_blob_sha": "8a3909188c4737c37b7c6671f9fc539a6384c701"
+      "bytes": 15969,
+      "sha256": "1bf31e11fcf08903505d02da980c02d6f562e8c3d9dc98dbe3b9dfbc960ead99",
+      "git_blob_sha": "67f332faa7466ddf15e1ffd26e90f67f7b16e39c"
     },
     {
       "path": "integration/harness/test/model_failures.test.mjs",
@@ -8065,6 +8065,12 @@
       "bytes": 10779,
       "sha256": "9038c8959dded4583789b800e303c08018b5a56c9f85ab8d60496d493fd4a94c",
       "git_blob_sha": "ea7b8df21a0b870d7364936ca7761461c4c9b8a4"
+    },
+    {
+      "path": "tests/test_answers_broken_off.py",
+      "bytes": 4684,
+      "sha256": "2c0f5110de972ec5e421713792106c3ab719b30f8efc6a32d8885654b093cedb",
+      "git_blob_sha": "afb5d1af6d4b41483196b0bde7cad8d0eac72da6"
     },
     {
       "path": "tests/test_answers_without_a_verdict.py",
@@ -50941,9 +50947,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/anthropic_provider.py",
-      "bytes": 29696,
-      "sha256": "d76bbe79a99b41264332b5fd58e4a69d4f38eb37f35404f1aee3383b89bfa296",
-      "git_blob_sha": "f70f56f19a4503a902876e2f38b12ef65c33a2a5"
+      "bytes": 29826,
+      "sha256": "6326bf07131458833651f13d1e10c7f22f527e90c174cc3e873bba029fbc50c2",
+      "git_blob_sha": "391052ad7ad4ced6d073b3bffc6538e703ded349"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/azure_openai_provider.py",
@@ -50953,9 +50959,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/base.py",
-      "bytes": 26886,
-      "sha256": "7276b842b9655cb37ca56d65e02a5b15f9fea8e8046bc1489896db5cf12e876f",
-      "git_blob_sha": "e921f1653e83499c6d5d37d7cd8ea3d438d1f7eb"
+      "bytes": 27617,
+      "sha256": "02b491739e6669de36dd24f6cafcca9e45c163ee500ff3889514021dd2373024",
+      "git_blob_sha": "33fc82e264437f5b4521a503a8f96c681c45386a"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/codebuddy_http_provider.py",
@@ -50989,9 +50995,9 @@
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/openai_compat_provider.py",
-      "bytes": 53367,
-      "sha256": "cb140aff5cfec023e56eab52f7e51a15fc6f621aa0a69f245ff23fa613b0596b",
-      "git_blob_sha": "84b3d219292163baf383ba2490498f957e790bc0"
+      "bytes": 53604,
+      "sha256": "01e66b974de190ff24f4541f2e87f954024ce7afdacde26fc88ad11e72a1b869",
+      "git_blob_sha": "24a9bd1d8bf59a0b95d1812dae377f0885e1b6d0"
     },
     {
       "path": "upstream/DeepTutor/deeptutor/services/llm/provider_core/openai_responses/__init__.py",
