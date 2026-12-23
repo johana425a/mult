@@ -315,7 +315,9 @@ class OpenAICompatProvider(LLMProvider):
         if not self._key_pool:
             return await create(**kwargs)
         api_key = self._key_pool.next()
-        attempts = max(2, len(self._key_pool))
+        # Once for each key. With one key, a second request at once was refused
+        # too, and many services count it against the limit per minute.
+        attempts = len(self._key_pool)
         for attempt in range(attempts):
             request = dict(kwargs)
             headers = dict(request.get("extra_headers") or {})

@@ -92,6 +92,8 @@ export function startQuizJudge(
       return;
     }
     if (frame.type === "started") {
+      // A second time when the connection to the model broke off: from the beginning.
+      buffer = "";
       handlers.onStart?.();
       return;
     }

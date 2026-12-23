@@ -40,7 +40,7 @@ class CoWriterEdits(unittest.TestCase):
     def setUp(self) -> None:
         self.saved: list[dict] = []
         self.asked: list[dict] = []
-        self.text, self.reason, self.error = '改好的全文。', 'stop', None
+        self.text, self.reason, self.error, self.breaks = '改好的全文。', 'stop', None, 0
 
         async def stream(*, outcome, **request):
             self.asked.append(request)
@@ -48,6 +48,9 @@ class CoWriterEdits(unittest.TestCase):
                 if part:
                     yield part
             outcome.finish_reason, outcome.error = self.reason, self.error
+            if self.breaks:
+                self.breaks -= 1
+                outcome.error = RuntimeError('peer closed connection')
 
         self.config = config()
         with (mock.patch.object(base_agent, 'get_agent_params', return_value={'temperature': 0.3, 'max_tokens': 4096}),
@@ -108,6 +111,17 @@ class CoWriterEdits(unittest.TestCase):
         self.assertEqual(4, len(self.saved))
         # Somebody is waiting: a busy provider is reported within seconds.
         self.assertEqual({1}, {request['max_retries'] for request in self.asked})
+
+    def test_a_text_that_broke_off_is_asked_for_once_more(self):
+        for edit in (self.full, self.marked, self.selection):
+            self.breaks = 1
+            self.assertIn(self.text, dict(edit()).values())
+        self.breaks = 1
+        events = self.streamed()
+        shown = [(event['type'], event['content']) for name, event in events if name == 'stream' and event['stage'] == 'responding']
+        start = max(place for place, (kind, _) in enumerate(shown) if kind == 'stage_start')
+        self.assertEqual(self.text, ''.join(text for kind, text in shown[start:] if kind == 'content'))
+        self.assertEqual(('result', self.text), (events[-1][0], events[-1][1]['edited_text']))
 
     def test_thoughts_are_not_shown_while_a_text_is_written(self):
         self.text = '<think>先看语气</think>\n改好的全文。'
@@ -204,7 +218,7 @@ class BrokenStreams(unittest.TestCase):
         with self.assertRaisesRegex(Exception, 'connection reset'):
             prose()
 
-    def judged(self, *reply) -> list[dict]:
+    def judged(self, *replies) -> list[dict]:
         with mock.patch('deeptutor.services.config.load_config_with_main', return_value={}):
             from deeptutor.api.routers import quiz_judge
 
@@ -226,21 +240,28 @@ class BrokenStreams(unittest.TestCase):
         async def allowed(_socket):
             return None
 
-        self.replies = [reply]
+        self.replies = list(replies)
         with (mock.patch.object(factory, 'get_llm_config', config),
               mock.patch('deeptutor.api.routers.auth.ws_require_auth', allowed)):
             asyncio.run(quiz_judge.websocket_quiz_judge(Socket()))
         return sent
 
     def test_a_judgment_is_shown_without_the_thoughts_behind_it(self):
-        sent = self.judged('<think>漏减 1，所以错。</think>\n\n⚠️ 部分正确', False)
+        sent = self.judged(('<think>漏减 1，所以错。</think>\n\n⚠️ 部分正确', False))
         self.assertEqual([{'type': 'started'}, {'type': 'text', 'content': '⚠️ 部分正确'}, {'type': 'done', 'unseen_pictures': 0}], sent)
-        self.assertEqual(['started', 'error'], [frame['type'] for frame in self.judged('<think>还在想', False)])
+        self.assertEqual(['started', 'error'], [frame['type'] for frame in self.judged(('<think>还在想', False))])
 
     def test_half_a_judgment_is_not_a_verdict(self):
-        sent = self.judged('✅ 正确', True)
-        self.assertEqual(['started', 'text', 'error'], [frame['type'] for frame in sent])
+        half = ('✅ 正确', True)
+        sent = self.judged(half, half)
+        self.assertEqual(['started', 'text', 'started', 'text', 'error'], [frame['type'] for frame in sent])
         self.assertTrue(sent[-1]['content'].startswith('The model connection was interrupted.'))
+
+    def test_a_judgment_that_broke_off_starts_over(self):
+        for half in ('✅ 正', '<think>还在想'):
+            sent = self.judged((half, True), ('✅ 正确', False))
+            start = max(place for place, frame in enumerate(sent) if frame['type'] == 'started')
+            self.assertEqual([{'type': 'text', 'content': '✅ 正确'}, {'type': 'done', 'unseen_pictures': 0}], sent[start + 1:])
 
 
 if __name__ == '__main__':

@@ -27,6 +27,7 @@ from deeptutor.co_writer.storage import (
     CoWriterDocumentSummary,
     get_co_writer_storage,
 )
+from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.model_selection.runtime import (
@@ -417,6 +418,17 @@ async def _run_react_edit(
             if stream is not None:
                 await stream.content(text, source="co_writer_react_edit", stage="responding")
 
+        async def _start_over() -> None:
+            # The page empties what it shows of the answer.
+            if stream is not None:
+                await stream.emit(
+                    StreamEvent(
+                        type=StreamEventType.STAGE_START,
+                        source="co_writer_react_edit",
+                        stage="responding",
+                    )
+                )
+
         async def _consume() -> None:
             nonlocal raw_text
             if pageindex_source and request.kb_name:
@@ -445,6 +457,7 @@ async def _run_react_edit(
                 replaces=selected_text,
                 action=request.mode,
                 on_chunk=_show,
+                again=_start_over,
             )
 
         if stream is not None:

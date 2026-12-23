@@ -985,6 +985,10 @@ export default function CoWriterWorkspace({ docId }: CoWriterWorkspaceProps) {
             ],
           };
         }
+        if (event.type === "stage_start" && event.stage === "responding") {
+          // Also when the connection to the model broke off and it writes anew.
+          return { ...current, response: "" };
+        }
         if (event.type === "content" && event.stage === "responding") {
           return {
             ...current,

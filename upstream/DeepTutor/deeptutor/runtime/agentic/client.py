@@ -229,7 +229,7 @@ class _KeyRotatingCompletions:
         self._clients = clients
 
     async def create(self, **kwargs: Any) -> Any:
-        attempts = max(2, len(self._key_pool))
+        attempts = len(self._key_pool)
         for attempt in range(attempts):
             api_key = self._key_pool.next()
             try:
