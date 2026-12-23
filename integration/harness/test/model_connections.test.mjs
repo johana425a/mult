@@ -164,6 +164,16 @@ test('a whole turn: the program itself asks the provider, runs the tool and keep
   const refused = await fetch(`http://127.0.0.1:${port}/model/v1/chat/completions`, { method: 'POST',
     headers: { Authorization: 'Bearer wrong' }, body: JSON.stringify({ model: 'dsexec_turn', ...QUESTION }) });
   assert.equal(refused.status, 409);
+  // A request that the backend has built goes the same way out, and only the program itself may send one.
+  const relay = (authorization, envelope) => fetch(`http://127.0.0.1:${port}/model/v1/relay`, { method: 'POST', body: '{"messages":[]}',
+    headers: { Authorization: `Bearer ${authorization}`, 'x-deepsteam-envelope': Buffer.from(JSON.stringify(envelope)).toString('base64') } });
+  const envelope = { url: provider.url + '/v1/relayed', method: 'POST', headers: [['Authorization', `Bearer ${KEY}`]], network: { proxy: null, verify: true } };
+  const strange = await relay('wrong', envelope);
+  assert.deepEqual([strange.status, strange.headers.get('x-deepsteam-relay'), asked.length], [401, null, 2]);
+  const relayed = await relay('T'.repeat(48), envelope); await relayed.text();
+  assert.equal(relayed.headers.get('x-deepsteam-relay'), 'answered');
+  assert.deepEqual([asked[2].path, asked[2].key], ['/v1/relayed', `Bearer ${KEY}`]);
+  assert.equal((await relay('T'.repeat(48), { ...envelope, url: 'file:///etc/passwd' })).status, 422);
   for (const [name, content] of [...await filesBelow(profile), ['log', log]])
     for (const secret of [KEY, GUARD]) assert.ok(!content.includes(secret), `${name} holds a key`);
 });

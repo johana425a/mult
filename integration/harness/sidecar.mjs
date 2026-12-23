@@ -13,6 +13,7 @@ import sharp from 'sharp';
 import { deploymentProtectedPaths } from './deployment_policy.mjs';
 import { executionError } from './execution_errors.mjs';
 import { answerModelRequest, ModelConnections } from './model_connections.mjs';
+import { relayModelRequest } from './model_relay.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A new process has a fresh in-memory route table even on the same port.
@@ -118,6 +119,14 @@ async function modelRequest(req, res, guard) {
     if (!res.headersSent && !res.destroyed) json(res, { error: executionError(error, 'host_request') }, error.status ?? 502);
   } finally { controllers.delete(controller); res.removeListener('close', disconnect); }
 }
+/** A request that the backend has built, on its way to the provider. */
+async function relayRequest(req, res) {
+  const controller = new AbortController(); controllers.add(controller);
+  const disconnect = () => { if (!res.writableFinished) controller.abort(); };
+  res.once('close', disconnect);
+  try { await relayModelRequest(req, res, controller.signal); }
+  finally { controllers.delete(controller); res.removeListener('close', disconnect); }
+}
 async function route(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
   if (path === '/health' && req.method === 'GET') return json(res, { healthy: !closing, instance_id: instanceId, protocol: 2, implementation: 'official-harness-plugins', version: '0.2.1-alpha.2', source_commit: COMMIT, port, active: ['cordis', 'deepseek-account-platform', 'llm-deepseek-account', 'llm-deepseek-api-key', 'llm-pi-ai', 'agent-loop', 'session-persistence-jsonl', 'workspace-files-search-shell', 'authorized-tasks', 'durable-execution-tasks', 'source-ledger', 'lazy-capabilities', 'tool-web', 'web-fetch-http', 'web-search-deepseek', 'user-questions', 'tool-ask-user', 'plan-mode', 'tool-present', 'workspace-changes'] });
@@ -128,6 +137,7 @@ async function route(req, res) {
   if (path.startsWith('/v1/')) selected = [...routes.values()].find(value => same(presented, value.guard));
   if (!same(presented, token) && !selected) return json(res, { error: { code: 'UNAUTHORIZED', message: 'Internal authentication required' } }, 401);
   if (closing) return json(res, { error: { code: 'HOST_CLOSING' } }, 503);
+  if (path === MODEL_PATH + '/relay' && req.method === 'POST' && same(presented, token)) return relayRequest(req, res);
   const controller = new AbortController(); controllers.add(controller);
   const disconnect = () => { if (!res.writableEnded) controller.abort(); };
   res.once('close', disconnect);

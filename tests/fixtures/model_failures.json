@@ -14,6 +14,9 @@
     {"status": 500, "text": "Internal error", "code": "model_overloaded", "again": "later", "scope": "model", "kind": "transient", "page": "busy"},
     {"status": 504, "text": "Upstream took too long to answer the gateway", "code": "model_connection_interrupted", "again": "soon", "scope": "connection", "kind": "transient", "page": "connection"},
     {"status": null, "text": "Connection reset by peer", "code": "model_connection_interrupted", "again": "soon", "scope": "connection", "kind": "transient", "page": "connection"},
+    {"status": null, "text": "All connection attempts failed", "code": "model_connection_interrupted", "again": "soon", "scope": "connection", "kind": "transient", "page": "connection"},
+    {"status": null, "text": "[Errno 111] Connection refused", "code": "model_connection_interrupted", "again": "soon", "scope": "connection", "kind": "transient", "page": "connection"},
+    {"status": null, "text": "The service is temporarily unavailable", "code": "model_overloaded", "again": "later", "scope": "model", "kind": "transient", "page": "busy"},
     {"status": null, "text": "certificate_verify_failed: unable to get local issuer certificate", "code": "model_tls_failed", "again": "never", "scope": "connection", "cause": "model_tls_failed", "page": "unverified"},
     {"status": null, "text": "Something nobody has seen before", "code": "model_execution_failed", "again": "never", "scope": "request", "kind": "other", "page": "incomplete"}
   ],

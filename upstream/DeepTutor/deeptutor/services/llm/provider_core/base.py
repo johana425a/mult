@@ -57,6 +57,8 @@ class LLMResponse:
     reasoning_content: str | None = None
     thinking_blocks: list[dict[str, Any]] | None = None
     provider_specific_fields: dict[str, Any] = field(default_factory=dict)
+    #: DeepSteam: what went wrong, with the wait that the provider asked for.
+    failure: Exception | None = field(default=None, repr=False, compare=False)
 
     @property
     def has_tool_calls(self) -> bool:
@@ -119,20 +121,6 @@ class LLMProvider(ABC):
     """Abstract base class for LLM providers."""
 
     _CHAT_RETRY_DELAYS = (1, 2, 4)
-    _TRANSIENT_ERROR_MARKERS = (
-        "rate limit",
-        "overloaded",
-        "timeout",
-        "timed out",
-        "connection",
-        "server error",
-        "temporarily unavailable",
-    )
-    # An idle stream that never delivered its final message: the wording
-    # ``chat_stream`` uses for its own stall guard, which is as retryable as
-    # the timeouts above. Matched as a whole word so that "not installed" is not.
-    _STALLED_PATTERN = re.compile(r"\bstalled\b")
-    _RETRYABLE_HTTP_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
     _HTTP_STATUS_PATTERNS = (
         re.compile(r"\bHTTP(?:/\d+(?:\.\d+)?)?\s+(?P<code>[1-5]\d{2})\b", re.IGNORECASE),
         re.compile(
@@ -347,6 +335,7 @@ class LLMProvider(ABC):
         return LLMResponse(
             content=f"Error: {code}{text}" if text else f"Error calling LLM: {code}{exc}",
             finish_reason="error",
+            failure=exc,
         )
 
     @classmethod
@@ -380,6 +369,27 @@ class LLMProvider(ABC):
         return min(matches)[1] if matches else None
 
     @classmethod
+    def _failure(
+        cls,
+        content: str | None,
+        *,
+        status_code: int | None = None,
+        exception: Exception | None = None,
+    ) -> dict[str, Any]:
+        """DeepSteam: the one name of a failure, as in the chat (ADR 0101).
+
+        A list of its own here repeated a request for up to two minutes although
+        the balance was used up, because that answer is a 429 as well.
+        """
+        from integration.model_failures import failure_details
+
+        if exception is None:
+            exception = RuntimeError(content or "")
+            if status_code is not None:
+                exception.status_code = status_code  # type: ignore[attr-defined]
+        return failure_details(exception)
+
+    @classmethod
     def _is_transient_error(
         cls,
         content: str | None,
@@ -387,17 +397,9 @@ class LLMProvider(ABC):
         status_code: int | None = None,
         exception: Exception | None = None,
     ) -> bool:
-        if status_code is not None:
-            return status_code in cls._RETRYABLE_HTTP_STATUS_CODES
-        err = (content or "").lower()
-        message_status = cls._status_code_from_message(err)
-        if message_status is not None:
-            return message_status in cls._RETRYABLE_HTTP_STATUS_CODES
-        if isinstance(exception, (TimeoutError, ConnectionError)):
-            return True
-        if cls._STALLED_PATTERN.search(err):
-            return True
-        return any(marker in err for marker in cls._TRANSIENT_ERROR_MARKERS)
+        return bool(
+            cls._failure(content, status_code=status_code, exception=exception)["retryable"]
+        )
 
     async def _call_with_retry(
         self,
@@ -472,6 +474,9 @@ class LLMProvider(ABC):
 
             if response.finish_reason != "error":
                 return response
+            if caught_exception is None and response.failure is not None:
+                caught_exception = response.failure
+                status_code = self._status_code_from_exception(caught_exception)
 
             if not repaired_once and not delivered[0]:
                 from deeptutor.services.llm import turn_recovery as recovery
@@ -539,10 +544,18 @@ class LLMProvider(ABC):
                     return retry_response
                 return response
 
-            if attempt > len(delays) or time.monotonic() - started > RETRY_WINDOW_S:
+            waited = time.monotonic() - started
+            if attempt > len(delays) or waited > RETRY_WINDOW_S:
                 return response
 
-            delay = delays[attempt - 1]
+            asked = self._failure(
+                response.content, status_code=status_code, exception=caught_exception
+            ).get("retry_after_ms", 0)
+            delay = max(delays[attempt - 1], asked / 1000)
+            if asked / 1000 > RETRY_WINDOW_S - waited:
+                # The provider asked for a longer wait than is left: asking
+                # sooner only earns the next refusal.
+                return response
             logger.warning(
                 "LLM transient error (attempt {}/{}), retrying in {}s: {}",
                 attempt,

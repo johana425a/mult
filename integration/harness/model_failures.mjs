@@ -25,6 +25,7 @@ export class ModelFailure extends Error {
 const seconds = value => { const number = Number.parseFloat(value); return Number.isFinite(number) && number >= 0 ? number : null; };
 const any = (text, words) => words.some(word => text.includes(word));
 const CERTIFICATE = /^(?:CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(?:GET|VERIFY)_|ERR_TLS_)/;
+export const isCertificateCode = code => CERTIFICATE.test(code ?? '');
 const CONTEXT_LIMITS = [
   /maximum context length(?: of| is)?\s*\(?([\d,]+)/i,
   /\bn_ctx\W{1,5}([\d,]+)/i,
@@ -76,7 +77,7 @@ export function failureDetails(error) {
   if ([401, 403].includes(status) || any(words, ['login expired', 'sign in', 'sign-in', 'authentication required']))
     return details('model_authentication_required', 'authentication', status || 401,
       'The selected model account needs authorization. Reconnect it in model settings.');
-  if (causes.some(item => CERTIFICATE.test(item.code ?? '')) || any(words, ['certificate_verify_failed', 'tls certificate verification failed']))
+  if (causes.some(item => isCertificateCode(item.code)) || any(words, ['certificate_verify_failed', 'tls certificate verification failed']))
     return details('model_tls_failed', 'connection', 502,
       'The model TLS certificate could not be verified. Check the system clock and trusted network or proxy certificate.');
   if ([402, 429].includes(status) || any(words, ['usage quota exceeded', 'insufficient quota', 'insufficient balance', 'credit balance', 'rate limit'])) {
@@ -97,9 +98,10 @@ export function failureDetails(error) {
   if ([400, 413, 422].includes(status) || any(words, ['invalid_request', 'invalid request', 'context_length_exceeded']))
     return details('model_request_rejected', 'request', [400, 413, 422].includes(status) ? status : 400,
       'The model could not accept this request as sent. It was not retried unchanged.');
-  if ([500, 503, 529].includes(status) || status === null && any(words, ['overloaded', 'server is busy', 'server_error', 'api_error', 'internal server error', 'had an error']))
+  if ([500, 503, 529].includes(status) || status === null && any(words, ['overloaded', 'server is busy', 'server_error', 'api_error', 'internal server error', 'server error', 'temporarily unavailable', 'had an error']))
     return details('model_overloaded', 'provider', status || 503, 'The model service is overloaded right now. Wait a moment and try again.', true);
   if ([408, 502, 504, 520, 522, 524].includes(status) || network || any(words, ['connection failed', 'connection error', 'connection reset',
+    'connection refused', 'connection aborted', 'connection attempts failed',
     'peer closed connection', 'transport request failed', 'timed out', 'timeout', 'stream stalled']))
     return details('model_connection_interrupted', 'connection', status || 502,
       'The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.', true);

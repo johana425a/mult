@@ -95,11 +95,18 @@ def _warn_stale_ca_var(name: str, *, kind: str) -> None:
 
 
 def build_openai_http_client(**kwargs: Any) -> httpx.AsyncClient | None:
-    """Build a custom SDK httpx client when DISABLE_SSL_VERIFY is enabled."""
+    """Build a custom SDK httpx client when the SDK's own one does not do."""
     sanitize_invalid_ssl_env()
-    if not disable_ssl_verify_enabled():
-        return None
-    return httpx.AsyncClient(verify=False, **kwargs)  # nosec B501
+    return _sdk_http_client(verify=not disable_ssl_verify_enabled(), **kwargs)
+
+
+def _sdk_http_client(*, verify: bool, **kwargs: Any) -> httpx.AsyncClient | None:
+    """DeepSteam: the way through the Harness Host, or a client without TLS checks."""
+    import openai
+
+    from integration.host_transport import sdk_http_client
+
+    return sdk_http_client(openai, verify=verify, **kwargs)
 
 
 def openai_client_kwargs(**httpx_kwargs: Any) -> dict[str, httpx.AsyncClient]:
@@ -149,10 +156,8 @@ def openai_sdk_client_kwargs(
         kwargs["max_retries"] = sdk_max_retries
     if disable_ssl_verify is None:
         http_client = build_openai_http_client()
-    elif disable_ssl_verify:
-        http_client = httpx.AsyncClient(verify=False)  # nosec B501
     else:
-        http_client = None
+        http_client = _sdk_http_client(verify=not disable_ssl_verify)
     if http_client is not None:
         kwargs["http_client"] = http_client
     return kwargs

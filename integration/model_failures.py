@@ -52,12 +52,12 @@ def failure_details(exc):
         status=status if status in (400,413,422) else 400
         code='model_request_rejected';phase='request'
         message='The model could not accept this request as sent. It was not retried unchanged.'
-    elif status in (500,503,529) or status is None and any(x in words for x in ('overloaded','server is busy','server_error','api_error','internal server error','had an error')):
+    elif status in (500,503,529) or status is None and any(x in words for x in ('overloaded','server is busy','server_error','api_error','internal server error','server error','temporarily unavailable','had an error')):
         # The provider itself answered: nothing is wrong with the connection.
         # An error inside a stream that has begun carries no status, only these words.
         status=status or 503;code='model_overloaded';phase='provider';retryable=True
         message='The model service is overloaded right now. Wait a moment and try again.'
-    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
+    elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
     elif status==409:
@@ -127,7 +127,7 @@ async def invoke_with_recovery(call,*,on_content=None,on_reasoning=None,delays=(
         try:
             response=await call(content,reasoning)
             if response.finish_reason=='error':
-                raise RuntimeError(response.content or 'Model execution failed')
+                raise RuntimeError(response.content or 'Model execution failed') from getattr(response,'failure',None)
             return response
         except asyncio.CancelledError:raise
         except Exception as exc:

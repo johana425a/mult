@@ -642,9 +642,12 @@ class _ProviderOpenAIStream:
             from deeptutor.services.llm.provider_core.base import LLMProvider
 
             is_transient = LLMProvider._is_transient_error
-        if is_transient(message):
-            raise LLMProviderTransportError(detail, partial_response=self._emitted_content)
-        raise LLMProviderError(detail)
+        failure = getattr(response, "failure", None)
+        if is_transient(message, exception=failure):
+            raise LLMProviderTransportError(
+                detail, partial_response=self._emitted_content
+            ) from failure
+        raise LLMProviderError(detail) from failure
 
     async def _run(self) -> None:
         assert self._queue is not None

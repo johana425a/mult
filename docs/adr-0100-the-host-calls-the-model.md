@@ -19,13 +19,18 @@
 - モデルが文章として書いた道具の呼び出しと、壊れた引数は、これまでどおり `integration/model_text_protocols.py` だけが読みます。Host は `model-read-calls` に頼みます。届かないときは、正しい JSON の引数だけをそのまま使います。
 - プロキシは接続ごとに持ちます。Node 全体には設定しません。全体に設定すると、行き先を確かめられないため `public_web_fetch.mjs` がページの取得を断るからです。
 - 最初の出力までは 660 秒、出力の途中では 90 秒待ちます。どちらの道でも、Host が 300 秒で切ることはなくなります。
-- Claude、Azure OpenAI、ChatGPT と GitHub Copilot のサインイン、CodeBuddy、検索を自分で行う DeepSeek のモデルは、いまはバックエンドがつなぎます。
+- Claude、Azure OpenAI、ChatGPT と GitHub Copilot のサインイン、CodeBuddy、検索を自分で行う DeepSeek のモデルでは、会話の要求をいまもバックエンドが組み立てます。
+- 教材、問題、翻訳、音声、画像、資料の検索用ベクトルなど、バックエンドが組み立てた要求も、提供元へは Host から出ます。`integration/host_transport.py` が httpx の通信部分を受け持ち、要求を `integration/harness/model_relay.mjs` に渡します。Host は要求も回答も読まず、書き換えず、そのまま運びます。このため、どの機能から頼んでも、プロキシ、証明書、停止の扱いが同じになります。
+- Host に届かないときは、まだ何も送っていないので、これまでの道で一度だけ送ります。Host が受け取った後の失敗では、別の道で送り直しません。
+- OpenAI と Anthropic の SDK には、`httpx` を使う版と `httpx2` を使う版があります。通信部分は、その SDK が使うほうで作ります。
 
 新しい道は `DEEPSTEAM_HOST_MODELS=1` で選びます。本物のモデルでの比較と、使用量の記録（ADR 0101）が済むまで、初期値は前の道です。
 
 ## 確認
 
 `tests/test_host_models.py` は、同じ会話を前の道と新しい道の両方で同じ模擬の提供元に送り、届いた要求と返った回答が等しいことを確かめます。提供元とモデルの組み合わせは 19 通り、会話の形は 9 通りです。ほかに、道具の呼び出しの書き方、途切れた回答、断られた設定、キーの交代、エラーの名前を比べます。
+
+`tests/test_host_transport.py` は、同じ要求を直接と Host 経由の両方で送り、届いた内容が等しいことを確かめます。分割された回答、途中の切断、停止、証明書、プロキシ、Host がないときも確かめます。`httpx` を使う版と `httpx2` を使う版の SDK で実行しました。
 
 `integration/harness/test/model_connections.test.mjs` は、待ち時間、停止、プロキシを確かめます。また、実際の Host で一つの依頼を最後まで行い、キーがどのファイルにもログにも残らないことを確かめます。
 

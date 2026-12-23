@@ -15,6 +15,7 @@
 ### 失敗
 
 - 提供元の失敗には、`model_authentication_required` などの一組の名前だけを使います。Host の呼び出しは `integration/harness/model_failures.mjs`、バックエンドの呼び出しは `integration/model_failures.py` が名付けます。どちらも、もう一度頼めるか（`again`）、ほかの作業にも及ぶか（`scope`）、待つ時間（`retry_after_ms`）を付けます。
+- 本、問題、翻訳などの機能が頼み直すかどうかも、同じ名前で決めます（`services/llm/provider_core/base.py`）。前は別の一覧を使っていたので、残高がないときにも、通過待ちの 429 と同じように約二分間頼み直していました。提供元が頼んだ待ち時間も守ります。残りの時間より長いときは、頼み直さずに終わります。
 - 学習者への文は `turn_recovery.py` と画面の `learner-failure.ts` が持ちます。`model_tls_failed` と `spending_limit_reached` に専用の案内を加えます。
 - `tests/fixtures/model_failures.json` を、四つの場所の共通の約束とします。名前を増やすときは、ここから増やします。
 

@@ -30,6 +30,7 @@ flowchart TD
 | 一覧にするだけの命令の見分け | [`listing_commands.mjs`](../integration/harness/listing_commands.mjs) |
 | モデルの提供元への接続（OpenAI 互換） | [`model_connections.mjs`](../integration/harness/model_connections.mjs) |
 | 提供元のクラスから読み取る接続計画 | [`model_connection.py`](../integration/model_connection.py) |
+| バックエンドが組み立てた要求の出口 | [`host_transport.py`](../integration/host_transport.py)、[`model_relay.mjs`](../integration/harness/model_relay.mjs) |
 | Host のモデル呼び出しの計測と報告 | [`model_calls.mjs`](../integration/harness/model_calls.mjs) |
 | 報告された呼び出しを利用記録に書く | [`model_usage.py`](../integration/model_usage.py) |
 | 公式の価格表と一か月の上限 | [`model_prices.py`](../upstream/DeepTutor/deeptutor/services/llm/model_prices.py)、[`spending_limit.py`](../upstream/DeepTutor/deeptutor/services/llm/spending_limit.py) |

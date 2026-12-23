@@ -47,3 +47,81 @@ def test_new_causes_are_explained_and_not_repeated(cause):
     assert recovery.terminal_retryable(cause=cause)
     texts = {recovery.cause_message(cause, language) for language in ('en', 'zh', 'ja')}
     assert len(texts) == 3 and all(recovery.is_learner_safe(text) for text in texts)
+
+
+def _features_ask(monkeypatch, replies, delays=(5, 10, 20)):
+    """One question of a feature (a book, a quiz) to a provider that answers with ``replies`` in turn."""
+    import asyncio
+    import httpx
+    import openai
+    from deeptutor.services.llm.provider_core import base
+    from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
+    waits, left = [], list(replies)
+
+    async def sleep(seconds):
+        waits.append(seconds)
+    monkeypatch.setattr(base.asyncio, 'sleep', sleep)
+
+    async def chat(**_):
+        status, text, *headers = left.pop(0)
+        if status == 200:
+            return base.LLMResponse(content=text)
+        answer = httpx.Response(status, text=text, headers=dict(*headers), request=httpx.Request('POST', 'https://a.example'))
+        return OpenAICompatProvider._handle_error(openai.APIStatusError(text, response=answer, body={'message': text}))
+    provider = OpenAICompatProvider(api_key='sk-1', api_base='http://127.0.0.1:9/v1', default_model='m')
+    monkeypatch.setattr(provider, 'chat', chat)
+    answer = asyncio.run(provider.chat_with_retry(messages=[{'role': 'user', 'content': 'x'}], retry_delays=delays))
+    return answer, waits, left
+
+
+def test_a_feature_does_not_repeat_when_the_balance_is_used_up(monkeypatch):
+    # It is a 429 like a passing limit; books and quizzes asked for two minutes.
+    answer, waits, left = _features_ask(monkeypatch, [(429, 'insufficient_quota: You exceeded your current quota'), (200, 'never')])
+    assert answer.finish_reason == 'error' and waits == [] and len(left) == 1
+
+
+def test_a_feature_waits_as_long_as_the_provider_asks(monkeypatch):
+    answer, waits, _ = _features_ask(monkeypatch, [(429, 'slow down', {'Retry-After': '31'}), (529, 'Overloaded'), (200, 'done')])
+    assert answer.content == 'done' and waits == [31, 10]
+
+
+def test_a_feature_does_not_ask_again_before_a_long_wait_is_over(monkeypatch):
+    answer, waits, left = _features_ask(monkeypatch, [(429, 'slow down', {'Retry-After': '3600'}), (200, 'never')])
+    assert answer.finish_reason == 'error' and waits == [] and len(left) == 1
+
+
+def test_a_feature_keeps_the_reason_of_its_failure(monkeypatch):
+    """A certificate problem behind "Connection error." is still named when a book or a quiz fails."""
+    import asyncio
+    import contextlib
+    import httpx
+    from openai import APIConnectionError
+    from deeptutor.services.llm import factory
+    from deeptutor.services.llm.config import LLMConfig
+    from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
+    from integration.model_failures import failure_details
+    provider = OpenAICompatProvider(api_key='sk-1', api_base='http://127.0.0.1:9/v1', default_model='m')
+
+    async def broken(**_):
+        try:
+            raise httpx.ConnectError('[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed')
+        except httpx.ConnectError as cause:
+            error = APIConnectionError(request=httpx.Request('POST', 'https://a.example'))
+            error.__cause__ = cause
+            return OpenAICompatProvider._handle_error(error)
+    monkeypatch.setattr(provider, 'chat', broken)
+    monkeypatch.setattr(provider, 'chat_stream', broken)
+    monkeypatch.setattr(factory, 'borrow_runtime_provider', lambda _: contextlib.nullcontext(provider))
+    monkeypatch.setattr(factory, 'build_isolated_provider', lambda _: provider)
+    config = LLMConfig(model='m', api_key='sk-1', base_url='http://127.0.0.1:9/v1', binding='custom', provider_name='custom')
+
+    async def whole():
+        await factory.complete_with_config(config, 'x', max_retries=0)
+
+    async def streamed():
+        async for _ in factory.stream('x', model='m', api_key='sk-1', base_url='http://127.0.0.1:9/v1', binding='custom', max_retries=0):
+            pass
+    for ask in (whole, streamed):
+        with pytest.raises(Exception) as caught:
+            asyncio.run(ask())
+        assert failure_details(caught.value)['code'] == 'model_tls_failed'

@@ -13,7 +13,7 @@ import { ProviderError } from './model_failures.mjs';
 const CONNECT_MS = 15_000;
 const ways = new Map();
 
-function wayOut({ proxy = null, verify = true, ca_file = null }) {
+export function wayOut({ proxy = null, verify = true, ca_file = null }) {
   const key = JSON.stringify([proxy, verify, ca_file]);
   if (!ways.has(key)) {
     const tls = { rejectUnauthorized: verify, ...(ca_file ? { ca: [...rootCertificates, readFileSync(ca_file, 'utf8')] } : {}) };
