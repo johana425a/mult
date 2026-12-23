@@ -827,6 +827,7 @@
   "The workspace document does not exist or was moved.": "工作区中的文档不存在或已移走。",
   "The document cannot be read. Check permissions and file locks.": "文档无法读取，请检查权限，或关闭正在使用它的程序。",
   "The local document reader is missing. Repair the DeepSteam runtime.": "缺少文档读取组件，请重新安装 DeepSteam。",
+  "This computer has too little free memory to read the document. Close other programs, then try again.": "电脑剩余的内存不够，读不了这份文档。请先关掉一些程序，再试一次。",
   "The document could not be parsed. Check its format and integrity.": "文档无法解析，请检查格式和文件是否完整。",
   "The reading request is too large.": "一次读取的范围太大，请缩小。",
   "A local Markdown image is unavailable. Check its file and relative path.": "有一张 Markdown 本地图片打不开，请检查文件和相对路径。",

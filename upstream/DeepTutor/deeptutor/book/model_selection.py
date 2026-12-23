@@ -61,7 +61,8 @@ def book_model_scope(book=None, *, selection: Any = None):
     token = set_scoped_llm_config(config)
     try:
         if begun and any(
-            key in previous and previous.get(key) != public.get(key) for key in ("provider", "model")
+            key in previous and previous[key] != public.get(key)
+            for key in ("provider", "model")
         ):
             raise BookModelGone
         public["selection_source"] = "override" if requested else "default"

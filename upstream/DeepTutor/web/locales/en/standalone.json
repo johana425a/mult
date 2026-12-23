@@ -827,6 +827,7 @@
   "The workspace document does not exist or was moved.": "The workspace document does not exist or was moved.",
   "The document cannot be read. Check permissions and file locks.": "The document cannot be read. Check permissions and file locks.",
   "The local document reader is missing. Repair the DeepSteam runtime.": "The local document reader is missing. Repair the DeepSteam runtime.",
+  "This computer has too little free memory to read the document. Close other programs, then try again.": "This computer has too little free memory to read the document. Close other programs, then try again.",
   "The document could not be parsed. Check its format and integrity.": "The document could not be parsed. Check its format and integrity.",
   "The reading request is too large.": "The reading request is too large.",
   "A local Markdown image is unavailable. Check its file and relative path.": "A local Markdown image is unavailable. Check its file and relative path.",
