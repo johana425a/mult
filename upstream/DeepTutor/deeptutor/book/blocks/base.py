@@ -20,6 +20,7 @@ import re
 from typing import Any
 
 from ..evidence import ChapterSources
+from ..failures import model_failure
 from ..models import (
     Block,
     BlockStatus,
@@ -69,6 +70,16 @@ def _classify_failure(message: str) -> str:
 
 def _failure_metadata(exc: Exception, source: str) -> dict[str, Any]:
     message = str(exc)
+    if failure := model_failure(exc):
+        return {
+            "kind": "provider_error",
+            "message": message,
+            "code": failure.code,
+            "reason": failure.message,
+            "retryable": failure.retryable,
+            "lasting": failure.lasting,
+            "source": source,
+        }
     kind = _classify_failure(message)
     return {
         "kind": kind,

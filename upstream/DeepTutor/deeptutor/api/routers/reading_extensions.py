@@ -30,6 +30,7 @@ from deeptutor.reading.page_words import spoken_text, without_pictures
 from deeptutor.services.llm.exceptions import LLMError
 from deeptutor.services.voice import VoiceProviderError, synthesize_speech
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
+from integration.model_failures import failure_details
 
 logger = logging.getLogger(__name__)
 
@@ -332,7 +333,7 @@ async def run_extension_action(
             detail=_unavailable_detail(
                 "reading_action_model",
                 reason=str(exc),
-                message="This reading action needs a working language model.",
+                message=str(failure_details(exc)["message"]),
             ),
         ) from exc
     except Exception as exc:

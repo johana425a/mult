@@ -11,9 +11,20 @@ if TYPE_CHECKING:
 
 MAX_GROUNDING_CONTEXT_CHARS = 6_000
 
+_PLAIN_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿⁱˣʸ−–", "0123456789+-()nixy--")
+
+
+def plain_exponents(text: str) -> str:
+    """DeepSteam: "10⁻⁷" as a browser copies it and a model quotes it, "10-7".
+
+    Every character stays in its place, so an offset is good for both forms.
+    """
+    return text.translate(_PLAIN_EXPONENTS)
+
 
 def normalized_with_map(value: str) -> tuple[str, list[int]]:
     """Collapse whitespace while retaining an index for every output character."""
+    value = plain_exponents(value)
     normalized: list[str] = []
     source_positions: list[int] = []
     for index, character in enumerate(value):
@@ -63,7 +74,7 @@ def evidence_key(value: str) -> str:
     difference in what the text says, so the key drops number-only lines,
     spacing and hyphens before comparing.
     """
-    return _SPACING.sub("", _LINE_NUMBER.sub(" ", value.casefold()))
+    return _SPACING.sub("", _LINE_NUMBER.sub(" ", plain_exponents(value).casefold()))
 
 
 def grounding_context(
@@ -114,5 +125,6 @@ __all__ = [
     "grounded_prompt",
     "grounding_context",
     "normalized_with_map",
+    "plain_exponents",
     "selection_range",
 ]

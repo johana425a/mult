@@ -42,6 +42,7 @@ import time
 from typing import Any, Iterator, Literal, Mapping, Sequence
 import uuid
 
+from deeptutor.reading._grounding import plain_exponents
 from deeptutor.reading.extract import extract_material, synthesise_outline
 from deeptutor.reading.models import (
     MAX_TEXT_SELECTOR_CHARS,
@@ -100,17 +101,17 @@ MAX_READ_CHARS = 60_000
 
 
 def _normalise_selector_text(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", plain_exponents(value)).strip()
 
 
 def _find_quote_span(text: str, selector: TextQuoteSelector) -> tuple[int, int] | None:
     """Resolve a quote while preserving offsets into the unnormalised source."""
 
-    words = re.findall(r"\S+", selector.exact)
+    words = re.findall(r"\S+", plain_exponents(selector.exact))
     if not words:
         return None
     pattern = re.compile(r"\s+".join(re.escape(word) for word in words))
-    for match in pattern.finditer(text):
+    for match in pattern.finditer(plain_exponents(text)):
         span = (match.start(), match.end())
         if _quote_context_matches(text, span, selector):
             return span
@@ -140,11 +141,11 @@ def _find_all_quote_spans(text: str, selector: TextQuoteSelector) -> list[tuple[
     surrounding text shifted), the raw occurrences are returned so the caller
     can still distinguish a unique reflow from true ambiguity.
     """
-    words = re.findall(r"\S+", selector.exact)
+    words = re.findall(r"\S+", plain_exponents(selector.exact))
     if not words:
         return []
     pattern = re.compile(r"\s+".join(re.escape(word) for word in words))
-    all_spans = [match.span() for match in pattern.finditer(text)]
+    all_spans = [match.span() for match in pattern.finditer(plain_exponents(text))]
     contextual = [span for span in all_spans if _quote_context_matches(text, span, selector)]
     return contextual if contextual else all_spans
 

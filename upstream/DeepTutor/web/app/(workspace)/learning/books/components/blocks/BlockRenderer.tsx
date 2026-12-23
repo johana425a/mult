@@ -12,6 +12,7 @@ import {
   Replace,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { blockFailureReason } from "@/lib/book-errors";
 import { learnerActionNotice } from "@/lib/learner-failure";
 import type { Block, BlockType, QuizAttempt } from "@/lib/book-types";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
@@ -137,8 +138,9 @@ export default function BlockRenderer({
   }
   if (block.status === "error") {
     // Calm, never raw (ADR 0016): the block simply hasn't been written yet,
-    // and Retry writes it again. The failure kind and server text stay in
-    // the block's metadata for diagnostics only.
+    // and Retry writes it again. When the model is the reason, the reader is
+    // told it: with an empty account no Retry helps. The server's own text
+    // stays in the block's metadata for diagnostics only.
     return (
       <div
         data-block-incomplete="true"
@@ -149,7 +151,7 @@ export default function BlockRenderer({
           {t(block.type)}
         </div>
         <div className="text-xs text-[var(--muted-foreground)]">
-          {learnerActionNotice("generate", i18n?.language)}
+          {blockFailureReason(block) || learnerActionNotice("generate", i18n?.language)}
         </div>
         {onRegenerate && (
           <button
@@ -285,7 +287,8 @@ export default function BlockRenderer({
           className="mb-2 flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]"
         >
           <Info className="h-3.5 w-3.5 shrink-0" />
-          {t("It could not be written again, so this is still the earlier version.")}
+          {t("It could not be written again, so this is still the earlier version.")}{" "}
+          {blockFailureReason(block)}
         </div>
       )}
       {showBridge && (

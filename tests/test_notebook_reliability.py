@@ -184,6 +184,12 @@ class SavingFromAPage(WithNotebooks):
 
 
 class TheStoredFile(WithNotebooks):
+    def test_a_notebook_named_twice_gets_the_record_once(self) -> None:
+        first, second = (self.manager.create_notebook(name)['id'] for name in ('生化', '细胞'))
+        saved = self.manager.add_record([second, first, second, 'gone', first], 'chat', 'Km', '', KM)
+        self.assertEqual(saved['added_to_notebooks'], [second, first])
+        self.assertEqual([len(self.records(notebook)) for notebook in (first, second)], [1, 1])
+
     def test_cleaning_an_old_summary_does_not_undo_a_save_in_between(self) -> None:
         notebook_id = self.manager.create_notebook('旧笔记')['id']
         self.manager.add_record([notebook_id], 'chat', '一', '', '正文', summary='x')

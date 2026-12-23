@@ -110,32 +110,35 @@ def _settle_version(block: Block) -> None:
         block.error = ""
 
 
-def systemic_failure_reason(page: Page) -> str:
-    """Why *page* looks like a provider/account failure — ``""`` if it doesn't.
+def _failures(page: Page) -> list[dict[str, Any]]:
+    failed = (block for block in page.blocks if block.status == BlockStatus.ERROR)
+    return [(block.metadata or {}).get("failure") or {} for block in failed]
+
+
+def systemic_failure(page: Page) -> dict[str, Any]:
+    """Why the next page would fail like *page* did — empty if it wouldn't.
 
     Lets the engine's breaker tell "this chapter didn't work" apart from
-    "nothing is going to work until the user fixes their setup", and hands back
-    a reason concrete enough to show the reader ("rate_limit: 429 …") instead
-    of a bare page-level tally.
+    "nothing is going to work until the user fixes their setup". It is the
+    ``failure`` of one of the blocks, with the sentence for the reader.
     """
-    failed = [b for b in page.blocks if b.status == BlockStatus.ERROR]
-    if not failed:
-        return ""
-
-    systemic = [
-        b
-        for b in failed
-        if str((b.metadata or {}).get("failure", {}).get("kind", "")) in SYSTEMIC_FAILURE_KINDS
-    ]
+    failures = _failures(page)
+    if lasting := next((row for row in failures if row.get("lasting")), None):
+        # Whatever else the page has was written before the account ran empty.
+        return lasting
+    systemic = [row for row in failures if row.get("kind") in SYSTEMIC_FAILURE_KINDS]
     # A single flaky block is normal; a page that is *mostly* provider errors
     # means the next page will hit the same wall.
-    if len(systemic) * 2 < len(failed):
-        return ""
+    if page.status != PageStatus.ERROR or not systemic or len(systemic) * 2 < len(failures):
+        return {}
+    return systemic[0]
 
-    failure = (systemic[0].metadata or {}).get("failure", {})
-    kind = str(failure.get("kind") or "provider_error")
-    message = str(failure.get("message") or "").strip()
-    return f"{kind}: {message}" if message else kind
+
+def waits_for_the_model(page: Page) -> bool:
+    """Whether a readable page still lacks parts that the provider did not deliver."""
+    return page.status == PageStatus.PARTIAL and any(
+        row.get("kind") in SYSTEMIC_FAILURE_KINDS for row in _failures(page)
+    )
 
 
 @dataclass

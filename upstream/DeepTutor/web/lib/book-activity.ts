@@ -322,9 +322,10 @@ function chapterRows(
 
       let detail = "";
       if (state === "error") {
-        detail = page.error
-          ? page.error.slice(0, 90)
-          : t("Some blocks failed");
+        // `page.error` is an English line for the log.
+        detail = blockCount
+          ? t("Some blocks failed")
+          : t("This chapter could not be written.");
       } else if (live?.planning) {
         detail = t("Planning the blocks…");
       } else if (state === "running") {

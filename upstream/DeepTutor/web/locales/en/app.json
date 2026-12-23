@@ -1328,7 +1328,6 @@
   "Regenerating…": "Regenerating…",
   "{{count}} block failed": "{{count}} block failed",
   "{{count}} blocks failed": "{{count}} blocks failed",
-  "Regenerate page": "Regenerate page",
   "Retry block": "Retry block",
   "Compiling page…": "Compiling page…",
   "Insert block": "Insert block",
@@ -6194,5 +6193,8 @@
   "Put it back": "Put it back",
   "Your materials say nothing about this chapter. It is general knowledge of the model.": "Your materials say nothing about this chapter. It is general knowledge of the model.",
   "{{read}} of {{count}} documents": "{{read}} of {{count}} documents",
-  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them."
+  "None of its documents could be read in full. Only a search finds passages in them.": "None of its documents could be read in full. Only a search finds passages in them.",
+  "This chapter could not be written.": "This chapter could not be written.",
+  "Write the missing parts": "Write the missing parts",
+  "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters.": "Everything written so far is saved. Once this is solved, choose Resume generation. The missing parts are written first, then the other chapters."
 }
