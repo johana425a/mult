@@ -13,7 +13,7 @@
 - 追記（2026-12-22）：受け入れテストで、実際にツールを使った回答も取り下げられました。`read` の後の「ツールが返した内容は…」や、`write` の後の「write ツールを呼び出して保存しました」です。ツールの呼び出しと、コードの実行や資料の確認を、同じ根拠として扱っていたためです。
 - 追記（2026-12-22）：本物のモデル（gpt-6-luna）での確認で、Web 検索が失敗した後、モデルは失敗に触れずに記憶から答えました。画面には「1 回のツール呼び出し」とだけ出るので、調べた答えに見えました。
 - 追記（2026-12-23）：本物のモデルの回答 500 件のうち 5 件が取り下げられ、4 件は誤判定でした。どれも、検索に失敗したことを書いたうえで「生化学の教科書の一般的な説明に基づいて答えます」と断った回答か、「比較カードにまとめてノートに入れられます」という申し出でした。学習者は書き直しを約 17 秒待ち、二度目の回答は試したことの一覧から始まっていました。
-- 追記（2026-12-23）：本物のモデル（gpt-6.2-sol）に酵素の計算問題を 3 問頼むと、ウェブ検索とページの取得はどちらも失敗したのに、前置きに「《莱宁格生物化学原理》第 6 章を参考にした」と書き、解説の終わりにも同じ書名を「参考」として付けました。その本は誰も開いていません。学習者が見つけられる形で出典を書くよう求めたプロンプトが、開いた資料がないときにも出典を書かせていました。
+- 追記（2026-12-23）：本物のモデル（gpt-6.2-sol）に酵素の計算問題を 3 問頼むと、ウェブ検索とページの取得はどちらも失敗したのに、前置きに「《莱宁格生物化学原理》第 6 章を参考にした」と書き、解説の終わりにも同じ書名を「参考」として付けました。その本は誰も開いていません。学習者が見つけられる形で出典を書くよう求めたプロンプトが、開いた資料がないときにも出典を書かせていました。約 800 字のレポートでも、資料を渡さない序論に「出典はいつもどおり書く」と伝えていたため、3 件中 3 件が、誰も開いていない生理学の教科書を参照先として挙げました。
 
 ## 決定
 
@@ -80,7 +80,7 @@ wrong answers    question_bank, course_overview
 
 判定は Python 側に一つだけ置きます。授業は `POST /api/harness/internal/evidence-note` に回答と成功したツール名を送り、返された注記を付けます。ポータルが応答しない場合は、注記なしで授業を続け、警告を記録します。
 
-### 6. 問題作りでは、開いていない本を出典にしない
+### 6. 問題作りとレポートでは、開いていない本を出典にしない
 
 問題作りの前置きと解説には、そのターンで本当に開いた資料だけを書くよう、プロンプトで求めます。何も開いていないときは、モデル自身の知識で作ったと前置きに書かせます。
 
@@ -90,9 +90,11 @@ wrong answers    question_bank, course_overview
 
 前置きは書かれながら画面に出るため、やり直しは求めません。
 
+レポートの序論には資料を渡さないので、出典を書かせません。本文と結論には、渡した根拠にない教科書や文献を参考として書かないよう求めます。
+
 ## 影響
 
-- 取り決めのテスト：`tests/test_quiz_lookups.py`、`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`web/tests/failed-tool-row.spec.tsx`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
+- 取り決めのテスト：`tests/test_quiz_lookups.py`、`tests/test_quiz_research_replies.py`、`tests/test_evidence_guard.py`、`tests/test_evidence_wording.py`（見逃しと誤判定を集めた言い回しの一覧）、`tests/test_learner_record_tools.py`、`tests/test_harness_turn_journeys.py` の `EvidenceJourneys`、`tests/r11/test_agent_loop_finish_settlement.py` の `EvidenceLoopTests`、`tests/test_tool_dispatch_success.py`、`web/tests/failed-tool-row.spec.tsx`、`tests/test_classroom_evidence_portal.py`、`upstream/OpenMAIC/tests/deepsteam-evidence-note.test.ts`。
 - 不合格の場合だけ、モデルの呼び出しが一回分増えます。授業では増えません。
 - 対象は、チャット、読書、Partner、個別学習、問題作り、授業、授業の作業台です。
 
