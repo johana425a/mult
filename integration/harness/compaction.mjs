@@ -16,6 +16,8 @@
  *   before its last message, so they go first, the oldest ones first. A result
  *   that it has not read yet stays whole unless the request cannot fit without
  *   cutting it, and then it says what was not read;
+ * - how much of the earlier conversation a new session gets with its first
+ *   question (conversation_seed.mjs). The question itself stays whole;
  * - how large the window really is. The declared size may only be a default, so
  *   what a provider refused is remembered for the next requests to that model.
  *
@@ -29,7 +31,8 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { PRUNE_MARKER } from '@deepseek-ai/dsh-compaction-tool-result-pruner';
 import { CONTEXT_WINDOW_EXCEEDED_CODE, freezeMessage } from '@deepseek-ai/dsh-llm';
-import { shareSent, withoutSuperseded } from './superseded_context.mjs';
+import { SEED, shorterSeed } from './conversation_seed.mjs';
+import { BEFORE_QUESTION, shareSent, withoutSuperseded } from './superseded_context.mjs';
 
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
@@ -174,8 +177,9 @@ export function keepFinishedAnswer(chunk, delivered) {
  * @param routeFor - (agent, signal) => the configured route of the coming request, or null.
  * @param outputTokens - route => output tokens that a request on it reserves.
  * @param userText - (agent, event) => what the user wrote in one user message, or ''.
+ * @param seedShortened - agent => its session no longer holds the whole conversation that it started from.
  */
-export function sessionCompaction({ routeFor, outputTokens, userText }) {
+export function sessionCompaction({ routeFor, outputTokens, userText, seedShortened = () => {} }) {
   /** Agent -> why its last request failed. */
   const failures = new WeakMap();
   /** Model -> the smallest window that its provider showed by refusing a request. */
@@ -230,6 +234,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       this.shortenUsedResults(session, sizes, goal * RELIEF_RATIO);
       sizes = this.price(session);
       if (sizes.total < goal) return null;
+      // Nothing comes before the first question of a session, so there is nothing else to replace.
+      if (this.shortenSeed(session, sizes, goal * RELIEF_RATIO)) {
+        await seedShortened(agent);
+        sizes = this.price(session);
+        if (sizes.total < goal) return null;
+      }
       if (!urgent && sizes.total < (this.failedAt.get(agent) ?? 0) + budget.hard * 0.05) return null;
       const state = { route, budget, digest: false };
       this.work.set(agent, state);
@@ -246,12 +256,12 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       }
     }
 
-    /** Replace the text of one tool result in the session. */
-    replaceResult(session, node, content) {
-      const original = session.deriveEventMessage(node.event);
+    /** Replace the text of one tool result or question in the session. */
+    replaceMessage(session, node, content) {
+      const original = session.deriveEventMessage(node.event), message = freezeMessage({ ...original, content });
       session.append('compaction/prune', { shadowedRange: { start: node.seq, end: node.seq }, shadowedSeqs: [node.seq],
         shadowedTokenCount: this.ctx.tokenMeter.estimateMessage(original) });
-      session.append('tool/result', { ...node.event.data, message: freezeMessage({ ...original, content }) },
+      session.append(node.event.type, node.event.type === 'user/message' ? message : { ...node.event.data, message },
         { surfaceOp: { op: 'replace', startSeq: node.seq, endSeq: node.seq }, sourceEventSeqs: [node.seq] });
     }
 
@@ -267,9 +277,26 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
         const pruned = pruner.pruneContent(content);
         if (!pruned) continue;
         size -= node.tokens * scale * (1 - textOf(pruned).length / textOf(content).length);
-        this.replaceResult(session, node, pruned.map(block => block.type === 'text'
+        this.replaceMessage(session, node, pruned.map(block => block.type === 'text'
           ? { ...block, text: block.text.replace(PRUNE_MARKER, USED_RESULT_MARKER) } : block));
       }
+    }
+
+    /** Keep fewer messages of the earlier conversation in the question that is
+     * being answered, so that the request is expected to be smaller than `goal`. */
+    shortenSeed(session, { nodes, scale, total: size }, goal) {
+      const node = nodes.findLast(({ event }) => event.type === 'user/message' && event.data.source?.kind === 'user');
+      if (!node) return false;
+      const { content } = session.deriveEventMessage(node.event);
+      // Only the runtime data in front of the learner's words can hold it.
+      const text = content.length > 1 && content[0].type === 'text' && content[0].text.endsWith(BEFORE_QUESTION) ? content[0].text : '';
+      const seed = SEED.exec(text)?.[0];
+      if (!seed) return false;
+      const perChar = (1 / 4 + denseTokens(seed) / seed.length) * scale;
+      const shorter = shorterSeed(seed, Math.floor(seed.length - (size - goal) / perChar));
+      if (!shorter) return false;
+      this.replaceMessage(session, node, [{ ...content[0], text: text.replace(SEED, () => shorter) }, ...content.slice(1)]);
+      return true;
     }
 
     /** Cut results that the model has not read yet, only if a request larger than
@@ -286,7 +313,7 @@ export function sessionCompaction({ routeFor, outputTokens, userText }) {
       const most = Math.max(MIN_RESULT_CHARS, evenLimit(results.map(item => item.chars), chars - (size - goal) / perChar));
       for (const { node, content } of results) {
         const start = readableStart(content, most);
-        if (start) this.replaceResult(session, node, start);
+        if (start) this.replaceMessage(session, node, start);
       }
     }
 

@@ -126,10 +126,10 @@ function answeredSettlement(messages, session, start) {
     const closing = content[2].text.trim();
     let answered = false;
     for (let i=events.length-1; i>=0 && events[i].seq >= start; i--) {
-      const {type,data} = events[i];
+      const {type,data,surfaceOp} = events[i];
       if (type === 'tool/call' && (!answered || data.name === 'send_message')) return false;
       if (type === 'assistant/message' && textContent(data.message.content).trim()) answered = true;
-      if (type !== 'user/message') continue;
+      if (type !== 'user/message' || surfaceOp?.op === 'replace') continue;
       if (data.source?.kind === 'user') return false;
       if (data.source?.senderSessionId !== source.senderSessionId) continue;
       if (data.source.kind !== 'agent-message' || !answered) return false;
@@ -511,6 +511,12 @@ export async function createWorkspaceAdapter(ctx, options) {
     routeFor: (agent, signal) => runRoutes.has(agent.id) || modelStates[agent.id]?.execution_snapshot
       ? activeRoute(agent.id, signal) : null,
     outputTokens, userText: (agent, event) => userText(agent.id, event),
+    async seedShortened({ id }) {
+      if (!modelStates[id] || modelStates[id].seed_shortened) return;
+      modelStates[id].seed_shortened = true;
+      // Without this mark later summaries do not reach the session. That must not end the answer.
+      await saveModelState(id).catch(() => {});
+    },
   }), { headroomTokens: 1024, maxTokens: 4096, compactionRetries: 0, maxOverflowRetries: 2 });
   const registry = () => ctx.workspaceRegistry;
   const management = await createWorkspaceManagement(options.profile);
@@ -1335,6 +1341,8 @@ export async function createWorkspaceAdapter(ctx, options) {
     // DeepSteam 2026-10-16 transcript: internal context the harness adds as user
     // messages (runtime-context, working-directory, ...) is not something the user said.
     if (event.type === 'user/message' && data.source?.kind && data.source.kind !== 'user') return null;
+    // A question or result shortened for the model is not a new one: the first event has all of it.
+    if (['user/message', 'tool/result'].includes(event.type) && event.surfaceOp?.op === 'replace') return null;
     if (event.type === 'user/message') return { ...base, text: userText(sessionId, event),
       ...(data.source?.kind ? { source_kind: data.source.kind } : {}) };
     if (event.type === 'assistant/message') {
@@ -1350,8 +1358,6 @@ export async function createWorkspaceAdapter(ctx, options) {
     if (event.type === 'assistant/attempt') return { ...base, turn: data.turn, step: data.step,
       stream_id: liveResponses.get(sessionId)?.findLast(item => item.start_seq <= event.seq)?.id };
     if (event.type === 'tool/call') return { ...base, tool_name: data.name, call_id: data.callId, call_seq: event.seq, arguments: jsonArgs(data.arguments) };
-    // A result shortened for the model is not a new one: the first event has all of it.
-    if (event.type === 'tool/result' && event.surfaceOp?.op === 'replace') return null;
     if (event.type === 'tool/result') {
       const call = toolCallFor(session, data.message.toolCallId, event);
       // An abort reason may be a structured SDK object. Do not project its
@@ -1401,6 +1407,8 @@ export async function createWorkspaceAdapter(ctx, options) {
     async assertInteractive(sessionId) { await activeWorkspace(member(sessionId)); },
     documents: documentOperation,
     dependencies: signal => packagedDependencies(options.python, signal),
+    /** Whether this session lost a part of the conversation that it started from (compaction.mjs). */
+    seedShortened: sessionId => Boolean(modelStates[sessionId]?.seed_shortened),
     access() { return { default_access: accessSettings.default_access, levels: ACCESS_LEVELS,
       locked: false }; },
     async setAccess(input) {
