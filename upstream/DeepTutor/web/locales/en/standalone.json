@@ -876,6 +876,7 @@
   "The provider does not offer the selected model. Check its name and address in model settings.": "The provider does not offer the selected model. Check its name and address in model settings.",
   "The request exceeds the context window of the selected model.": "The request is too long for the selected model. Choose a smaller part of the material, or a model with a larger context.",
   "The model could not accept this request as sent. It was not retried unchanged.": "The model service did not accept this request. Choose another model, or check the model settings.",
+  "The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.": "The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.",
   "The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.": "The connection to the model service was interrupted. Check your network or proxy, then try again.",
   "The saved model selection changed or expired. Select the intended model again.": "The saved model selection changed or expired. Select the intended model again.",
   "The request exceeds the context window of the selected model. Its maximum context length is {{count}} tokens.": "The request is too long for the selected model, which reads at most {{count}} tokens at a time. Choose a smaller part of the material, or a model with a larger context.",

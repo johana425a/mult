@@ -26,6 +26,8 @@
 export type LearnerFailureKind =
   /** The socket dropped, the worker or its lease was lost, the server restarted. */
   | "connection"
+  /** The model service was never reached: no network, or a proxy that is not running. */
+  | "unreachable"
   /** The model provider was briefly unavailable. */
   | "busy"
   /** DeepSteam's own task service did not answer. The model is not at fault. */
@@ -192,6 +194,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   // Backend turn recovery (deeptutor/services/llm/turn_recovery.py)
   transport: "connection",
   model_connection_interrupted: "connection",
+  model_unreachable: "unreachable",
   execution_connection_interrupted: "connection",
   execution_interrupted: "connection",
   execution_turn_incomplete: "incomplete",
@@ -275,6 +278,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unreachable",
   "unverified",
   "limit_reached",
   "declined",
@@ -295,6 +299,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "model_needed",
   "too_long",
   "image_unsupported",
+  "unreachable",
   "unverified",
   "limit_reached",
   "declined",
@@ -350,6 +355,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("reports a usage limit for this account")) return ["quota", "usage_limit"];
   if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
+  if (lower.includes("model service could not be reached")) return ["model_unreachable", "unreachable"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
@@ -472,6 +478,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   connection: {
     zh: "网络刚才断开了一下，这次回复没完成。",
     en: "The connection dropped for a moment, so this reply didn't finish.",
+  },
+  unreachable: {
+    zh: "试了几次都连不上模型服务。请检查网络，再看看代理、VPN 或本机的模型程序有没有在运行；已经不用代理的话，在系统设置里关掉它。然后继续就好，你的问题已经保留。",
+    en: "The model service couldn't be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then continue; your question is kept.",
   },
   busy: {
     zh: "模型服务这会儿有点忙，这次回复没完成。",

@@ -123,11 +123,17 @@ function usedUp(words) {
 /** A key or a sign-in that has to be replaced, whatever the status says: GLM answers the key of another product with 429. */
 const WRONG_KEY = ['login expired', 'sign in', 'sign-in', 'authentication required', 'replace the api key', '更换对应产品类型'];
 
+/** A connection that never came about, in the words of Node, Python, Windows and undici. The same as in integration/model_failures.py. */
+const UNREACHED = new RegExp('connection refused|econnrefused|connection attempts failed|enotfound|eai_again|enetunreach|ehostunreach'
+  + '|getaddrinfo|name or service not known|no address associated|name resolution|connect timeout|connect_timeout|http tunneling|model service could not be reached');
+/** What the learner's agent gets; the name in front is how every later layer knows it. */
+export const UNREACHABLE = 'MODEL_UNREACHABLE: The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.';
+
 /** Whether the same request can succeed: at once, after a while, or not before something changes. */
-const AGAIN = { model_connection_interrupted: 'soon', model_overloaded: 'later' };
+const AGAIN = { model_connection_interrupted: 'soon', model_unreachable: 'soon', model_overloaded: 'later' };
 /** What the failure says about other work: nothing on this connection, on this model, or only this request. */
 const SCOPE = { model_authentication_required: 'connection', model_tls_failed: 'connection', model_rate_or_quota_limit: 'connection',
-  model_connection_interrupted: 'connection', model_not_found: 'model', model_overloaded: 'model' };
+  model_connection_interrupted: 'connection', model_unreachable: 'connection', model_not_found: 'model', model_overloaded: 'model' };
 
 export function failureDetails(error) {
   if (error instanceof ModelFailure) return { ...error.details };
@@ -167,6 +173,10 @@ export function failureDetails(error) {
       'The model could not accept this request as sent. It was not retried unchanged.');
   if ([500, 503, 529].includes(status) || status === null && any(words, ['overloaded', 'server is busy', 'server_error', 'api_error', 'internal server error', 'server error', 'temporarily unavailable', 'had an error']))
     return details('model_overloaded', 'provider', status || 503, 'The model service is overloaded right now. Wait a moment and try again.', true);
+  // Nothing was sent: no network, a name that does not exist, or a proxy that is set in the system while its program
+  // is closed. That lasts until the learner acts.
+  if (status === null && UNREACHED.test(words + ' ' + causes.map(item => item.code ?? '').join(' ').toLowerCase()))
+    return details('model_unreachable', 'connection', 502, UNREACHABLE, true);
   if ([408, 502, 504, 520, 522, 524].includes(status) || network || any(words, ['connection failed', 'connection error', 'connection reset',
     'connection refused', 'connection aborted', 'connection attempts failed',
     'peer closed connection', 'transport request failed', 'timed out', 'timeout', 'stream stalled']))
@@ -183,7 +193,7 @@ const LIBRARY = { AUTH: 401, INVALID_CREDENTIAL: 401, MISSING_CREDENTIAL: 401, A
 
 /** The same names for a failure `{ code, status, message }` of the Host's own library (DeepSeek). */
 export function libraryFailure(failure) {
-  const status = failure?.status ?? LIBRARY[failure?.code];
+  const status = failure?.status ?? (UNREACHED.test(failure?.message?.toLowerCase()) ? undefined : LIBRARY[failure?.code]);
   return failureDetails(new ProviderError(failure?.message ?? '', { ...(Number.isInteger(status) ? { status } : {}) }));
 }
 

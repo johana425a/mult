@@ -24,7 +24,7 @@ class ProviderAnswer(Exception):
 def learner_side(expected, *, code, text=''):
     cause = recovery.cause_of(code=code, text=text)
     assert cause == expected.get('cause', '')
-    if not cause:
+    if not cause or 'kind' in expected:
         assert recovery.classify_failure(code=code, text=text) == expected['kind']
 
 

@@ -31,6 +31,8 @@ function envelopeOf(req) {
 function unreachable(error) {
   const codes = []; for (let item = error; item && codes.length < 6; item = item.cause) if (item.code) codes.push(String(item.code));
   const code = codes.at(-1) ?? error?.name ?? 'unknown';
+  // The proxy is there, but does not reach the provider either.
+  if (/HTTP Tunneling/i.test(`${error?.message} ${error?.cause?.message}`)) return { code, kind: 'connect' };
   return { code, kind: codes.some(isCertificateCode) ? 'certificate' : /CONNECT_TIMEOUT|ETIMEDOUT/.test(codes.join(' ')) ? 'timeout'
     : /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/.test(codes.join(' ')) ? 'connect' : 'interrupted' };
 }

@@ -28,6 +28,13 @@ def is_declined(words):
     return any(item in words for item in _DECLINED_WORDS)
 
 
+#: A connection that never came about, in the words of Node, Python, Windows and undici. The same as in
+#: integration/harness/model_failures.mjs.
+UNREACHED=re.compile(r'connection refused|econnrefused|connection attempts failed|enotfound|eai_again|enetunreach|ehostunreach'
+    r'|getaddrinfo|name or service not known|no address associated|name resolution|connect timeout|connect_timeout|http tunneling'
+    r'|model service could not be reached')
+
+
 def failure_details(exc):
     from fastapi import HTTPException
     from deeptutor.services.llm.provider_core.base import LLMProvider
@@ -88,6 +95,11 @@ def failure_details(exc):
         # An error inside a stream that has begun carries no status, only these words.
         status=status or 503;code='model_overloaded';phase='provider';retryable=True
         message='The model service is overloaded right now. Wait a moment and try again.'
+    elif status is None and (UNREACHED.search(words) or any(x in names for x in ('connecterror','connecttimeout','clientconnector'))):
+        # Nothing was sent: no network, a name that does not exist, or a proxy that is
+        # set in the system while its program is closed. That lasts until the learner acts.
+        code='model_unreachable';phase='connection';retryable=True
+        message='MODEL_UNREACHABLE: The model service could not be reached. Check the network, and whether your proxy or VPN is running; the selected model has not been changed.'
     elif status in (408,502,504,520,522,524) or any(x in names+' '+words for x in ('connecterror','connectionerror','connection failed','connection error','connection reset','connection refused','connection aborted','connection attempts failed','peer closed connection','transport request failed','remoteprotocolerror','connecttimeout','readtimeout','timed out','timeout','stream stalled')):
         status=status or 502;code='model_connection_interrupted';phase='connection';retryable=True
         message='The model connection was interrupted. Check the network or proxy and retry; the selected model has not been changed.'
@@ -104,10 +116,10 @@ def failure_details(exc):
 
 
 #: The same tables as in integration/harness/model_failures.mjs.
-AGAIN={'model_connection_interrupted':'soon'}
+AGAIN={'model_connection_interrupted':'soon','model_unreachable':'soon'}
 SCOPE={'model_authentication_required':'connection','model_tls_failed':'connection','model_rate_or_quota_limit':'connection',
        'spending_limit_reached':'connection',
-       'model_connection_interrupted':'connection','model_not_found':'model','model_overloaded':'model'}
+       'model_connection_interrupted':'connection','model_unreachable':'connection','model_not_found':'model','model_overloaded':'model'}
 
 
 class ModelExecutionFailure(RuntimeError):

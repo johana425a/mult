@@ -284,7 +284,7 @@ def test_a_provider_that_cannot_be_reached(relay, tmp_path, monkeypatch):
             await client.post(url, json={'secret': 'question'}, headers={'Authorization': 'Bearer sk-secret'})
     with pytest.raises(httpx.ConnectError, match='ECONNREFUSED') as caught:
         run(ask('http://127.0.0.1:9/v1'))
-    assert failure_details(caught.value)['code'] == 'model_connection_interrupted'
+    assert failure_details(caught.value)['code'] == 'model_unreachable'
 
     # A certificate that nobody has signed.
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', tmp_path / 'key', '-out', tmp_path / 'cert', '-days', '2',

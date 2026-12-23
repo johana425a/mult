@@ -67,6 +67,7 @@ _TRANSIENT_CODES = frozenset(
         "provider_error",
         "transport",
         "model_connection_interrupted",
+        "model_unreachable",
         "execution_connection_interrupted",
         "execution_interrupted",
         "execution_turn_incomplete",
@@ -614,6 +615,7 @@ MODEL_REQUIRED = "model_selection_required"
 CERTIFICATE_REFUSED = "model_tls_failed"
 SPENDING_LIMIT = "spending_limit_reached"
 MODEL_DECLINED = "model_declined"
+MODEL_UNREACHABLE = "model_unreachable"
 
 CAUSE_RETRYABLE: dict[str, bool] = {
     # The material changed under the request: retrying the same request
@@ -637,6 +639,8 @@ CAUSE_RETRYABLE: dict[str, bool] = {
     SPENDING_LIMIT: True,
     # The learner chooses another model, then retries; the same model declines again.
     MODEL_DECLINED: True,
+    # The learner starts the proxy or finds a network, then retries.
+    MODEL_UNREACHABLE: True,
 }
 CAUSE_CODES = frozenset(CAUSE_RETRYABLE)
 
@@ -667,6 +671,7 @@ _CAUSE_ALIASES: dict[str, str] = {
     CERTIFICATE_REFUSED: CERTIFICATE_REFUSED,
     SPENDING_LIMIT: SPENDING_LIMIT,
     MODEL_DECLINED: MODEL_DECLINED,
+    MODEL_UNREACHABLE: MODEL_UNREACHABLE,
 }
 #: Codes whose cause may still be retried inside the turn (a Host that is
 #: briefly restarting). Every other named cause ends the attempt at once:
@@ -736,6 +741,11 @@ _CAUSE_MESSAGES: dict[str, dict[str, str]] = {
         "en": "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or choose another model and press Retry; your question is saved.",
         "zh": "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后点「重试」；你的问题已经保存。",
         "ja": "モデルの安全確認が、この回答を止めました。同じ言い方では、また止められる可能性が高いです。言い方を変えて質問するか、別のモデルを選んでから「再試行」を押してください。質問は保存されています。",
+    },
+    MODEL_UNREACHABLE: {
+        "en": "The model service could not be reached, also after several attempts. Check the network, and that your proxy or VPN, or a model on your own computer, is running. If you no longer use a proxy, switch it off in the system settings. Then press Retry; your question is saved.",
+        "zh": "试了几次都连不上模型服务。请检查网络，再看看代理、VPN 或本机的模型程序有没有在运行；已经不用代理的话，在系统设置里关掉它。然后点「重试」；你的问题已经保存。",
+        "ja": "何度か試しましたが、モデルのサービスに接続できませんでした。ネットワークと、プロキシ、VPN、またはこのパソコンで動かすモデルが起動しているかを確認してください。プロキシをもう使っていない場合は、システム設定で切ってください。その後「再試行」を押してください。質問は保存されています。",
     },
 }
 _CAUSE_SAFE = frozenset(text for group in _CAUSE_MESSAGES.values() for text in group.values())
@@ -850,6 +860,8 @@ def cause_blocks_retry(cause: str, code: Any = "") -> bool:
     """Whether a named cause ends the attempt without an in-turn retry."""
     if not cause:
         return False
+    if cause == MODEL_UNREACHABLE:
+        return False  # A network comes back by itself after sleep.
     if cause == HARNESS_UNAVAILABLE:
         return str(code or "").strip().lower() not in _IN_TURN_RETRY_CODES
     return True

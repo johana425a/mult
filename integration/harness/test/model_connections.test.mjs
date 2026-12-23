@@ -137,7 +137,7 @@ test('each connection takes its own proxy, and a dead one is named as a connecti
   await connections.ask(plan(provider.url, { proxy: proxy.url, verify: true, ca_file: null }), QUESTION);
   assert.equal(proxied.length, 1);
   await assert.rejects(connections.ask(plan(provider.url, { proxy: 'http://127.0.0.1:9', verify: true, ca_file: null }), QUESTION),
-    { code: 'model_connection_interrupted' });
+    { code: 'model_unreachable' });
   await assert.rejects(postJson('http://127.0.0.1:9/v1', { body: {} }), { name: 'ProviderError', network: true });
 });
 
