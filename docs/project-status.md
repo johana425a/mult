@@ -6,7 +6,7 @@
 | --- | --- |
 | r11.7 | [プレリリース](https://github.com/johana425a/mult/releases/tag/r11.7)として公開中。リポジトリのソースだけからビルドし、新しい Windows 環境でインストール、起動、応答、停止、アンインストールを自動で確認済み |
 | r11.6.8 | 安定版として公開中 |
-| `main` | r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35～40、PR 43、PR 45、PR 47、PR 48、PR 51、PR 56、PR 72、PR 74、PR 75、PR 84、PR 85、PR 89 を統合済み。版番号は `2026.12.23-r11.9super`（r11.9 Super）ですが、まだ公開していません。PR 24、27～29、31、33、34 の変更は PR 32、PR 36、PR 39 に、PR 41、42、44、45、46 の変更は PR 47 に、PR 49、50、53、54、55 の変更は PR 48 に、PR 66、73、76 の変更は PR 75 に、PR 87 の変更は PR 85 に、PR 86 と 88 の変更は PR 89 に入っています。PR 89 までを含む `main` と同じ内容のソースからビルドしたインストーラーは、[Windows での自動確認](https://github.com/johana425a/mult/actions/runs/51350542702)に合格しました |
+| `main` | r11.7 の公開後に PR 10～23、PR 25、PR 26、PR 30、PR 32、PR 35～40、PR 43、PR 45、PR 47、PR 48、PR 51、PR 56、PR 72、PR 74、PR 75、PR 84、PR 85、PR 89、PR 92 を統合済み。版番号は `2026.12.23-r11.9super`（r11.9 Super）ですが、まだ公開していません。PR 24、27～29、31、33、34 の変更は PR 32、PR 36、PR 39 に、PR 41、42、44、45、46 の変更は PR 47 に、PR 49、50、53、54、55 の変更は PR 48 に、PR 66、73、76 の変更は PR 75 に、PR 87 の変更は PR 85 に、PR 86 と 88 の変更は PR 89 に、PR 90 と 91 の変更は PR 92 に入っています。PR 89 までを含む `main` と同じ内容のソースからビルドしたインストーラーは、[Windows での自動確認](https://github.com/johana425a/mult/actions/runs/51350542702)に合格しました |
 | r11.8、r11.8.1 | 公開していません。下書きも使わないでください。旧版から引き継ぐと、どの質問にも答えられなくなります（[issue 67](https://github.com/johana425a/mult/issues/67)）。r11.9 Super で修正 |
 
 変更の内容は[更新内容](../RELEASE.md)、確認した範囲は[検証記録](validation.md)をご覧ください。
@@ -21,7 +21,7 @@
 - **計画済みの本**　前の版で計画した章は、「强制重新生成」を選んでも前の計画のまま書き直します。新しい長さや書き方で書くには、本を新しく作ってください（[ADR 0109](adr-0109-a-book-in-the-words-of-whoever-asked.md)）。
 - **提供元の回数制限**　モデルの提供元が回数を制限したとき、いつ解除されるかを会話に表示しません（[ADR 0104](adr-0104-one-scheduler-for-background-work.md)）。
 - **強制終了と料金**　モデルの回答を待っている間にアプリが強制終了すると、同じ依頼をもう一度送るため、その一回分の料金が重なることがあります（[ADR 0104](adr-0104-one-scheduler-for-background-work.md)）。
-- **知識ベースの処理の記録**　ほとんどが英語のままです。LightRAG の索引作りは、アプリを閉じた後に自動では続きません（[ADR 0104](adr-0104-one-scheduler-for-background-work.md)）。
+- **LightRAG の索引作り**　アプリを閉じた後に、自動では続きません（[ADR 0104](adr-0104-one-scheduler-for-background-work.md)）。
 - **授業のコード練習のページ**　実行に必要な部品を外のサイトから読むため、ネットワークが必要です。
 - **キーの保護**　MCP サーバーの設定に書いたトークンと、コマンドラインからだけ使う GitHub Copilot とスキルハブのサインインは、平文のままです（[ADR 0091](adr-0091-keys-sealed-for-the-windows-account.md)）。
 - **Host を通るモデルの接続**　言語モデルへの要求は、すべて Host から出ます。実際の OpenAI で確認しました。DeepSeek は保存してある回答の再生で、Claude、Gemini、Azure OpenAI、ChatGPT アカウントでの接続は模擬の提供元だけで確認しています。画面の費用は公式の標準価格による計算で、請求額とは比べていません（[ADR 0100](adr-0100-the-host-calls-the-model.md)、[ADR 0101](adr-0101-one-name-for-a-failure-and-one-record-of-use.md)）。
