@@ -178,17 +178,21 @@ test('an unfinished move is tried once more, and noted before the services start
   assert.match(JSON.stringify(copies.at(-1)), /still complete in the earlier version/);
 });
 
-test('a postponed move does not start the services', async () => {
-  const notes = [];
-  const fixture = await desktopFixture({ files: { 'journal.json': JSON.stringify({ state: 'copying' }) },
-    writeMarker: file => notes.push(path.basename(String(file))) });
-  const helper = fixture.children[0];
-  helper.stdout.emit('data', '{"event":"result","state":"copying","reason":"previous_running"}\n');
-  helper.emit('exit', 0);
-  await flush();
-  assert.equal(fixture.children.length, 1);
-  assert.ok(!notes.includes('services-started'));
-  assert.equal(stages(fixture).at(-1), 'error-services');
+test('a postponed move does not start the services, and says what to do', async () => {
+  for (const [reason, advice] of [['previous_running', /Exit the earlier DeepSteam|earlier DeepSteam/i], ['file_in_use', /security software/i]]) {
+    const notes = [];
+    const fixture = await desktopFixture({ files: { 'journal.json': JSON.stringify({ state: 'copying' }) },
+      writeMarker: file => notes.push(path.basename(String(file))) });
+    const helper = fixture.children[0];
+    helper.stdout.emit('data', `{"event":"result","state":"copying","reason":"${reason}"}\n`);
+    helper.emit('exit', 0);
+    await flush();
+    assert.equal(fixture.children.length, 1);
+    assert.ok(!notes.includes('services-started'));
+    assert.equal(stages(fixture).at(-1), 'error-services');
+    const failure = fixture.window.sent.filter(([channel]) => channel === 'deepsteam:startup-failure').at(-1);
+    assert.match(JSON.stringify(failure), advice);
+  }
 });
 
 test('same URL with changed static bytes refreshes only HTTP cache, and unchanged bytes reuse it', async () => {
