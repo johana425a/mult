@@ -499,20 +499,9 @@ def _topic_material_manifest(path_id: str, wait: float) -> tuple[str, dict[str, 
     — losing the materials degrades the lesson, losing the turn ends it.
     """
     try:
-        from deeptutor.learning.storage import LearningStore
-        from deeptutor.learning.topic_materials import (
-            build_topic_materials,
-            render_topic_manifest,
-        )
+        from deeptutor.learning.topic_materials import materials_of, render_topic_manifest
 
-        store = LearningStore()
-        progress = store.load(path_id)
-        if progress is None:
-            return "", {}
-        topic = store.get_topic(path_id, progress=progress)
-        if topic is None or not topic.sources:
-            return "", {}
-        materials = build_topic_materials(topic.sources, wait=wait)
+        materials = materials_of(path_id, wait=wait)
         if materials.warnings:
             logger.warning(
                 "Mastery topic %s: %d material(s) could not be loaded: %s",

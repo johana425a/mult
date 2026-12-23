@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from deeptutor.learning import material_notes
-from deeptutor.learning.material_notes import Reply, find_pages, letter_of, read_materials
+from deeptutor.learning.material_notes import PageIndex, Reply, letter_of, read_materials
 
 
 def pdf(pages: int, *, name: str = 'book.pdf', chars: int = 900, script: str = '糖') -> str:
@@ -249,11 +249,12 @@ class WhatAPlanGets(NotesCase):
         self.assertGreater(sum('别的内容' not in line for line in lines), 100)
 
     def test_a_plan_names_pages_the_way_the_notes_do(self):
-        texts = {'b': pdf(60), 'gone': '', 'n': '# 错题\n\n竞争性抑制剂使 Km 变大。\n\n# 笔记\n\n别构酶。'}
+        index = PageIndex({
+            'b': pdf(60), 'gone': '', 'n': '# 错题\n\n竞争性抑制剂使 Km 变大。\n\n# 笔记\n\n别构酶。'})
 
         def named(*said):
             return [(run.material, run.stretches[0].number, run.stretches[-1].number, run.label(chinese=True))
-                    for run in find_pages(said, texts)]
+                    for run in index.find(said)]
 
         for said in ('A12-14', 'a12-14', '[A12-14]', 'A12–A14', 'A 12 至 14', 'A14-12', '《生化》A12-14 页'):
             self.assertEqual(named(said), [('b', 12, 14, '第 12–14 页')], said)
@@ -270,14 +271,14 @@ class WhatAPlanGets(NotesCase):
         lines = self.notes({'b': text})
         self.assertEqual(pages_of(lines), [page for page in range(1, 61) if page != 13])
         self.assertTrue(any(line.startswith('[A10-12] ') for line in lines.lines()['b']))
-        (run,) = find_pages(['A12-14'], {'b': text})
+        (run,) = PageIndex({'b': text}).find(['A12-14'])
         self.assertEqual([stretch.number for stretch in run.stretches], [12, 14])
         self.assertEqual(run.label(chinese=False), 'pages 12–14')
 
     def test_the_letters_go_on_after_z(self):
         self.assertEqual([letter_of(at) for at in (0, 25, 26, 27, 52)], ['A', 'Z', 'AA', 'AB', 'BA'])
         texts = {f'f{at}': pdf(9, name=f'{at}.pdf') for at in range(30)}
-        (run,) = find_pages(['AB3'], texts)
+        (run,) = PageIndex(texts).find(['AB3'])
         self.assertEqual((run.material, run.stretches[0].number), ('f27', 3))
 
     def test_lines_as_models_write_them(self):

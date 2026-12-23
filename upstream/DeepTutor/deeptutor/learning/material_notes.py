@@ -493,28 +493,33 @@ def letter_of(at: int) -> str:
     return (chr(ord("A") + first - 1) if first else "") + chr(ord("A") + last)
 
 
-def find_pages(said: Iterable[str], texts: Mapping[str, str]) -> list[Pages]:
-    """The pages that a plan has named, such as ``A12-14``. Runs that touch become one.
+class PageIndex:
+    """Finds the pages that a plan names the way its notes did, such as ``A12-14``.
 
-    A plan names them the way its notes did, which no model gets wrong the way it
-    does the title of a book. *texts* are the materials in the order that the
-    notes had them in.
+    No model gets that wrong the way it does the title of a book. *texts* are the
+    materials in the order that the notes had them in.
     """
-    letters = {letter_of(at): material for at, material in enumerate(texts)}
-    named: dict[str, list[tuple[int, int]]] = {}
-    for letter, first, last in _NAMED.findall(" ".join(map(str, said))):
-        ends = sorted((int(first), int(last or first))) if first else (0, sys.maxsize)
-        named.setdefault(letters.get(letter.upper(), ""), []).append((ends[0], ends[1]))
-    return [
-        Pages(run)
-        for group in _by_material(_stretches(texts, {}))
-        for run in _runs(
-            group,
-            lambda stretch: any(
-                first <= stretch.number <= last for first, last in named.get(stretch.material, ())
-            ),
-        )
-    ]
+
+    def __init__(self, texts: Mapping[str, str]) -> None:
+        self._letters = {letter_of(at): material for at, material in enumerate(texts)}
+        self._materials = _by_material(_stretches(texts, {}))
+
+    def find(self, said: Iterable[str]) -> list[Pages]:
+        """What is named in *said*. Pages that touch come as one run."""
+        named: dict[str, list[tuple[int, int]]] = {}
+        for letter, first, last in _NAMED.findall(" ".join(map(str, said))):
+            ends = sorted((int(first), int(last or first))) if first else (0, sys.maxsize)
+            named.setdefault(self._letters.get(letter.upper(), ""), []).append((ends[0], ends[1]))
+        return [
+            Pages(run)
+            for group in self._materials
+            if group[0].material in named
+            for run in _runs(group, partial(_within, named[group[0].material]))
+        ]
+
+
+def _within(ends: Sequence[tuple[int, int]], stretch: Stretch) -> bool:
+    return any(first <= stretch.number <= last for first, last in ends)
 
 
 def _runs(
@@ -877,11 +882,11 @@ __all__ = [
     "Ask",
     "Note",
     "Notes",
+    "PageIndex",
     "Pages",
     "Reading",
     "Reply",
     "Tell",
-    "find_pages",
     "letter_of",
     "read_materials",
 ]

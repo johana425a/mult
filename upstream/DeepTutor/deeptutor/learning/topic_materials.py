@@ -30,7 +30,7 @@ tell what it has from what it merely knows the name of.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 import re
 from typing import Any, Iterable
@@ -81,10 +81,18 @@ class TopicMaterial:
     full_text: str = ""
     available: bool = True
     note: str = ""
+    #: The source of the goal that it belongs to.
+    source: str = ""
+    #: Of a file with pages or slides: how many have been read, and how many it has.
+    pages: tuple[int, int] = (0, 0)
 
     @property
     def readable(self) -> bool:
         return bool(self.sid and self.full_text.strip())
+
+    @property
+    def growing(self) -> bool:
+        return self.note.startswith(STILL_BEING_READ)
 
 
 @dataclass
@@ -465,6 +473,13 @@ def file_note(metadata: dict[str, Any]) -> str:
     return ""
 
 
+def _pages_read(metadata: dict[str, Any]) -> tuple[int, int]:
+    if metadata.get("format") not in {"pdf", "pptx"}:
+        return 0, 0
+    count = int((metadata.get("document") or {}).get("unit_count") or 0)
+    return int(metadata.get("units_read", count)), count
+
+
 def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS) -> TopicMaterials:
     """Resolve a topic's persisted sources into readable / searchable rows.
 
@@ -482,6 +497,10 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
     # cross-source origin switch below can change that context.
     files = [source for source in sources if _kind_of(source) == "workspace_file"]
     texts = dict(zip(map(id, files), _read_files(files, wait), strict=True))
+
+    def add(material: TopicMaterial) -> None:
+        result.materials.append(replace(material, source=str(getattr(source, "id", "") or "")))
+
     for source in sources:
         kind = _kind_of(source)
         label = _clean_name(str(getattr(source, "label", "") or "")) or "Untitled"
@@ -501,7 +520,7 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
             metadata = grounded.metadata if grounded is not None else {}
             text = grounded.excerpt if grounded is not None and grounded.available else ""
             note = file_note(metadata)
-            result.materials.append(
+            add(
                 TopicMaterial(
                     sid=readable_id(metadata) if text else "",
                     kind=kind,
@@ -511,6 +530,7 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
                     note=note
                     if text or note.startswith(STILL_BEING_READ)
                     else metadata.get("read_error", "document could not be read"),
+                    pages=_pages_read(metadata),
                 )
             )
             budget -= min(len(text), MAX_BOOK_CHARS)
@@ -519,7 +539,7 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
                 result.warnings.append(f"{kind}:{source_id}")
             continue
         if not available or not source_id:
-            result.materials.append(
+            add(
                 TopicMaterial(
                     sid="",
                     kind=kind or "unknown",
@@ -530,7 +550,7 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
             )
             continue
         if kind == "knowledge_base":
-            result.materials.append(
+            add(
                 TopicMaterial(
                     sid="", kind=kind, name=label, note=f"search with rag: kb_name={source_id!r}"
                 )
@@ -545,7 +565,7 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
             # material the tutor was told it could never read.
             kb_name = str((getattr(source, "metadata", None) or {}).get("kb_name") or "").strip()
             where = f"kb_name={kb_name!r}" if kb_name else "the attached knowledge base"
-            result.materials.append(
+            add(
                 TopicMaterial(
                     sid="",
                     kind=kind,
@@ -590,8 +610,6 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
                 import hashlib
 
                 prefix = hashlib.sha256(str(origin).encode()).hexdigest()[:12]
-                from dataclasses import replace
-
                 loaded = [
                     replace(material, sid=f"ws-{prefix}-{material.sid}")
                     if material.sid
@@ -612,8 +630,20 @@ def build_topic_materials(sources: Iterable[Any], *, wait: float = TURN_SECONDS)
             ]
         for material in loaded:
             budget -= len(material.full_text)
-            result.materials.append(material)
+            add(material)
     return result
+
+
+def materials_of(path_id: str, *, wait: float = TURN_SECONDS) -> TopicMaterials:
+    """The materials of a goal; none when there is no such goal."""
+    from deeptutor.learning.storage import LearningStore
+
+    store = LearningStore()
+    progress = store.load(path_id)
+    topic = store.get_topic(path_id, progress=progress) if progress is not None else None
+    if topic is None or not topic.sources:
+        return TopicMaterials()
+    return build_topic_materials(topic.sources, wait=wait)
 
 
 def render_topic_manifest(materials: TopicMaterials) -> tuple[str, dict[str, str]]:
@@ -687,5 +717,6 @@ __all__ = [
     "build_topic_materials",
     "file_note",
     "material_names",
+    "materials_of",
     "render_topic_manifest",
 ]

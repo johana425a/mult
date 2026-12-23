@@ -90,12 +90,19 @@ def text_pieces(text: str, *, size: int = PIECE_CHARS) -> list[dict[str, Any]]:
     return [piece for piece in pieces if piece["text"].strip()]
 
 
+def _lines(text: str) -> list[str]:
+    lines = (" ".join(line.split()) for line in text.splitlines())
+    return [line for line in lines if len(line) > 1 and not line.isdigit()]
+
+
+def headings_in(text: str) -> list[str]:
+    return [line for line in _lines(text) if _is_heading(line)]
+
+
 def headline(text: str, limit: int = 120, *, only_headings: bool = False) -> str:
     """What a piece is about: its headings, or else its first real line."""
-    lines = [" ".join(line.split()) for line in text.splitlines()]
-    lines = [line for line in lines if len(line) > 1 and not line.isdigit()]
-    headings = [line for line in lines if _is_heading(line)]
-    return " / ".join(headings or ([] if only_headings else lines[:1]))[:limit]
+    said = headings_in(text) or ([] if only_headings else _lines(text)[:1])
+    return " / ".join(said)[:limit]
 
 
 def overview(
@@ -146,4 +153,4 @@ def overview(
     return chosen
 
 
-__all__ = ["PIECE_CHARS", "headline", "overview", "pieces_of", "text_pieces"]
+__all__ = ["PIECE_CHARS", "headings_in", "headline", "overview", "pieces_of", "text_pieces"]
