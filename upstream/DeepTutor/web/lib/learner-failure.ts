@@ -30,6 +30,10 @@ export type LearnerFailureKind =
   | "unreachable"
   /** The disk of this computer has no room for anything new. */
   | "disk_full"
+  /** The folder of the workspace is gone: an unplugged drive, a renamed or moved folder. */
+  | "folder_missing"
+  /** Nothing can be saved in the folder of the workspace. */
+  | "folder_read_only"
   /** The model went in circles, and the Host ended the answer. */
   | "repeating"
   /** The model provider was briefly unavailable. */
@@ -251,6 +255,8 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   turn_in_progress: "in_progress",
   updating: "busy",
   conversation_unavailable: "setup_changed",
+  workspace_folder_missing: "folder_missing",
+  workspace_folder_read_only: "folder_read_only",
   not_sent: "unsent",
   not_regenerated: "incomplete",
   connection_interrupted: "connection",
@@ -285,6 +291,8 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "too_long",
   "image_unsupported",
   "disk_full",
+  "folder_missing",
+  "folder_read_only",
   "repeating",
   "unreachable",
   "unverified",
@@ -308,6 +316,8 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "too_long",
   "image_unsupported",
   "disk_full",
+  "folder_missing",
+  "folder_read_only",
   "unreachable",
   "unverified",
   "limit_reached",
@@ -575,6 +585,14 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   declined: {
     zh: "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后重试就好，你的问题已经保留。",
     en: "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or pick another model and try again; your question is kept.",
+  },
+  folder_missing: {
+    zh: "找不到这个工作区的文件夹，消息还没发出去，内容已经保留。接上它所在的磁盘，或把文件夹放回原处，再点重试。如果文件夹改了名或换了位置，用“添加工作区”打开它，里面的对话会一起回来。",
+    en: "The folder of this workspace was not found. Your message hasn't been sent; its text is kept. Connect its drive or put the folder back, then try again. If the folder has a new place, choose “Add workspace” and open it there; its conversations come along.",
+  },
+  folder_read_only: {
+    zh: "这个工作区的文件夹里无法保存内容，消息还没发出去，内容已经保留。看看磁盘是不是写保护了，安全软件有没有拦住 DeepSteam，然后再点重试。",
+    en: "Nothing can be saved in the folder of this workspace. Your message hasn't been sent; its text is kept. Check that the drive is not write-protected and that no security software blocks DeepSteam, then try again.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",
