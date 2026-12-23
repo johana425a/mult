@@ -112,3 +112,32 @@ def test_a_book_is_written_on_after_the_app_was_closed(tmp_path, provider):  # n
     assert told == {'titles': ['Enzymes'], 'states': ['ready'] * 3, 'book': 'ready'}
     # A block that was finished is not written, and paid for, again. The one that was cut off is.
     assert set(before) & set(after) <= {before[-1]} and len(after) == len(set(after))
+
+
+def test_files_are_added_to_a_knowledge_base_after_the_app_was_closed(tmp_path, provider):  # noqa: F811
+    embedded, reached, closed = [], threading.Event(), threading.Event()
+
+    def reply(request):
+        texts = json.loads(request.body)['input']
+        texts = [texts] if isinstance(texts, str) else texts
+        embedded.extend(marks := re.findall(r'mark-(\w+)', ' '.join(texts)))
+        if 'b9' in marks and not closed.is_set():
+            reached.set()
+            closed.wait(60)  # Being embedded when the app is closed.
+            return
+        data = [{'index': at, 'object': 'embedding', 'embedding': [1.0, at + 1.0, 0.5, 0.25]} for at in range(len(texts))]
+        request.answer(200, json.dumps({'object': 'list', 'model': 'fixture-embedding', 'data': data, 'usage': {'prompt_tokens': 1, 'total_tokens': 1}}).encode())
+    provider.reply = reply
+
+    one = app(tmp_path, provider.url, 'first', 'library')
+    assert reached.wait(90), one[0].poll()
+    before = list(embedded)
+    close(*one)
+    closed.set()
+    told = what_came_of_it(tmp_path, provider.url, 'library')
+    assert told == {'titles': ['生化'] * 2, 'files': sorted(['a0.md', 'a1.md', *(f'b{number}.md' for number in range(16))]), 'progress': 'completed', 'found': True}
+    # What was answered is not paid for again. The part that was cut off is, once.
+    after = embedded[len(before):]
+    assert not {'a0', 'b10', 'b14'} & set(after) and {'a0', 'b10', 'b14'} < set(before) and after.count('b9') == 1, (before, after)
+    kept = [path.read_text('utf8') for path in tmp_path.rglob('background-work/**/*.json')]
+    assert kept and not any('sk-' in text or str(tmp_path) in text for text in kept)

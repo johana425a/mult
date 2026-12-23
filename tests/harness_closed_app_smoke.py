@@ -143,6 +143,42 @@ def book(folder, _workspace):
     return ask, told
 
 
+def library(_folder, _workspace):
+    """A knowledge base is made, and files are added while that is still going on. Closed while the second lot is embedded."""
+    import io
+
+    from fastapi import BackgroundTasks, UploadFile
+
+    from deeptutor.api.routers import knowledge as routes
+    from deeptutor.multi_user.knowledge_access import current_kb_base_dir
+    from deeptutor.services.config import get_model_catalog_service
+    from deeptutor.services.rag.service import RAGService
+
+    def prepare(catalog):
+        catalog['services']['embedding'].update(active_profile_id='fixture', active_model_id='fixture', profiles=[{
+            'id': 'fixture', 'binding': 'custom', 'name': 'Fixture', 'api_key': 'sk-embedding', 'base_url': sys.argv[2] + '/v1/embeddings',
+            'models': [{'id': 'fixture', 'model': 'fixture-embedding', 'name': 'Fixture', 'dimension': '4'}]}])
+
+    def files(letter, count):
+        texts = {f'{letter}{number}.md': f'mark-{letter}{number} explains an enzyme.' for number in range(count)}
+        return [UploadFile(io.BytesIO(text.encode()), filename=name, size=len(text)) for name, text in texts.items()]
+
+    async def ask():
+        get_model_catalog_service().update(prepare)
+        later = BackgroundTasks()
+        await routes.create_knowledge_base(later, name='生化', files=files('a', 2), rag_provider='llamaindex', pageindex_mode='', search_mode='',
+                                           rel_paths=None, indexing_llm='', embedding_model='', storage_workspace_id=None)
+        await routes.upload_files('生化', later, files('b', 16), None, None, None, None)
+        assert not later.tasks
+
+    async def told():
+        base = current_kb_base_dir()
+        found = await RAGService(kb_base_dir=str(base)).search('mark-b15', '生化')
+        return {'files': sorted(json.loads((base / '生化/metadata.json').read_text('utf-8'))['file_hashes']),
+                'progress': routes.ProgressTracker('生化', base).get_progress()['stage'], 'found': 'mark-b15' in str(found)}
+    return ask, told
+
+
 if __name__ == '__main__':
     place, url, is_first = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] == 'first'
     _, home = settle(place)
@@ -150,4 +186,4 @@ if __name__ == '__main__':
         choose_model(url + '/v1')
     process = begin_host(place, port(), 'http://127.0.0.1:9')
     print('host', process.pid, flush=True)
-    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book}[sys.argv[4]](place, home)))
+    asyncio.run(run(process, is_first, *{'notes': notes, 'document': document, 'book': book, 'library': library}[sys.argv[4]](place, home)))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
 from typing import Any
 import uuid
@@ -121,12 +122,40 @@ def lives_here() -> None:
 async def on_the_apps_loop(function: Callable[..., Awaitable[Any]], *arguments: Any) -> Any:
     """Await *function* there: for steps that share locks and streams with the screens.
 
-    It gets the account, the workspace and the place in the queue of this step.
+    It gets the account, the workspace and the place in the queue of this step. A
+    step that is stopped has ended only when *function* has ended over there.
     """
     assert _app_loop is not None, "the app says where it lives when it starts"
-    return await asyncio.wrap_future(
-        asyncio.run_coroutine_threadsafe(function(*arguments), _app_loop)
-    )
+    there, ended = _app_loop, Future()
+    begun: list[asyncio.Task[Any]] = []
+
+    def begin() -> None:
+        task = there.create_task(function(*arguments))
+        begun.append(task)
+        task.add_done_callback(_tell)
+
+    def _tell(task: asyncio.Task[Any]) -> None:
+        if task.cancelled():
+            ended.set_exception(asyncio.CancelledError())
+        elif error := task.exception():
+            ended.set_exception(error)
+        else:
+            ended.set_result(task.result())
+
+    try:
+        there.call_soon_threadsafe(begin)
+    except RuntimeError as error:
+        # The app is closing. The next start does the step; it has not failed.
+        raise ledger.HostAway("the app is closing") from error
+    waiting = asyncio.wrap_future(ended)
+    try:
+        return await asyncio.shield(waiting)
+    except asyncio.CancelledError:
+        if not waiting.done():
+            # In the order of these calls, so it has begun by then.
+            there.call_soon_threadsafe(lambda: begun[0].cancel())
+            await asyncio.wait({waiting})
+        raise
 
 
 def go_on() -> None:
@@ -134,6 +163,7 @@ def go_on() -> None:
     lives_here()
     # Each of them says how its work is done.
     import deeptutor.book.book_work  # noqa: F401
+    import deeptutor.knowledge.library_work  # noqa: F401
     import deeptutor.learning.document_work  # noqa: F401
     import deeptutor.learning.material_notes  # noqa: F401
     from integration.model_connection import host_models_enabled

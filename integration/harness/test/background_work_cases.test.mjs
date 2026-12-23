@@ -254,6 +254,21 @@ test('case 13: closing the app in the middle of a scan loses the page under way 
   await second.ledger.close();
 });
 
+test('case 11: what was broken off goes before the work that waited for it', async () => {
+  const directory = await folder(), run = { runner: 'tutor', kinds: ['read'], wait_ms: 5000 };
+  let h = await host({ directory });
+  const claim = h.ledger.claim({ ...run, boot: '1' });
+  const making = await h.ledger.request(reading('new', 2, { targets: ['library:one'] }));
+  await claim; await delay(5);
+  await h.ledger.request(reading('added', 2, { targets: ['library:one'] }));
+  // Only the backend is gone, and then the whole app, with and without a farewell.
+  for (const [boot, close] of [['2', () => {}], ['3', async () => { await h.ledger.close(); h = await host({ directory }); }], ['4', async () => { h = await host({ directory }); }]]) {
+    await close();
+    assert.equal((await h.ledger.claim({ ...run, boot })).id, making.id, boot);
+  }
+  await h.ledger.close();
+});
+
 test('case 14: a sleep of hours takes nobody\'s right away, silence while awake does', async () => {
   const clock = movableClock(), h = await host({ clock, leaseMs: 1000 });
   const claim = h.ledger.claim({ runner: 'tutor', boot: '1', kinds: ['read'], wait_ms: 5000 });

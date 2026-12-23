@@ -169,21 +169,48 @@ class CustomEmbedding(BaseEmbedding):
                 sink(offset + batch_num, progress.total_batches)
 
             callback = report
-        embeddings = await client.embed(
-            texts,
-            progress_callback=callback,
-            input_type="search_document",
-        )
+        kept, there = self._kept_vectors(texts)
+        missing = [text for text, vector in zip(texts, there, strict=True) if vector is None]
+        if missing:
+            embeddings = validate_embedding_batch(
+                await client.embed(
+                    missing, progress_callback=callback, input_type="search_document"
+                ),
+                expected_count=len(missing),
+                binding=self._binding,
+                model=self._model,
+            )
+            if kept:
+                try:
+                    kept.keep(missing, embeddings)
+                except OSError as exc:
+                    self._logger.warning("Vectors could not be kept for a retry: %s", exc)
+            fresh = iter(embeddings)
+            there = [next(fresh) if vector is None else vector for vector in there]
+        elif callback is not None:
+            callback(1, 1)  # Nothing had to be asked, and the work goes on.
         if progress is not None:
             progress.completed_batches += (
                 len(texts) + progress.provider_batch_size - 1
             ) // progress.provider_batch_size
-        return validate_embedding_batch(
-            embeddings,
-            expected_count=len(texts),
-            binding=self._binding,
-            model=self._model,
-        )
+        return there
+
+    def _kept_vectors(self, texts: List[str]) -> tuple[Any, list]:
+        """What was already answered, only while an index is built. A question is not kept."""
+        from deeptutor.knowledge.indexing_run import IndexingCancelled, current_run
+
+        run = current_run()
+        if run is not None and not run.active:
+            # The thread of an index goes on when its task was stopped. It must
+            # not ask, and pay, for a result that nobody takes any more.
+            raise IndexingCancelled("The indexing run has ended.")
+        if run is not None and self._fingerprint:
+            try:
+                kept = run.vectors(self._fingerprint)
+                return kept, kept.get(texts)
+            except OSError as exc:
+                self._logger.warning("Kept vectors cannot be read: %s", exc)
+        return None, [None] * len(texts)
 
     def _get_query_embedding(self, query: str) -> List[float]:
         return self._run_in_new_loop(self._aget_query_embedding(query))

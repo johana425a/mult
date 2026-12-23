@@ -220,7 +220,9 @@ export async function createBackgroundWork({
     else if (finish && !work.next) change = finish;
     else if (live.draining && !Object.keys(work.wanted_by).length) change = { state: 'stopped', reason: null, stopped_by: 'nobody' };
     else if (live.wait) change = { state: 'waiting', reason: live.wait };
-    else change = { state: 'queued', reason: null, queued_at: clock() };
+    // Whoever gave way goes to the end. What was only broken off keeps its place:
+    // others wait for it and may need what it makes.
+    else change = { state: 'queued', reason: null, ...(live.yielded ? { queued_at: clock() } : {}) };
     Object.assign(work, change, { grant: null });
     if (FINISHED.has(work.state)) finished(work);
     const saved = await keep(work);
@@ -470,7 +472,7 @@ export async function createBackgroundWork({
     /** The next thing to do: plan, a step, busy, finish or end. */
     async next(id, own) {
       const live = current(id, own, { ending: true }), { work } = live;
-      if (mustEnd(live) || shouldYield(live)) return { do: 'end' };
+      if (mustEnd(live) || (live.yielded = shouldYield(live))) return { do: 'end' };
       if (!work.planned) return { do: 'plan' };
       const state = new Map(work.steps.map(step => [step.key, step.state]));
       for (const step of work.steps) if (step.state === 'queued' && step.needs?.some(key => state.get(key) === 'failed')) {

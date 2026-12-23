@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
@@ -165,7 +165,32 @@ def _filter_markdown_entries(entries, path_prefix, glob):
     return result
 
 
-async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None):
+async def sync_source(
+    kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None, priority="next"
+):
+    """Do :func:`sync_now` when nothing else writes this knowledge base (ADR 0104)."""
+    from deeptutor.knowledge import library_work
+
+    async def run():
+        return asdict(await sync_now(kb_name, source, base_dir=base_dir, client=client))
+
+    try:
+        result = await library_work.synchronise(
+            "github",
+            run,
+            kb_name=kb_name,
+            base_dir=base_dir,
+            source_id=str(source["id"]),
+            priority=priority,
+        )
+    except library_work.HostAway:
+        result = await run()
+    except library_work.WorkEnded as error:
+        return SyncResult(ok=False, error=redact_sync_error(error))
+    return SyncResult(**result)
+
+
+async def sync_now(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None):
     from deeptutor.services.rag.provider_binding import resolve_bound_provider
 
     accepted_indexing_snapshot = None
