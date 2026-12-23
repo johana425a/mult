@@ -1,6 +1,7 @@
 // Modified for DeepSteam on 2026-10-10: visible branding; upstream Apache-2.0 notices retained.
 "use client";
 import { planText } from "@/lib/plan-text";
+import { isInReadersLanguage } from "@/lib/readers-language";
 import { isWaitingForAnswer } from "@/lib/ask-user-state";
 import { PRODUCT_NAME } from "@/lib/product-brand";
 
@@ -33,6 +34,7 @@ import {
   type DetailRow,
 } from "@/components/activity";
 import { MODE_SPEED, MODE_TO_ORB } from "./ActivityOrb";
+import { wasNotApproved } from "./approval";
 import type {
   ResearchStageCard,
   ResearchStageId,
@@ -701,7 +703,10 @@ function ToolExchangeDetail({
       ? formatTraceArgs(rawArgs)
       : "";
 
-  const resultText = result?.content?.trim() || (!isCall ? call.content : "");
+  // The Host's answer is an instruction to the model; the row's title has said it.
+  const resultText = wasNotApproved([result ?? call])
+    ? ""
+    : result?.content?.trim() || (!isCall ? call.content : "");
   const rows: DetailRow[] = [];
 
   if (showToolName && toolName) {
@@ -1054,7 +1059,7 @@ function TraceRowItem({
   active: boolean;
   nested: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
 
   const { callId, events: callEvents } = trace;
@@ -1096,8 +1101,25 @@ function TraceRowItem({
     isChatRound &&
     !retracted &&
     callEvents.some(isChatLoopAnswerContent);
+  const thoughtText = getTraceText(callEvents, ["thinking"]).trim();
+  const contentText = getTraceText(callEvents, ["content"], retracted).trim();
+  // The model's own deliberation is the one case where the substance lives at
+  // level one: a chat round's text IS the row, so an open one renders its
+  // markdown inline rather than a structured detail body.
+  const deliberation = isChatRound
+    ? [thoughtText, contentText].filter(Boolean)
+    : [thoughtText || contentText].filter(Boolean);
+  // Notes in another language than the reader's open and preview only on request.
+  const readable = deliberation.filter((text) =>
+    isInReadersLanguage(text, i18n?.language ?? ""),
+  );
   const autoOpen =
-    isThinking && !isContextExploration && !answering ? active : false;
+    isThinking &&
+    !isContextExploration &&
+    !answering &&
+    (deliberation.length === 0 || readable.length > 0)
+      ? active
+      : false;
   const open = expandable && (userOpen ?? autoOpen);
   // Every row with detail is clickable now, deliberation included — it has to
   // be, since a settled round folds itself and the text has to be reachable.
@@ -1108,9 +1130,6 @@ function TraceRowItem({
   const toolArgs = toolCallEvent?.metadata?.args as
     | Record<string, unknown>
     | undefined;
-
-  const thoughtText = getTraceText(callEvents, ["thinking"]).trim();
-  const contentText = getTraceText(callEvents, ["content"], retracted).trim();
 
   // Resolve every row into a uniform { icon, headline, chip } triple so the
   // activity feed reads consistently across pipelines. Tool calls get a human
@@ -1182,13 +1201,16 @@ function TraceRowItem({
         event.type === "tool_result" &&
         getTraceMeta(event).call_state === "error",
     );
-  if (failed) headline = t("{{action}} · failed", { action: headline });
+  // A step that the learner did not approve never ran, which is no failure.
+  const notApproved = failed && wasNotApproved(callEvents);
+  if (notApproved) headline = t("{{action}} · not approved, not run", { action: headline });
+  else if (failed) headline = t("{{action}} · failed", { action: headline });
   // What the dot has to say. Deliberately about state, not category: the
   // row's own text already names the category ("联网搜索 …", "检索", or the
   // model's own sentence), so a glyph repeating it spent the one pre-text
   // position in the row on something the reader can already see. Where the
   // step stands is the part the text never says.
-  const rowState: ActivityState = failed || callEvents.some(
+  const rowState: ActivityState = (failed && !notApproved) || callEvents.some(
     (event) => event.type === "error" && event.content.trim().length > 0,
   )
     ? "error"
@@ -1197,13 +1219,6 @@ function TraceRowItem({
       : active
         ? "running"
         : "done";
-
-  // The model's own deliberation is the one case where the substance lives at
-  // level one: a chat round's text IS the row, so an open one renders its
-  // markdown inline rather than a structured detail body.
-  const deliberation = isChatRound
-    ? [thoughtText, contentText].filter(Boolean)
-    : [thoughtText || contentText].filter(Boolean);
 
   return (
     <ActivityRow
@@ -1218,8 +1233,8 @@ function TraceRowItem({
         // An open row already shows that text in full below, so repeating its
         // opening on the title line prints the same sentence twice — which is
         // what a short deliberation looks like the whole time it streams.
-        (isThinking && deliberation.length && !open
-          ? plainPreview(deliberation[0])
+        (isThinking && readable.length && !open
+          ? plainPreview(readable[0])
           : undefined)
       }
       detailMono={chip?.mono ?? false}

@@ -724,6 +724,7 @@
     "keepGoing": "Продолжайте!",
     "needsReview": "Требует повторения",
     "correct": "верно",
+    "partial": "частично верно",
     "incorrect": "неверно",
     "answering": "В процессе",
     "submitAnswers": "Отправить ответы",

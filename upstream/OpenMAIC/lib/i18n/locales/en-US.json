@@ -724,6 +724,7 @@
     "keepGoing": "Keep going!",
     "needsReview": "Needs review",
     "correct": "correct",
+    "partial": "partly correct",
     "incorrect": "incorrect",
     "answering": "In Progress",
     "submitAnswers": "Submit Answers",
