@@ -248,7 +248,7 @@ class DeepQuestionCapability(TurnCapability):
             "questions into the message.",
         )
         paper_path = str(overrides.get("paper_path", "") or "").strip()
-        max_questions = int(overrides.get("max_questions", 10) or 10)
+        max_questions = int(overrides.get("max_questions") or 50)
         pdf_attachment = next(
             (
                 attachment

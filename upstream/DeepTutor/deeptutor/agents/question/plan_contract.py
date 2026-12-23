@@ -45,6 +45,13 @@ def says_there_is_nothing(raw):
     return isinstance(data, dict) and data.get('templates') == []
 
 
+def questions_in_paper(raw):
+    """How many questions the imitated paper has, as the model counted them; 0 when it did not say."""
+    data = parse_json_response(raw, fallback=None)
+    number = data.get('in_paper') if isinstance(data, dict) else None
+    return number if type(number) is int and number > 0 else 0
+
+
 def plan_issues(plan, step, requested, counts, *, at_most=False):
     problems = []
     if step.reasoning_only:

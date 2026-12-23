@@ -326,7 +326,17 @@ async def test_a_paper_is_followed_question_by_question(monkeypatch, tmp_path):
                                   sources={'at-1': paper}, count=10, imitate=True)
     assert result['summary']['completed'] == 2 and len(model.requests) == 3
     assert all(paper in model.user(number) for number in range(3))
-    assert '最多 10 个' in model.user(0) and '不要**照抄原题' in model.user(1)
+    assert '最多 10 个' in model.user(0) and '不要**照抄原题' in model.user(1) and '恰好输出' not in model.system(0) + model.user(0)
+
+
+async def test_a_paper_with_more_questions_than_allowed_is_said_to_have_them(monkeypatch, tmp_path):
+    """A paper of twelve questions came back as ten, and nothing on the page said so."""
+    paper, one = '\n'.join(f'{number}. 酶的本质是？' for number in range(1, 13)), plan(('仿第 1 题：酶的本质', {}))
+    for in_paper, count, said in ((12, 1, True), (12, 10, False), (1, 1, False), ('"十二"', 1, False)):
+        reply = one.replace('{"analysis"', f'{{"in_paper": {in_paper}, "analysis"')
+        assert reply != one
+        _, stream, _ = await make(monkeypatch, tmp_path, reply, question(1), sources={'at-1': paper}, count=count, imitate=True)
+        assert ('试卷共有 12 道题，这次仿写了前 1 道' in shown(stream)) is said, (in_paper, count)
 
 
 async def test_photos_of_a_paper_are_followed_too(monkeypatch, tmp_path):

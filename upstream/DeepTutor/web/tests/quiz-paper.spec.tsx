@@ -45,5 +45,5 @@ it("lists the files that go with the message", () => {
 
 it("makes as many questions as the message says", () => {
   expect(buildQuizWSConfig(mimic, "仿照它出 4 道题")).toMatchObject({ mode: "mimic", max_questions: 4 });
-  expect(buildQuizWSConfig(mimic, "仿照它出一套新题")).toMatchObject({ max_questions: 10 });
+  expect(buildQuizWSConfig(mimic, "仿照它出一套新题")).toMatchObject({ max_questions: 50 });
 });

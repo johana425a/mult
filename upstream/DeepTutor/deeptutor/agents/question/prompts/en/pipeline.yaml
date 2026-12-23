@@ -158,7 +158,7 @@ plan:
 
     Rules:
 
-    1. Produce **exactly {num_questions}** templates. If you cannot justify that many distinct topics, still output {num_questions} and make them as diverse as the material allows.
+    1. {how_many}
     2. ``question_id`` must follow the pattern ``q_1``, ``q_2``, ``q_3``, ... starting at 1.
     3. ``question_type`` must be one of:
        - ``choice`` — 4-option multiple choice (A/B/C/D), one correct.
@@ -176,6 +176,7 @@ plan:
     5. ``topic`` is a concise sentence describing what knowledge the question will test. **No two templates may have the same topic.** Reference concrete material from the exploration trace.
     6. If the exploration trace shows the agent diagnosed prior quiz history, do not repeat prior topics; if learner weak areas were identified, bias coverage toward them where consistent with the user's request.
     7. Do NOT write the question text or answer in this phase — only the template fields.
+  how_many: "Produce **exactly {num_questions}** templates. If you cannot justify that many distinct topics, still output {num_questions} and make them as diverse as the material allows."
   user_template: |-
     ## Exploration trace (Phase 1's full thought + tool-call history, with the tool results)
     {exploration_trace}
@@ -291,10 +292,12 @@ sources:
     - When the material covers what this question tests, the question, the options, the answer and the explanation go by its text. Never present something as a statement of the material that is not in it.
     - Say in ``explanation`` which page of which source it rests on, for example "see “Lecture notes”, page 12"; only the name when the text has no page numbers. Never write passage numbers or ids.
     - The learner does not see these passages while answering, so the question must be clear by itself: no "according to the text above".
+  imitate_how_many: "Write as many templates as the paper has questions, {num_questions} at most. Do **not** pad."
   imitate: |-
     ## Follow the user's exam paper
     The request is a new set of questions like the user's exam paper. The paper is the material above or the attached pictures. Without either, it is the questions pasted into the request or those in the conversation before it. These rules take precedence:
     - Write one template for each question of the paper, in its order, {num_questions} at most. Write as many as the paper has and do not pad. Parts of the material that are not questions, such as a handout, are only for reference.
+    - Add one more field to the JSON, ``in_paper``: how many questions the paper has, as an integer, for example ``"in_paper": 12``.
     - Begin ``topic`` with "Like question N:" and what exactly that question tests. Keep its ``question_type`` and ``difficulty``.
     - When the request asks for something else, such as only the multiple-choice questions, go by the request.
     - When there is no question to follow anywhere, make ``templates`` an empty array ``[]`` and do not write questions of your own.
@@ -388,6 +391,7 @@ notices:
   repair_reasoning_retry: "The repair round produced no final question; retrying with a larger output budget and the same model settings."
   repair_failed: "This question still has a small flaw; showing the best version."
   question_skipped: "Question {number} could not be generated correctly and was left out."
+  paper_longer: "The paper has {count} questions; new ones were written for the first {made}. For more, raise the limit in the quiz settings and send the request again."
   questions_skipped: "{count} question(s) could not be generated correctly and were left out. Ask for more questions if you need them."
   questions_unusable: "No question that can be answered was generated this time. Press Retry, or choose another model."
   tool_summarizer_failed: "What was found could not be shortened, so it is used in full."

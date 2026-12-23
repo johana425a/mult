@@ -101,7 +101,7 @@ from deeptutor.utils.json_parser import parse_json_response
 from deeptutor.utils.latex_text import loads_with_latex, restore_latex
 from deeptutor.agents.question.plan_contract import (
     TYPE_ALIASES, QuizGenerationError, QuizPlanningError, plan_payload, plan_issues,
-    says_there_is_nothing,
+    questions_in_paper, says_there_is_nothing,
 )
 from deeptutor.agents.question.quiz_tools import (
     lookup_tools,
@@ -401,6 +401,8 @@ class QuizTemplate:
 class QuizPlan:
     analysis: str
     templates: list[QuizTemplate] = field(default_factory=list)
+    #: Of the exam paper that the quiz follows, as far as the model said it.
+    questions_in_paper: int = 0
 
 
 @dataclass(frozen=True)
@@ -700,6 +702,11 @@ class QuestionPipeline:
         qa_pairs: list[QuizPair] = []
         skipped = 0
         notes = [self._knowledge.notice(self.language)] if self._knowledge else []
+        if plan.questions_in_paper > len(plan.templates) == num_questions:
+            # DeepSteam: a paper of twelve questions came back as ten without a word.
+            notes.append(
+                self._t("notices.paper_longer", count=plan.questions_in_paper, made=num_questions)
+            )
         notes = [note for note in (*notes, self._sources.notice()) if note]
         async with stream.stage(STAGE_QUIZZING, source=SOURCE):
             for index, template in enumerate(plan.templates):
@@ -877,13 +884,17 @@ class QuestionPipeline:
         stream: StreamBus,
         client: Any,
     ) -> QuizPlan:
-        system_prompt = self._t("plan.system", num_questions=num_questions)
+        how_many = self._t(
+            "sources.imitate_how_many" if self._imitate else "plan.how_many",
+            num_questions=num_questions,
+        )
+        system_prompt = self._t("plan.system", how_many=how_many)
         system_prompt = append_language_directive(system_prompt, self.language, allow_user_override=True)
         user_prompt = self._t(
             "plan.user_template",
             user_message=user_message,
             exploration_trace=exploration_trace or self._t("empty.no_exploration_trace"),
-            num_questions=num_questions,
+            num_questions=how_many if self._imitate else num_questions,
             allowed_types=_format_allowed_types(allowed_types),
             per_type_counts=_format_per_type_counts(per_type_counts),
             difficulty=difficulty or "auto",
@@ -916,7 +927,8 @@ class QuestionPipeline:
         # DeepSteam: validate the whole contract and repair it at most twice.
         # A malformed JSON reply is not proof that the user chose a bad topic.
         original_messages = list(messages)
-        budget = int(self._budgets['planning']['max_tokens'])
+        # A paper of fifty questions needs a longer plan than five questions do.
+        budget = max(int(self._budgets['planning']['max_tokens']), 3_000 + 120 * num_questions)
         for attempt in range(3):
             step = await self._run_labeled_step(
                 client=client, messages=messages, tool_schemas=None, protocol=_PROTOCOL_PLAN,
@@ -1039,7 +1051,7 @@ class QuestionPipeline:
             )
             if len(templates) >= requested:
                 break
-        return QuizPlan(analysis=analysis, templates=templates)
+        return QuizPlan(analysis, templates, questions_in_paper(raw))
 
     # ------------------------------------------------------------------
     # Phase 3: Quiz (one question)
