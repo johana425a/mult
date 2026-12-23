@@ -380,6 +380,7 @@ notices:
   question_skipped: "第 {number} 题没能正确生成，已略过。"
   source_not_opened: "这些题没有打开过资料，由模型凭自己的知识出。上面提到的书或章节，这次没有核对过。"
   paper_longer: "试卷共有 {count} 道题，这次仿写了前 {made} 道。想要更多，可以在「测验设置」里调高上限，再发一次。"
+  most_questions: "一次最多出 {made} 道题，所以这次先出 {made} 道。想要更多，就在这个对话里再发一次，会接着出新的题。"
   questions_skipped: "有 {count} 道题没能正确生成，已经略过。需要的话，可以再出一次题。"
   questions_unusable: "这次没有生成可以作答的题目。可以点「重试」，或者换一个模型再出题。"
   tool_summarizer_failed: "查到的内容没能概括，将直接使用全文。"

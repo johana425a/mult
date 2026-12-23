@@ -413,6 +413,14 @@ async def test_a_paper_with_more_questions_than_allowed_is_said_to_have_them(mon
         assert ('试卷共有 12 道题，这次仿写了前 1 道' in shown(stream)) is said, (in_paper, count)
 
 
+async def test_who_asks_for_more_questions_than_one_request_makes_is_told_so(monkeypatch, tmp_path):
+    monkeypatch.setattr(quiz, '_MOST_QUESTIONS', 2)
+    for request, count, said in (('出 3 道关于酶的单选题', 2, True), ('make 30 multiple-choice questions', 2, True),
+                                 ('出 2 道关于酶的题', 2, False), ('第 3 题没懂，再出两道', 2, False)):
+        _, stream, _ = await make(monkeypatch, tmp_path, FOUND, PLAN, question(1), question(2), count=count, request=request)
+        assert ('一次最多出 2 道题，所以这次先出 2 道。' in shown(stream)) is said, request
+
+
 async def test_photos_of_a_paper_are_followed_too(monkeypatch, tmp_path):
     """Nobody has read them before: the plan is the first that sees them."""
     photo = Attachment(type='image', id='1', filename='试卷.png', mime_type='image/png', base64='AA==')

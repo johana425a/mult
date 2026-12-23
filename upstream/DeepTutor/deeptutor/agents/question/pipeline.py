@@ -127,6 +127,10 @@ SOURCE = "deep_question"
 FEATURE = "deep_question"
 #: A template that follows one question of a paper, as the prompts have it written.
 _FOLLOWS_A_QUESTION = re.compile(r"\s*(?:仿第|like question\b)", re.IGNORECASE)
+#: DeepSteam: one request makes this many at most, see runtime/request_contracts.py and
+#: web/lib/quiz-count.ts. Who asks for more gets these, and is told how to get the rest.
+_MOST_QUESTIONS = 50
+_ASKED_FOR = re.compile(r"(?<!第)(?<!第\s)(?<!\d)(\d{1,3})\s*(?:[道个题]|(?:[a-z/-]+\s+){0,3}questions?\b)", re.IGNORECASE)
 #: How many questions of earlier quizzes a new one is told not to repeat.
 _ASKED_ALIKE = 4
 _ASKED_CHARS = 160
@@ -742,6 +746,10 @@ class QuestionPipeline:
             notes.append(
                 self._t("notices.paper_longer", count=plan.questions_in_paper, made=num_questions)
             )
+        elif num_questions == _MOST_QUESTIONS and any(
+            int(number) > _MOST_QUESTIONS for number in _ASKED_FOR.findall(user_message)
+        ):
+            notes.append(self._t("notices.most_questions", made=num_questions))
         if self._invents_a_source:
             notes.append(self._t("notices.source_not_opened"))
         notes = [note for note in (*notes, self._sources.notice()) if note]
