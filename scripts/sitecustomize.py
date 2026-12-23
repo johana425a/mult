@@ -1,17 +1,25 @@
-"""Let every Python program of DeepSteam use file paths of 260 characters and more.
+"""Two things that every Python program of DeepSteam needs on an ordinary Windows computer.
 
-Windows refuses such a path unless the program says that it can deal with it (python.exe
-does) and a switch in the registry of the computer is on. On an ordinary computer that
-switch is off, and only an administrator can turn it on. The folder for the files of one
-answer already takes about 220 characters, so a web search, an exam paper or an audio
-overview that kept a file there ended with "No such file or directory". In the folder that
-the setup chooses on a computer without a second drive, no quiz and no report could even
-begin. On GitHub's computers the switch is on, so no check showed it.
+**File paths of 260 characters and more.** Windows refuses such a path unless the program
+says that it can deal with it (python.exe does) and a switch in the registry of the computer
+is on. On an ordinary computer that switch is off, and only an administrator can turn it on.
+The folder for the files of one answer already takes about 220 characters, so a web search,
+an exam paper or an audio overview that kept a file there ended with "No such file or
+directory". In the folder that the setup chooses on a computer without a second drive, no
+quiz and no report could even begin. On GitHub's computers the switch is on, so no check
+showed it.
 
 Windows works the two conditions out once, when a program starts, and keeps the outcome as
 one bit in the memory of the process. From then on it looks at that bit alone. The runtime
 of Go sets it in every program it builds (``initLongPathSupport`` in
 ``runtime/os_windows.go``), and this file does the same for Python.
+
+**Names in any script.** What a program prints for another one is written in the code page
+of the computer, and a character that is missing there ended the program with
+UnicodeEncodeError. On an English or a Japanese Windows, with the program in a folder that is
+named in Chinese, the installation and every start ended that way, because the step that
+checks the folder prints its name. A missing character is now printed as ``\\u5b66``, which is
+also how JSON writes it.
 
 Python loads this file by itself in each process of the packaged runtime: ``python313._pth``
 names this folder and imports ``site``. It must stay small and must never keep a program
@@ -48,7 +56,13 @@ def allow_long_paths(allowed: bool = True) -> bool:
     return True
 
 
-try:
-    allow_long_paths()
-except Exception:  # noqa: BLE001 - without the bit only long paths fail, as before
-    pass
+def print_every_character() -> None:
+    if sys.stdout is not None and sys.stdout.errors == "strict":
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
+for _prepare in (allow_long_paths, print_every_character):
+    try:
+        _prepare()
+    except Exception:  # noqa: BLE001 - without it only what is described above fails, as before
+        pass
