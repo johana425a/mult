@@ -9,7 +9,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { DECLINED, failureDetails, ProviderError, withRecovery } from './model_failures.mjs';
 import { AnswerReader, readChat, readResponses } from './model_answers.mjs';
-import { KeptThoughts } from './kept_thoughts.mjs';
+import { KeptThoughts, countOn } from './kept_thoughts.mjs';
 import { RequestLimits } from './model_limits.mjs';
 import { postJson } from './model_network.mjs';
 import { providerRequest } from './model_requests.mjs';
@@ -130,6 +130,7 @@ export class ModelConnections {
       answer = await this.#step(plan, body, signal, out);
       this.#thoughts.refused(model);
     }
+    answer = { ...answer, calls: countOn(answer.calls, body.messages) };
     this.#thoughts.keep(model, answer);
     return answer;
   }

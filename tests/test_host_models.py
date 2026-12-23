@@ -463,6 +463,18 @@ def test_two_calls_of_another_model_have_an_id_each(both):
     assert len(ids) == len(set(ids)) == 2
 
 
+@pytest.mark.parametrize('ids, given, expected', [
+    (('call_0',), ('call_0', 'call_1'), ['call_1', 'call_2']), (('functions.read:0', 'functions.read:1'), ('functions.read:0',), ['functions.read:2']),
+    (('read',), ('read', 'read_2'), ['read_2', 'read_3']), (('call_0',), ('call_7',), ['call_7'])])
+def test_a_service_that_counts_its_calls_from_zero_again(both, ids, given, expected):
+    pair = both(name='custom', model='some-local-model')
+    history = [{'role': 'user', 'content': '1'}, {'role': 'assistant', 'content': None, 'tool_calls': [{**CALL, 'id': name} for name in ids]},
+               *({'role': 'tool', 'tool_call_id': name, 'content': '一'} for name in ids)]
+    answer = (200, sse(chunk({'tool_calls': [{'index': place, **CALL, 'id': name} for place, name in enumerate(given)]}), chunk({}, 'tool_calls')))
+    _, got = pair.agree({**QUESTION, 'messages': history, 'tools': [TOOL]}, [answer])
+    assert [call[0] for call in got['calls']] == expected
+
+
 def test_a_service_without_the_responses_api_gets_chat_completions(both):
     pair = both(effort='low')
     missing = (404, error('Unknown path /v1/responses'))

@@ -37,18 +37,20 @@
 - GPT-6 以降の OpenAI のモデルで「低」を選び、道具が付いているときは、学習者の質問を読む一回だけを「中」で送ります（`services/llm/openai_models.py` の `effort_with_tools`）。道具の結果を受けた後の続きと、ほかの強さは、選んだとおりに送ります。道具を一つに決めた要求と、道具のない要求も変えません。
 - モデルが道具を呼ぶ前に考えた内容は、`integration/kept_thoughts.py` がメモリーに持ち、その道具の結果と一緒に返します。OpenAI の API キー、ChatGPT アカウント、Azure OpenAI のほか、同じ規則を持つ Claude（署名の付いた思考）と Gemini（呼び出しに付く署名）でも返します。DeepSeek の思考は、Host が前から返しています。
 - 返すのは、いま書いている回答の中だけです。前の質問の分は返しません。Host の会話の記録、画面、ログには書きません。アプリを再起動すると消え、続きはこれまでどおり思考なしで進みます。
-- 前の質問への回答に付いている思考（DeepSeek などが `reasoning_content` で返すもの）は、それを考えたモデルにだけ、思考の欄に入れて返します（`integration/harness/earlier_thoughts.mjs`）。DeepSteam は質問ごとに新しい接続の名前を使います。Host のライブラリは、名前が違う接続の回答を別のモデルのものとみなし、その思考を回答の本文に書き込んでいました。二つ目の質問から、モデルは自分の思考を、学習者に伝えた文として読んでいました。いまは接続の名前ではなく、その後ろの本当のモデルを比べます。別のモデルには、思考を外した回答だけを送ります。会話の記録は変えません。
+- 前の質問への回答に付いている思考（DeepSeek などが `reasoning_content` で返すもの）は、それを考えたモデルにだけ、思考の欄に入れて返します（`integration/harness/earlier_answers.mjs`）。DeepSteam は質問ごとに新しい接続の名前を使います。Host のライブラリは、名前が違う接続の回答を別のモデルのものとみなし、その思考を回答の本文に書き込んでいました。二つ目の質問から、モデルは自分の思考を、学習者に伝えた文として読んでいました。いまは接続の名前ではなく、その後ろの本当のモデルを比べます。別のモデルには、思考を外した回答だけを送ります。会話の記録は変えません。
 - DeepSeek は、思考を有効にして道具を使う会話では、すべての回答の思考を[返すよう求め](https://api-docs.deepseek.com/guides/thinking_mode/)、一つでも欠けると要求を断ります。ところが、思考を付けずに道具を呼ぶことがあり、学習者が途中で思考を有効にすることもあります。どちらの場合も、それより後の質問はすべて失敗していました。思考のない回答には、空白一文字を思考として付けます。DeepSeek の組み込みの接続では最初から付け、ほかの接続ではサービスが求めたときに付けます（[ADR 0057](adr-0057-what-openai-models-accept.md)）。
+- 道具の呼び出しに付く名前（ID）も、サービスごとに形が違います。Kimi は `functions.read:0` のように書き、回答のたびに 0 から数え直す提供元もあります。Claude はコロンと同じ名前の繰り返しを断り、OpenAI は長い名前を断ります。そのため、Kimi を使った会話で Claude や OpenAI のモデルに替えると、後の質問がすべて失敗していました。`earlier_answers.mjs` は、別のモデルの呼び出しと、その結果に、どのサービスも受け取る名前を付け直します。同じモデルには、そのモデルの名前を返します。
+- 同じ会話で前と同じ名前の呼び出しが来たら、数え続けた名前（`call_0` なら次の空いている番号）を付けます（`integration/kept_thoughts.py` と `integration/harness/kept_thoughts.mjs` の `count_on` / `countOn`）。Host は、呼び出しとその結果を名前で見分けます。毎回 `call_0` と名乗るモデルでは、ファイルの編集に一度失敗すると、同じ質問の中の編集と記録がすべて「同じ操作の別の引数」として断られていました。
 - 思考を付けた要求が断られたら、思考を外して一度だけ送り直します。三回続けて断った接続には、もう付けません。中身のない思考と、呼び出しの数が合わない思考は、要求ごと断られるので返しません。
 - 選んだ強さと違う強さを黙って送ることはしません。モデルの設定画面で、強さの欄の下にそのことを書きます。
 - 指示文は増やしません。「質問を一字ずつ確かめる」という決まりを足しても、読み違いは減りませんでした。
 
 ## 確認
 
-`tests/test_openai_model_limits.py`、`tests/test_kept_thoughts.py`、`tests/test_unified_model_runtime.py`、`integration/harness/test/workspaces.test.mjs`、`integration/harness/test/earlier_thoughts.test.mjs`、`tests/test_direct_models_chain.py`、`web/tests/reasoning-effort.test.ts`。
+`tests/test_openai_model_limits.py`、`tests/test_kept_thoughts.py`、`tests/test_unified_model_runtime.py`、`integration/harness/test/workspaces.test.mjs`、`integration/harness/test/earlier_answers.test.mjs`、`tests/test_direct_models_chain.py`、`web/tests/reasoning-effort.test.ts`。
 
 学習者の指示が守られるかも、実際の会話 9 ターンを送り直して確かめました（「各点は 30 字まで」「最後に選択問題を一問」「表を使わない」「文末に [第N讲]」、途中で変更あり）。指示に反した答えは、`gpt-6-luna` では 36 件中 5 件から 0 件に、`deepseek-flash` では 27 件中 7 件から 2 件になりました。
 
 GPT-5 の系統、Azure OpenAI、ChatGPT アカウント、Claude、Gemini での接続は、本物では確かめていません。
 
-前の質問の思考については、DeepSeek の規則をまねた代わりのサービスを使い、画面を除くアプリ全体を動かして確かめました。思考のない段階がある会話、途中で思考を有効にした会話、途中でモデルを何度も替えた会話で、修正前は失敗した質問があり、修正後はすべて回答が返りました。本物の DeepSeek と Kimi では確かめていません（NOT RUN）。空白一文字が受け付けられることは、利用者の[報告](https://github.com/NousResearch/hermes-agent/issues/18263)によります。
+前の質問の思考については、DeepSeek の規則をまねた代わりのサービスを使い、画面を除くアプリ全体を動かして確かめました。思考のない段階がある会話、途中で思考を有効にした会話、途中でモデルを何度も替えた会話（呼び出しの名前は 5 通り）、すべての呼び出しが同じ名前の会話で、修正前は失敗した質問があり、修正後はすべて回答が返りました。本物の DeepSeek と Kimi では確かめていません（NOT RUN）。空白一文字が受け付けられることは、利用者の[報告](https://github.com/NousResearch/hermes-agent/issues/18263)によります。Kimi の呼び出しの名前と Claude の拒否も、[報告](https://github.com/NousResearch/hermes-agent/issues/167419)の文面を使いました。

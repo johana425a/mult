@@ -46,7 +46,7 @@ import { listsFiles, LIST_WITHOUT_COMMAND } from './listing_commands.mjs';
 import { routeRetryPolicy } from './step_retry.mjs';
 import { keepFinishedAnswer, sessionCompaction, writtenSummary } from './compaction.mjs';
 import { installDeclinedHistory } from './declined_history.mjs';
-import { installEarlierThoughts } from './earlier_thoughts.mjs';
+import { installEarlierAnswers } from './earlier_answers.mjs';
 import { ModelCalls } from './model_calls.mjs';
 import { readStateFile, writeStateFile } from './state_files.mjs';
 
@@ -436,7 +436,7 @@ export async function createWorkspaceAdapter(ctx, options) {
   await installRepairTools(ctx,{python:options.python,checkedPath:(agent,path,signal)=>surfaces.checkedPath(agent,path,signal)});
   installReadingHints(ctx);
   const modelOf = ({ sessionId, provider, model }) => runRoutes.get(sessionId)?.resolved_model ?? { provider, model };
-  installEarlierThoughts(ctx, { modelOf });
+  installEarlierAnswers(ctx, { modelOf });
   installDeclinedHistory(ctx, {
     modelOf(payload) { const { provider, model } = modelOf(payload); return `${provider}/${model}`; },
     saved: id => modelStates[id]?.declined,

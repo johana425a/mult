@@ -34,7 +34,7 @@ RUNTIME_SOURCE_FILES += ("model_calls.mjs",)
 # ADR-0100: requests that the backend has built, on their way through the Host.
 RUNTIME_SOURCE_FILES += ("model_relay.mjs",)
 # ADR-0101: what a safety check declined stays out of later requests, imported by workspaces.mjs.
-RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_thoughts.mjs")
+RUNTIME_SOURCE_FILES += ("declined_history.mjs", "earlier_answers.mjs")
 for name in RUNTIME_SOURCE_FILES:
     shutil.copy2(SOURCE / name, DESTINATION / name)
 shutil.copytree(SOURCE / "node_modules", DESTINATION / "node_modules", dirs_exist_ok=True)
