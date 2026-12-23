@@ -9,8 +9,8 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/components/chat/preview/previewers/PdfPreview", () => ({
-  default: ({ url, filename }: { url: string; filename: string }) => (
-    <div data-testid="pdf-preview" data-url={url}>
+  default: ({ url, filename, page }: { url: string; filename: string; page?: number }) => (
+    <div data-testid="pdf-preview" data-url={url} data-page={page}>
       {filename}
     </div>
   ),
@@ -77,14 +77,14 @@ it("requests a served Office file by local URL in its source workspace and shows
     <OfficePdfPreview
       url={source}
       filename="report.docx"
+      page={3}
       fallback={<div>Original preview</div>}
     />,
   );
 
-  expect(await screen.findByTestId("pdf-preview")).toHaveAttribute(
-    "data-url",
-    "blob:http://localhost/converted.pdf",
-  );
+  const shown = await screen.findByTestId("pdf-preview");
+  expect(shown).toHaveAttribute("data-url", "blob:http://localhost/converted.pdf");
+  expect(shown).toHaveAttribute("data-page", "3");
   expect(screen.queryByText("Original preview")).not.toBeInTheDocument();
   const [endpoint, options] = fixture.apiFetch.mock.calls[0] as [string, RequestInit];
   const requestUrl = new URL(endpoint, window.location.origin);

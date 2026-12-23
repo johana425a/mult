@@ -193,6 +193,12 @@ def _strip_thinking_preamble(text: str) -> str:
     return text
 
 
+def metadata_of(data: dict[str, Any]) -> dict[str, Any]:
+    """What :func:`llm_json` has noted about an answer, for the block made of it."""
+    noted = data.get("_metadata")
+    return noted if isinstance(noted, dict) else {}
+
+
 async def llm_json(
     *,
     user_prompt: str,
@@ -264,4 +270,4 @@ async def llm_json(
     return data or retry_data
 
 
-__all__ = ["llm_json", "llm_prose", "llm_text"]
+__all__ = ["llm_json", "llm_prose", "llm_text", "metadata_of"]

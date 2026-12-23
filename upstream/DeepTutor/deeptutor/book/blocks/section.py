@@ -8,12 +8,10 @@ Generation is a *two-pass* pipeline:
 
 1. **Outline pass** — single LLM call returns a JSON ``{intro, subsections,
    key_takeaway}`` plan. ``subsections`` is a list of
-   ``{heading, role, focus, target_words}`` items. The pass is grounded by
-   ``ExplorationReport`` chunks (no extra RAG round-trip when chunks are
-   already cached).
+   ``{heading, role, focus, target_words}`` items. It sees the notes on the
+   pages of the chapter and the passages about the focus of the section.
 2. **Fill pass** — every subsection is materialised in parallel with
-   ``asyncio.gather`` using ``llm_text``. Each subsection LLM call sees only
-   its own slot prompt + the relevant local chunks.
+   ``asyncio.gather``. Each one looks up its own passages in the sources.
 
 The final payload combines intro + filled subsections + key takeaway, ready
 for ``SectionBlock.tsx`` on the frontend (see Phase 4.d).
@@ -28,12 +26,18 @@ from typing import Any
 
 from deeptutor.utils.model_replies import first_value, passage, whole_number, words
 
-from ..evidence import excerpt_of
-from ..models import BlockType, SourceAnchor, SourceChunk
+from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json, llm_prose
 from ._prompts import get_book_prompt, load_book_prompts
-from ._rag_helpers import optional_rag_lookup
-from .base import BlockContext, BlockGenerator, GenerationFailure, overlapping_chunks
+from ._rag_helpers import (
+    SHORT_TOKENS,
+    RagLookup,
+    came_from,
+    noted,
+    optional_rag_lookup,
+    told,
+)
+from .base import BlockContext, BlockGenerator, GenerationFailure
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +57,6 @@ def _subsection_token_budget(target_words: int) -> int:
 
 
 _DEFAULT_SUBSECTION_WORDS = 320
-
-
-def _clip(text: str, limit: int) -> str:
-    text = (text or "").strip()
-    if len(text) <= limit:
-        return text
-    return text[:limit].rstrip() + "…"
 
 
 def _none_label(language: str) -> str:
@@ -85,14 +82,11 @@ class SectionGenerator(BlockGenerator):
         section_role: str = str(params.get("role") or "core")
         target_words: int = whole_number(params.get("target_words"), 1800, 120, 6000)
 
-        # Pull local evidence first; fall back to a single live RAG call only
-        # when the cached sweep returned nothing.
-        rag = await optional_rag_lookup(
-            query=f"{chapter_title}: {focus_topic}",
-            ctx=ctx,
-        )
-
         # ── Pass 1: outline ───────────────────────────────────────────
+        found = await optional_rag_lookup(query=ctx.about, ctx=ctx)
+        notes = await noted(
+            ctx.sources, about=focus_topic, room=SHORT_TOKENS, language=ctx.language
+        )
         outline = await self._make_outline(
             ctx=ctx,
             chapter_title=chapter_title,
@@ -101,18 +95,12 @@ class SectionGenerator(BlockGenerator):
             focus_topic=focus_topic,
             section_role=section_role,
             target_words=target_words,
-            rag_context=rag.text,
+            material=notes + told(found, ctx.language),
         )
         if not outline.get("subsections"):
             raise GenerationFailure("SectionArchitect produced no subsections in outline pass.")
 
         # ── Pass 2: fill subsections in parallel ─────────────────────
-        relevant_chunks: list[SourceChunk] = []
-        try:
-            relevant_chunks = ctx.relevant_chunks(focus_topic, limit=8)
-        except Exception:  # noqa: BLE001
-            relevant_chunks = []
-
         subs = outline["subsections"]
         coros = [
             self._fill_subsection(
@@ -121,22 +109,22 @@ class SectionGenerator(BlockGenerator):
                 section_focus=focus_topic,
                 outline_intro=outline.get("intro", ""),
                 sub=sub,
-                chunks=relevant_chunks,
             )
             for sub in subs
         ]
-        bodies = await asyncio.gather(*coros, return_exceptions=True)
-        failures = [body for body in bodies if isinstance(body, BaseException)]
+        written = await asyncio.gather(*coros, return_exceptions=True)
+        failures = [part for part in written if isinstance(part, BaseException)]
         for failure in failures:
             if not isinstance(failure, Exception):
                 raise failure
-        if len(failures) * 2 > len(bodies):
+        if len(failures) * 2 > len(written):
             raise failures[0]
         # One part that could not be written does not cost the reader the others.
         bodies = [
-            _unwritten(sub["heading"], ctx.language) if isinstance(body, Exception) else body
-            for sub, body in zip(subs, bodies)
+            _unwritten(sub["heading"], ctx.language) if isinstance(part, Exception) else part[0]
+            for sub, part in zip(subs, written)
         ]
+        looked_up = [part[1] for part in written if not isinstance(part, Exception)]
 
         filled: list[dict[str, Any]] = []
         for sub, body in zip(subs, bodies):
@@ -159,31 +147,14 @@ class SectionGenerator(BlockGenerator):
             "role": section_role,
         }
 
-        anchors = list(rag.anchors)
-        # Add anchors for any per-subsection chunks not yet covered.
-        seen_refs = {(a.kind, a.ref) for a in anchors}
-        for ch in relevant_chunks:
-            key = (ch.source or "kb", str(ch.ref or ch.chunk_id or ""))
-            if key in seen_refs:
-                continue
-            seen_refs.add(key)
-            anchors.append(
-                SourceAnchor(
-                    kind=ch.source or "kb",
-                    kb_name=str(ch.kb_name or "")[:120],
-                    ref=str(ch.ref or ch.chunk_id or "")[:200],
-                    snippet=excerpt_of(ch, limit=300, query=focus_topic),
-                )
-            )
-
         metadata = {
             "subsection_count": len(filled),
             "unwritten_subsections": len(failures),
             "outline_target_words": target_words,
-            "used_rag": rag.used,
+            "used_rag": any(row.used for row in looked_up),
             "kb": ctx.primary_kb,
         }
-        return payload, anchors[:8], metadata
+        return payload, came_from(ctx, looked_up), metadata
 
     # ------------------------------------------------------------------ #
     # Pass 1
@@ -199,14 +170,12 @@ class SectionGenerator(BlockGenerator):
         focus_topic: str,
         section_role: str,
         target_words: int,
-        rag_context: str,
+        material: str,
     ) -> dict[str, Any]:
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)
         obj_block = "\n".join(f"- {o}" for o in objectives) or none_label
-        rag_section = (
-            f"\n[Relevant source evidence]\n{_clip(rag_context, 3600)}\n" if rag_context else ""
-        )
+        others = "\n".join(f"- {focus}" for focus in _others_on_the_page(ctx))
         user_prompt = get_book_prompt(prompts, "outline_user").format(
             chapter_title=chapter_title,
             chapter_summary=chapter_summary or none_label,
@@ -214,11 +183,11 @@ class SectionGenerator(BlockGenerator):
             focus_topic=focus_topic,
             section_role=section_role,
             target_words=target_words,
-            rag_section=rag_section,
+            others_block=others or none_label,
         )
         try:
             payload = await llm_json(
-                user_prompt=user_prompt,
+                user_prompt=material + user_prompt,
                 system_prompt=get_book_prompt(prompts, "outline_system"),
                 max_tokens=900,
                 temperature=0.4,
@@ -275,28 +244,17 @@ class SectionGenerator(BlockGenerator):
         section_focus: str,
         outline_intro: str,
         sub: dict[str, Any],
-        chunks: list[SourceChunk],
-    ) -> str:
+    ) -> tuple[str, RagLookup]:
         heading = sub.get("heading") or ""
         role = sub.get("role") or "core"
         focus = sub.get("focus") or ""
         target_words = int(sub.get("target_words") or _DEFAULT_SUBSECTION_WORDS)
 
-        # Pick chunks whose query / text overlaps the heading or focus.
-        slice_chunks: list[SourceChunk] = (
-            overlapping_chunks(chunks, f"{heading} {focus}", limit=3) or chunks[:2]
-        )
-
-        evidence_block = ""
-        if slice_chunks:
-            evidence_block = "\n".join(
-                f"- {excerpt_of(c, limit=900, query=f'{heading} {focus}')}" for c in slice_chunks
-            )
+        found = await optional_rag_lookup(query=f"{heading} {focus or section_focus}", ctx=ctx)
 
         prompts = load_book_prompts("section", ctx.language)
         none_label = _none_label(ctx.language)
         same_as_heading = "(同标题)" if ctx.language == "zh" else "(same as heading)"
-        evidence_section = f"\nReference evidence:\n{evidence_block}\n" if evidence_block else ""
         user_prompt = get_book_prompt(prompts, "subsection_user").format(
             chapter_title=chapter_title,
             section_focus=section_focus,
@@ -305,11 +263,10 @@ class SectionGenerator(BlockGenerator):
             role=role,
             focus=focus or same_as_heading,
             target_words=target_words,
-            evidence_section=evidence_section,
         )
         try:
             body = await llm_prose(
-                user_prompt=user_prompt,
+                user_prompt=told(found, ctx.language) + user_prompt,
                 system_prompt=get_book_prompt(prompts, "subsection_system"),
                 max_tokens=_subsection_token_budget(target_words),
                 temperature=0.5,
@@ -321,7 +278,18 @@ class SectionGenerator(BlockGenerator):
         body = _with_heading(body.strip(), heading)
         if not body:
             raise GenerationFailure("LLM returned no visible subsection content.")
-        return body
+        return body, found
+
+
+def _others_on_the_page(ctx: BlockContext) -> list[str]:
+    """What the other long parts of the page are about, so that no two say the same."""
+    return [
+        str(block.params["focus"])
+        for block in ctx.page.blocks
+        if block.id != ctx.block.id
+        and block.type in {BlockType.SECTION, BlockType.TEXT}
+        and block.params.get("focus")
+    ]
 
 
 _FIRST_LINE_HEADING = re.compile(

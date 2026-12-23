@@ -522,7 +522,9 @@ async def _earlier_evidence(session_id):
             for event in row.get('events') or []:
                 metadata = event.get('metadata') or {}
                 if event.get('type') == 'tool_result' and metadata.get('call_state') != 'error':
-                    kinds |= evidence_of(metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
+                    # A tool with several uses says which one its evidence is from.
+                    used = (metadata.get('tool_metadata') or {}).get('evidence_tool')
+                    kinds |= evidence_of(used or metadata.get('tool_name') or metadata.get('tool'), event.get('content'))
     except Exception as exc:
         # Without a readable history the answer has to stand on this turn alone.
         logger.debug('Earlier tool results unavailable (%s)', type(exc).__name__)

@@ -20,12 +20,14 @@ sys.path.insert(0, str(ROOT / 'upstream' / 'DeepTutor'))
 from deeptutor.book.inputs import build_book_inputs  # noqa: E402
 from deeptutor.learning import (  # noqa: E402
     reading_documents, topic_generation, whole_documents, workspace_sources, workspace_visuals)
-from deeptutor.learning.corpus_index import place_of, units_of  # noqa: E402
-from deeptutor.learning.lesson_brief import place_label  # noqa: E402
+from deeptutor.learning.corpus_index import (  # noqa: E402
+    build_materials_manifest, chunks_between, place_of, units_of)
+from deeptutor.learning.lesson_brief import place_label, run_label  # noqa: E402
+from deeptutor.learning.material_notes import PageIndex  # noqa: E402
 from deeptutor.learning.models import TopicSource, TopicSourceKind  # noqa: E402
 from deeptutor.learning.topic_materials import build_topic_materials, render_topic_manifest  # noqa: E402
 from deeptutor.reading.catalog_store import ReadingCatalogStore  # noqa: E402
-from deeptutor.reading.models import OutlineEntry, UnitReference  # noqa: E402
+from deeptutor.reading.models import OutlineEntry, ReadingPosition, UnitReference  # noqa: E402
 from deeptutor.reading.store import MEDIA_DIR, MEDIA_INDEX_NAME, ReadingStore  # noqa: E402
 from integration.native_formula_review import present_mastery_source  # noqa: E402
 from scripts import workspace_document_reader as reader  # noqa: E402
@@ -218,6 +220,37 @@ class WhatWasCutAtTheImport(Library):
         self.assertEqual(place_label(place_of(units[-1]['locator']), chinese=True), '抑制')
         self.assertEqual(''.join(''.join(unit['text'].split()) for unit in units).count('表观Km'), 59 * 6)
 
+    def test_sections_of_the_same_name_are_told_apart(self):
+        def book(content_id: str, below: int) -> str:
+            headings = [(f'第 {at // 2 + 1} 章', 1) if at % 2 == 0 else ('小结', below) for at in range(10)]
+            self.stores[''].ingest_units(
+                content_id, filename='教材.epub', unit='chapter',
+                units=[f'第 {at} 份正文。' for at in range(1, 11)],
+                outline=[OutlineEntry(locator=at, title=title, level=level)
+                         for at, (title, level) in enumerate(headings, 1)])
+            return self.ground(self.source(content_id), max_chars=24_000, whole=True).excerpt
+
+        for content_id, below, name in (('d' * 16, 1, '小结'), ('e' * 16, 2, '第 4 章 · 小结')):
+            with self.subTest(name):
+                text = book(content_id, below)
+                index = PageIndex({'epub': text})
+                [found] = index.find('A8')
+                place = found.place(source_id='s1', name='教材', chinese=True)
+                self.assertEqual((place.label, place.first), (name, ['section', name, '8']))
+                [passage] = index.between('epub', place.first, place.last)
+                [chunk] = chunks_between(build_materials_manifest({'epub': text}), 'epub', place.first, place.last)
+                self.assertIn('第 8 份正文', passage.text)
+                self.assertIn('第 8 份正文', chunk.text)
+
+    def test_a_run_of_sections_goes_by_its_ends(self):
+        def said(*titles):
+            return run_label([('section', title, str(at)) for at, title in enumerate(titles, 4)], chinese=True)
+
+        self.assertEqual(said('第 4 章', '4.1 酶', '4.2 抑制', '第 5 章'), '第 4 章 – 第 5 章')
+        self.assertEqual(said('10', '注释', '2'), '10 – 2')
+        self.assertEqual(said('小结'), '小结')
+        self.assertEqual(run_label([('unit', '4'), ('unit', '6')], chinese=True), '第 4–6 节')
+
     def test_a_section_without_a_heading_goes_by_its_number(self):
         material_id = self.text('讲稿.txt', '\n\n'.join(f'第 {n} 句。' * 60 for n in range(40)))
         units = self.ground(self.source(material_id), max_chars=240_000, whole=True).metadata['units']
@@ -237,6 +270,18 @@ class WhatWasCutAtTheImport(Library):
         self.assertLess(len(units), 20)
         self.assertEqual(place_label(place_of(units[0]['locator'])), '00:05')
         self.assertEqual(sum(unit['text'].count('字幕') for unit in units), 300)
+
+    def test_a_recording_opened_at_a_cue_starts_at_its_time(self):
+        store = self.stores['']
+        refs = [UnitReference(n, f'#t={n * 5}', f'0:{n * 5}') for n in range(1, 11)]
+        for content_id, unit, mode in (('a' * 16, 'segment', 'audio'), ('b' * 16, 'chapter', 'epub')):
+            store.ingest_units(content_id, filename='x', unit=unit, units=['字幕'] * 10, render_mode=mode,
+                               raw_data=b'x', extractor='test', unit_refs=refs)
+            store.save_position(content_id, ReadingPosition(locator=7))
+        self.assertEqual(store.position('a' * 16).source_anchor, '#t=35')
+        self.assertEqual(store.position('b' * 16).source_anchor, '')
+        store.save_position('a' * 16, ReadingPosition(locator=7, source_anchor='#t=38'))
+        self.assertEqual(store.position('a' * 16).source_anchor, '#t=38')
 
     def test_the_picture_of_a_slide_can_be_looked_at(self):
         store = self.stores['']

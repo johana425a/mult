@@ -1302,6 +1302,10 @@ function BookPageInner() {
                     page={selectedPage}
                     bookId={detail?.book.id}
                     bookLanguage={detail?.book.language}
+                    shared={detail?.book.source === 'shared'}
+                    writtenFrom={
+                      detail?.spine?.chapters.find(({ id }) => id === selectedPage?.chapter_id)?.places
+                    }
                     loading={!!compilingPageId && compilingPageId === selectedPage?.id}
                     onRegenerateBlock={
                       canEditBook ? block => void handleRegenerateBlock(block) : undefined

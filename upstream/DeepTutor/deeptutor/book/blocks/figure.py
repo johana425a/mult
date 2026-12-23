@@ -20,6 +20,7 @@ from deeptutor.services.keypool import primary_api_key
 
 from ..models import BlockType, SourceAnchor
 from ._prompts import get_book_prompt, load_book_prompts
+from ._rag_helpers import SHORT_TOKENS, came_from, optional_rag_lookup, told
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,8 @@ class FigureGenerator(BlockGenerator):
             history_lines.append(get_book_prompt(prompts, "context_objectives").strip())
             for obj in objectives:
                 history_lines.append(f"- {obj}")
-        history_context = "\n".join(history_lines)
+        found = await optional_rag_lookup(query=ctx.about, ctx=ctx, room=SHORT_TOKENS)
+        history_context = told(found, ctx.language) + "\n".join(history_lines)
 
         focus_clause = (
             get_book_prompt(prompts, "focus_clause").rstrip().format(focus=focus) if focus else ""
@@ -99,8 +101,9 @@ class FigureGenerator(BlockGenerator):
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },
-            [],
+            came_from(ctx, [found]),
             {
+                "used_rag": found.used,
                 "review_changed": review.changed,
                 "review_notes": review.review_notes,
             },

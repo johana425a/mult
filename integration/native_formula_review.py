@@ -174,8 +174,8 @@ async def present_mastery_source(grounded):
     digest = identity.get('document_sha256')
     if not digest or not grounded.available:
         raise ValueError('The source version has not been verified')
-    if identity.get('material_id'):
-        return []  # The learner opens the original in the reading library.
+    if identity.get('material_id') or identity.get('kb_name'):
+        return []  # The learner opens the original in the reading library or in the base.
     service = get_content_workspace_service()
     binding = service.binding_by_id(identity['workspace_id'])
     item_id = _workspace_item_id(binding.workspace_id, identity['path'], digest)
@@ -206,18 +206,15 @@ async def resolve_mastery_source_id(path_id, source_id, source_index):
     arbitrary paths or a row from another topic, nor accept a changed file that
     no longer matches the current turn's manifest.
     """
-    from deeptutor.learning.storage import LearningStore
-    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS, documents_of
     from deeptutor.learning.workspace_sources import (
         ground_workspace_source, readable_id, validate_workspace_source)
 
     if not source_id.startswith('source_') or not source_index:
         return None
-    topic = LearningStore().get_topic(path_id)
-    if topic is None:
-        return None
-    matches = [source for source in topic.sources
-               if source.kind.value == 'workspace_file' and source.id == source_id]
+    # The row of a knowledge base stands for more than one document.
+    matches = [document for document in await asyncio.to_thread(documents_of, path_id)
+               if document.id == source_id]
     if len(matches) != 1:
         return None
     source = matches[0]
@@ -238,18 +235,13 @@ async def mastery_source_evidence(path_id, source_id, *, shown=None, path=''):
     Only the pictures of that part are fetched. ``path`` names the file that the
     text of this turn came from: it is tried first, and it proves nothing.
     """
-    from deeptutor.learning.storage import LearningStore
-    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS
+    from deeptutor.learning.topic_materials import MAX_BOOK_CHARS, documents_of
     from deeptutor.learning.workspace_sources import (
         ground_workspace_source, readable_id, units_in, validate_workspace_source)
     from deeptutor.learning.workspace_visuals import collect_workspace_visuals
 
-    topic = LearningStore().get_topic(path_id)
-    if topic is None:
-        raise ValueError('The selected learning topic is no longer available')
-    for source in sorted(topic.sources, key=lambda row: (row.metadata or {}).get('path') != path):
-        if source.kind.value != 'workspace_file':
-            continue
+    documents = await asyncio.to_thread(documents_of, path_id)
+    for source in sorted(documents, key=lambda row: (row.metadata or {}).get('path') != path):
         # The picker stores a workspace path before it has read the document.
         # The manifest derives its wf-id from the grounded file hash, so use
         # that same validated snapshot here rather than hashing a missing hash.

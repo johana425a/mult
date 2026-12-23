@@ -11,6 +11,8 @@ export interface TraceMetadata {
   /** Of the learner's files, while they are being read. */
   units_read?: number;
   unit_count?: number;
+  /** Their pages are scans, and the text is still being recognized. */
+  recognizing?: boolean;
   trace_id?: string;
   call_state?: string;
   call_role?: string;

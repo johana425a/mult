@@ -1233,7 +1233,12 @@ class ReadingStore:
                     f"{manifest.unit} {position.locator} is out of range — "
                     f"this material has {manifest.unit_count}."
                 )
-            stored = dataclass_replace(position, updated_at=time.time())
+            anchor = position.source_anchor
+            if not anchor and manifest.render_mode in {"video", "audio"}:
+                # A player goes by the time, not by the number of the cue.
+                cues = self.unit_references(material_id)
+                anchor = next((c.source_href for c in cues if c.locator == position.locator), "")
+            stored = dataclass_replace(position, source_anchor=anchor, updated_at=time.time())
             _atomic_write(
                 self._state_path(material_id, POSITIONS_DIR),
                 json.dumps(stored.to_dict(), ensure_ascii=False, indent=2),

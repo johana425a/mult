@@ -130,8 +130,10 @@ _kept: OrderedDict[Path, Document] = OrderedDict()
 
 def document_key(metadata: dict[str, Any]) -> str:
     """What a document is called within its workspace; no path has a colon."""
-    material_id = metadata.get("material_id")
-    return f"reading:{material_id}" if material_id else str(metadata["path"])
+    if material_id := metadata.get("material_id"):
+        return f"reading:{material_id}"
+    base, path = metadata.get("kb_name"), str(metadata["path"])
+    return f"knowledge:{base}:{path}" if base else path
 
 
 async def text_of(

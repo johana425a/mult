@@ -853,11 +853,23 @@ class ABookFromAScannedTextbook(Files):
         self.assertFalse(source['metadata']['partial'])
         self.assertTrue(notes['available'])
 
+    def test_a_file_that_is_added_to_a_reopened_draft_has_an_id_of_its_own(self):
+        """The chapters name their pages by it, and a click on them opens that file."""
+        for name in ('一.md', '二.md', '三.md'):
+            self.write(name, note(20))
+        first = self.book('一.md', '二.md').source_refs
+        rows = [{key: row[key] for key in ('id', 'kind', 'source_id', 'label', 'metadata')} for row in first]
+        rows.insert(0, {'kind': 'workspace_file', 'source_id': '三.md', 'label': '三.md',
+                        'metadata': {'path': '三.md', 'workspace_id': 'w1'}})
+        again = asyncio.run(build_book_inputs(user_intent='酶', source_mode='materials', source_refs=rows))[0]
+        self.assertEqual([row['label'] for row in again.source_refs], ['三.md', '一.md', '二.md'])
+        self.assertEqual(len({row['id'] for row in again.source_refs}), 3)
+
     def test_a_book_of_a_few_pages_is_not_begun(self):
         self.pdf('scan.pdf', 40)
         self.scans['scan.pdf'] = bool
         self.tickets = threading.Semaphore(2)
-        with mock.patch('deeptutor.book.inputs._READ_SECONDS', 0.5), \
+        with mock.patch('deeptutor.book.source_files._READ_SECONDS', 0.5), \
                 self.assertRaisesRegex(ValueError, r'scan.pdf.+still being read \(1 of 40 pages'):
             self.book('scan.pdf')
 
@@ -945,7 +957,7 @@ class TheCourseOfALongTextbook(Files):
         for name in names:
             self.write(name, note(300))
         with mock.patch.multiple('deeptutor.learning.topic_materials',
-                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_TOTAL_CHARS=200_000):
+                                 MAX_LIBRARY_TOTAL_CHARS=200_000, MAX_PARTS_TOTAL_CHARS=60_000):
             materials = self.materials(*names)
         self.assertEqual([row.available for row in materials.materials], [True] * 5)
         self.assertEqual(materials.warnings, [])
@@ -1027,7 +1039,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
                 'assets': [{'id': f'pdf-page:{number}', 'mime_type': 'image/png', 'locator': {'page': number}}] * pictures}
 
     def collect(self, *sources, sees=True):
-        async def asset(_workspace_id, **request):
+        async def asset(_identity, **request):
             import base64
 
             return {'ok': True, 'asset': {'id': request['asset_id'], 'mime_type': 'image/png',
@@ -1039,7 +1051,7 @@ class PicturesNobodyLookedAt(unittest.TestCase):
 
         with mock.patch.object(workspace_sources, 'current_workspace_id', lambda: 'w1'), \
                 mock.patch.object(workspace_visuals, 'assert_visual_model', visual), \
-                mock.patch.object(workspace_visuals, '_read_asset', asset):
+                mock.patch.object(workspace_visuals, 'picture_of', asset):
             return asyncio.run(workspace_visuals.collect_workspace_visuals(list(sources)))
 
     def test_a_model_without_eyes_still_gets_the_text(self):

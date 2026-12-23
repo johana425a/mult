@@ -158,7 +158,7 @@ export function LearningBoard({
                   <div data-anim="fold" className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3">
                     {loaded && report ? (
                       <>
-                        <ObjectiveDetail report={report} zh={zh} />
+                        <ObjectiveDetail pathId={pathId} report={report} zh={zh} />
                         <button
                           type="button"
                           onClick={() => onStartTutoring(card.name)}

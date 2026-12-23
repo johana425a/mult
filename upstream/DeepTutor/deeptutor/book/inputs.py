@@ -17,27 +17,27 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import logging
-import time
 from typing import Any
 
 from deeptutor.core.assessment import RESULT_MARKS, result_of
 from deeptutor.services.workspace.context import current_workspace_id
+from deeptutor.utils.passages import shares
 
 from .models import (
     BookInputs,
     ChatMessageSnapshot,
     ChatSelection,
     NotebookRef,
+    SelectedText,
 )
+from .source_files import read_files
 
 logger = logging.getLogger(__name__)
 
-#: All selected files of a book together, about 250 pages of a textbook.
-_MAX_WORKSPACE_CHARS = 600_000
 #: One file in the prompt that proposes the book.
 _MAX_BRIEF_CHARS = 6_000
-#: For callers that did not have the files read before they ask for the book.
-_READ_SECONDS = 90.0
+#: All files there. A knowledge base brings along dozens of them.
+_MAX_BRIEFS_CHARS = 60_000
 
 
 def _brief_text(text: str) -> str:
@@ -319,32 +319,19 @@ def _normalize_chat_selections(
     return sels
 
 
-async def _read_to_the_end(files: list[Any]) -> None:
-    """Have the chosen files read, all of them side by side.
+def _briefs(files: list[Any]) -> str:
+    """What the files say, briefly, for the prompt that proposes the book."""
+    from deeptutor.learning.workspace_sources import overview_of_source
 
-    The page that asks for a book waits for them and shows how far they are. For
-    other callers there is a limit, and never a book from the first pages of a
-    scanned textbook. What has been read is kept for the next try.
-    """
-    from deeptutor.learning.workspace_sources import reading_progress
-
-    until = time.monotonic() + _READ_SECONDS
-    while files:
-        rows = await asyncio.gather(*(reading_progress(source, whole=True) for source in files))
-        unread = [
-            (source, row)
-            for source, row in zip(files, rows, strict=True)
-            if row.state == "reading"
-        ]
-        if not unread:
-            return
-        if time.monotonic() > until:
-            source, row = unread[0]
-            count = f" ({row.units_read} of {row.unit_count} pages are done)" if row.unit_count else ""
-            raise ValueError(
-                f"“{source.label}” is still being read{count}. Create the book again when it is ready."
-            )
-        await asyncio.sleep(1.0)
+    found = []
+    lengths = [min(len(source.excerpt), _MAX_BRIEF_CHARS) for source in files]
+    for source, limit in zip(files, shares(lengths, _MAX_BRIEFS_CHARS), strict=True):
+        text = overview_of_source(source, limit=limit).excerpt
+        if not source.available:
+            why = source.metadata.get("read_error", "not read")
+            text = f"Workspace document unavailable: {why}"
+        found.append(f"## {source.label}\n{text}")
+    return "\n\n".join(found)
 
 
 async def build_book_inputs(
@@ -388,54 +375,38 @@ async def build_book_inputs(
     question_text, question_count = await _resolve_question_notebook(cat_ids, entry_ids)
 
     source_context = ""
-    grounded_source_context = ""
+    texts: list[SelectedText] = []
     source_inventory = {}
-    captured_source_refs = source_refs or []
-    if source_refs:
+    captured_source_refs: list[dict[str, Any]] = []
+    bases = []
+    if source_refs or kb_list:
         from deeptutor.learning.models import TopicSource, TopicSourceKind
         from deeptutor.learning.topic_generation import ground_topic_sources
         from deeptutor.learning.topic_materials import build_topic_materials
-        from deeptutor.learning.workspace_sources import (
-            ground_workspace_source,
-            overview_of_source,
-        )
 
+        # A reopened draft sends its numbers back, and a material that was chosen
+        # beside them would get one of these: they are counted anew.
         sources = [
-            TopicSource.model_validate({**row, "id": row.get("id") or f"book-source-{i}"})
-            for i, row in enumerate(source_refs[:32])
+            TopicSource.model_validate({**row, "id": f"book-source-{i}"})
+            for i, row in enumerate((source_refs or [])[:32])
         ]
-        # Read selected workspace files once, with per-file and total bounds.
-        # Persist reader-supplied version/locators, not client excerpts. A book
-        # needs the whole file: 4,000 characters are two pages of a textbook.
-        workspace_files = [s for s in sources if s.kind == TopicSourceKind.WORKSPACE_FILE]
-        await _read_to_the_end(workspace_files)
-        budget = _MAX_WORKSPACE_CHARS
-        for index, source in enumerate(sources):
-            if source.kind == TopicSourceKind.WORKSPACE_FILE:
-                share = max(512, budget // len(workspace_files))
-                sources[index] = await ground_workspace_source(source, max_chars=share, whole=True)
-                workspace_files.pop()
-                budget -= len(sources[index].excerpt)
-        captured_source_refs = [source.model_dump(mode="json") for source in sources]
+        # A book is planned from all of a file, and its chapters are written from
+        # its pages: the text is kept with their numbers and the version it is of.
+        read = await read_files(sources, kb_list, goal=intent)
+        captured_source_refs, bases = read.rows, read.bases
+        with_pages = {
+            TopicSourceKind.WORKSPACE_FILE,
+            TopicSourceKind.KNOWLEDGE_BASE,
+            TopicSourceKind.FILE,
+        }
         materials = await asyncio.to_thread(
-            build_topic_materials,
-            [source for source in sources if source.kind != TopicSourceKind.WORKSPACE_FILE],
+            build_topic_materials, [source for source in sources if source.kind not in with_pages]
         )
-        files = await ground_topic_sources(
-            name="",
-            goal=intent,
-            sources=[source for source in sources if source.kind == TopicSourceKind.FILE],
-            whole=True,
-        )
-        brief = [overview_of_source(source, limit=_MAX_BRIEF_CHARS) for source in sources]
+        # Documents of a base that the document reader refuses, as text without pages.
+        files = await ground_topic_sources(name="", goal=intent, sources=read.unread, whole=True)
         brief_files = [_brief_text(source.excerpt) for source in files]
         usable = (
-            any(
-                source.available
-                for source in sources
-                if source.kind == TopicSourceKind.WORKSPACE_FILE
-            )
-            or any(source.available for source in files)
+            any(source.available for source in (*read.files, *files))
             or any(material.readable for material in materials.materials)
             or any((chat_history_text, notebook_context, question_text, kb_list))
         )
@@ -443,14 +414,18 @@ async def build_book_inputs(
             raise ValueError(
                 "The selected sources could not be read. Select an available source before creating a book from materials."
             )
-        grounded_source_context = "\n\n".join(
-            [f"## {item.name}\n{item.full_text}" for item in materials.materials if item.readable]
-            + [f"## {source.label}\n{source.excerpt}" for source in files if source.available]
-        )[:_MAX_WORKSPACE_CHARS]
+        texts = [
+            SelectedText(id=item.sid, name=item.name, text=item.full_text)
+            for item in materials.materials
+            if item.readable
+        ] + [
+            SelectedText(id=source.id, name=source.label, text=source.excerpt)
+            for source in files
+            if source.available
+        ]
         source_context = "\n\n".join(
             f"## {item.name}\n{item.full_text or item.outline or item.note}"
             for item in materials.materials
-            if item.kind != "file"
         )[:80_000]
         if files:
             source_context += (
@@ -460,13 +435,8 @@ async def build_book_inputs(
                     for source, text in zip(files, brief_files)
                 )[:80_000]
             )
-        workspace_context = "\n\n".join(
-            f"## {source.label}\n{source.excerpt if source.available else 'Workspace document unavailable: ' + source.metadata.get('read_error', 'not read')}"
-            for source in brief
-            if source.kind == TopicSourceKind.WORKSPACE_FILE
-        )
-        if workspace_context:
-            source_context += "\n\n" + workspace_context
+        if read.files:
+            source_context += "\n\n" + await asyncio.to_thread(_briefs, read.files)
 
     if mode == "general" and current_workspace_id() and not selected:
         source_inventory = {
@@ -480,7 +450,7 @@ async def build_book_inputs(
         source_refs=captured_source_refs,
         source_mode=mode,
         source_context=source_context,
-        grounded_source_context=grounded_source_context,
+        texts=texts,
         source_inventory=source_inventory,
         user_intent=intent,
         chat_session_id=chat_session_id,
@@ -488,6 +458,7 @@ async def build_book_inputs(
         chat_history=chat_messages,
         notebook_refs=refs,
         knowledge_bases=kb_list,
+        bases=bases,
         question_categories=cat_ids,
         question_entries=entry_ids,
         language=language,

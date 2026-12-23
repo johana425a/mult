@@ -6167,5 +6167,20 @@
   "Sections {{n}}": "第 {{n}} 节",
   "Pages, {{count}} in all": "页码（共 {{count}} 页）",
   "For example 12–30, 45": "例如 12–30、45",
-  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "一条消息最多带 {{count}} 页（节），多出来的没有选上。"
+  "A message takes up to {{count}} pages or sections. The rest was not chosen.": "一条消息最多带 {{count}} 页（节），多出来的没有选上。",
+  "Recognizing the text of your materials…": "正在识别资料里的文字…",
+  "Going through all your materials": "通读你的全部资料",
+  "Taught from": "讲课用的资料",
+  "Written from": "取材自",
+  "{{name}} (knowledge base)": "{{name}}（知识库）",
+  "Your materials say nothing about this. It is general knowledge of the model.": "你的资料里没有讲到这一部分，内容来自模型的通用知识。",
+  "Some pages of your materials are in no chapter.": "资料里有些页没有放进任何一章。",
+  "It names no pages. When it is written, its title and objectives are looked up in your materials.": "没有指定资料页。写这一章时，会按标题和学习目标到你的资料里找。",
+  "Not in the book": "没有放进书里的内容",
+  "These pages of your materials are in no chapter. A cover, a table of contents or an index can stay here. If a topic is missing, make a chapter of its pages.": "资料里的这些页没有放进任何一章。封面、目录、索引可以不管；如果漏了要学的内容，可以把那几页加成一章。",
+  "Make it a chapter": "加成一章",
+  "Put it back": "放回去",
+  "Your materials say nothing about this chapter. It is general knowledge of the model.": "你的资料里没有讲到这一章，内容来自模型的通用知识。",
+  "{{read}} of {{count}} documents": "已读 {{read}}/{{count}} 份",
+  "None of its documents could be read in full. Only a search finds passages in them.": "里面的文件都没能整份读出来，只能靠搜索找到其中的片段。"
 }

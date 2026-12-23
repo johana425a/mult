@@ -45,7 +45,7 @@ describe("objective gate bar", () => {
     // The reading that made this necessary: mastery 1.0 against threshold 1.0
     // on an objective that is not mastered. Shown as a bar it says "full, yet
     // not cleared" — beside an outline dot that is correctly still hollow.
-    render(<ObjectiveDetail report={report()} zh={false} />);
+    render(<ObjectiveDetail pathId="p1" report={report()} zh={false} />);
 
     expect(screen.getByText("0%")).toBeTruthy();
     expect(screen.queryByText("100%")).toBeNull();
@@ -57,6 +57,7 @@ describe("objective gate bar", () => {
   it("fills the bar once the qualitative gate actually opens", () => {
     render(
       <ObjectiveDetail
+        pathId="p1"
         report={report({
           mastered: true,
           assessed_mastered: true,
@@ -76,6 +77,7 @@ describe("objective gate bar", () => {
   it("still reports real progress against a quantitative gate", () => {
     render(
       <ObjectiveDetail
+        pathId="p1"
         report={report({
           type: "memory",
           gate: "quantitative",

@@ -105,7 +105,7 @@ function MasteryPathRoute() {
             );
             // A scanned textbook takes a quarter of an hour. The goal's page
             // says how far it is and offers to begin with what is there.
-            if (await materialsTakeLong(topic.sources)) {
+            if (await materialsTakeLong(topic.path_id, topic.sources)) {
               router.push(masteryTopicRoute(topic.path_id));
               return;
             }

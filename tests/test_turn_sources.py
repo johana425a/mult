@@ -23,6 +23,7 @@ from deeptutor.agents._shared.turn_sources import (
     turn_sources,
 )
 from deeptutor.core.context import Attachment, UnifiedContext
+from deeptutor.utils.passages import tokens_in
 
 SAID = {
     3: "米氏方程描述反应速度与底物浓度的关系，Km 是反应速度达到最大速度一半时的底物浓度。",
@@ -452,7 +453,7 @@ class AllOfItIsRead(unittest.TestCase):
         for number in range(1, 61):
             self.assertIn(f"编号{number * 37}，", "".join(parts))
         self.assertGreaterEqual(sum(some.pages_in_parts()), 60)
-        sizes = [module._tokens(part) for part in parts]
+        sizes = [tokens_in(part) for part in parts]
         self.assertLess(max(sizes), 32_768 * 0.8)
         self.assertGreater(min(sizes), max(sizes) * 0.8)
 
