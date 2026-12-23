@@ -49,6 +49,53 @@ test('a silent model is waited for before its first word, and given up in the mi
     && error.details.partial_output && error.details.again === 'soon');
 });
 
+test('a stream that closes without a word about the end is an answer that broke off', async t => {
+  let parts;
+  const provider = await serve(t, (_, res) => { stream(res, ...parts); res.end(); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  const ask = () => connections.ask(plan(provider.url), QUESTION);
+  const brokeOff = error => error.code === 'model_connection_interrupted' && error.details.partial_output;
+  for (const end of [piece({}, 'stop'), 'data: [DONE]\n\n', piece({}, 'stop') + 'data: [DONE]']) {
+    parts = [piece({ content: 'whole' }), end];
+    assert.equal((await ask()).finish, 'stop');
+  }
+  parts = [piece({ content: 'half' })];
+  for (let time = 0; time < 3; time += 1) await assert.rejects(ask(), brokeOff);
+});
+
+test('a service that never marks the end of an answer can still be used', async t => {
+  const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'whole' })); res.end(); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  await assert.rejects(connections.ask(plan(provider.url), QUESTION), { code: 'model_connection_interrupted' });
+  for (let time = 0; time < 2; time += 1) assert.equal((await connections.ask(plan(provider.url), QUESTION)).finish, 'stop');
+});
+
+test('the agent gets the words it knows for the end of an answer', async t => {
+  let word;
+  const provider = await serve(t, (_, res) => { stream(res, piece({ content: 'text' }), piece({}, word)); res.end(); });
+  const connections = new ModelConnections({ retry: { delays: [] } });
+  const seen = {};
+  for (word of ['stop', 'STOP', 'end_turn', 'eos_token', 'MAX_TOKENS', 'length', 'tool_use', 'content_filter', 'something_new'])
+    seen[word] = (await connections.ask(plan(provider.url), QUESTION)).finish;
+  assert.deepEqual(seen, { stop: 'stop', STOP: 'stop', end_turn: 'stop', eos_token: 'stop', MAX_TOKENS: 'length', length: 'length',
+    tool_use: 'tool_calls', content_filter: 'content_filter', something_new: 'something_new' });
+});
+
+test('a refusal that comes inside a stream is answered with another request, too', async t => {
+  const asked = [];
+  const provider = await serve(t, (body, res) => {
+    asked.push(body.tool_choice);
+    stream(res, ...(typeof body.tool_choice === 'object'
+      ? [`data: ${JSON.stringify({ error: { code: 400, message: 'This model does not support this tool_choice' } })}\n\n`]
+      : [piece({ content: 'ok' }), piece({}, 'stop')]));
+    res.end();
+  });
+  const tool = { type: 'function', function: { name: 'look', parameters: { type: 'object', properties: {} } } };
+  await new ModelConnections({ retry: { delays: [] } }).ask(plan(provider.url), { ...QUESTION, tools: [tool],
+    tool_choice: { type: 'function', function: { name: 'look' } } });
+  assert.deepEqual(asked, [{ type: 'function', function: { name: 'look' } }, 'required']);
+});
+
 test('stopping an answer ends the request to the provider', async t => {
   const closed = Promise.withResolvers(), begun = Promise.withResolvers();
   const provider = await serve(t, (_, res) => { res.on('close', closed.resolve); stream(res, piece({ content: 'half' })); });
