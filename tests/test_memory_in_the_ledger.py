@@ -71,9 +71,6 @@ def stages(run):
 def memory(host, tmp_path, monkeypatch):  # noqa: F811
     memory = Memory()
 
-    async def complete(**_request):
-        raise ConnectionError('connection reset by peer')
-
     records = lambda _surface: [Entity(id=f'n{at}', label=f'n{at}', ts=f'2026-12-2{at}T08:00:00+00:00', content='渗透压。' * 260)  # noqa: E731
                                 for at in range(1, memory.count + 1)]
     monkeypatch.setattr(paths, 'memory_root', lambda: tmp_path / 'memory')
@@ -82,7 +79,6 @@ def memory(host, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(memory_settings, 'load_memory_settings', lambda: memory.settings)
     monkeypatch.setattr(update.snap, 'read_snapshot', records)
     monkeypatch.setattr(_runtime, 'llm_stream', memory.stream)
-    monkeypatch.setattr(_runtime, 'llm_complete', complete)
     monkeypatch.setattr('deeptutor.services.llm.get_llm_config', lambda: type('Config', (), {'model': 'mock'}))
     monkeypatch.setattr(runs, '_manager', None)
 
@@ -227,13 +223,9 @@ def test_a_model_that_cannot_be_reached_is_said_and_asked_again(memory):
     assert 'The model connection was interrupted.' in waiting['message']
 
 
-def test_a_refused_request_ends_the_run_with_its_sentence(memory, monkeypatch):
+def test_a_refused_request_ends_the_run_with_its_sentence(memory):
     memory.write('one', 'two')
-
-    async def complete(**_request):
-        raise RuntimeError('Error code: 400 - invalid_request_error')
     memory.answer = lambda _prompt: RuntimeError('Error code: 400 - invalid_request_error')
-    monkeypatch.setattr(_runtime, 'llm_complete', complete)
 
     async def story():
         one = await start('dedup')

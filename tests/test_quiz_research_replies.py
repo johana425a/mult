@@ -421,6 +421,34 @@ async def test_a_part_cut_at_the_limit_gets_more_room_and_is_kept():
     assert limits == [1000, 2000, 4000]
 
 
+async def test_a_part_goes_on_after_a_pause_of_the_model(monkeypatch):
+    pause = 40
+
+    async def wait_for(chunk, timeout):
+        chunk = await chunk
+        if chunk is paused and timeout < pause:
+            raise TimeoutError
+        return chunk
+
+    def said(text, finish=None):
+        return NS(choices=[NS(delta=NS(content=text, tool_calls=None), finish_reason=finish)], usage=None)
+
+    async def create(**_request):
+        async def chunks():
+            yield said('``INTRO``\n## 1. 引言\n\n' + PROSE)
+            yield paused
+            yield said(None, 'stop')
+        return chunks()
+
+    paused = said('\n\n停顿之后写的一段。')
+    monkeypatch.setattr(asyncio, 'wait_for', wait_for)
+    part = await report_pipeline()._stream_report_step(
+        system_prompt='s', user_prompt='u', protocol=research._PROTOCOL_REPORT_INTRO, stream=StreamBus(),
+        client=NS(chat=NS(completions=NS(create=create))), label='x', call_id_root='x', max_tokens=1000,
+        expected_section_number=1, expected_title='引言')
+    assert part.endswith('停顿之后写的一段。')
+
+
 async def test_a_short_chinese_part_is_a_whole_part():
     said = '内共生学说有结构、遗传和生化三方面的证据支持，它们指向同一个结论。'
     body, model = await write_part('``INTRO``\n## 1. 引言\n\n' + said)

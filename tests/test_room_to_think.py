@@ -181,3 +181,22 @@ def test_a_model_that_writes_is_not_given_up():
     for silent in ((1, 5), (12, .05, .01)):
         with pytest.raises(TimeoutError):
             asyncio.run(ask(*silent))
+
+
+def test_a_picture_is_described_as_long_as_the_model_writes(monkeypatch, tmp_path):
+    from deeptutor.reading import captions
+    from deeptutor.services.llm import image_description
+
+    async def describe(*_, **__):
+        return f'{len(await _writes(12, .05))} words'
+
+    (tmp_path / 'a.png').write_bytes(b'picture')
+    kept = {}
+    store = NS(media_items=lambda _id: [{'name': 'a.png'}], media_path=lambda _id, name: tmp_path / name,
+               update_media_captions=lambda _id, found: kept.update(found) or len(found))
+    monkeypatch.setattr(captions, 'image_description_limits', lambda: (1, .2))
+    monkeypatch.setattr(captions, 'complete_image_caption', describe)
+    monkeypatch.setattr(image_description, '_ImageDescriptionClient', lambda *_, **__: NS(supports_multimodal_images=lambda: True))
+    monkeypatch.setattr('integration.model_image_verification.require_verified_image_config', lambda _config: None)
+    assert asyncio.run(captions.caption_material_media('m', store=store, llm_config=NS())) == 1
+    assert kept == {'a.png': '12 words'}

@@ -39,6 +39,7 @@ from deeptutor.services.llm.provider_core.base import (
     LLMResponse,
     ToolCallRequest,
     check_end,
+    has_output,
     is_delta_event,
     until_silent,
 )
@@ -102,15 +103,6 @@ def _get(obj: Any, key: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(key)
     return getattr(obj, key, None)
-
-
-def _has_output(chunk: Any) -> bool:
-    """Whether a chat completion chunk carries text, reasoning or a tool call."""
-    delta = chunk.choices[0].delta if chunk.choices else None
-    return any(
-        getattr(delta, name, None)
-        for name in ("content", "reasoning_content", "reasoning", "tool_calls")
-    )
 
 
 def _tool_call_slot(buffers: dict[int, dict[str, Any]], tc_delta: Any) -> int:
@@ -1120,7 +1112,7 @@ class OpenAICompatProvider(LLMProvider):
             # but live, so ``on_tool_args_delta`` can report a call while it is
             # still being written. The authoritative parse stays below.
             streaming_tool_args: dict[int, dict[str, Any]] = {}
-            async for chunk in until_silent(stream, _has_output):
+            async for chunk in until_silent(stream, has_output):
                 chunks.append(chunk)
                 if chunk.choices:
                     delta = chunk.choices[0].delta

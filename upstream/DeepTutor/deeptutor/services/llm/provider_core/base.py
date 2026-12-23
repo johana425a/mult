@@ -124,6 +124,15 @@ async def until_silent(stream: Any, is_output: Callable[[Any], bool]) -> AsyncIt
         yield item
 
 
+def has_output(chunk: Any) -> bool:
+    """Whether a chat completion chunk carries text, reasoning or a tool call."""
+    delta = chunk.choices[0].delta if chunk.choices else None
+    return any(
+        getattr(delta, name, None)
+        for name in ("content", "reasoning_content", "reasoning", "tool_calls")
+    )
+
+
 def is_delta_event(event: Any) -> bool:
     """Whether a Responses or Messages stream event carries model output."""
     return "delta" in str(getattr(event, "type", "") or "")
