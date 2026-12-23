@@ -1,4 +1,5 @@
 import { act, render } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
@@ -19,7 +20,8 @@ vi.mock("@/lib/session-api", async (original) => ({
 
 let chat: ReturnType<typeof useChatStateAdapter>;
 function Conversation() {
-  chat = useChatStateAdapter();
+  const current = useChatStateAdapter();
+  useLayoutEffect(() => { chat = current; });
   return null;
 }
 const load = (id: string, revalidate = false) =>
