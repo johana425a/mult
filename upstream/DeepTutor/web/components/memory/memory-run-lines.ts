@@ -1,7 +1,7 @@
 import type { RunEvent, RunMode } from "@/components/memory/useMemoryRun";
 
 /**
- * What a run says to the learner (ADR 0089).
+ * What a run says to the learner (ADR 0097).
  *
  * The server reports a run as machine events ("chunked", "kept=2"). Here each
  * event becomes a sentence, or nothing when it means nothing to a learner.

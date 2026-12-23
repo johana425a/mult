@@ -963,22 +963,22 @@
       "git_blob_sha": "8afdb3d34a708dfb741cf0ef6fd3ab7394d4f5bf"
     },
     {
-      "path": "docs/adr-0088-live-progress-and-read-marks.md",
-      "bytes": 2596,
-      "sha256": "3a7f50f75956afd1a7df99b6f3ce197316c0fc9e6d6eebc051caef42b6cba4e4",
-      "git_blob_sha": "27de41d2353cc4490864113afee086cd2a77b641"
-    },
-    {
-      "path": "docs/adr-0089-pages-in-the-learners-words.md",
-      "bytes": 3660,
-      "sha256": "30641ad66cf9bb466b9727a618193b472a8ef7a49af08b85f87c0d8f27349229",
-      "git_blob_sha": "2a27d28f93023d804d037f5e83c3aa752491ed3a"
-    },
-    {
       "path": "docs/adr-0090-scenic-themes.md",
       "bytes": 4884,
       "sha256": "e5eff0b8167beab9343298ce0af4ba9f3de5e31020401576f5ff324163c6f5ce",
       "git_blob_sha": "c0ed339e556b2432df7aa9861e7245c3cc065397"
+    },
+    {
+      "path": "docs/adr-0096-live-progress-and-read-marks.md",
+      "bytes": 2596,
+      "sha256": "6926fbece7fd0235c83908f8a842ecc0091864fff21ea63ff0e689bc3e991197",
+      "git_blob_sha": "03a0c6837d006c751dbc1ad0146300bcdad5299d"
+    },
+    {
+      "path": "docs/adr-0097-pages-in-the-learners-words.md",
+      "bytes": 3660,
+      "sha256": "d04e3be627f552bcc3bb5b9ee6c06d2697e8ffd0dfe72ac0f58b21efc5446615",
+      "git_blob_sha": "938980ddda3fa9407d67a02e0fa8940e4b8d1e2b"
     },
     {
       "path": "docs/architecture.md",
@@ -8147,8 +8147,8 @@
     {
       "path": "tests/test_memory_reads_what_it_counts.py",
       "bytes": 8317,
-      "sha256": "7ff469932d62012e742bbf3371547f47ebfa46c2840d92d23b91fd90e5e8bb6a",
-      "git_blob_sha": "974230345b47a38c61094529daed048d9f07b351"
+      "sha256": "4c1c552bcb492d36d68ac1db8f4608721e957ee51bc1e8b8072c8abd9cf122de",
+      "git_blob_sha": "15602cfd0bcdecac95e08f7dcb0364519badff9d"
     },
     {
       "path": "tests/test_mineru_document_worker.py",
@@ -56162,8 +56162,8 @@
     {
       "path": "upstream/DeepTutor/web/components/memory/memory-layers.tsx",
       "bytes": 3773,
-      "sha256": "da2d3684d0a0ee55ee3f6b5b961e6eb2917ff26d133396b2252a51cde47d2908",
-      "git_blob_sha": "6f0c8fe8322c8b6767c7cf3ed044ab279605fab7"
+      "sha256": "3e44ba310ac0bfe9b9f759670b664602219c0450a8838db937b0bfffde0e6491",
+      "git_blob_sha": "ac321e5f53c91bded6a1e05d37cab7728a938836"
     },
     {
       "path": "upstream/DeepTutor/web/components/memory/memory-records.ts",
@@ -56174,8 +56174,8 @@
     {
       "path": "upstream/DeepTutor/web/components/memory/memory-run-lines.ts",
       "bytes": 6372,
-      "sha256": "b4e5cb26e5dfff6851b1d6fd90068b23f05fd1d88cb3043e101643983d37b915",
-      "git_blob_sha": "faa6cc3cd738563305f33e4177448f3dd8ccfe30"
+      "sha256": "d03023d9ed01f23c651b096b9c105412f42ef151fa34d597f2e8664edca177a3",
+      "git_blob_sha": "d20c1e3c20fef36a335df2618a00e71ddc0bbb6a"
     },
     {
       "path": "upstream/DeepTutor/web/components/memory/useMemoryRun.ts",
@@ -62690,8 +62690,8 @@
     {
       "path": "upstream/DeepTutor/web/tests/memory-in-plain-words.spec.tsx",
       "bytes": 14597,
-      "sha256": "57845164b3032e1e03b689558043ec18726d8e9f0c60451be9a6f6074c567812",
-      "git_blob_sha": "1201a3d1b560f22343fbab9804c4385ad97a3f9c"
+      "sha256": "b066c3f3a94d5c7f35fefe3fc8cedc45d535d06dc8c51ebaae8bac0da54a9642",
+      "git_blob_sha": "5f75c6524a18f1a79726ff46f963150bcdb6f2a4"
     },
     {
       "path": "upstream/DeepTutor/web/tests/mermaid-repair.spec.tsx",
@@ -63476,8 +63476,8 @@
     {
       "path": "upstream/DeepTutor/web/tests/said-the-way-a-learner-reads-it.spec.tsx",
       "bytes": 7064,
-      "sha256": "eeb7256949d52e0ab4baf2b65307c4314454820d76313e9dc27c486aed15413d",
-      "git_blob_sha": "81d1b81417a69dd32e3955f4bf8717886e03314d"
+      "sha256": "7d26bff7b87fdf8d8bb017ac6627b961f5f333853107061851115e0dc24fb625",
+      "git_blob_sha": "23c4a943425cb6c60059f76c9d5ef28993342195"
     },
     {
       "path": "upstream/DeepTutor/web/tests/scenic-themes.test.ts",

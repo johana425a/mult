@@ -15,7 +15,7 @@ import { topicGoalLine } from "@/components/space/learning/format";
 import en from "@/locales/en/app.json";
 import zh from "@/locales/zh/app.json";
 
-/** Memory speaks of what a learner knows, not of how it is built (ADR 0089). */
+/** Memory speaks of what a learner knows, not of how it is built (ADR 0097). */
 const asked: { path: string; init?: RequestInit }[] = [];
 let answer: (path: string, init?: RequestInit) => unknown = () => ({});
 const replace = vi.fn();

@@ -18,7 +18,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 /**
- * What the memory pages call their parts (ADR 0089). Addresses, stored files
+ * What the memory pages call their parts (ADR 0097). Addresses, stored files
  * and the API keep "L1", "L2" and "L3"; a learner reads only these names.
  */
 export type MemoryLayer = "L1" | "L2" | "L3";

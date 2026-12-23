@@ -1,4 +1,4 @@
-"""Memory counts a record as read only when the model has read it (ADR 0088)."""
+"""Memory counts a record as read only when the model has read it (ADR 0096)."""
 from __future__ import annotations
 
 import asyncio
