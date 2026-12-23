@@ -75,8 +75,8 @@ _COPY: dict[str, dict[str, Any]] = {
         "sources_skimmed": "The chapters were planned from the headings alone of: {names}.",
         "sources_left_out": "Pages of the materials that no chapter is written from: {names}.",
         "sources_pictures": (
-            "{count} pictures in the materials were not looked at. "
-            "What the book says about those places comes from their text."
+            "{count} places in the materials with a picture, a table or a formula were not "
+            "looked at. What the book says about them comes from their text."
         ),
         "comma": ", ",
     },
@@ -106,7 +106,7 @@ _COPY: dict[str, dict[str, Any]] = {
         "sources_beside": "知识库里有 {count} 份文件没有通读：{names}。",
         "sources_skimmed": "规划章节时，这些内容只看了标题，没有通读：{names}。",
         "sources_left_out": "资料里的这些页没有放进任何一章：{names}。",
-        "sources_pictures": "资料里有 {count} 张图片没有看过，书中相关的内容只依据文字。",
+        "sources_pictures": "资料里有 {count} 处图、表格或公式没有看过原样，书中相关的内容只依据文字。",
         "comma": "、",
     },
 }

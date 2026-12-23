@@ -418,7 +418,7 @@ class WhatTheOverviewAdmits(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertIn('教材.pdf', lines[0])
         self.assertIn('坏.pdf', lines[1])
-        self.assertIn('4 张图片', lines[2])
+        self.assertIn('4 处图、表格或公式', lines[2])
         self.assertNotIn('好.md', ''.join(lines))
         self.assertNotIn('选段.pdf', ''.join(lines))
 
