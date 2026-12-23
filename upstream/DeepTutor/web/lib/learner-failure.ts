@@ -64,6 +64,8 @@ export type LearnerFailureKind =
   | "limit_reached"
   /** The model's safety check stopped the answer; the same words are stopped again. */
   | "declined"
+  /** The model, or the program that runs it, cannot call tools. */
+  | "no_tools"
   /** The message never reached the server; its text is kept as an unsent row. */
   | "unsent";
 
@@ -208,7 +210,7 @@ const CODE_KINDS: Record<string, LearnerFailureKind> = {
   model_selection_required: "model_needed",
   model_selection_unavailable: "model_needed",
   model_not_allowed: "model_needed",
-  model_tools_unsupported: "model_needed",
+  model_tools_unsupported: "no_tools",
   model_json_unsupported: "rejected",
   model_execution_capacity: "busy",
   model_execution_expired: "incomplete",
@@ -278,6 +280,7 @@ const SELF_EXPLAINED_KINDS = new Set<LearnerFailureKind>([
   "unverified",
   "limit_reached",
   "declined",
+  "no_tools",
   "usage_limit",
   "input_required",
 ]);
@@ -298,6 +301,7 @@ const SPECIFIC_SUBMISSION_KINDS = new Set<LearnerFailureKind>([
   "unverified",
   "limit_reached",
   "declined",
+  "no_tools",
   "rejected",
   "topic_changed",
   "tool_unavailable",
@@ -351,6 +355,7 @@ function kindFromProse(text: string): [string, LearnerFailureKind] | null {
   if (lower.includes("model service is busy") || lower.includes("model service is overloaded")) return ["model_overloaded", "busy"];
   if (lower.includes("certificate could not be verified")) return ["model_tls_failed", "unverified"];
   if (lower.includes("safety check declined")) return ["model_declined", "declined"];
+  if (lower.includes("model does not support tools")) return ["model_tools_unsupported", "no_tools"];
   if (lower.includes("exceeds the context window")) return ["model_context_exceeded", "too_long"];
   if (lower.includes("could not accept this request as sent")) return ["model_request_rejected", "rejected"];
   if (lower.includes("model selection changed or expired")) return ["model_configuration_changed", "setup_changed"];
@@ -548,6 +553,10 @@ const LEAD: Record<LearnerFailureKind, Pair> = {
   declined: {
     zh: "模型的安全检查拦下了这次回答，用同样的说法再问，多半还会被拦下。换个说法再问，或者换一个模型后重试就好，你的问题已经保留。",
     en: "The model's safety check stopped this answer, and the same words will probably be stopped again. Word the question differently, or pick another model and try again; your question is kept.",
+  },
+  no_tools: {
+    zh: "当前模型不能调用工具，而对话要靠工具来打开资料、记录学习。换一个支持工具调用的模型再问就好，你的问题已经保留。",
+    en: "The current model can't call tools, which a conversation needs to open materials and keep your records. Pick a model that supports tool calling; your question is kept.",
   },
   unsent: {
     zh: "消息还没发出去，内容已经保留。",

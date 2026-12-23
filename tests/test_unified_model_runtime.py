@@ -144,6 +144,31 @@ def test_public_default_updates_only_reference_and_keeps_running_client(runtime)
     reset.assert_not_called()
 
 
+def frozen(provider, **capabilities):
+    config = LLMConfig(model='some-model', api_key='k', base_url='https://fixture.invalid/v1', provider_name=provider,
+        binding=provider, max_output_tokens=200, capabilities=capabilities or None)
+    broker = UnifiedModelRuntime(resolver=lambda selection: (config, {'profile_id': 'p', 'model_id': 'm'},
+        resolved_model_snapshot(config, selection)), provider_factory=lambda config: FixtureProvider())
+    return broker.freeze(surface='workspace')
+
+
+def test_a_model_from_every_service_of_the_settings_takes_a_question():
+    """Ollama, LM Studio, AiHubMix and 22 others were refused before the service was asked."""
+    from deeptutor.services.provider_registry import PROVIDERS
+    # Sonar models search the web on their own and call no tools.
+    refused = {spec.name for spec in PROVIDERS if spec.name != 'perplexity'
+               and not resolved_model_snapshot(LLMConfig(model='some-model', binding=spec.name, provider_name=spec.name,
+                                                         api_key='k'))['capabilities']['tools']}
+    assert refused == set()
+    assert frozen('ollama')['resolved_model']['capabilities']['tools'] is True
+
+
+def test_what_the_learner_says_about_a_model_counts():
+    with pytest.raises(HTTPException) as error:
+        frozen('ollama', tools=False)
+    assert error.value.detail['code'] == 'model_tools_unsupported'
+
+
 def test_oauth_factory_selects_native_adapter_without_copying_credentials():
     from deeptutor.services.llm.provider_factory import _build_runtime_provider
     provider = SimpleNamespace()

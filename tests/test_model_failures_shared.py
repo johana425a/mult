@@ -45,7 +45,7 @@ def test_the_turn_knows_the_names_of_the_hosts_library(case):
     learner_side(case, code=case['code'])
 
 
-@pytest.mark.parametrize('cause', ['model_tls_failed', 'spending_limit_reached'])
+@pytest.mark.parametrize('cause', ['model_tls_failed', 'spending_limit_reached', 'model_tools_unsupported'])
 def test_new_causes_are_explained_and_not_repeated(cause):
     assert recovery.cause_blocks_retry(cause)
     assert recovery.terminal_retryable(cause=cause)

@@ -9,7 +9,7 @@ import {
   type LearnerFailureKind,
 } from "@/lib/learner-failure";
 
-const FIXED_BY_CONNECTING: ReadonlySet<LearnerFailureKind> = new Set(["model_needed", "setup_needed", "model_missing"]);
+const FIXED_BY_CONNECTING: ReadonlySet<LearnerFailureKind> = new Set(["model_needed", "setup_needed", "model_missing", "no_tools"]);
 
 /** The way to the page that a line about a missing or refused model names. */
 export function ConnectModelLink({ kind }: { kind: LearnerFailureKind }) {

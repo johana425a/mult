@@ -87,6 +87,7 @@ test('what the startup screen does after the data phase', () => {
   assert.equal(move.nextStep({ state: 'pending', reason: 'profile_pending' }, { relaunched: true }), 'continue_without_profile');
   assert.equal(move.nextStep({ state: 'pending', reason: 'previous_running' }, { relaunched: false }), 'previous_running');
   assert.equal(move.nextStep({ state: 'pending', reason: 'not_enough_space' }, { relaunched: false }), 'no_space');
+  assert.equal(move.nextStep({ state: 'profile_done', reason: 'file_in_use' }, { relaunched: false }), 'file_in_use');
   // A move that has begun can be postponed too: the services must not start then.
   for (const state of ['copying', 'profile_done']) {
     assert.equal(move.nextStep({ state, reason: 'profile_pending' }, { relaunched: false }), 'relaunch');

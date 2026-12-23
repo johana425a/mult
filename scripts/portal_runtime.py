@@ -520,7 +520,9 @@ def start_services(timeout=STARTUP_TIMEOUT, cancelled=None):
                 return {'services': results, 'startup': failure, 'timings': timings}
         started = time.monotonic()
         try:
-            readiness = wait_for_startup(max(0, timeout - (time.monotonic() - origin)), cancelled)
+            # One budget for the whole start. On a slow computer the Harness launcher alone can
+            # use it up, because it waits for a Host that still works.
+            readiness = wait_for_startup(max(timeout / 3, timeout - (time.monotonic() - origin)), cancelled)
             exit_code = 0 if readiness['ready'] else 130 if readiness['reason'] == 'cancelled' else 1
         finally:
             timings.append(_timing('all_services', 'readiness', started, origin, exit_code))

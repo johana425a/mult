@@ -222,17 +222,20 @@ class Store:
             row = db.execute(f'SELECT * FROM {table} WHERE id=?', (key,)).fetchone()
             return dict(row) if row else None
 
+    def counts(self):
+        """How many records there are, for the status that every start asks for again and again.
+
+        Reading them all to count them took the text of every material from the disk each time.
+        """
+        with self.connect() as db:
+            return {table: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+                    for table in ('materials', 'lessons', 'attempts')}
+
     def list(self, table):
         if table not in {'materials', 'lessons', 'attempts'}:
             raise ValueError('Unknown table')
         with self.connect() as db:
             return [dict(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY created_at DESC')]
-
-    def counts(self):
-        """How many rows each table has. The start asks twice a second, so nothing is read for it."""
-        with self.connect() as db:
-            return {table: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
-                    for table in ('materials', 'lessons', 'attempts')}
 
     def settings(self, secret=False):
         defaults = dict(model_mode='api', base_url='', model='', tts_enabled=True, tts_mode='local', tts_base_url='', tts_model='', tts_voice='', api_key='', tts_api_key='')

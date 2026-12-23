@@ -12,6 +12,11 @@ on:
         required: false
         default: ''
 
+      cases:
+        description: 'JSON list of where, hold, share, keep'
+        required: true
+        default: '[]'
+
 permissions:
   contents: read
   actions: read
@@ -28,24 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - where: new files held for 0.05 s
-            hold: 50
-            share: 3
-          - where: new files held for 0.3 s
-            hold: 300
-            share: 3
-          - where: new files held for 0.3 s and not to be written
-            hold: 300
-            share: 1
-          - where: the copied chats stay open
-            hold: 20
-            share: 3
-            keep: '\\staging\\learning-content\\.*chat_history\.db$'
-          - where: a copied file of the window stays open
-            hold: 20
-            share: 3
-            keep: '\\staging\\desktop-session\\.*000003\.log$'
+        include: ${{ fromJSON(inputs.cases) }}
     env:
       OLD_TAG: r11.7
       OLD_NAME: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
@@ -59,6 +47,7 @@ jobs:
             installer
             portal
             scripts
+            desktop
       - name: Installer to test
         run: python .github/ci/installer_artifact.py --run ${{ inputs.reuse_run }} --out D:\ci\setup
       - name: This branch's setup and scripts

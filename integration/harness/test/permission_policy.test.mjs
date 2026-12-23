@@ -264,16 +264,17 @@ test('a host approval card is granted only with the nonce issued with it', async
   ctx.agents = { get: id => id === agent.id ? agent : undefined, roots: () => [agent] };
   const surface = await createInteractionSurfaces(ctx, { profile: await mkdtemp(join(tmpdir(), 'surface-')),
     workspaces: { questionBinding: () => null, events: async () => ({ session: {} }), assertInteractive: async () => {} } });
-  const ask = ctx.handlers['user-questions/request'][0];
-  const card = policy.hostCard('repair_check', false, ['manage_repair verify']);
-  // The card is stored before it can be shown, which takes longer on a busy computer.
+  // A card is stored before it is shown, and a slow disk takes longer than any fixed wait.
   const shown = async () => {
-    for (;;) {
+    for (let tries = 0; tries < 400; tries++) {
       const [record] = (await surface.state(agent.id, { panel_poll: true })).pending_questions;
       if (record) return record;
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise(resolve => setTimeout(resolve, 25));
     }
+    throw new Error('The card did not appear within 10 seconds');
   };
+  const ask = ctx.handlers['user-questions/request'][0];
+  const card = policy.hostCard('repair_check', false, ['manage_repair verify']);
   const granted = ask({ agent, wait: { callId: 'cmd1' }, questions: [card] }, async () => {});
   const record = await shown();
   assert.equal(record.host_permission, true);

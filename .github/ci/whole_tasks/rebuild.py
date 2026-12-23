@@ -18,6 +18,29 @@ with open(old, 'rb') as source, open(payload, 'wb') as target:
     source.seek(offset)
     while size:
         block = source.read(min(size, 8 << 20)); target.write(block); size -= len(block)
+ASAR = 'runtime/desktop/resources/app.asar'
+
+
+def window_program(archive):
+    """app.asar with this branch's files of the window: new contents go to its end."""
+    _, header_size, _, length = struct.unpack('<4I', archive[:16])
+    header, body, changed = json.loads(archive[16:16 + length]), bytearray(archive[8 + header_size:]), []
+    for name, row in header['files'].items():
+        file = ROOT / 'desktop' / name
+        data = file.read_bytes()
+        if not name.endswith(('.png', '.ico')):
+            data = data.replace(b'\r\n', b'\n')
+        if bytes(body[int(row['offset']):int(row['offset']) + row['size']]).replace(b'\r\n', b'\n') == data.replace(b'\r\n', b'\n'):
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        row.update(size=len(data), offset=str(len(body)), integrity={'algorithm': 'SHA256', 'hash': digest, 'blockSize': 4194304, 'blocks': [digest]})
+        body += data
+        changed.append(name)
+    words = json.dumps(header, separators=(',', ':')).encode()
+    padded = words + b'\0' * (-len(words) % 4)
+    return struct.pack('<4I', 4, len(padded) + 8, len(padded) + 4, len(words)) + padded + bytes(body), changed
+
+
 MANIFEST = 'installer/payload-manifest.json'
 MADE_BY_THE_BUILD = {MANIFEST, 'installer/junctions.json', 'installer/uninstall-manifest.json'}
 with zipfile.ZipFile(payload, 'a', zipfile.ZIP_DEFLATED, allowZip64=True) as package:
@@ -30,6 +53,10 @@ with zipfile.ZipFile(payload, 'a', zipfile.ZIP_DEFLATED, allowZip64=True) as pac
         if name in MADE_BY_THE_BUILD: continue
         if name in names and package.read(name).replace(b'\r\n', b'\n') != data or name == 'scripts/patient_files.cjs':
             changed[name] = data
+    asar, files = window_program(package.read(ASAR))
+    print('window program, changed:', files)
+    if files:
+        changed[ASAR] = asar
     def put(name, data):
         for info in [info for info in package.filelist if info.filename == name]:
             package.filelist.remove(info); package.NameToInfo.pop(name, None)
