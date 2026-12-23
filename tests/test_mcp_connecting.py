@@ -12,16 +12,18 @@ sys.path[:0] = [str(ROOT), str(ROOT / "upstream/DeepTutor")]
 from deeptutor.services.mcp import manager as connecting  # noqa: E402
 from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig  # noqa: E402
 
-SLOW_SERVER = """
-import sys, time
-time.sleep(1.5)
+SERVER = """
+import os
 from mcp.server.fastmcp import FastMCP
 server = FastMCP("papers", log_level="ERROR")
 @server.tool()
 def search(query: str) -> str:
+    if query == "end":
+        os._exit(1)
     return "found " + query
 server.run()
 """
+SLOW_SERVER = "import time; time.sleep(1.5)" + SERVER
 SILENT_SERVER = "import time; time.sleep(120)"
 
 
@@ -57,6 +59,26 @@ def test_a_question_that_is_stopped_does_not_cost_the_tools(servers):
         answer = await tool.execute(query="ATP")
         await manager.shutdown()
         assert (answer.success, answer.content) == (True, "found ATP")
+
+    asyncio.run(scenario())
+
+
+def test_a_server_that_ended_is_started_again(servers):
+    async def scenario():
+        manager = servers(papers=SERVER)
+        await manager.ensure_started()
+        [tool] = manager.adapters_for()
+        assert "failed during the call" in (await tool.execute(query="end")).content
+        assert (await tool.execute(query="ATP")).content == "found ATP", "in the same answer"
+        assert (await tool.execute(query="end")).success is False
+        await manager.ensure_started()
+        assert states(manager) == {"papers": "connected"}, "and for the next question"
+
+        # Its program has gone without a call: nothing was sent, so the call is made again.
+        connection = manager._connections[(connecting.SHARED_OWNER, "papers")]
+        await connection.session._write_stream.aclose()
+        assert (await tool.execute(query="ADP")).content == "found ADP"
+        await manager.shutdown()
 
     asyncio.run(scenario())
 
