@@ -2593,15 +2593,8 @@ class _ExploreLoopHost(_BaseLoopHost):
                 new_message["content"] = summary
             summarized.append(new_message)
 
-        return DispatchOutcome(
-            sources=outcome.sources,
-            tool_messages=summarized,
-            terminate=outcome.terminate,
-            terminate_payload=outcome.terminate_payload,
-            pause=outcome.pause,
-            pause_payload=outcome.pause_payload,
-            pause_tool_call_id=outcome.pause_tool_call_id,
-        )
+        # The rest goes along, such as the pictures of pages that were opened.
+        return replace(outcome, tool_messages=summarized)
 
     def build_iteration_trace_meta(self, iteration: int) -> tuple[dict[str, Any], dict[str, Any]]:
         iter_call_id = new_call_id(f"quiz-explore-iter-{iteration}")
