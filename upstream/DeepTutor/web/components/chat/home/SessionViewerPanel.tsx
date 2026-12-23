@@ -1197,7 +1197,7 @@ const PreviewBody = memo(function PreviewBody({
 }) {
   const filename = source.filename;
 
-  if (kind === "office-text") {
+  if (kind === "office-text" || kind === "extracted-text") {
     const fallback = (
       <OfficeTextPreview
         filename={filename}
@@ -1205,7 +1205,7 @@ const PreviewBody = memo(function PreviewBody({
         url={previewUrl}
       />
     );
-    if (previewUrl) {
+    if (previewUrl && kind === "office-text") {
       return (
         <OfficePdfPreview url={previewUrl} filename={filename} fallback={fallback} />
       );

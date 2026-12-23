@@ -706,9 +706,9 @@
     },
     {
       "path": "docs/adr-0037-attached-source-reading.md",
-      "bytes": 3601,
-      "sha256": "318896504a221e6f24d8dcdec086ff64d366a2a95934e648727cf565d58ed952",
-      "git_blob_sha": "9989f8c175c829d2dbcfab73c6a2c7367b2a7654"
+      "bytes": 3899,
+      "sha256": "73fe9ee813cf26b576a7f198c0c9900289d9edd072160cc1ab5f547407e8bcef",
+      "git_blob_sha": "1ee6c8e72b52221810bf2ab463d4ebeb4c72b238"
     },
     {
       "path": "docs/adr-0038-open-question-card.md",
@@ -55543,9 +55543,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/SessionViewerPanel.tsx",
-      "bytes": 48842,
-      "sha256": "e71250a25b9772bb151f0c186fab48ef3aef76e425877e6afc52c900fb14283e",
-      "git_blob_sha": "b280bf2448b9030c11c8141fc40e97c61584af95"
+      "bytes": 48897,
+      "sha256": "f8699755291a99c063303f3ecd0a4005bfc1238b668e26219efd1d36aa166fb5",
+      "git_blob_sha": "ffeab6fe20438cd3e166b73f1b1da3426acdbccc"
     },
     {
       "path": "upstream/DeepTutor/web/components/chat/home/SetupCredentialCard.tsx",
@@ -56083,9 +56083,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/knowledge/KbFilePreview.tsx",
-      "bytes": 12920,
-      "sha256": "5f258c269be0c3dfd76f1878c7911f18e3ef53356bd97d4fbb18aa1346d0b497",
-      "git_blob_sha": "8742d03adfa8fc172c390d9540d2c4f60bd3056a"
+      "bytes": 13169,
+      "sha256": "03bd78cd27ba691000ebfc543dc51823da9ff2e92f8b69488b11459a3a0a2f95",
+      "git_blob_sha": "73bd6eb6c260f0736ce7187f65afc912fb5fdf74"
     },
     {
       "path": "upstream/DeepTutor/web/components/knowledge/KbFilesTab.tsx",
@@ -62503,9 +62503,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/tests/file-previewer.test.ts",
-      "bytes": 1617,
-      "sha256": "296a70d98688fa4304f30227a2d38b17b7889c92c42ea818164d890f25964eaf",
-      "git_blob_sha": "7b239eee369f1cceadd7e2036f810dfd50ad0470"
+      "bytes": 2435,
+      "sha256": "0211e7a8ea2a5e218c2642a1c6b8748cd2104e3c605cf442fb38297824d217bd",
+      "git_blob_sha": "571583461d4c2b2fe7e3ef79c6ed51a29b18d9c3"
     },
     {
       "path": "upstream/DeepTutor/web/tests/file-tab-actions.spec.tsx",
