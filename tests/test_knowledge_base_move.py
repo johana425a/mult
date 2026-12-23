@@ -1,16 +1,22 @@
 """A knowledge base can be moved to another workspace and back again (ADR 0034)."""
 from pathlib import Path
 import sys
+import threading
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "upstream/DeepTutor")]
 
+from deeptutor.knowledge.manager import KnowledgeBaseManager  # noqa: E402
 from deeptutor.multi_user import grants, paths  # noqa: E402
 from deeptutor.multi_user.context import reset_current_user, set_current_user  # noqa: E402
 from deeptutor.multi_user.knowledge_access import current_kb_manager, resolve_kb  # noqa: E402
-from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError  # noqa: E402
+from deeptutor.services.workspace import (  # noqa: E402
+    ContentWorkspaceService,
+    WorkspaceError,
+    kb_move,
+)
 from deeptutor.services.workspace.context import workspace_context  # noqa: E402
 from deeptutor.services.workspace.kb_move import move_kb, preview_kb_move  # noqa: E402
 from deeptutor.services.workspace.knowledge import move_aliases, qualified_kb_id  # noqa: E402
@@ -72,6 +78,30 @@ def test_it_comes_back_to_a_place_it_was_in(route):
     assert text_of(ids[0]) == "酶"
     [row] = [r for r in service._catalog() if r["workspace_id"] == user["workspace_id"]]
     assert row["resources"]["knowledge_bases"] == [ids[0]]
+
+
+def test_what_is_saved_about_another_one_while_it_is_copied_stays(monkeypatch):
+    moved_to = ContentWorkspaceService().create_workspace("研究")["workspace_id"]
+    make("生化", "酶")
+    make("细胞", "膜")
+    root, copy, others = current_kb_manager().base_dir, kb_move._copy_kb, []
+
+    def fail():
+        KnowledgeBaseManager(str(root)).update_kb_status("细胞", "error", {"stage": "error"})
+
+    def copy_while_another_one_fails(source, destination):
+        # It is saved now, or as soon as the move lets it.
+        others.append(threading.Thread(target=fail))
+        others[0].start()
+        others[0].join(0.5)
+        copy(source, destination)
+
+    monkeypatch.setattr(kb_move, "_copy_kb", copy_while_another_one_fails)
+    move_kb(qualified_kb_id("生化"), moved_to)
+    others[0].join(30)
+
+    left = KnowledgeBaseManager(str(root)).config["knowledge_bases"]
+    assert {name: entry["status"] for name, entry in left.items()} == {"细胞": "error"}
 
 
 def test_the_place_that_it_left_is_not_given_to_another_one():

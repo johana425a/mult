@@ -94,6 +94,10 @@ _ORPHAN_PRUNE_GRACE_SECONDS = 60
 # Normal indexing writes kb_config.json, which invalidates the snapshot at once.
 _CATALOG_CACHE_SECONDS = 2.0
 
+# Files are prepared by this process. A state saved before it started belongs
+# to work that has ended, whether its end was saved or not.
+_STARTED_AT = datetime.now()
+
 
 def _entry_updated_after(kb_entry: dict | None, cutoff: datetime) -> bool:
     """Return True when the entry's ``updated_at`` is strictly after ``cutoff``.
@@ -452,6 +456,18 @@ class KnowledgeBaseManager:
             kb_dir = self.base_dir / kb_name
             legacy_storage = kb_dir / "rag_storage"
             has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
+            progress = kb_entry.get("progress")
+            if (
+                kb_entry.get("status") in {"initializing", "processing"}
+                and not _entry_updated_after(kb_entry, _STARTED_AT)
+                and not (isinstance(progress, dict) and progress.get("stage") == "error")
+                and has_ready_provider_index(kb_dir, provider)
+            ):
+                # Its page shows it as ready (see ``get_info``); a move and
+                # the tutor go by what is saved here.
+                kb_entry["status"] = "ready"
+                kb_entry.pop("progress", None)
+                config_changed = True
             if (
                 provider == DEFAULT_PROVIDER
                 and legacy_storage.exists()

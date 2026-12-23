@@ -179,6 +179,31 @@ def test_a_change_waits_for_the_one_of_another_process(library):
     assert status_of(library, "物理") == status_of(library, "化学") == "ready"
 
 
+@pytest.mark.parametrize(
+    ("updated_at", "stage", "status"),
+    [
+        ("2000-01-01T00:00:00", "processing_documents", "ready"),
+        ("2000-01-01T00:00:00", "error", "processing"),
+        ("2999-01-01T00:00:00", "processing_documents", "processing"),
+    ],
+)
+def test_one_that_can_be_searched_is_ready_after_a_restart(
+    library, monkeypatch, updated_at, stage, status
+):
+    monkeypatch.setattr(
+        manager_module, "has_ready_provider_index", lambda folder, _: folder.name == "物理"
+    )
+    catalog = saved(library)
+    for name in ("物理", "化学"):
+        catalog["knowledge_bases"][name] |= {"updated_at": updated_at, "progress": {"stage": stage}}
+    write(library, catalog)
+
+    KnowledgeBaseManager(str(library)).list_knowledge_bases()
+
+    assert status_of(library, "物理") == status
+    assert status_of(library, "化学") == "processing"
+
+
 def test_a_list_that_cannot_be_read_is_not_taken_for_an_empty_one(library, monkeypatch):
     manager = KnowledgeBaseManager(str(library))
     names, before = manager.list_knowledge_bases(), saved(library)
