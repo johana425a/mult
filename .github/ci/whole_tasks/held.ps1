@@ -14,7 +14,18 @@ $python = Join-Path $root 'runtime\python\python.exe'
 $run = Join-Path $PSScriptRoot 'run.py'
 New-Item -ItemType Directory -Force C:\tmp\e2e | Out-Null
 Set-Location C:\tmp\e2e
-if ($Waits) { Copy-Item (Join-Path $source 'scripts\sitecustomize.py') (Join-Path $root 'scripts\sitecustomize.py') -Force }
+if ($Waits) {
+    foreach ($name in 'sitecustomize.py', 'patient_files.cjs', 'runtime_paths.py', 'harness_runtime.py', 'openmaic_runtime.py', 'render_runtime.py') {
+        $old = Join-Path $root "scripts\$name"
+        if (Test-Path $old) { git -C $source diff --no-index --stat -- $old (Join-Path $source "scripts\$name") }
+        Copy-Item (Join-Path $source "scripts\$name") $old -Force
+    }
+    New-Item -ItemType Directory -Force (Join-Path $source 'runtime') | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $source 'runtime\harness') -Target (Join-Path $root 'runtime\harness') | Out-Null
+    $clock = Get-Date
+    & (Join-Path $root 'runtime\node\node.exe') --test --test-reporter=spec (Join-Path $source 'tests\patient-files.test.mjs') 2>&1 | ForEach-Object { Write-Host "  node | $_" }
+    Write-Host ("the check of the Node waits: exit {0}, {1:n0} s" -f $LASTEXITCODE, ((Get-Date) - $clock).TotalSeconds)
+}
 Write-Host "the program waits for such files: $(if ($Waits) { 'yes' } else { 'no, as in the installer' })"
 
 function Service([string]$Name) {

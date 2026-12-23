@@ -33,24 +33,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - where: new files held for 0.05 s, without the waits
+          - where: new files held for 0.05 s, with the waits
             hold: 50
-            waits: ''
-            names: ${{ inputs.older_run }}
-          - where: new files held for 0.3 s, without the waits
-            hold: 300
-            waits: ''
-            names: ${{ inputs.older_run }}
+            waits: 'yes'
+            names: ${{ inputs.compare_run }}
           - where: new files held for 0.3 s, with the waits
             hold: 300
             waits: 'yes'
             names: ${{ inputs.compare_run }}
+          - where: new files held for 0.8 s, with the waits
+            hold: 800
+            waits: 'yes'
+            names: ${{ inputs.older_run }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             .github
             scripts
+            tests
             upstream/DeepTutor/deeptutor
       - name: Installer to test
         env:
