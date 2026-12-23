@@ -1,6 +1,6 @@
 "use client";
 
-import { knowledgeBaseName, knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseName, knowledgeBaseRef, provenanceText } from "@/lib/knowledge-helpers";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Database } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -167,7 +167,7 @@ export default function KnowledgeSelector({
                         {kb.name}
                         {kb.provenance_label && (
                           <span className="ml-2 opacity-60">
-                            {t(kb.provenance_label)}
+                            {provenanceText(kb.provenance_label, t)}
                           </span>
                         )}
                       </span>

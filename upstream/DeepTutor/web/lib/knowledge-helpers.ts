@@ -234,6 +234,18 @@ export const embeddingLabel = (
   return dimension ? `${model} · ${dimension}${t("d")}` : model;
 };
 
+// The server's own words for where a material comes from. Every other label is the
+// name that the learner gave to a workspace, and a name is shown as it was typed.
+const OWN_PROVENANCE_LABELS = new Set([
+  "Account library",
+  "Admin workspace",
+  "Assigned by admin",
+  "Created by you",
+]);
+
+export const provenanceText = (label: string, t: (key: string) => string): string =>
+  OWN_PROVENANCE_LABELS.has(label) ? t(label) : label;
+
 export const providerConnectionStatus = (provider: {
   id: string;
   configured?: boolean;

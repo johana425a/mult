@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { BookOpen, Database, NotebookPen } from "lucide-react";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { shownDescription } from "@/lib/builtin-descriptions";
+import { provenanceText } from "@/lib/knowledge-helpers";
 import { listSkills } from "@/lib/skills-api";
 import { listNotebooks } from "@/lib/notebook-api";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -132,7 +133,7 @@ export default function AssetPicker({
             .map((kb) => ({
               id: kb.id || kb.name,
               label: kb.name,
-              hint: kb.provenance_label && t(kb.provenance_label),
+              hint: kb.provenance_label && provenanceText(kb.provenance_label, t),
             })),
         );
         setSkills(

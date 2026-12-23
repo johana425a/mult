@@ -84,6 +84,9 @@ export function initI18n(language?: unknown) {
     defaultNS: "app",
     ns: ["app", "deepsteam"],
     keySeparator: false,
+    // No key names its namespace: "a:b" is a text with a colon, often one of the server's,
+    // and must not lose what stands in front of it.
+    nsSeparator: false,
     interpolation: {
       escapeValue: false,
     },

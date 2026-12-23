@@ -1,7 +1,7 @@
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseRef, provenanceText } from "@/lib/knowledge-helpers";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useState } from "react";
@@ -236,7 +236,7 @@ export default function KnowledgeBaseDetail({
                 )}
                 {(kb.assigned || kb.provenance_label) && (
                   <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                    {t(kb.provenance_label || "Assigned by admin")}
+                    {provenanceText(kb.provenance_label || "Assigned by admin", t)}
                   </span>
                 )}
                 <KbStatusBadge
