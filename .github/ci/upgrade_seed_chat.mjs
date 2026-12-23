@@ -1,6 +1,7 @@
-/** One finished chat in an older DeepSteam's Harness, made by that version's own Host (CI only).
+/** One finished chat and one folder outside the app in an older DeepSteam's Harness, made by that
+ * version's own Host (CI only).
  *
- *     <old>/runtime/node/node.exe upgrade_seed_chat.mjs <old install root> <old state root> <out.json>
+ *     <old>/runtime/node/node.exe upgrade_seed_chat.mjs <old install root> <old state root> <folder outside> <out.json>
  *
  * The Host files a chat under the name of its working folder. When the data moved to a new version,
  * that name stayed behind and the new version's Host did not start (issue 67). The model is a
@@ -10,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [root, state, output] = process.argv.slice(2);
+const [root, state, outside, output] = process.argv.slice(2);
 const harness = join(root, 'runtime', 'harness'), profile = join(state, 'runtime', 'harness-state', 'profile');
 const old = name => import(pathToFileURL(join(harness, name)).href);
 const { createHost } = await old('host.mjs'), { requestCredential } = await old('credentials.mjs');
@@ -36,6 +37,7 @@ const host = await createHost({ profile, sessions: join(profile, 'sessions'), po
     resolved_model: { provider: 'ci', model: 'ci', selection_source: 'default' },
     runWithCredentials: callback => requestCredential.run({ apiKey: 'ci-no-key' }, callback) }),
   resolveWorkspaceMetadata: async () => null });
+const { workspace: external } = await host.workspaces.register({ path: outside, name: 'CI folder outside' });
 const { workspace } = await host.workspaces.register({ path: folder, name: 'CI learner' });
 const { session } = await host.workspaces.createSession({ workspace_id: workspace.id });
 await host.workspaces.turn(session.id, { text: question });
@@ -47,5 +49,5 @@ for (const end = Date.now() + 60000; !events.some(event => event.type === 'turn/
 }
 if (!JSON.stringify(events).includes(answer)) throw new Error('the older Host did not keep the answer: ' + JSON.stringify(events).slice(-600));
 await host.ctx.fiber.dispose(); model.close();
-await writeFile(output, JSON.stringify({ session: session.id, workspace: workspace.id, folder, question, answer }));
+await writeFile(output, JSON.stringify({ session: session.id, workspace: workspace.id, folder, external: external.path, question, answer }));
 process.exit(0);
