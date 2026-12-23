@@ -58417,9 +58417,9 @@
     },
     {
       "path": "upstream/DeepTutor/web/components/space/learning/PathTitle.tsx",
-      "bytes": 5435,
-      "sha256": "a5b1251a038f611f09f6f8ad8ce84b1b07b997303657c0ae2364fbcc4f44a76e",
-      "git_blob_sha": "0a4e65802b618f469f848ce17abb0e3c50961d04"
+      "bytes": 5299,
+      "sha256": "112581e10ff4ff76934f94084feaed9e48a306d2bb9f7ac3094979ac33bebd93",
+      "git_blob_sha": "35bfe467f8746429f3a30691f1654e9ab13100ff"
     },
     {
       "path": "upstream/DeepTutor/web/components/space/learning/ProgressRing.tsx",
