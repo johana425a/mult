@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib
 import logging
@@ -64,6 +65,16 @@ class RAGService:
             self._pipelines[provider] = get_pipeline(name=provider, kb_base_dir=self.kb_base_dir)
         return self._pipelines[provider]
 
+    async def _ready_pipeline(self, provider: str):
+        """The same, with its libraries loaded beside the event loop.
+
+        Loading them the first time takes seconds, and every chat and screen of
+        the app waited for it.
+        """
+        if provider not in self._pipelines:
+            await asyncio.to_thread(self._get_pipeline, provider)
+        return self._get_pipeline(provider)
+
     @with_kb_embedding
     async def initialize(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         return await self._index(kb_name, file_paths, "initialize", kwargs)
@@ -79,7 +90,7 @@ class RAGService:
         from .kb_paths import resolve_kb_dir
 
         provider = self._resolve_provider(kb_name)
-        pipeline = self._get_pipeline(provider)
+        pipeline = await self._ready_pipeline(provider)
         operation = getattr(pipeline, method, None) or pipeline.initialize
         if current_run() is not None:
             return await operation(kb_name=kb_name, file_paths=file_paths, **kwargs)
@@ -156,7 +167,7 @@ class RAGService:
             )
 
             self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
-            pipeline = self._get_pipeline(provider)
+            pipeline = await self._ready_pipeline(provider)
 
             await self._emit_tool_event(
                 event_sink,
@@ -319,7 +330,7 @@ class RAGService:
     async def delete(self, kb_name: str) -> bool:
         provider = self._resolve_provider(kb_name)
         self.logger.info(f"Deleting KB '{kb_name}' (provider={provider})")
-        pipeline = self._get_pipeline(provider)
+        pipeline = await self._ready_pipeline(provider)
 
         if hasattr(pipeline, "delete"):
             return await pipeline.delete(kb_name=kb_name)

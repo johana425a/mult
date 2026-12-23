@@ -152,7 +152,10 @@ export function materialNote(
         : t('A long document. Reading it takes {{time}} the first time it is used.', { time }),
     }
   }
-  if (!progress.empty) return null
+  if (!progress.empty) {
+    // The reading has ended, but not at the end of the document.
+    return progress.units_read < progress.unit_count ? { tone: 'problem', text: whyNot(progress, t) } : null
+  }
   return {
     tone: 'problem',
     text: progress.pictures

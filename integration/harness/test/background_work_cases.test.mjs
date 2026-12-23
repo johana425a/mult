@@ -207,6 +207,30 @@ test('case 10: deleting a draft, goal or conversation ends its own work only', a
   await h.ledger.close();
 });
 
+test('case 10: of two who wait, one stops: the other gets it, and when that one stops too it ends, also after a restart', async () => {
+  // Issue 59: a conversation and a book share the notes on one material.
+  const directory = await folder();
+  let h = await host({ directory }), reads = defineReading(h.ledger, { page: () => delay(20) });
+  const { id } = await h.ledger.request(reading('same', 30, { wanted_by: 'conversation:a' }));
+  await h.ledger.request(reading('same', 30, { wanted_by: 'book:b' }));
+  await until(() => reads.length > 2);
+  await h.ledger.leave(id, { wanted_by: 'conversation:a' });
+  await h.ledger.close();
+
+  h = await host({ directory }); reads = defineReading(h.ledger, { page: () => delay(20) });
+  assert.deepEqual(h.ledger.get(id).wanted_by, ['book:b']);
+  await until(() => reads.length > 2);
+  await h.ledger.leave(id, { wanted_by: 'book:b' });
+  await h.reaches(id, 'stopped');
+  assert.ok(reads.length < 20);
+  await h.ledger.close();
+
+  h = await host({ directory }); reads = defineReading(h.ledger, { page: () => delay(20) });
+  await delay(150);
+  assert.deepEqual([h.ledger.get(id).state, reads.length], ['stopped', 0]);
+  await h.ledger.close();
+});
+
 test('case 11: a changed file is read again, the others are not opened', async () => {
   const h = await host(), opened = [];
   defineWork(h.ledger, 'sync', {
