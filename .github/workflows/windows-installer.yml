@@ -296,6 +296,13 @@ jobs:
             sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
             old_root: D:\i\DeepSteam-r11.7
             new_root: D:\i\DeepSteam
+          - old: r11.7
+            interrupt: killed-twice
+            tag: r11.7
+            name: DeepSteam-Setup-2026.12.21-r11.7-x64.exe
+            sha256: 5ea00157ecd57222acd2d87b1c3b98ba446e2b715d3c055d8527ba23878f48c5
+            old_root: D:\i\DeepSteam-r11.7
+            new_root: D:\i\DeepSteam
     env:
       OLD_TAG: ${{ matrix.tag }}
       OLD_NAME: ${{ matrix.name }}

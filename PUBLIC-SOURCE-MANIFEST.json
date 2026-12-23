@@ -52,9 +52,9 @@
     },
     {
       "path": ".github/ci/upgrade_interrupt.py",
-      "bytes": 9148,
-      "sha256": "90abc22279e1bd305003cfcfa24d39711d03a920e05576779dd590f5f4eff744",
-      "git_blob_sha": "43511342425366bc10188574b900ddbe1c3bf533"
+      "bytes": 10420,
+      "sha256": "3ced076c504fbde9d6b227005fdf5e7d34a0806857e6c257f684a6be4dea4496",
+      "git_blob_sha": "b7c37021fddf343069d5f41ac822ae8d1ef114dd"
     },
     {
       "path": ".github/ci/upgrade_rows.py",
@@ -106,9 +106,9 @@
     },
     {
       "path": ".github/ci/windows_upgrade.ps1",
-      "bytes": 13729,
-      "sha256": "a785f6cb1727c7c2440a23c1b557374ef2a0589da0898b3353c27774c3ff13ce",
-      "git_blob_sha": "b7a9a7266bc6f1065ab86b9c9fd5f1d8087f4d55"
+      "bytes": 13781,
+      "sha256": "571e66212fc706f908dea28fff394d246fe301ba33763add537729c737eca014",
+      "git_blob_sha": "9214b75f65b9400a7d386a0693ad6dbce318a612"
     },
     {
       "path": ".github/workflows/backend-tests.yml",
@@ -118,9 +118,9 @@
     },
     {
       "path": ".github/workflows/windows-installer.yml",
-      "bytes": 20642,
-      "sha256": "84436d2f544285c1dd5aa966176e460388585fadd484c11133a1eed005742c81",
-      "git_blob_sha": "eb0b41a601731f89dd2ac72cc798b31378f32fae"
+      "bytes": 20948,
+      "sha256": "06b5c78512dbf8cfcacf1932ab51ceef7d5f19351587d65d0d8273d7e1664196",
+      "git_blob_sha": "8efa1b5c577249baf4dbdb061026b05865e7cac4"
     },
     {
       "path": ".gitignore",
@@ -262,9 +262,9 @@
     },
     {
       "path": "desktop/main.cjs",
-      "bytes": 59545,
-      "sha256": "67e0aaba955ab32185850ce995da127e8f99ba55d708af309b7254f506aa6e68",
-      "git_blob_sha": "de5b24cbb744ffc529e89b77400ebe0bafac583b"
+      "bytes": 59712,
+      "sha256": "a7fcbb83f33393fbd52f16d9765cc4200c98cb8d8c3f3772b41907be93b1e6e2",
+      "git_blob_sha": "edb5b7303ca5b3f1db47b71b0b112c27001bf32a"
     },
     {
       "path": "desktop/oauth-placeholder.cjs",
@@ -304,15 +304,15 @@
     },
     {
       "path": "desktop/previous-install.cjs",
-      "bytes": 19005,
-      "sha256": "adef4bbff9ac02e44219fa50c6009e0dfb637ba02dd73935876cce6030a817de",
-      "git_blob_sha": "79fcfeaa164b51d183eec0d8ef586f7f3928b87c"
+      "bytes": 22027,
+      "sha256": "da9c239c3ee9bf5f44e5febb806379d53bdb2e8666aa8c4367d9b2f178b9489b",
+      "git_blob_sha": "0516a1ec8953814af6c5f4213ab1210512b67d4a"
     },
     {
       "path": "desktop/previous-install.test.cjs",
-      "bytes": 7870,
-      "sha256": "d7eb399810e1b965ab47415c9418fda3cc7bc2d8ea6357afb75fe8ba1af7302e",
-      "git_blob_sha": "f75d7dd686c875e9cc861578bb76e41423b132d5"
+      "bytes": 10212,
+      "sha256": "44009f26e81fc07752f01718a6eeecc9b373a2e26e674c9eaf18d24a867876b1",
+      "git_blob_sha": "12a38556655d2b912f817276c9d79c45bf98437d"
     },
     {
       "path": "desktop/service-wait.cjs",
@@ -370,9 +370,9 @@
     },
     {
       "path": "desktop/startup.test.cjs",
-      "bytes": 49933,
-      "sha256": "a17b363544fddbddc3c8b2effc882a2b33dd8aeed2d17dc7b2b445b1dee66349",
-      "git_blob_sha": "50c55a8bc75338ba19f7bb86f4458b97ee847b7d"
+      "bytes": 51676,
+      "sha256": "7ab605b9b90c1f1a5cf58e3d063fbd4953897f3398d6cead60e85577ca2896cf",
+      "git_blob_sha": "903a5ddebc2327c73a02e18dc25c559317c44b7e"
     },
     {
       "path": "desktop/storage-migration.cjs",
@@ -574,9 +574,9 @@
     },
     {
       "path": "docs/adr-0020-previous-install-migration.md",
-      "bytes": 7027,
-      "sha256": "8a23cbaa7b1910b51b9a3a7f3f9d6e0c33e3693a4f1167b40ef223afe1e77628",
-      "git_blob_sha": "028abb2def305e114e96e12c611151dbdefd32be"
+      "bytes": 10861,
+      "sha256": "8633ec318805a9892e22fdedc6f289c903d1aeb5ff5ebad275f2795fc007a7ff",
+      "git_blob_sha": "cf3d6688497beb048289f634b6b87ed8a61fc319"
     },
     {
       "path": "docs/adr-0020-today-home.md",
@@ -1108,15 +1108,15 @@
     },
     {
       "path": "docs/release-r11.8.1.md",
-      "bytes": 4692,
-      "sha256": "daf8a5c9c23b23c9675cab43e6045bd8cbfedcfc9b67de6ed9718150927ab56c",
-      "git_blob_sha": "6493cdad471af3eea297a4faf4e023b4c28bcd28"
+      "bytes": 4809,
+      "sha256": "4c56fb8c7bbc6843676cff51f364b708fd9eebea1d93c95a298c460898f6aaa7",
+      "git_blob_sha": "7e37ec2406154bb55bfade1b6da849b21347fad1"
     },
     {
       "path": "docs/release-workflow.md",
-      "bytes": 8758,
-      "sha256": "07e940c1cd8cdf5fcab6f3a9f924e3a1810106ef476fa82e4a72deaeb1438753",
-      "git_blob_sha": "eeee819cb2e5bab7dd12affb9127e093a510ef3e"
+      "bytes": 8812,
+      "sha256": "ff437eb2e048eeedf5c81735e5ad6dec7c9a09c5a6b8a09e278578e496248dc8",
+      "git_blob_sha": "93d30024497187907673a0dd831796b39e916602"
     },
     {
       "path": "docs/review-guide.md",
@@ -6586,9 +6586,9 @@
     },
     {
       "path": "scripts/previous_install_migration.py",
-      "bytes": 45629,
-      "sha256": "b0cf2190ef82224aa45529c0fca82fe34c734016b923a08787952340cef348a7",
-      "git_blob_sha": "0dc1dc031950f0e4395dc8528e1852bcd2a30d27"
+      "bytes": 54295,
+      "sha256": "3076fa6d30667559b3e07a5ad8710aa028b29f35ea6eec9f61d121f2aaded9f5",
+      "git_blob_sha": "9b391316c7a6610c5ce40936d0f94c43dfdf7095"
     },
     {
       "path": "scripts/release_version.py",
@@ -8242,9 +8242,9 @@
     },
     {
       "path": "tests/test_previous_install_migration.py",
-      "bytes": 27722,
-      "sha256": "262d4f7060c34f5a3ccdbfc956597c822dd2df7ce5bd7ed54147c98f4523810f",
-      "git_blob_sha": "c90a55e894a118593a912c949cb947aaa944df9b"
+      "bytes": 44381,
+      "sha256": "2c071608af00f22e8d1f6b43b7b7bb77196bbdebde33522d04ed800804fb9f69",
+      "git_blob_sha": "a380a1e13e1e78c8d55059c215ed035383c97b62"
     },
     {
       "path": "tests/test_provider_display_name.py",

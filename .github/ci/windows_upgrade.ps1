@@ -10,7 +10,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Work,
     [string]$OldRoot = 'D:\i\DeepSteam',
     [string]$NewRoot = 'D:\i\DeepSteam-new',
-    [ValidateSet('', 'changed', 'killed')][string]$Interrupt = ''
+    [ValidateSet('', 'changed', 'killed', 'killed-twice')][string]$Interrupt = ''
 )
 $ErrorActionPreference = 'Stop'
 $results = [ordered]@{}
@@ -136,7 +136,8 @@ try {
             Open-NewDesktop
             if (-not $disturb.WaitForExit(1200 * 1000)) { try { $disturb.Kill() } catch { }; throw 'the helper did not end' }
             foreach ($log in 'interrupt.out.txt', 'interrupt.err.txt') { Get-Content -LiteralPath (Join-Path $Work $log) | ForEach-Object { Write-Host "  | $_" } }
-            if (-not (Get-Content -LiteralPath $answer -Raw | ConvertFrom-Json).interrupted) { throw 'the move was not interrupted, so this run proves nothing' }
+            $seen = Get-Content -LiteralPath $answer -Raw | ConvertFrom-Json
+            if ($seen.interrupted -lt $seen.wanted) { throw 'the move was not interrupted, so this run proves nothing' }
         }
         Step 'the new version is used and closed' {
             # Either the new version opens, or it stops with a message until the move can go on.

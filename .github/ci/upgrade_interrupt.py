@@ -3,7 +3,7 @@
 Run with the new installation's Python:
 
     upgrade_interrupt.py prepare <expected.json>
-    upgrade_interrupt.py interrupt <changed|killed> <new root> <expected.json> <out.json>
+    upgrade_interrupt.py interrupt <changed|killed|killed-twice> <new root> <expected.json> <out.json>
     upgrade_interrupt.py use <new root> <expected.json>
     upgrade_interrupt.py check <new root> <expected.json> <before.json> <report.json>
 
@@ -12,10 +12,11 @@ folder, so that its copy takes long enough to be interrupted. ``interrupt``
 waits for the move that the new desktop starts and disturbs it in a way that
 happens on a learner's computer: ``changed`` keeps writing to that file, as an
 older window that is still open does; ``killed`` ends the move's process once
-it copies that folder. ``use`` writes what a learner writes in the new version
+it copies that folder, and ``killed-twice`` also the one that the desktop
+starts in its place. ``use`` writes what a learner writes in the new version
 meanwhile. ``check`` runs after the next start: nothing written in the new
 version may be missing, the older installation is unchanged, and the move
-either finished or names each part that it left behind.
+either finished or names each part that it left behind (ADR 0020).
 """
 from __future__ import annotations
 
@@ -36,6 +37,10 @@ FOLDER = "learning-content"  # the item of the move that holds it
 SIZE = 1024 * 1024 * 1024
 NOTE = "data/deeptutor/notes/written-in-the-new-version.md"
 CLASSROOM = "data/openmaic/classrooms/ci-new.json"
+# How the move has ended after the second launch. "changed" stops the first
+# launch until the older window is closed; after "killed" the desktop runs the
+# move once more; after "killed-twice" the new version opens without the rest.
+ENDS = {"changed": "done", "killed": "done", "killed-twice": "partial"}
 
 
 def load(path: str) -> dict:
@@ -72,9 +77,11 @@ def prepare(expected_file: str) -> None:
     Path(expected_file).write_text(json.dumps(expected, indent=2), encoding="utf-8")
 
 
-def find_move():
+def find_move(ended: set):
     import psutil
     for process in psutil.process_iter():
+        if process.pid in ended:
+            continue
         try:
             command = process.cmdline()
         except psutil.Error:
@@ -86,34 +93,40 @@ def find_move():
 
 def interrupt(how: str, root: Path, expected_file: str, out: str) -> None:
     import psutil
+    expected = load(expected_file)
+    expected["interrupt"] = how
+    Path(expected_file).write_text(json.dumps(expected, indent=2), encoding="utf-8")
     state = state_root(root)
-    large = Path(load(expected_file)["state_root"]) / LARGE
-    result = {"how": how, "seen": False, "interrupted": False}
-    writer = large.open("ab", buffering=0) if how == "changed" else None
+    result = {"how": how, "moves_seen": 0, "interrupted": 0, "wanted": 2 if how == "killed-twice" else 1}
+    writer = (Path(expected["state_root"]) / LARGE).open("ab", buffering=0) if how == "changed" else None
+    ended: set = set()
     try:
-        deadline = time.monotonic() + 900
-        move = None
-        while move is None and time.monotonic() < deadline:
-            move = find_move()
-            time.sleep(0.02)
-        if move is None:
-            return
-        result["seen"] = True
-        # A move that waits for the older app instead of giving up is right as
-        # well: the "older window" closes after two minutes.
-        deadline = time.monotonic() + 120
-        while move.is_running() and move.status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline:
-            copying = (journal(state).get("items") or {}).get(FOLDER, {}).get("state") == "copying"
-            if writer:
-                writer.write(b"\0" * 65536)
-                result["interrupted"] = result["interrupted"] or copying
-            elif copying:
-                move.kill()
-                result["interrupted"] = True
-                break
-            time.sleep(0.01)
-    except psutil.NoSuchProcess:
-        pass
+        while result["interrupted"] < result["wanted"]:
+            deadline = time.monotonic() + (120 if ended else 900)
+            while (move := find_move(ended)) is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if move is None:
+                return
+            result["moves_seen"] += 1
+            copying = False
+            try:
+                # A move that waits for the older app instead of giving up is
+                # right as well: the "older window" closes after two minutes.
+                deadline = time.monotonic() + 120
+                while move.is_running() and move.status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline:
+                    copying = copying or (journal(state).get("items") or {}).get(FOLDER, {}).get("state") == "copying"
+                    if writer:
+                        writer.write(b"\0" * 65536)
+                    elif copying:
+                        move.kill()
+                        break
+                    time.sleep(0.01)
+            except psutil.NoSuchProcess:
+                pass
+            ended.add(move.pid)
+            if not copying:
+                return   # it ended before that folder
+            result["interrupted"] += 1
     finally:
         if writer:
             writer.close()
@@ -176,6 +189,8 @@ def check(root: Path, expected: dict, before: dict) -> dict:
             record("learning engine lists the new chat", False, type(error).__name__)
 
     moved = journal(state)
+    wanted = ENDS[expected["interrupt"]]
+    record(f"the move ended as {wanted}", moved.get("state") == wanted, brief(moved))
     if moved.get("state") == "done":
         return results | upgrade_verify.check(root, expected, before)
 
@@ -186,8 +201,11 @@ def check(root: Path, expected: dict, before: dict) -> dict:
     shown = json.loads(status[-1]) if status else {}
     items = moved.get("items") or {}
     unnamed = [key for key, item in items.items() if item.get("state") not in ("done", "absent") and key not in shown.get("failed", [])]
-    record("the move ended", moved.get("state") in ("partial", "skipped"), brief(moved))
-    record("parts left behind are named", bool(shown.get("failed")) and not unnamed, {"shown": shown, "unnamed": unnamed})
+    record("parts left behind are named", bool(shown.get("failed") or shown.get("incomplete")) and not unnamed,
+           {"shown": shown, "unnamed": unnamed})
+    if items.get("learning-records", {}).get("state") == "done":
+        record("learning records copied", one(state / "data/learning.sqlite3", "SELECT count(*) FROM attempts WHERE id=?",
+                                              expected["learning"]["attempt"]))
     record("older installation unchanged", *upgrade_verify.unchanged(expected, before))
     try:
         record("new version serves", upgrade_verify.get("http://127.0.0.1:3791/api/status")[0] == 200)
