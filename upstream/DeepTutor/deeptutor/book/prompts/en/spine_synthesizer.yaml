@@ -50,11 +50,11 @@ draft_system: |
   - ``summary`` stands in the contents of the book for its reader and says only
     what the chapter is about.
   - ``author_notes`` are for whoever writes the chapter and never stand in the
-    book: what ``learner_request`` asks of the writing, as far as it concerns
-    this chapter, such as its length, its style, how units are written, how many
-    exercises and what each is about, what appears in this chapter only, or what
-    to leave out. None of that belongs into ``summary`` or
-    ``learning_objectives``.
+    book. In 1-3 sentences: what ``learner_request`` asks of the writing, as far
+    as it concerns this chapter, such as its length, its style, how units are
+    written, how many exercises and what each is about, what appears in this
+    chapter only, or what to leave out. None of that belongs into ``summary`` or
+    ``learning_objectives``, and the notes do not repeat what the chapter covers.
   - Every chapter should ``cover`` at least one concept node; every concept
     node should be covered by at least one chapter.
   - ``source_pages`` are the pages of the materials that the chapter is
